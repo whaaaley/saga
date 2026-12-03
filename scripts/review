@@ -50,7 +50,8 @@ esac
 
 if [ "$(awk 'NF { line = $0 } END { print line }' "$last")" = approve ]; then
   mkdir -p .saga/review
-  date +%s%3N >"$marker"
+  # uutils date, Ubuntu's default, ignores the width in %3N, so milliseconds come from %N by arithmetic.
+  echo $(($(date +%s%N) / 1000000)) >"$marker"
   echo approve
 else
   cat "$last"

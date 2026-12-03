@@ -5307,6 +5307,33 @@ saga = "review"
   }
 
   #[test]
+  fn a_later_review_covers_the_work_since_approval_where_date_ignores_the_width_of_n() {
+    let project = gated("approve");
+    // uutils date, Ubuntu's default, prints all nine digits for %3N.
+    project.write("bin/date", "#!/bin/sh\nfor arg; do shift; set -- \"$@\" \"$(printf '%s' \"$arg\" | sed 's/%3N/%N/g')\"; done\nexec /bin/date \"$@\"\n");
+    Command::new("chmod").arg("+x").arg(project.root.join("bin/date")).status().unwrap();
+    let stubbed = |args: &[&str]| {
+      let built = Path::new(env!("CARGO_BIN_EXE_saga")).parent().unwrap().to_path_buf();
+      let path = format!("{}:{}:{}", project.root.join("bin").display(), built.display(), std::env::var("PATH").unwrap());
+      Run::from(project.command(args).env("PATH", path).env("SAGA_REVIEWER", "./stub").output().unwrap())
+    };
+    project.saga(&["start", "work"]);
+    project.write("calculator.py", "");
+    project.saga(&["advance"]);
+    stubbed(&["advance"]);
+    let first = project.read("briefs");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    project.write("notes.md", "");
+    project.saga(&["advance"]);
+
+    let run = stubbed(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let second = &project.read("briefs")[first.len()..];
+    assert!(second.contains("Write notes.md") && second.contains("./notes.md"), "{}", second);
+  }
+
+  #[test]
   fn the_brief_lists_every_changed_file_however_many() {
     let project = gated("approve");
     project.saga(&["start", "work"]);
