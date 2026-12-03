@@ -1,0 +1,6400 @@
+use std::fs;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT_PROJECT: AtomicUsize = AtomicUsize::new(0);
+
+const TWO_FILE_CHAPTERS: &str = r#"
+name = "Two"
+
+[[chapter]]
+goal = "Write the first file"
+check = { kind = "file", path = "first.txt" }
+
+[[chapter]]
+goal = "Write the second file"
+check = { kind = "file", path = "second.txt" }
+"#;
+
+const REVIEW_TWICE: &str = r#"
+name = "Reviews"
+
+[[chapter]]
+goal = "Review the first draft"
+check = { kind = "verdict" }
+
+[[chapter]]
+goal = "Review the second draft"
+check = { kind = "verdict" }
+"#;
+
+fn one_chapter(check: &str) -> String {
+  format!("name = \"One\"\n\n[[chapter]]\ngoal = \"Pass the check\"\ncheck = {}\n", check)
+}
+
+// Polls for up to ten seconds, so a handshake between processes never hangs a run.
+fn wait_until(ready: impl Fn() -> bool) -> bool {
+  for _ in 0..400 {
+    if ready() {
+      return true;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(25));
+  }
+  false
+}
+
+// Whether a process holds a file open, read from /proc, so a test knows a command reached it.
+fn holds_open(pid: u32, file: &Path) -> bool {
+  let wanted = fs::canonicalize(file).unwrap();
+  let Ok(entries) = fs::read_dir(format!("/proc/{}/fd", pid)) else { return false };
+  entries.flatten().any(|entry| fs::read_link(entry.path()).ok() == Some(wanted.clone()))
+}
+
+// A `saga list` printout with each line's ` run <id>` taken off, failing on a line without one.
+fn without_runs(text: &str) -> String {
+  let mut kept = String::new();
+  for line in text.lines() {
+    let (before, id) = line.rsplit_once(" run ").unwrap_or_else(|| panic!("no run id on {:?}", line));
+    assert!(!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()), "{:?}", line);
+    kept.push_str(before);
+    kept.push('\n');
+  }
+  kept
+}
+
+fn line_with<'a>(text: &'a str, needle: &str) -> &'a str {
+  text.lines().find(|line| line.contains(needle)).unwrap_or("")
+}
+
+struct Project {
+  root: PathBuf,
+}
+
+impl Project {
+  fn new() -> Project {
+    let number = NEXT_PROJECT.fetch_add(1, Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("saga-test-{}-{}", std::process::id(), number));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("sagas")).unwrap();
+    Project { root }
+  }
+
+  fn write(&self, path: &str, contents: &str) {
+    let full = self.root.join(path);
+    fs::create_dir_all(full.parent().unwrap()).unwrap();
+    fs::write(full, contents).unwrap();
+  }
+
+  fn remove(&self, path: &str) {
+    fs::remove_file(self.root.join(path)).unwrap();
+  }
+
+  fn read(&self, path: &str) -> String {
+    fs::read_to_string(self.root.join(path)).unwrap()
+  }
+
+  // A state folder of the test's own, so no run adds its project to the user's real registry.
+  fn state_home(&self) -> PathBuf {
+    self.root.join("state-home")
+  }
+
+  fn command(&self, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_saga"));
+    command.args(args).current_dir(&self.root).env("XDG_STATE_HOME", self.state_home()).env("XDG_CONFIG_HOME", self.root.join("config-home"));
+    command
+  }
+
+  // Starts a command without waiting, for a test that acts while it runs.
+  fn spawn(&self, args: &[&str]) -> Child {
+    self.command(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+  }
+
+  fn saga(&self, args: &[&str]) -> Run {
+    Run::from(self.command(args).output().unwrap())
+  }
+}
+
+impl Drop for Project {
+  fn drop(&mut self) {
+    let _ = fs::remove_dir_all(&self.root);
+  }
+}
+
+struct Run {
+  code: i32,
+  text: String,
+}
+
+impl Run {
+  fn says_complete(&self) -> bool {
+    self.text.lines().any(|line| line.trim() == "complete")
+  }
+
+  fn from(output: Output) -> Run {
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Run { code: output.status.code().unwrap(), text }
+  }
+}
+
+mod usage {
+  use super::*;
+
+  #[test]
+  fn an_unknown_command_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&["begin"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn no_command_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&[]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn start_without_a_saga_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&["start"]);
+
+    assert_eq!(run.code, 2);
+  }
+}
+
+mod start {
+  use super::*;
+
+  #[test]
+  fn a_bare_name_starts_the_saga_in_sagas_and_prints_its_first_chapter() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+
+    let run = project.saga(&["start", "two"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Write the first file"));
+  }
+
+  #[test]
+  fn an_argument_with_a_slash_is_read_as_a_path() {
+    let project = Project::new();
+    project.write("elsewhere/two.toml", TWO_FILE_CHAPTERS);
+
+    let run = project.saga(&["start", "elsewhere/two.toml"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Write the first file"));
+  }
+
+  #[test]
+  fn an_argument_ending_in_toml_is_read_as_a_path() {
+    let project = Project::new();
+    project.write("two.toml", TWO_FILE_CHAPTERS);
+
+    let run = project.saga(&["start", "two.toml"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Write the first file"));
+  }
+
+  #[test]
+  fn a_missing_saga_file_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&["start", "nowhere"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_saga_with_no_chapters_exits_2() {
+    let project = Project::new();
+    project.write("sagas/empty.toml", "name = \"Empty\"\n");
+
+    let run = project.saga(&["start", "empty"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_unknown_key_exits_2() {
+    let project = Project::new();
+    let saga = TWO_FILE_CHAPTERS.replace("goal = \"Write the first file\"", "goal = \"Write the first file\"\nowner = \"me\"");
+    project.write("sagas/odd.toml", &saga);
+
+    let run = project.saga(&["start", "odd"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_unknown_check_kind_exits_2() {
+    let project = Project::new();
+    let saga = TWO_FILE_CHAPTERS.replacen("kind = \"file\"", "kind = \"vibes\"", 1);
+    project.write("sagas/odd.toml", &saga);
+
+    let run = project.saga(&["start", "odd"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_unfinished_saga_refuses_a_second_start() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["start", "two"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn force_replaces_an_unfinished_saga_of_the_same_name() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["start", "--force", "two"]);
+
+    assert_eq!(run.code, 0);
+    assert!(project.saga(&["current"]).text.contains("chapter 1 of 2"));
+  }
+
+  #[test]
+  fn a_complete_saga_is_replaced_without_force() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["start", "two"]);
+
+    assert_eq!(run.code, 0);
+    assert!(project.saga(&["current"]).text.contains("chapter 1 of 2"));
+  }
+
+  #[test]
+  fn force_replaces_an_unreadable_state() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write(".saga/state/two.toml", "chapter = ");
+
+    let run = project.saga(&["start", "--force", "two"]);
+
+    assert_eq!(run.code, 0);
+    assert!(project.saga(&["current"]).text.contains("chapter 1 of 2"));
+  }
+
+  #[test]
+  fn a_saga_reopened_by_an_appended_chapter_refuses_a_start_without_force() {
+    let project = Project::new();
+    let pass = r#"{ kind = "command", run = "exit 0" }"#;
+    project.write("sagas/one.toml", &one_chapter(pass));
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+    let grown = format!("{}\n[[chapter]]\ngoal = \"Pass again\"\ncheck = {}\n", one_chapter(pass), pass);
+    project.write("sagas/one.toml", &grown);
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_complete_saga_whose_file_is_gone_is_replaced_without_force() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+    project.remove("sagas/one.toml");
+
+    let run = project.saga(&["start", "two"]);
+
+    assert_eq!(run.code, 0);
+  }
+
+  #[test]
+  fn a_saga_of_another_name_starts_beside_a_running_one() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["start", "reviews"]);
+
+    assert_eq!(run.code, 0);
+    assert_eq!(without_runs(&project.saga(&["list"]).text), "reviews in progress\ntwo in progress\n");
+  }
+
+  #[test]
+  fn start_keeps_its_state_folder_out_of_git() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+
+    project.saga(&["start", "two"]);
+
+    assert_eq!(project.read(".saga/.gitignore").trim(), "*");
+  }
+}
+
+mod current {
+  use super::*;
+
+  #[test]
+  fn prints_the_name_place_goal_and_check_of_the_active_chapter() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Two"));
+    assert!(run.text.contains("chapter 1 of 2"));
+    assert!(run.text.contains("Write the first file"));
+    assert!(line_with(&run.text, "first.txt").contains("file"));
+  }
+
+  #[test]
+  fn prints_a_dirty_verdicts_reason() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "dirty", "the intro is vague"]);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.contains("the intro is vague"));
+  }
+
+  #[test]
+  fn prints_complete_once_every_chapter_has_passed() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.says_complete());
+  }
+
+  #[test]
+  fn exits_2_with_no_saga_started() {
+    let project = Project::new();
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+}
+
+mod advance {
+  use super::*;
+
+  #[test]
+  fn a_missing_file_fails_the_check_and_exits_1() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("first.txt"));
+    assert!(project.saga(&["current"]).text.contains("chapter 1 of 2"));
+  }
+
+  #[test]
+  fn a_folder_at_the_path_fails_a_file_check() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt/inside", "");
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+  }
+
+  #[test]
+  fn a_saga_dropped_while_its_check_runs_stays_dropped() {
+    let project = Project::new();
+    let dropping = format!("'{}' drop --force one", env!("CARGO_BIN_EXE_saga"));
+    let check = format!("{{ kind = \"command\", run = \"{}\" }}", dropping);
+    project.write("sagas/one.toml", &one_chapter(&check));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+    assert_eq!(project.saga(&["list"]).text, "");
+  }
+
+  #[test]
+  fn a_restart_of_the_same_saga_while_its_check_runs_stays_restarted() {
+    let project = Project::new();
+    let restart = format!("'{}' start --force elsewhere/two.toml", env!("CARGO_BIN_EXE_saga"));
+    let saga = TWO_FILE_CHAPTERS.replacen(r#"{ kind = "file", path = "first.txt" }"#, &format!("{{ kind = \"command\", run = \"{}\" }}", restart), 1);
+    project.write("elsewhere/two.toml", &saga);
+    project.saga(&["start", "elsewhere/two.toml"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+    assert!(project.saga(&["current"]).text.contains("chapter 1 of 2"));
+  }
+
+  #[test]
+  fn a_present_file_passes_the_check_and_prints_the_next_chapter() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Write the second file"));
+  }
+
+  #[test]
+  fn the_last_chapter_passing_prints_complete() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.says_complete());
+  }
+
+  #[test]
+  fn a_complete_saga_prints_complete_and_exits_0() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.says_complete());
+  }
+
+  #[test]
+  fn a_command_exiting_0_passes_by_default() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.says_complete());
+  }
+
+  #[test]
+  fn a_command_exiting_nonzero_fails_by_default() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 3" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+  }
+
+  #[test]
+  fn expect_fail_passes_on_a_nonzero_exit() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 3", expect = "fail" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.says_complete());
+  }
+
+  #[test]
+  fn expect_fail_fails_on_exit_0() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0", expect = "fail" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+  }
+
+  #[test]
+  fn a_command_runs_in_the_directory_saga_runs_in() {
+    let project = Project::new();
+    project.write("elsewhere/one.toml", &one_chapter(r#"{ kind = "command", run = "test -f marker" }"#));
+    project.write("marker", "");
+    project.saga(&["start", "elsewhere/one.toml"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.says_complete());
+  }
+
+  #[test]
+  fn a_file_path_resolves_from_the_directory_saga_runs_in() {
+    let project = Project::new();
+    project.write("elsewhere/two.toml", TWO_FILE_CHAPTERS);
+    project.write("elsewhere/first.txt", "");
+    project.saga(&["start", "elsewhere/two.toml"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+  }
+
+  #[test]
+  fn no_verdict_fails_a_verdict_check() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(!run.text.trim().is_empty());
+  }
+
+  #[test]
+  fn a_dirty_verdict_fails_and_prints_its_reason() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "dirty", "the intro is vague"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("the intro is vague"));
+  }
+
+  #[test]
+  fn a_clean_verdict_passes() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "clean"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Review the second draft"));
+  }
+
+  #[test]
+  fn a_verdict_does_not_carry_over_to_the_next_chapter() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "clean"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+  }
+
+  #[test]
+  fn an_edit_to_a_pending_chapter_takes_effect_at_once() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+    project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replace("Write the second file", "Write the ready file"));
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Write the ready file"));
+  }
+
+  #[test]
+  fn an_edit_to_the_active_chapter_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "two"]);
+    project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replacen("first.txt\" }", "ready.txt\" }", 1));
+    project.write("ready.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_deleted_saga_file_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "two"]);
+    project.remove("sagas/two.toml");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_unknown_kind_written_after_start_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "two"]);
+    project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replacen("kind = \"file\"", "kind = \"vibes\"", 1));
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_saga_file_ending_before_the_active_chapter_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+    project.write(
+      "sagas/two.toml",
+      r#"name = "Two"
+
+[[chapter]]
+goal = "Write the first file"
+check = { kind = "file", path = "first.txt" }
+"#,
+    );
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn exits_2_with_no_saga_started() {
+    let project = Project::new();
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+  }
+}
+
+mod verdict {
+  use super::*;
+
+  #[test]
+  fn exits_2_with_no_saga_started() {
+    let project = Project::new();
+
+    let run = project.saga(&["verdict", "clean"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_later_verdict_replaces_an_earlier_one() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "dirty", "the intro is vague"]);
+
+    project.saga(&["verdict", "clean"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Review the second draft"));
+  }
+
+  #[test]
+  fn a_chapter_without_a_verdict_check_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["verdict", "clean"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn dirty_without_a_reason_exits_2() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+
+    let run = project.saga(&["verdict", "dirty"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_complete_saga_exits_2() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "verdict" }"#));
+    project.saga(&["start", "one"]);
+    project.saga(&["verdict", "clean"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["verdict", "clean"]);
+
+    assert_eq!(run.code, 2);
+  }
+}
+
+mod status {
+  use super::*;
+
+  #[test]
+  fn lists_passed_active_and_locked_chapters_and_exits_1_while_unfinished() {
+    let project = Project::new();
+    let three = format!("{}\n[[chapter]]\ngoal = \"Write the third file\"\ncheck = {{ kind = \"file\", path = \"third.txt\" }}\n", TWO_FILE_CHAPTERS);
+    project.write("sagas/three.toml", &three);
+    project.write("first.txt", "");
+    project.saga(&["start", "three"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 1);
+    assert!(line_with(&run.text, "the first file").contains("passed"));
+    assert!(line_with(&run.text, "the second file").contains("active"));
+    assert!(line_with(&run.text, "the third file").contains("locked"));
+  }
+
+  #[test]
+  fn a_chapter_appended_to_a_complete_saga_becomes_active() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+    let two = format!(
+      "{}\n[[chapter]]\ngoal = \"Pass again\"\ncheck = {{ kind = \"command\", run = \"exit 0\" }}\n",
+      one_chapter(r#"{ kind = "command", run = "exit 0" }"#)
+    );
+    project.write("sagas/one.toml", &two);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 1);
+    assert!(project.saga(&["current"]).text.contains("chapter 2 of 2"));
+  }
+
+  #[test]
+  fn exits_0_once_complete() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 0);
+  }
+
+  #[test]
+  fn exits_2_with_no_saga_started() {
+    let project = Project::new();
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 2);
+  }
+}
+
+mod next {
+  use super::*;
+
+  const WORK: &str = "next: work toward the goal, then run saga advance";
+  const ASK: &str = "next: ask your reviewer to run saga verdict, never recording a verdict yourself, then run saga advance";
+  const ADVANCE: &str = "next: run saga advance";
+  const ADDRESS: &str = "next: address the reviewer's reason, then ask your reviewer to review again, never recording a verdict yourself, then run saga advance";
+
+  fn last_line(run: &Run) -> &str {
+    run.text.lines().last().unwrap_or("")
+  }
+
+  #[test]
+  fn a_file_chapter_ends_with_work_toward_the_goal() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(last_line(&run), WORK);
+  }
+
+  #[test]
+  fn a_command_chapter_ends_with_work_toward_the_goal() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(last_line(&run), WORK);
+  }
+
+  #[test]
+  fn a_verdict_chapter_with_no_verdict_ends_with_ask_your_reviewer() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(last_line(&run), ASK);
+  }
+
+  #[test]
+  fn a_verdict_chapter_with_a_clean_verdict_ends_with_run_saga_advance() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "clean"]);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(last_line(&run), ADVANCE);
+  }
+
+  #[test]
+  fn a_verdict_chapter_with_a_dirty_verdict_ends_with_address_the_reason() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "dirty", "the intro is vague"]);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(last_line(&run), ADDRESS);
+  }
+
+  #[test]
+  fn start_ends_its_chapter_with_a_next_line() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+
+    let run = project.saga(&["start", "two"]);
+
+    assert_eq!(last_line(&run), WORK);
+  }
+
+  #[test]
+  fn advance_ends_the_unlocked_chapter_with_a_next_line() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(last_line(&run), WORK);
+  }
+
+  #[test]
+  fn current_on_a_complete_saga_prints_no_next_line() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["current"]);
+
+    assert!(!run.text.contains("next:"));
+  }
+
+  #[test]
+  fn advance_to_complete_prints_no_next_line() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert!(!run.text.contains("next:"));
+  }
+}
+
+mod compose {
+  use super::*;
+
+  const WRAPS_TWO: &str = r#"
+name = "Wrapper"
+
+[[chapter]]
+saga = "two"
+
+[[chapter]]
+goal = "Write the closing file"
+check = { kind = "file", path = "closing.txt" }
+"#;
+
+  #[test]
+  fn an_included_saga_splices_its_chapters_in_place() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+
+    let run = project.saga(&["start", "wrapper"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Wrapper: chapter 1 of 3"));
+    assert!(run.text.contains("Write the first file"));
+  }
+
+  #[test]
+  fn status_numbers_the_spliced_chapters_as_one_list() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+    project.saga(&["start", "wrapper"]);
+
+    let run = project.saga(&["status"]);
+
+    assert!(line_with(&run.text, "the first file").contains("1."));
+    assert!(line_with(&run.text, "the second file").contains("2."));
+    assert!(line_with(&run.text, "the closing file").contains("3."));
+  }
+
+  #[test]
+  fn advance_crosses_from_an_included_chapter_to_the_next() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "wrapper"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("Write the closing file"));
+  }
+
+  #[test]
+  fn an_include_inside_an_include_resolves_from_the_directory_saga_runs_in() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("elsewhere/wrapper.toml", WRAPS_TWO);
+    project.write("elsewhere/outer.toml", "name = \"Outer\"\n\n[[chapter]]\nsaga = \"elsewhere/wrapper.toml\"\n");
+
+    let run = project.saga(&["start", "elsewhere/outer.toml"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("chapter 1 of 3"));
+  }
+
+  #[test]
+  fn a_saga_included_twice_without_a_cycle_is_allowed() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/twice.toml", "name = \"Twice\"\n\n[[chapter]]\nsaga = \"two\"\n\n[[chapter]]\nsaga = \"two\"\n");
+
+    let run = project.saga(&["start", "twice"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("chapter 1 of 4"));
+  }
+
+  #[test]
+  fn a_chapter_holding_saga_beside_a_goal_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/mixed.toml", "name = \"Mixed\"\n\n[[chapter]]\nsaga = \"two\"\ngoal = \"Also this\"\ncheck = { kind = \"verdict\" }\n");
+
+    let run = project.saga(&["start", "mixed"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_chapter_holding_neither_saga_nor_goal_and_check_exits_2() {
+    let project = Project::new();
+    project.write("sagas/bare.toml", "name = \"Bare\"\n\n[[chapter]]\n");
+
+    let run = project.saga(&["start", "bare"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn includes_nested_64_deep_are_allowed() {
+    let project = Project::new();
+    for depth in 0..63 {
+      project.write(&format!("sagas/s{}.toml", depth), &format!("name = \"S\"\n\n[[chapter]]\nsaga = \"s{}\"\n", depth + 1));
+    }
+    project.write("sagas/s63.toml", &one_chapter(r#"{ kind = "verdict" }"#));
+
+    let run = project.saga(&["start", "s0"]);
+
+    assert_eq!(run.code, 0);
+  }
+
+  #[test]
+  fn includes_nested_deeper_than_64_exit_2() {
+    let project = Project::new();
+    for depth in 0..64 {
+      project.write(&format!("sagas/s{}.toml", depth), &format!("name = \"S\"\n\n[[chapter]]\nsaga = \"s{}\"\n", depth + 1));
+    }
+    project.write("sagas/s64.toml", &one_chapter(r#"{ kind = "verdict" }"#));
+
+    let run = project.saga(&["start", "s0"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_advance_that_loaded_before_a_restart_is_refused_and_the_restart_stands() {
+    let project = Project::new();
+    let check = r#"{ kind = "command", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done" }"#;
+    project.write("sagas/slow.toml", &one_chapter(check));
+    project.saga(&["start", "slow"]);
+
+    let advancing = project.spawn(&["advance"]);
+    assert!(wait_until(|| project.root.join("checking").exists()));
+    let restarted = project.saga(&["start", "--force", "slow"]);
+    project.write("go", "");
+    let advanced = Run::from(advancing.wait_with_output().unwrap());
+
+    assert_eq!(restarted.code, 0);
+    assert_eq!(advanced.code, 2);
+    assert!(project.saga(&["current"]).text.starts_with("One: chapter 1 of 1"));
+  }
+
+  #[test]
+  fn a_verdict_recorded_during_an_advance_is_not_cleared() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "clean"]);
+
+    let lock = fs::OpenOptions::new().write(true).open(project.root.join(".saga/lock")).unwrap();
+    lock.lock().unwrap();
+    let advancing = project.spawn(&["advance"]);
+    let pid = advancing.id();
+    assert!(wait_until(|| holds_open(pid, &project.root.join(".saga/lock"))));
+    let newer = project.read(".saga/state/reviews.toml").replace("clean = true\nreason = \"\"", "clean = false\nreason = \"newer\"");
+    project.write(".saga/state/reviews.toml", &newer);
+    drop(lock);
+    let advanced = Run::from(advancing.wait_with_output().unwrap());
+
+    assert_eq!(advanced.code, 2);
+    assert!(project.saga(&["current"]).text.contains("dirty verdict: newer"));
+  }
+
+  #[test]
+  fn a_missing_included_saga_exits_2() {
+    let project = Project::new();
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+
+    let run = project.saga(&["start", "wrapper"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_included_saga_with_no_chapters_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", "name = \"Empty\"\n");
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+
+    let run = project.saga(&["start", "wrapper"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_chapter_holding_saga_beside_a_check_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/mixed.toml", "name = \"Mixed\"\n\n[[chapter]]\nsaga = \"two\"\ncheck = { kind = \"verdict\" }\n");
+
+    let run = project.saga(&["start", "mixed"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_invalid_included_saga_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replacen("kind = \"file\"", "kind = \"vibes\"", 1));
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+
+    let run = project.saga(&["start", "wrapper"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_chapter_added_ahead_of_the_active_one_in_an_included_saga_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+    project.write("first.txt", "");
+    project.saga(&["start", "wrapper"]);
+    project.saga(&["advance"]);
+    let grown = TWO_FILE_CHAPTERS.replacen("[[chapter]]", "[[chapter]]\ngoal = \"Write the opening file\"\ncheck = { kind = \"file\", path = \"opening.txt\" }\n\n[[chapter]]", 1);
+    project.write("sagas/two.toml", &grown);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_saga_including_itself_under_another_name_exits_2() {
+    let project = Project::new();
+    project.write("sagas/loop.toml", "name = \"Loop\"\n\n[[chapter]]\nsaga = \"./sagas/loop.toml\"\n");
+
+    let run = project.saga(&["start", "loop"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_cycle_through_a_chain_exits_2() {
+    let project = Project::new();
+    project.write("sagas/first.toml", "name = \"First\"\n\n[[chapter]]\nsaga = \"second\"\n");
+    project.write("sagas/second.toml", "name = \"Second\"\n\n[[chapter]]\nsaga = \"first\"\n");
+
+    let run = project.saga(&["start", "first"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_included_saga_removed_after_start_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+    project.saga(&["start", "wrapper"]);
+    project.remove("sagas/two.toml");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+  }
+}
+
+mod many {
+  use super::*;
+
+  const PLANNING: &str = r#"
+name = "Planning work"
+
+[[chapter]]
+goal = "Write the plan"
+check = { kind = "file", path = "plan.md" }
+
+[[chapter]]
+goal = "Review the plan"
+check = { kind = "verdict" }
+"#;
+
+  fn last_line(run: &Run) -> &str {
+    run.text.lines().last().unwrap_or("")
+  }
+
+  // Starts `reviews` and leaves it on its second chapter with a dirty verdict, returning its state,
+  // so a test can show a command on another saga leaves it exactly as it was.
+  fn busy_neighbor(project: &Project) -> String {
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "--saga", "reviews", "clean"]);
+    project.saga(&["advance", "--saga", "reviews"]);
+    project.saga(&["verdict", "--saga", "reviews", "dirty", "keep me"]);
+    assert!(project.saga(&["current", "--saga", "reviews"]).text.starts_with("Reviews: chapter 2 of 2"));
+    let state = project.read(".saga/state/reviews.toml");
+    assert!(state.contains("keep me"));
+    state
+  }
+
+  const OLD_STATE: &str = "saga = \"sagas/plan.toml\"\nrun = 1\nchapter = 1\ncomplete = false\n\n[verdict]\nclean = false\nreason = \"keep\"\n";
+
+  #[test]
+  fn start_writes_the_state_under_the_saga_name() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+
+    project.saga(&["start", "plan"]);
+
+    assert!(project.read(".saga/state/plan.toml").contains("sagas/plan.toml"));
+  }
+
+  #[test]
+  fn a_name_holding_whitespace_exits_2() {
+    let project = Project::new();
+    project.write("my plan.toml", PLANNING);
+
+    let run = project.saga(&["start", "my plan.toml"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_name_started_from_another_path_refuses_a_start_without_force() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write("other/plan.toml", PLANNING);
+    project.saga(&["start", "plan"]);
+    let before = project.read(".saga/state/plan.toml");
+
+    let run = project.saga(&["start", "other/plan.toml"]);
+
+    assert_eq!(run.code, 2);
+    assert_eq!(project.read(".saga/state/plan.toml"), before);
+  }
+
+  #[test]
+  fn a_complete_name_started_from_another_path_refuses_a_start_without_force() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("other/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["start", "other/one.toml"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn force_replaces_a_name_from_another_path_and_no_other_saga() {
+    let project = Project::new();
+    let neighbor = busy_neighbor(&project);
+    project.write("sagas/plan.toml", PLANNING);
+    project.write("other/plan.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "plan"]);
+
+    let run = project.saga(&["start", "--force", "other/plan.toml"]);
+
+    assert_eq!(run.code, 0);
+    assert!(project.read(".saga/state/plan.toml").contains("other/plan.toml"));
+    assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
+  }
+
+  #[test]
+  fn force_with_a_missing_saga_file_exits_2_and_keeps_the_state() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.saga(&["start", "plan"]);
+    let before = project.read(".saga/state/plan.toml");
+    project.remove("sagas/plan.toml");
+
+    let run = project.saga(&["start", "--force", "plan"]);
+
+    assert_eq!(run.code, 2);
+    assert_eq!(project.read(".saga/state/plan.toml"), before);
+  }
+
+  #[test]
+  fn current_with_saga_prints_that_saga_under_its_toml_name() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "plan"]);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["current", "--saga", "plan"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.starts_with("Planning work: chapter 1 of 2\ngoal: Write the plan\n"));
+  }
+
+  #[test]
+  fn a_saga_flag_naming_no_started_saga_exits_2_on_every_command() {
+    let commands: Vec<Vec<&str>> = vec![
+      vec!["current", "--saga", "other"],
+      vec!["advance", "--saga", "other"],
+      vec!["verdict", "--saga", "other", "clean"],
+      vec!["status", "--saga", "other"],
+    ];
+    for command in commands {
+      let project = Project::new();
+      let neighbor = busy_neighbor(&project);
+
+      let run = project.saga(&command);
+
+      assert_eq!(run.code, 2, "{:?}", command);
+      assert_eq!(project.read(".saga/state/reviews.toml"), neighbor, "{:?}", command);
+    }
+  }
+
+  #[test]
+  fn a_saga_flag_naming_a_complete_saga_answers_as_a_complete_saga_does() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/plan.toml", PLANNING);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+    project.saga(&["start", "plan"]);
+
+    let current = project.saga(&["current", "--saga", "one"]);
+    let advance = project.saga(&["advance", "--saga", "one"]);
+    let verdict = project.saga(&["verdict", "--saga", "one", "clean"]);
+    let status = project.saga(&["status", "--saga", "one"]);
+
+    assert_eq!((current.code, current.text.trim()), (0, "complete"));
+    assert_eq!((advance.code, advance.text.trim()), (0, "complete"));
+    assert_eq!(verdict.code, 2);
+    assert_eq!(status.code, 0);
+  }
+
+  #[test]
+  fn bare_current_prints_each_running_saga_sorted_with_a_blank_line_between() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write("sagas/alpha.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "plan"]);
+    project.saga(&["start", "alpha"]);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.starts_with("Two: chapter 1 of 2"), "{}", run.text);
+    let Some((_, second)) = run.text.split_once("\n\nPlanning work: chapter 1 of 2") else {
+      panic!("{}", run.text);
+    };
+    assert!(!second.contains("Two: chapter"), "{}", run.text);
+  }
+
+  #[test]
+  fn bare_current_leaves_out_complete_sagas() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/plan.toml", PLANNING);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance", "--saga", "one"]);
+    project.saga(&["start", "plan"]);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.starts_with("Planning work: chapter 1 of 2"));
+    assert!(!run.text.contains("One"));
+  }
+
+  #[test]
+  fn bare_current_with_every_saga_complete_prints_complete() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 0);
+    assert_eq!(run.text.trim(), "complete");
+  }
+
+  #[test]
+  fn bare_advance_with_several_running_exits_2_naming_them() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "plan"]);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("plan"));
+    assert!(run.text.contains("two"));
+  }
+
+  #[test]
+  fn bare_advance_acts_on_the_one_running_saga() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.text.contains("chapter 2 of 2"));
+  }
+
+  #[test]
+  fn advance_with_saga_moves_only_that_saga() {
+    let project = Project::new();
+    let neighbor = busy_neighbor(&project);
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["advance", "--saga", "two"]);
+
+    assert_eq!(run.code, 0);
+    assert!(project.saga(&["current", "--saga", "two"]).text.contains("chapter 2 of 2"));
+    assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
+  }
+
+  #[test]
+  fn bare_advance_with_none_running_but_some_started_prints_complete() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0);
+    assert!(run.says_complete());
+  }
+
+  #[test]
+  fn verdict_with_saga_records_on_that_saga() {
+    let project = Project::new();
+    let neighbor = busy_neighbor(&project);
+    project.write("sagas/second.toml", REVIEW_TWICE);
+    project.saga(&["start", "second"]);
+
+    let run = project.saga(&["verdict", "--saga", "second", "dirty", "too long"]);
+
+    assert_eq!(run.code, 0);
+    assert!(project.saga(&["current", "--saga", "second"]).text.contains("dirty verdict: too long"));
+    assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
+  }
+
+  #[test]
+  fn bare_verdict_with_several_running_exits_2_naming_them() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["start", "two"]);
+    let before = project.read(".saga/state/reviews.toml");
+
+    let run = project.saga(&["verdict", "clean"]);
+
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("reviews"));
+    assert!(run.text.contains("two"));
+    assert_eq!(project.read(".saga/state/reviews.toml"), before);
+  }
+
+  #[test]
+  fn bare_verdict_acts_on_the_one_running_saga_beside_a_complete_one() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+    project.saga(&["start", "reviews"]);
+
+    let run = project.saga(&["verdict", "dirty", "too long"]);
+
+    assert_eq!(run.code, 0);
+    assert!(project.saga(&["current", "--saga", "reviews"]).text.contains("dirty verdict: too long"));
+  }
+
+  #[test]
+  fn bare_verdict_with_none_running_but_some_started_exits_2() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["verdict", "clean"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn next_names_the_saga_when_several_are_started() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "plan"]);
+    project.saga(&["start", "reviews"]);
+
+    let run = project.saga(&["current", "--saga", "reviews"]);
+
+    let named = "next: ask your reviewer to run saga verdict --saga reviews, never recording a verdict yourself, then run saga advance --saga reviews";
+    assert_eq!(last_line(&run), named);
+  }
+
+  #[test]
+  fn next_names_the_saga_with_one_running_beside_a_complete_one() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+
+    let started = project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "--saga", "reviews", "clean"]);
+    let clean = project.saga(&["current", "--saga", "reviews"]);
+    let advanced = project.saga(&["advance", "--saga", "reviews"]);
+    project.saga(&["verdict", "--saga", "reviews", "dirty", "again"]);
+    let dirty = project.saga(&["current", "--saga", "reviews"]);
+    project.saga(&["drop", "--force", "reviews"]);
+    let file = project.saga(&["start", "two"]);
+
+    let asking = "next: ask your reviewer to run saga verdict --saga reviews, never recording a verdict yourself, then run saga advance --saga reviews";
+    let addressing = "next: address the reviewer's reason, then ask your reviewer to review again, never recording a verdict yourself, then run saga advance --saga reviews";
+    assert_eq!(last_line(&started), asking);
+    assert_eq!(last_line(&clean), "next: run saga advance --saga reviews");
+    assert_eq!(last_line(&advanced), asking);
+    assert_eq!(last_line(&dirty), addressing);
+    assert_eq!(last_line(&file), "next: work toward the goal, then run saga advance --saga two");
+  }
+
+  #[test]
+  fn next_names_no_saga_when_one_is_started() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+
+    let run = project.saga(&["start", "reviews"]);
+
+    assert_eq!(last_line(&run), "next: ask your reviewer to run saga verdict, never recording a verdict yourself, then run saga advance");
+  }
+
+  #[test]
+  fn status_with_saga_prints_that_saga_alone() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "plan"]);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["status", "--saga", "plan"]);
+
+    assert_eq!(run.code, 1);
+    assert_eq!(run.text, "Planning work\n  active  1. Write the plan\n  locked  2. Review the plan\n");
+  }
+
+  #[test]
+  fn bare_status_prints_every_saga_sorted_and_exits_1_while_any_runs() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/plan.toml", PLANNING);
+    project.saga(&["start", "plan"]);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance", "--saga", "one"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 1);
+    let blocks: Vec<&str> = run.text.split("\n\n").collect();
+    assert_eq!(blocks.len(), 2);
+    assert!(blocks[0].starts_with("One\n"));
+    assert!(blocks[1].starts_with("Planning work\n"));
+  }
+
+  #[test]
+  fn bare_status_exits_0_once_every_saga_is_complete() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/also.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+    project.saga(&["advance", "--saga", "one"]);
+    project.saga(&["start", "also"]);
+    project.saga(&["advance", "--saga", "also"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 0);
+  }
+
+  #[test]
+  fn list_prints_each_started_saga_sorted_with_its_state() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/plan.toml", PLANNING);
+    project.saga(&["start", "plan"]);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance", "--saga", "one"]);
+
+    let run = project.saga(&["list"]);
+
+    assert_eq!(run.code, 0);
+    assert_eq!(without_runs(&run.text), "one complete\nplan in progress\n");
+  }
+
+  #[test]
+  fn list_with_no_saga_started_prints_nothing_and_exits_0() {
+    let project = Project::new();
+
+    let run = project.saga(&["list"]);
+
+    assert_eq!(run.code, 0);
+    assert_eq!(run.text, "");
+  }
+
+  #[test]
+  fn drop_removes_a_complete_saga() {
+    let project = Project::new();
+    let neighbor = busy_neighbor(&project);
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+    project.saga(&["advance", "--saga", "one"]);
+
+    let run = project.saga(&["drop", "one"]);
+
+    assert_eq!(run.code, 0);
+    assert_eq!(run.text.lines().next(), Some("dropped one"));
+    assert_eq!(without_runs(&project.saga(&["list"]).text), "reviews in progress\n");
+    assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
+  }
+
+  #[test]
+  fn drop_refuses_a_running_saga_without_force() {
+    let project = Project::new();
+    let neighbor = busy_neighbor(&project);
+
+    let run = project.saga(&["drop", "reviews"]);
+
+    assert_eq!(run.code, 2);
+    assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
+  }
+
+  #[test]
+  fn drop_with_force_removes_a_running_saga_alone() {
+    let project = Project::new();
+    let neighbor = busy_neighbor(&project);
+    project.write("sagas/plan.toml", PLANNING);
+    project.saga(&["start", "plan"]);
+
+    let run = project.saga(&["drop", "--force", "plan"]);
+
+    assert_eq!(run.code, 0);
+    assert_eq!(without_runs(&project.saga(&["list"]).text), "reviews in progress\n");
+    assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
+  }
+
+  #[test]
+  fn drop_of_a_saga_never_started_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&["drop", "plan"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn moving_an_old_state_file_waits_for_the_lock() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write(".saga/state.toml", OLD_STATE);
+    project.write(".saga/lock", "");
+
+    let lock = fs::OpenOptions::new().write(true).open(project.root.join(".saga/lock")).unwrap();
+    lock.lock().unwrap();
+    let listing = project.spawn(&["list"]);
+    let pid = listing.id();
+    assert!(wait_until(|| holds_open(pid, &project.root.join(".saga/lock"))));
+    let moved_early = project.root.join(".saga/state/plan.toml").exists();
+    drop(lock);
+    let listed = Run::from(listing.wait_with_output().unwrap());
+
+    assert!(!moved_early);
+    assert_eq!(listed.code, 0);
+    assert!(project.saga(&["current", "--saga", "plan"]).text.starts_with("Planning work: chapter 2 of 2"));
+  }
+
+  #[test]
+  fn a_complete_saga_whose_file_is_gone_exits_2_on_bare_commands() {
+    let commands: Vec<Vec<&str>> = vec![vec!["current"], vec!["advance"], vec!["list"]];
+    for command in commands {
+      let project = Project::new();
+      project.write("sagas/one.toml", "name = \"One\"\n\n[[chapter]]\ngoal = \"Go\"\ncheck = { kind = \"command\", run = \"true\" }\n");
+      project.saga(&["start", "one"]);
+      project.saga(&["advance"]);
+      fs::remove_file(project.root.join("sagas/one.toml")).unwrap();
+
+      let run = project.saga(&command);
+
+      assert_eq!(run.code, 2, "{:?}", command);
+    }
+  }
+
+  #[test]
+  fn a_next_line_quotes_a_saga_name_holding_shell_punctuation() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write("sagas/a;b.toml", PLANNING);
+    project.saga(&["start", "plan"]);
+
+    let run = project.saga(&["start", "sagas/a;b.toml"]);
+
+    assert!(run.text.contains("saga advance --saga 'a;b'"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_old_state_file_moves_under_its_saga_name_keeping_its_progress() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write(".saga/state.toml", OLD_STATE);
+
+    let run = project.saga(&["current", "--saga", "plan"]);
+
+    assert!(run.text.starts_with("Planning work: chapter 2 of 2"));
+    assert!(run.text.contains("dirty verdict: keep"));
+    assert!(project.saga(&["status", "--saga", "plan"]).text.contains("  active  2. Review the plan"));
+    assert!(!project.root.join(".saga/state.toml").exists());
+  }
+
+  #[test]
+  fn every_command_moves_an_old_state_file_first() {
+    let commands: Vec<Vec<&str>> = vec![vec!["current"], vec!["status"], vec!["list"], vec!["advance"], vec!["verdict", "clean"], vec!["drop", "plan"], vec!["start", "other"]];
+    for command in commands {
+      let project = Project::new();
+      project.write("sagas/plan.toml", PLANNING);
+      project.write("sagas/other.toml", TWO_FILE_CHAPTERS);
+      project.write(".saga/state.toml", OLD_STATE);
+
+      let run = project.saga(&command);
+
+      // drop refuses a running saga, so only it may exit 2, and only after the move.
+      if command[0] != "drop" {
+        assert_ne!(run.code, 2, "{:?}: {}", command, run.text);
+      }
+      assert!(!project.root.join(".saga/state.toml").exists(), "{:?}", command);
+      assert!(project.root.join(".saga/state/plan.toml").exists(), "{:?}", command);
+      // Only verdict changes the moved saga's progress, replacing its dirty verdict on the same chapter.
+      let current = project.saga(&["current", "--saga", "plan"]).text;
+      assert!(current.starts_with("Planning work: chapter 2 of 2"), "{:?}", command);
+      if command[0] == "verdict" {
+        assert!(current.ends_with("next: run saga advance --saga plan\n") || current.ends_with("next: run saga advance\n"), "{:?}", command);
+      } else {
+        assert!(current.contains("dirty verdict: keep"), "{:?}", command);
+      }
+      assert!(!project.root.join(".saga/state.toml").exists(), "{:?}", command);
+    }
+  }
+
+  #[test]
+  fn an_old_state_file_whose_target_exists_exits_2_touching_neither() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    let old = "saga = \"sagas/plan.toml\"\nrun = 1\nchapter = 1\ncomplete = false\n";
+    let new = "saga = \"sagas/plan.toml\"\nrun = 2\nchapter = 0\ncomplete = false\n";
+    project.write(".saga/state.toml", old);
+    project.write(".saga/state/plan.toml", new);
+
+    let run = project.saga(&["list"]);
+
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains(".saga/state.toml"));
+    assert!(run.text.contains(".saga/state/plan.toml"));
+    assert_eq!(project.read(".saga/state.toml"), old);
+    assert_eq!(project.read(".saga/state/plan.toml"), new);
+  }
+
+  #[test]
+  fn a_command_check_runs_with_saga_state_naming_its_own_state_file() {
+    let project = Project::new();
+    let check = r#"{ kind = "command", run = "case \"$SAGA_STATE\" in *.saga/state/one.toml) test -f \"$SAGA_STATE\" ;; *) exit 1 ;; esac" }"#;
+    project.write("sagas/one.toml", &one_chapter(check));
+    project.write("sagas/plan.toml", PLANNING);
+    project.saga(&["start", "plan"]);
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance", "--saga", "one"]);
+
+    assert_eq!(run.code, 0);
+  }
+}
+
+const THREE_PASSING: &str = r#"
+name = "Three"
+
+# The first part.
+
+[[chapter]]
+goal = "Pass the first"
+check = { kind = "command", run = "exit 0" }
+
+[[chapter]]
+goal = "Pass the second"
+check = { kind = "command", run = "exit 0" }
+
+[[chapter]]
+goal = "Pass the third"
+check = { kind = "command", run = "exit 0" }
+"#;
+
+// The line right above the chapter line holding `needle`, so a test can check what heads a chapter.
+fn line_above<'a>(text: &'a str, needle: &str) -> &'a str {
+  let lines: Vec<&str> = text.lines().collect();
+  let Some(index) = lines.iter().position(|line| line.contains(needle)) else { return "" };
+  if index == 0 {
+    return "";
+  }
+  lines[index - 1]
+}
+
+mod groups {
+  use super::*;
+
+  const WRAPS_TWO: &str = "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"two\"\n\n[[chapter]]\ngoal = \"Write the closing file\"\ncheck = { kind = \"file\", path = \"closing.txt\" }\n";
+
+  #[test]
+  fn a_labeled_chapter_heads_its_group_in_status() {
+    let project = Project::new();
+    project.write("sagas/three.toml", &THREE_PASSING.replacen("goal = \"Pass the second\"", "label = \"later\"\ngoal = \"Pass the second\"", 1));
+    project.saga(&["start", "three"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(line_above(&run.text, "2. Pass the second"), "group: later");
+  }
+
+  #[test]
+  fn chapters_before_any_label_have_no_group_line() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+
+    let run = project.saga(&["status"]);
+
+    assert!(!run.text.contains("group:"));
+  }
+
+  #[test]
+  fn an_unlabeled_include_starts_no_group() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+    project.saga(&["start", "wrapper"]);
+
+    let run = project.saga(&["status"]);
+
+    assert!(!run.text.contains("group: "), "{}", run.text);
+  }
+
+  #[test]
+  fn an_unlabeled_include_stays_in_the_labeled_group_above_it() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    let labeled = "name = \"Parted\"\n\n[[chapter]]\nlabel = \"Part\"\ngoal = \"Write the zero file\"\ncheck = { kind = \"file\", path = \"zero.txt\" }\n\n[[chapter]]\nsaga = \"two\"\n";
+    project.write("sagas/parted.toml", labeled);
+    project.saga(&["start", "parted"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(line_above(&run.text, "2. Write the first file"), "  active  1. Write the zero file");
+    assert_eq!(run.text.matches("group: ").count(), 1, "{}", run.text);
+  }
+
+  #[test]
+  fn a_labeled_include_is_a_group_named_by_its_label() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", &WRAPS_TWO.replacen("saga = \"two\"", "saga = \"two\"\nlabel = \"files\"", 1));
+    project.saga(&["start", "wrapper"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(line_above(&run.text, "1. Write the first file"), "group: files");
+  }
+
+  #[test]
+  fn a_nested_include_stays_in_its_parents_group() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    let labeled = WRAPS_TWO.replacen("saga = \"two\"", "saga = \"two\"\nlabel = \"files\"", 1);
+    project.write("sagas/wrapper.toml", &labeled);
+    project.write("sagas/outer.toml", "name = \"Outer\"\n\n[[chapter]]\nsaga = \"wrapper\"\nlabel = \"outer\"\n");
+    project.saga(&["start", "outer"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(line_above(&run.text, "1. Write the first file"), "group: outer");
+    assert!(!run.text.contains("group: files"));
+  }
+
+  #[test]
+  fn the_chapter_after_an_include_starts_no_group_of_its_own() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", WRAPS_TWO);
+    project.saga(&["start", "wrapper"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(line_above(&run.text, "3. Write the closing file"), "  locked  2. Write the second file");
+  }
+
+  #[test]
+  fn two_entries_sharing_an_id_exit_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replace("[[chapter]]", "[[chapter]]\nid = \"same\""));
+
+    let run = project.saga(&["start", "two"]);
+
+    assert_eq!(run.code, 2);
+  }
+}
+
+mod reorganize {
+  use super::*;
+
+  const VERDICT_TABLE: &str = r#"{ goal = "Review the middle", check = { kind = "verdict" } }"#;
+
+  fn status_line(project: &Project, number: usize) -> String {
+    let text = project.saga(&["status"]).text;
+    let wanted = format!(" {}. ", number);
+    String::from(text.lines().find(|line| line.starts_with("  ") && line.contains(&wanted)).unwrap_or(""))
+  }
+
+  #[test]
+  fn add_after_inserts_an_entry_after_the_named_chapter() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+
+    let run = project.saga(&["add", "--after", "2", VERDICT_TABLE]);
+
+    assert_eq!(run.code, 0);
+    assert!(status_line(&project, 3).ends_with("3. Review the middle"));
+    assert!(status_line(&project, 4).ends_with("4. Pass the third"));
+  }
+
+  #[test]
+  fn add_before_inserts_an_entry_before_the_named_chapter() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+
+    project.saga(&["add", "--before", "3", VERDICT_TABLE]);
+
+    assert!(status_line(&project, 3).ends_with("3. Review the middle"));
+  }
+
+  #[test]
+  fn add_gives_every_top_level_entry_an_id_and_keeps_comments() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+
+    project.saga(&["add", "--after", "3", VERDICT_TABLE]);
+
+    let file = project.read("sagas/three.toml");
+    assert_eq!(file.matches("id = \"").count(), 4);
+    assert!(file.contains("# The first part."));
+  }
+
+  #[test]
+  fn add_before_the_active_entry_exits_2_and_writes_nothing() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["label", "3", "last"]).code, 0);
+    let file = project.read("sagas/three.toml");
+    let state = project.read(".saga/state/three.toml");
+
+    let run = project.saga(&["add", "--before", "2", VERDICT_TABLE]);
+
+    assert_eq!(run.code, 2);
+    assert_eq!(project.read("sagas/three.toml"), file);
+    assert_eq!(project.read(".saga/state/three.toml"), state);
+  }
+
+  #[test]
+  fn add_after_a_chapter_of_an_include_lands_after_the_whole_include() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"two\"\n");
+    project.saga(&["start", "wrapper"]);
+
+    project.saga(&["add", "--after", "1", VERDICT_TABLE]);
+
+    assert!(status_line(&project, 2).ends_with("2. Write the second file"));
+    assert!(status_line(&project, 3).ends_with("3. Review the middle"));
+    assert_eq!(project.read("sagas/two.toml"), TWO_FILE_CHAPTERS);
+  }
+
+  #[test]
+  fn add_with_an_invalid_table_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+
+    let run = project.saga(&["add", "--after", "3", "goal = \"Missing braces\""]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn move_reorders_pending_entries() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+
+    let run = project.saga(&["move", "3", "--before", "2"]);
+
+    assert_eq!(run.code, 0);
+    assert!(status_line(&project, 2).ends_with("2. Pass the third"));
+    assert!(status_line(&project, 3).ends_with("3. Pass the second"));
+  }
+
+  #[test]
+  fn move_of_the_active_entry_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+
+    let run = project.saga(&["move", "1", "--after", "3"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn move_of_a_passed_entry_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["move", "1", "--after", "3"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn move_before_the_active_entry_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["move", "3", "--before", "2"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn label_sets_and_removes_a_group() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+
+    let labeled = project.saga(&["label", "2", "later"]);
+    let shown = project.saga(&["status"]).text;
+    project.saga(&["label", "2", ""]);
+
+    assert_eq!(labeled.code, 0);
+    assert_eq!(line_above(&shown, "2. Pass the second"), "group: later");
+    assert!(!project.saga(&["status"]).text.contains("group:"));
+  }
+
+  #[test]
+  fn the_agent_stays_on_its_chapter_when_entries_are_added_after_it() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    project.saga(&["advance"]);
+
+    project.saga(&["add", "--after", "2", VERDICT_TABLE]);
+
+    assert!(project.saga(&["current"]).text.contains("goal: Pass the second"));
+  }
+
+  #[test]
+  fn a_hand_inserted_entry_before_the_active_one_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    project.saga(&["advance"]);
+    project.saga(&["label", "3", "last"]);
+    let file = project.read("sagas/three.toml");
+    let inserted = file.replacen("[[chapter]]", "[[chapter]]\ngoal = \"Sneak in\"\ncheck = { kind = \"verdict\" }\n\n[[chapter]]", 1);
+    project.write("sagas/three.toml", &inserted);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_edit_to_a_passed_include_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write(
+      "sagas/wrapper.toml",
+      r#"name = "Wrapper"
+
+[[chapter]]
+saga = "two"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+"#,
+    );
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "wrapper"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+    project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replace("Write the first file", "Write the opening file"));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn chapters_appended_to_the_last_passed_include_reopen_it_and_restart_the_entry_after_it() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "exit 0" }"#));
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"one\"\n\n[[chapter]]\nsaga = \"reviews\"\n");
+    project.saga(&["start", "wrapper"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.saga(&["verdict", "clean"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.saga(&["verdict", "clean"]);
+    let pass = r#"{ kind = "command", run = "exit 0" }"#;
+    let grown = format!("{}\n[[chapter]]\ngoal = \"Pass the new one\"\ncheck = {}\n", one_chapter(pass), pass);
+    project.write("sagas/one.toml", &grown);
+
+    let reopened = project.saga(&["current"]);
+    let advanced = project.saga(&["advance"]);
+
+    assert!(reopened.text.starts_with("Wrapper: chapter 2 of 4"), "{}", reopened.text);
+    assert!(reopened.text.contains("goal: Pass the new one"));
+    assert_eq!(advanced.code, 0);
+    assert!(advanced.text.starts_with("Wrapper: chapter 3 of 4"), "{}", advanced.text);
+    assert!(advanced.text.contains("goal: Review the first draft"));
+    assert!(advanced.text.ends_with("next: ask your reviewer to run saga verdict, never recording a verdict yourself, then run saga advance\n"));
+  }
+
+  #[test]
+  fn chapters_appended_to_the_last_passed_include_with_the_active_entry_deleted_exit_2() {
+    let project = Project::new();
+    let pass = r#"{ kind = "command", run = "exit 0" }"#;
+    project.write("sagas/one.toml", &one_chapter(pass));
+    let included = "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"one\"\n";
+    project.write("sagas/wrapper.toml", &format!("{}\n[[chapter]]\nid = \"b\"\ngoal = \"Review it\"\ncheck = {{ kind = \"verdict\" }}\n", included));
+    project.saga(&["start", "wrapper"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/one.toml", &format!("{}\n[[chapter]]\ngoal = \"Pass the new one\"\ncheck = {}\n", one_chapter(pass), pass));
+    project.write("sagas/wrapper.toml", included);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_passed_field_rewritten_to_move_text_across_a_field_boundary_exits_2() {
+    let project = Project::new();
+    let before = "name = \"Split\"\n\n[[chapter]]\ngoal = \"g\\u0000file x must exist\"\ncheck = { kind = \"file\", path = \"y\" }\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\n";
+    project.write("sagas/split.toml", before);
+    project.write("y", "");
+    project.saga(&["start", "split"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/split.toml", &before.replace("g\\u0000file x must exist", "g").replace("\"y\"", "\"x must exist\\u0000file y\""));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn chapters_appended_to_an_earlier_passed_include_exit_2() {
+    let project = Project::new();
+    let pass = r#"{ kind = "command", run = "exit 0" }"#;
+    project.write("sagas/one.toml", &one_chapter(pass));
+    let wrapper = format!(
+      "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"one\"\n\n[[chapter]]\ngoal = \"Pass the middle\"\ncheck = {}\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = {{ kind = \"verdict\" }}\n",
+      pass
+    );
+    project.write("sagas/wrapper.toml", &wrapper);
+    project.saga(&["start", "wrapper"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/one.toml", &format!("{}\n[[chapter]]\ngoal = \"Pass again\"\ncheck = {}\n", one_chapter(pass), pass));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_edit_to_an_earlier_worked_chapter_of_the_active_include_exits_2() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"two\"\n");
+    project.write("first.txt", "");
+    project.saga(&["start", "wrapper"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replacen("first.txt\" }", "other.txt\" }", 1));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_chapter_sharing_the_active_goal_inserted_before_it_with_another_check_exits_2() {
+    let project = Project::new();
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"reviews\"\n");
+    project.saga(&["start", "wrapper"]);
+    project.saga(&["verdict", "clean"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    let inserted = REVIEW_TWICE.replacen(
+      "[[chapter]]\ngoal = \"Review the second draft\"",
+      "[[chapter]]\ngoal = \"Review the second draft\"\ncheck = { kind = \"command\", run = \"exit 0\" }\n\n[[chapter]]\ngoal = \"Review the second draft\"",
+      1,
+    );
+    project.write("sagas/reviews.toml", &inserted);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_edit_to_a_pending_chapter_of_the_active_include_takes_effect() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"two\"\n");
+    project.saga(&["start", "wrapper"]);
+    project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replace("Write the second file", "Write the ready file"));
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("  locked  2. Write the ready file"));
+  }
+
+  #[test]
+  fn a_missing_active_id_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["label", "3", "last"]).code, 0);
+    let file = project.read("sagas/three.toml");
+    let active_id = String::from(file.lines().filter(|line| line.starts_with("id = ")).nth(1).unwrap());
+    project.write("sagas/three.toml", &file.replacen(&active_id, "id = \"renamed\"", 1));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_missing_passed_id_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["label", "3", "last"]).code, 0);
+    let file = project.read("sagas/three.toml");
+    let passed_id = String::from(file.lines().find(|line| line.starts_with("id = ")).unwrap());
+    project.write("sagas/three.toml", &file.replacen(&passed_id, "id = \"renamed\"", 1));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn a_passed_entry_moved_by_hand_after_the_active_one_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["label", "3", "last"]).code, 0);
+    let file = project.read("sagas/three.toml");
+    let entries: Vec<&str> = file.split("[[chapter]]").collect();
+    let moved = format!("{}[[chapter]]{}[[chapter]]{}[[chapter]]{}", entries[0], entries[2], entries[1], entries[3]);
+    project.write("sagas/three.toml", &moved);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn an_id_starting_with_at_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", &THREE_PASSING.replacen("goal = \"Pass the first\"", "id = \"@1\"\ngoal = \"Pass the first\"", 1));
+
+    let run = project.saga(&["start", "three"]);
+
+    assert_eq!(run.code, 2);
+  }
+
+  #[test]
+  fn start_and_advance_never_write_the_saga_file() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+
+    project.saga(&["start", "three"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    assert_eq!(project.read("sagas/three.toml"), THREE_PASSING);
+  }
+
+  #[test]
+  fn add_with_saga_changes_only_that_saga() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project.saga(&["verdict", "--saga", "reviews", "clean"]);
+    assert_eq!(project.saga(&["advance", "--saga", "reviews"]).code, 0);
+    project.saga(&["start", "three"]);
+    let neighbor_file = project.read("sagas/reviews.toml");
+    let neighbor_state = project.read(".saga/state/reviews.toml");
+
+    let run = project.saga(&["add", "--saga", "three", "--after", "3", VERDICT_TABLE]);
+
+    assert_eq!(run.code, 0);
+    assert!(project.saga(&["status", "--saga", "three"]).text.contains("4. Review the middle"));
+    assert_eq!(project.read("sagas/reviews.toml"), neighbor_file);
+    assert_eq!(project.read(".saga/state/reviews.toml"), neighbor_state);
+  }
+
+  #[test]
+  fn a_bare_reorganizing_command_with_several_running_exits_2() {
+    let commands: Vec<Vec<&str>> = vec![vec!["add", "--after", "2", VERDICT_TABLE], vec!["move", "2", "--after", "1"], vec!["label", "2", "later"]];
+    for command in commands {
+      let project = Project::new();
+      project.write("sagas/three.toml", THREE_PASSING);
+      project.write("sagas/reviews.toml", REVIEW_TWICE);
+      project.saga(&["start", "three"]);
+      project.saga(&["start", "reviews"]);
+
+      let run = project.saga(&command);
+
+      assert_eq!(run.code, 2, "{:?}", command);
+      assert_eq!(project.read("sagas/three.toml"), THREE_PASSING, "{:?}", command);
+      assert_eq!(project.read("sagas/reviews.toml"), REVIEW_TWICE, "{:?}", command);
+    }
+  }
+
+  #[test]
+  fn move_after_places_the_entry_after_the_named_one() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+
+    let run = project.saga(&["move", "2", "--after", "3"]);
+
+    assert_eq!(run.code, 0);
+    assert!(status_line(&project, 2).ends_with("2. Pass the third"));
+    assert!(status_line(&project, 3).ends_with("3. Pass the second"));
+  }
+
+  #[test]
+  fn moving_a_chapter_of_an_include_moves_the_whole_include() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    let first = "name = \"Wrapper\"\n\n[[chapter]]\ngoal = \"Start here\"\ncheck = { kind = \"verdict\" }\n";
+    let wrapper = format!(
+      "{}\n[[chapter]]\nsaga = \"two\"\n\n[[chapter]]\ngoal = \"Write the closing file\"\ncheck = {{ kind = \"file\", path = \"closing.txt\" }}\n",
+      first
+    );
+    project.write("sagas/wrapper.toml", &wrapper);
+    project.saga(&["start", "wrapper"]);
+
+    let run = project.saga(&["move", "3", "--after", "4"]);
+
+    assert_eq!(run.code, 0);
+    assert!(status_line(&project, 2).ends_with("2. Write the closing file"));
+    assert!(status_line(&project, 3).ends_with("3. Write the first file"));
+    assert!(status_line(&project, 4).ends_with("4. Write the second file"));
+    assert_eq!(project.read("sagas/two.toml"), TWO_FILE_CHAPTERS);
+  }
+
+  #[test]
+  fn labeling_a_chapter_of_an_include_labels_the_whole_include() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"two\"\n");
+    project.saga(&["start", "wrapper"]);
+
+    project.saga(&["label", "2", "files"]);
+
+    let shown = project.saga(&["status"]).text;
+    assert_eq!(line_above(&shown, "1. Write the first file"), "group: files");
+    assert!(!shown.contains("group: Two"));
+    assert_eq!(project.read("sagas/two.toml"), TWO_FILE_CHAPTERS);
+  }
+
+  #[test]
+  fn chapters_appended_to_a_complete_sagas_include_reopen_it() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"two\"\n");
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "wrapper"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+    let grown = format!("{}\n[[chapter]]\ngoal = \"Write the third file\"\ncheck = {{ kind = \"file\", path = \"third.txt\" }}\n", TWO_FILE_CHAPTERS);
+    project.write("sagas/two.toml", &grown);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 1);
+    assert!(project.saga(&["current"]).text.starts_with("Wrapper: chapter 3 of 3"));
+  }
+
+  #[test]
+  fn an_advance_whose_saga_was_reorganized_during_its_check_exits_2() {
+    let project = Project::new();
+    let adding = format!("'{}' add --after 1 '{{ goal = \\\"Late\\\", check = {{ kind = \\\"verdict\\\" }} }}'", env!("CARGO_BIN_EXE_saga"));
+    let saga = format!(
+      "name = \"Slow\"\n\n[[chapter]]\ngoal = \"Reorganize\"\ncheck = {{ kind = \"command\", run = \"{}\" }}\n\n[[chapter]]\ngoal = \"Then this\"\ncheck = {{ kind = \"verdict\" }}\n",
+      adding
+    );
+    project.write("sagas/slow.toml", &saga);
+    project.saga(&["start", "slow"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2);
+    assert!(project.saga(&["current"]).text.contains("goal: Reorganize"));
+  }
+
+  #[test]
+  fn an_advance_whose_pending_check_was_edited_during_its_check_exits_2() {
+    let project = Project::new();
+    // The edit lives in a script, so the active chapter's own check text never holds the pattern it rewrites.
+    project.write("edit.sh", "sed -i s/second-before/second-after/ sagas/slow.toml\n");
+    let saga = "name = \"Slow\"\n\n[[chapter]]\ngoal = \"Edit\"\ncheck = { kind = \"command\", run = \"sh edit.sh\" }\n\n[[chapter]]\ngoal = \"Then this\"\ncheck = { kind = \"file\", path = \"second-before\" }\n";
+    project.write("sagas/slow.toml", saga);
+    project.saga(&["start", "slow"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(project.read("sagas/slow.toml"), saga.replace("second-before", "second-after"));
+    assert_eq!(run.code, 2);
+    let current = project.saga(&["current"]);
+    assert_eq!(current.code, 0);
+    assert!(current.text.contains("goal: Edit"));
+  }
+
+  #[test]
+  fn a_state_from_before_ids_keeps_its_progress_and_never_writes_the_saga_file() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.write(".saga/state/three.toml", "saga = \"sagas/three.toml\"\nrun = 1\nchapter = 1\ncomplete = false\n");
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.starts_with("Three: chapter 2 of 3"));
+    assert_eq!(project.read("sagas/three.toml"), THREE_PASSING);
+    assert!(!project.read(".saga/state/three.toml").contains("chapter ="));
+  }
+
+  #[test]
+  fn a_state_from_before_ids_is_rewritten_only_under_the_lock() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    let old = "saga = \"sagas/three.toml\"\nrun = 1\nchapter = 1\ncomplete = false\n";
+    project.write(".saga/state/three.toml", old);
+    project.write(".saga/lock", "");
+
+    let lock = fs::OpenOptions::new().write(true).open(project.root.join(".saga/lock")).unwrap();
+    lock.lock().unwrap();
+    let reading = project.spawn(&["current"]);
+    let pid = reading.id();
+    assert!(wait_until(|| holds_open(pid, &project.root.join(".saga/lock"))));
+    let early = project.read(".saga/state/three.toml");
+    drop(lock);
+    let read = Run::from(reading.wait_with_output().unwrap());
+
+    assert_eq!(early, old);
+    assert!(read.text.starts_with("Three: chapter 2 of 3"));
+    assert!(!project.read(".saga/state/three.toml").contains("chapter ="));
+  }
+
+  #[test]
+  fn a_complete_state_from_before_ids_whose_saga_grew_reopens() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.write(".saga/state/three.toml", "saga = \"sagas/three.toml\"\nrun = 1\nchapter = 2\ncomplete = true\n");
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.starts_with("Three: chapter 3 of 3"));
+  }
+
+  #[test]
+  fn a_complete_state_from_before_ids_at_the_end_stays_complete() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.write(".saga/state/three.toml", "saga = \"sagas/three.toml\"\nrun = 1\nchapter = 3\ncomplete = true\n");
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 0);
+    assert!(!project.read(".saga/state/three.toml").contains("chapter ="));
+  }
+
+  #[test]
+  fn a_complete_state_from_before_ids_past_the_end_stays_complete() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.write(".saga/state/three.toml", "saga = \"sagas/three.toml\"\nrun = 1\nchapter = 5\ncomplete = true\n");
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 0);
+    assert_eq!(project.read("sagas/three.toml"), THREE_PASSING);
+  }
+
+  #[test]
+  fn an_unfinished_state_from_before_ids_at_the_end_exits_2_writing_nothing() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    let old = "saga = \"sagas/three.toml\"\nrun = 1\nchapter = 3\ncomplete = false\n";
+    project.write(".saga/state/three.toml", old);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+    assert_eq!(project.read(".saga/state/three.toml"), old);
+    assert_eq!(project.read("sagas/three.toml"), THREE_PASSING);
+  }
+
+  #[test]
+  fn an_unfinished_state_from_before_ids_past_the_end_exits_2_writing_nothing() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    let old = "saga = \"sagas/three.toml\"\nrun = 1\nchapter = 5\ncomplete = false\n";
+    project.write(".saga/state/three.toml", old);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2);
+    assert_eq!(project.read(".saga/state/three.toml"), old);
+    assert_eq!(project.read("sagas/three.toml"), THREE_PASSING);
+  }
+}
+
+mod held {
+  use super::*;
+
+  // HOLD_AFTER in src/main.rs: the failing advance that brings a chapter's count to it holds the chapter.
+  const HOLD_AFTER: usize = 3;
+
+  const USER_THEN_FILE: &str = "name = \"Shown\"\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+
+  const FILE_THEN_USER: &str = "name = \"Shown\"\n\n[[chapter]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n";
+
+  const FAIL_THEN_FILE: &str =
+    "name = \"Stuck\"\n\n[[chapter]]\ngoal = \"Write the fixed file\"\ncheck = { kind = \"file\", path = \"fixed.txt\" }\n\n[[chapter]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+
+  const USER_THEN_REVIEW: &str = "name = \"Reviewed\"\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\n";
+
+  // An include whose first chapter only the user passes, followed by a chapter of its own.
+  const PAIR: &str = "name = \"Pair\"\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+
+  // PAIR included, then a chapter of the including saga's own.
+  const PAIR_THEN_LAST: &str = "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"pair\"\n\n[[chapter]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+
+  fn status_line(project: &Project, saga: &str, number: usize) -> String {
+    let text = project.saga(&["status", "--saga", saga]).text;
+    let wanted = format!(" {}. ", number);
+    String::from(text.lines().find(|line| line.starts_with("  ") && line.contains(&wanted)).unwrap_or(""))
+  }
+
+  // Fails the active chapter's check until the advance that holds it.
+  fn hold_by_failing(project: &Project) -> Run {
+    for _ in 1..HOLD_AFTER {
+      assert_eq!(project.saga(&["advance"]).code, 1);
+    }
+    project.saga(&["advance"])
+  }
+
+  // Starts `shown` from FILE_THEN_USER and works it until only its held second chapter is left.
+  fn start_held_only(project: &Project) {
+    project.write("sagas/shown.toml", FILE_THEN_USER);
+    project.write("done.txt", "");
+    project.saga(&["start", "shown"]);
+    project.saga(&["advance", "--saga", "shown"]);
+    project.saga(&["advance", "--saga", "shown"]);
+    assert!(status_line(project, "shown", 2).starts_with("  held    2. Show the user"));
+  }
+
+  mod holding {
+    use super::*;
+
+    #[test]
+    fn advance_holds_a_user_chapter_without_a_clean_verdict_and_unlocks_the_next() {
+      let project = Project::new();
+      project.write("sagas/shown.toml", USER_THEN_FILE);
+      project.saga(&["start", "shown"]);
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0);
+      assert!(run.text.starts_with("held chapter 1: by user\n"), "{}", run.text);
+      assert!(run.text.contains("goal: Write the done file"));
+    }
+
+    #[test]
+    fn advance_passes_a_user_chapter_with_a_clean_verdict() {
+      let project = Project::new();
+      project.write("sagas/shown.toml", USER_THEN_FILE);
+      project.saga(&["start", "shown"]);
+      project.saga(&["verdict", "clean"]);
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0);
+      assert!(!run.text.contains("held"));
+      assert!(status_line(&project, "shown", 1).starts_with("  passed "));
+    }
+
+    #[test]
+    fn by_user_on_a_check_that_is_not_a_verdict_exits_2_before_any_state() {
+      let project = Project::new();
+      project.write(
+        "sagas/bad.toml",
+        r#"name = "Bad"
+
+[[chapter]]
+goal = "Pass"
+check = { kind = "command", run = "exit 0" }
+by = "user"
+"#,
+      );
+      project.write("sagas/good.toml", "name = \"Good\"\n\n[[chapter]]\ngoal = \"Pass\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n");
+      assert_eq!(project.saga(&["start", "good"]).code, 0);
+
+      let run = project.saga(&["start", "bad"]);
+
+      assert_eq!(run.code, 2);
+      assert!(!project.root.join(".saga/state/bad.toml").exists());
+    }
+
+    #[test]
+    fn holding_the_last_chapter_prints_the_held_block() {
+      let project = Project::new();
+      project.write("sagas/shown.toml", FILE_THEN_USER);
+      project.write("done.txt", "");
+      project.saga(&["start", "shown"]);
+      project.saga(&["advance"]);
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0);
+      let expected = "held chapter 2: by user\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held chapters wait on the user, who passes them with saga verdict --chapter or saga advance --chapter\nskill: read saga's SKILL.md before acting on this output\ndon't: run saga accept, saga verdict --chapter or saga advance --chapter yourself\nnext: tell the user these chapters wait on them, then stop\n";
+      assert_eq!(run.text, expected);
+    }
+
+    #[test]
+    fn a_held_child_of_an_include_stays_held_while_the_next_child_and_later_entries_are_worked() {
+      let project = Project::new();
+      project.write("sagas/pair.toml", PAIR);
+      project.write("sagas/wrapper.toml", PAIR_THEN_LAST);
+      project.saga(&["start", "wrapper"]);
+      assert!(project.saga(&["advance"]).text.starts_with("held chapter 1: by user\n"));
+      assert!(status_line(&project, "wrapper", 2).starts_with("  active "));
+      project.write("done.txt", "");
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0);
+      assert!(run.text.contains("goal: Write the last file"));
+      assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
+      assert!(status_line(&project, "wrapper", 2).starts_with("  passed "));
+    }
+  }
+
+  mod failures {
+    use super::*;
+
+    #[test]
+    fn a_failing_check_whose_saga_restarted_meanwhile_exits_2_counting_nothing() {
+      let project = Project::new();
+      let restart = format!("'{}' start --force stuck; exit 1", env!("CARGO_BIN_EXE_saga"));
+      project.write("sagas/stuck.toml", &one_chapter(&format!("{{ kind = \"command\", run = \"{}\" }}", restart)));
+      project.saga(&["start", "stuck"]);
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(!project.read(".saga/state/stuck.toml").contains("failures"));
+    }
+
+    #[test]
+    fn a_failing_advance_below_hold_after_exits_1() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", FAIL_THEN_FILE);
+      project.saga(&["start", "stuck"]);
+      for _ in 2..HOLD_AFTER {
+        assert_eq!(project.saga(&["advance"]).code, 1);
+      }
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 1);
+      assert!(status_line(&project, "stuck", 1).starts_with("  active "));
+    }
+
+    #[test]
+    fn the_failing_advance_reaching_hold_after_holds_a_file_chapter() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", FAIL_THEN_FILE);
+      project.saga(&["start", "stuck"]);
+
+      let run = hold_by_failing(&project);
+
+      assert_eq!(run.code, 0);
+      assert!(run.text.starts_with("held chapter 1: fixed.txt is not a file\n"), "{}", run.text);
+      assert!(run.text.contains("goal: Write the done file"));
+      assert!(status_line(&project, "stuck", 1).starts_with("  held   "));
+    }
+
+    #[test]
+    fn the_failing_advance_reaching_hold_after_holds_a_command_chapter() {
+      let project = Project::new();
+      let failing = "name = \"Stuck\"\n\n[[chapter]]\ngoal = \"Pass the command\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n";
+      project.write("sagas/stuck.toml", &format!("{}\n[[chapter]]\ngoal = \"Review it\"\ncheck = {{ kind = \"verdict\" }}\n", failing));
+      project.saga(&["start", "stuck"]);
+
+      let run = hold_by_failing(&project);
+
+      assert_eq!(run.code, 0);
+      assert!(run.text.starts_with("held chapter 1: `exit 1` exited with "), "{}", run.text);
+      assert!(run.text.contains("goal: Review it"));
+    }
+
+    #[test]
+    fn missing_and_dirty_verdicts_count_toward_a_hold_while_reads_and_recording_never_change_the_count() {
+      let project = Project::new();
+      project.write("sagas/reviews.toml", REVIEW_TWICE);
+      project.saga(&["start", "reviews"]);
+      assert_eq!(project.saga(&["advance"]).code, 1);
+      project.saga(&["current"]);
+      project.saga(&["status"]);
+      project.saga(&["list"]);
+      project.saga(&["verdict", "dirty", "first round"]);
+      assert_eq!(project.saga(&["advance"]).code, 1);
+      project.saga(&["verdict", "clean"]);
+      project.saga(&["verdict", "dirty", "second round"]);
+      project.saga(&["current"]);
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0);
+      assert!(run.text.starts_with("held chapter 1: the reviewer's verdict is dirty: second round\n"), "{}", run.text);
+      assert!(run.text.contains("goal: Review the second draft"));
+    }
+
+    #[test]
+    fn the_count_clears_when_the_chapter_passes() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", FAIL_THEN_FILE);
+      project.saga(&["start", "stuck"]);
+      for _ in 1..HOLD_AFTER {
+        project.saga(&["advance"]);
+      }
+      project.write("fixed.txt", "");
+      assert_eq!(project.saga(&["advance"]).code, 0);
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 1);
+    }
+
+    #[test]
+    fn the_count_clears_when_the_chapter_is_held() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", FAIL_THEN_FILE);
+      project.saga(&["start", "stuck"]);
+      assert!(hold_by_failing(&project).text.starts_with("held chapter 1: "));
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 1);
+      assert!(status_line(&project, "stuck", 2).starts_with("  active "));
+    }
+
+    #[test]
+    fn starting_over_clears_the_count() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", FAIL_THEN_FILE);
+      project.saga(&["start", "stuck"]);
+      for _ in 1..HOLD_AFTER {
+        project.saga(&["advance"]);
+      }
+      project.saga(&["start", "--force", "stuck"]);
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 1);
+    }
+  }
+
+  mod lifecycle {
+    use super::*;
+
+    #[test]
+    fn status_exits_1_while_a_saga_with_a_held_chapter_still_has_an_active_one() {
+      let project = Project::new();
+      project.write("sagas/shown.toml", USER_THEN_FILE);
+      project.saga(&["start", "shown"]);
+      project.saga(&["advance"]);
+
+      let run = project.saga(&["status", "--saga", "shown"]);
+
+      assert_eq!(run.code, 1);
+      assert!(status_line(&project, "shown", 1).starts_with("  held    1. Show the user"));
+    }
+
+    #[test]
+    fn status_exits_3_once_only_held_chapters_are_left() {
+      let project = Project::new();
+      start_held_only(&project);
+
+      let run = project.saga(&["status", "--saga", "shown"]);
+
+      assert_eq!(run.code, 3);
+    }
+
+    #[test]
+    fn current_on_a_held_saga_prints_the_held_block() {
+      let project = Project::new();
+      start_held_only(&project);
+
+      let run = project.saga(&["current", "--saga", "shown"]);
+
+      assert_eq!(run.code, 0);
+      let expected = "Shown: held\nheld: 2. Show the user (by user)\n\nhint: held chapters wait on the user, who passes them with saga verdict --chapter or saga advance --chapter\nskill: read saga's SKILL.md before acting on this output\ndon't: run saga accept, saga verdict --chapter or saga advance --chapter yourself\nnext: tell the user these chapters wait on them, then stop\n";
+      assert_eq!(run.text, expected);
+    }
+
+    #[test]
+    fn list_prints_held_for_a_held_saga() {
+      let project = Project::new();
+      start_held_only(&project);
+
+      let run = project.saga(&["list"]);
+
+      assert_eq!(without_runs(&run.text), "shown held\n");
+    }
+
+    #[test]
+    fn bare_status_exits_1_while_any_saga_is_in_progress_beside_a_held_one() {
+      let project = Project::new();
+      start_held_only(&project);
+      project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+      project.saga(&["start", "two"]);
+
+      let run = project.saga(&["status"]);
+
+      assert_eq!(run.code, 1);
+    }
+
+    #[test]
+    fn bare_status_exits_3_with_only_held_and_complete_sagas() {
+      let project = Project::new();
+      start_held_only(&project);
+      project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+      project.write("first.txt", "");
+      project.write("second.txt", "");
+      project.saga(&["start", "two"]);
+      project.saga(&["advance", "--saga", "two"]);
+      project.saga(&["advance", "--saga", "two"]);
+
+      let run = project.saga(&["status"]);
+
+      assert_eq!(run.code, 3);
+    }
+
+    #[test]
+    fn bare_current_prints_in_progress_blocks_before_held_ones() {
+      let project = Project::new();
+      start_held_only(&project);
+      // Named to sort after the held `shown`, so name order alone would print the held block first.
+      project.write("sagas/zeta.toml", REVIEW_TWICE);
+      project.saga(&["start", "zeta"]);
+
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.starts_with("Reviews: chapter 1 of 2\n"), "{}", run.text);
+      let held_block = "\n\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held chapters wait on the user, who passes them with saga verdict --saga shown --chapter or saga advance --saga shown --chapter\nskill: read saga's SKILL.md before acting on this output\ndon't: run saga accept --saga shown, saga verdict --saga shown --chapter or saga advance --saga shown --chapter yourself\nnext: tell the user these chapters wait on them, then stop\n";
+      assert!(run.text.ends_with(held_block), "{}", run.text);
+    }
+
+    #[test]
+    fn bare_advance_with_only_a_held_saga_prints_its_held_block() {
+      let project = Project::new();
+      start_held_only(&project);
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0);
+      assert!(run.text.starts_with("Shown: held\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn bare_advance_and_verdict_act_on_the_one_in_progress_saga_beside_a_held_one() {
+      let project = Project::new();
+      start_held_only(&project);
+      let held_state = project.read(".saga/state/shown.toml");
+      project.write("sagas/reviews.toml", REVIEW_TWICE);
+      project.saga(&["start", "reviews"]);
+
+      let verdict = project.saga(&["verdict", "clean"]);
+      let advance = project.saga(&["advance"]);
+
+      assert_eq!(verdict.code, 0);
+      assert_eq!(advance.code, 0);
+      assert!(advance.text.contains("goal: Review the second draft"));
+      assert_eq!(project.read(".saga/state/shown.toml"), held_state);
+    }
+
+    #[test]
+    fn start_without_force_refuses_a_held_saga_and_with_force_starts_it_over() {
+      let project = Project::new();
+      start_held_only(&project);
+      let held_state = project.read(".saga/state/shown.toml");
+
+      let refused = project.saga(&["start", "shown"]);
+      let unchanged = project.read(".saga/state/shown.toml");
+      let forced = project.saga(&["start", "--force", "shown"]);
+
+      assert_eq!(refused.code, 2);
+      assert_eq!(unchanged, held_state);
+      assert_eq!(forced.code, 0);
+      assert!(status_line(&project, "shown", 1).starts_with("  active "));
+    }
+
+    #[test]
+    fn drop_without_force_refuses_a_held_saga_and_with_force_drops_it() {
+      let project = Project::new();
+      start_held_only(&project);
+      let held_state = project.read(".saga/state/shown.toml");
+
+      let refused = project.saga(&["drop", "shown"]);
+      let unchanged = project.read(".saga/state/shown.toml");
+      let forced = project.saga(&["drop", "--force", "shown"]);
+
+      assert_eq!(refused.code, 2);
+      assert_eq!(unchanged, held_state);
+      assert_eq!(forced.code, 0);
+      assert!(!project.root.join(".saga/state/shown.toml").exists());
+    }
+  }
+
+  mod resolving {
+    use super::*;
+
+    #[test]
+    fn a_held_retry_whose_saga_changed_meanwhile_exits_2_keeping_the_hold() {
+      let project = Project::new();
+      let saga = "name = \"Stuck\"\n\n[[chapter]]\ngoal = \"Pass the script\"\ncheck = { kind = \"command\", run = \"sh check.sh\" }\n\n[[chapter]]\ngoal = \"Write the next file\"\ncheck = { kind = \"file\", path = \"next.txt\" }\n\n[[chapter]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+      project.write("sagas/stuck.toml", saga);
+      project.write("check.sh", "exit 1\n");
+      project.saga(&["start", "stuck"]);
+      assert_eq!(hold_by_failing(&project).code, 0);
+      let edited = saga.replace("Write the last file", "Write the final file");
+      project.write("edited.toml", &edited);
+      project.write("check.sh", "cp edited.toml sagas/stuck.toml\nexit 0\n");
+
+      let run = project.saga(&["advance", "--chapter", "1"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(status_line(&project, "stuck", 1).starts_with("  held"), "{}", status_line(&project, "stuck", 1));
+    }
+
+    #[test]
+    fn a_clean_verdict_on_the_last_held_chapter_completes_a_saga_with_no_active_chapter() {
+      let project = Project::new();
+      start_held_only(&project);
+
+      let run = project.saga(&["verdict", "--chapter", "2", "clean"]);
+
+      assert_eq!(run.code, 0);
+      assert_eq!(without_runs(&project.saga(&["list"]).text), "shown complete\n");
+      assert_eq!(project.saga(&["status"]).code, 0);
+    }
+
+    #[test]
+    fn a_clean_verdict_on_a_held_chapter_leaves_the_active_chapter_in_progress() {
+      let project = Project::new();
+      project.write("sagas/shown.toml", USER_THEN_FILE);
+      project.saga(&["start", "shown"]);
+      project.saga(&["advance"]);
+
+      let run = project.saga(&["verdict", "--chapter", "1", "clean"]);
+
+      assert_eq!(run.code, 0);
+      assert!(status_line(&project, "shown", 1).starts_with("  passed "));
+      assert!(status_line(&project, "shown", 2).starts_with("  active "));
+      assert_eq!(project.saga(&["status"]).code, 1);
+    }
+
+    #[test]
+    fn a_held_chapter_retries_against_its_own_dirty_verdict_not_the_active_clean_one() {
+      let project = Project::new();
+      project.write("sagas/reviewed.toml", USER_THEN_REVIEW);
+      project.saga(&["start", "reviewed"]);
+      project.saga(&["advance"]);
+      project.saga(&["verdict", "clean"]);
+      assert_eq!(project.saga(&["verdict", "--chapter", "1", "dirty", "the colors are off"]).code, 0);
+
+      let retry = project.saga(&["advance", "--chapter", "1"]);
+
+      assert_eq!(retry.code, 1);
+      assert!(retry.text.starts_with("not yet: the reviewer's verdict is dirty: the colors are off"), "{}", retry.text);
+      assert!(status_line(&project, "reviewed", 1).starts_with("  held   "));
+      assert!(!project.saga(&["current"]).text.contains("dirty verdict:"));
+      assert_eq!(project.saga(&["advance"]).code, 0);
+      assert_eq!(project.saga(&["status"]).code, 3);
+    }
+
+    #[test]
+    fn held_verdicts_and_retries_never_touch_the_active_chapters_count_or_verdict() {
+      let project = Project::new();
+      project.write("sagas/reviewed.toml", USER_THEN_REVIEW);
+      project.saga(&["start", "reviewed"]);
+      project.saga(&["advance"]);
+      project.saga(&["verdict", "dirty", "needs work"]);
+      for _ in 1..HOLD_AFTER {
+        assert_eq!(project.saga(&["advance"]).code, 1);
+        assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+      }
+      assert_eq!(project.saga(&["verdict", "--chapter", "1", "dirty", "not yet"]).code, 0);
+      assert_eq!(project.saga(&["advance", "--chapter", "1"]).code, 1);
+      assert_eq!(project.saga(&["verdict", "--chapter", "1", "clean"]).code, 0);
+      assert!(project.saga(&["current"]).text.contains("dirty verdict: needs work"));
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0);
+      assert!(run.text.starts_with("held chapter 2: the reviewer's verdict is dirty: needs work\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn advance_chapter_passes_a_held_chapter_whose_check_now_passes() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", FAIL_THEN_FILE);
+      project.saga(&["start", "stuck"]);
+      hold_by_failing(&project);
+      project.write("fixed.txt", "");
+
+      let run = project.saga(&["advance", "--chapter", "1"]);
+
+      assert_eq!(run.code, 0);
+      assert_eq!(run.text.lines().next(), Some("passed chapter 1"));
+      assert!(status_line(&project, "stuck", 1).starts_with("  passed "));
+      assert!(status_line(&project, "stuck", 2).starts_with("  active "));
+    }
+
+    #[test]
+    fn advance_chapter_on_a_held_chapter_still_failing_exits_1_and_keeps_it_held() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", FAIL_THEN_FILE);
+      project.saga(&["start", "stuck"]);
+      hold_by_failing(&project);
+
+      let run = project.saga(&["advance", "--chapter", "1"]);
+
+      assert_eq!(run.code, 1);
+      assert!(run.text.starts_with("not yet: "));
+      assert!(status_line(&project, "stuck", 1).starts_with("  held   "));
+    }
+
+    #[test]
+    fn a_held_child_of_an_include_resolves_without_moving_the_active_chapter() {
+      let project = Project::new();
+      project.write("sagas/pair.toml", PAIR);
+      project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"pair\"\n");
+      project.saga(&["start", "wrapper"]);
+      project.saga(&["advance"]);
+      assert!(status_line(&project, "wrapper", 2).starts_with("  active "));
+
+      let run = project.saga(&["verdict", "--chapter", "1", "clean"]);
+
+      assert_eq!(run.code, 0);
+      assert!(status_line(&project, "wrapper", 1).starts_with("  passed "));
+      assert!(project.saga(&["current"]).text.contains("goal: Write the done file"));
+    }
+  }
+
+  mod targets {
+    use super::*;
+
+    #[test]
+    fn a_chapter_flag_naming_a_chapter_not_held_exits_2_writing_nothing() {
+      let project = Project::new();
+      project.write("sagas/shown.toml", USER_THEN_FILE);
+      project.saga(&["start", "shown"]);
+      project.saga(&["advance"]);
+      assert!(status_line(&project, "shown", 1).starts_with("  held   "));
+      let before = project.read(".saga/state/shown.toml");
+
+      let run = project.saga(&["advance", "--chapter", "2"]);
+
+      assert_eq!(run.code, 2);
+      assert_eq!(project.read(".saga/state/shown.toml"), before);
+    }
+
+    #[test]
+    fn a_chapter_flag_naming_no_chapter_exits_2_writing_nothing() {
+      let project = Project::new();
+      project.write("sagas/shown.toml", USER_THEN_FILE);
+      project.saga(&["start", "shown"]);
+      project.saga(&["advance"]);
+      assert!(status_line(&project, "shown", 1).starts_with("  held   "));
+      let before = project.read(".saga/state/shown.toml");
+
+      let run = project.saga(&["verdict", "--chapter", "9", "clean"]);
+
+      assert_eq!(run.code, 2);
+      assert_eq!(project.read(".saga/state/shown.toml"), before);
+    }
+
+    #[test]
+    fn a_chapter_verdict_on_a_held_chapter_not_checked_by_a_verdict_exits_2_writing_nothing() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", FAIL_THEN_FILE);
+      project.saga(&["start", "stuck"]);
+      assert!(hold_by_failing(&project).text.starts_with("held chapter 1: "));
+      let before = project.read(".saga/state/stuck.toml");
+
+      let run = project.saga(&["verdict", "--chapter", "1", "clean"]);
+
+      assert_eq!(run.code, 2);
+      assert_eq!(project.read(".saga/state/stuck.toml"), before);
+    }
+
+    #[test]
+    fn a_bare_chapter_flag_with_several_sagas_holding_exits_2_and_saga_names_one() {
+      let project = Project::new();
+      project.write("sagas/shown.toml", USER_THEN_FILE);
+      project.write("sagas/other.toml", USER_THEN_FILE);
+      project.saga(&["start", "shown"]);
+      project.saga(&["advance", "--saga", "shown"]);
+      project.saga(&["start", "other"]);
+      project.saga(&["advance", "--saga", "other"]);
+      assert!(status_line(&project, "shown", 1).starts_with("  held   "));
+      assert!(status_line(&project, "other", 1).starts_with("  held   "));
+      let shown = project.read(".saga/state/shown.toml");
+
+      let bare_verdict = project.saga(&["verdict", "--chapter", "1", "clean"]);
+      let bare_advance = project.saga(&["advance", "--chapter", "1"]);
+      let named_advance = project.saga(&["advance", "--saga", "other", "--chapter", "1"]);
+      let named_verdict = project.saga(&["verdict", "--saga", "other", "--chapter", "1", "clean"]);
+
+      assert_eq!(bare_verdict.code, 2);
+      assert_eq!(bare_advance.code, 2);
+      assert_eq!(named_advance.code, 1);
+      assert_eq!(named_verdict.code, 0);
+      assert!(status_line(&project, "other", 1).starts_with("  passed "));
+      assert_eq!(project.read(".saga/state/shown.toml"), shown);
+    }
+
+    #[test]
+    fn a_bare_chapter_flag_with_no_saga_holding_exits_2_writing_nothing() {
+      let project = Project::new();
+      project.write("sagas/reviews.toml", REVIEW_TWICE);
+      assert_eq!(project.saga(&["start", "reviews"]).code, 0);
+      let before = project.read(".saga/state/reviews.toml");
+
+      let run = project.saga(&["verdict", "--chapter", "1", "clean"]);
+
+      assert_eq!(run.code, 2);
+      assert_eq!(project.read(".saga/state/reviews.toml"), before);
+    }
+  }
+
+  mod edits {
+    use super::*;
+
+    #[test]
+    fn changing_by_on_a_held_chapter_exits_2() {
+      let project = Project::new();
+      project.write("sagas/shown.toml", USER_THEN_FILE);
+      project.saga(&["start", "shown"]);
+      project.saga(&["advance"]);
+      assert!(status_line(&project, "shown", 1).starts_with("  held   "));
+      project.write("sagas/shown.toml", &USER_THEN_FILE.replace("by = \"user\"\n", ""));
+
+      let run = project.saga(&["current"]);
+
+      assert_eq!(run.code, 2);
+    }
+
+    #[test]
+    fn a_missing_held_chapter_exits_2() {
+      let project = Project::new();
+      project.write("sagas/pair.toml", PAIR);
+      project.write("sagas/wrapper.toml", &PAIR_THEN_LAST.replace("saga = \"pair\"", "id = \"shown\"\nsaga = \"pair\""));
+      project.write("done.txt", "");
+      project.saga(&["start", "wrapper"]);
+      project.saga(&["advance"]);
+      project.saga(&["advance"]);
+      assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
+      project.write(
+        "sagas/wrapper.toml",
+        r#"name = "Wrapper"
+
+[[chapter]]
+goal = "Write the last file"
+check = { kind = "file", path = "last.txt" }
+"#,
+      );
+
+      let run = project.saga(&["current"]);
+
+      assert_eq!(run.code, 2);
+    }
+
+    #[test]
+    fn moving_an_entry_ahead_of_a_held_one_exits_2_writing_nothing() {
+      let project = Project::new();
+      let saga = format!("{}\n[[chapter]]\ngoal = \"Write the last file\"\ncheck = {{ kind = \"file\", path = \"last.txt\" }}\n", FILE_THEN_USER);
+      project.write("sagas/shown.toml", &saga);
+      project.write("done.txt", "");
+      project.saga(&["start", "shown"]);
+      project.saga(&["advance"]);
+      project.saga(&["advance"]);
+      assert!(status_line(&project, "shown", 2).starts_with("  held   "));
+      let before = project.read(".saga/state/shown.toml");
+
+      let run = project.saga(&["move", "3", "--before", "2"]);
+
+      assert_eq!(run.code, 2);
+      assert_eq!(project.read("sagas/shown.toml"), saga);
+      assert_eq!(project.read(".saga/state/shown.toml"), before);
+    }
+
+    #[test]
+    fn labeling_restamps_a_held_child_of_an_include_and_keeps_it_held() {
+      let project = Project::new();
+      project.write("sagas/pair.toml", PAIR);
+      project.write("sagas/wrapper.toml", PAIR_THEN_LAST);
+      project.saga(&["start", "wrapper"]);
+      project.saga(&["advance"]);
+
+      let run = project.saga(&["label", "3", "last"]);
+
+      assert_eq!(run.code, 0);
+      assert!(project.read("sagas/wrapper.toml").contains("id = \"c1\""));
+      assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
+      assert!(status_line(&project, "wrapper", 2).starts_with("  active "));
+      assert_eq!(project.saga(&["verdict", "--chapter", "1", "clean"]).code, 0);
+    }
+
+    #[test]
+    fn appending_to_a_passed_include_keeps_its_holds_and_drops_the_displaced_entrys() {
+      let project = Project::new();
+      project.write("sagas/pair.toml", PAIR);
+      project.write("sagas/other.toml", &PAIR.replace("done.txt", "other.txt"));
+      project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"pair\"\n\n[[chapter]]\nsaga = \"other\"\n");
+      project.write("done.txt", "");
+      project.saga(&["start", "wrapper"]);
+      project.saga(&["advance"]);
+      project.saga(&["advance"]);
+      project.saga(&["advance"]);
+      assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
+      assert!(status_line(&project, "wrapper", 3).starts_with("  held   "));
+      assert!(status_line(&project, "wrapper", 4).starts_with("  active "));
+      project.write("sagas/pair.toml", &format!("{}\n[[chapter]]\ngoal = \"Write the extra file\"\ncheck = {{ kind = \"file\", path = \"extra.txt\" }}\n", PAIR));
+
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.contains("goal: Write the extra file"), "{}", run.text);
+      assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
+      assert!(status_line(&project, "wrapper", 3).starts_with("  active "));
+      assert!(status_line(&project, "wrapper", 4).starts_with("  locked "));
+    }
+  }
+}
+
+mod gated {
+  use super::*;
+
+  // HOLD_AFTER in src/main.rs.
+  const HOLD_AFTER: usize = 3;
+
+  // Two file steps: reproduce, then fix.
+  const STEPS: &str = r#"name = "Steps"
+
+[[chapter]]
+goal = "Reproduce it"
+check = { kind = "file", path = "repro.txt" }
+
+[[chapter]]
+goal = "Fix it"
+check = { kind = "file", path = "fixed.txt" }
+"#;
+
+  // A review gated by STEPS, then a file chapter.
+  const GATED: &str = r#"name = "Gated"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+on_dirty = "steps"
+
+[[chapter]]
+goal = "Write the last file"
+check = { kind = "file", path = "last.txt" }
+"#;
+
+  // A plain review, then a file chapter.
+  const PLAIN: &str = r#"name = "Plain"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+
+[[chapter]]
+goal = "Write the last file"
+check = { kind = "file", path = "last.txt" }
+"#;
+
+  fn start_gated(project: &Project) {
+    project.write("sagas/steps.toml", STEPS);
+    project.write("sagas/gated.toml", GATED);
+    assert_eq!(project.saga(&["start", "gated"]).code, 0);
+  }
+
+  // Rejects the review once, entering the first fix step.
+  fn reject(project: &Project, reason: &str) -> Run {
+    assert_eq!(project.saga(&["verdict", "dirty", reason]).code, 0);
+    project.saga(&["advance"])
+  }
+
+  fn status_line(project: &Project, number: usize) -> String {
+    let text = project.saga(&["status"]).text;
+    let wanted = format!(" {}. ", number);
+    String::from(text.lines().find(|line| line.starts_with("  ") && !line.starts_with("    ") && line.contains(&wanted)).unwrap_or(""))
+  }
+
+  mod validation {
+    use super::*;
+
+    #[test]
+    fn a_verdict_step_exits_2() {
+      let project = Project::new();
+      project.write("sagas/steps.toml", "name = \"Steps\"\n\n[[chapter]]\ngoal = \"Ask\"\ncheck = { kind = \"verdict\" }\n");
+      project.write("sagas/gated.toml", GATED);
+
+      let run = project.saga(&["start", "gated"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+    }
+
+    #[test]
+    fn a_step_holding_by_exits_2() {
+      let project = Project::new();
+      project.write("sagas/steps.toml", &STEPS.replacen("path = \"repro.txt\" }\n", "path = \"repro.txt\" }\nby = \"user\"\n", 1));
+      project.write("sagas/gated.toml", GATED);
+
+      let run = project.saga(&["start", "gated"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+    }
+
+    #[test]
+    fn a_step_saga_naming_its_own_on_dirty_exits_2() {
+      let project = Project::new();
+      project.write("sagas/inner.toml", STEPS);
+      project.write("sagas/steps.toml", &format!("{}\n[[chapter]]\ngoal = \"Review the fix\"\ncheck = {{ kind = \"verdict\" }}\non_dirty = \"inner\"\n", STEPS));
+      project.write("sagas/gated.toml", GATED);
+
+      let run = project.saga(&["start", "gated"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+    }
+
+    #[test]
+    fn by_user_beside_on_dirty_exits_2() {
+      let project = Project::new();
+      project.write("sagas/steps.toml", STEPS);
+      project.write("sagas/gated.toml", &GATED.replacen("on_dirty = \"steps\"\n", "on_dirty = \"steps\"\nby = \"user\"\n", 1));
+
+      let run = project.saga(&["start", "gated"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+    }
+
+    #[test]
+    fn a_missing_step_saga_exits_2() {
+      let project = Project::new();
+      project.write("sagas/gated.toml", GATED);
+
+      let run = project.saga(&["start", "gated"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+    }
+  }
+
+  mod steps {
+    use super::*;
+
+    #[test]
+    fn moving_a_chapter_into_a_passed_gate_exits_2() {
+      let project = Project::new();
+      let gate = "name = \"Gate\"\n\n[[chapter]]\ngoal = \"Step X\"\ncheck = { kind = \"file\", path = \"x.txt\" }\n";
+      let file_b = "\n[[chapter]]\ngoal = \"Write B\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n";
+      let review = "name = \"Part\"\n\n[[chapter]]\ngoal = \"Review A\"\ncheck = { kind = \"verdict\" }\non_dirty = \"gate\"\n";
+      project.write("sagas/gate.toml", gate);
+      project.write("sagas/part.toml", &format!("{}{}", review, file_b));
+      project.write("sagas/whole.toml", "name = \"Whole\"\n\n[[chapter]]\nsaga = \"part\"\n");
+      project.write("b.txt", "");
+      project.saga(&["start", "whole"]);
+      project.saga(&["verdict", "clean"]);
+      project.saga(&["advance"]);
+      project.saga(&["advance"]);
+      project.write("sagas/part.toml", review);
+      project.write("sagas/gate.toml", &format!("{}{}", gate, file_b));
+
+      assert_eq!(project.saga(&["current"]).code, 2);
+    }
+
+    // An include holding the reproduce step, then a command step leaving ran.txt behind.
+    const MIXED_STEPS: &str = "name = \"Mixed\"\n\n[[chapter]]\nsaga = \"repro\"\n\n[[chapter]]\ngoal = \"Run the fix\"\ncheck = { kind = \"command\", run = \"touch ran.txt\" }\n";
+    const REPRO: &str = "name = \"Repro\"\n\n[[chapter]]\ngoal = \"Reproduce it\"\ncheck = { kind = \"file\", path = \"repro.txt\" }\n";
+
+    #[test]
+    fn an_included_step_and_a_command_step_run_in_order() {
+      let project = Project::new();
+      project.write("sagas/repro.toml", REPRO);
+      project.write("sagas/steps.toml", MIXED_STEPS);
+      project.write("sagas/gated.toml", GATED);
+      project.saga(&["start", "gated"]);
+      let first = reject(&project, "too vague");
+      project.write("repro.txt", "");
+      let second = project.saga(&["advance"]);
+
+      let back = project.saga(&["advance"]);
+
+      assert!(first.text.contains("fix step 1 of 2\nround: 2\ngoal: Reproduce it\n"), "{}", first.text);
+      assert!(second.text.contains("fix step 2 of 2\nround: 2\ngoal: Run the fix\n"), "{}", second.text);
+      assert_eq!(back.code, 0, "{}", back.text);
+      assert!(project.read("ran.txt").is_empty());
+      assert!(back.text.starts_with("Gated: chapter 1 of 2\n"), "{}", back.text);
+    }
+
+    #[test]
+    fn a_nested_verdict_step_written_later_exits_2_on_the_next_read() {
+      let project = Project::new();
+      project.write("sagas/repro.toml", REPRO);
+      project.write("sagas/steps.toml", MIXED_STEPS);
+      project.write("sagas/gated.toml", GATED);
+      project.saga(&["start", "gated"]);
+      project.write("sagas/repro.toml", "name = \"Repro\"\n\n[[chapter]]\ngoal = \"Ask\"\ncheck = { kind = \"verdict\" }\n");
+
+      assert_eq!(project.saga(&["current"]).code, 2);
+    }
+
+    #[test]
+    fn editing_a_passed_chapters_step_saga_exits_2() {
+      let project = Project::new();
+      start_gated(&project);
+      project.saga(&["verdict", "clean"]);
+      project.saga(&["advance"]);
+      project.write("sagas/steps.toml", &STEPS.replace("fixed.txt", "mended.txt"));
+
+      assert_eq!(project.saga(&["current"]).code, 2);
+    }
+
+    #[test]
+    fn editing_a_held_chapters_step_saga_exits_2() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      for _ in 1..HOLD_AFTER {
+        project.saga(&["advance"]);
+      }
+      project.write("sagas/steps.toml", &STEPS.replace("fixed.txt", "mended.txt"));
+
+      assert_eq!(project.saga(&["current"]).code, 2);
+    }
+
+    #[test]
+    fn a_step_check_editing_its_step_saga_while_it_runs_exits_2_writing_nothing() {
+      let project = Project::new();
+      let editing = "name = \"Steps\"\n\n[[chapter]]\ngoal = \"Edit the steps\"\ncheck = { kind = \"command\", run = \"cp edited.toml sagas/steps.toml\" }\n";
+      project.write("sagas/steps.toml", editing);
+      project.write("edited.toml", &editing.replace("Edit the steps", "Edit them"));
+      project.write("sagas/gated.toml", GATED);
+      project.saga(&["start", "gated"]);
+      reject(&project, "too vague");
+      let before = project.read(".saga/state/gated.toml");
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert_eq!(project.read(".saga/state/gated.toml"), before);
+    }
+
+    #[test]
+    fn recording_a_dirty_verdict_starts_no_step() {
+      let project = Project::new();
+      start_gated(&project);
+
+      project.saga(&["verdict", "dirty", "too vague"]);
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.starts_with("Gated: chapter 1 of 2\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn the_advance_reading_a_dirty_verdict_exits_1_and_prints_the_first_step() {
+      let project = Project::new();
+      start_gated(&project);
+
+      let run = reject(&project, "too vague");
+
+      assert_eq!(run.code, 1, "{}", run.text);
+      assert!(run.text.contains("Gated: chapter 1 of 2, fix step 1 of 2\n"), "{}", run.text);
+      assert!(run.text.contains("goal: Reproduce it\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn current_on_a_step_prints_its_goal_check_and_the_dirty_reason() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.starts_with("Gated: chapter 1 of 2, fix step 1 of 2\n"), "{}", run.text);
+      assert!(run.text.contains("goal: Reproduce it\ncheck: file repro.txt must exist\n"), "{}", run.text);
+      assert!(run.text.contains("dirty verdict: too vague\n"), "{}", run.text);
+      assert!(run.text.contains("\nnext: "), "{}", run.text);
+    }
+
+    #[test]
+    fn a_failing_step_prints_not_yet_and_exits_1() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 1);
+      assert!(run.text.starts_with("not yet: repro.txt is not a file"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_passing_step_moves_to_the_next_step() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      project.write("repro.txt", "");
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.contains("Gated: chapter 1 of 2, fix step 2 of 2\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn passing_the_last_step_returns_to_the_review_with_the_verdict_cleared() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      project.write("repro.txt", "");
+      project.write("fixed.txt", "");
+      project.saga(&["advance"]);
+      assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.contains("Gated: chapter 1 of 2\n"), "{}", run.text);
+      assert!(!run.text.contains("dirty verdict"), "{}", run.text);
+      assert!(run.text.contains("ask your reviewer to review again"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_dirty_verdict_during_the_steps_replaces_the_reason_and_keeps_the_step() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      project.write("repro.txt", "");
+      project.saga(&["advance"]);
+
+      project.saga(&["verdict", "dirty", "still vague"]);
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.starts_with("Gated: chapter 1 of 2, fix step 2 of 2\n"), "{}", run.text);
+      assert!(run.text.contains("dirty verdict: still vague\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_clean_verdict_during_the_steps_returns_to_the_review_which_then_passes() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+
+      project.saga(&["verdict", "clean"]);
+      let returned = project.saga(&["current"]);
+      let run = project.saga(&["advance"]);
+
+      assert!(returned.text.starts_with("Gated: chapter 1 of 2\n"), "{}", returned.text);
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.contains("Gated: chapter 2 of 2\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn status_lists_the_steps_under_the_active_chapter() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      project.write("repro.txt", "");
+      project.saga(&["advance"]);
+
+      let run = project.saga(&["status"]);
+
+      assert!(run.text.contains("\n    done    Reproduce it\n    active  Fix it\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn failed_steps_count_toward_hold_after_with_the_rejected_review() {
+      let project = Project::new();
+      start_gated(&project);
+      assert_eq!(reject(&project, "too vague").code, 1);
+      for _ in 2..HOLD_AFTER {
+        assert_eq!(project.saga(&["advance"]).code, 1);
+      }
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("held chapter 1: "), "{}", run.text);
+      assert!(status_line(&project, 1).starts_with("  held    1. Review it"), "{}", status_line(&project, 1));
+    }
+
+    #[test]
+    fn a_held_gate_never_resumes_its_step_once_the_rest_passes() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      for _ in 1..HOLD_AFTER {
+        project.saga(&["advance"]);
+      }
+      project.write("last.txt", "");
+      project.saga(&["advance"]);
+
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.starts_with("Gated: held\nheld: 1. Review it ("), "{}", run.text);
+      assert!(!run.text.contains("fix step"), "{}", run.text);
+    }
+
+    #[test]
+    fn holding_clears_the_running_step() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      for _ in 1..HOLD_AFTER {
+        project.saga(&["advance"]);
+      }
+
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.starts_with("Gated: chapter 2 of 2\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_dirty_verdict_on_a_held_chapter_starts_no_step() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      for _ in 1..HOLD_AFTER {
+        project.saga(&["advance"]);
+      }
+
+      project.saga(&["verdict", "--chapter", "1", "dirty", "no"]);
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.starts_with("Gated: chapter 2 of 2\n"), "{}", run.text);
+      assert!(!run.text.contains("fix step"), "{}", run.text);
+    }
+
+    #[test]
+    fn starting_over_clears_the_running_step() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+
+      project.saga(&["start", "--force", "gated"]);
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.starts_with("Gated: chapter 1 of 2\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn editing_the_step_saga_of_the_active_chapter_exits_2() {
+      let project = Project::new();
+      start_gated(&project);
+      project.write("sagas/steps.toml", &STEPS.replace("Fix it", "Fix it well"));
+
+      let run = project.saga(&["current"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+    }
+
+    #[test]
+    fn several_started_sagas_name_theirs_in_a_steps_next_line() {
+      let project = Project::new();
+      start_gated(&project);
+      project.write("sagas/other.toml", PLAIN);
+      project.saga(&["start", "other"]);
+      project.saga(&["verdict", "--saga", "gated", "dirty", "too vague"]);
+      project.saga(&["advance", "--saga", "gated"]);
+
+      let run = project.saga(&["current", "--saga", "gated"]);
+
+      assert!(line_with(&run.text, "next: ").contains("saga advance --saga gated"), "{}", run.text);
+    }
+  }
+
+  mod rounds {
+    use super::*;
+
+    #[test]
+    fn a_goal_ending_like_a_round_suffix_always_carries_a_real_one() {
+      let project = Project::new();
+      project.write(
+        "sagas/one.toml",
+        r#"name = "One"
+
+[[chapter]]
+goal = "Deliver (2 rounds)"
+check = { kind = "file", path = "a.txt" }
+
+[[chapter]]
+goal = "Ship (round 4)"
+check = { kind = "file", path = "b.txt" }
+"#,
+      );
+      project.write("a.txt", "");
+      project.saga(&["start", "one"]);
+      let active = status_line(&project, 1);
+
+      project.saga(&["advance"]);
+
+      assert_eq!(active, "  active  1. Deliver (2 rounds) (round 1)");
+      assert_eq!(status_line(&project, 1), "  passed  1. Deliver (2 rounds) (1 rounds)");
+      assert_eq!(status_line(&project, 2), "  active  2. Ship (round 4) (round 1)");
+    }
+
+    #[test]
+    fn three_rejected_reviews_with_passing_steps_hold_on_the_third_with_3_rounds() {
+      let project = Project::new();
+      start_gated(&project);
+      project.write("repro.txt", "");
+      project.write("fixed.txt", "");
+      let mut codes = Vec::new();
+      for _ in 0..HOLD_AFTER {
+        codes.push(reject(&project, "no").code);
+        project.saga(&["advance"]);
+        project.saga(&["advance"]);
+      }
+
+      assert_eq!(codes, vec![1, 1, 0]);
+      assert_eq!(status_line(&project, 1), "  held    1. Review it (3 rounds)");
+    }
+
+    #[test]
+    fn a_hold_on_a_failed_step_saves_round_2() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      for _ in 1..HOLD_AFTER {
+        project.saga(&["advance"]);
+      }
+
+      assert_eq!(status_line(&project, 1), "  held    1. Review it (2 rounds)");
+    }
+
+    #[test]
+    fn returning_after_the_last_step_keeps_the_round() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      project.write("repro.txt", "");
+      project.write("fixed.txt", "");
+      project.saga(&["advance"]);
+
+      project.saga(&["advance"]);
+
+      assert_eq!(status_line(&project, 1), "  active  1. Review it (round 2)");
+    }
+
+    #[test]
+    fn labeling_keeps_a_held_chapters_round_count() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      for _ in 1..HOLD_AFTER {
+        project.saga(&["advance"]);
+      }
+
+      assert_eq!(project.saga(&["label", "2", "Last"]).code, 0);
+
+      assert_eq!(status_line(&project, 1), "  held    1. Review it (2 rounds)");
+    }
+
+    #[test]
+    fn a_first_round_shows_no_round() {
+      let project = Project::new();
+      start_gated(&project);
+
+      let current = project.saga(&["current"]);
+
+      assert!(!current.text.contains("round"), "{}", current.text);
+      assert_eq!(status_line(&project, 1), "  active  1. Review it");
+    }
+
+    #[test]
+    fn a_rejected_review_starts_round_2_in_current_and_status() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+
+      let current = project.saga(&["current"]);
+
+      assert!(current.text.contains("\nround: 2\n"), "{}", current.text);
+      assert_eq!(status_line(&project, 1), "  active  1. Review it (round 2)");
+    }
+
+    #[test]
+    fn a_failed_step_adds_no_round() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+
+      project.saga(&["advance"]);
+
+      assert_eq!(status_line(&project, 1), "  active  1. Review it (round 2)");
+    }
+
+    #[test]
+    fn returning_to_the_review_keeps_the_round() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+
+      project.saga(&["verdict", "clean"]);
+
+      assert_eq!(status_line(&project, 1), "  active  1. Review it (round 2)");
+    }
+
+    #[test]
+    fn a_chapter_passed_after_two_rounds_shows_its_count() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      project.saga(&["verdict", "clean"]);
+
+      project.saga(&["advance"]);
+
+      assert_eq!(status_line(&project, 1), "  passed  1. Review it (2 rounds)");
+    }
+
+    #[test]
+    fn a_chapter_passed_in_one_round_shows_no_count() {
+      let project = Project::new();
+      start_gated(&project);
+      project.saga(&["verdict", "clean"]);
+
+      project.saga(&["advance"]);
+
+      assert_eq!(status_line(&project, 1), "  passed  1. Review it");
+    }
+
+    #[test]
+    fn a_plain_review_held_on_its_third_rejection_records_3_rounds() {
+      let project = Project::new();
+      project.write("sagas/plain.toml", PLAIN);
+      project.saga(&["start", "plain"]);
+      for _ in 0..HOLD_AFTER {
+        project.saga(&["verdict", "dirty", "no"]);
+        project.saga(&["advance"]);
+      }
+
+      assert_eq!(status_line(&project, 1), "  held    1. Review it (3 rounds)");
+    }
+
+    #[test]
+    fn a_plain_review_rejected_once_is_in_round_2() {
+      let project = Project::new();
+      project.write("sagas/plain.toml", PLAIN);
+      project.saga(&["start", "plain"]);
+      project.saga(&["verdict", "dirty", "no"]);
+
+      assert_eq!(project.saga(&["advance"]).code, 1);
+
+      assert_eq!(status_line(&project, 1), "  active  1. Review it (round 2)");
+    }
+
+    #[test]
+    fn starting_over_clears_the_round() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+
+      project.saga(&["start", "--force", "gated"]);
+
+      assert_eq!(status_line(&project, 1), "  active  1. Review it");
+    }
+
+    #[test]
+    fn labeling_keeps_a_passed_chapters_round_count() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      project.saga(&["verdict", "clean"]);
+      project.saga(&["advance"]);
+
+      assert_eq!(project.saga(&["label", "2", "Last"]).code, 0);
+
+      assert_eq!(status_line(&project, 1), "  passed  1. Review it (2 rounds)");
+      assert!(!project.read("sagas/gated.toml").contains("@"));
+    }
+
+    #[test]
+    fn an_appended_child_displacing_the_active_review_drops_its_round_and_step() {
+      let project = Project::new();
+      project.write("sagas/steps.toml", STEPS);
+      let first = "name = \"First\"\n\n[[chapter]]\ngoal = \"Write the first file\"\ncheck = { kind = \"file\", path = \"first.txt\" }\n";
+      project.write("sagas/first.toml", first);
+      project.write("sagas/gated.toml", &GATED.replacen("name = \"Gated\"\n", "name = \"Gated\"\n\n[[chapter]]\nsaga = \"first\"\n", 1));
+      project.write("first.txt", "");
+      project.saga(&["start", "gated"]);
+      project.saga(&["advance"]);
+      reject(&project, "too vague");
+      project.write("sagas/first.toml", &format!("{}\n[[chapter]]\ngoal = \"Write the extra file\"\ncheck = {{ kind = \"file\", path = \"extra.txt\" }}\n", first));
+      project.write("extra.txt", "");
+
+      let reopened = project.saga(&["current"]);
+      let advanced = project.saga(&["advance"]);
+
+      assert!(reopened.text.starts_with("Gated: chapter 2 of 4\n"), "{}", reopened.text);
+      assert_eq!(advanced.code, 0, "{}", advanced.text);
+      assert!(advanced.text.starts_with("Gated: chapter 3 of 4\n"), "{}", advanced.text);
+      assert!(!advanced.text.contains("fix step"), "{}", advanced.text);
+      assert_eq!(status_line(&project, 3), "  active  3. Review it");
+    }
+  }
+}
+
+mod guidance {
+  use super::*;
+
+  // One file chapter, `extra` added to it.
+  fn file_chapter(extra: &str) -> String {
+    format!("name = \"One\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = {{ kind = \"file\", path = \"a.txt\" }}\n{}", extra)
+  }
+
+  #[test]
+  fn a_chapters_next_replaces_a_file_chapters_line() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &file_chapter("next = \"write a.txt, then run saga advance\"\n"));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert!(run.text.ends_with("\nnext: write a.txt, then run saga advance\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn next_review_replaces_a_verdict_chapters_line_with_no_verdict() {
+    let project = Project::new();
+    project.write(
+      "sagas/one.toml",
+      r#"name = "One"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+next_review = "send it to codex"
+"#,
+    );
+
+    let run = project.saga(&["start", "one"]);
+
+    assert!(run.text.ends_with("\nnext: send it to codex\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn next_clean_replaces_the_line_after_a_clean_verdict() {
+    let project = Project::new();
+    project.write(
+      "sagas/one.toml",
+      r#"name = "One"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+next_clean = "advance now"
+"#,
+    );
+    project.saga(&["start", "one"]);
+    project.saga(&["verdict", "clean"]);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.ends_with("\nnext: advance now\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn next_dirty_replaces_the_line_after_a_dirty_verdict() {
+    let project = Project::new();
+    project.write(
+      "sagas/one.toml",
+      r#"name = "One"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+next_dirty = "prove each finding"
+"#,
+    );
+    project.saga(&["start", "one"]);
+    project.saga(&["verdict", "dirty", "no"]);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.ends_with("\nnext: prove each finding\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_top_level_default_applies_to_chapters_without_their_own() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &file_chapter("").replacen("\n\n", "\nnext = \"the default\"\n\n", 1));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert!(run.text.ends_with("\nnext: the default\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_chapters_own_key_wins_over_the_default() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &file_chapter("next = \"its own\"\n").replacen("\n\n", "\nnext = \"the default\"\n\n", 1));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert!(run.text.ends_with("\nnext: its own\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_included_chapter_takes_its_own_files_defaults_rather_than_the_including_files() {
+    let project = Project::new();
+    project.write(
+      "sagas/inner.toml",
+      r#"name = "Inner"
+next = "the inner default"
+
+[[chapter]]
+goal = "Write it"
+check = { kind = "file", path = "a.txt" }
+"#,
+    );
+    project.write("sagas/outer.toml", "name = \"Outer\"\nnext = \"the outer default\"\n\n[[chapter]]\nsaga = \"inner\"\n");
+
+    let run = project.saga(&["start", "outer"]);
+
+    assert!(run.text.ends_with("\nnext: the inner default\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_included_chapter_without_its_own_files_default_takes_the_built_in_line() {
+    let project = Project::new();
+    project.write("sagas/inner.toml", "name = \"Inner\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a.txt\" }\n");
+    project.write("sagas/outer.toml", "name = \"Outer\"\nnext = \"the outer default\"\n\n[[chapter]]\nsaga = \"inner\"\n");
+
+    let run = project.saga(&["start", "outer"]);
+
+    assert!(run.text.ends_with("\nnext: work toward the goal, then run saga advance\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn top_level_verdict_defaults_apply_in_each_verdict_state() {
+    let project = Project::new();
+    project.write(
+      "sagas/one.toml",
+      r#"name = "One"
+next_review = "default review"
+next_clean = "default clean"
+next_dirty = "default dirty"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+"#,
+    );
+
+    let started = project.saga(&["start", "one"]);
+    project.saga(&["verdict", "dirty", "no"]);
+    let dirty = project.saga(&["current"]);
+    project.saga(&["verdict", "clean"]);
+    let clean = project.saga(&["current"]);
+
+    assert!(started.text.ends_with("\nnext: default review\n"), "{}", started.text);
+    assert!(dirty.text.ends_with("\nnext: default dirty\n"), "{}", dirty.text);
+    assert!(clean.text.ends_with("\nnext: default clean\n"), "{}", clean.text);
+  }
+
+  #[test]
+  fn a_chapters_own_verdict_key_wins_over_the_default() {
+    let project = Project::new();
+    project.write(
+      "sagas/one.toml",
+      r#"name = "One"
+next_review = "default review"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+next_review = "its own review"
+"#,
+    );
+
+    let run = project.saga(&["start", "one"]);
+
+    assert!(run.text.ends_with("\nnext: its own review\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_command_chapters_next_replaces_its_line() {
+    let project = Project::new();
+    project.write(
+      "sagas/one.toml",
+      r#"name = "One"
+
+[[chapter]]
+goal = "Pass it"
+check = { kind = "command", run = "exit 1" }
+next = "make it pass"
+"#,
+    );
+
+    let run = project.saga(&["start", "one"]);
+
+    assert!(run.text.ends_with("\nnext: make it pass\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_fix_steps_own_next_replaces_its_line_and_its_edit_is_read_at_once() {
+    let project = Project::new();
+    let steps = "name = \"Steps\"\n\n[[chapter]]\ngoal = \"Reproduce it\"\ncheck = { kind = \"file\", path = \"repro.txt\" }\nnext = \"old step words\"\n";
+    project.write("sagas/steps.toml", steps);
+    project.write(
+      "sagas/gated.toml",
+      r#"name = "Gated"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+on_dirty = "steps"
+"#,
+    );
+    project.saga(&["start", "gated"]);
+    project.saga(&["verdict", "dirty", "no"]);
+    let entered = project.saga(&["advance"]);
+    project.write("sagas/steps.toml", &steps.replace("old step words", "new step words"));
+
+    let run = project.saga(&["current"]);
+
+    assert!(entered.text.ends_with("\nnext: old step words\n"), "{}", entered.text);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.ends_with("\nnext: new step words\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn next_on_a_verdict_chapter_exits_2() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "name = \"One\"\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\nnext = \"no\"\n");
+
+    assert_eq!(project.saga(&["start", "one"]).code, 2);
+  }
+
+  #[test]
+  fn next_review_on_a_file_chapter_exits_2() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &file_chapter("next_review = \"no\"\n"));
+
+    assert_eq!(project.saga(&["start", "one"]).code, 2);
+  }
+
+  #[test]
+  fn a_text_holding_a_newline_exits_2() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &file_chapter("next = \"one\\ntwo\"\n"));
+
+    assert_eq!(project.saga(&["start", "one"]).code, 2);
+  }
+
+  #[test]
+  fn several_started_sagas_name_theirs_in_every_written_command() {
+    let project = Project::new();
+    project.write(
+      "sagas/one.toml",
+      r#"name = "One"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+next_review = "have it run saga verdict clean, then saga advance, then saga advance again"
+"#,
+    );
+    project.write("sagas/two.toml", "name = \"Two\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n");
+    project.saga(&["start", "one"]);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["current", "--saga", "one"]);
+
+    let expected = "\nnext: have it run saga verdict --saga one clean, then saga advance --saga one, then saga advance --saga one again\n";
+    assert!(run.text.ends_with(expected), "{}", run.text);
+  }
+
+  #[test]
+  fn a_written_command_already_naming_its_saga_is_left_as_written() {
+    let project = Project::new();
+    project.write(
+      "sagas/one.toml",
+      r#"name = "One"
+
+[[chapter]]
+goal = "Review it"
+check = { kind = "verdict" }
+next_review = "have it run saga verdict --saga one clean, then saga advance --saga one, then saga advance"
+"#,
+    );
+    project.write("sagas/two.toml", "name = \"Two\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n");
+    project.saga(&["start", "one"]);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["current", "--saga", "one"]);
+
+    let expected = "\nnext: have it run saga verdict --saga one clean, then saga advance --saga one, then saga advance --saga one\n";
+    assert!(run.text.ends_with(expected), "{}", run.text);
+  }
+
+  #[test]
+  fn a_written_command_quotes_a_name_the_shell_would_split() {
+    let project = Project::new();
+    project.write("sagas/o'ne.toml", &file_chapter("next = \"run saga advance\"\n"));
+    project.write("sagas/two.toml", "name = \"Two\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n");
+    project.saga(&["start", "o'ne"]);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["current", "--saga", "o'ne"]);
+
+    assert!(run.text.ends_with("\nnext: run saga advance --saga 'o'\\''ne'\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn editing_the_active_chapters_text_mid_run_is_read_at_once() {
+    let project = Project::new();
+    let saga = "name = \"One\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a.txt\" }\nnext = \"old words\"\n";
+    project.write("sagas/one.toml", saga);
+    project.saga(&["start", "one"]);
+    project.write("sagas/one.toml", &saga.replace("old words", "new words"));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.ends_with("\nnext: new words\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn editing_a_passed_chapters_text_is_no_change_to_its_work() {
+    let project = Project::new();
+    let saga = "name = \"Two\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a.txt\" }\nnext = \"old words\"\n\n[[chapter]]\ngoal = \"Write more\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n";
+    project.write("sagas/two.toml", saga);
+    project.write("a.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+    project.write("sagas/two.toml", &saga.replace("old words", "new words"));
+
+    assert_eq!(project.saga(&["current"]).code, 0);
+  }
+
+  #[test]
+  fn an_advance_over_a_text_only_edit_stands_and_prints_the_new_wording() {
+    let project = Project::new();
+    let editing = "name = \"Two\"\n\n[[chapter]]\ngoal = \"Edit it\"\ncheck = { kind = \"command\", run = \"cp edited.toml sagas/two.toml\" }\n";
+    let saga = format!("{}\n[[chapter]]\ngoal = \"Write more\"\ncheck = {{ kind = \"file\", path = \"b.txt\" }}\nnext = \"old words\"\n", editing);
+    project.write("sagas/two.toml", &saga);
+    project.write("edited.toml", &saga.replace("old words", "new words"));
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.ends_with("\nnext: new words\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn the_held_blocks_next_line_never_changes() {
+    let project = Project::new();
+    let shown = "name = \"Shown\"\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n";
+    project.write("sagas/shown.toml", &format!("{}next_review = \"custom\"\n", shown));
+    project.saga(&["start", "shown"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.ends_with("\nnext: tell the user these chapters wait on them, then stop\n"), "{}", run.text);
+  }
+}
+
+mod registry {
+  use super::*;
+
+  const ONE: &str = "name = \"One\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+  const TWO: &str = "name = \"Two\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+
+  fn absolute(project: &Project) -> String {
+    fs::canonicalize(&project.root).unwrap().to_string_lossy().into_owned()
+  }
+
+  fn listed(file: &Path) -> Vec<String> {
+    let Ok(bytes) = fs::read(file) else { return Vec::new() };
+    bytes.split(|byte| *byte == 0).filter(|path| !path.is_empty()).map(|path| String::from_utf8_lossy(path).into_owned()).collect()
+  }
+
+  fn registry(project: &Project) -> PathBuf {
+    project.state_home().join("saga/projects")
+  }
+
+  #[test]
+  fn start_adds_its_project_as_an_absolute_path_ended_by_nul() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(fs::read(registry(&project)).unwrap(), format!("{}\0", absolute(&project)).into_bytes());
+  }
+
+  #[test]
+  fn a_listed_project_is_not_added_again() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "one"]);
+
+    project.saga(&["start", "two"]);
+    project.saga(&["status", "--saga", "one"]);
+
+    assert_eq!(listed(&registry(&project)), vec![absolute(&project)]);
+  }
+
+  const REVIEWED: &str = "name = \"Reviewed\"\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\n";
+
+  // Every command that reads a started saga, with the exit it gives here: status reports one in progress, advance fails its
+  // check, and drop refuses a running saga.
+  const READING: [(&[&str], i32); 7] = [
+    (&["current"], 0),
+    (&["status"], 1),
+    (&["list"], 0),
+    (&["advance"], 1),
+    (&["verdict", "clean"], 0),
+    (&["drop", "one"], 2),
+    (&["start", "two"], 0),
+  ];
+
+  #[test]
+  fn every_command_finding_a_started_saga_adds_an_unlisted_project_whatever_its_outcome() {
+    for (command, code) in READING {
+      let project = Project::new();
+      project.write("sagas/one.toml", REVIEWED);
+      project.write("sagas/two.toml", TWO);
+      project.saga(&["start", "one"]);
+      fs::remove_file(registry(&project)).unwrap();
+
+      let run = project.saga(command);
+
+      assert_eq!(run.code, code, "{:?}: {}", command, run.text);
+      assert_eq!(listed(&registry(&project)), vec![absolute(&project)], "{:?}", command);
+    }
+  }
+
+  #[test]
+  fn a_refusal_after_reading_the_state_adds_the_project_and_leaves_the_state_alone() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+    fs::remove_file(registry(&project)).unwrap();
+    let state = project.read(".saga/state/one.toml");
+
+    let run = project.saga(&["verdict", "clean"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert_eq!(project.read(".saga/state/one.toml"), state);
+    assert_eq!(listed(&registry(&project)), vec![absolute(&project)]);
+  }
+
+  #[test]
+  fn an_old_state_moved_into_place_adds_its_project() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    project.write(".saga/state.toml", "saga = \"sagas/one.toml\"\nrun = 1\nchapter = 0\ncomplete = false\n");
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("goal: Write it"), "{}", run.text);
+    assert!(project.root.join(".saga/state/one.toml").exists());
+    assert_eq!(listed(&registry(&project)), vec![absolute(&project)]);
+  }
+
+  #[test]
+  fn a_failed_addition_is_retried_by_the_next_command() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    project.write("state-home", "a file where a folder should be");
+    project.saga(&["start", "one"]);
+    project.remove("state-home");
+
+    project.saga(&["status"]);
+
+    assert_eq!(listed(&registry(&project)), vec![absolute(&project)]);
+  }
+
+  #[test]
+  fn a_failed_addition_leaves_every_commands_output_and_exit_as_they_were() {
+    for (command, _) in READING {
+      let working = Project::new();
+      let broken = Project::new();
+      for project in [&working, &broken] {
+        project.write("sagas/one.toml", REVIEWED);
+        project.write("sagas/two.toml", TWO);
+        project.saga(&["start", "one"]);
+      }
+      let blocker = broken.root.join("blocker");
+      fs::write(&blocker, "a file where a folder should be").unwrap();
+      let _ = fs::remove_file(registry(&working));
+
+      let expected = working.command(command).output().unwrap();
+      let got = broken.command(command).env("XDG_STATE_HOME", &blocker).output().unwrap();
+
+      assert_eq!(got.status.code(), expected.status.code(), "{:?}", command);
+      // Each run has its own id, so list lines are compared without them.
+      let shown = |text: &[u8], project: &Project| {
+        let text = String::from_utf8_lossy(text).replace(&absolute(project), "<project>");
+        if command == ["list"] { without_runs(&text) } else { text }
+      };
+      assert_eq!(shown(&got.stdout, &broken), shown(&expected.stdout, &working), "{:?}", command);
+      // The warning is added to whatever the command printed to stderr itself, never in its place.
+      let (warnings, own): (Vec<&str>, Vec<&str>) = std::str::from_utf8(&got.stderr).unwrap().lines().partition(|line| line.starts_with("warning"));
+      assert_eq!(warnings.len(), 1, "{:?}", command);
+      assert_eq!(own.join("\n"), shown(&expected.stderr, &working).trim_end(), "{:?}", command);
+    }
+  }
+
+  #[test]
+  fn a_command_finding_no_started_saga_adds_nothing() {
+    let project = Project::new();
+
+    project.saga(&["current"]);
+
+    assert!(!registry(&project).exists());
+  }
+
+  #[test]
+  fn adding_drops_listed_projects_whose_state_folder_is_gone_and_keeps_live_ones() {
+    let live = Project::new();
+    live.write("sagas/one.toml", ONE);
+    live.saga(&["start", "one"]);
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    let gone = project.root.join("no-such-checkout");
+    fs::create_dir_all(project.state_home().join("saga")).unwrap();
+    fs::write(registry(&project), format!("{}\0{}\0", gone.display(), absolute(&live))).unwrap();
+
+    project.saga(&["start", "one"]);
+
+    assert_eq!(listed(&registry(&project)), vec![absolute(&live), absolute(&project)]);
+  }
+
+  #[test]
+  fn projects_adding_themselves_at_once_are_all_listed() {
+    let state_home = Project::new();
+    let projects: Vec<Project> = (0..8).map(|_| Project::new()).collect();
+    for project in &projects {
+      project.write("sagas/one.toml", ONE);
+    }
+
+    let starts: Vec<Child> = projects
+      .iter()
+      .map(|project| {
+        let mut command = project.command(&["start", "one"]);
+        command.env("XDG_STATE_HOME", state_home.state_home()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+      })
+      .collect();
+    for mut start in starts {
+      start.wait().unwrap();
+    }
+
+    let mut found = listed(&registry(&state_home));
+    found.sort();
+    let mut expected: Vec<String> = projects.iter().map(absolute).collect();
+    expected.sort();
+    assert_eq!(found, expected);
+  }
+
+  #[test]
+  fn with_xdg_state_home_unset_the_registry_lives_under_home() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    let home = project.root.join("home");
+
+    let output = project.command(&["start", "one"]).env_remove("XDG_STATE_HOME").env("HOME", &home).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(listed(&home.join(".local/state/saga/projects")), vec![absolute(&project)]);
+  }
+
+  #[test]
+  fn with_neither_variable_set_start_still_starts() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+
+    let output = project.command(&["start", "one"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&output.stderr).is_empty());
+  }
+
+  #[test]
+  fn a_registry_that_cannot_be_written_warns_and_keeps_the_commands_outcome() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    project.write("state-home", "a file where a folder should be");
+
+    let output = project.command(&["start", "one"]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("One: chapter 1 of 1"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("warning"));
+  }
+
+  #[test]
+  fn a_reader_always_finds_the_whole_old_or_new_list_while_projects_are_added() {
+    let state = Project::new();
+    let projects: Vec<Project> = (0..30).map(|_| Project::new()).collect();
+    for project in &projects {
+      project.write("sagas/one.toml", ONE);
+    }
+    let file = registry(&state);
+    let first = &projects[0];
+    first.command(&["start", "one"]).env("XDG_STATE_HOME", state.state_home()).output().unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reading = {
+      let done = done.clone();
+      let file = file.clone();
+      std::thread::spawn(move || {
+        let mut faults = Vec::new();
+        while !done.load(Ordering::SeqCst) {
+          match fs::read(&file) {
+            Ok(bytes) if bytes.is_empty() || bytes.last() != Some(&0) => faults.push(String::from("a partial list")),
+            Ok(_) => {}
+            Err(error) => faults.push(error.to_string()),
+          }
+        }
+        faults
+      })
+    };
+
+    for project in &projects[1..] {
+      let added = project.command(&["start", "one"]).env("XDG_STATE_HOME", state.state_home()).output().unwrap();
+      assert_eq!(added.status.code(), Some(0));
+    }
+    done.store(true, Ordering::SeqCst);
+    let faults = reading.join().unwrap();
+
+    assert!(faults.is_empty(), "{:?}", faults.first());
+    assert_eq!(listed(&file).len(), 30);
+  }
+
+  #[test]
+  fn adding_waits_for_the_lock_and_reads_the_list_again_under_it() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    let other = Project::new();
+    other.write("sagas/one.toml", ONE);
+    other.saga(&["start", "one"]);
+    fs::create_dir_all(project.state_home().join("saga")).unwrap();
+    let lock = fs::File::create(project.state_home().join("saga/projects.lock")).unwrap();
+    lock.lock().unwrap();
+
+    let mut start = project.spawn(&["start", "one"]);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let waited = start.try_wait().unwrap().is_none();
+    fs::write(registry(&project), format!("{}\0", absolute(&other))).unwrap();
+    lock.unlock().unwrap();
+    let ended = start.wait().unwrap();
+
+    assert!(waited, "start finished while another held the lock");
+    assert_eq!(ended.code(), Some(0));
+    assert_eq!(listed(&registry(&project)), vec![absolute(&other), absolute(&project)]);
+  }
+}
+
+mod history {
+  use super::*;
+
+  const TWO_FILES: &str = "name = \"Two\"\n\n[[chapter]]\ngoal = \"Write the first\"\ncheck = { kind = \"file\", path = \"first.txt\" }\n\n[[chapter]]\ngoal = \"Write the second\"\ncheck = { kind = \"file\", path = \"second.txt\" }\n";
+  const REVIEW: &str = "name = \"Review\"\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\n";
+  const FILE_THEN_FILE: &str = "name = \"Shown\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[chapter]]\ngoal = \"Write more\"\ncheck = { kind = \"file\", path = \"more.txt\" }\n";
+  const BY_USER: &str = "name = \"Shown\"\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n";
+
+  // The history's events, each line's time checked as epoch milliseconds and taken off.
+  fn events(project: &Project, name: &str) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(project.root.join(format!(".saga/history/{}.log", name))) else { return Vec::new() };
+    text
+      .lines()
+      .map(|line| {
+        let (time, event) = line.split_once(' ').unwrap();
+        assert!(time.parse::<u64>().unwrap() > 1_700_000_000_000, "{:?}", line);
+        String::from(event)
+      })
+      .collect()
+  }
+
+  fn run_id(project: &Project, name: &str) -> String {
+    let listing = project.saga(&["list"]).text;
+    let line = listing.lines().find(|line| line.starts_with(&format!("{} ", name))).unwrap().to_string();
+    String::from(line.rsplit_once(" run ").unwrap().1)
+  }
+
+  #[test]
+  fn list_ends_each_line_with_its_runs_id_which_a_restart_changes() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.saga(&["start", "two"]);
+    let first = run_id(&project, "two");
+
+    project.saga(&["current"]);
+    let same = run_id(&project, "two");
+    project.saga(&["start", "--force", "two"]);
+
+    assert_eq!(same, first);
+    assert_ne!(run_id(&project, "two"), first);
+  }
+
+  fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+  }
+
+  fn times(project: &Project, name: &str) -> Vec<u64> {
+    let text = fs::read_to_string(project.root.join(format!(".saga/history/{}.log", name))).unwrap();
+    text.lines().map(|line| line.split_once(' ').unwrap().0.parse().unwrap()).collect()
+  }
+
+  #[test]
+  fn each_event_is_stamped_with_when_its_command_ran() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.saga(&["start", "two"]);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+
+    let before_first = now_ms();
+    project.saga(&["advance"]);
+    let after_first = now_ms();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let before_second = now_ms();
+    project.saga(&["advance"]);
+    let after_second = now_ms();
+
+    let stamped = times(&project, "two");
+    assert!((before_first..=after_first).contains(&stamped[0]), "{:?}", stamped);
+    assert!((before_second..=after_second).contains(&stamped[1]), "{:?}", stamped);
+    assert!((before_second..=after_second).contains(&stamped[2]), "{:?}", stamped);
+  }
+
+  #[test]
+  fn a_first_start_writes_no_event() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+
+    project.saga(&["start", "two"]);
+
+    assert!(events(&project, "two").is_empty());
+  }
+
+  #[test]
+  fn advance_writes_the_chapter_it_passes() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.saga(&["start", "two"]);
+    project.write("first.txt", "");
+
+    project.saga(&["advance"]);
+
+    assert_eq!(events(&project, "two"), vec!["Chapter 1 passed: Write the first"]);
+  }
+
+  #[test]
+  fn a_failed_check_writes_no_event() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.saga(&["start", "two"]);
+
+    project.saga(&["advance"]);
+    project.saga(&["current"]);
+    project.saga(&["status"]);
+
+    assert!(events(&project, "two").is_empty());
+  }
+
+  #[test]
+  fn the_advance_completing_a_saga_writes_complete_right_after_its_pass() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.saga(&["start", "two"]);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+
+    assert_eq!(events(&project, "two"), vec!["Chapter 1 passed: Write the first", "Chapter 2 passed: Write the second", "Saga complete"]);
+  }
+
+  #[test]
+  fn a_dirty_verdict_writes_its_reason_with_a_newline_as_a_space() {
+    let project = Project::new();
+    project.write("sagas/review.toml", REVIEW);
+    project.saga(&["start", "review"]);
+
+    project.saga(&["verdict", "dirty", "too vague\nand long"]);
+
+    assert_eq!(events(&project, "review"), vec!["Dirty verdict on chapter 1: too vague and long"]);
+  }
+
+  #[test]
+  fn a_held_chapter_writes_held_and_its_clean_verdict_writes_the_pass_then_complete() {
+    let project = Project::new();
+    project.write("sagas/shown.toml", BY_USER);
+    project.saga(&["start", "shown"]);
+
+    project.saga(&["advance"]);
+    let held = events(&project, "shown");
+    project.saga(&["verdict", "--chapter", "1", "clean"]);
+
+    assert_eq!(held, vec!["Chapter 1 held: Show the user"]);
+    assert_eq!(events(&project, "shown"), vec!["Chapter 1 held: Show the user", "Chapter 1 passed: Show the user", "Saga complete"]);
+  }
+
+  #[test]
+  fn a_dirty_verdict_on_a_held_chapter_writes_its_reason() {
+    let project = Project::new();
+    project.write("sagas/shown.toml", BY_USER);
+    project.saga(&["start", "shown"]);
+    project.saga(&["advance"]);
+
+    project.saga(&["verdict", "--chapter", "1", "dirty", "not yet"]);
+
+    assert_eq!(events(&project, "shown").last().unwrap(), "Dirty verdict on chapter 1: not yet");
+  }
+
+  #[test]
+  fn advance_on_a_held_chapter_writes_the_pass() {
+    let project = Project::new();
+    project.write("sagas/shown.toml", FILE_THEN_FILE);
+    project.saga(&["start", "shown"]);
+    for _ in 0..3 {
+      project.saga(&["advance"]);
+    }
+    project.write("done.txt", "");
+
+    project.saga(&["advance", "--chapter", "1"]);
+
+    assert_eq!(events(&project, "shown"), vec!["Chapter 1 held: Write it", "Chapter 1 passed: Write it"]);
+  }
+
+  #[test]
+  fn start_force_over_a_running_saga_writes_a_restart() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.saga(&["start", "two"]);
+
+    project.saga(&["start", "--force", "two"]);
+
+    assert_eq!(events(&project, "two"), vec!["Saga restarted: two"]);
+  }
+
+  #[test]
+  fn a_plain_start_over_a_complete_saga_writes_a_restart() {
+    let project = Project::new();
+    project.write("sagas/review.toml", REVIEW);
+    project.saga(&["start", "review"]);
+    project.saga(&["verdict", "clean"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["start", "review"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(events(&project, "review"), vec!["Chapter 1 passed: Review it", "Saga complete", "Saga restarted: review"]);
+  }
+
+  #[test]
+  fn a_saga_reopened_on_reading_writes_no_event() {
+    let project = Project::new();
+    project.write("sagas/review.toml", REVIEW);
+    project.saga(&["start", "review"]);
+    project.saga(&["verdict", "clean"]);
+    project.saga(&["advance"]);
+    project.write("sagas/review.toml", &format!("{}\n[[chapter]]\ngoal = \"Review again\"\ncheck = {{ kind = \"verdict\" }}\n", REVIEW));
+
+    project.saga(&["current"]);
+    project.saga(&["status"]);
+
+    assert_eq!(events(&project, "review"), vec!["Chapter 1 passed: Review it", "Saga complete"]);
+  }
+
+  #[test]
+  fn drop_removes_the_history_so_a_new_start_begins_with_none() {
+    let project = Project::new();
+    project.write("sagas/review.toml", REVIEW);
+    project.saga(&["start", "review"]);
+    project.saga(&["verdict", "dirty", "no"]);
+
+    project.saga(&["drop", "--force", "review"]);
+    project.saga(&["start", "review"]);
+
+    assert!(!project.root.join(".saga/history/review.log").exists());
+  }
+
+  #[test]
+  fn a_history_that_cannot_be_written_warns_once_and_keeps_the_outcome_and_state() {
+    let working = Project::new();
+    let broken = Project::new();
+    for project in [&working, &broken] {
+      project.write("sagas/two.toml", TWO_FILES);
+      project.saga(&["start", "two"]);
+      project.write("first.txt", "");
+    }
+    broken.write(".saga/history", "a file where a folder should be");
+
+    let expected = working.command(&["advance"]).output().unwrap();
+    let got = broken.command(&["advance"]).output().unwrap();
+
+    assert_eq!(got.status.code(), expected.status.code());
+    assert_eq!(got.stdout, expected.stdout);
+    let stderr = String::from_utf8(got.stderr).unwrap();
+    assert_eq!(stderr.lines().filter(|line| line.starts_with("warning: ")).count(), 1, "{}", stderr);
+    assert_eq!(without_runs(&broken.saga(&["list"]).text), "two in progress\n");
+    assert!(broken.saga(&["current"]).text.contains("goal: Write the second"));
+  }
+}
+
+mod init {
+  use super::*;
+
+  fn library_saga(name: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("sagas/{}.toml", name))).unwrap()
+  }
+
+  const LIBRARY: [&str; 16] = [
+    "bugfix",
+    "commit",
+    "contract",
+    "demo",
+    "design",
+    "feature",
+    "plan",
+    "polish",
+    "probe",
+    "prove",
+    "review",
+    "screens",
+    "tdd",
+    "tweak",
+    "ui-feature",
+    "ui-tweak",
+  ];
+
+  #[test]
+  fn init_writes_every_library_saga_into_a_missing_sagas_folder_in_name_order() {
+    let project = Project::new();
+    fs::remove_dir_all(project.root.join("sagas")).unwrap();
+
+    let run = project.saga(&["init"]);
+
+    let wrote: String = LIBRARY.iter().map(|name| format!("wrote sagas/{}.toml\n", name)).collect();
+    let expected = format!("{}\nhint: saga start <name> begins one of the sagas in sagas/\nskill: read saga's SKILL.md before acting on this output\n", wrote);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, expected);
+  }
+
+  #[test]
+  fn init_writes_each_saga_as_the_library_holds_it() {
+    let project = Project::new();
+
+    let run = project.saga(&["init"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    for name in LIBRARY {
+      assert_eq!(project.read(&format!("sagas/{}.toml", name)), library_saga(name), "{}", name);
+    }
+  }
+
+  #[test]
+  fn init_failing_on_a_later_saga_keeps_the_ones_it_wrote_before() {
+    let project = Project::new();
+    std::os::unix::fs::symlink(project.root.join("missing/parent/commit.toml"), project.root.join("sagas/commit.toml")).unwrap();
+
+    let run = project.saga(&["init"]);
+
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("sagas/commit.toml"), "{}", run.text);
+    assert_eq!(project.read("sagas/bugfix.toml"), library_saga("bugfix"));
+  }
+
+  #[test]
+  fn init_keeps_a_saga_already_there_untouched() {
+    let project = Project::new();
+    project.write("sagas/tdd.toml", "edited by the project");
+
+    let run = project.saga(&["init"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("kept sagas/tdd.toml\n"), "{}", run.text);
+    assert_eq!(project.read("sagas/tdd.toml"), "edited by the project");
+  }
+
+  #[test]
+  fn init_needs_no_started_saga_and_writes_no_state() {
+    let project = Project::new();
+
+    let run = project.saga(&["init"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!project.root.join(".saga").exists());
+  }
+
+  #[test]
+  fn init_given_an_argument_exits_2_with_the_usage() {
+    let project = Project::new();
+
+    let run = project.saga(&["init", "plan"]);
+
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("usage"), "{}", run.text);
+    assert!(!project.root.join("sagas/plan.toml").exists());
+  }
+
+  #[test]
+  fn init_given_an_argument_answers_with_the_usage_before_reading_any_state() {
+    let project = Project::new();
+    project.write(".saga/state.toml", "not a state");
+
+    let run = project.saga(&["init", "plan"]);
+
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("usage"), "{}", run.text);
+    assert_eq!(project.read(".saga/state.toml"), "not a state");
+  }
+
+  #[test]
+  fn init_exits_2_naming_a_path_it_cannot_write() {
+    let project = Project::new();
+    fs::remove_dir_all(project.root.join("sagas")).unwrap();
+    project.write("sagas", "a file where the folder goes");
+
+    let run = project.saga(&["init"]);
+
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("sagas"), "{}", run.text);
+  }
+}
+
+mod output_gates {
+  use super::*;
+
+  #[test]
+  fn output_equal_to_the_named_value_passes() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "echo 0", output = "0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.says_complete());
+  }
+
+  #[test]
+  fn output_differing_from_the_named_value_fails_printing_both() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "echo 3", output = "0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("expected output 0, got 3"), "{}", run.text);
+  }
+
+  #[test]
+  fn trailing_whitespace_in_the_output_is_ignored() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "printf '0 \\n\\n'", output = "0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn matching_output_with_the_wrong_exit_status_fails() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "echo 0; exit 1", output = "0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+  }
+
+  #[test]
+  fn a_wrong_exit_status_still_shows_the_expected_and_actual_output() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "echo 3; exit 1", output = "0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("expected output 0, got 3"), "{}", run.text);
+  }
+
+  #[test]
+  fn moving_output_to_a_neighbouring_worked_chapter_refuses_the_saga() {
+    let project = Project::new();
+    let before = "name = \"Two\"\n\n[[chapter]]\ngoal = \"First\"\ncheck = { kind = \"command\", run = \"true\" }\n\n[[chapter]]\ngoal = \"Original B\"\ncheck = { kind = \"command\", run = \"command\", output = \"pass\" }\n";
+    let after = "name = \"Two\"\n\n[[chapter]]\ngoal = \"First\"\ncheck = { kind = \"command\", run = \"true\", output = \"Original B\" }\n\n[[chapter]]\ngoal = \"command\"\ncheck = { kind = \"command\", run = \"pass\" }\n";
+    project.write("sagas/inner.toml", before);
+    project.write("sagas/outer.toml", "name = \"Outer\"\n\n[[chapter]]\nsaga = \"inner\"\n\n[[chapter]]\ngoal = \"Last\"\ncheck = { kind = \"verdict\" }\n");
+    project.saga(&["start", "outer"]);
+    project.saga(&["advance"]);
+    project.write("sagas/inner.toml", after);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn matching_output_with_the_expected_failing_status_passes() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "echo 0; exit 1", expect = "fail", output = "0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_gated_command_s_output_stays_out_of_the_terminal_on_a_pass() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "echo gated-marker", output = "gated-marker" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!run.text.contains("gated-marker"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_mismatch_shows_every_line_of_the_actual_output() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "printf 'a\\nb\\n'", output = "a" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("expected output a, got a\nb"), "{}", run.text);
+  }
+
+  #[test]
+  fn leading_whitespace_in_the_output_is_kept_and_shown() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "printf ' 0'", output = "0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("expected output 0, got  0"), "{}", run.text);
+  }
+
+  #[test]
+  fn differing_output_with_the_expected_failing_status_fails() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "echo 3; exit 1", expect = "fail", output = "0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("expected output 0, got 3"), "{}", run.text);
+  }
+
+  #[test]
+  fn matching_output_with_a_passing_status_fails_an_expected_failure() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "echo 0", expect = "fail", output = "0" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+  }
+
+  #[test]
+  fn output_on_a_verdict_check_makes_the_saga_invalid() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "verdict", output = "0" }"#));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn output_on_a_file_check_makes_the_saga_invalid() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "file", path = "x", output = "0" }"#));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+}
+
+mod agent_gate {
+  use super::*;
+
+  const WORK_THEN_REVIEW: &str = r#"
+name = "Work"
+
+[[chapter]]
+goal = "Write calculator.py to add a and b"
+check = { kind = "file", path = "calculator.py" }
+
+[[chapter]]
+saga = "review"
+
+[[chapter]]
+goal = "Write notes.md"
+check = { kind = "file", path = "notes.md" }
+
+[[chapter]]
+saga = "review"
+"#;
+
+  // A project holding the real review script and library saga, and a stub reviewer saving each brief it reads and
+  // answering with `reply`.
+  fn gated(reply: &str) -> Project {
+    let project = Project::new();
+    project.write("scripts/review", &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/review")).unwrap());
+    project.write("sagas/review.toml", &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("sagas/review.toml")).unwrap());
+    project.write("sagas/work.toml", WORK_THEN_REVIEW);
+    project.write("stub", &format!("cat >> briefs\necho '--- end of brief'>> briefs\nprintf '%s\\n' '{}'\n", reply));
+    for script in ["scripts/review", "stub"] {
+      Command::new("chmod").arg("+x").arg(project.root.join(script)).status().unwrap();
+    }
+    project
+  }
+
+  // Runs saga with the built binary first on the PATH, so the review script's own `saga current` is this build.
+  fn reviewed(project: &Project, args: &[&str]) -> Run {
+    let built = Path::new(env!("CARGO_BIN_EXE_saga")).parent().unwrap().to_path_buf();
+    let path = format!("{}:{}", built.display(), std::env::var("PATH").unwrap());
+    Run::from(project.command(args).env("PATH", path).env("SAGA_REVIEWER", "./stub").output().unwrap())
+  }
+
+  #[test]
+  fn the_brief_names_the_work_done_before_the_review_chapter_and_its_files() {
+    let project = gated("approve");
+    project.saga(&["start", "work"]);
+    project.write("calculator.py", "def add(a, b):\n    return a + b\n");
+    project.saga(&["advance"]);
+
+    let run = reviewed(&project, &["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let brief = project.read("briefs");
+    assert!(brief.contains("Write calculator.py to add a and b"), "{}", brief);
+    assert!(brief.contains("./calculator.py"), "{}", brief);
+  }
+
+  #[test]
+  fn a_later_review_covers_only_the_work_since_the_last_approval() {
+    let project = gated("approve");
+    project.saga(&["start", "work"]);
+    project.write("calculator.py", "");
+    project.saga(&["advance"]);
+    reviewed(&project, &["advance"]);
+    let first = project.read("briefs");
+    // A file written in the approval's own millisecond is not newer than it, so the next work starts a moment later.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    project.write("notes.md", "");
+    project.saga(&["advance"]);
+
+    let run = reviewed(&project, &["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let second = &project.read("briefs")[first.len()..];
+    assert!(second.contains("Write notes.md") && second.contains("./notes.md"), "{}", second);
+    assert!(!second.contains("calculator"), "{}", second);
+  }
+
+  #[test]
+  fn the_brief_lists_every_changed_file_however_many() {
+    let project = gated("approve");
+    project.saga(&["start", "work"]);
+    for index in 0..220 {
+      project.write(&format!("src/file{}.rs", index), "");
+    }
+    project.write("calculator.py", "");
+    project.saga(&["advance"]);
+
+    let run = reviewed(&project, &["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let brief = project.read("briefs");
+    for index in 0..220 {
+      assert!(brief.contains(&format!("./src/file{}.rs\n", index)), "file{} missing", index);
+    }
+  }
+
+  #[test]
+  fn a_deny_fails_the_advance_showing_the_findings() {
+    let project = gated("deny: 1. add subtracts");
+    project.saga(&["start", "work"]);
+    project.write("calculator.py", "");
+    project.saga(&["advance"]);
+
+    let run = reviewed(&project, &["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("expected output approve, got deny: 1. add subtracts"), "{}", run.text);
+  }
+}
+
+mod accept {
+  use super::*;
+
+  const LIBRARY_STEP: &str = "name = \"Step\"\n\n[[chapter]]\ngoal = \"Write the step file\"\ncheck = { kind = \"file\", path = \"step.txt\" }\n";
+
+  const STEP_THEN_LAST: &str = "name = \"Run\"\n\n[[chapter]]\nsaga = \"step\"\n\n[[chapter]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+
+  const SHOWN: &str = "name = \"Shown\"\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+
+  // Starts `run` and passes its included step, so the step is work already done.
+  fn passed_step(project: &Project) {
+    project.write("sagas/step.toml", LIBRARY_STEP);
+    project.write("sagas/run.toml", STEP_THEN_LAST);
+    project.write("step.txt", "");
+    project.saga(&["start", "run"]);
+    project.saga(&["advance"]);
+  }
+
+  // Rewords the library step's first goal in place, keeping every other chapter of whichever step file is there.
+  fn improved(project: &Project) {
+    project.write("sagas/step.toml", &project.read("sagas/step.toml").replace("Write the step file", "Write the step file with its header"));
+  }
+
+  // The state and both saga files, byte for byte, so a test shows a command wrote none of them.
+  fn snapshot(project: &Project) -> (String, String, String) {
+    (project.read(".saga/state/run.toml"), project.read("sagas/run.toml"), project.read("sagas/step.toml"))
+  }
+
+  #[test]
+  fn accept_with_nothing_changed_prints_nothing_to_accept_writes_nothing_and_exits_0() {
+    let project = Project::new();
+    passed_step(&project);
+    assert_eq!(project.saga(&["current"]).code, 0);
+    let before = snapshot(&project);
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("nothing to accept"), "{}", run.text);
+    assert_eq!(snapshot(&project), before);
+  }
+
+  #[test]
+  fn accept_lists_each_changed_entry_writes_nothing_and_exits_1() {
+    let project = Project::new();
+    passed_step(&project);
+    improved(&project);
+    assert_eq!(project.saga(&["current"]).code, 2);
+    let before = snapshot(&project);
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("changed 1. Write the step file with its header"), "{}", run.text);
+    assert_eq!(snapshot(&project), before);
+  }
+
+  #[test]
+  fn accept_yes_records_the_new_fingerprints_and_the_saga_runs_on() {
+    let project = Project::new();
+    passed_step(&project);
+    improved(&project);
+
+    let run = project.saga(&["accept", "--yes"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("accepted 1. Write the step file with its header"), "{}", run.text);
+    let current = project.saga(&["current"]);
+    assert_eq!(current.code, 0, "{}", current.text);
+    assert!(current.text.contains("chapter 2 of 2"), "{}", current.text);
+  }
+
+  #[test]
+  fn accept_yes_keeps_a_held_chapter_held() {
+    let project = Project::new();
+    project.write("sagas/shown.toml", SHOWN);
+    project.saga(&["start", "shown"]);
+    project.saga(&["advance"]);
+    project.write("sagas/shown.toml", &SHOWN.replace("Show the user", "Show the user the page"));
+
+    let run = project.saga(&["accept", "--yes"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.saga(&["status"]).text.contains("held    1. Show the user the page"), "{}", project.saga(&["status"]).text);
+  }
+
+  #[test]
+  fn accept_refuses_an_edit_that_removes_a_passed_id_writing_nothing() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("sagas/run.toml", "name = \"Run\"\n\n[[chapter]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n");
+    assert_eq!(project.saga(&["accept"]).code, 2);
+    let before = snapshot(&project);
+
+    let run = project.saga(&["accept", "--yes"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert_eq!(snapshot(&project), before);
+  }
+
+  const STEP_THEN_REVIEW: &str = "name = \"Pair\"\n\n[[chapter]]\ngoal = \"Write the step file\"\ncheck = { kind = \"file\", path = \"step.txt\" }\n\n[[chapter]]\ngoal = \"Review the step\"\ncheck = { kind = \"verdict\" }\n";
+
+  // A pair included whose first chapter passed and whose second, a review, is active with a dirty verdict.
+  fn reviewing_pair(project: &Project) {
+    project.write("sagas/step.toml", STEP_THEN_REVIEW);
+    project.write("sagas/run.toml", STEP_THEN_LAST);
+    project.write("step.txt", "");
+    project.saga(&["start", "run"]);
+    project.saga(&["advance"]);
+    project.saga(&["verdict", "dirty", "too terse"]);
+    project.saga(&["advance"]);
+  }
+
+  #[test]
+  fn accept_previews_an_edit_to_the_active_entry_writing_nothing() {
+    let project = Project::new();
+    reviewing_pair(&project);
+    improved(&project);
+    assert_eq!(project.saga(&["current"]).code, 2);
+    let before = snapshot(&project);
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("changed 1. Write the step file with its header"), "{}", run.text);
+    assert_eq!(snapshot(&project), before);
+  }
+
+  #[test]
+  fn accept_yes_on_the_active_entry_keeps_its_place_verdict_and_round() {
+    let project = Project::new();
+    reviewing_pair(&project);
+    let rejected = |project: &Project| project.read(".saga/state/run.toml").lines().find(|line| line.starts_with("rejected")).map(String::from);
+    let rejected_before = rejected(&project);
+    assert_eq!(rejected_before.as_deref(), Some("rejected = 1"));
+    improved(&project);
+    assert_eq!(project.saga(&["current"]).code, 2);
+
+    let run = project.saga(&["accept", "--yes"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let current = project.saga(&["current"]);
+    assert_eq!(current.code, 0, "{}", current.text);
+    assert!(current.text.contains("chapter 2 of 3") && current.text.contains("Review the step"), "{}", current.text);
+    assert!(current.text.contains("too terse"), "{}", current.text);
+    assert_eq!(rejected(&project), rejected_before);
+  }
+}
+
+mod resolves {
+  use super::*;
+
+  fn held_then_resolving(resolves: &str) -> String {
+    format!(
+      "name = \"Fix\"\n\n[[chapter]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = {{ kind = \"verdict\" }}\nby = \"user\"\n\n[[chapter]]\nid = \"later\"\ngoal = \"Write the fix file\"\ncheck = {{ kind = \"file\", path = \"fix.txt\" }}\nresolves = \"{}\"\n",
+      resolves
+    )
+  }
+
+  #[test]
+  fn passing_the_resolving_entry_supersedes_the_held_chapter() {
+    let project = Project::new();
+    project.write("sagas/fix.toml", &held_then_resolving("early"));
+    project.saga(&["start", "fix"]);
+    project.saga(&["advance"]);
+    project.write("fix.txt", "");
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("superseded 1. Show the user (by 2)"), "{}", run.text);
+    assert!(run.text.contains("passed  2. Write the fix file (resolves 1)"), "{}", run.text);
+  }
+
+  #[test]
+  fn the_held_chapter_stays_held_until_the_resolving_entry_passes() {
+    let project = Project::new();
+    project.write("sagas/fix.toml", &held_then_resolving("early"));
+    project.saga(&["start", "fix"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status"]);
+
+    assert!(run.text.contains("held    1. Show the user"), "{}", run.text);
+  }
+
+  // Two chapters only the user passes, then an unrelated one, then a two-chapter include resolving the first two.
+  const TWO_HELD_THEN_INCLUDE: &str = "name = \"Fix\"\n\n[[chapter]]\nid = \"early\"\nsaga = \"shows\"\n\n[[chapter]]\nid = \"other\"\ngoal = \"Ask the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\nid = \"later\"\nsaga = \"fixer\"\nresolves = \"early\"\n";
+
+  const SHOWS: &str = "name = \"Shows\"\n\n[[chapter]]\ngoal = \"Show the user one\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\ngoal = \"Show the user two\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n";
+
+  const FIXER: &str = "name = \"Fixer\"\n\n[[chapter]]\ngoal = \"Write the first fix\"\ncheck = { kind = \"file\", path = \"one.txt\" }\n\n[[chapter]]\ngoal = \"Write the second fix\"\ncheck = { kind = \"file\", path = \"two.txt\" }\n";
+
+  fn held_before_fixer(project: &Project) {
+    project.write("sagas/fix.toml", TWO_HELD_THEN_INCLUDE);
+    project.write("sagas/shows.toml", SHOWS);
+    project.write("sagas/fixer.toml", FIXER);
+    project.saga(&["start", "fix"]);
+    for _ in 0..3 {
+      project.saga(&["advance"]);
+    }
+    project.write("one.txt", "");
+    project.saga(&["advance"]);
+  }
+
+  #[test]
+  fn a_resolving_include_supersedes_nothing_until_its_last_chapter_passes() {
+    let project = Project::new();
+    held_before_fixer(&project);
+
+    let run = project.saga(&["status"]);
+
+    assert!(run.text.contains("held    1. Show the user one") && run.text.contains("held    2. Show the user two"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_resolving_include_supersedes_every_held_chapter_of_its_target_once_it_passes() {
+    let project = Project::new();
+    held_before_fixer(&project);
+    project.write("two.txt", "");
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status"]);
+
+    assert!(run.text.contains("superseded 1. Show the user one (by 5)"), "{}", run.text);
+    assert!(run.text.contains("superseded 2. Show the user two (by 5)"), "{}", run.text);
+    assert!(run.text.contains("passed  5. Write the second fix (resolves 1, 2)"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_hold_the_resolving_entry_does_not_name_stays_held() {
+    let project = Project::new();
+    held_before_fixer(&project);
+    project.write("two.txt", "");
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 3, "{}", run.text);
+    assert!(run.text.contains("held    3. Ask the user"), "{}", run.text);
+  }
+
+  #[test]
+  fn holding_the_resolving_entry_supersedes_nothing() {
+    let project = Project::new();
+    project.write(
+      "sagas/fix.toml",
+      "name = \"Fix\"\n\n[[chapter]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\nid = \"later\"\ngoal = \"Ask the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\nresolves = \"early\"\n",
+    );
+    project.saga(&["start", "fix"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status"]);
+
+    assert!(run.text.contains("held    1. Show the user"), "{}", run.text);
+    assert!(!run.text.contains("superseded"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_held_resolver_passed_by_a_clean_verdict_supersedes_its_target() {
+    let project = Project::new();
+    project.write(
+      "sagas/fix.toml",
+      "name = \"Fix\"\n\n[[chapter]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\nid = \"later\"\ngoal = \"Ask the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\nresolves = \"early\"\n",
+    );
+    project.saga(&["start", "fix"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+    project.saga(&["verdict", "--chapter", "2", "clean"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("superseded 1. Show the user (by 2)"), "{}", run.text);
+  }
+
+  #[test]
+  fn resolves_naming_a_position_makes_the_saga_invalid() {
+    let project = Project::new();
+    project.write(
+      "sagas/fix.toml",
+      "name = \"Fix\"\n\n[[chapter]]\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[chapter]]\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\nresolves = \"@1\"\n",
+    );
+
+    assert_eq!(project.saga(&["start", "fix"]).code, 2);
+  }
+
+  #[test]
+  fn resolves_naming_an_unknown_id_makes_the_saga_invalid() {
+    let project = Project::new();
+    project.write("sagas/fix.toml", &held_then_resolving("missing"));
+
+    assert_eq!(project.saga(&["start", "fix"]).code, 2);
+  }
+
+  #[test]
+  fn resolves_naming_itself_makes_the_saga_invalid() {
+    let project = Project::new();
+    project.write("sagas/fix.toml", &held_then_resolving("later"));
+
+    assert_eq!(project.saga(&["start", "fix"]).code, 2);
+  }
+
+  #[test]
+  fn resolves_naming_a_later_entry_makes_the_saga_invalid() {
+    let project = Project::new();
+    project.write(
+      "sagas/fix.toml",
+      "name = \"Fix\"\n\n[[chapter]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\nresolves = \"later\"\n\n[[chapter]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\n",
+    );
+
+    assert_eq!(project.saga(&["start", "fix"]).code, 2);
+  }
+
+  #[test]
+  fn resolves_naming_an_entry_with_nothing_held_changes_nothing() {
+    let project = Project::new();
+    project.write(
+      "sagas/fix.toml",
+      "name = \"Fix\"\n\n[[chapter]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[chapter]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\nresolves = \"early\"\n",
+    );
+    project.write("a", "");
+    project.write("b", "");
+    project.saga(&["start", "fix"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("passed  1. Write a\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn adding_resolves_to_a_passed_entry_refuses_the_saga() {
+    let project = Project::new();
+    project.write(
+      "sagas/fix.toml",
+      "name = \"Fix\"\n\n[[chapter]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[chapter]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\n\n[[chapter]]\nid = \"last\"\ngoal = \"Write c\"\ncheck = { kind = \"file\", path = \"c\" }\n",
+    );
+    project.write("a", "");
+    project.write("b", "");
+    project.saga(&["start", "fix"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+    project.write(
+      "sagas/fix.toml",
+      "name = \"Fix\"\n\n[[chapter]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[chapter]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\nresolves = \"early\"\n\n[[chapter]]\nid = \"last\"\ngoal = \"Write c\"\ncheck = { kind = \"file\", path = \"c\" }\n",
+    );
+
+    assert_eq!(project.saga(&["current"]).code, 2);
+  }
+}
+
+mod marks {
+  use super::*;
+
+  const MIXED: &str = "name = \"Mixed\"\n\n[[chapter]]\ngoal = \"Run it\"\ncheck = { kind = \"command\", run = \"true\" }\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"it.txt\" }\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\n";
+
+  const OTHER: &str = "name = \"Other\"\n\n[[chapter]]\ngoal = \"Review\"\ncheck = { kind = \"verdict\" }\n";
+
+  const SHOWN: &str = "name = \"Shown\"\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n";
+
+  const ONE: &str = "name = \"One\"\n\n[[chapter]]\ngoal = \"Run it\"\ncheck = { kind = \"command\", run = \"true\" }\n";
+
+  #[test]
+  fn status_marks_prints_gate_for_command_and_file_checks_and_free_form_for_a_verdict() {
+    let project = Project::new();
+    project.write("sagas/mixed.toml", MIXED);
+    project.saga(&["start", "mixed"]);
+
+    let run = project.saga(&["status", "--saga", "mixed", "--marks"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.text, "mixed 1 gate\nmixed 2 gate\nmixed 3 free-form\n");
+  }
+
+  #[test]
+  fn status_marks_with_saga_prints_only_the_named_saga_even_when_it_is_not_first() {
+    let project = Project::new();
+    project.write("sagas/mixed.toml", MIXED);
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "mixed"]);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance", "--saga", "one"]);
+
+    let run = project.saga(&["status", "--saga", "one", "--marks"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, "one 1 gate\n");
+  }
+
+  #[test]
+  fn bare_status_marks_lists_every_started_saga_and_exits_1_while_any_runs() {
+    let project = Project::new();
+    project.write("sagas/mixed.toml", MIXED);
+    project.write("sagas/other.toml", OTHER);
+    project.saga(&["start", "mixed"]);
+    project.saga(&["start", "other"]);
+
+    let run = project.saga(&["status", "--marks"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.text, "mixed 1 gate\nmixed 2 gate\nmixed 3 free-form\nother 1 free-form\n");
+  }
+
+  #[test]
+  fn status_marks_exits_3_on_a_held_saga() {
+    let project = Project::new();
+    project.write("sagas/shown.toml", SHOWN);
+    project.saga(&["start", "shown"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status", "--marks"]);
+
+    assert_eq!(run.code, 3, "{}", run.text);
+    assert_eq!(run.text, "shown 1 free-form\n");
+  }
+
+  #[test]
+  fn bare_status_marks_exits_3_with_a_held_saga_beside_a_complete_one() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    project.write("sagas/shown.toml", SHOWN);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance", "--saga", "one"]);
+    project.saga(&["start", "shown"]);
+    project.saga(&["advance", "--saga", "shown"]);
+
+    let run = project.saga(&["status", "--marks"]);
+
+    assert_eq!(run.code, 3, "{}", run.text);
+    assert_eq!(run.text, "one 1 gate\nshown 1 free-form\n");
+  }
+
+  #[test]
+  fn bare_status_marks_exits_1_with_a_running_saga_beside_a_held_one() {
+    let project = Project::new();
+    project.write("sagas/mixed.toml", MIXED);
+    project.write("sagas/shown.toml", SHOWN);
+    project.saga(&["start", "shown"]);
+    project.saga(&["advance", "--saga", "shown"]);
+    project.saga(&["start", "mixed"]);
+
+    let run = project.saga(&["status", "--marks"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.text, "mixed 1 gate\nmixed 2 gate\nmixed 3 free-form\nshown 1 free-form\n");
+  }
+
+  #[test]
+  fn status_marks_exits_0_on_a_complete_saga() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status", "--saga", "one", "--marks"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, "one 1 gate\n");
+  }
+
+  #[test]
+  fn status_marks_naming_a_saga_not_started_exits_2() {
+    let project = Project::new();
+    project.write("sagas/mixed.toml", MIXED);
+    project.saga(&["start", "mixed"]);
+
+    let run = project.saga(&["status", "--saga", "missing", "--marks"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(!run.text.contains("mixed 1"), "{}", run.text);
+  }
+
+  #[test]
+  fn status_marks_with_no_saga_started_exits_2() {
+    let project = Project::new();
+
+    assert_eq!(project.saga(&["status", "--marks"]).code, 2);
+  }
+}
+
+mod findings {
+  use super::*;
+
+  const PLAIN: &str = "name = \"Plain\"\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\n\n[[chapter]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+
+  const STEPS: &str = "name = \"Steps\"\n\n[[chapter]]\ngoal = \"Fix it\"\ncheck = { kind = \"file\", path = \"fixed.txt\" }\n";
+
+  const GATED: &str = "name = \"Gated\"\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\non_dirty = \"steps\"\n\n[[chapter]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+
+  // Starts the plain saga and rejects its review with `reason`, so its findings are open.
+  fn rejected(project: &Project, reason: &str) {
+    project.write("sagas/plain.toml", PLAIN);
+    project.saga(&["start", "plain"]);
+    project.saga(&["verdict", "dirty", reason]);
+    project.saga(&["advance"]);
+  }
+
+  fn state_line(project: &Project, key: &str) -> Option<String> {
+    project.read(".saga/state/plain.toml").lines().find(|line| line.starts_with(key)).map(String::from)
+  }
+
+  #[test]
+  fn a_rejected_review_lists_each_numbered_finding_as_open() {
+    let project = Project::new();
+    rejected(&project, "Two problems:\n1. the name is wrong\n2. the test is missing");
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.contains("finding: 1. the name is wrong (open)\nfinding: 2. the test is missing (open)\n"), "{}", run.text);
+    assert!(!run.text.contains("finding: 1. Two problems"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_reason_with_no_numbered_line_is_one_finding() {
+    let project = Project::new();
+    rejected(&project, "too terse");
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.contains("finding: 1. too terse (open)\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_multiline_reason_with_no_numbered_line_is_one_finding_on_one_line() {
+    let project = Project::new();
+    rejected(&project, "too terse\nand vague");
+
+    let current = project.saga(&["current"]).text;
+    let status = project.saga(&["status"]).text;
+
+    assert!(current.contains("finding: 1. too terse and vague (open)\n"), "{}", current);
+    assert!(status.contains("    open    1. too terse and vague\n"), "{}", status);
+  }
+
+  #[test]
+  fn with_several_sagas_started_the_resolve_in_the_next_line_names_its_saga() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+    project.write("sagas/other.toml", PLAIN);
+    project.saga(&["start", "other"]);
+
+    let run = project.saga(&["current", "--saga", "plain"]);
+
+    assert!(run.text.contains("saga resolve --saga plain <k>"), "{}", run.text);
+  }
+
+  #[test]
+  fn advance_with_an_open_finding_runs_no_check_and_counts_nothing() {
+    let project = Project::new();
+    rejected(&project, "1. one\n2. two");
+    let failures = state_line(&project, "failures");
+    let rejected_reviews = state_line(&project, "rejected");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("not yet: 2 findings open"), "{}", run.text);
+    assert_eq!(state_line(&project, "failures"), failures);
+    assert_eq!(state_line(&project, "rejected"), rejected_reviews);
+  }
+
+  #[test]
+  fn resolve_marks_a_finding_resolved() {
+    let project = Project::new();
+    rejected(&project, "1. one\n2. two");
+
+    let run = project.saga(&["resolve", "1"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("resolved finding 1"), "{}", run.text);
+    let current = project.saga(&["current"]).text;
+    assert!(current.contains("finding: 1. one (resolved)\nfinding: 2. two (open)\n"), "{}", current);
+    assert!(project.saga(&["advance"]).text.contains("not yet: 1 findings open"));
+  }
+
+  #[test]
+  fn resolve_refuses_a_finding_already_resolved() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+
+    assert_eq!(project.saga(&["resolve", "1"]).code, 2);
+  }
+
+  #[test]
+  fn resolve_refuses_a_finding_the_chapter_does_not_hold() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+
+    assert_eq!(project.saga(&["resolve", "2"]).code, 2);
+  }
+
+  #[test]
+  fn status_lists_findings_under_the_active_chapter() {
+    let project = Project::new();
+    rejected(&project, "1. one\n2. two");
+    project.saga(&["resolve", "1"]);
+
+    let run = project.saga(&["status"]);
+
+    assert!(run.text.contains("  active  1. Review it (round 2)\n    fixed   1. one\n    open    2. two\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn while_a_finding_is_open_the_next_line_asks_to_fix_it_not_for_review() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.contains("next: fix each open finding, then run saga resolve <k> for it"), "{}", run.text);
+    assert!(!run.text.contains("review again"), "{}", run.text);
+  }
+
+  #[test]
+  fn once_every_finding_is_resolved_the_next_line_asks_for_review_again() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.contains("ask your reviewer to review again"), "{}", run.text);
+  }
+
+  #[test]
+  fn the_next_verdict_replaces_the_findings() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+    project.saga(&["resolve", "1"]);
+    project.saga(&["verdict", "dirty", "1. three"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.contains("finding: 1. three (open)\n") && !run.text.contains("finding: 1. one"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_clean_verdict_after_resolving_passes_the_chapter() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+    project.saga(&["resolve", "1"]);
+    project.saga(&["verdict", "clean"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("chapter 2 of 2"), "{}", run.text);
+    let status = project.saga(&["status"]).text;
+    assert!(!status.contains("    open") && !status.contains("    fixed"), "{}", status);
+  }
+
+  #[test]
+  fn fix_steps_run_while_findings_are_open_and_the_review_waits_for_both() {
+    let project = Project::new();
+    project.write("sagas/steps.toml", STEPS);
+    project.write("sagas/gated.toml", GATED);
+    project.saga(&["start", "gated"]);
+    project.saga(&["verdict", "dirty", "1. one"]);
+    project.saga(&["advance"]);
+    project.write("fixed.txt", "");
+
+    let step = project.saga(&["advance"]);
+    let waiting = project.saga(&["advance"]);
+
+    assert_eq!(step.code, 0, "{}", step.text);
+    assert!(waiting.text.contains("not yet: 1 findings open"), "{}", waiting.text);
+    assert!(!project.saga(&["current"]).text.contains("review again"));
+    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+    assert!(project.saga(&["current"]).text.contains("ask your reviewer to review again"));
+  }
+}
+
+mod hints {
+  use super::*;
+
+  const SKILL: &str = "skill: read saga's SKILL.md before acting on this output\n";
+
+  const HAND_OFF: &str = "hint: hand the work to your reviewer, naming the chapter and what changed; the reviewer records its verdict with saga verdict and tells you, and the chapter waits until it does\n";
+
+  const NO_SELF_VERDICT: &str = "don't: record a verdict yourself\n";
+
+  const EDIT: &str = "hint: saga status shows the new order and numbers\n";
+
+  const NO_DODGE: &str = "don't: add or move an entry to get past a failing chapter\n";
+
+  const FILE_THEN_REVIEW: &str = "name = \"Hinted\"\n\n[[chapter]]\ngoal = \"Write the file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\n";
+
+  const USER_REVIEW: &str = "name = \"Held\"\n\n[[chapter]]\ngoal = \"Approve it\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\ngoal = \"Write the file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+
+  const STEP: &str = "name = \"Step\"\n\n[[chapter]]\ngoal = \"Fix it\"\ncheck = { kind = \"command\", run = \"test -f fixed.txt\" }\n";
+
+  const GATED: &str = "name = \"Gated\"\n\n[[chapter]]\ngoal = \"Review it\"\ncheck = { kind = \"verdict\" }\non_dirty = \"step\"\n";
+
+  // The hint block an output ends with: everything after its last blank line, which opens an output with nothing above it.
+  fn block(text: &str) -> &str {
+    text.rsplit_once("\n\n").map(|(_, tail)| tail).or_else(|| text.strip_prefix('\n')).unwrap_or("")
+  }
+
+  // The file chapter's hint block, its commands naming `selector` when several sagas are started.
+  fn file_block(selector: &str) -> String {
+    format!(
+      "hint: saga advance{} runs this check itself, so the chapter passes only once its check holds: file done.txt must exist\n{}don't: edit the saga file or its check to make it pass\nnext: work toward the goal, then run saga advance{}\n",
+      selector, SKILL, selector
+    )
+  }
+
+  fn started(project: &Project) {
+    project.write("sagas/hinted.toml", FILE_THEN_REVIEW);
+    assert_eq!(project.saga(&["start", "hinted"]).code, 0);
+  }
+
+  fn at_review(project: &Project) {
+    started(project);
+    project.write("done.txt", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+  }
+
+  fn with_finding(project: &Project) {
+    at_review(project);
+    assert_eq!(project.saga(&["verdict", "dirty", "1. one"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 1);
+  }
+
+  fn held(project: &Project) {
+    project.write("sagas/held.toml", USER_REVIEW);
+    assert_eq!(project.saga(&["start", "held"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("done.txt", "");
+  }
+
+  #[test]
+  fn a_file_chapter_ends_with_its_hint_block_and_next_line_last() {
+    let project = Project::new();
+    started(&project);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(block(&run.text), file_block(""), "{}", run.text);
+  }
+
+  #[test]
+  fn a_failed_check_ends_with_the_chapters_hint_block() {
+    let project = Project::new();
+    started(&project);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(block(&run.text), file_block(""), "{}", run.text);
+  }
+
+  #[test]
+  fn a_command_fix_step_hints_with_its_own_check() {
+    let project = Project::new();
+    project.write("sagas/step.toml", STEP);
+    project.write("sagas/gated.toml", GATED);
+    project.saga(&["start", "gated"]);
+    project.saga(&["verdict", "dirty", "1. one"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["current"]);
+
+    let expected = format!(
+      "hint: saga advance runs this check itself, so the chapter passes only once its check holds: command `test -f fixed.txt` must pass\n{}don't: edit the saga file or its check to make it pass\nnext: work toward the goal, then run saga advance\n",
+      SKILL
+    );
+    assert_eq!(block(&run.text), expected, "{}", run.text);
+  }
+
+  #[test]
+  fn a_review_with_no_verdict_hints_at_handing_off_to_the_reviewer() {
+    let project = Project::new();
+    at_review(&project);
+
+    let run = project.saga(&["current"]);
+
+    let next = "next: ask your reviewer to run saga verdict, never recording a verdict yourself, then run saga advance\n";
+    assert_eq!(block(&run.text), format!("{}{}{}{}", HAND_OFF, SKILL, NO_SELF_VERDICT, next), "{}", run.text);
+  }
+
+  #[test]
+  fn a_clean_verdict_hints_that_the_next_advance_passes() {
+    let project = Project::new();
+    at_review(&project);
+    project.saga(&["verdict", "clean"]);
+
+    let run = project.saga(&["current"]);
+
+    let expected = format!("hint: the clean verdict passes this chapter on the next saga advance\n{}next: run saga advance\n", SKILL);
+    assert_eq!(block(&run.text), expected, "{}", run.text);
+  }
+
+  #[test]
+  fn open_findings_hint_at_resolving_each() {
+    let project = Project::new();
+    with_finding(&project);
+
+    let run = project.saga(&["current"]);
+
+    let expected = format!(
+      "hint: each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved hand the work back to your reviewer\n{}don't: resolve a finding you have not fixed\n{}next: fix each open finding, then run saga resolve <k> for it\n",
+      SKILL, NO_SELF_VERDICT
+    );
+    assert_eq!(block(&run.text), expected, "{}", run.text);
+  }
+
+  #[test]
+  fn resolving_every_finding_returns_to_the_hand_off_hint() {
+    let project = Project::new();
+    with_finding(&project);
+
+    let run = project.saga(&["resolve", "1"]);
+
+    let next = "next: address the reviewer's reason, then ask your reviewer to review again, never recording a verdict yourself, then run saga advance\n";
+    assert_eq!(block(&run.text), format!("{}{}{}{}", HAND_OFF, SKILL, NO_SELF_VERDICT, next), "{}", run.text);
+  }
+
+  #[test]
+  fn a_held_saga_hints_that_its_chapters_wait_on_the_user() {
+    let project = Project::new();
+    held(&project);
+
+    let run = project.saga(&["advance"]);
+
+    let expected = format!(
+      "hint: held chapters wait on the user, who passes them with saga verdict --chapter or saga advance --chapter\n{}don't: run saga accept, saga verdict --chapter or saga advance --chapter yourself\nnext: tell the user these chapters wait on them, then stop\n",
+      SKILL
+    );
+    assert_eq!(block(&run.text), expected, "{}", run.text);
+  }
+
+  #[test]
+  fn output_that_is_only_complete_stays_one_line() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "name = \"One\"\n\n[[chapter]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n");
+    project.saga(&["start", "one"]);
+    project.write("done.txt", "");
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.text, "complete\n");
+  }
+
+  #[test]
+  fn a_refusal_hints_at_status_after_its_reason() {
+    let project = Project::new();
+    started(&project);
+
+    let run = project.saga(&["verdict", "clean"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    let expected = format!("hint: run saga status to see every started saga and its chapters\n{}don't: edit the state under .saga/state to get past a refusal\n", SKILL);
+    assert_eq!(block(&run.text), expected, "{}", run.text);
+  }
+
+  #[test]
+  fn a_refusal_puts_one_blank_line_before_its_hint() {
+    let project = Project::new();
+    started(&project);
+
+    let run = project.saga(&["verdict", "clean"]);
+
+    assert!(!run.text.contains("\n\n\nhint:"), "{}", run.text);
+  }
+
+  #[test]
+  fn verdict_ends_with_the_hint_block_of_the_chapter_it_leaves() {
+    let project = Project::new();
+    at_review(&project);
+
+    let run = project.saga(&["verdict", "clean"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let expected = format!("hint: the clean verdict passes this chapter on the next saga advance\n{}next: run saga advance\n", SKILL);
+    assert_eq!(block(&run.text), expected, "{}", run.text);
+  }
+
+  #[test]
+  fn a_held_chapter_retry_ends_with_the_held_hint_block() {
+    let project = Project::new();
+    held(&project);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let run = project.saga(&["advance", "--chapter", "1"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(block(&run.text).starts_with("hint: held chapters wait on the user"), "{}", run.text);
+    assert!(block(&run.text).ends_with("next: tell the user these chapters wait on them, then stop\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_held_verdict_ends_with_the_hint_block_of_the_saga_it_leaves() {
+    let project = Project::new();
+    held(&project);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let run = project.saga(&["verdict", "--chapter", "1", "dirty", "not yet"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(block(&run.text).starts_with("hint: held chapters wait on the user"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_held_verdict_that_completes_the_saga_ends_with_the_complete_hint() {
+    let project = Project::new();
+    project.write("sagas/last.toml", "name = \"Last\"\n\n[[chapter]]\ngoal = \"Approve it\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n");
+    project.saga(&["start", "last"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let run = project.saga(&["verdict", "--chapter", "1", "clean"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let expected = format!("hint: the saga is complete; saga list shows every started saga and saga drop <name> clears a finished one\n{}", SKILL);
+    assert_eq!(block(&run.text), expected, "{}", run.text);
+  }
+
+  #[test]
+  fn the_library_demo_chapter_hints_at_the_users_verdict_not_a_reviewer() {
+    let project = Project::new();
+    project.saga(&["init"]);
+    project.saga(&["start", "demo"]);
+
+    let run = project.saga(&["current"]);
+
+    let expected = format!(
+      "hint: this chapter waits on the user's own verdict, which no reviewer records\n{}{}next: show the user the work, then run saga advance, which holds this chapter for the user's verdict\n",
+      SKILL, NO_SELF_VERDICT
+    );
+    assert_eq!(block(&run.text), expected, "{}", run.text);
+  }
+
+  #[test]
+  fn init_hints_at_starting_a_saga() {
+    let project = Project::new();
+
+    let run = project.saga(&["init"]);
+
+    assert_eq!(block(&run.text), format!("hint: saga start <name> begins one of the sagas in sagas/\n{}", SKILL), "{}", run.text);
+  }
+
+  #[test]
+  fn drop_hints_at_current() {
+    let project = Project::new();
+    started(&project);
+
+    let run = project.saga(&["drop", "--force", "hinted"]);
+
+    assert_eq!(block(&run.text), format!("hint: saga current prints the active chapter's goal and next step\n{}", SKILL), "{}", run.text);
+  }
+
+  #[test]
+  fn add_hints_at_status_and_warns_against_dodging_a_chapter() {
+    let project = Project::new();
+    started(&project);
+
+    let run = project.saga(&["add", "--after", "2", "{ goal = \"More\", check = { kind = \"verdict\" } }"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(block(&run.text), format!("{}{}{}", EDIT, SKILL, NO_DODGE), "{}", run.text);
+  }
+
+  #[test]
+  fn move_hints_at_status_and_warns_against_dodging_a_chapter() {
+    let project = Project::new();
+    started(&project);
+    project.saga(&["add", "--after", "2", "{ goal = \"More\", check = { kind = \"verdict\" } }"]);
+
+    let run = project.saga(&["move", "3", "--before", "2"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(block(&run.text), format!("{}{}{}", EDIT, SKILL, NO_DODGE), "{}", run.text);
+  }
+
+  #[test]
+  fn label_hints_at_status() {
+    let project = Project::new();
+    started(&project);
+
+    let run = project.saga(&["label", "2", "review"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(block(&run.text), format!("{}{}", EDIT, SKILL), "{}", run.text);
+  }
+
+  #[test]
+  fn accept_hints_that_it_is_the_users_command() {
+    let project = Project::new();
+    started(&project);
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(block(&run.text), format!("hint: accept is the user's command\n{}", SKILL), "{}", run.text);
+  }
+
+  #[test]
+  fn list_and_status_print_no_hint_block() {
+    let project = Project::new();
+    started(&project);
+
+    let list = project.saga(&["list"]).text;
+    let status = project.saga(&["status"]).text;
+
+    assert!(!list.contains("hint:") && !status.contains("hint:"), "{}{}", list, status);
+  }
+
+  #[test]
+  fn with_several_sagas_started_hint_commands_name_their_saga() {
+    let project = Project::new();
+    with_finding(&project);
+    project.write("sagas/other.toml", FILE_THEN_REVIEW);
+    project.saga(&["start", "other"]);
+
+    let run = project.saga(&["current", "--saga", "hinted"]);
+
+    let expected = format!(
+      "hint: each finding is a subtask; fix it, then mark it with saga resolve --saga hinted <k>, and once all are resolved hand the work back to your reviewer\n{}don't: resolve a finding you have not fixed\n{}next: fix each open finding, then run saga resolve --saga hinted <k> for it\n",
+      SKILL, NO_SELF_VERDICT
+    );
+    assert_eq!(block(&run.text), expected, "{}", run.text);
+  }
+
+  #[test]
+  fn with_several_sagas_started_dont_lines_name_their_saga() {
+    let project = Project::new();
+    held(&project);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/other.toml", FILE_THEN_REVIEW);
+    project.saga(&["start", "other"]);
+
+    let run = project.saga(&["current", "--saga", "held"]);
+
+    let dont = "don't: run saga accept --saga held, saga verdict --saga held --chapter or saga advance --saga held --chapter yourself\n";
+    assert!(block(&run.text).contains(dont), "{}", run.text);
+  }
+
+  #[test]
+  fn bare_current_gives_each_saga_its_own_block_above_its_next_line() {
+    let project = Project::new();
+    started(&project);
+    project.write("sagas/other.toml", FILE_THEN_REVIEW);
+    project.saga(&["start", "other"]);
+
+    let run = project.saga(&["current"]);
+
+    for name in ["hinted", "other"] {
+      let own = format!("\n\n{}", file_block(&format!(" --saga {}", name)));
+      assert!(run.text.contains(&own), "{}", run.text);
+    }
+  }
+}

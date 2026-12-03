@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# The library's sagas run this in two phases: lint checks format and lint and compiles the tests, test runs them.
+set -euo pipefail
+
+case "${1:-}" in
+  lint)
+    cargo fmt --check
+    cargo clippy --all-targets --all-features -- -D warnings
+    ;;
+  test)
+    cargo test --all-features
+    ;;
+  *)
+    echo "usage: scripts/check lint|test" >&2
+    exit 2
+    ;;
+esac

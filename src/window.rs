@@ -1,0 +1,2992 @@
+use gpui::{
+  Animation, AnimationExt, AnyElement, App, AssetSource, Bounds, Context, Div, FocusHandle, FontFeatures, FontWeight, Hsla, IntoElement, KeyBinding, Render, Rgba, SharedString, Transformation, Window, WindowBounds, WindowOptions, actions,
+  black, div, ease_in_out, percentage, prelude::*, px, relative, rgb, size, svg, white,
+};
+mod components {
+  pub mod scroll;
+  pub mod shortcuts;
+  pub mod switcher;
+  pub mod tabs;
+}
+
+use components::scroll::{FADE_SHARE, Scroll};
+use components::shortcuts::{Shortcut, shortcuts_dialog};
+use components::switcher::{SwitcherRow, switcher_dialog};
+use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileTypeExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, exit};
+use std::rc::Rc;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+actions!(
+  saga,
+  [
+    PreviousTab,
+    NextTab,
+    MoveTabLeft,
+    MoveTabRight,
+    CloseTab,
+    PageDown,
+    PageUp,
+    ToggleSwitcher,
+    SwitcherUp,
+    SwitcherDown,
+    SwitcherPick,
+    ShowShortcuts,
+    CloseShortcuts
+  ]
+);
+
+const USAGE: &str = "usage: saga-window [<project>...] | --license";
+
+#[derive(Debug, PartialEq, Clone)]
+enum Label {
+  Passed,
+  Active,
+  Locked,
+  Held,
+  Superseded,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+struct ChapterLine {
+  label: Label,
+  number: usize,
+  goal: String,
+  group: Option<String>,
+  // Its review rounds, 1 for a chapter worked in one round or not yet reviewed again.
+  rounds: usize,
+  steps: Vec<Step>,
+  // How its check passes, from `saga status --marks`, or none when that listing named no such chapter.
+  mark: Option<Mark>,
+}
+
+// A gate is a check saga runs itself, and a free-form chapter rests on a verdict someone records.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Mark {
+  Gate,
+  FreeForm,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+enum StepLabel {
+  Done,
+  Active,
+  Locked,
+  // A finding of the review's last rejection, open or resolved.
+  Open,
+  Fixed,
+}
+
+// One fix step `saga status` lists under the active chapter.
+#[derive(Debug, PartialEq, Clone)]
+struct Step {
+  label: StepLabel,
+  goal: String,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+struct Status {
+  name: String,
+  chapters: Vec<ChapterLine>,
+}
+
+#[derive(Debug, PartialEq, Default, Clone)]
+struct Current {
+  heading: String,
+  goal: String,
+  check: String,
+  dirty: Option<String>,
+  held: Vec<String>,
+  next: String,
+  // The review round once past the first, else 0.
+  round: usize,
+  // The running fix step's place and the step count, from the heading.
+  step: Option<(usize, usize)>,
+}
+
+// What running one saga command gave: its exit code and output, a saga that would not run or
+// ended on a signal, or no saga found at all.
+#[derive(Debug, PartialEq)]
+enum Run {
+  Exited { code: i32, stdout: String, stderr: String },
+  Failed(String),
+  NotFound,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+enum View {
+  NotFound,
+  NoSaga,
+  Refused(String),
+  Saga { status: Status, current: Option<Box<Current>>, complete: bool, held: bool },
+}
+
+// The saga beside the window first, so one install keeps both the same version, then the PATH's.
+fn candidates(executable: &Path) -> Vec<PathBuf> {
+  let mut found = Vec::new();
+  if let Some(folder) = executable.parent() {
+    found.push(folder.join("saga"));
+  }
+  found.push(PathBuf::from("saga"));
+  found
+}
+
+fn run(sagas: &[PathBuf], project: &Path, args: &[String]) -> Run {
+  let command = args.join(" ");
+  for saga in sagas {
+    let output = match Command::new(saga).args(args).current_dir(project).output() {
+      Ok(output) => output,
+      Err(error) if error.kind() == ErrorKind::NotFound => continue,
+      Err(error) => return Run::Failed(format!("cannot run {}: {}", saga.display(), error)),
+    };
+    let Some(code) = output.status.code() else {
+      return Run::Failed(format!("{} {} ended on a signal", saga.display(), command));
+    };
+    return Run::Exited {
+      code,
+      stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+      stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    };
+  }
+  Run::NotFound
+}
+
+// A command's exit code and output, or the view to show in place of every other line.
+enum Output {
+  Printed(i32, String),
+  Shown(View),
+}
+
+fn output(run: Run) -> Output {
+  match run {
+    Run::NotFound => Output::Shown(View::NotFound),
+    Run::Failed(reason) => Output::Shown(View::Refused(reason)),
+    Run::Exited { code: 2, stderr, .. } => Output::Shown(View::Refused(stderr.trim().to_string())),
+    Run::Exited { code, stdout, .. } => Output::Printed(code, stdout),
+  }
+}
+
+fn view(status: Run, current: Run, marks: Run) -> View {
+  let (code, status) = match output(status) {
+    Output::Printed(code, text) => (code, text),
+    Output::Shown(view) => return view,
+  };
+  let current = match output(current) {
+    Output::Printed(_, text) => text,
+    Output::Shown(view) => return view,
+  };
+  let marks = match output(marks) {
+    Output::Printed(_, text) => text,
+    Output::Shown(view) => return view,
+  };
+  let parsed = parse_status(&status);
+  let marked = parse_marks(&marks);
+  let chapters = parsed
+    .chapters
+    .into_iter()
+    .map(|chapter| ChapterLine {
+      mark: marked.iter().find(|(number, _)| *number == chapter.number).map(|(_, mark)| *mark),
+      ..chapter
+    })
+    .collect();
+  View::Saga {
+    status: Status { chapters, ..parsed },
+    current: parse_current(&current).map(Box::new),
+    complete: code == 0,
+    held: code == 3,
+  }
+}
+
+// Each line of `saga status --marks` is the saga's name, the chapter's number and `gate` or `free-form`.
+fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
+  let mut marks = Vec::new();
+  for line in text.lines() {
+    let mut words = line.rsplitn(3, ' ');
+    let (Some(mark), Some(number)) = (words.next(), words.next()) else { continue };
+    let mark = match mark {
+      "gate" => Mark::Gate,
+      "free-form" => Mark::FreeForm,
+      _ => continue,
+    };
+    if let Ok(number) = number.parse() {
+      marks.push((number, mark));
+    }
+  }
+  marks
+}
+
+// Each chapter line is two spaces, a label padded to seven characters, a space, `<n>. ` and the goal,
+// and a `group: <label>` line labels the chapter right under it.
+fn parse_status(text: &str) -> Status {
+  let mut lines = text.lines();
+  let name = lines.next().unwrap_or_default().to_string();
+  let mut chapters: Vec<ChapterLine> = Vec::new();
+  let mut group = None;
+  for line in lines {
+    if let Some(label) = line.strip_prefix("group: ") {
+      group = Some(label.to_string());
+    } else if let Some(step) = parse_step_line(line) {
+      if let Some(chapter) = chapters.last_mut() {
+        chapter.steps.push(step);
+      }
+    } else if let Some(mut chapter) = parse_chapter_line(line) {
+      chapter.group = group.take();
+      chapters.push(chapter);
+    }
+  }
+  Status { name, chapters }
+}
+
+fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
+  let rest = line.strip_prefix("  ")?;
+  if let Some(rest) = rest.strip_prefix("superseded ") {
+    return parse_superseded(rest);
+  }
+  let (label, rest) = rest.split_at_checked(8)?;
+  let label = match label.trim_end() {
+    "passed" => Label::Passed,
+    "active" => Label::Active,
+    "locked" => Label::Locked,
+    "held" => Label::Held,
+    _ => return None,
+  };
+  let (number, written) = rest.split_once(". ")?;
+  let (goal, rounds) = split_rounds(written);
+  Some(ChapterLine {
+    label,
+    number: number.parse().ok()?,
+    goal,
+    group: None,
+    rounds,
+    steps: Vec::new(),
+    mark: None,
+  })
+}
+
+// A superseded line ends ` (by <m>)`, which the window shows as the note `replaced by <m>`.
+fn parse_superseded(rest: &str) -> Option<ChapterLine> {
+  let (number, written) = rest.split_once(". ")?;
+  let (goal, by) = written.rsplit_once(" (by ")?;
+  let by = by.strip_suffix(')')?;
+  Some(ChapterLine {
+    label: Label::Superseded,
+    number: number.parse().ok()?,
+    goal: format!("{}  replaced by {}", goal, by),
+    group: None,
+    rounds: 1,
+    steps: Vec::new(),
+    mark: None,
+  })
+}
+
+// Takes a ` (round <k>)` or ` (<k> rounds)` suffix off a goal, giving the goal and its rounds.
+fn split_rounds(written: &str) -> (String, usize) {
+  let Some((goal, suffix)) = written.rsplit_once(" (") else {
+    return (String::from(written), 1);
+  };
+  let inside = suffix.strip_suffix(')').unwrap_or_default();
+  let counted = inside.strip_prefix("round ").or_else(|| inside.strip_suffix(" rounds"));
+  match counted.and_then(|count| count.parse().ok()) {
+    Some(rounds) => (String::from(goal), rounds),
+    None => (String::from(written), 1),
+  }
+}
+
+// A step line is four spaces, a label padded to seven characters, a space and the step's goal.
+fn parse_step_line(line: &str) -> Option<Step> {
+  let rest = line.strip_prefix("    ")?;
+  let (label, goal) = rest.split_at_checked(8)?;
+  let label = match label.trim_end() {
+    "done" => StepLabel::Done,
+    "active" => StepLabel::Active,
+    "locked" => StepLabel::Locked,
+    "open" => StepLabel::Open,
+    "fixed" => StepLabel::Fixed,
+    _ => return None,
+  };
+  Some(Step { label, goal: String::from(goal) })
+}
+
+fn parse_current(text: &str) -> Option<Current> {
+  if text.trim() == "complete" {
+    return None;
+  }
+  let mut lines = text.lines();
+  let heading = lines.next().unwrap_or_default().to_string();
+  let mut current = Current {
+    step: fix_step(&heading),
+    heading,
+    ..Current::default()
+  };
+  for line in lines {
+    if let Some(round) = line.strip_prefix("round: ") {
+      current.round = round.parse().unwrap_or_default();
+    } else if let Some(goal) = line.strip_prefix("goal: ") {
+      current.goal = goal.to_string();
+    } else if let Some(check) = line.strip_prefix("check: ") {
+      current.check = check.to_string();
+    } else if let Some(reason) = line.strip_prefix("dirty verdict: ") {
+      current.dirty = Some(reason.to_string());
+    } else if let Some(held) = line.strip_prefix("held: ") {
+      current.held.push(held.to_string());
+    } else if let Some(next) = line.strip_prefix("next: ") {
+      current.next = next.to_string();
+    }
+  }
+  Some(current)
+}
+
+// The `fix step <k> of <m>` a heading ends with while a step runs.
+fn fix_step(heading: &str) -> Option<(usize, usize)> {
+  let (_, place) = heading.rsplit_once(", fix step ")?;
+  let (running, total) = place.split_once(" of ")?;
+  Some((running.parse().ok()?, total.parse().ok()?))
+}
+
+// The active chapter's number, or one past the last once no chapter is active, complete or held only.
+fn active_number(status: &Status, complete: bool) -> usize {
+  let active = status.chapters.iter().find(|chapter| chapter.label == Label::Active);
+  match active {
+    Some(chapter) if !complete => chapter.number,
+    _ => status.chapters.len() + 1,
+  }
+}
+
+// Whether a poll shows the saga started over, under another name or with its active chapter falling, so the list jumps
+// to the active chapter rather than gliding.
+fn restarted(before: &View, after: &View) -> bool {
+  let (View::Saga { status: was, complete: was_complete, .. }, View::Saga { status, complete, .. }) = (before, after) else {
+    return false;
+  };
+  status.name != was.name || active_number(status, *complete) < active_number(was, *was_complete)
+}
+
+fn ago(seconds: u64) -> String {
+  match seconds {
+    0..60 => "just now".into(),
+    60..3600 => format!("{}m ago", seconds / 60),
+    3600..86400 => format!("{}h ago", seconds / 3600),
+    _ => format!("{}d ago", seconds / 86400),
+  }
+}
+
+fn passed_count(status: &Status) -> usize {
+  status.chapters.iter().filter(|chapter| chapter.label == Label::Passed).count()
+}
+
+fn eyebrow(status: &Status) -> String {
+  format!("{} OF {} PASSED", passed_count(status), status.chapters.len())
+}
+
+fn active_mark(status: &Status, complete: bool) -> Option<Mark> {
+  let active = active_number(status, complete);
+  status.chapters.iter().find(|chapter| chapter.number == active).and_then(|chapter| chapter.mark)
+}
+
+fn band(current: Option<&Current>, total: usize) -> Vec<(String, String)> {
+  let Some(current) = current else {
+    return vec![(String::from("state"), format!("complete: all {} chapters passed", total))];
+  };
+  let mut rows = Vec::new();
+  for held in &current.held {
+    rows.push((String::from("held"), held.clone()));
+  }
+  if current.held.is_empty() {
+    rows.push((String::from("check"), current.check.clone()));
+  }
+  if let Some(reason) = &current.dirty {
+    rows.push((String::from("dirty"), reason.clone()));
+  }
+  rows.push((String::from("next"), current.next.clone()));
+  rows
+}
+
+// The socket the one window listens on, in the user's runtime folder, or none without one.
+fn socket_path(runtime: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+  runtime.map(|folder| Path::new(folder).join("saga-window.sock"))
+}
+
+// Listens on the socket, replacing one a crashed window left, and refusing while another window answers on it.
+// Starters hold a lock beside the socket while they look, so two never both take a stale socket for their own.
+fn listen(path: &Path) -> std::io::Result<UnixListener> {
+  let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock"))?;
+  lock.lock()?;
+  match UnixListener::bind(path) {
+    Err(error) if error.kind() == ErrorKind::AddrInUse => {
+      let refused = match UnixStream::connect(path) {
+        Ok(_) => return Err(error),
+        Err(connecting) => connecting.kind() == ErrorKind::ConnectionRefused,
+      };
+      // Only a socket nothing answers on is a crashed window's, so any other file there is left as it is.
+      let is_socket = fs::symlink_metadata(path)?.file_type().is_socket();
+      if !refused || !is_socket {
+        return Err(std::io::Error::new(ErrorKind::AlreadyExists, format!("{} is not a window's socket", path.display())));
+      }
+      fs::remove_file(path)?;
+      UnixListener::bind(path)
+    }
+    bound => bound,
+  }
+}
+
+// Sends the projects to the window answering on the socket, false when none answers.
+fn send(path: &Path, projects: &[PathBuf]) -> bool {
+  let Ok(mut stream) = UnixStream::connect(path) else { return false };
+  let mut bytes = Vec::new();
+  for project in projects {
+    bytes.extend_from_slice(project.as_os_str().as_bytes());
+    bytes.push(0);
+  }
+  stream.write_all(&bytes).is_ok()
+}
+
+// The projects one request names, each ended by a NUL byte.
+fn requested(bytes: &[u8]) -> Vec<PathBuf> {
+  bytes.split(|byte| *byte == 0).filter(|path| !path.is_empty()).map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path))).collect()
+}
+
+// The watched projects after a request: every watched one in its place, then each requested one not yet watched, once.
+fn with_requested(watched: &[PathBuf], requested: Vec<PathBuf>) -> Vec<PathBuf> {
+  let mut projects = watched.to_vec();
+  for project in requested {
+    if !projects.contains(&project) {
+      projects.push(project);
+    }
+  }
+  projects
+}
+
+// The registry of every project a saga was started in, under the user's state folder, or none without one.
+fn registry_path(state_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+  match state_home.filter(|folder| !folder.is_empty()) {
+    Some(folder) => Some(Path::new(folder).join("saga/projects")),
+    None => home.filter(|folder| !folder.is_empty()).map(|home| Path::new(home).join(".local/state/saga/projects")),
+  }
+}
+
+// The projects to watch: every one given or sent, then each registered one holding a started saga, once.
+fn watched(given: &[PathBuf], registered: Vec<PathBuf>) -> Vec<PathBuf> {
+  let mut projects = given.to_vec();
+  for project in registered {
+    if !projects.contains(&project) && holds_started_saga(&project) {
+      projects.push(project);
+    }
+  }
+  projects
+}
+
+fn holds_started_saga(project: &Path) -> bool {
+  let Ok(entries) = fs::read_dir(project.join(".saga/state")) else { return false };
+  entries.flatten().any(|entry| entry.path().extension().is_some_and(|extension| extension == "toml"))
+}
+
+// Hands each request the socket receives to the window, reading each under a bound so a stuck sender never stops the rest.
+fn receive(listener: UnixListener, requests: mpsc::Sender<Vec<PathBuf>>) {
+  for connection in listener.incoming() {
+    let Ok(mut stream) = connection else { continue };
+    if stream.set_read_timeout(Some(Duration::from_secs(5))).is_err() {
+      continue;
+    }
+    let mut bytes = Vec::new();
+    if stream.read_to_end(&mut bytes).is_err() {
+      continue;
+    }
+    if requests.send(requested(&bytes)).is_err() {
+      return;
+    }
+  }
+}
+
+fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
+  if args.is_empty() {
+    return Ok(vec![PathBuf::from(".")]);
+  }
+  let mut found = Vec::new();
+  for arg in args {
+    let project = PathBuf::from(arg);
+    if !project.is_dir() {
+      return Err(format!("{} is not a directory\n{}", arg, USAGE));
+    }
+    found.push(project);
+  }
+  Ok(found)
+}
+
+// Where a listed saga stands, as `saga list` prints it.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Lifecycle {
+  InProgress,
+  Held,
+  Complete,
+}
+
+// One saga `saga list` printed: its name and where it stands.
+#[derive(Debug, PartialEq)]
+struct Listed {
+  name: String,
+  lifecycle: Lifecycle,
+  // The id `start` gave this run, new at every start, so a closed tab knows a restarted saga from the one it closed.
+  run: u64,
+}
+
+// Each line is the saga's name, a space, `in progress`, `held` or `complete`, a space, and `run <id>`.
+fn listed(text: &str) -> Vec<Listed> {
+  let mut found = Vec::new();
+  for line in text.lines() {
+    let Some((head, run)) = line.rsplit_once(" run ") else { continue };
+    let Ok(run) = run.parse() else { continue };
+    let states = [(" in progress", Lifecycle::InProgress), (" complete", Lifecycle::Complete), (" held", Lifecycle::Held)];
+    for (suffix, lifecycle) in states {
+      if let Some(name) = head.strip_suffix(suffix) {
+        found.push(Listed { name: String::from(name), lifecycle, run });
+        break;
+      }
+    }
+  }
+  found
+}
+
+// A tab's name and the detail beside it: the saga's name, and its project's folder once several projects are watched.
+fn saga_tab(saga: &str, project: &Path, watched: usize) -> (String, String) {
+  let folder = if watched > 1 { tab_name(project) } else { String::new() };
+  (String::from(saga), folder)
+}
+
+// The tab order and closed tabs the window keeps between runs, each closed tab with the run it closed.
+#[derive(Debug, PartialEq, Default, Clone)]
+struct Layout {
+  order: Vec<SagaTab>,
+  closed: Vec<(SagaTab, u64)>,
+}
+
+fn layout_path(config_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+  match config_home.filter(|folder| !folder.is_empty()) {
+    Some(folder) => Some(Path::new(folder).join("saga/window.toml")),
+    None => home.filter(|folder| !folder.is_empty()).map(|home| Path::new(home).join(".config/saga/window.toml")),
+  }
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedTab {
+  project: PathBuf,
+  saga: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedClosed {
+  project: PathBuf,
+  saga: String,
+  run: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedLayout {
+  #[serde(default)]
+  order: Vec<SavedTab>,
+  #[serde(default)]
+  closed: Vec<SavedClosed>,
+}
+
+// An unreadable layout reads as the default, since a lost tab order costs nothing the window cannot rebuild.
+fn parse_layout(text: &str) -> Option<Layout> {
+  let saved = toml::from_str::<SavedLayout>(text).ok()?;
+  Some(Layout {
+    order: saved.order.into_iter().map(|tab| SagaTab { project: tab.project, saga: tab.saga }).collect(),
+    closed: saved.closed.into_iter().map(|tab| (SagaTab { project: tab.project, saga: tab.saga }, tab.run)).collect(),
+  })
+}
+
+// The layout a window starts from: none when the file holds one the window cannot read, so the window never saves over
+// settings it did not load, and an empty one when there is no file yet.
+fn loaded_layout(read: std::io::Result<String>) -> Option<Layout> {
+  match read {
+    Ok(text) => parse_layout(&text),
+    Err(error) if error.kind() == ErrorKind::NotFound => Some(Layout::default()),
+    Err(_) => None,
+  }
+}
+
+fn saved_tab(tab: &SagaTab) -> SavedTab {
+  let SagaTab { project, saga } = tab.clone();
+  SavedTab { project, saga }
+}
+
+fn saved_closed(tab: &SagaTab, run: u64) -> SavedClosed {
+  let SagaTab { project, saga } = tab.clone();
+  SavedClosed { project, saga, run }
+}
+
+fn layout_text(layout: &Layout) -> String {
+  let saved = SavedLayout {
+    order: layout.order.iter().map(saved_tab).collect(),
+    closed: layout.closed.iter().map(|(tab, run)| saved_closed(tab, *run)).collect(),
+  };
+  toml::to_string(&saved).unwrap_or_default()
+}
+
+// The tabs in their saved order, then each tab the save does not name in the order polled.
+fn ordered(saved: &[SagaTab], tabs: Vec<SagaTab>) -> Vec<SagaTab> {
+  let mut placed: Vec<SagaTab> = saved.iter().filter(|tab| tabs.contains(tab)).cloned().collect();
+  for tab in tabs {
+    if !placed.contains(&tab) {
+      placed.push(tab);
+    }
+  }
+  placed
+}
+
+// Where a page scroll lands: the part of the view below the top gradient further on, so the row that sat at the view's
+// bottom stays in sight, held to the list's ends.
+fn paged(scrolled: f32, height: f32, overflow: f32, direction: f32) -> f32 {
+  (scrolled + direction * height * (1. - FADE_SHARE)).clamp(0., overflow)
+}
+
+// The saved order after the shown tabs changed: each saved tab not shown keeps its place, as a registered project's while
+// it is unwatched, the shown tabs fill the other places in their new order, and any shown tab the save lacks goes last.
+fn merged_order(saved: &[SagaTab], shown: &[SagaTab]) -> Vec<SagaTab> {
+  let mut placing = shown.iter().filter(|tab| saved.contains(tab));
+  let mut order: Vec<SagaTab> = saved.iter().map(|tab| if shown.contains(tab) { placing.next().unwrap_or(tab).clone() } else { tab.clone() }).collect();
+  for tab in shown {
+    if !order.contains(tab) {
+      order.push(tab.clone());
+    }
+  }
+  order
+}
+
+// The event to show after reading a history: its last line, none once the history is gone, or the one shown before when
+// the read failed otherwise, so a passing fault never blanks it.
+fn next_event(before: Option<(u64, String)>, read: std::io::Result<String>) -> Option<(u64, String)> {
+  match read {
+    Ok(text) => last_event(&text),
+    Err(error) if error.kind() == ErrorKind::NotFound => None,
+    Err(_) => before,
+  }
+}
+
+// The closed tabs still closed: each whose project was not polled, or whose saga is listed with the run it closed.
+fn still_closed(closed: &[(SagaTab, u64)], found: &[(PathBuf, Vec<Listed>)]) -> Vec<(SagaTab, u64)> {
+  let kept = |(tab, run): &&(SagaTab, u64)| match found.iter().find(|(project, _)| *project == tab.project) {
+    None => true,
+    Some((_, sagas)) => sagas.iter().any(|saga| saga.name == tab.saga && saga.run == *run),
+  };
+  closed.iter().filter(kept).cloned().collect()
+}
+
+// The last event a history holds, with its time in epoch milliseconds.
+fn last_event(history: &str) -> Option<(u64, String)> {
+  let line = history.lines().rev().find(|line| !line.is_empty())?;
+  let (time, event) = line.split_once(' ')?;
+  Some((time.parse().ok()?, String::from(event)))
+}
+
+// A tab: one saga in one project.
+#[derive(Debug, PartialEq, Eq, Hash, Clone)]
+struct SagaTab {
+  project: PathBuf,
+  saga: String,
+}
+
+// The tabs shown, the tabs closed for this window, and the index of the shown tab.
+#[derive(Debug, PartialEq, Clone)]
+struct SagaTabs {
+  tabs: Vec<SagaTab>,
+  closed: Vec<SagaTab>,
+  shown: usize,
+}
+
+// The tabs after a poll found each project's listed sagas: a saga gone from its list loses its tab,
+// a newly listed one gains a tab after the others unless this window closed it, and a project left
+// out of `found`, as one whose list failed, keeps its tabs.
+fn reconciled(tabs: &SagaTabs, found: Vec<(PathBuf, Vec<Listed>)>) -> SagaTabs {
+  let mut listed_tabs = Vec::new();
+  let mut polled = Vec::new();
+  for (project, sagas) in found {
+    for saga in sagas {
+      listed_tabs.push(SagaTab { project: project.clone(), saga: saga.name });
+    }
+    polled.push(project);
+  }
+
+  let mut kept = Vec::new();
+  for tab in tabs.tabs.clone() {
+    if !polled.contains(&tab.project) || listed_tabs.contains(&tab) {
+      kept.push(tab);
+    }
+  }
+  for tab in listed_tabs {
+    if !kept.contains(&tab) && !tabs.closed.contains(&tab) {
+      kept.push(tab);
+    }
+  }
+
+  let shown = match tabs.tabs.get(tabs.shown) {
+    Some(was) => match kept.iter().position(|tab| tab == was) {
+      Some(index) => index,
+      None => tabs.shown.min(kept.len().saturating_sub(1)),
+    },
+    None => 0,
+  };
+  let closed = tabs.closed.clone();
+  SagaTabs { tabs: kept, closed, shown }
+}
+
+// An empty listing for each project with a tab that is no longer watched, as a registered one whose last saga was dropped,
+// so its tabs go as a project listing no sagas does.
+fn unwatched(tabs: &SagaTabs, open: &[PathBuf]) -> Vec<(PathBuf, Vec<Listed>)> {
+  let mut gone: Vec<PathBuf> = Vec::new();
+  for tab in &tabs.tabs {
+    if !open.contains(&tab.project) && !gone.contains(&tab.project) {
+      gone.push(tab.project.clone());
+    }
+  }
+  gone.into_iter().map(|project| (project, Vec::new())).collect()
+}
+
+// A project whose `saga list` failed shows that failure on each of its tabs, so stale progress never stays up.
+fn failed_views(tabs: &SagaTabs, project: &Path, problem: &View) -> Vec<(SagaTab, View)> {
+  let mut views = Vec::new();
+  for tab in tabs.tabs.clone() {
+    if tab.project == project {
+      views.push((tab, problem.clone()));
+    }
+  }
+  views
+}
+
+// The saga commands one poll runs for one listed saga.
+fn poll_commands(saga: &str) -> Vec<Vec<String>> {
+  let status = vec![String::from("status"), String::from("--saga"), String::from(saga)];
+  let current = vec![String::from("current"), String::from("--saga"), String::from(saga)];
+  let marks = vec![String::from("status"), String::from("--saga"), String::from(saga), String::from("--marks")];
+  vec![status, current, marks]
+}
+
+fn tab_name(project: &Path) -> String {
+  let real = project.canonicalize().unwrap_or_else(|_| project.to_path_buf());
+  real.file_name().map_or_else(|| real.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+// Shows the tab `step` places from the shown one, staying put at either end.
+fn stepped(tabs: &SagaTabs, step: isize) -> SagaTabs {
+  let mut next = tabs.clone();
+  let target = tabs.shown as isize + step;
+  if target < 0 || target >= tabs.tabs.len() as isize {
+    return next;
+  }
+  next.shown = target as usize;
+  next
+}
+
+// Moves the shown tab `step` places, keeping it shown, staying put at either end.
+fn moved(tabs: &SagaTabs, step: isize) -> SagaTabs {
+  let mut next = tabs.clone();
+  let target = tabs.shown as isize + step;
+  if target < 0 || target >= tabs.tabs.len() as isize {
+    return next;
+  }
+  next.tabs.swap(tabs.shown, target as usize);
+  next.shown = target as usize;
+  next
+}
+
+// The sagas the switcher lists: the in-progress ones, by project folder name, then saga name, then full path.
+fn switcher_rows(listing: &[(SagaTab, Lifecycle)]) -> Vec<SagaTab> {
+  let mut rows: Vec<SagaTab> = listing.iter().filter(|(_, lifecycle)| *lifecycle == Lifecycle::InProgress).map(|(tab, _)| tab.clone()).collect();
+  rows.sort_by_cached_key(|row| (tab_name(&row.project), row.saga.clone(), row.project.clone()));
+  rows
+}
+
+// The selection after a poll changed the rows: the same saga where it is still listed, otherwise the nearest row.
+fn reselected(before: &[SagaTab], after: &[SagaTab], index: usize) -> usize {
+  let kept = before.get(index).and_then(|tab| after.iter().position(|row| row == tab));
+  kept.unwrap_or_else(|| index.min(after.len().saturating_sub(1)))
+}
+
+fn first_selected(rows: &[SagaTab], shown: Option<&SagaTab>) -> usize {
+  shown.and_then(|shown| rows.iter().position(|row| row == shown)).unwrap_or(0)
+}
+
+// The selection `step` rows on, staying put at either end.
+fn selection_moved(index: usize, count: usize, step: isize) -> usize {
+  let target = index as isize + step;
+  if target < 0 || target >= count as isize { index } else { target as usize }
+}
+
+// The tabs with `tab` shown, a closed one opened again after the others.
+fn switched(tabs: &SagaTabs, tab: &SagaTab) -> SagaTabs {
+  let mut next = tabs.clone();
+  next.closed.retain(|closed| closed != tab);
+  if !next.tabs.contains(tab) {
+    next.tabs.push(tab.clone());
+  }
+  next.shown = next.tabs.iter().position(|each| each == tab).unwrap_or(next.shown);
+  next
+}
+
+// The last tab never closes, closing the shown one shows the one before it, and a closed tab stays
+// closed for this window while its saga stays listed.
+fn closed(tabs: &SagaTabs, index: usize) -> SagaTabs {
+  let mut left = tabs.clone();
+  if left.tabs.len() == 1 {
+    return left;
+  }
+  let gone = left.tabs.remove(index);
+  left.closed.push(gone);
+  if index <= left.shown {
+    left.shown = left.shown.saturating_sub(1);
+  }
+  left
+}
+
+const BACKGROUND: u32 = 0x101315;
+const TEXT: u32 = 0xdcdee0;
+const MUTED: u32 = 0x9499a0;
+const LINE: u32 = 0x22272b;
+const SURFACE: u32 = 0x1c1f23;
+const HOVERED: u32 = 0x16191c;
+const BLUE: u32 = 0x0ea5e9;
+const PULSE_LOW: u32 = 0x3c6071;
+const GREEN: u32 = 0x34d399;
+const RED: u32 = 0xf87171;
+const ICON_SIZE: f32 = 24.;
+const GLYPH_SIZE: f32 = 18.;
+const SPINNER_LINE: f32 = 3.;
+const SPINNER_PATH: &str = "spinner.svg";
+const CHECKED_PATH: &str = "checked.svg";
+const UNCHECKED_PATH: &str = "unchecked.svg";
+const WARNING_PATH: &str = "warning.svg";
+const SEARCH_PATH: &str = "search.svg";
+const HELD_PATH: &str = "held.svg";
+const GATE_PATH: &str = "gate.svg";
+const FREE_FORM_PATH: &str = "free-form.svg";
+const MARK_SIZE: f32 = 14.;
+const INSET: f32 = 32.;
+const LABEL_WIDTH: f32 = 120.;
+const COLUMN_GAP: f32 = 12.;
+const NUMBER_WIDTH: f32 = 20.;
+const SEGMENT_GAP: f32 = 3.;
+const GROUP_GAP: f32 = 10.;
+
+// A comet from components' Spinner: a head at the right with a tail fading to clear over two half
+// circles. GPUI draws an SVG as a mask in the text color, so the strokes are white.
+fn spinner_svg() -> String {
+  let center = ICON_SIZE / 2.;
+  let radius = (ICON_SIZE - SPINNER_LINE) / 2.;
+  let (left, right) = (center - radius, center + radius);
+  let head = SPINNER_LINE / 2.;
+  format!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 {ICON_SIZE} {ICON_SIZE}" width="{ICON_SIZE}" height="{ICON_SIZE}"><defs><linearGradient gradientUnits="userSpaceOnUse" id="lower" x1="{right}" x2="{left}" y1="{center}" y2="{center}"><stop offset="0" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="white" stop-opacity="0.5"/></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="upper" x1="{left}" x2="{right}" y1="{center}" y2="{center}"><stop offset="0" stop-color="white" stop-opacity="0.5"/><stop offset="1" stop-color="white" stop-opacity="1"/></linearGradient></defs><path d="M {right} {center} A {radius} {radius} 0 0 1 {left} {center}" stroke="url(#lower)" stroke-width="{SPINNER_LINE}"/><path d="M {left} {center} A {radius} {radius} 0 0 1 {right} {center}" stroke="url(#upper)" stroke-width="{SPINNER_LINE}"/><circle cx="{right}" cy="{center}" fill="white" r="{head}"/></svg>"#
+  )
+}
+
+// The check from components' CheckboxIndicator on its 18-unit grid, in a circle at the icon size: a
+// passed chapter's circle is filled with the check cut out, and a locked one's is an outline.
+fn checkbox_svg(checked: bool) -> String {
+  let body = if checked {
+    r#"<mask id="check"><rect fill="white" height="18" width="18"/><path d="M5 9 L8 12 L13 6" stroke="black" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75"/></mask><circle cx="9" cy="9" fill="white" mask="url(#check)" r="8.25"/>"#
+  } else {
+    r#"<circle cx="9" cy="9" r="8.25" stroke="white" stroke-width="1.5"/>"#
+  };
+  format!(r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="{ICON_SIZE}" height="{ICON_SIZE}">{body}</svg>"#)
+}
+
+const WARNING_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 32 32" width="32" height="32"><circle cx="16" cy="16" r="14" stroke="white" stroke-width="2"/><path d="M16 9 V18" stroke="white" stroke-linecap="round" stroke-width="2.5"/><circle cx="16" cy="23" fill="white" r="1.6"/></svg>"#;
+// An X in a circle at the icon size, for a chapter held for the user.
+const HELD_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="9" r="8.25" stroke="white" stroke-width="1.5"/><path d="M6.5 6.5 L11.5 11.5 M11.5 6.5 L6.5 11.5" stroke="white" stroke-linecap="round" stroke-width="1.75"/></svg>"#;
+// A shield, for a chapter whose check saga runs itself.
+const GATE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M9 1.75 L15 4 V8.5 C15 12.25 12.5 15 9 16.25 C5.5 15 3 12.25 3 8.5 V4 Z" stroke="white" stroke-linejoin="round" stroke-width="1.5"/></svg>"#;
+// An outlined speech bubble, for a chapter resting on a verdict someone records.
+const FREE_FORM_SVG: &str =
+  r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M3 3.25 H15 V12 H8 L4.75 15 V12 H3 Z" stroke="white" stroke-linejoin="round" stroke-width="1.5"/></svg>"#;
+const SEARCH_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 32 32" width="32" height="32"><circle cx="14" cy="14" r="9" stroke="white" stroke-width="2"/><path d="M21 21 L28 28" stroke="white" stroke-linecap="round" stroke-width="2.5"/></svg>"#;
+
+// Inter's tabular figures give every digit one width, so chapter numbers line up without a monospace font.
+fn tabular_figures() -> FontFeatures {
+  FontFeatures(Arc::new(vec![(String::from("tnum"), 1)]))
+}
+
+const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
+// The OFL requires its full text to travel with every copy of the fonts, and an installed binary travels alone.
+const INTER_LICENSE: &str = include_str!("../assets/fonts/OFL.txt");
+
+struct Assets;
+
+impl AssetSource for Assets {
+  fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+    let drawn = match path {
+      SPINNER_PATH => spinner_svg(),
+      CHECKED_PATH => checkbox_svg(true),
+      UNCHECKED_PATH => checkbox_svg(false),
+      WARNING_PATH => WARNING_SVG.into(),
+      SEARCH_PATH => SEARCH_SVG.into(),
+      HELD_PATH => HELD_SVG.into(),
+      GATE_PATH => GATE_SVG.into(),
+      FREE_FORM_PATH => FREE_FORM_SVG.into(),
+      _ => return Ok(None),
+    };
+    Ok(Some(Cow::Owned(drawn.into_bytes())))
+  }
+
+  fn list(&self, _path: &str) -> gpui::Result<Vec<SharedString>> {
+    Ok(vec![SPINNER_PATH.into(), CHECKED_PATH.into(), UNCHECKED_PATH.into(), WARNING_PATH.into(), SEARCH_PATH.into(), HELD_PATH.into()])
+  }
+}
+
+fn locked() -> Hsla {
+  white().opacity(0.5)
+}
+
+fn mix(low: u32, high: u32, amount: f32) -> Rgba {
+  let (low, high) = (rgb(low), rgb(high));
+  Rgba {
+    r: low.r + (high.r - low.r) * amount,
+    g: low.g + (high.g - low.g) * amount,
+    b: low.b + (high.b - low.b) * amount,
+    a: 1.,
+  }
+}
+
+fn segments(status: &Status, complete: bool) -> impl IntoElement {
+  let segment = |chapter: &ChapterLine| -> AnyElement {
+    let bar = div().flex_1().h(px(6.)).rounded_full();
+    match (complete, &chapter.label) {
+      (true, _) => bar.bg(rgb(GREEN)).into_any_element(),
+      (false, Label::Passed) => bar.bg(rgb(BLUE)).into_any_element(),
+      (false, Label::Locked) => bar.bg(rgb(LINE)).into_any_element(),
+      (false, Label::Held) => bar.bg(rgb(RED)).into_any_element(),
+      (false, Label::Superseded) => bar.bg(rgb(LINE)).into_any_element(),
+      (false, Label::Active) => bar
+        .with_animation(("pulse", chapter.number), Animation::new(Duration::from_millis(1500)).repeat(), |bar, turn| {
+          let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
+          bar.bg(mix(PULSE_LOW, BLUE, ease_in_out(rise)))
+        })
+        .into_any_element(),
+    }
+  };
+  let gaps = segment_gaps(status);
+  let mut bar = div().flex();
+  for (index, chapter) in status.chapters.iter().enumerate() {
+    if index > 0 {
+      bar = bar.child(div().w(px(gaps[index - 1])));
+    }
+    bar = bar.child(segment(chapter));
+  }
+  bar
+}
+
+// The gap before each segment after the first, wider where a new group starts.
+fn segment_gaps(status: &Status) -> Vec<f32> {
+  let mut gaps = Vec::new();
+  for chapter in status.chapters.iter().skip(1) {
+    if chapter.group.is_some() {
+      gaps.push(GROUP_GAP);
+    } else {
+      gaps.push(SEGMENT_GAP);
+    }
+  }
+  gaps
+}
+
+fn header(status: &Status, complete: bool, held: bool) -> impl IntoElement {
+  let state = if complete {
+    div().text_color(rgb(GREEN)).child("complete")
+  } else if held {
+    div().text_color(rgb(RED)).child("held")
+  } else {
+    div().text_color(rgb(MUTED)).child("in progress")
+  };
+  let title = div()
+    .flex()
+    .flex_col()
+    .gap_1()
+    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(eyebrow(status)))
+    .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(status.name.clone()));
+  div()
+    .flex()
+    .flex_col()
+    .gap(px(20.))
+    .px(px(INSET))
+    .pt(px(16.))
+    .pb(px(20.))
+    .child(div().flex().justify_between().items_end().child(title).child(state.text_size(px(14.))))
+    .child(segments(status, complete))
+}
+
+// Text cut to its column with an ellipsis: the text needs a width of its own to truncate, since a flex item grows to its
+// text and is only clipped.
+fn clipped(text: impl Into<SharedString>) -> Div {
+  div().w_full().min_w(px(0.)).truncate().child(text.into())
+}
+
+fn icon(chapter: &ChapterLine) -> AnyElement {
+  let glyph = |path: &str, color: Hsla| svg().path(String::from(path)).size(px(GLYPH_SIZE)).text_color(color);
+  let shown = match chapter.label {
+    Label::Passed => glyph(CHECKED_PATH, rgb(GREEN).into()).into_any_element(),
+    Label::Locked => glyph(UNCHECKED_PATH, locked()).into_any_element(),
+    Label::Held => glyph(HELD_PATH, rgb(RED).into()).into_any_element(),
+    Label::Superseded => glyph(HELD_PATH, locked()).into_any_element(),
+    Label::Active => glyph(SPINNER_PATH, rgb(BLUE).into())
+      .with_animation("spinner", Animation::new(Duration::from_secs(1)).repeat(), |svg, turn| svg.with_transformation(Transformation::rotate(percentage(turn))))
+      .into_any_element(),
+  };
+  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
+}
+
+fn row(chapter: &ChapterLine) -> AnyElement {
+  let (number, goal) = match chapter.label {
+    Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
+    Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
+    Label::Locked => (locked(), locked()),
+    Label::Held => (rgb(RED).into(), rgb(RED).into()),
+    Label::Superseded => (locked(), locked()),
+  };
+  let mut text = div().flex_1().min_w(px(0.)).text_color(goal).child(chapter.goal.clone());
+  if chapter.label == Label::Active {
+    text = text.font_weight(FontWeight::SEMIBOLD);
+  }
+  let rounds = if chapter.rounds < 2 {
+    String::new()
+  } else if chapter.label == Label::Active {
+    format!("round {}", chapter.rounds)
+  } else {
+    format!("{} rounds", chapter.rounds)
+  };
+  let line = div()
+    .flex()
+    .gap(px(COLUMN_GAP))
+    .py(px(6.))
+    .child(
+      div()
+        .flex_none()
+        .w(px(LABEL_WIDTH))
+        .h(px(ICON_SIZE))
+        .flex()
+        .items_center()
+        .text_color(rgb(MUTED))
+        .child(clipped(chapter.group.clone().unwrap_or_default())),
+    )
+    .child(
+      div()
+        .flex_none()
+        .w(px(NUMBER_WIDTH))
+        .h(px(ICON_SIZE))
+        .flex()
+        .items_center()
+        .justify_end()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(number)
+        .child(chapter.number.to_string()),
+    )
+    .child(icon(chapter))
+    .child(text)
+    .child(div().flex_none().text_color(rgb(MUTED)).child(rounds))
+    .child(mark_glyph(chapter.mark));
+  let steps = chapter.steps.iter().map(step_row);
+  div().flex().flex_col().child(line).children(steps).into_any_element()
+}
+
+fn mark_glyph(mark: Option<Mark>) -> AnyElement {
+  let path = match mark {
+    Some(Mark::Gate) => GATE_PATH,
+    Some(Mark::FreeForm) => FREE_FORM_PATH,
+    None => return div().flex_none().size(px(ICON_SIZE)).into_any_element(),
+  };
+  let glyph = svg().path(String::from(path)).size(px(MARK_SIZE)).text_color(rgb(MUTED));
+  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
+}
+
+fn mark_word(mark: Mark) -> &'static str {
+  match mark {
+    Mark::Gate => "gate",
+    Mark::FreeForm => "free-form",
+  }
+}
+
+// A fix step drawn under the active row, past its label, number and icon columns, the running one highlighted.
+fn step_row(step: &Step) -> AnyElement {
+  let color: Hsla = match step.label {
+    StepLabel::Done => rgb(GREEN).into(),
+    StepLabel::Active => rgb(BLUE).into(),
+    StepLabel::Locked => locked(),
+    StepLabel::Open => rgb(TEXT).into(),
+    StepLabel::Fixed => rgb(GREEN).into(),
+  };
+  let mut goal = div().text_size(px(13.)).text_color(color).child(step.goal.clone());
+  if step.label == StepLabel::Active {
+    goal = goal.font_weight(FontWeight::SEMIBOLD);
+  }
+  let indent = LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
+  // A finding carries its own state icon, so a review with findings reads as issues being resolved.
+  let path = match step.label {
+    StepLabel::Open => UNCHECKED_PATH,
+    StepLabel::Fixed => CHECKED_PATH,
+    _ => return div().pl(px(indent)).py(px(2.)).child(goal).into_any_element(),
+  };
+  let glyph = svg().path(String::from(path)).size(px(MARK_SIZE)).text_color(color);
+  div().pl(px(indent)).py(px(2.)).flex().items_center().gap_2().child(glyph).child(goal).into_any_element()
+}
+
+fn band_view(current: Option<&Current>, total: usize, active: usize, mark: Option<Mark>, scroll: &Scroll) -> impl IntoElement {
+  let rows = band(current, total).into_iter().enumerate().map(|(index, (label, value))| {
+    let marked = match mark {
+      Some(mark) if label == "check" => Some(mark),
+      _ => None,
+    };
+    let (label_color, value_color) = match label.as_str() {
+      "dirty" => (rgb(RED), rgb(RED)),
+      "state" => (rgb(GREEN), rgb(GREEN)),
+      _ => (rgb(MUTED), rgb(TEXT)),
+    };
+    let shown_number = if index == 0 && current.is_some() { active.to_string() } else { String::new() };
+    div()
+      .w_full()
+      .flex()
+      .gap(px(COLUMN_GAP))
+      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(label)))
+      .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(rgb(BLUE)).child(shown_number))
+      .child(mark_glyph(marked))
+      .child(div().flex_1().min_w(px(0.)).text_color(value_color).child(match marked {
+        Some(mark) => format!("{}: {}", mark_word(mark), value),
+        None => value,
+      }))
+  });
+  let rows = div().w_full().flex().flex_col().gap(px(8.)).px(px(INSET)).py(px(16.)).max_h_full().children(rows);
+  scroll.area("band", rows).flex().flex_none().max_h(relative(0.45)).bg(black().opacity(0.25)).border_t_1().border_color(rgb(LINE))
+}
+
+// A refusal's first line is its message, and any lines after it are command output, such as a parse error's pointer,
+// which only reads right left-aligned as printed.
+fn headline(reason: &str) -> (String, Option<String>) {
+  match reason.split_once('\n') {
+    Some((first, rest)) => (first.to_string(), Some(rest.to_string())),
+    None => (reason.to_string(), None),
+  }
+}
+
+fn refused(reason: &str) -> AnyElement {
+  let (message, detail) = headline(reason);
+  let Some(detail) = detail else { return centered(WARNING_PATH, RED, message) };
+  div()
+    .flex_1()
+    .flex()
+    .flex_col()
+    .items_center()
+    .justify_center()
+    .gap_4()
+    .px(px(INSET))
+    .child(svg().path(String::from(WARNING_PATH)).size(px(32.)).text_color(rgb(RED)))
+    .child(div().max_w(px(560.)).text_center().text_color(rgb(MUTED)).child(message))
+    // A proportional face shifts a parse error's pointer off the column it marks, so the detail keeps a monospace one.
+    .child(div().max_w(px(560.)).font_family("monospace").text_color(rgb(MUTED)).child(detail))
+    .into_any_element()
+}
+
+fn centered(path: &str, color: u32, message: String) -> AnyElement {
+  div()
+    .flex_1()
+    .flex()
+    .flex_col()
+    .items_center()
+    .justify_center()
+    .gap_4()
+    .px(px(INSET))
+    .child(svg().path(String::from(path)).size(px(32.)).text_color(rgb(color)))
+    .child(div().max_w(px(420.)).text_center().text_color(rgb(MUTED)).child(message))
+    .into_any_element()
+}
+
+fn shortcuts() -> Vec<Shortcut> {
+  let listed = [
+    ("Ctrl+H", "Show the tab to the left"),
+    ("Ctrl+L", "Show the tab to the right"),
+    ("Ctrl+Shift+H", "Move the shown tab left"),
+    ("Ctrl+Shift+L", "Move the shown tab right"),
+    ("Ctrl+W", "Close the shown tab"),
+    ("Ctrl+P", "Show a saga in progress"),
+    ("Space", "Scroll the list down a page"),
+    ("Shift+Space", "Scroll the list up a page"),
+    ("Ctrl+?", "Show these shortcuts"),
+    ("Esc", "Close this dialog"),
+  ];
+  let mut found = Vec::new();
+  for (keys, action) in listed {
+    let shortcut = Shortcut {
+      keys: String::from(keys),
+      action: String::from(action),
+    };
+    found.push(shortcut);
+  }
+  found
+}
+
+fn legend() -> Vec<(AnyElement, String)> {
+  vec![
+    (mark_glyph(Some(Mark::Gate)), String::from("Gate: a check saga runs itself passes the chapter")),
+    (mark_glyph(Some(Mark::FreeForm)), String::from("Free-form: the chapter rests on a verdict someone records")),
+  ]
+}
+
+fn tab_state(view: &Option<View>) -> TabState {
+  match view {
+    Some(View::Saga { complete: true, .. }) => TabState::Complete,
+    Some(View::Refused(_)) | Some(View::NotFound) => TabState::Problem,
+    _ => TabState::Running,
+  }
+}
+
+#[derive(Clone)]
+struct Project {
+  view: Option<View>,
+  // The last line of the saga's history, with its time in epoch milliseconds.
+  event: Option<(u64, String)>,
+}
+
+struct SagaWindow {
+  // The projects given on the command line or sent over the socket, which the window watches for as long as it runs.
+  projects: Vec<PathBuf>,
+  // Every project the last poll watched, the given ones and each registered one holding a started saga.
+  watching: Vec<PathBuf>,
+  // Where the tab order and closed tabs are saved, none with no config folder, and what was saved there.
+  layout_file: Option<PathBuf>,
+  layout: Layout,
+  // Each listed saga's run, so a tab closed now is saved with the run it closed.
+  runs: HashMap<SagaTab, u64>,
+  tabs: SagaTabs,
+  states: HashMap<SagaTab, Project>,
+  // What to show with no tab: no saga started, or a project whose `saga list` failed.
+  empty: View,
+  list: Scroll,
+  band: Scroll,
+  place: Option<bool>,
+  height: f32,
+  focus: FocusHandle,
+  showing_shortcuts: bool,
+  // Each polled saga and where it stands, which the switcher lists from.
+  listing: Vec<(SagaTab, Lifecycle)>,
+  // The switcher's selected row while it is open.
+  switcher: Option<usize>,
+}
+
+impl SagaWindow {
+  fn toggle_switcher(&mut self, cx: &mut Context<Self>) {
+    self.switcher = match self.switcher {
+      Some(_) => None,
+      None => Some(first_selected(&switcher_rows(&self.listing), self.tabs.tabs.get(self.tabs.shown))),
+    };
+    self.showing_shortcuts = false;
+    cx.notify();
+  }
+
+  fn move_selection(&mut self, step: isize, cx: &mut Context<Self>) {
+    let Some(index) = self.switcher else { return };
+    self.switcher = Some(selection_moved(index, switcher_rows(&self.listing).len(), step));
+    cx.notify();
+  }
+
+  fn pick_switched(&mut self, cx: &mut Context<Self>) {
+    let Some(index) = self.switcher.take() else { return };
+    if let Some(tab) = switcher_rows(&self.listing).get(index) {
+      self.tabs = switched(&self.tabs, tab);
+      self.layout.closed.retain(|(closed, _)| closed != tab);
+      self.place = Some(false);
+      self.save_layout();
+    }
+    cx.notify();
+  }
+
+  fn close_dialogs(&mut self, cx: &mut Context<Self>) {
+    self.switcher = None;
+    self.showing_shortcuts = false;
+    cx.notify();
+  }
+
+  fn show_shortcuts(&mut self, showing: bool, cx: &mut Context<Self>) {
+    self.showing_shortcuts = showing;
+    cx.notify();
+  }
+
+  fn show_tabs(&mut self, tabs: SagaTabs, cx: &mut Context<Self>) {
+    self.tabs = tabs;
+    self.place = Some(false);
+    cx.notify();
+  }
+
+  fn page(&mut self, direction: f32, window: &mut Window) {
+    let height = f32::from(self.list.view().size.height);
+    self.list.glide(paged(self.list.scrolled(), height, self.list.overflow(), direction), window);
+  }
+
+  fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+    let was = self.tabs.clone();
+    self.tabs = closed(&self.tabs, index);
+    for tab in self.tabs.closed.iter().filter(|tab| !was.closed.contains(tab)) {
+      if let Some(run) = self.runs.get(tab) {
+        self.layout.closed.push((tab.clone(), *run));
+      }
+    }
+    self.place = Some(false);
+    self.save_layout();
+    cx.notify();
+  }
+
+  fn move_tabs(&mut self, tabs: SagaTabs, cx: &mut Context<Self>) {
+    self.show_tabs(tabs, cx);
+    self.save_layout();
+  }
+
+  // Saves the tabs in their order, keeping each saved tab not shown now in its place, and writes the file whole; a failed
+  // save keeps the window as it is.
+  fn save_layout(&mut self) {
+    self.layout.order = merged_order(&self.layout.order, &self.tabs.tabs);
+    let Some(path) = &self.layout_file else { return };
+    let Some(folder) = path.parent() else { return };
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let written = fs::create_dir_all(folder).and_then(|_| fs::write(&temporary, layout_text(&self.layout))).and_then(|_| fs::rename(&temporary, path));
+    if written.is_err() {
+      let _ = fs::remove_file(&temporary);
+    }
+  }
+
+  fn shown_state(&self) -> Option<Project> {
+    let tab = self.tabs.tabs.get(self.tabs.shown)?.clone();
+    self.states.get(&tab).cloned()
+  }
+
+  // Keeps the active row just below the top gradient, which covers the view's top quarter, so it stays in
+  // full view as rows are added under it; the list's first child is its spacer.
+  fn place_list(&self, smooth: bool, window: &mut Window) {
+    let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else {
+      return;
+    };
+    let active = match status.chapters.iter().position(|chapter| chapter.label == Label::Active) {
+      Some(index) => index,
+      None => status.chapters.len().saturating_sub(1),
+    };
+    let Some(distance) = self.list.placing(active + 1, FADE_SHARE) else { return };
+    if smooth {
+      self.list.glide(distance, window);
+    } else {
+      self.list.jump(distance);
+      window.refresh();
+    }
+  }
+
+  fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    let mut tabs = Vec::new();
+    for tab in self.tabs.tabs.clone() {
+      let state = match self.states.get(&tab) {
+        Some(project) => tab_state(&project.view),
+        None => TabState::Running,
+      };
+      let (name, detail) = saga_tab(&tab.saga, &tab.project, self.watching.len());
+      tabs.push(Tab { name, detail, state });
+    }
+    let window = cx.entity();
+    let shown_window = window.clone();
+    let on_show: Picked = Rc::new(move |index, _, cx| {
+      shown_window.update(cx, |this, cx| {
+        this.tabs.shown = index;
+        this.place = Some(false);
+        cx.notify();
+      })
+    });
+    let on_close: Picked = Rc::new(move |index, _, cx| window.update(cx, |this, cx| this.close_tab(index, cx)));
+    tab_bar(TabBarInput {
+      tabs,
+      shown: self.tabs.shown,
+      on_show,
+      on_close,
+    })
+  }
+
+  // The text sits 1px low in the box, since centering counts the descenders and the eye centers the capitals.
+  fn status_bar(&self) -> AnyElement {
+    let mut bar = div()
+      .flex()
+      .flex_none()
+      .items_center()
+      .gap_2()
+      .h(px(28.))
+      .px_3()
+      .pt(px(1.))
+      .text_size(px(11.))
+      .line_height(px(16.))
+      .border_t_1()
+      .border_color(rgb(LINE));
+    if let Some(Project { event: Some((at, event)), .. }) = self.shown_state() {
+      let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
+      bar = bar
+        .child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(BLUE)))
+        .child(div().flex_1().min_w(px(0.)).truncate().child(event.clone()))
+        .child(div().flex_none().text_color(rgb(MUTED)).child(ago(now.saturating_sub(at) / 1000)));
+    } else {
+      bar = bar.child(div().text_color(rgb(MUTED)).child("No events yet"));
+    }
+    bar.into_any_element()
+  }
+
+  fn body(&self) -> AnyElement {
+    let view = match self.shown_state() {
+      Some(Project { view: Some(view), .. }) => view,
+      Some(_) => return div().flex_1().into_any_element(),
+      None => self.empty.clone(),
+    };
+    let (status, current, complete, held) = match view {
+      View::NotFound => return centered(SEARCH_PATH, MUTED, "saga not found".into()),
+      View::NoSaga => return centered(SEARCH_PATH, MUTED, "no saga is started".into()),
+      View::Refused(reason) => return refused(&reason),
+      View::Saga { status, current, complete, held } => (status, current, complete, held),
+    };
+    let rows = status.chapters.iter().map(row);
+    let list = div().size_full().flex().flex_col().px(px(INSET)).pb_2().child(div().flex_1()).children(rows);
+    let area = self.list.area("list", list).flex_1();
+    div()
+      .flex_1()
+      .min_h(px(0.))
+      .flex()
+      .flex_col()
+      .child(header(&status, complete, held))
+      .child(area)
+      .child(band_view(current.as_deref(), status.chapters.len(), active_number(&status, complete), active_mark(&status, complete), &self.band))
+      .into_any_element()
+  }
+}
+
+impl Render for SagaWindow {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    // A resized list places the active row again at once, as the view it was placed in is gone.
+    let height = f32::from(self.list.view().size.height);
+    if height != self.height {
+      self.height = height;
+      self.place = Some(false);
+    }
+    if let Some(smooth) = self.place.take() {
+      cx.on_next_frame(window, move |this, window, _| this.place_list(smooth, window));
+    }
+    let mut shown = div()
+      .size_full()
+      .flex()
+      .flex_col()
+      .bg(rgb(BACKGROUND))
+      .font_family("Inter")
+      .font_features(tabular_figures())
+      .text_color(rgb(TEXT))
+      .text_size(px(14.))
+      .line_height(px(24.));
+    if self.tabs.tabs.len() > 1 {
+      shown = shown.child(self.tab_bar(cx));
+    }
+    shown = shown
+      .track_focus(&self.focus)
+      .on_action(cx.listener(|this, _: &ToggleSwitcher, _, cx| this.toggle_switcher(cx)))
+      .on_action(cx.listener(|this, _: &SwitcherUp, _, cx| this.move_selection(-1, cx)))
+      .on_action(cx.listener(|this, _: &SwitcherDown, _, cx| this.move_selection(1, cx)))
+      .on_action(cx.listener(|this, _: &SwitcherPick, _, cx| this.pick_switched(cx)))
+      .on_action(cx.listener(|this, _: &CloseShortcuts, _, cx| this.close_dialogs(cx)));
+    // While the switcher is open its own keys are the only ones that act.
+    if self.switcher.is_none() {
+      shown = shown
+        .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.show_tabs(stepped(&this.tabs, -1), cx)))
+        .on_action(cx.listener(|this, _: &NextTab, _, cx| this.show_tabs(stepped(&this.tabs, 1), cx)))
+        .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_tabs(moved(&this.tabs, -1), cx)))
+        .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_tabs(moved(&this.tabs, 1), cx)))
+        .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_tab(this.tabs.shown, cx)))
+        .on_action(cx.listener(|this, _: &PageDown, window, _| this.page(1., window)))
+        .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
+        .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)));
+    }
+    shown = shown.relative().child(self.body()).child(self.status_bar());
+    if self.showing_shortcuts {
+      shown = shown.child(shortcuts_dialog(shortcuts(), legend()));
+    }
+    if let Some(selected) = self.switcher {
+      let rows = switcher_rows(&self.listing)
+        .into_iter()
+        .map(|tab| SwitcherRow {
+          folder: tab_name(&tab.project),
+          name: tab.saga,
+        })
+        .collect();
+      shown = shown.child(switcher_dialog(rows, selected));
+    }
+    shown
+  }
+}
+
+// One project's poll: each listed saga with its view, or the view shown when `saga list` failed.
+type Polled = (PathBuf, Result<Vec<(Listed, View)>, View>);
+
+fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
+  let mut results = Vec::new();
+  for project in projects {
+    let listing = match output(run(sagas, project, &[String::from("list")])) {
+      Output::Printed(_, text) => text,
+      Output::Shown(view) => {
+        results.push((project.clone(), Err(view)));
+        continue;
+      }
+    };
+    let mut views = Vec::new();
+    for saga in listed(&listing) {
+      let commands = poll_commands(&saga.name);
+      let saga_view = view(run(sagas, project, &commands[0]), run(sagas, project, &commands[1]), run(sagas, project, &commands[2]));
+      views.push((saga, saga_view));
+    }
+    results.push((project.clone(), Ok(views)));
+  }
+  results
+}
+
+// Whether a poll moves the list: at once for a first draw, a restart or a saga back from an error,
+// and smoothly when the active chapter or the chapter count changed.
+fn placement(before: &Option<View>, after: &View) -> Option<bool> {
+  let Some(before) = before else { return Some(false) };
+  if restarted(before, after) {
+    return Some(false);
+  }
+  let View::Saga { status, complete, .. } = after else { return None };
+  let View::Saga { status: was, complete: was_complete, .. } = before else { return Some(false) };
+  if active_number(status, *complete) != active_number(was, *was_complete) {
+    return Some(true);
+  }
+  if status.chapters.len() != was.chapters.len() {
+    return Some(true);
+  }
+  None
+}
+
+impl SagaWindow {
+  fn polled(&mut self, results: Vec<Polled>, open: Vec<PathBuf>, cx: &mut Context<Self>) {
+    let mut found = unwatched(&self.tabs, &open);
+    self.watching = open;
+    let mut views = Vec::new();
+    let mut listing = Vec::new();
+    let mut empty = View::NoSaga;
+    for (project, result) in results {
+      match result {
+        Ok(sagas) => {
+          let mut names = Vec::new();
+          for (saga, saga_view) in sagas {
+            let tab = SagaTab {
+              project: project.clone(),
+              saga: saga.name.clone(),
+            };
+            listing.push((tab.clone(), saga.lifecycle));
+            views.push((tab, saga_view));
+            names.push(saga);
+          }
+          found.push((project, names));
+        }
+        Err(problem) => {
+          views.extend(failed_views(&self.tabs, &project, &problem));
+          empty = problem;
+        }
+      }
+    }
+    self.empty = empty;
+    for (project, sagas) in &found {
+      for saga in sagas {
+        let tab = SagaTab {
+          project: project.clone(),
+          saga: saga.name.clone(),
+        };
+        self.runs.insert(tab, saga.run);
+      }
+    }
+    if let Some(index) = self.switcher {
+      self.switcher = Some(reselected(&switcher_rows(&self.listing), &switcher_rows(&listing), index));
+    }
+    self.listing = listing;
+    // A closed tab opens again once its run is gone, dropped or started over, whether the window saw it happen or not.
+    let still = still_closed(&self.layout.closed, &found);
+    let reopened = still != self.layout.closed;
+    self.layout.closed = still;
+    self.tabs.closed = self.layout.closed.iter().map(|(tab, _)| tab.clone()).collect();
+    let was_shown = self.tabs.tabs.get(self.tabs.shown).cloned();
+    self.tabs = reconciled(&self.tabs, found);
+    self.tabs.tabs = ordered(&self.layout.order, self.tabs.tabs.clone());
+    // A tab found since the last save takes its place now, so the first move of it is saved against it.
+    self.layout.order = merged_order(&self.layout.order, &self.tabs.tabs);
+    if let Some(index) = was_shown.as_ref().and_then(|was| self.tabs.tabs.iter().position(|tab| tab == was)) {
+      self.tabs.shown = index;
+    }
+    if reopened {
+      self.save_layout();
+    }
+    let shown = self.tabs.tabs.get(self.tabs.shown).cloned();
+    if shown != was_shown {
+      self.place = Some(false);
+    }
+
+    for (tab, view) in views {
+      let state = self.states.entry(tab.clone()).or_insert(Project { view: None, event: None });
+      let moved = if Some(tab.clone()) == shown { placement(&state.view, &view) } else { None };
+      if let Some(smooth) = moved {
+        self.place = Some(smooth);
+      }
+      // Only a saga read whole speaks for its history, so a refusal or a missing saga keeps the last event.
+      if matches!(view, View::Saga { .. }) {
+        let history = tab.project.join(".saga/history").join(format!("{}.log", tab.saga));
+        state.event = next_event(state.event.take(), fs::read_to_string(history));
+      }
+      state.view = Some(view);
+    }
+    cx.notify();
+  }
+}
+
+fn main() {
+  let args: Vec<String> = env::args().skip(1).collect();
+  if args == ["--license"] {
+    print!("{}", INTER_LICENSE);
+    exit(0);
+  }
+  let projects = match projects(&args) {
+    Ok(projects) => projects,
+    Err(refused) => {
+      eprintln!("{}", refused);
+      exit(2);
+    }
+  };
+  // A window resolves no relative path against another's directory, so every project travels absolute.
+  let projects: Vec<PathBuf> = projects.iter().map(|project| fs::canonicalize(project).unwrap_or_else(|_| project.clone())).collect();
+  let socket = socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref());
+  let listener = match &socket {
+    Some(path) if send(path, &projects) => exit(0),
+    Some(path) => match listen(path) {
+      Ok(listener) => Some(listener),
+      // Another window began listening since the send found none, so it takes the projects.
+      Err(error) if error.kind() == ErrorKind::AddrInUse && send(path, &projects) => exit(0),
+      Err(error) => {
+        eprintln!("cannot share a window through {}: {}", path.display(), error);
+        exit(2);
+      }
+    },
+    None => None,
+  };
+  let (requests, received) = mpsc::channel();
+  if let Some(listener) = listener {
+    std::thread::spawn(move || receive(listener, requests));
+  }
+  let layout_file = layout_path(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
+  let (layout_file, layout) = match layout_file {
+    Some(path) => match loaded_layout(fs::read_to_string(&path)) {
+      Some(layout) => (Some(path), layout),
+      None => {
+        eprintln!("cannot read {}; tab order and closed tabs are not saved this run", path.display());
+        (None, Layout::default())
+      }
+    },
+    None => (None, Layout::default()),
+  };
+  let sagas = match env::current_exe() {
+    Ok(executable) => candidates(&executable),
+    Err(_) => vec![PathBuf::from("saga")],
+  };
+
+  let application = gpui_platform::application().with_assets(Assets);
+  application.run(move |cx: &mut App| {
+    // Inter ships inside the window under its OFL license, so it draws the same whatever fonts the machine has.
+    let inter = vec![Cow::Borrowed(INTER_REGULAR), Cow::Borrowed(INTER_SEMIBOLD)];
+    if let Err(error) = cx.text_system().add_fonts(inter) {
+      eprintln!("cannot load Inter: {}", error);
+    }
+    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    cx.bind_keys([
+      KeyBinding::new("ctrl-h", PreviousTab, None),
+      KeyBinding::new("ctrl-l", NextTab, None),
+      KeyBinding::new("ctrl-shift-h", MoveTabLeft, None),
+      KeyBinding::new("ctrl-shift-l", MoveTabRight, None),
+      // A desktop that turns Ctrl+H and Ctrl+L into tab keys for every app sends these instead, so both reach the tabs.
+      KeyBinding::new("ctrl-pageup", PreviousTab, None),
+      KeyBinding::new("ctrl-pagedown", NextTab, None),
+      KeyBinding::new("ctrl-shift-pageup", MoveTabLeft, None),
+      KeyBinding::new("ctrl-shift-pagedown", MoveTabRight, None),
+      KeyBinding::new("ctrl-w", CloseTab, None),
+      KeyBinding::new("ctrl-p", ToggleSwitcher, None),
+      KeyBinding::new("up", SwitcherUp, None),
+      KeyBinding::new("down", SwitcherDown, None),
+      KeyBinding::new("enter", SwitcherPick, None),
+      KeyBinding::new("space", PageDown, None),
+      KeyBinding::new("shift-space", PageUp, None),
+      KeyBinding::new("ctrl-?", ShowShortcuts, None),
+      KeyBinding::new("ctrl-shift-/", ShowShortcuts, None),
+      KeyBinding::new("escape", CloseShortcuts, None),
+    ]);
+    let options = WindowOptions {
+      window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(720.), px(760.)), cx))),
+      ..WindowOptions::default()
+    };
+    let opened = cx.open_window(options, |window, cx| {
+      cx.new(|cx| {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        // The commands run off the window's thread, so a slow saga never freezes it.
+        cx.spawn(async move |this, cx| {
+          loop {
+            let asked: Vec<PathBuf> = received.try_iter().flatten().collect();
+            let added = |window: &mut SagaWindow, _: &mut Context<SagaWindow>| {
+              window.projects = with_requested(&window.projects, asked);
+              window.projects.clone()
+            };
+            let Ok(given) = this.update(cx, added) else { break };
+            let registry = registry_path(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
+            let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| requested(&bytes)).unwrap_or_default();
+            let open = watched(&given, registered);
+            let sagas = sagas.clone();
+            let polling = open.clone();
+            let results = cx.background_executor().spawn(async move { poll(&sagas, &polling) }).await;
+            if this.update(cx, |window: &mut SagaWindow, cx| window.polled(results, open, cx)).is_err() {
+              break;
+            }
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+          }
+        })
+        .detach();
+        SagaWindow {
+          projects,
+          watching: Vec::new(),
+          layout_file: layout_file.clone(),
+          layout: layout.clone(),
+          runs: HashMap::new(),
+          tabs: SagaTabs {
+            tabs: Vec::new(),
+            closed: Vec::new(),
+            shown: 0,
+          },
+          states: HashMap::new(),
+          empty: View::NoSaga,
+          list: Scroll::new(Some(rgb(BACKGROUND)), rgb(LINE)),
+          band: Scroll::new(None, rgb(LINE)),
+          place: None,
+          height: 0.,
+          focus,
+          showing_shortcuts: false,
+          listing: Vec::new(),
+          switcher: None,
+        }
+      })
+    });
+    if let Err(error) = opened {
+      eprintln!("cannot open a window: {}", error);
+      exit(2);
+    }
+  });
+}
+
+#[cfg(test)]
+mod tests {
+  fn tab(project: &str, saga: &str) -> super::SagaTab {
+    super::SagaTab {
+      project: std::path::PathBuf::from(project),
+      saga: String::from(saga),
+    }
+  }
+
+  fn tab_set(tabs: Vec<super::SagaTab>, closed: Vec<super::SagaTab>, shown: usize) -> super::SagaTabs {
+    super::SagaTabs { tabs, closed, shown }
+  }
+
+  #[test]
+  fn a_refusal_s_first_line_is_its_message_and_the_rest_its_detail() {
+    let reason = "saga: bad saga: TOML parse error\n    |\n342 | [[chapter]]";
+
+    assert_eq!(super::headline(reason), (String::from("saga: bad saga: TOML parse error"), Some(String::from("    |\n342 | [[chapter]]"))));
+  }
+
+  #[test]
+  fn a_one_line_refusal_has_no_detail() {
+    assert_eq!(super::headline("no saga is started"), (String::from("no saga is started"), None));
+  }
+
+  #[test]
+  fn the_switcher_lists_only_in_progress_sagas_by_folder_then_name() {
+    let listing = vec![
+      (tab("/a/zeta", "a"), super::Lifecycle::InProgress),
+      (tab("/b/alpha", "y"), super::Lifecycle::InProgress),
+      (tab("/b/alpha", "x"), super::Lifecycle::InProgress),
+      (tab("/b/alpha", "held"), super::Lifecycle::Held),
+      (tab("/b/alpha", "done"), super::Lifecycle::Complete),
+    ];
+
+    let rows = super::switcher_rows(&listing);
+
+    assert_eq!(rows, vec![tab("/b/alpha", "x"), tab("/b/alpha", "y"), tab("/a/zeta", "a")]);
+  }
+
+  #[test]
+  fn the_switcher_opens_on_the_shown_tab_s_saga_when_it_is_listed() {
+    let rows = vec![tab("/a", "x"), tab("/a", "y")];
+
+    assert_eq!(super::first_selected(&rows, Some(&tab("/a", "y"))), 1);
+  }
+
+  #[test]
+  fn the_switcher_opens_on_the_first_row_when_the_shown_saga_is_not_listed() {
+    let rows = vec![tab("/a", "x"), tab("/a", "y")];
+
+    assert_eq!(super::first_selected(&rows, Some(&tab("/a", "done"))), 0);
+  }
+
+  #[test]
+  fn the_selection_moves_one_row_and_stays_put_at_either_end() {
+    assert_eq!(super::selection_moved(0, 3, 1), 1);
+    assert_eq!(super::selection_moved(2, 3, 1), 2);
+    assert_eq!(super::selection_moved(2, 3, -1), 1);
+    assert_eq!(super::selection_moved(0, 3, -1), 0);
+  }
+
+  #[test]
+  fn the_switcher_sorts_by_folder_name_then_saga_name_across_parents() {
+    let listing = vec![(tab("/parent-a/shared", "z"), super::Lifecycle::InProgress), (tab("/parent-b/shared", "a"), super::Lifecycle::InProgress)];
+
+    assert_eq!(super::switcher_rows(&listing), vec![tab("/parent-b/shared", "a"), tab("/parent-a/shared", "z")]);
+  }
+
+  #[test]
+  fn a_poll_keeps_the_selected_saga_selected_where_it_moved() {
+    let before = vec![tab("/a", "x"), tab("/a", "y"), tab("/a", "z")];
+    let after = vec![tab("/a", "z")];
+
+    assert_eq!(super::reselected(&before, &after, 2), 0);
+  }
+
+  #[test]
+  fn a_poll_that_drops_the_selected_saga_selects_the_nearest_row() {
+    let before = vec![tab("/a", "x"), tab("/a", "y"), tab("/a", "z")];
+    let after = vec![tab("/a", "x")];
+
+    assert_eq!(super::reselected(&before, &after, 2), 0);
+  }
+
+  #[test]
+  fn a_poll_into_an_empty_list_and_back_selects_the_first_row() {
+    assert_eq!(super::reselected(&[], &[tab("/a", "x")], 0), 0);
+  }
+
+  #[test]
+  fn switching_to_an_open_tab_shows_it() {
+    let tabs = tab_set(vec![tab("/a", "x"), tab("/a", "y")], Vec::new(), 0);
+
+    assert_eq!(super::switched(&tabs, &tab("/a", "y")), tab_set(vec![tab("/a", "x"), tab("/a", "y")], Vec::new(), 1));
+  }
+
+  #[test]
+  fn switching_to_a_closed_tab_opens_it_again_last_and_shows_it() {
+    let tabs = tab_set(vec![tab("/a", "x")], vec![tab("/a", "y")], 0);
+
+    assert_eq!(super::switched(&tabs, &tab("/a", "y")), tab_set(vec![tab("/a", "x"), tab("/a", "y")], Vec::new(), 1));
+  }
+
+  fn listed_saga(name: &str, complete: bool) -> super::Listed {
+    super::Listed {
+      name: String::from(name),
+      lifecycle: if complete { super::Lifecycle::Complete } else { super::Lifecycle::InProgress },
+      run: 1,
+    }
+  }
+
+  fn listing(project: &str, sagas: &[(&str, bool)]) -> (std::path::PathBuf, Vec<super::Listed>) {
+    let mut found = Vec::new();
+    for (name, complete) in sagas {
+      found.push(listed_saga(name, *complete));
+    }
+    (std::path::PathBuf::from(project), found)
+  }
+
+  #[test]
+  fn a_newly_listed_saga_gains_a_tab_after_the_others() {
+    let tabs = tab_set(vec![tab("/a", "plan")], Vec::new(), 0);
+
+    let next = super::reconciled(&tabs, vec![listing("/a", &[("build", false), ("plan", false)])]);
+
+    assert_eq!(next.tabs, vec![tab("/a", "plan"), tab("/a", "build")]);
+    assert_eq!(next.shown, 0);
+  }
+
+  #[test]
+  fn a_complete_saga_gains_a_tab_and_keeps_it() {
+    let tabs = tab_set(Vec::new(), Vec::new(), 0);
+
+    let next = super::reconciled(&tabs, vec![listing("/a", &[("done", true)])]);
+
+    assert_eq!(next.tabs, vec![tab("/a", "done")]);
+  }
+
+  #[test]
+  fn a_closed_tab_stays_closed_while_its_saga_is_listed() {
+    let tabs = tab_set(vec![tab("/a", "plan")], vec![tab("/a", "build")], 0);
+
+    let next = super::reconciled(&tabs, vec![listing("/a", &[("build", false), ("plan", false)])]);
+
+    assert_eq!(next.tabs, vec![tab("/a", "plan")]);
+  }
+
+  #[test]
+  fn a_dropped_saga_loses_its_tab_and_the_shown_tab_stays_in_range() {
+    let tabs = tab_set(vec![tab("/a", "plan"), tab("/a", "build")], Vec::new(), 1);
+
+    let next = super::reconciled(&tabs, vec![listing("/a", &[("plan", false)])]);
+
+    assert_eq!(next.tabs, vec![tab("/a", "plan")]);
+    assert_eq!(next.shown, 0);
+  }
+
+  #[test]
+  fn an_empty_list_leaves_no_tabs() {
+    let tabs = tab_set(vec![tab("/a", "plan")], Vec::new(), 0);
+
+    let next = super::reconciled(&tabs, vec![listing("/a", &[])]);
+
+    assert_eq!(next.tabs, Vec::new());
+  }
+
+  #[test]
+  fn a_poll_runs_status_current_and_marks_for_each_listed_saga() {
+    let status = vec![String::from("status"), String::from("--saga"), String::from("plan")];
+    let current = vec![String::from("current"), String::from("--saga"), String::from("plan")];
+    let marks = vec![String::from("status"), String::from("--saga"), String::from("plan"), String::from("--marks")];
+    let expected = vec![status, current, marks];
+
+    assert_eq!(super::poll_commands("plan"), expected);
+  }
+
+  #[test]
+  fn list_lines_read_as_each_saga_and_its_state() {
+    let found = super::listed("one complete run 1\nplan in progress run 1\n");
+
+    assert_eq!(found, vec![listed_saga("one", true), listed_saga("plan", false)]);
+  }
+
+  #[test]
+  fn an_empty_list_reads_as_no_saga() {
+    assert_eq!(super::listed(""), Vec::new());
+  }
+
+  #[test]
+  fn a_tab_names_its_saga_alone_with_one_project_watched() {
+    assert_eq!(super::saga_tab("plan", std::path::Path::new("/work/saga"), 1), (String::from("plan"), String::new()));
+  }
+
+  #[test]
+  fn a_tab_adds_its_project_folder_with_several_projects_watched() {
+    assert_eq!(super::saga_tab("plan", std::path::Path::new("/work/saga"), 2), (String::from("plan"), String::from("saga")));
+  }
+
+  use super::*;
+
+  // A marks listing naming no chapter, so a view under test shows no marks.
+  fn unmarked() -> Run {
+    Run::Exited {
+      code: 1,
+      stdout: String::new(),
+      stderr: String::new(),
+    }
+  }
+
+  #[test]
+  fn finding_lines_sit_under_the_active_chapter_as_open_or_fixed() {
+    let chapters = parse_status("Saga\n  active  1. Review it (round 2)\n    fixed   1. one\n    open    2. two\n").chapters;
+
+    let found: Vec<(StepLabel, String)> = chapters[0].steps.iter().map(|step| (step.label.clone(), step.goal.clone())).collect();
+    assert_eq!(found, vec![(StepLabel::Fixed, String::from("1. one")), (StepLabel::Open, String::from("2. two"))]);
+  }
+
+  #[test]
+  fn marks_lines_read_gate_and_free_form_by_chapter_number() {
+    let marks = parse_marks("my saga 1 gate\nmy saga 2 free-form\nmy saga 3 other\n");
+
+    assert_eq!(marks, vec![(1, Mark::Gate), (2, Mark::FreeForm)]);
+  }
+
+  #[test]
+  fn a_view_gives_each_chapter_the_mark_its_number_has() {
+    let status = Run::Exited {
+      code: 1,
+      stdout: String::from("Saga\n  passed  1. Build\n  active  2. Review\n"),
+      stderr: String::new(),
+    };
+    let current = Run::Exited {
+      code: 0,
+      stdout: String::from("Saga: chapter 2 of 2\ngoal: Review\n"),
+      stderr: String::new(),
+    };
+    let marks = Run::Exited {
+      code: 1,
+      stdout: String::from("saga 1 gate\nsaga 2 free-form\n"),
+      stderr: String::new(),
+    };
+
+    let View::Saga { status, complete, .. } = view(status, current, marks) else { panic!("no saga view") };
+
+    let found: Vec<Option<Mark>> = status.chapters.iter().map(|chapter| chapter.mark).collect();
+    assert_eq!(found, vec![Some(Mark::Gate), Some(Mark::FreeForm)]);
+    assert_eq!(active_mark(&status, complete), Some(Mark::FreeForm));
+  }
+
+  const STATUS: &str = "GPUI window\n  passed  1. Fold the plan\n  active  2. Review the plan\n  locked  10. Commit the work\n";
+
+  #[test]
+  fn status_reads_the_name_from_the_first_line() {
+    assert_eq!(parse_status(STATUS).name, "GPUI window");
+  }
+
+  #[test]
+  fn status_reads_each_chapter_label_number_and_goal() {
+    let chapters = parse_status(STATUS).chapters;
+
+    assert_eq!(
+      chapters,
+      vec![
+        ChapterLine {
+          label: Label::Passed,
+          number: 1,
+          goal: "Fold the plan".into(),
+          group: None,
+          rounds: 1,
+          steps: Vec::new(),
+          mark: None,
+        },
+        ChapterLine {
+          label: Label::Active,
+          number: 2,
+          goal: "Review the plan".into(),
+          group: None,
+          rounds: 1,
+          steps: Vec::new(),
+          mark: None,
+        },
+        ChapterLine {
+          label: Label::Locked,
+          number: 10,
+          goal: "Commit the work".into(),
+          group: None,
+          rounds: 1,
+          steps: Vec::new(),
+          mark: None,
+        },
+      ]
+    );
+  }
+
+  #[test]
+  fn status_skips_the_closing_complete_line() {
+    let text = "Done\n  passed  1. Only\ncomplete\n";
+
+    assert_eq!(parse_status(text).chapters.len(), 1);
+  }
+
+  const GROUPED: &str = "Epic\n  passed  1. Fold the plan\ngroup: tests\n  active  2. Write the tests\n  locked  3. Review the tests\n";
+
+  const HELD_CURRENT: &str = "Shown: held\nheld: 2. Show the user (by user)\nnext: tell the user these chapters wait on them, then stop\n";
+
+  #[test]
+  fn a_held_chapter_line_keeps_its_held_label_number_and_goal() {
+    let chapters = parse_status("Shown\n  passed  1. Write the done file\n  held    2. Show the user\n").chapters;
+
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(format!("{:?}", chapters[1].label), "Held");
+    assert_eq!(chapters[1].number, 2);
+    assert_eq!(chapters[1].goal, "Show the user");
+  }
+
+  #[test]
+  fn a_held_list_line_is_read_as_held_rather_than_in_progress() {
+    let found = listed("shown held run 4\nother in progress run 5\n");
+
+    assert!(format!("{:?}", found[0]).to_lowercase().contains("held"), "{:?}", found[0]);
+    assert!(!format!("{:?}", found[1]).to_lowercase().contains("held"), "{:?}", found[1]);
+  }
+
+  const ROUNDS_STATUS: &str = "Saga\n  passed  1. Write it (2 rounds)\n  active  2. Review it (round 3)\n    done    Reproduce it\n    active  Fix it\n    locked  Ship the fix\n  locked  3. Ship it\n  held    4. Show it (3 rounds)\n";
+
+  #[test]
+  fn a_round_suffix_is_read_apart_from_the_goal() {
+    let chapters = parse_status(ROUNDS_STATUS).chapters;
+
+    assert_eq!(chapters[0].goal, "Write it");
+    assert_eq!(chapters[1].goal, "Review it");
+    assert_eq!(chapters[3].goal, "Show it");
+    assert!(format!("{:?}", chapters[0]).contains("rounds: 2"), "{:?}", chapters[0]);
+    assert!(format!("{:?}", chapters[1]).contains("rounds: 3"), "{:?}", chapters[1]);
+    assert!(format!("{:?}", chapters[3]).contains("rounds: 3"), "{:?}", chapters[3]);
+    assert!(format!("{:?}", chapters[2]).contains("rounds: 1"), "{:?}", chapters[2]);
+  }
+
+  #[test]
+  fn a_goal_ending_like_a_suffix_keeps_it_under_the_real_suffix() {
+    let chapters = parse_status("Saga\n  passed  1. Deliver (2 rounds) (1 rounds)\n  active  2. Ship (round 4) (round 1)\n").chapters;
+
+    assert_eq!(chapters[0].goal, "Deliver (2 rounds)");
+    assert_eq!(chapters[0].rounds, 1);
+    assert_eq!(chapters[1].goal, "Ship (round 4)");
+    assert_eq!(chapters[1].rounds, 1);
+  }
+
+  #[test]
+  fn step_lines_belong_in_order_to_the_chapter_above_them() {
+    let chapters = parse_status(ROUNDS_STATUS).chapters;
+    let shown = format!("{:?}", chapters[1]);
+    let at = |needle: &str| shown.find(needle).unwrap_or_else(|| panic!("{} missing from {}", needle, shown));
+
+    assert_eq!(chapters.len(), 4);
+    assert!(at("Done, goal: \"Reproduce it\"") < at("Active, goal: \"Fix it\""), "{}", shown);
+    assert!(at("Active, goal: \"Fix it\"") < at("Locked, goal: \"Ship the fix\""), "{}", shown);
+    assert!(format!("{:?}", chapters[2]).contains("steps: []"), "{:?}", chapters[2]);
+  }
+
+  #[test]
+  fn a_current_on_a_fix_step_keeps_its_heading_round_and_step_place() {
+    let current = parse_current("Saga: chapter 2 of 3, fix step 2 of 3\nround: 3\ngoal: Fix it\ncheck: file fixed.txt must exist\ndirty verdict: too vague\nnext: work\n");
+    let shown = format!("{:?}", current);
+
+    assert!(shown.contains("heading: \"Saga: chapter 2 of 3, fix step 2 of 3\""), "{}", shown);
+    assert!(shown.contains("round: 3"), "{}", shown);
+    assert!(shown.contains("step: Some((2, 3))"), "{}", shown);
+    assert!(shown.contains("goal: \"Fix it\""), "{}", shown);
+  }
+
+  #[test]
+  fn a_held_current_block_keeps_each_held_line() {
+    let current = parse_current(HELD_CURRENT);
+
+    assert!(format!("{:?}", current).contains("2. Show the user (by user)"), "{:?}", current);
+  }
+
+  #[test]
+  fn a_held_band_shows_the_held_lines_and_the_next_line() {
+    let rows = band(parse_current(HELD_CURRENT).as_ref(), 2);
+
+    assert!(rows.iter().any(|(_, value)| value.contains("Show the user (by user)")), "{:?}", rows);
+    assert!(rows.iter().any(|(_, value)| value == "tell the user these chapters wait on them, then stop"), "{:?}", rows);
+  }
+
+  #[test]
+  fn a_status_exiting_3_gives_a_view_apart_from_exit_1_over_the_same_held_rows() {
+    let exited = |code: i32| Run::Exited {
+      code,
+      stdout: String::from("Shown\n  passed  1. Write the done file\n  held    2. Show the user\n"),
+      stderr: String::new(),
+    };
+    let current = || Run::Exited {
+      code: 0,
+      stdout: String::from(HELD_CURRENT),
+      stderr: String::new(),
+    };
+
+    let held = view(exited(3), current(), unmarked());
+    let in_progress = view(exited(1), current(), unmarked());
+
+    assert_ne!(held, in_progress);
+  }
+
+  #[test]
+  fn a_group_line_labels_the_chapter_under_it() {
+    let chapters = parse_status(GROUPED).chapters;
+
+    assert_eq!(chapters[1].group, Some(String::from("tests")));
+  }
+
+  #[test]
+  fn a_chapter_under_no_group_line_has_no_label() {
+    let chapters = parse_status(GROUPED).chapters;
+
+    assert_eq!(chapters[0].group, None);
+    assert_eq!(chapters[2].group, None);
+  }
+
+  #[test]
+  fn a_group_line_is_not_read_as_a_chapter() {
+    assert_eq!(parse_status(GROUPED).chapters.len(), 3);
+  }
+
+  #[test]
+  fn segments_of_one_group_sit_closer_than_segments_across_groups() {
+    let mut status = parse_status(GROUPED);
+    status.chapters[1].group = Some(String::from("tests"));
+
+    let gaps = segment_gaps(&status);
+
+    assert!(gaps[0] > gaps[1], "{:?}", gaps);
+  }
+
+  #[test]
+  fn current_reads_every_prefixed_line() {
+    let text = "Saga: chapter 2 of 3\ngoal: Review it\ncheck: verdict clean from a reviewer\ndirty verdict: too vague\nnext: address it\n";
+
+    assert_eq!(
+      parse_current(text),
+      Some(Current {
+        heading: "Saga: chapter 2 of 3".into(),
+        goal: "Review it".into(),
+        check: "verdict clean from a reviewer".into(),
+        dirty: Some("too vague".into()),
+        held: Vec::new(),
+        round: 0,
+        step: None,
+        next: "address it".into(),
+      })
+    );
+  }
+
+  #[test]
+  fn current_without_a_dirty_verdict_has_none() {
+    let text = "Saga: chapter 1 of 3\ngoal: Write it\ncheck: file a.txt\nnext: work\n";
+
+    assert_eq!(
+      parse_current(text),
+      Some(Current {
+        heading: "Saga: chapter 1 of 3".into(),
+        goal: "Write it".into(),
+        check: "file a.txt".into(),
+        dirty: None,
+        held: Vec::new(),
+        round: 0,
+        step: None,
+        next: "work".into(),
+      })
+    );
+  }
+
+  #[test]
+  fn current_reading_complete_has_no_chapter() {
+    assert_eq!(parse_current("complete\n"), None);
+  }
+
+  fn exited(code: i32, stdout: &str) -> Run {
+    Run::Exited {
+      code,
+      stdout: stdout.into(),
+      stderr: String::new(),
+    }
+  }
+
+  const CURRENT: &str = "Saga: chapter 1 of 1\ngoal: Only\ncheck: file a.txt\nnext: work\n";
+
+  #[test]
+  fn candidates_try_the_saga_beside_the_window_then_the_path() {
+    let found = candidates(Path::new("/opt/bin/saga-window"));
+
+    assert_eq!(found, vec![PathBuf::from("/opt/bin/saga"), PathBuf::from("saga")]);
+  }
+
+  #[test]
+  fn a_status_exiting_1_is_in_progress() {
+    let shown = view(exited(1, "Saga\n  active  1. Only\n"), exited(0, CURRENT), unmarked());
+
+    assert!(matches!(shown, View::Saga { complete: false, current: Some(_), .. }));
+  }
+
+  #[test]
+  fn a_current_exiting_2_shows_its_stderr() {
+    let broken = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: "sagas/two.toml is not a valid saga\n".into(),
+    };
+
+    assert_eq!(view(exited(1, "Saga\n  active  1. Only\n"), broken, unmarked()), View::Refused("sagas/two.toml is not a valid saga".into()));
+  }
+
+  #[test]
+  fn a_status_exiting_0_is_complete() {
+    let shown = view(exited(0, "Saga\n  passed  1. Only\ncomplete\n"), exited(0, "complete\n"), unmarked());
+
+    assert!(matches!(shown, View::Saga { complete: true, current: None, .. }));
+  }
+
+  #[test]
+  fn a_status_exiting_2_shows_its_stderr() {
+    let refused = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: "no saga is started\n".into(),
+    };
+
+    assert_eq!(view(refused, exited(2, ""), unmarked()), View::Refused("no saga is started".into()));
+  }
+
+  #[test]
+  fn a_saga_that_failed_to_run_shows_why() {
+    let failed = Run::Failed("cannot run /opt/bin/saga: permission denied".into());
+
+    assert_eq!(view(failed, Run::NotFound, unmarked()), View::Refused("cannot run /opt/bin/saga: permission denied".into()));
+  }
+
+  #[test]
+  fn run_reports_a_saga_that_exists_but_will_not_run() {
+    let folder = env::temp_dir().join(format!("saga-window-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let saga = folder.join("saga");
+    std::fs::write(&saga, "not a program").unwrap();
+
+    let ran = run(&[saga.clone(), PathBuf::from("saga")], &folder, &[String::from("status")]);
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(matches!(ran, Run::Failed(reason) if reason.starts_with("cannot run")));
+  }
+
+  #[test]
+  fn the_spinner_svg_fades_its_tail_into_a_head() {
+    let drawn = spinner_svg();
+
+    assert!(drawn.contains(r#"stop-opacity="0""#));
+    assert!(drawn.contains(r#"<circle cx="22.5" cy="12" fill="white" r="1.5"/>"#));
+  }
+
+  #[test]
+  fn a_checked_box_cuts_the_check_out_of_its_fill() {
+    let drawn = checkbox_svg(true);
+
+    assert!(drawn.contains(r#"mask="url(#check)""#));
+    assert!(drawn.contains(r#"width="24" height="24""#));
+  }
+
+  #[test]
+  fn an_unchecked_box_is_an_outline() {
+    let drawn = checkbox_svg(false);
+
+    assert!(drawn.contains(r#"stroke="white""#));
+    assert!(!drawn.contains("mask"));
+  }
+
+  #[test]
+  fn a_saga_that_will_not_run_is_not_found() {
+    assert_eq!(view(Run::NotFound, Run::NotFound, unmarked()), View::NotFound);
+  }
+
+  fn polled(status: &str, current: &str) -> View {
+    let code = if status.ends_with("complete\n") { 0 } else { 1 };
+    view(exited(code, status), exited(0, current), unmarked())
+  }
+
+  const AT_2: &str = "Saga\n  passed  1. Write it\n  active  2. Review it\n  locked  3. Ship it\n";
+  const AT_3: &str = "Saga\n  passed  1. Write it\n  passed  2. Review it\n  active  3. Ship it\n";
+  const ON_2: &str = "Saga: chapter 2 of 3\ngoal: Review it\ncheck: verdict clean from a reviewer\nnext: ask\n";
+  const ON_3: &str = "Saga: chapter 3 of 3\ngoal: Ship it\ncheck: file a.txt\nnext: work\n";
+
+  #[test]
+  fn a_rising_active_chapter_is_no_restart() {
+    assert!(!restarted(&polled(AT_2, ON_2), &polled(AT_3, ON_3)));
+  }
+
+  #[test]
+  fn an_unchanged_poll_is_no_restart() {
+    assert!(!restarted(&polled(AT_2, ON_2), &polled(AT_2, ON_2)));
+  }
+
+  #[test]
+  fn the_last_active_chapter_held_is_no_restart() {
+    let held_only = "Saga\n  passed  1. Write it\n  passed  2. Review it\n  held    3. Ship it\n";
+    let on_held = "Saga: held\nheld: 3. Ship it (by user)\nnext: tell the user these chapters wait on them, then stop\n";
+
+    assert!(!restarted(&polled(AT_3, ON_3), &view(exited(3, held_only), exited(0, on_held), unmarked())));
+  }
+
+  #[test]
+  fn a_falling_active_chapter_is_a_restart() {
+    assert!(restarted(&polled(AT_3, ON_3), &polled(AT_2, ON_2)));
+  }
+
+  #[test]
+  fn a_new_saga_name_is_a_restart() {
+    let other = AT_2.replacen("Saga", "Other", 1);
+
+    assert!(restarted(&polled(AT_2, ON_2), &polled(&other, ON_2)));
+  }
+
+  #[test]
+  fn a_refused_poll_on_either_side_is_no_restart() {
+    let refused = View::Refused("no saga is started".into());
+
+    assert!(!restarted(&polled(AT_2, ON_2), &refused));
+    assert!(!restarted(&refused, &polled(AT_2, ON_2)));
+  }
+
+  #[test]
+  fn a_complete_saga_reopened_by_a_new_chapter_is_no_restart() {
+    let done = "Saga\n  passed  1. Write it\n  passed  2. Review it\ncomplete\n";
+
+    assert!(!restarted(&polled(done, "complete\n"), &polled(AT_3, ON_3)));
+  }
+
+  #[test]
+  fn under_a_minute_is_just_now() {
+    assert_eq!(ago(59), "just now");
+  }
+
+  #[test]
+  fn a_minute_reads_in_minutes() {
+    assert_eq!(ago(60), "1m ago");
+  }
+
+  #[test]
+  fn under_an_hour_reads_in_minutes() {
+    assert_eq!(ago(3599), "59m ago");
+  }
+
+  #[test]
+  fn an_hour_reads_in_hours() {
+    assert_eq!(ago(3600), "1h ago");
+  }
+
+  #[test]
+  fn under_a_day_reads_in_hours() {
+    assert_eq!(ago(86399), "23h ago");
+  }
+
+  #[test]
+  fn a_day_reads_in_days() {
+    assert_eq!(ago(86400), "1d ago");
+  }
+
+  #[test]
+  fn a_list_line_ends_with_its_runs_id() {
+    let found = listed("one complete run 17\nmy plan in progress run 9\n");
+
+    assert_eq!(found.iter().map(|saga| (saga.name.as_str(), saga.run)).collect::<Vec<_>>(), vec![("one", 17), ("my plan", 9)]);
+    assert_eq!(found[0].lifecycle, Lifecycle::Complete);
+  }
+
+  #[test]
+  fn the_last_event_is_the_historys_last_line_with_its_time() {
+    let history = "100 Chapter 1 passed: Write it\n200 Saga complete\n";
+
+    assert_eq!(last_event(history), Some((200, String::from("Saga complete"))));
+  }
+
+  #[test]
+  fn an_empty_history_has_no_event() {
+    assert_eq!(last_event(""), None);
+  }
+
+  #[test]
+  fn the_layout_lives_under_the_config_folder() {
+    let config = std::ffi::OsString::from("/config");
+    let home = std::ffi::OsString::from("/home/user");
+
+    assert_eq!(layout_path(Some(&config), Some(&home)), Some(PathBuf::from("/config/saga/window.toml")));
+    assert_eq!(layout_path(None, Some(&home)), Some(PathBuf::from("/home/user/.config/saga/window.toml")));
+    assert_eq!(layout_path(None, None), None);
+  }
+
+  #[test]
+  fn a_layout_reads_back_as_it_was_written() {
+    let layout = super::Layout {
+      order: vec![tab("/a b", "plan"), tab("/q\"uote", "build")],
+      closed: vec![(tab("/a b", "old"), 42)],
+    };
+
+    assert_eq!(parse_layout(&layout_text(&layout)), Some(layout));
+  }
+
+  const LAYOUT_TOML: &str = r#"
+[[order]]
+project = "/a b"
+saga = "plan"
+
+[[order]]
+project = "/q\"uote"
+saga = "build"
+
+[[closed]]
+project = "/a b"
+saga = "old"
+run = 42
+"#;
+
+  #[test]
+  fn a_written_layout_file_reads_as_its_tabs() {
+    let expected = super::Layout {
+      order: vec![tab("/a b", "plan"), tab("/q\"uote", "build")],
+      closed: vec![(tab("/a b", "old"), 42)],
+    };
+
+    assert_eq!(parse_layout(LAYOUT_TOML), Some(expected));
+  }
+
+  #[test]
+  fn a_layout_is_written_as_the_toml_it_is_read_from() {
+    let Some(layout) = parse_layout(LAYOUT_TOML) else { panic!("the layout does not parse") };
+
+    let written: toml::Table = toml::from_str(&layout_text(&layout)).unwrap();
+
+    assert_eq!(written, toml::from_str::<toml::Table>(LAYOUT_TOML).unwrap());
+  }
+
+  #[test]
+  fn an_invalid_layout_is_refused_so_it_is_never_overwritten() {
+    assert_eq!(loaded_layout(Ok(String::from("order = 5"))), None);
+  }
+
+  #[test]
+  fn a_missing_layout_starts_empty() {
+    assert_eq!(loaded_layout(Err(std::io::Error::from(ErrorKind::NotFound))), Some(super::Layout::default()));
+  }
+
+  #[test]
+  fn an_unreadable_layout_is_refused_so_it_is_never_overwritten() {
+    assert_eq!(loaded_layout(Err(std::io::Error::from(ErrorKind::PermissionDenied))), None);
+  }
+
+  #[test]
+  fn a_valid_layout_loads_as_written() {
+    assert_eq!(loaded_layout(Ok(String::from(LAYOUT_TOML))), parse_layout(LAYOUT_TOML));
+  }
+
+  #[test]
+  fn saved_tabs_come_first_in_their_order_then_new_ones_as_polled() {
+    let saved = vec![tab("/b", "two"), tab("/gone", "x"), tab("/a", "one")];
+
+    assert_eq!(ordered(&saved, vec![tab("/a", "one"), tab("/b", "two"), tab("/c", "three")]), vec![tab("/b", "two"), tab("/a", "one"), tab("/c", "three")]);
+  }
+
+  #[test]
+  fn a_page_down_moves_the_view_less_its_top_gradient() {
+    assert_eq!(paged(100., 400., 1000., 1.), 400.);
+  }
+
+  #[test]
+  fn a_page_up_moves_back_the_same_distance() {
+    assert_eq!(paged(400., 400., 1000., -1.), 100.);
+  }
+
+  #[test]
+  fn a_page_stops_at_the_list_s_ends() {
+    assert_eq!(paged(900., 400., 1000., 1.), 1000.);
+    assert_eq!(paged(100., 400., 1000., -1.), 0.);
+  }
+
+  #[test]
+  fn a_tab_unshown_while_others_move_keeps_its_saved_place() {
+    let saved = vec![tab("/a", "a"), tab("/b", "b"), tab("/c", "c")];
+
+    let order = merged_order(&saved, &[tab("/c", "c"), tab("/a", "a")]);
+
+    assert_eq!(order, vec![tab("/c", "c"), tab("/b", "b"), tab("/a", "a")]);
+    assert_eq!(ordered(&order, vec![tab("/a", "a"), tab("/b", "b"), tab("/c", "c")]), order);
+  }
+
+  #[test]
+  fn a_new_tab_moved_ahead_of_an_old_one_stays_there_through_a_poll_and_a_reload() {
+    let saved = vec![tab("/a", "a")];
+    let polled = ordered(&saved, vec![tab("/a", "a"), tab("/b", "b")]);
+    let known = merged_order(&saved, &polled);
+
+    let saved = merged_order(&known, &[tab("/b", "b"), tab("/a", "a")]);
+    let written = layout_text(&super::Layout { order: saved.clone(), closed: Vec::new() });
+    let Some(reloaded) = parse_layout(&written) else { panic!("the layout does not parse") };
+
+    assert_eq!(ordered(&saved, vec![tab("/a", "a"), tab("/b", "b")]), vec![tab("/b", "b"), tab("/a", "a")]);
+    assert_eq!(ordered(&reloaded.order, vec![tab("/a", "a"), tab("/b", "b")]), vec![tab("/b", "b"), tab("/a", "a")]);
+  }
+
+  #[test]
+  fn a_shown_tab_the_save_lacks_goes_last() {
+    let saved = vec![tab("/a", "a")];
+
+    assert_eq!(merged_order(&saved, &[tab("/n", "new"), tab("/a", "a")]), vec![tab("/a", "a"), tab("/n", "new")]);
+  }
+
+  #[test]
+  fn a_history_read_gives_its_last_event() {
+    assert_eq!(next_event(None, Ok(String::from("5 Saga complete\n"))), Some((5, String::from("Saga complete"))));
+  }
+
+  #[test]
+  fn a_history_gone_shows_no_event() {
+    let gone = std::io::Error::from(ErrorKind::NotFound);
+
+    assert_eq!(next_event(Some((5, String::from("old"))), Err(gone)), None);
+  }
+
+  #[test]
+  fn a_failed_history_read_keeps_the_last_event() {
+    let failed = std::io::Error::from(ErrorKind::PermissionDenied);
+
+    assert_eq!(next_event(Some((5, String::from("old"))), Err(failed)), Some((5, String::from("old"))));
+  }
+
+  #[test]
+  fn a_closed_tab_stays_closed_only_while_its_run_is_listed_or_its_project_unpolled() {
+    let closed = vec![(tab("/a", "same"), 5), (tab("/a", "restarted"), 5), (tab("/a", "dropped"), 5), (tab("/b", "unpolled"), 5)];
+    let mut same = listed_saga("same", false);
+    same.run = 5;
+    let mut restarted = listed_saga("restarted", false);
+    restarted.run = 6;
+    let found = vec![(PathBuf::from("/a"), vec![same, restarted])];
+
+    assert_eq!(still_closed(&closed, &found), vec![(tab("/a", "same"), 5), (tab("/b", "unpolled"), 5)]);
+  }
+
+  #[test]
+  fn the_eyebrow_counts_passed_of_total() {
+    assert_eq!(eyebrow(&parse_status(AT_3)), "2 OF 3 PASSED");
+  }
+
+  #[test]
+  fn the_band_shows_check_then_next() {
+    let current = parse_current(ON_2);
+
+    let expected = vec![(String::from("check"), "verdict clean from a reviewer".to_string()), (String::from("next"), "ask".to_string())];
+    assert_eq!(band(current.as_ref(), 3), expected);
+  }
+
+  #[test]
+  fn the_band_puts_a_dirty_reason_between_check_and_next() {
+    let current = parse_current(&format!("{}dirty verdict: too vague\n", ON_2));
+
+    assert_eq!(
+      band(current.as_ref(), 3),
+      vec![
+        (String::from("check"), "verdict clean from a reviewer".to_string()),
+        (String::from("dirty"), "too vague".to_string()),
+        (String::from("next"), "ask".to_string()),
+      ]
+    );
+  }
+
+  #[test]
+  fn the_band_once_complete_states_it() {
+    assert_eq!(band(None, 12), vec![(String::from("state"), "complete: all 12 chapters passed".to_string())]);
+  }
+
+  #[test]
+  fn the_socket_lives_in_the_runtime_folder() {
+    let runtime = std::ffi::OsString::from("/run/user/1000");
+
+    assert_eq!(socket_path(Some(&runtime)), Some(PathBuf::from("/run/user/1000/saga-window.sock")));
+  }
+
+  #[test]
+  fn with_no_runtime_folder_no_window_is_shared() {
+    assert_eq!(socket_path(None), None);
+  }
+
+  fn socket_folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("saga-window-unit-{}-{}", std::process::id(), name));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+  }
+
+  #[test]
+  fn a_stale_socket_is_replaced_by_a_listening_one() {
+    let folder = socket_folder("stale");
+    let path = folder.join("saga-window.sock");
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+
+    let listened = listen(&path);
+    let connected = std::os::unix::net::UnixStream::connect(&path);
+    let _ = std::fs::remove_dir_all(&folder);
+
+    assert!(listened.is_ok(), "{:?}", listened.err());
+    assert!(connected.is_ok(), "{:?}", connected.err());
+  }
+
+  #[test]
+  fn a_socket_another_window_answers_on_is_left_to_it() {
+    let folder = socket_folder("live");
+    let path = folder.join("saga-window.sock");
+    let live = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    live.set_nonblocking(true).unwrap();
+
+    let listened = listen(&path);
+    let connected = std::os::unix::net::UnixStream::connect(&path);
+    let reached = live.accept().is_ok();
+    let _ = std::fs::remove_dir_all(&folder);
+
+    assert_eq!(listened.map(|_| ()).map_err(|error| error.kind()), Err(std::io::ErrorKind::AddrInUse));
+    assert!(connected.is_ok());
+    assert!(reached, "the running window no longer receives on its socket");
+  }
+
+  #[test]
+  fn starters_racing_for_a_stale_socket_leave_exactly_one_listening() {
+    let folder = socket_folder("race");
+    let path = folder.join("saga-window.sock");
+
+    // One race rarely interleaves badly, so many rounds make a lost lock show.
+    let winners: Vec<usize> = (0..20)
+      .map(|_| {
+        let _ = std::fs::remove_file(&path);
+        drop(UnixListener::bind(&path).unwrap());
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(12));
+        let starters: Vec<_> = (0..12)
+          .map(|_| {
+            let path = path.clone();
+            let gate = gate.clone();
+            std::thread::spawn(move || {
+              gate.wait();
+              listen(&path)
+            })
+          })
+          .collect();
+        let listened: Vec<_> = starters.into_iter().map(|starter| starter.join().unwrap()).collect();
+        listened.iter().filter(|listener| listener.is_ok()).count()
+      })
+      .collect();
+    let _ = std::fs::remove_dir_all(&folder);
+
+    assert!(winners.iter().all(|count| *count == 1), "{:?}", winners);
+  }
+
+  #[test]
+  fn a_file_at_the_socket_path_that_is_no_socket_is_left_as_it_is() {
+    let folder = socket_folder("regular");
+    let path = folder.join("saga-window.sock");
+    std::fs::write(&path, "user data").unwrap();
+
+    let listened = listen(&path);
+    let kept = std::fs::read_to_string(&path);
+    let _ = std::fs::remove_dir_all(&folder);
+
+    assert!(listened.is_err());
+    assert_eq!(kept.unwrap(), "user data");
+  }
+
+  #[test]
+  fn the_registry_lives_under_the_state_folder() {
+    let state = std::ffi::OsString::from("/state");
+    let home = std::ffi::OsString::from("/home/user");
+
+    assert_eq!(registry_path(Some(&state), Some(&home)), Some(PathBuf::from("/state/saga/projects")));
+  }
+
+  #[test]
+  fn with_no_state_folder_the_registry_lives_under_home() {
+    let home = std::ffi::OsString::from("/home/user");
+
+    assert_eq!(registry_path(None, Some(&home)), Some(PathBuf::from("/home/user/.local/state/saga/projects")));
+  }
+
+  #[test]
+  fn with_neither_folder_there_is_no_registry() {
+    assert_eq!(registry_path(None, None), None);
+  }
+
+  #[test]
+  fn a_registered_project_holding_a_started_saga_is_watched_once_after_the_given_ones() {
+    let folder = socket_folder("registered");
+    let started = |name: &str| {
+      let project = folder.join(name);
+      std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+      std::fs::write(project.join(".saga/state/one.toml"), "").unwrap();
+      project
+    };
+    let (given, both, registered) = (started("given"), started("both"), started("registered"));
+
+    let found = watched(&[given.clone(), both.clone()], vec![registered.clone(), both.clone(), registered.clone()]);
+    let _ = std::fs::remove_dir_all(&folder);
+
+    assert_eq!(found, vec![given, both, registered]);
+  }
+
+  #[test]
+  fn a_registered_project_with_no_started_saga_left_is_skipped() {
+    let folder = socket_folder("finished");
+    let dropped = folder.join("dropped");
+    std::fs::create_dir_all(dropped.join(".saga/state")).unwrap();
+    let gone = folder.join("gone");
+
+    let found = watched(&[], vec![dropped, gone]);
+    let _ = std::fs::remove_dir_all(&folder);
+
+    assert!(found.is_empty(), "{:?}", found);
+  }
+
+  #[test]
+  fn a_project_no_longer_watched_loses_its_tabs_while_a_watched_one_keeps_them() {
+    let tabs = super::SagaTabs {
+      tabs: vec![tab("/given", "plan"), tab("/registered", "build")],
+      closed: Vec::new(),
+      shown: 0,
+    };
+
+    let next = super::reconciled(&tabs, unwatched(&tabs, &[PathBuf::from("/given")]));
+
+    assert_eq!(next.tabs, vec![tab("/given", "plan")]);
+  }
+
+  #[test]
+  fn a_request_names_each_project_ended_by_nul() {
+    assert_eq!(requested(b"/a\0/b\nc\0"), vec![PathBuf::from("/a"), PathBuf::from("/b\nc")]);
+  }
+
+  #[test]
+  fn a_requested_project_not_yet_watched_is_added_after_the_watched_ones() {
+    let watched = vec![PathBuf::from("/a"), PathBuf::from("/b")];
+
+    assert_eq!(with_requested(&watched, vec![PathBuf::from("/c")]), vec![PathBuf::from("/a"), PathBuf::from("/b"), PathBuf::from("/c")]);
+  }
+
+  #[test]
+  fn a_requested_project_already_watched_is_skipped_and_a_repeat_added_once() {
+    let watched = vec![PathBuf::from("/a")];
+    let request = vec![PathBuf::from("/a"), PathBuf::from("/c"), PathBuf::from("/c")];
+
+    assert_eq!(with_requested(&watched, request), vec![PathBuf::from("/a"), PathBuf::from("/c")]);
+  }
+
+  #[test]
+  fn no_projects_means_the_current_directory() {
+    assert_eq!(projects(&[]), Ok(vec![PathBuf::from(".")]));
+  }
+
+  #[test]
+  fn every_directory_given_is_a_project() {
+    let args = vec!["src".to_string(), "tests".to_string()];
+
+    assert_eq!(projects(&args), Ok(vec![PathBuf::from("src"), PathBuf::from("tests")]));
+  }
+
+  #[test]
+  fn a_project_that_is_not_a_directory_is_refused_with_the_usage() {
+    let args = vec!["src".to_string(), "Cargo.toml".to_string()];
+
+    let refused = projects(&args).unwrap_err();
+
+    assert!(refused.contains("Cargo.toml is not a directory"));
+    assert!(refused.contains("usage: saga-window [<project>...]"));
+  }
+
+  #[test]
+  fn a_tab_is_named_for_its_folder() {
+    assert_eq!(tab_name(Path::new("/home/me/work/parity")), "parity");
+  }
+
+  #[test]
+  fn the_current_directory_tab_is_named_for_the_real_folder() {
+    let folder = env::current_dir().unwrap();
+
+    assert_eq!(tab_name(Path::new(".")), folder.file_name().unwrap().to_string_lossy());
+  }
+
+  fn tabs(names: &[&str], shown: usize) -> SagaTabs {
+    let mut found = Vec::new();
+    for name in names {
+      found.push(SagaTab {
+        project: PathBuf::from("."),
+        saga: String::from(*name),
+      });
+    }
+    SagaTabs { tabs: found, closed: Vec::new(), shown }
+  }
+
+  // The names left and the shown index, so closing compares apart from the closed list.
+  fn left(tabs: SagaTabs) -> (Vec<String>, usize) {
+    let mut names = Vec::new();
+    for tab in tabs.tabs {
+      names.push(tab.saga);
+    }
+    (names, tabs.shown)
+  }
+
+  fn names(list: &[&str], shown: usize) -> (Vec<String>, usize) {
+    let mut found = Vec::new();
+    for name in list {
+      found.push(String::from(*name));
+    }
+    (found, shown)
+  }
+
+  #[test]
+  fn stepping_right_shows_the_next_tab() {
+    assert_eq!(stepped(&tabs(&["a", "b", "c"], 1), 1), tabs(&["a", "b", "c"], 2));
+  }
+
+  #[test]
+  fn stepping_left_shows_the_tab_before() {
+    assert_eq!(stepped(&tabs(&["a", "b", "c"], 1), -1), tabs(&["a", "b", "c"], 0));
+  }
+
+  #[test]
+  fn stepping_past_the_last_tab_stays_put() {
+    assert_eq!(stepped(&tabs(&["a", "b"], 1), 1), tabs(&["a", "b"], 1));
+  }
+
+  #[test]
+  fn stepping_before_the_first_tab_stays_put() {
+    assert_eq!(stepped(&tabs(&["a", "b"], 0), -1), tabs(&["a", "b"], 0));
+  }
+
+  #[test]
+  fn moving_the_shown_tab_right_keeps_it_shown() {
+    assert_eq!(moved(&tabs(&["a", "b", "c"], 0), 1), tabs(&["b", "a", "c"], 1));
+  }
+
+  #[test]
+  fn moving_the_shown_tab_left_keeps_it_shown() {
+    assert_eq!(moved(&tabs(&["a", "b", "c"], 2), -1), tabs(&["a", "c", "b"], 1));
+  }
+
+  #[test]
+  fn moving_the_last_tab_right_stays_put() {
+    assert_eq!(moved(&tabs(&["a", "b"], 1), 1), tabs(&["a", "b"], 1));
+  }
+
+  #[test]
+  fn moving_the_first_tab_left_stays_put() {
+    assert_eq!(moved(&tabs(&["a", "b"], 0), -1), tabs(&["a", "b"], 0));
+  }
+
+  #[test]
+  fn closing_the_last_tab_keeps_it() {
+    assert_eq!(left(closed(&tabs(&["a"], 0), 0)), names(&["a"], 0));
+  }
+
+  #[test]
+  fn closing_a_tab_before_the_shown_one_keeps_showing_it() {
+    assert_eq!(left(closed(&tabs(&["a", "b", "c"], 2), 0)), names(&["b", "c"], 1));
+  }
+
+  #[test]
+  fn closing_a_tab_after_the_shown_one_keeps_showing_it() {
+    assert_eq!(left(closed(&tabs(&["a", "b", "c"], 0), 2)), names(&["a", "b"], 0));
+  }
+
+  #[test]
+  fn closing_the_shown_tab_shows_the_one_before_it() {
+    assert_eq!(left(closed(&tabs(&["a", "b", "c"], 2), 2)), names(&["a", "b"], 1));
+  }
+
+  #[test]
+  fn a_failed_listing_shows_its_failure_on_only_that_projects_tabs() {
+    let mut shown = tabs(&["one", "two"], 0);
+    shown.tabs[1].project = PathBuf::from("elsewhere");
+
+    let views = failed_views(&shown, Path::new("."), &View::NotFound);
+
+    assert_eq!(views, vec![(shown.tabs[0].clone(), View::NotFound)]);
+  }
+
+  #[test]
+  fn a_closed_tab_is_remembered_as_closed() {
+    let after = closed(&tabs(&["a", "b"], 0), 1);
+
+    let mut closed_names = Vec::new();
+    for tab in after.closed {
+      closed_names.push(tab.saga);
+    }
+    assert_eq!(closed_names, vec![String::from("b")]);
+  }
+
+  #[test]
+  fn closing_the_shown_first_tab_shows_the_next() {
+    assert_eq!(left(closed(&tabs(&["a", "b"], 0), 0)), names(&["b"], 0));
+  }
+}

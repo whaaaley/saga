@@ -1,0 +1,42 @@
+name: Check
+
+# The checks run on their own for a pull request and as the gate release.yaml calls before it tags.
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Every check shares one job and one setup, since GitHub bills each job by the started minute.
+  # Each step after the setup runs even when an earlier one failed, so one failure hides no other.
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
+
+      # The window feature builds gpui against Wayland, X11 and fontconfig, so --all-features needs their headers.
+      - name: Install window libraries
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev
+
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: scripts/check lint
+
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: scripts/check test

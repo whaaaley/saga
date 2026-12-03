@@ -1,0 +1,23 @@
+[package]
+name = "saga"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui = { version = "=0.3.12", package = "gpui-pre", optional = true }
+gpui_platform = { version = "=0.3.12", package = "gpui-pre-platform", features = ["font-kit", "wayland", "x11"], optional = true }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+toml_edit = "0.25.21"
+
+[features]
+window = ["dep:gpui", "dep:gpui_platform"]
+
+[[bin]]
+name = "saga"
+path = "src/main.rs"
+
+[[bin]]
+name = "saga-window"
+path = "src/window.rs"
+required-features = ["window"]

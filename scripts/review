@@ -1,0 +1,57 @@
+#!/bin/sh
+# Hands the work since the last approval to a reviewer agent and prints `approve` or its `deny` with findings, for an
+# output gate.
+set -eu
+
+name=$(basename "$SAGA_STATE" .toml)
+history=".saga/history/$name.log"
+marker=".saga/review/$name.approved"
+brief=$(mktemp)
+last=$(mktemp)
+since_file=$(mktemp)
+trap 'rm -f "$brief" "$last" "$since_file"' EXIT
+
+# The work under review began at the later of this saga's last approval and its last restart, so the brief covers the
+# chapters passed since, not only the review chapter's own moment.
+since=0
+if [ -f "$marker" ]; then
+  since=$(cat "$marker")
+fi
+if [ -f "$history" ]; then
+  restarted=$(awk '/^[0-9]+ Saga restarted/ { time = $1 } END { print time + 0 }' "$history")
+  if [ "$restarted" -gt "$since" ]; then
+    since=$restarted
+  fi
+fi
+touch -d "@$((since / 1000)).$(printf '%03d' $((since % 1000)))" "$since_file"
+
+{
+  echo "Review this work as an independent reviewer. Read the files yourself and prove each finding against the code."
+  echo
+  echo "Chapters passed since the last approval, the work to review:"
+  if [ -f "$history" ]; then
+    awk -v since="$since" '$1 >= since && / Chapter [0-9]+ passed: / { sub(/^[0-9]+ /, ""); print "- " $0 }' "$history"
+  fi
+  echo
+  echo "Files changed in that time:"
+  find . \( -path ./.saga -o -path ./.git -o -path ./target \) -prune -o -type f -newer "$since_file" -print
+  echo
+  echo "The active chapter:"
+  saga current
+  echo
+  echo "Do not edit scripts/review or the saga files. End your reply with one line alone: approve when nothing is wrong, or deny: followed by your numbered findings."
+} >"$brief"
+
+# SAGA_REVIEWER is any command reading the brief on standard input and printing its reply, such as `claude -p`.
+case "${SAGA_REVIEWER:-codex}" in
+  codex) codex exec --sandbox read-only --skip-git-repo-check --ephemeral -o "$last" - <"$brief" >/dev/null 2>&1 ;;
+  *) sh -c "$SAGA_REVIEWER" <"$brief" >"$last" ;;
+esac
+
+if [ "$(awk 'NF { line = $0 } END { print line }' "$last")" = approve ]; then
+  mkdir -p .saga/review
+  date +%s%3N >"$marker"
+  echo approve
+else
+  cat "$last"
+fi
