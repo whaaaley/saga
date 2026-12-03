@@ -2,7 +2,9 @@
 // tab filled with its name white, the others' names muted, a hovered tab lit with an X that closes it.
 
 use crate::{BLUE, CHECKED_PATH, HOVERED, LINE, MUTED, RED, SPINNER_PATH, SURFACE, TEXT, WARNING_PATH};
-use gpui::{Animation, AnimationExt, AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Transformation, Window, div, percentage, px, rgb, svg, transparent_black};
+use gpui::{
+  Animation, AnimationExt, AnyElement, App, HighlightStyle, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg, transparent_black,
+};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -20,8 +22,8 @@ pub struct Tab {
 
 const TAB_ICON: f32 = 16.;
 const CLOSE_SIZE: f32 = 20.;
-// Gaps of 8px between the icon, name, detail and X, and 8px and 4px of side padding.
-const TAB_GAPS: f32 = 8. * 3. + 8. + 4.;
+// Gaps of 8px between the icon, text and X, and 8px and 4px of side padding.
+const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
 // A tab shrinks no narrower than its icon, X, gaps and padding, so its controls never overlap the next tab.
 const TAB_MIN: f32 = TAB_ICON + CLOSE_SIZE + TAB_GAPS;
 
@@ -66,8 +68,15 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     .border_b_1()
     .border_color(rgb(LINE));
   for (index, tab) in tabs.into_iter().enumerate() {
+    // The name and detail are one line of text, so a narrow tab cuts them with a single ellipsis at the end rather than one each.
     // Only the shown tab's name is white, so it stands out without a heavier weight changing its width.
-    let name = div().min_w(px(0.)).truncate().text_color(rgb(if index == shown { TEXT } else { MUTED })).child(tab.name);
+    let label = format!("{}  {}", tab.name, tab.detail);
+    let detail = HighlightStyle {
+      color: Some(rgb(MUTED).into()),
+      ..HighlightStyle::default()
+    };
+    let text = StyledText::new(label.clone()).with_highlights([(tab.name.len()..label.len(), detail)]);
+    let name = div().min_w(px(0.)).truncate().text_color(rgb(if index == shown { TEXT } else { MUTED })).child(text);
     let close_picked = on_close.clone();
     let close = div()
       .id(("close", index))
@@ -99,7 +108,6 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       .rounded(px(6.))
       .child(div().flex_none().child(state_icon(&tab.state, index)))
       .child(name)
-      .child(div().min_w(px(0.)).truncate().text_color(rgb(MUTED)).child(tab.detail))
       .child(close)
       .on_click(move |_, window, cx| show_picked(index, window, cx));
     if index == shown {

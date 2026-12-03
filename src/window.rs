@@ -1094,19 +1094,55 @@ fn row(chapter: &ChapterLine) -> AnyElement {
     .child(icon(chapter))
     .child(text)
     .child(div().flex_none().text_color(rgb(MUTED)).child(rounds))
-    .child(mark_glyph(chapter.mark));
+    .child(mark_glyph(chapter.mark, chapter.number));
   let steps = chapter.steps.iter().map(step_row);
   div().flex().flex_col().child(line).children(steps).into_any_element()
 }
 
-fn mark_glyph(mark: Option<Mark>) -> AnyElement {
+// A hover label naming what a chapter's mark means, so the icon reads without the legend.
+struct MarkTip(SharedString);
+
+impl Render for MarkTip {
+  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    div()
+      .px_2()
+      .py_1()
+      .rounded(px(6.))
+      .bg(rgb(SURFACE))
+      .border_1()
+      .border_color(rgb(LINE))
+      .text_size(px(12.))
+      .text_color(rgb(TEXT))
+      .child(self.0.clone())
+  }
+}
+
+// `place` tells each row's mark apart, since a hover label hangs on an element with its own id.
+fn mark_glyph(mark: Option<Mark>, place: usize) -> AnyElement {
+  let Some(mark) = mark else { return div().flex_none().size(px(ICON_SIZE)).into_any_element() };
   let path = match mark {
-    Some(Mark::Gate) => GATE_PATH,
-    Some(Mark::FreeForm) => FREE_FORM_PATH,
-    None => return div().flex_none().size(px(ICON_SIZE)).into_any_element(),
+    Mark::Gate => GATE_PATH,
+    Mark::FreeForm => FREE_FORM_PATH,
   };
+  let tip = SharedString::from(mark_meaning(mark));
   let glyph = svg().path(String::from(path)).size(px(MARK_SIZE)).text_color(rgb(MUTED));
-  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
+  div()
+    .id(("mark", place))
+    .flex_none()
+    .size(px(ICON_SIZE))
+    .flex()
+    .items_center()
+    .justify_center()
+    .child(glyph)
+    .tooltip(move |_, cx| cx.new(|_| MarkTip(tip.clone())).into())
+    .into_any_element()
+}
+
+fn mark_meaning(mark: Mark) -> &'static str {
+  match mark {
+    Mark::Gate => "Gate: a check saga runs itself passes the chapter",
+    Mark::FreeForm => "Review: the chapter rests on a verdict someone records",
+  }
 }
 
 fn mark_word(mark: Mark) -> &'static str {
@@ -1158,7 +1194,7 @@ fn band_view(current: Option<&Current>, total: usize, active: usize, mark: Optio
       .gap(px(COLUMN_GAP))
       .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(label)))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(rgb(BLUE)).child(shown_number))
-      .child(mark_glyph(marked))
+      .child(mark_glyph(marked, 0))
       .child(div().flex_1().min_w(px(0.)).text_color(value_color).child(match marked {
         Some(mark) => format!("{}: {}", mark_word(mark), value),
         None => value,
@@ -1235,8 +1271,8 @@ fn shortcuts() -> Vec<Shortcut> {
 
 fn legend() -> Vec<(AnyElement, String)> {
   vec![
-    (mark_glyph(Some(Mark::Gate)), String::from("Gate: a check saga runs itself passes the chapter")),
-    (mark_glyph(Some(Mark::FreeForm)), String::from("Free-form: the chapter rests on a verdict someone records")),
+    (mark_glyph(Some(Mark::Gate), 0), String::from(mark_meaning(Mark::Gate))),
+    (mark_glyph(Some(Mark::FreeForm), 1), String::from(mark_meaning(Mark::FreeForm))),
   ]
 }
 
