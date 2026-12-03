@@ -1,0 +1,19 @@
+name = "UI feature"
+
+[[chapter]]
+saga = "design"
+
+[[chapter]]
+saga = "contract"
+
+[[chapter]]
+saga = "tdd"
+
+[[chapter]]
+saga = "screens"
+
+[[chapter]]
+saga = "demo"
+
+[[chapter]]
+saga = "commit"

@@ -1,0 +1,10 @@
+name = "Feature"
+
+[[chapter]]
+saga = "contract"
+
+[[chapter]]
+saga = "tdd"
+
+[[chapter]]
+saga = "commit"

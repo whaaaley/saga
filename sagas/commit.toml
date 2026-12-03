@@ -1,0 +1,5 @@
+name = "Commit"
+
+[[chapter]]
+goal = "Commit the work"
+check = { kind = "command", run = "test -z \"$(git status --porcelain)\"" }

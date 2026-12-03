@@ -1,0 +1,9 @@
+name = "Screens"
+
+[[chapter]]
+goal = "Screenshot the running app into .saga/screens/, one per state the design draws"
+check = { kind = "command", run = "test -n \"$(find .saga/screens -newer \"$SAGA_STATE\" -type f -print -quit)\"" }
+
+[[chapter]]
+goal = "Compare each screenshot in .saga/screens/ with its design in .saga/design/ with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+check = { kind = "verdict" }

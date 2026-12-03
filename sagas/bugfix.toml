@@ -1,0 +1,20 @@
+name = "Bug fix"
+
+[[chapter]]
+goal = "Reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed"
+check = { kind = "command", run = "scripts/check lint && ! scripts/check test" }
+
+[[chapter]]
+goal = "Review the reproducing tests with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+check = { kind = "verdict" }
+
+[[chapter]]
+goal = "Fix each bug until format, lint and tests pass"
+check = { kind = "command", run = "scripts/check lint && scripts/check test" }
+
+[[chapter]]
+goal = "Review the fix with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+check = { kind = "verdict" }
+
+[[chapter]]
+saga = "commit"

@@ -1,0 +1,17 @@
+name = "Test-driven"
+
+[[chapter]]
+goal = "Write tests for the behavior as README.md states it, formatted and lint-clean, which fail until it exists"
+check = { kind = "command", run = "cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && ! cargo test --all-features" }
+
+[[chapter]]
+goal = "Review the tests with one reviewer, back and forth, until it comes back clean"
+check = { kind = "verdict" }
+
+[[chapter]]
+goal = "Implement the behavior until format, lint and tests pass"
+check = { kind = "command", run = "cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features" }
+
+[[chapter]]
+goal = "Review the implementation with one reviewer, back and forth, until it comes back clean"
+check = { kind = "verdict" }
