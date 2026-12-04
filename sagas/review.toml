@@ -1,5 +1,5 @@
 name = "Review"
 
 [[chapter]]
-goal = "Get the reviewer agent's approval of the work, fixing each finding it denies with, until scripts/review prints approve"
-check = { kind = "command", run = "scripts/review", output = "approve" }
+goal = "Get the reviewer agent's approval of the work, fixing each finding it rejects with, until it approves"
+check = { kind = "verdict" }

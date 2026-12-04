@@ -79,15 +79,16 @@ struct ChapterLine {
   // Its review rounds, 1 for a chapter worked in one round or not yet reviewed again.
   rounds: usize,
   steps: Vec<Step>,
-  // How its check passes, from `saga status --marks`, or none when that listing named no such chapter.
+  // Which gate the chapter waits behind, from `saga status --marks`, or none when that listing named no such chapter.
   mark: Option<Mark>,
 }
 
-// A gate is a check saga runs itself, and a free-form chapter rests on a verdict someone records.
+// Who opens a chapter's gate: saga running its check, the saga's reviewer, or the user.
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Mark {
-  Gate,
-  FreeForm,
+  Check,
+  Review,
+  User,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -120,9 +121,8 @@ struct Current {
   heading: String,
   goal: String,
   check: String,
-  dirty: Option<String>,
-  // Whether the last dirty verdict split into findings, whose open ones then stand in for its reason, even after it clears.
-  split: bool,
+  // The gate decided right now, `check` or `review`, from the `running: ` line.
+  running: Option<String>,
   open: Vec<String>,
   held: Vec<String>,
   next: String,
@@ -225,15 +225,16 @@ fn view(status: Run, current: Run, marks: Run) -> View {
   }
 }
 
-// Each line of `saga status --marks` is the saga's name, the chapter's number and `gate` or `free-form`.
+// Each line of `saga status --marks` is the saga's name, the chapter's number and its gate, `check`, `review` or `user`.
 fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
   let mut marks = Vec::new();
   for line in text.lines() {
     let mut words = line.rsplitn(3, ' ');
     let (Some(mark), Some(number)) = (words.next(), words.next()) else { continue };
     let mark = match mark {
-      "gate" => Mark::Gate,
-      "free-form" => Mark::FreeForm,
+      "check" => Mark::Check,
+      "review" => Mark::Review,
+      "user" => Mark::User,
       _ => continue,
     };
     if let Ok(number) = number.parse() {
@@ -360,12 +361,11 @@ fn parse_current(text: &str) -> Option<Current> {
     } else if let Some(check) = line.strip_prefix("check: ") {
       current.check = check.to_string();
     } else if let Some(finding) = line.strip_prefix("finding: ") {
-      current.split = true;
       if let Some(open) = finding.strip_suffix(" (open)") {
         current.open.push(open.to_string());
       }
-    } else if let Some(reason) = line.strip_prefix("dirty verdict: ") {
-      current.dirty = Some(reason.to_string());
+    } else if let Some(running) = line.strip_prefix("running: ") {
+      current.running = Some(running.to_string());
     } else if let Some(held) = line.strip_prefix("held: ") {
       current.held.push(held.to_string());
     } else if let Some(next) = line.strip_prefix("next: ") {
@@ -417,9 +417,12 @@ fn eyebrow(status: &Status) -> String {
   format!("{} OF {} PASSED", passed_count(status), status.chapters.len())
 }
 
+// The gate the band names: the active chapter's, or the user's while only held chapters are left.
 fn active_mark(status: &Status, complete: bool) -> Option<Mark> {
   let active = active_number(status, complete);
-  status.chapters.iter().find(|chapter| chapter.number == active).and_then(|chapter| chapter.mark)
+  let found = status.chapters.iter().find(|chapter| chapter.number == active).and_then(|chapter| chapter.mark);
+  let held = status.chapters.iter().any(|chapter| chapter.label == Label::Held);
+  if found.is_none() && held { Some(Mark::User) } else { found }
 }
 
 fn band(current: Option<&Current>, total: usize) -> Vec<(String, String)> {
@@ -430,15 +433,16 @@ fn band(current: Option<&Current>, total: usize) -> Vec<(String, String)> {
   for held in &current.held {
     rows.push((String::from("held"), held.clone()));
   }
-  if current.held.is_empty() {
-    rows.push((String::from("check"), current.check.clone()));
-  }
-  if current.split {
-    for finding in &current.open {
-      rows.push((String::from("dirty"), finding.clone()));
-    }
-  } else if let Some(reason) = &current.dirty {
-    rows.push((String::from("dirty"), reason.clone()));
+  // The gate row says what the gate waits on: the user's sign-off, a running review or check, or the check itself.
+  let waiting = match current.running.as_deref() {
+    _ if !current.held.is_empty() => String::from("held for your sign-off, accept or reject"),
+    Some("review") => String::from("reviewing, the reviewer holds the unlock"),
+    Some(_) => format!("checking: {}", current.check),
+    None => current.check.clone(),
+  };
+  rows.push((String::from("gate"), waiting));
+  for finding in &current.open {
+    rows.push((String::from("finding"), finding.clone()));
   }
   rows.push((String::from("next"), current.next.clone()));
   rows
@@ -468,7 +472,7 @@ enum Focus {
 
 // Changed work outranks the rest, since every other command refuses a changed saga, and an edit `saga accept` refuses
 // shows no buttons at all.
-fn sign_off(name: &str, view: &View, preview: &Run) -> Option<SignOff> {
+fn sign_off(name: &str, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Option<SignOff> {
   let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
   match preview {
     Run::Exited { code: 1, stdout, .. } => {
@@ -489,22 +493,16 @@ fn sign_off(name: &str, view: &View, preview: &Run) -> Option<SignOff> {
   }
   let View::Saga { status, complete, .. } = view else { return None };
   if let Some(held) = status.chapters.iter().find(|chapter| chapter.label == Label::Held) {
-    let number = held.number.to_string();
     let waiting = Waiting::Held {
       number: held.number,
       goal: held.goal.clone(),
     };
-    if held.mark == Some(Mark::FreeForm) {
-      return Some(SignOff {
-        waiting,
-        accept: saga(&["verdict", "--saga", name, "--chapter", &number, "clean"]),
-        reject: Some(saga(&["verdict", "--saga", name, "--chapter", &number, "dirty", "rejected in the window"])),
-      });
-    }
+    // Without its key the hold has nothing to press with, so it shows no buttons until the key is there.
+    let id = key(held.number)?;
     return Some(SignOff {
       waiting,
-      accept: saga(&["advance", "--saga", name, "--chapter", &number]),
-      reject: None,
+      accept: saga(&["unlock", &id, "approve"]),
+      reject: Some(saga(&["unlock", &id, "reject", "rejected in the window"])),
     });
   }
   if !complete {
@@ -764,6 +762,18 @@ fn registry_path(state_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::O
     Some(folder) => Some(Path::new(folder).join("saga/projects")),
     None => home.filter(|folder| !folder.is_empty()).map(|home| Path::new(home).join(".local/state/saga/projects")),
   }
+}
+
+// A held chapter's key, read fresh from the file the CLI publishes it to in the user's unlock folder beside the registry,
+// named `<entry>-<number>` for the chapter's number in the saga.
+fn read_key(project: &Path, name: &str, number: usize) -> Option<String> {
+  let registry = registry_path(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
+  let relative = project.strip_prefix("/").unwrap_or(project);
+  let folder = registry.with_file_name("unlock").join(relative).join(name);
+  let suffix = format!("-{}", number);
+  let found = fs::read_dir(folder).ok()?.flatten().find(|entry| entry.file_name().to_string_lossy().ends_with(&suffix))?;
+  let id = fs::read_to_string(found.path()).ok()?;
+  Some(id.trim().to_string())
 }
 
 // The projects to watch: every one given or sent, then each registered one holding a started saga, once.
@@ -1163,10 +1173,11 @@ const WARNING_PATH: &str = "warning.svg";
 const SEARCH_PATH: &str = "search.svg";
 const HELD_PATH: &str = "held.svg";
 const GATE_PATH: &str = "gate.svg";
-const FREE_FORM_PATH: &str = "free-form.svg";
+const EYE_PATH: &str = "eye.svg";
+const PERSON_PATH: &str = "person.svg";
 const BELL_PATH: &str = "bell.svg";
 const MARK_SIZE: f32 = 14.;
-const MARK_COLUMN: f32 = 84.;
+const MARK_COLUMN: f32 = 96.;
 const INSET: f32 = 32.;
 const LABEL_WIDTH: f32 = 120.;
 const COLUMN_GAP: f32 = 12.;
@@ -1203,9 +1214,10 @@ const HELD_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" vi
 // A shield, for a chapter whose check saga runs itself.
 const BELL_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M4.5 12.5 V8 C4.5 5.5 6.5 3.5 9 3.5 C11.5 3.5 13.5 5.5 13.5 8 V12.5 L15 14 H3 Z M7.5 15.5 C7.8 16.3 8.4 16.75 9 16.75 C9.6 16.75 10.2 16.3 10.5 15.5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5"/></svg>"#;
 const GATE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M9 1.75 L15 4 V8.5 C15 12.25 12.5 15 9 16.25 C5.5 15 3 12.25 3 8.5 V4 Z" stroke="white" stroke-linejoin="round" stroke-width="1.5"/></svg>"#;
-// An outlined speech bubble, for a chapter resting on a verdict someone records.
-const FREE_FORM_SVG: &str =
-  r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M3 3.25 H15 V12 H8 L4.75 15 V12 H3 Z" stroke="white" stroke-linejoin="round" stroke-width="1.5"/></svg>"#;
+// An outlined eye, for a review gate its reviewer opens.
+const EYE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M1.75 9 C3.5 5.5 6 3.75 9 3.75 C12 3.75 14.5 5.5 16.25 9 C14.5 12.5 12 14.25 9 14.25 C6 14.25 3.5 12.5 1.75 9 Z" stroke="white" stroke-linejoin="round" stroke-width="1.5"/><circle cx="9" cy="9" r="2.25" stroke="white" stroke-width="1.5"/></svg>"#;
+// An outlined person, for a user gate only the user opens.
+const PERSON_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="5.75" r="3" stroke="white" stroke-width="1.5"/><path d="M3.25 16 C3.5 12.5 6 10.75 9 10.75 C12 10.75 14.5 12.5 14.75 16" stroke="white" stroke-linecap="round" stroke-width="1.5"/></svg>"#;
 const SEARCH_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 32 32" width="32" height="32"><circle cx="14" cy="14" r="9" stroke="white" stroke-width="2"/><path d="M21 21 L28 28" stroke="white" stroke-linecap="round" stroke-width="2.5"/></svg>"#;
 
 // Inter's tabular figures give every digit one width, so chapter numbers line up without a monospace font.
@@ -1231,7 +1243,8 @@ impl AssetSource for Assets {
       HELD_PATH => HELD_SVG.into(),
       GATE_PATH => GATE_SVG.into(),
       BELL_PATH => BELL_SVG.into(),
-      FREE_FORM_PATH => FREE_FORM_SVG.into(),
+      EYE_PATH => EYE_SVG.into(),
+      PERSON_PATH => PERSON_SVG.into(),
       _ => return Ok(None),
     };
     Ok(Some(Cow::Owned(drawn.into_bytes())))
@@ -1273,8 +1286,9 @@ fn shortcuts() -> Vec<Shortcut> {
 
 fn legend() -> Vec<(AnyElement, String)> {
   vec![
-    (mark_glyph(Some(Mark::Gate), MARK_SIZE), String::from(mark_meaning(Mark::Gate))),
-    (mark_glyph(Some(Mark::FreeForm), MARK_SIZE), String::from(mark_meaning(Mark::FreeForm))),
+    (mark_glyph(Some(Mark::Check), MARK_SIZE), String::from(mark_meaning(Mark::Check))),
+    (mark_glyph(Some(Mark::Review), MARK_SIZE), String::from(mark_meaning(Mark::Review))),
+    (mark_glyph(Some(Mark::User), MARK_SIZE), String::from(mark_meaning(Mark::User))),
   ]
 }
 
@@ -1726,7 +1740,8 @@ fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
       let commands = poll_commands(&saga.name);
       let saga_view = view(run(sagas, project, &commands[0]), run(sagas, project, &commands[1]), run(sagas, project, &commands[2]));
       let preview = run(sagas, project, &commands[3]);
-      let waiting = sign_off(&saga.name, &saga_view, &preview);
+      let key = |number: usize| read_key(project, &saga.name, number);
+      let waiting = sign_off(&saga.name, &saga_view, &preview, &key);
       views.push((saga, previewed(saga_view, &preview), waiting));
     }
     results.push((project.clone(), Ok(views)));
@@ -2237,10 +2252,10 @@ mod tests {
   }
 
   #[test]
-  fn marks_lines_read_gate_and_free_form_by_chapter_number() {
-    let marks = parse_marks("my saga 1 gate\nmy saga 2 free-form\nmy saga 3 other\n");
+  fn marks_lines_read_each_gate_by_chapter_number() {
+    let marks = parse_marks("my saga 1 check\nmy saga 2 review\nmy saga 3 user\nmy saga 4 other\n");
 
-    assert_eq!(marks, vec![(1, Mark::Gate), (2, Mark::FreeForm)]);
+    assert_eq!(marks, vec![(1, Mark::Check), (2, Mark::Review), (3, Mark::User)]);
   }
 
   #[test]
@@ -2257,15 +2272,15 @@ mod tests {
     };
     let marks = Run::Exited {
       code: 1,
-      stdout: String::from("saga 1 gate\nsaga 2 free-form\n"),
+      stdout: String::from("saga 1 check\nsaga 2 review\n"),
       stderr: String::new(),
     };
 
     let View::Saga { status, complete, .. } = view(status, current, marks) else { panic!("no saga view") };
 
     let found: Vec<Option<Mark>> = status.chapters.iter().map(|chapter| chapter.mark).collect();
-    assert_eq!(found, vec![Some(Mark::Gate), Some(Mark::FreeForm)]);
-    assert_eq!(active_mark(&status, complete), Some(Mark::FreeForm));
+    assert_eq!(found, vec![Some(Mark::Check), Some(Mark::Review)]);
+    assert_eq!(active_mark(&status, complete), Some(Mark::Review));
   }
 
   const STATUS: &str = "GPUI window\n  passed  1. Fold the plan\n  active  2. Review the plan\n  locked  10. Commit the work\n";
@@ -2381,7 +2396,7 @@ mod tests {
 
   #[test]
   fn a_current_on_a_fix_step_keeps_its_heading_round_and_step_place() {
-    let current = parse_current("Saga: chapter 2 of 3, fix step 2 of 3\nround: 3\ngoal: Fix it\ncheck: file fixed.txt must exist\ndirty verdict: too vague\nnext: work\n");
+    let current = parse_current("Saga: chapter 2 of 3, fix step 2 of 3\nround: 3\ngoal: Fix it\ncheck: file fixed.txt must exist\nnext: work\n");
     let shown = format!("{:?}", current);
 
     assert!(shown.contains("heading: \"Saga: chapter 2 of 3, fix step 2 of 3\""), "{}", shown);
@@ -2456,17 +2471,16 @@ mod tests {
 
   #[test]
   fn current_reads_every_prefixed_line() {
-    let text = "Saga: chapter 2 of 3\ngoal: Review it\ncheck: verdict clean from a reviewer\ndirty verdict: too vague\nnext: address it\n";
+    let text = "Saga: chapter 2 of 3\nrunning: review\ngoal: Review it\ncheck: an approving unlock from its opener\nfinding: 1. too vague (open)\nnext: address it\n";
 
     assert_eq!(
       parse_current(text),
       Some(Current {
         heading: "Saga: chapter 2 of 3".into(),
         goal: "Review it".into(),
-        check: "verdict clean from a reviewer".into(),
-        dirty: Some("too vague".into()),
-        split: false,
-        open: Vec::new(),
+        check: "an approving unlock from its opener".into(),
+        running: Some("review".into()),
+        open: vec!["1. too vague".into()],
         held: Vec::new(),
         round: 0,
         step: None,
@@ -2476,7 +2490,7 @@ mod tests {
   }
 
   #[test]
-  fn current_without_a_dirty_verdict_has_none() {
+  fn current_with_nothing_running_has_no_running_gate() {
     let text = "Saga: chapter 1 of 3\ngoal: Write it\ncheck: file a.txt\nnext: work\n";
 
     assert_eq!(
@@ -2485,8 +2499,7 @@ mod tests {
         heading: "Saga: chapter 1 of 3".into(),
         goal: "Write it".into(),
         check: "file a.txt".into(),
-        dirty: None,
-        split: false,
+        running: None,
         open: Vec::new(),
         held: Vec::new(),
         round: 0,
@@ -2610,7 +2623,7 @@ mod tests {
 
   const AT_2: &str = "Saga\n  passed  1. Write it\n  active  2. Review it\n  locked  3. Ship it\n";
   const AT_3: &str = "Saga\n  passed  1. Write it\n  passed  2. Review it\n  active  3. Ship it\n";
-  const ON_2: &str = "Saga: chapter 2 of 3\ngoal: Review it\ncheck: verdict clean from a reviewer\nnext: ask\n";
+  const ON_2: &str = "Saga: chapter 2 of 3\ngoal: Review it\ncheck: an approving unlock from its opener\nnext: ask\n";
   const ON_3: &str = "Saga: chapter 3 of 3\ngoal: Ship it\ncheck: file a.txt\nnext: work\n";
 
   #[test]
@@ -2873,64 +2886,55 @@ run = 42
   }
 
   #[test]
-  fn the_band_shows_check_then_next() {
+  fn the_band_shows_the_gate_then_next() {
     let current = parse_current(ON_2);
 
-    let expected = vec![(String::from("check"), "verdict clean from a reviewer".to_string()), (String::from("next"), "ask".to_string())];
+    let expected = vec![(String::from("gate"), "an approving unlock from its opener".to_string()), (String::from("next"), "ask".to_string())];
     assert_eq!(band(current.as_ref(), 3), expected);
   }
 
   #[test]
-  fn the_band_puts_a_dirty_reason_between_check_and_next() {
-    let current = parse_current(&format!("{}dirty verdict: too vague\n", ON_2));
-
-    assert_eq!(
-      band(current.as_ref(), 3),
-      vec![
-        (String::from("check"), "verdict clean from a reviewer".to_string()),
-        (String::from("dirty"), "too vague".to_string()),
-        (String::from("next"), "ask".to_string()),
-      ]
-    );
-  }
-
-  #[test]
-  fn the_band_lists_the_open_findings_as_dirty_rather_than_the_first_line() {
-    let findings = ["finding: 1. No comma test (resolved)", "finding: 2. Exit code only (open)", "finding: 3. Index order (open)", "dirty verdict: 1. No comma test"];
+  fn the_band_lists_only_the_open_findings_between_gate_and_next() {
+    let findings = ["finding: 1. No comma test (resolved)", "finding: 2. Exit code only (open)", "finding: 3. Index order (open)"];
     let current = parse_current(&format!("{}{}\n", ON_2, findings.join("\n")));
 
     assert_eq!(
       band(current.as_ref(), 3),
       vec![
-        (String::from("check"), "verdict clean from a reviewer".to_string()),
-        (String::from("dirty"), "2. Exit code only".to_string()),
-        (String::from("dirty"), "3. Index order".to_string()),
+        (String::from("gate"), "an approving unlock from its opener".to_string()),
+        (String::from("finding"), "2. Exit code only".to_string()),
+        (String::from("finding"), "3. Index order".to_string()),
         (String::from("next"), "ask".to_string()),
       ]
     );
   }
 
   #[test]
-  fn the_band_shows_no_dirty_row_once_every_finding_is_resolved() {
-    let findings = ["finding: 1. No comma test (resolved)", "dirty verdict: 1. No comma test"];
-    let current = parse_current(&format!("{}{}\n", ON_2, findings.join("\n")));
+  fn the_band_names_a_running_review_as_held_by_the_reviewer() {
+    let current = parse_current(&ON_2.replace("goal: ", "running: review\ngoal: "));
 
-    let expected = vec![(String::from("check"), "verdict clean from a reviewer".to_string()), (String::from("next"), "ask".to_string())];
+    let expected = vec![(String::from("gate"), "reviewing, the reviewer holds the unlock".to_string()), (String::from("next"), "ask".to_string())];
     assert_eq!(band(current.as_ref(), 3), expected);
   }
 
   #[test]
-  fn the_band_keeps_open_findings_after_the_dirty_verdict_clears() {
-    let current = parse_current(&format!("{}finding: 2. Exit code only (open)\n", ON_2));
+  fn the_band_names_a_running_check_as_checking() {
+    let current = parse_current(&ON_3.replace("goal: ", "running: check\ngoal: "));
 
-    assert_eq!(
-      band(current.as_ref(), 3),
-      vec![
-        (String::from("check"), "verdict clean from a reviewer".to_string()),
-        (String::from("dirty"), "2. Exit code only".to_string()),
-        (String::from("next"), "ask".to_string()),
-      ]
-    );
+    let expected = vec![(String::from("gate"), "checking: file a.txt".to_string()), (String::from("next"), "work".to_string())];
+    assert_eq!(band(current.as_ref(), 3), expected);
+  }
+
+  #[test]
+  fn the_band_names_a_held_saga_as_waiting_on_the_users_sign_off() {
+    let current = parse_current("Saga: held\nheld: 2. Review it (by user)\nnext: tell the user\n");
+
+    let expected = vec![
+      (String::from("held"), "2. Review it (by user)".to_string()),
+      (String::from("gate"), "held for your sign-off, accept or reject".to_string()),
+      (String::from("next"), "tell the user".to_string()),
+    ];
+    assert_eq!(band(current.as_ref(), 3), expected);
   }
 
   #[test]
@@ -3275,39 +3279,40 @@ run = 42
     view(exited(1, HOLDING_STATUS), exited(0, ON_3), exited(1, marks))
   }
 
-  #[test]
-  fn a_held_review_chapter_in_a_running_saga_is_accepted_clean_or_rejected_with_one_reason_argument() {
-    let shown = holding("Saga 1 gate\nSaga 2 free-form\nSaga 3 gate\nSaga 4 free-form\n");
+  fn key(number: usize) -> Option<String> {
+    Some(format!("key{}", number))
+  }
 
-    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED));
+  fn no_key(_: usize) -> Option<String> {
+    None
+  }
+
+  #[test]
+  fn a_held_chapter_in_a_running_saga_is_accepted_or_rejected_with_its_unlock_key() {
+    let shown = holding("Saga 1 check\nSaga 2 user\nSaga 3 check\nSaga 4 user\n");
+
+    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED), &key);
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-      accept: args(&["verdict", "--saga", "plan", "--chapter", "2", "clean"]),
-      reject: Some(args(&["verdict", "--saga", "plan", "--chapter", "2", "dirty", "rejected in the window"])),
+      accept: args(&["unlock", "key2", "approve"]),
+      reject: Some(args(&["unlock", "key2", "reject", "rejected in the window"])),
     };
     assert_eq!(found, Some(expected));
   }
 
   #[test]
-  fn a_held_gate_chapter_is_accepted_by_running_its_check_again_and_cannot_be_rejected() {
-    let shown = holding("Saga 1 gate\nSaga 2 gate\nSaga 3 gate\nSaga 4 free-form\n");
+  fn a_held_chapter_without_its_key_file_shows_no_buttons() {
+    let shown = holding("Saga 2 user\n");
 
-    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED));
-
-    let expected = SignOff {
-      waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-      accept: args(&["advance", "--saga", "plan", "--chapter", "2"]),
-      reject: None,
-    };
-    assert_eq!(found, Some(expected));
+    assert_eq!(sign_off("plan", &shown, &exited(0, NOTHING_CHANGED), &no_key), None);
   }
 
   #[test]
   fn changed_work_a_refusing_saga_holds_is_accepted_and_cannot_be_rejected() {
     let shown = View::Refused(String::from("saga: chapter 2 changed"));
 
-    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW)), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
   }
 
   const HELD_ONLY_STATUS: &str = "Saga\n  passed  1. Write it\n  held    2. Show it\n  passed  3. Ship it\n";
@@ -3317,25 +3322,13 @@ run = 42
   }
 
   #[test]
-  fn a_held_review_chapter_in_a_held_saga_is_accepted_clean_or_rejected() {
-    let found = sign_off("plan", &held_only("Saga 2 free-form\n"), &exited(0, NOTHING_CHANGED));
+  fn a_held_chapter_in_a_held_saga_is_accepted_or_rejected_with_its_unlock_key() {
+    let found = sign_off("plan", &held_only("Saga 2 user\n"), &exited(0, NOTHING_CHANGED), &key);
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-      accept: args(&["verdict", "--saga", "plan", "--chapter", "2", "clean"]),
-      reject: Some(args(&["verdict", "--saga", "plan", "--chapter", "2", "dirty", "rejected in the window"])),
-    };
-    assert_eq!(found, Some(expected));
-  }
-
-  #[test]
-  fn a_held_gate_chapter_in_a_held_saga_is_accepted_by_running_its_check_again() {
-    let found = sign_off("plan", &held_only("Saga 2 gate\n"), &exited(0, NOTHING_CHANGED));
-
-    let expected = SignOff {
-      waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-      accept: args(&["advance", "--saga", "plan", "--chapter", "2"]),
-      reject: None,
+      accept: args(&["unlock", "key2", "approve"]),
+      reject: Some(args(&["unlock", "key2", "reject", "rejected in the window"])),
     };
     assert_eq!(found, Some(expected));
   }
@@ -3352,16 +3345,16 @@ run = 42
 
   #[test]
   fn changed_work_outranks_a_held_chapter_in_a_saga_still_read_whole() {
-    let shown = holding("Saga 2 free-form\nSaga 4 free-form\n");
+    let shown = holding("Saga 2 user\nSaga 4 user\n");
 
-    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW)), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
   }
 
   #[test]
   fn changed_work_outranks_a_complete_saga() {
-    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 gate\n"));
+    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 check\n"));
 
-    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW)), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
   }
 
   fn pressed_tab() -> SagaTab {
@@ -3374,7 +3367,7 @@ run = 42
 
     let mut busy = Busy::new();
     busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
-    assert_eq!(found, Some((busy, args(&["verdict", "clean"]))));
+    assert_eq!(found, Some((busy, args(&["unlock", "key2", "approve"]))));
   }
 
   #[test]
@@ -3383,7 +3376,7 @@ run = 42
       panic!("the reject press ran nothing")
     };
 
-    assert_eq!(command, args(&["verdict", "dirty"]));
+    assert_eq!(command, args(&["unlock", "key2", "reject"]));
   }
 
   #[test]
@@ -3850,7 +3843,7 @@ run = 42
 
   #[test]
   fn an_accept_preview_refusing_after_the_saga_read_whole_shows_its_refusal() {
-    let shown = holding("Saga 2 free-form\n");
+    let shown = holding("Saga 2 user\n");
     let refused = Run::Exited {
       code: 2,
       stdout: String::new(),
@@ -3862,28 +3855,28 @@ run = 42
 
   #[test]
   fn an_accept_preview_that_refuses_nothing_keeps_the_view() {
-    let shown = holding("Saga 2 free-form\n");
+    let shown = holding("Saga 2 user\n");
 
     assert_eq!(previewed(shown.clone(), &exited(1, CHANGED_PREVIEW)), shown);
   }
 
   #[test]
   fn an_edit_saga_accept_refuses_shows_no_buttons() {
-    let shown = holding("Saga 2 free-form\n");
+    let shown = holding("Saga 2 user\n");
     let refused = Run::Exited {
       code: 2,
       stdout: String::new(),
       stderr: String::from("saga: chapter 2 is missing"),
     };
 
-    assert_eq!(sign_off("plan", &shown, &refused), None);
+    assert_eq!(sign_off("plan", &shown, &refused, &key), None);
   }
 
   #[test]
   fn a_complete_saga_is_accepted_by_dropping_it_and_cannot_be_rejected() {
-    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 gate\n"));
+    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 check\n"));
 
-    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED));
+    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED), &key);
 
     let expected = SignOff {
       waiting: Waiting::Complete,
@@ -3895,16 +3888,16 @@ run = 42
 
   #[test]
   fn a_running_saga_with_nothing_held_or_changed_waits_on_no_one() {
-    let shown = view(exited(1, "Saga\n  active  1. Write it\n"), exited(0, CURRENT), exited(1, "Saga 1 gate\n"));
+    let shown = view(exited(1, "Saga\n  active  1. Write it\n"), exited(0, CURRENT), exited(1, "Saga 1 check\n"));
 
-    assert_eq!(sign_off("plan", &shown, &exited(0, NOTHING_CHANGED)), None);
+    assert_eq!(sign_off("plan", &shown, &exited(0, NOTHING_CHANGED), &key), None);
   }
 
   fn review_sign_off() -> SignOff {
     SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-      accept: args(&["verdict", "clean"]),
-      reject: Some(args(&["verdict", "dirty"])),
+      accept: args(&["unlock", "key2", "approve"]),
+      reject: Some(args(&["unlock", "key2", "reject"])),
     }
   }
 
