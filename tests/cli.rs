@@ -2729,7 +2729,7 @@ by = "user"
       let run = project.saga(&["advance"]);
 
       assert_eq!(run.code, 0);
-      let expected = "held chapter 2: by user\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held chapters wait on the user, who passes them with saga verdict --chapter or saga advance --chapter\nskill: read saga's SKILL.md before acting on this output\ndon't: run saga accept, saga verdict --chapter or saga advance --chapter yourself\nnext: tell the user these chapters wait on them, then stop\n";
+      let expected = "held chapter 2: by user\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held chapters wait on the user's sign-off, given in chat or with the window's buttons; once the user approves one in chat, pass it with saga verdict --chapter or saga advance --chapter\nskill: read saga's SKILL.md before acting on this output\ndon't: run saga accept, saga verdict --chapter or saga advance --chapter before the user approves it\nnext: tell the user these chapters wait on them, then stop\n";
       assert_eq!(run.text, expected);
     }
 
@@ -2912,7 +2912,7 @@ by = "user"
       let run = project.saga(&["current", "--saga", "shown"]);
 
       assert_eq!(run.code, 0);
-      let expected = "Shown: held\nheld: 2. Show the user (by user)\n\nhint: held chapters wait on the user, who passes them with saga verdict --chapter or saga advance --chapter\nskill: read saga's SKILL.md before acting on this output\ndon't: run saga accept, saga verdict --chapter or saga advance --chapter yourself\nnext: tell the user these chapters wait on them, then stop\n";
+      let expected = "Shown: held\nheld: 2. Show the user (by user)\n\nhint: held chapters wait on the user's sign-off, given in chat or with the window's buttons; once the user approves one in chat, pass it with saga verdict --chapter or saga advance --chapter\nskill: read saga's SKILL.md before acting on this output\ndon't: run saga accept, saga verdict --chapter or saga advance --chapter before the user approves it\nnext: tell the user these chapters wait on them, then stop\n";
       assert_eq!(run.text, expected);
     }
 
@@ -2965,7 +2965,7 @@ by = "user"
       let run = project.saga(&["current"]);
 
       assert!(run.text.starts_with("Reviews: chapter 1 of 2\n"), "{}", run.text);
-      let held_block = "\n\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held chapters wait on the user, who passes them with saga verdict --saga shown --chapter or saga advance --saga shown --chapter\nskill: read saga's SKILL.md before acting on this output\ndon't: run saga accept --saga shown, saga verdict --saga shown --chapter or saga advance --saga shown --chapter yourself\nnext: tell the user these chapters wait on them, then stop\n";
+      let held_block = "\n\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held chapters wait on the user's sign-off, given in chat or with the window's buttons; once the user approves one in chat, pass it with saga verdict --saga shown --chapter or saga advance --saga shown --chapter\nskill: read saga's SKILL.md before acting on this output\ndon't: run saga accept --saga shown, saga verdict --saga shown --chapter or saga advance --saga shown --chapter before the user approves it\nnext: tell the user these chapters wait on them, then stop\n";
       assert!(run.text.ends_with(held_block), "{}", run.text);
     }
 
@@ -6198,7 +6198,7 @@ mod hints {
     let run = project.saga(&["advance"]);
 
     let expected = format!(
-      "hint: held chapters wait on the user, who passes them with saga verdict --chapter or saga advance --chapter\n{}don't: run saga accept, saga verdict --chapter or saga advance --chapter yourself\nnext: tell the user these chapters wait on them, then stop\n",
+      "hint: held chapters wait on the user's sign-off, given in chat or with the window's buttons; once the user approves one in chat, pass it with saga verdict --chapter or saga advance --chapter\n{}don't: run saga accept, saga verdict --chapter or saga advance --chapter before the user approves it\nnext: tell the user these chapters wait on them, then stop\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
@@ -6366,7 +6366,12 @@ mod hints {
     let run = project.saga(&["accept"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(block(&run.text), format!("hint: accept is the user's command\n{}", SKILL), "{}", run.text);
+    assert_eq!(
+      block(&run.text),
+      format!("hint: accept is the user's sign-off: run saga accept --yes only once the user approves the change in chat\n{}", SKILL),
+      "{}",
+      run.text
+    );
   }
 
   #[test]
@@ -6406,7 +6411,7 @@ mod hints {
 
     let run = project.saga(&["current", "--saga", "held"]);
 
-    let dont = "don't: run saga accept --saga held, saga verdict --saga held --chapter or saga advance --saga held --chapter yourself\n";
+    let dont = "don't: run saga accept --saga held, saga verdict --saga held --chapter or saga advance --saga held --chapter before the user approves it\n";
     assert!(block(&run.text).contains(dont), "{}", run.text);
   }
 

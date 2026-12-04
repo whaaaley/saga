@@ -54,11 +54,14 @@ The hold sets it aside for the user without anyone passing work that was not don
 Leave a chapter's check, its saga file and any saga it includes unchanged to make it pass
 Passed work is fingerprinted, so an edit refuses the whole saga, and a loosened check passes work nobody did
 
-Leave `saga accept` to the user, telling them which edit to passed work needs it
-Accepting your own edit to work already passed undoes the check that the work was done
+Run `saga accept --yes` only once the user approves that change in chat, telling them which edit to passed work needs it
+Accepting your own edit to work already passed on your own judgment undoes the check that the work was done
 
 Stop once `saga status` exits 3, telling the user which held chapters wait on them
-Only held chapters are left, and each clears with the user's own `saga verdict --chapter <n> clean` or `saga advance --chapter <n>`
+Only held chapters are left, and each clears on the user's sign-off, given with the window's buttons or in chat
+
+Pass a held chapter with `saga verdict --chapter <n> clean` or `saga advance --chapter <n>` only once the user approves that chapter in chat
+The user's approval is the sign-off, so running it without one passes work nobody signed off
 
 Keep working while `saga status` exits 1, and stop at 0, when every saga is complete
 Exit 1 means an active chapter remains, so stopping there leaves the saga unfinished
