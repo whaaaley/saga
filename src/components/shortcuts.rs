@@ -19,7 +19,9 @@ pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, Strin
   let mut marks = div().flex().flex_col().gap_2();
   for (glyph, meaning) in legend {
     let shown = div().flex_none().w(px(140.)).flex().items_center().child(glyph);
-    marks = marks.child(div().flex().gap_4().items_center().child(shown).child(div().text_color(rgb(MUTED)).child(meaning)));
+    // The meaning shrinks below its text width so a long one wraps inside the card rather than running past it.
+    let meaning = div().flex_1().min_w(px(0.)).text_color(rgb(MUTED)).child(meaning);
+    marks = marks.child(div().flex().gap_4().items_start().child(shown).child(meaning));
   }
   let title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Keyboard shortcuts");
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Esc closes this");
