@@ -70,12 +70,33 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
 // One top-level entry as spliced: its written id, the label of the group it starts, and its chapters.
 pub(crate) type Spliced = (Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Vec<Chapter>);
 
+// Status prints each name, label and goal on one line the window parses, so a control character could forge a row.
+fn printable(what: &str, text: &str, path: &str) -> Result<(), String> {
+  if text.chars().any(char::is_control) {
+    return Err(format!("{} in {} holds a control character, which saga refuses since status prints it on one line", what, path));
+  }
+  Ok(())
+}
+
 // Returns a saga file's name and its top-level entries, each included saga spliced in.
 // `open` holds the files being spliced right now, so a file meeting itself again is a cycle.
 pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spliced>), String> {
   let file: SagaFile = toml::from_str(text).map_err(|error| format!("{} is not a valid saga: {}", path, error))?;
   if file.chapter.is_empty() {
     return Err(format!("{} has no steps", path));
+  }
+  printable("the saga name", &file.name, path)?;
+  for (index, entry) in file.chapter.iter().enumerate() {
+    let at = format!("step entry {}", index + 1);
+    if let Some(id) = &entry.id {
+      let plain = id.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_' || letter == '-');
+      if !plain {
+        return Err(format!("the id {:?} of {} in {} must hold only letters, digits, underscores and hyphens", id, at, path));
+      }
+    }
+    for text in [&entry.label, &entry.goal].into_iter().flatten() {
+      printable(&at, text, path)?;
+    }
   }
 
   let canonical = fs::canonicalize(path).map_err(|error| format!("cannot read {}: {}", path, error))?;

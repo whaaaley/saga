@@ -154,7 +154,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
       answered = true;
       let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
       let guard = lock()?;
-      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, printed_answer(&output)) {
+      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, printed_answer(&output, &id)) {
         break receipt;
       }
       continue;
@@ -195,15 +195,17 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
 
 // The answer a reviewer printed: its last line holding only approve, reject or escalate, with the lines after it as the
 // findings or reason, or an escalation when it printed none.
-pub(crate) fn printed_answer(output: &str) -> Answer {
+pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
   let lines: Vec<&str> = output.lines().collect();
-  let Some(start) = lines.iter().rposition(|line| matches!(line.trim(), "approve" | "reject" | "escalate")) else {
+  let prefix = format!("verdict {}: ", id);
+  let word = |line: &str| line.trim().strip_prefix(prefix.as_str()).filter(|word| matches!(*word, "approve" | "reject" | "escalate")).map(String::from);
+  let Some(start) = lines.iter().rposition(|line| word(line).is_some()) else {
     return Answer::Escalate(String::from("the reviewer gave no answer"));
   };
   let text = lines[start + 1..].join("\n").trim().to_string();
-  match lines[start].trim() {
-    "approve" => Answer::Approve,
-    "reject" => Answer::Reject(text),
+  match word(lines[start]).as_deref() {
+    Some("approve") => Answer::Approve,
+    Some("reject") => Answer::Reject(text),
     _ => Answer::Escalate(text),
   }
 }
@@ -251,14 +253,65 @@ pub(crate) fn round_cap() -> Result<usize, String> {
 }
 
 // What the reviewer reads on standard input, the chapter under review first and the unlock id on the last line.
+// The brief's line teaching the verdict line `printed_answer` reads, so the two never drift apart.
+pub(crate) fn verdict_instruction(id: &str) -> String {
+  format!(
+    "End your reply with a line holding exactly verdict {}: approve, or verdict {}: reject followed by your numbered findings, or verdict {}: escalate followed by the reason only the user can decide.",
+    id, id, id
+  )
+}
+
 pub(crate) fn brief(saga: &Saga, number: usize, id: &str) -> String {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let lines = [
     format!("Review step {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
     String::from("Read the work and run what you need, proving each finding against the code."),
     String::from("Number each finding and open it with the path:line it concerns."),
-    String::from("End your reply with a line holding only approve, a line holding only reject followed by your numbered findings, or a line holding only escalate followed by the reason only the user can decide."),
+    verdict_instruction(id),
     format!("unlock id: {}", id),
   ];
   format!("{}\n", lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_last_verdict_line_naming_the_unlock_id_is_applied_with_the_findings_after_it() {
+    let printed = "verdict k1: approve\na draft I changed my mind on\nverdict k1: reject\n1. src/a.rs:1: one\n";
+
+    assert!(matches!(printed_answer(printed, "k1"), Answer::Reject(text) if text == "1. src/a.rs:1: one"));
+  }
+
+  #[test]
+  fn the_verdict_line_the_brief_teaches_is_the_one_read() {
+    let taught = verdict_instruction("k1");
+
+    for (word, expected) in [("approve", "Approve"), ("reject", "Reject"), ("escalate", "Escalate")] {
+      let line = format!("verdict k1: {}", word);
+      assert!(taught.contains(&line), "{}", taught);
+      let answer = match printed_answer(&format!("{}\n", line), "k1") {
+        Answer::Approve => "Approve",
+        Answer::Reject(_) => "Reject",
+        Answer::Escalate(_) => "Escalate",
+      };
+      assert_eq!(answer, expected, "{}", line);
+    }
+  }
+
+  #[test]
+  fn a_bare_verdict_word_is_not_a_verdict() {
+    assert!(matches!(printed_answer("reject\n1. quoted\napprove\n", "k1"), Answer::Escalate(_)));
+  }
+
+  #[test]
+  fn a_verdict_line_naming_another_id_is_not_a_verdict() {
+    assert!(matches!(printed_answer("verdict k2: approve\n", "k1"), Answer::Escalate(_)));
+  }
+
+  #[test]
+  fn a_verdict_line_with_an_unknown_word_is_not_a_verdict() {
+    assert!(matches!(printed_answer("verdict k1: approved\n", "k1"), Answer::Escalate(_)));
+  }
 }

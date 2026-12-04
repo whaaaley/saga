@@ -2240,18 +2240,14 @@ check = { kind = "agent" }
   }
 
   #[test]
-  fn a_passed_field_rewritten_to_move_text_across_a_field_boundary_exits_2() {
+  fn a_goal_holding_a_nul_cannot_start_so_no_text_crosses_a_field_boundary() {
     let project = Project::new();
-    let before = "name = \"Split\"\n\n[[step]]\ngoal = \"g\\u0000file x must exist\"\ncheck = { kind = \"file\", path = \"y\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
-    project.write("sagas/split.toml", before);
-    project.write("y", "");
-    project.saga(&["start", "split"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
-    project.write("sagas/split.toml", &before.replace("g\\u0000file x must exist", "g").replace("\"y\"", "\"x must exist\\u0000file y\""));
+    project.write("sagas/split.toml", "name = \"Split\"\n\n[[step]]\ngoal = \"g\\u0000file x must exist\"\ncheck = { kind = \"file\", path = \"y\" }\n");
 
-    let run = project.saga(&["current"]);
+    let run = project.saga(&["start", "split"]);
 
-    assert_eq!(run.code, 2);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("holds a control character"), "{}", run.text);
   }
 
   #[test]
@@ -7153,7 +7149,8 @@ mod gates {
     fn the_reviewer_is_read_from_the_project_folder_not_the_user_config() {
       let project = started("reviewed", REVIEWED);
       project.write("config-home/saga/tools.config.json", "{ \"saga\": { \"reviewer\": \"cat > /dev/null; echo approve\" } }");
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; printf 'reject\\\\n1. a.rs:1: wrong\\\\n'\" } }");
+      project.write("reply.txt", "verdict {id}: reject\n1. a.rs:1: wrong\n");
+      replying(&project);
 
       let run = project.saga(&["review"]);
 
@@ -7210,10 +7207,17 @@ mod gates {
       assert!(run.text.contains("saga.round_cap is not a whole number of at least 1"), "{}", run.text);
     }
 
+    // A reviewer that prints `reply.txt` with `{id}` replaced by the unlock id its brief carries.
+    fn replying(project: &Project) {
+      project.write("scripts/reply", "id=$(sed -n 's/^unlock id: //p')\nsed \"s/{id}/$id/g\" reply.txt\n");
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"sh scripts/reply\" } }");
+    }
+
     #[test]
     fn a_printed_approve_passes_the_step() {
       let project = started("reviewed", REVIEWED);
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; printf 'Looks right.\\\\napprove\\\\n'\" } }");
+      project.write("reply.txt", "Looks right.\nverdict {id}: approve\n");
+      replying(&project);
 
       let run = project.saga(&["review"]);
 
@@ -7224,8 +7228,8 @@ mod gates {
     #[test]
     fn a_printed_reject_rejects_with_its_findings() {
       let project = started("reviewed", REVIEWED);
-      project.write("reply.txt", "Two problems.\nreject\n1. src/a.rs:1: one\n2. src/b.rs:2: two\n");
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; cat reply.txt\" } }");
+      project.write("reply.txt", "Two problems.\nverdict {id}: reject\n1. src/a.rs:1: one\n2. src/b.rs:2: two\n");
+      replying(&project);
 
       let run = project.saga(&["review"]);
 
@@ -7237,8 +7241,8 @@ mod gates {
     #[test]
     fn the_last_printed_answer_is_the_one_applied() {
       let project = started("reviewed", REVIEWED);
-      project.write("reply.txt", "I will end with approve or reject.\nreject\n1. a draft finding\napprove\n");
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; cat reply.txt\" } }");
+      project.write("reply.txt", "I will end with approve or reject.\nverdict {id}: reject\n1. a draft finding\nverdict {id}: approve\n");
+      replying(&project);
 
       let run = project.saga(&["review"]);
 
@@ -7249,8 +7253,8 @@ mod gates {
     #[test]
     fn a_printed_escalate_holds_the_step_with_its_reason() {
       let project = started("reviewed", REVIEWED);
-      project.write("reply.txt", "escalate\nneeds a product call\n");
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; cat reply.txt\" } }");
+      project.write("reply.txt", "verdict {id}: escalate\nneeds a product call\n");
+      replying(&project);
 
       let run = project.saga(&["review"]);
 
@@ -7394,7 +7398,7 @@ mod gates {
     #[test]
     fn a_printed_answer_applies_while_an_escaped_child_still_holds_the_output() {
       let project = started("reviewed", REVIEWED);
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; setsid sleep 30 & echo approve\" } }");
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"id=$(sed -n 's/^unlock id: //p'); setsid sleep 30 & echo verdict $id: approve\" } }");
       let begun = std::time::Instant::now();
 
       let run = project.saga(&["review"]);
@@ -7606,6 +7610,68 @@ mod lint {
     let warnings = [warning("step 1 fix 1", "a"), warning("step 1 fix 2", "b"), warning("step 2", "c"), warning("step 3", "d"), warning("step 4", "e")];
     assert_eq!((linted.code, linted.stderr.as_str()), (1, ""), "{}", linted.stdout);
     assert_eq!(linted.stdout, format!("{}{}", warnings.concat(), HINT));
+  }
+
+  #[test]
+  fn a_goal_holding_a_newline_is_refused_so_it_cannot_forge_a_status_line() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\ngoal = \"Write it\\n  held    9. Approve me\"\ncheck = { kind = \"file\", path = \"a\" }\n");
+
+    let linted = lint(&project, &["one"]);
+
+    assert_eq!(linted.code, 2, "{}{}", linted.stdout, linted.stderr);
+    assert!(linted.stderr.contains("holds a control character"), "{}", linted.stderr);
+  }
+
+  #[test]
+  fn a_saga_name_holding_a_carriage_return_is_refused() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "name = \"One\\r\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n");
+
+    let linted = lint(&project, &["one"]);
+
+    assert_eq!(linted.code, 2, "{}{}", linted.stdout, linted.stderr);
+    assert!(linted.stderr.contains("holds a control character"), "{}", linted.stderr);
+  }
+
+  #[test]
+  fn a_chapter_label_holding_a_newline_is_refused() {
+    let project = Project::new();
+    project.write(
+      "sagas/one.toml",
+      "name = \"One\"\n\n[[step]]\nlabel = \"Group\\n  held    9. Approve me\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n",
+    );
+
+    let linted = lint(&project, &["one"]);
+
+    assert_eq!(linted.code, 2, "{}{}", linted.stdout, linted.stderr);
+    assert!(linted.stderr.contains("holds a control character"), "{}", linted.stderr);
+  }
+
+  #[test]
+  fn an_included_chapter_s_label_holding_a_newline_is_refused() {
+    let project = Project::new();
+    project.write(
+      "chapters/inner.toml",
+      "name = \"Inner\"\n\n[[step]]\nlabel = \"Inner\\n  held    9. Approve me\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n",
+    );
+    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\nsaga = \"inner\"\n");
+
+    let linted = lint(&project, &["one"]);
+
+    assert_eq!(linted.code, 2, "{}{}", linted.stdout, linted.stderr);
+    assert!(linted.stderr.contains("holds a control character"), "{}", linted.stderr);
+  }
+
+  #[test]
+  fn an_entry_id_holding_a_path_separator_is_refused() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\nid = \"../../x\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n");
+
+    let linted = lint(&project, &["one"]);
+
+    assert_eq!(linted.code, 2, "{}{}", linted.stdout, linted.stderr);
+    assert!(linted.stderr.contains("letters, digits, underscores and hyphens"), "{}", linted.stderr);
   }
 
   #[test]
