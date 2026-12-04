@@ -129,6 +129,7 @@ pub fn step_row(step: &Step) -> AnyElement {
     StepLabel::Locked => locked(),
     StepLabel::Open => rgb(TEXT).into(),
     StepLabel::Fixed => rgb(GREEN).into(),
+    StepLabel::Round => rgb(MUTED).into(),
   };
   let mut goal = div().text_size(px(13.)).text_color(color).child(step.goal.clone());
   if step.label == StepLabel::Active {

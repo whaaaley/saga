@@ -93,6 +93,8 @@ enum StepLabel {
   // A finding of the review's last rejection, open or resolved.
   Open,
   Fixed,
+  // The heading of one review round's findings, kept under its chapter.
+  Round,
 }
 
 // One fix step `saga status` lists under the active chapter.
@@ -316,6 +318,12 @@ fn split_rounds(written: &str) -> (String, usize) {
 // A step line is four spaces, a label padded to seven characters, a space and the step's goal.
 fn parse_step_line(line: &str) -> Option<Step> {
   let rest = line.strip_prefix("    ")?;
+  if rest.starts_with("round ") {
+    return Some(Step {
+      label: StepLabel::Round,
+      goal: String::from(rest),
+    });
+  }
   let (label, goal) = rest.split_at_checked(8)?;
   let label = match label.trim_end() {
     "done" => StepLabel::Done,
@@ -2383,6 +2391,14 @@ mod tests {
       stdout: String::new(),
       stderr: String::new(),
     }
+  }
+
+  #[test]
+  fn a_passed_chapter_keeps_its_rounds_findings_under_their_heading() {
+    let chapters = parse_status("Saga\n  passed  1. Review it (2 rounds)\n    round 1\n    fixed   1. one\n  active  2. Write it\n").chapters;
+
+    let found: Vec<(StepLabel, String)> = chapters[0].steps.iter().map(|step| (step.label.clone(), step.goal.clone())).collect();
+    assert_eq!(found, vec![(StepLabel::Round, String::from("round 1")), (StepLabel::Fixed, String::from("1. one"))]);
   }
 
   #[test]

@@ -155,6 +155,9 @@ struct State {
   // The active chapter's findings from its last rejected review, each open until the worker resolves it.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   findings: Vec<Finding>,
+  // Every finished round's findings as they stood, a record that resolve and advance never read.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  kept: Vec<Kept>,
   #[serde(skip_serializing_if = "Option::is_none")]
   verdict: Option<Verdict>,
   // The active chapter's place among the spliced chapters, worked out by `load`.
@@ -184,6 +187,15 @@ struct Held {
 struct Finding {
   text: String,
   resolved: bool,
+}
+
+// One review round's findings, kept under the chapter its entry and place name.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+struct Kept {
+  id: String,
+  inner: usize,
+  round: usize,
+  findings: Vec<Finding>,
 }
 
 // A held chapter no longer waiting on the user, since the entry `by` resolved it.
@@ -437,6 +449,7 @@ fn start(argument: &str, force: bool) -> Outcome {
     rounds: Vec::new(),
     superseded: Vec::new(),
     findings: Vec::new(),
+    kept: Vec::new(),
     verdict: None,
     at: 0,
   };
@@ -598,9 +611,15 @@ fn advance(chosen: Option<String>) -> Outcome {
       // Only a dirty verdict the review read is a rejected review, which opens a round and any fix steps.
       let rejected = state.fixing.is_none() && matches!(state.verdict, Some(Verdict { clean: false, .. }));
       let entering = rejected && !chapter.steps.is_empty();
-      let findings = match (&state.verdict, rejected) {
-        (Some(verdict), true) => split_findings(&verdict.reason),
-        _ => state.findings.clone(),
+      let (state, findings) = match (&state.verdict, rejected) {
+        (Some(verdict), true) => {
+          let findings = split_findings(&verdict.reason);
+          (keep_findings(state), findings)
+        }
+        _ => {
+          let findings = state.findings.clone();
+          (state, findings)
+        }
       };
       let failed = State {
         findings,
@@ -621,6 +640,18 @@ fn advance(chosen: Option<String>) -> Outcome {
   };
 
   let goal = chapter.goal.clone();
+  // A dirty verdict that holds the chapter is a round of its own, kept as the last one.
+  let holding_review = state.fixing.is_none() && held_reason.is_some() && matches!(state.verdict, Some(Verdict { clean: false, .. }));
+  let mut state = keep_findings(state);
+  if let (Some(verdict), true) = (&state.verdict, holding_review) {
+    let round = Kept {
+      id: state.entry.clone().unwrap_or_default(),
+      inner: state.inner.unwrap_or_default(),
+      round: state.rejected + 1,
+      findings: split_findings(&verdict.reason),
+    };
+    state.kept.push(round);
+  }
   let worked = record_rounds(state);
   let state = match &held_reason {
     Some(reason) => step(&saga, hold(worked, reason.clone())),
@@ -686,6 +717,21 @@ fn record_rounds(state: State) -> State {
   State { rounds, ..state }
 }
 
+// Moves the live findings into the kept rounds under the active chapter, numbered by the round that found them.
+fn keep_findings(state: State) -> State {
+  if state.findings.is_empty() {
+    return state;
+  }
+  let round = Kept {
+    id: state.entry.clone().unwrap_or_default(),
+    inner: state.inner.unwrap_or_default(),
+    round: state.rejected,
+    findings: state.findings.clone(),
+  };
+  let kept = state.kept.iter().cloned().chain(std::iter::once(round)).collect();
+  State { kept, findings: Vec::new(), ..state }
+}
+
 // Sets the active chapter aside for the user, so advance moves past it rather than looping on it.
 fn hold(state: State, reason: String) -> State {
   let held = Held {
@@ -716,10 +762,14 @@ fn verdict(chosen: Option<String>, clean: bool, reason: String) -> Outcome {
   // A clean verdict ends any fix steps, returning the chapter to its review; a dirty one keeps the current step.
   let fixing = if clean { None } else { state.fixing };
   let dirty = format!("Dirty verdict on chapter {}: {}", state.at + 1, reason);
+  // A dirty verdict during fix steps stays in its round, so it replaces that round's findings rather than keeping them.
+  let replacing = !clean && state.fixing.is_some();
+  let findings = if replacing { split_findings(&reason) } else { Vec::new() };
+  let state = if replacing { state } else { keep_findings(state) };
   let recorded = State {
     verdict: Some(Verdict { clean, reason }),
     fixing,
-    findings: Vec::new(),
+    findings,
     ..state
   };
   write_state(&name, &recorded)?;
@@ -926,14 +976,24 @@ fn print_status(saga: &Saga, state: &State) {
       println!("  {:<7} {}. {}{}{}", label, index + 1, chapter.goal, round_suffix(saga, state, index, label), resolves_suffix(saga, state, entry, index));
       if label == "active" {
         print_steps(chapter, state);
-        for (number, finding) in state.findings.iter().enumerate() {
-          println!("    {:<7} {}. {}", if finding.resolved { "fixed" } else { "open" }, number + 1, finding.text);
-        }
+      }
+      for round in state.kept.iter().filter(|round| index_of(saga, &round.id, round.inner) == Some(index)) {
+        print_round(round.round, &round.findings);
+      }
+      if label == "active" && !state.findings.is_empty() {
+        print_round(state.rejected, &state.findings);
       }
     }
   }
   if lifecycle(state) == Lifecycle::Complete {
     println!("complete");
+  }
+}
+
+fn print_round(round: usize, findings: &[Finding]) {
+  println!("    round {}", round);
+  for (number, finding) in findings.iter().enumerate() {
+    println!("    {:<7} {}. {}", if finding.resolved { "fixed" } else { "open" }, number + 1, finding.text);
   }
 }
 
@@ -1315,10 +1375,19 @@ fn reshape(chosen: Option<String>, edit: impl Fn(&Saga, &State, Vec<toml_edit::T
       ..record.clone()
     })
     .collect();
+  let kept = state
+    .kept
+    .iter()
+    .map(|round| Kept {
+      id: renamed(round.id.clone()),
+      ..round.clone()
+    })
+    .collect();
   let restamped = State {
     passed,
     held,
     rounds,
+    kept,
     superseded,
     entry: state.entry.clone().map(renamed),
     ..state
@@ -1870,6 +1939,7 @@ fn settle(saga: &Saga, stored: State) -> Result<State, String> {
       passed: stored.passed[..position].to_vec(),
       held: stored.held.iter().filter(|held| Some(held.id.clone()) != displaced).cloned().collect(),
       rounds: stored.rounds.iter().filter(|record| Some(record.id.clone()) != displaced).cloned().collect(),
+      kept: stored.kept.iter().filter(|round| Some(round.id.clone()) != displaced).cloned().collect(),
       verdict: None,
       failures: 0,
       rejected: 0,

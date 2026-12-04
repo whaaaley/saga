@@ -5971,7 +5971,7 @@ mod findings {
 
     let run = project.saga(&["status"]);
 
-    assert!(run.text.contains("  active  1. Review it (round 2)\n    fixed   1. one\n    open    2. two\n"), "{}", run.text);
+    assert!(run.text.contains("  active  1. Review it (round 2)\n    round 1\n    fixed   1. one\n    open    2. two\n"), "{}", run.text);
   }
 
   #[test]
@@ -6010,6 +6010,155 @@ mod findings {
   }
 
   #[test]
+  fn a_replaced_round_stays_under_the_chapter_by_its_round() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+    project.saga(&["resolve", "1"]);
+    project.saga(&["verdict", "dirty", "1. three"]);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status"]);
+
+    assert!(run.text.contains("  active  1. Review it (round 3)\n    round 1\n    fixed   1. one\n    round 2\n    open    1. three\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_passed_chapter_keeps_its_findings_as_they_stood() {
+    let project = Project::new();
+    rejected(&project, "1. one\n2. two");
+    project.saga(&["resolve", "1"]);
+    project.saga(&["verdict", "clean"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let run = project.saga(&["status"]);
+
+    assert!(run.text.contains("  passed  1. Review it (2 rounds)\n    round 1\n    fixed   1. one\n    open    2. two\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_kept_finding_takes_no_resolve_while_the_same_review_has_live_ones() {
+    let project = Project::new();
+    rejected(&project, "1. one\n2. two");
+    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+    assert_eq!(project.saga(&["verdict", "dirty", "1. three"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 1);
+
+    let kept = project.saga(&["resolve", "2"]);
+    let live = project.saga(&["resolve", "1"]);
+
+    assert_eq!(kept.code, 2, "{}", kept.text);
+    assert_eq!(live.code, 0, "{}", live.text);
+    let status = project.saga(&["status"]).text;
+    assert!(
+      status.contains("  active  1. Review it (round 3)\n    round 1\n    fixed   1. one\n    open    2. two\n    round 2\n    fixed   1. three\n"),
+      "{}",
+      status
+    );
+  }
+
+  #[test]
+  fn advancing_again_on_the_same_dirty_verdict_keeps_the_round_it_replaces() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+
+    assert_eq!(project.saga(&["advance"]).code, 1);
+
+    let status = project.saga(&["status"]).text;
+    assert!(status.contains("  active  1. Review it (round 3)\n    round 1\n    fixed   1. one\n    round 2\n    open    1. one\n"), "{}", status);
+  }
+
+  #[test]
+  fn a_held_chapter_keeps_every_round_and_the_one_that_held_it() {
+    let project = Project::new();
+    project.write("sagas/plain.toml", PLAIN);
+    project.saga(&["start", "plain"]);
+    for (round, finding) in ["1. one", "1. two"].iter().enumerate() {
+      assert_eq!(project.saga(&["verdict", "dirty", finding]).code, 0);
+      assert_eq!(project.saga(&["advance"]).code, 1, "round {}", round + 1);
+      assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+    }
+    assert_eq!(project.saga(&["verdict", "dirty", "1. three"]).code, 0);
+
+    let holding = project.saga(&["advance"]);
+
+    assert_eq!(holding.code, 0, "{}", holding.text);
+    assert!(holding.text.contains("held chapter 1"), "{}", holding.text);
+    let status = project.saga(&["status"]).text;
+    assert!(
+      status.contains("  held    1. Review it (3 rounds)\n    round 1\n    fixed   1. one\n    round 2\n    fixed   1. two\n    round 3\n    open    1. three\n"),
+      "{}",
+      status
+    );
+  }
+
+  #[test]
+  fn a_dirty_verdict_during_fix_steps_replaces_its_rounds_findings() {
+    let project = Project::new();
+    project.write("sagas/steps.toml", STEPS);
+    project.write("sagas/gated.toml", GATED);
+    project.saga(&["start", "gated"]);
+    assert_eq!(project.saga(&["verdict", "dirty", "1. one"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 1);
+
+    assert_eq!(project.saga(&["verdict", "dirty", "1. two"]).code, 0);
+
+    let current = project.saga(&["current"]).text;
+    assert!(current.contains("fix step 1 of 1") && current.contains("round: 2"), "{}", current);
+    assert!(current.contains("finding: 1. two (open)\n") && !current.contains("1. one"), "{}", current);
+    project.write("fixed.txt", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+    assert_eq!(project.saga(&["verdict", "clean"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    let status = project.saga(&["status"]).text;
+    assert!(status.contains("  passed  1. Review it (2 rounds)\n    round 1\n    fixed   1. two\n  active"), "{}", status);
+    assert!(!status.contains("1. one"), "{}", status);
+  }
+
+  #[test]
+  fn an_append_restarting_an_entry_clears_its_kept_findings_and_keeps_the_others() {
+    let project = Project::new();
+    let review = r#"{ kind = "verdict" }"#;
+    project.write("sagas/one.toml", &one_chapter(review));
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[chapter]]\nsaga = \"one\"\n\n[[chapter]]\nsaga = \"reviews\"\n");
+    project.saga(&["start", "wrapper"]);
+    for finding in ["1. kept", "1. dropped"] {
+      assert_eq!(project.saga(&["verdict", "dirty", finding]).code, 0);
+      assert_eq!(project.saga(&["advance"]).code, 1);
+      assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+      assert_eq!(project.saga(&["verdict", "clean"]).code, 0);
+      assert_eq!(project.saga(&["advance"]).code, 0);
+    }
+    assert!(project.saga(&["status"]).text.contains("    fixed   1. dropped\n"));
+    let pass = r#"{ kind = "command", run = "exit 0" }"#;
+    project.write("sagas/one.toml", &format!("{}\n[[chapter]]\ngoal = \"Pass the new one\"\ncheck = {}\n", one_chapter(review), pass));
+
+    let reopened = project.saga(&["current"]);
+
+    assert!(reopened.text.starts_with("Wrapper: chapter 2 of 4"), "{}", reopened.text);
+    let status = project.saga(&["status"]).text;
+    assert!(status.contains("    round 1\n    fixed   1. kept\n"), "{}", status);
+    assert!(!status.contains("dropped"), "{}", status);
+  }
+
+  #[test]
+  fn starting_over_clears_the_kept_findings() {
+    let project = Project::new();
+    rejected(&project, "1. one");
+    project.saga(&["resolve", "1"]);
+    project.saga(&["verdict", "clean"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert!(project.saga(&["status"]).text.contains("    round 1\n"));
+
+    project.saga(&["start", "--force", "plain"]);
+
+    let run = project.saga(&["status"]);
+    assert!(!run.text.contains("round 1"), "{}", run.text);
+  }
+
+  #[test]
   fn a_clean_verdict_after_resolving_passes_the_chapter() {
     let project = Project::new();
     rejected(&project, "1. one");
@@ -6021,7 +6170,7 @@ mod findings {
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains("chapter 2 of 2"), "{}", run.text);
     let status = project.saga(&["status"]).text;
-    assert!(!status.contains("    open") && !status.contains("    fixed"), "{}", status);
+    assert!(status.contains("  passed  1. Review it (2 rounds)\n    round 1\n    fixed   1. one\n"), "{}", status);
   }
 
   #[test]

@@ -153,8 +153,25 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - The `saga advance` that reads a dirty verdict, the rejected review, also splits its reason into findings, one per line starting `<k>. ` with `k` counting up from 1, the text before the first such line kept on none, or the whole reason as finding 1 when no line starts `1. `, each finding's lines joined with spaces so it stays on one line, each open until the worker runs `saga resolve [--saga <name>] <k>`, which marks finding `k` resolved, prints `resolved finding <k>` and exits 0, or exits 2 when the active chapter holds no finding `k` or it is already resolved.
 - While any finding is open and no fix step runs, `saga advance` runs no check, prints `not yet: <n> findings open` and exits 1, counting nothing, so a chapter with findings reads as work in progress rather than a failing review, its `next:` line reading `next: fix each open finding, then run saga resolve <k> for it`; once every finding is resolved and any fix steps have run, the `next:` line asks for review again, and the next verdict recorded replaces the findings with its own.
 - Findings sit beside `on_dirty` fix steps rather than replacing them: the steps run as before, and the chapter returns to its review only once its last step passes and its last finding is resolved.
-- `saga current` prints one `finding: <k>. <text> (open)` or `(resolved)` line per finding after the check, and `saga status` lists them under the active chapter after any step lines, each indented four spaces, labeled `open` or `fixed` padded to seven characters, then a space, `<k>. ` and the finding; findings clear whenever the round's verdict does.
-- The window shows the findings indented under the active review chapter, each with its own state icon, an open circle for an open finding and a check for a resolved one, so a review with findings reads as issues being resolved rather than a chapter stuck on review.
+- `saga current` prints one `finding: <k>. <text> (open)` or `(resolved)` line per finding after the check, and `saga status` lists them under the active chapter after any step lines, each indented four spaces, labeled `open` or `fixed` padded to seven characters, then a space, `<k>. ` and the finding.
+- Findings are kept by round: the findings a rejected review splits off belong to that review's round, so the first rejection's findings are round 1's while `saga current` already prints `round: 2`; a dirty verdict recorded again within the same round replaces them, and only the set the round ends with is kept. When the next verdict replaces them, or the chapter passes or is held, that set, each finding open or fixed as it stood, stays with the chapter in the state, cleared only when the saga starts over or an append restarts the chapter's entry, and no fingerprint covers it, since it records work done.
+- Kept rounds are a record and never change: `saga resolve`, the open-findings refusal of `saga advance`, `saga current`'s `finding:` lines and the window's band read only the live findings of the round under way, so a finding left open in a kept round never blocks the chapter or takes a resolve.
+- `saga status` lists a chapter's kept rounds under it, then on the active chapter its live findings, each set headed by a line `    round <k>` indented four spaces, the heading printed even when a chapter has one round, and nothing printed for a chapter with no findings. On the first rejection of chapter 9 it prints:
+
+  ```text
+    active  9. Review the tests (round 2)
+      round 1
+      open    1. src/window.rs:3748 asserts only the command
+  ```
+
+  and once a later review is clean and the chapter passes:
+
+  ```text
+    passed  9. Review the tests (2 rounds)
+      round 1
+      fixed   1. src/window.rs:3748 asserts only the command
+  ```
+- The window shows the findings indented under their chapter, the active one and every passed or held one alike, each with its own state icon, an open circle for an open finding and a check for a resolved one, each round's under a muted `round <k>` label in the same checklist, always shown, so a review with findings reads as issues being resolved, and a passed chapter shows how it got through review.
 
 ### `saga status`
 
