@@ -33,7 +33,7 @@ pub(crate) fn band(current: Option<&Current>, total: usize) -> Vec<(String, Stri
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Waiting {
   Changed(Vec<String>),
-  Broken,
+  Drop(String),
   Held { number: usize, goal: String },
   Complete,
 }
@@ -61,17 +61,18 @@ pub(crate) enum Focus {
 
 // Changed work outranks the rest, since every other command refuses a changed saga, and an edit `saga accept` refuses
 // shows no buttons at all.
-// Changed work and a broken state take the accept key `saga accept` wrote, and show no buttons without one.
+// Changed work takes the accept key `saga accept` wrote and a drop request its drop key, each showing no buttons without it.
 pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>, accept_key: Option<&str>) -> Option<SignOff> {
   let run = run.to_string();
   let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
   match preview {
-    Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("broken ")) => {
-      // A broken state vouches for no run, so its key alone binds the drop to the state the preview saw.
+    Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ")) => {
+      let reason = stdout.lines().find_map(|line| line.strip_prefix("drop requested: "))?.to_string();
+      let key = accept_key?;
       return Some(SignOff {
-        waiting: Waiting::Broken,
-        accept: saga(&["drop", "--force", "--key", accept_key?, name]),
-        reject: None,
+        waiting: Waiting::Drop(reason.clone()),
+        accept: saga(&["drop", "--reason", &reason, "--key", key, name]),
+        reject: Some(saga(&["drop", "--keep", "--key", key, name])),
       });
     }
     Run::Exited { code: 1, stdout, .. } => {
@@ -98,7 +99,7 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   }
   Some(SignOff {
     waiting: Waiting::Complete,
-    accept: saga(&["drop", "--run", &run, name]),
+    accept: saga(&["drop", "--reason", "complete", "--run", &run, name]),
     reject: None,
   })
 }
@@ -276,17 +277,24 @@ pub(crate) fn previewed(view: View, preview: &Run) -> View {
 }
 
 // The band row naming the held step the sign-off buttons act on, as its number and goal.
-pub(crate) fn signing_off(waiting: &Waiting) -> Option<(usize, String)> {
-  let Waiting::Held { number, goal } = waiting else { return None };
-  Some((*number, goal.clone()))
+pub(crate) fn signing_off(waiting: &Waiting) -> Option<(String, String, String)> {
+  match waiting {
+    Waiting::Held { number, goal } => Some((String::from("signs off"), number.to_string(), goal.clone())),
+    _ => None,
+  }
+}
+
+// The Reject and Accept buttons' words: a drop request's keep and drop, every other sign-off's reject and accept.
+pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
+  if matches!(waiting, Waiting::Drop(_)) { ("Keep", "Drop") } else { ("Reject", "Accept") }
 }
 
 // The band's rows as label, number and value: the active step's number on its first row, and a sign-off row first,
 // numbered with the held step it names.
-pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>, names: Option<(usize, String)>) -> Vec<(String, String, String)> {
+pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>, names: Option<(String, String, String)>) -> Vec<(String, String, String)> {
   let mut rows = Vec::new();
-  if let Some((number, goal)) = names {
-    rows.push((String::from("signs off"), number.to_string(), goal));
+  if let Some(row) = names {
+    rows.push(row);
   }
   for (index, (label, value)) in listed.into_iter().enumerate() {
     let number = match active {
@@ -301,7 +309,7 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>, na
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
-    Waiting::Broken => String::from("BROKEN STATE"),
+    Waiting::Drop(_) => String::from("DROP REQUESTED"),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
   }
@@ -428,14 +436,14 @@ mod tests {
       goal: String::from("Show the user"),
     };
 
-    assert_eq!(signing_off(&waiting), Some((9, String::from("Show the user"))));
+    assert_eq!(signing_off(&waiting), Some((String::from("signs off"), String::from("9"), String::from("Show the user"))));
   }
 
   #[test]
   fn a_sign_off_row_carries_the_held_number_and_the_gate_row_keeps_the_active_one() {
     let listed = vec![(String::from("gate"), String::from("checking")), (String::from("next"), String::from("work"))];
 
-    let rows = band_rows(listed, Some(10), Some((9, String::from("Show the user"))));
+    let rows = band_rows(listed, Some(10), Some((String::from("signs off"), String::from("9"), String::from("Show the user"))));
 
     let expected = vec![
       (String::from("signs off"), String::from("9"), String::from("Show the user")),
@@ -443,6 +451,13 @@ mod tests {
       (String::from("next"), String::new(), String::from("work")),
     ];
     assert_eq!(rows, expected);
+  }
+
+  #[test]
+  fn a_drop_request_reads_keep_and_drop() {
+    let waiting = Waiting::Drop(String::from("done with it"));
+
+    assert_eq!(button_labels(&waiting), ("Keep", "Drop"));
   }
 
   #[test]
@@ -555,7 +570,7 @@ mod tests {
     assert!(in_band(&accepting_changes()));
     let complete = SignOff {
       waiting: Waiting::Complete,
-      accept: args(&["drop", "--run", "7", "plan"]),
+      accept: args(&["drop", "--reason", "complete", "--run", "7", "plan"]),
       reject: None,
     };
     assert!(in_band(&complete));
@@ -585,13 +600,17 @@ mod tests {
   }
 
   #[test]
-  fn a_broken_state_drops_with_its_recovery_key_and_no_run() {
+  fn a_drop_request_drops_with_its_key_and_reason_or_keeps_the_saga() {
     let shown = holding("Saga 2 user\n");
 
-    let found = sign_off("plan", 7, &shown, &exited(1, "broken plan: drop and start again\n"), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &exited(1, "drop requested: done with it\n"), &key, Some("k"));
 
-    let expected: Vec<String> = ["drop", "--force", "--key", "k", "plan"].iter().map(|word| String::from(*word)).collect();
-    assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept)), Some((Waiting::Broken, expected)));
+    let expected = (
+      Waiting::Drop(String::from("done with it")),
+      args(&["drop", "--reason", "done with it", "--key", "k", "plan"]),
+      Some(args(&["drop", "--keep", "--key", "k", "plan"])),
+    );
+    assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
   }
 
   #[test]
@@ -722,7 +741,7 @@ mod tests {
 
     let expected = SignOff {
       waiting: Waiting::Complete,
-      accept: args(&["drop", "--run", "7", "plan"]),
+      accept: args(&["drop", "--reason", "complete", "--run", "7", "plan"]),
       reject: None,
     };
     assert_eq!(found, Some(expected));

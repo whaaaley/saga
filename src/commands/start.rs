@@ -68,6 +68,7 @@ pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
     stop_runners(&name);
     retire_keys(&name);
     retire_accept_key(&name);
+    retire_drop_key(&name);
   }
   if replacing {
     record(&name, &[format!("Saga restarted: {}", name)]);

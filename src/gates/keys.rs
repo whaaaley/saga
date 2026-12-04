@@ -158,7 +158,7 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
     && let Ok(entries) = fs::read_dir(folder)
   {
     for entry in entries.flatten() {
-      if !wanted.contains(&entry.path()) && Some(entry.path()) != accept_key_file(name) {
+      if !wanted.contains(&entry.path()) && Some(entry.path()) != accept_key_file(name) && Some(entry.path()) != drop_key_file(name) {
         let _ = fs::remove_file(entry.path());
       }
     }
@@ -214,19 +214,73 @@ pub(crate) fn broken_binding(name: &str) -> Result<String, String> {
 // Writes a fresh accept key for `binding` to the user's unlock folder, and its hash and binding, sealed, beside the
 // state, replacing any earlier key, so only the change the window shows can be accepted.
 pub(crate) fn publish_accept_key(name: &str, binding: &str) -> Result<(), String> {
+  publish_binding_key(name, accept_key_file(name), &accept_record_path(name), Sealed::Accept, binding)
+}
+
+fn drop_record_path(name: &str) -> String {
+  format!("{}/{}.drop", STATES, name)
+}
+
+pub(crate) fn drop_key_file(name: &str) -> Option<PathBuf> {
+  Some(saga_key_folder(name)?.join("drop"))
+}
+
+// Writes a fresh drop key for `binding`, replacing any earlier request, so only the drop the window shows runs.
+pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str) -> Result<(), String> {
+  let bound = format!("{}\n{}\n{}", binding, reason, run);
+  publish_binding_key(name, drop_key_file(name), &drop_record_path(name), Sealed::Drop, &bound)
+}
+
+// The reason of the drop request waiting on the user, read from its sealed record.
+pub(crate) fn pending_drop_reason(name: &str) -> Option<String> {
+  let body = unseal(Sealed::Drop, name, &fs::read(drop_record_path(name)).ok()?).ok()?;
+  body.lines().nth(2).map(String::from)
+}
+
+// The run the waiting drop request was asked for.
+pub(crate) fn pending_drop_run(name: &str) -> Option<String> {
+  let body = unseal(Sealed::Drop, name, &fs::read(drop_record_path(name)).ok()?).ok()?;
+  body.lines().nth(3).map(String::from)
+}
+
+// Checks the drop key `key` against the current request, and against `binding` when the drop is about to run, so a
+// key from a replaced request, another saga or project, or work that moved on drops nothing.
+pub(crate) fn take_drop_key(name: &str, key: &str, binding: Option<&str>) -> Result<(), String> {
+  let opens_nothing = format!("that drop key is not {}'s current drop request: ask again", name);
+  let Ok(bytes) = fs::read(drop_record_path(name)) else { return Err(opens_nothing) };
+  let Ok(record) = unseal(Sealed::Drop, name, &bytes) else { return Err(opens_nothing) };
+  let mut lines = record.lines();
+  let (Some(hash), Some(bound)) = (lines.next(), lines.next()) else { return Err(opens_nothing) };
+  if hash_key(key.trim()) != hash {
+    return Err(opens_nothing);
+  }
+  if binding.is_some_and(|binding| binding != bound) {
+    return Err(format!("that drop key is stale: {}, its reason, work or tools config changed since the drop was asked", name));
+  }
+  Ok(())
+}
+
+pub(crate) fn retire_drop_key(name: &str) {
+  let _ = fs::remove_file(drop_record_path(name));
+  if let Some(path) = drop_key_file(name) {
+    let _ = fs::remove_file(path);
+  }
+}
+
+fn publish_binding_key(name: &str, file: Option<PathBuf>, record_path: &str, kind: Sealed, binding: &str) -> Result<(), String> {
   use std::io::Write;
   use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-  let path = accept_key_file(name).ok_or(NO_KEY_FOLDER)?;
+  let path = file.ok_or(NO_KEY_FOLDER)?;
   let folder = path.parent().ok_or(NO_KEY_FOLDER)?;
   fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|_| String::from(NO_KEY_FOLDER))?;
   let id = fresh_id()?;
-  let temporary = folder.join(format!(".accept.{}.tmp", std::process::id()));
+  let temporary = folder.join(format!(".key.{}.tmp", std::process::id()));
   let _ = fs::remove_file(&temporary);
   let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(|_| String::from(NO_KEY_FOLDER))?;
   file.write_all(id.as_bytes()).map_err(|error| error.to_string())?;
   file.sync_all().map_err(|error| error.to_string())?;
   let record = format!("{}\n{}\n", hash_key(&id), binding);
-  write_file(&accept_record_path(name), &sealed(Sealed::Accept, name, &record)?)?;
+  write_file(record_path, &sealed(kind, name, &record)?)?;
   fs::rename(&temporary, &path).map_err(|error| format!("cannot write {}: {}", path.display(), error))
 }
 

@@ -192,11 +192,24 @@ pub fn step_list(chapters: &[ChapterLine], mut buttons: Vec<(usize, SignOffButto
   let indent = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
   let mut rows = Vec::new();
   for chapter in chapters {
-    rows.push(row(chapter));
-    if let Some(index) = buttons.iter().position(|(number, _)| *number == chapter.number) {
-      let (_, held) = buttons.remove(index);
-      rows.push(div().pl(px(indent)).pr(px(INSET)).pt(px(4.)).pb(px(8.)).child(band_buttons(&held)).into_any_element());
+    let Some(index) = buttons.iter().position(|(number, _)| *number == chapter.number) else {
+      rows.push(row(chapter));
+      rows.extend(chapter.steps.iter().map(step_row));
+      continue;
+    };
+    let (_, held) = buttons.remove(index);
+    let inline = div().pl(px(indent)).pr(px(INSET)).pt(px(4.)).pb(px(8.)).child(band_buttons(&held));
+    // A titled sign-off, as a drop request, takes the row's place as a held user gate naming what it decides.
+    if let Some(title) = &held.title {
+      let mut shown = chapter.clone();
+      shown.label = Label::Held;
+      shown.goal = title.clone();
+      shown.mark = Some(Mark::User);
+      rows.push(div().bg(Hsla::from(rgb(LINE)).opacity(0.5)).child(row(&shown)).child(inline).into_any_element());
+      continue;
     }
+    rows.push(row(chapter));
+    rows.push(inline.into_any_element());
     rows.extend(chapter.steps.iter().map(step_row));
   }
   div().size_full().flex().flex_col().pb_2().child(div().flex_1()).children(rows)

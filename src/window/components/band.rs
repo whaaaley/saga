@@ -13,6 +13,8 @@ pub struct BandInput<'a> {
   pub mark: Option<Mark>,
   pub buttons: Option<SignOffButtons>,
   pub failure: Option<String>,
+  // A drop request waiting on the user, whose gate and next lines replace the active step's.
+  pub dropping: bool,
 }
 
 pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
@@ -23,8 +25,15 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
     mark,
     buttons,
     failure,
+    dropping,
   } = input;
   let mut listed = band(current, total);
+  if dropping {
+    listed = vec![
+      (String::from("gate"), String::from("drop requested; the drop key waits for your press")),
+      (String::from("next"), String::from("press Drop to discard the run, or Keep to carry on")),
+    ];
+  }
   if let Some(failure) = failure {
     listed.push((String::from("dirty"), failure));
   }
@@ -32,7 +41,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
   let first = if current.is_some() { Some(active) } else { None };
   let rows = band_rows(listed, first, names).into_iter().map(|(label, shown_number, value)| {
     let marked = match mark {
-      Some(mark) if label == "gate" => Some(mark),
+      Some(mark) if label == "gate" && !dropping => Some(mark),
       _ => None,
     };
     let (label_color, value_color) = match label.as_str() {

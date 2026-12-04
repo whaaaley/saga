@@ -362,6 +362,7 @@ pub(crate) fn recover(name: &str, stored: State) -> Result<State, String> {
 
 // The upkeep every command taking the lock runs first, for every started saga.
 pub(crate) fn maintain() {
+  finish_drops();
   let Ok(names) = started() else { return };
   for name in names {
     let Ok(stored) = read_state(&name) else { continue };

@@ -15,13 +15,17 @@ pub struct SignOffButtons {
   pub busy: bool,
   pub on_press: Pressed,
   // The band row naming what Accept and Reject act on, when that is not the active step.
-  pub names: Option<(usize, String)>,
+  pub names: Option<(String, String, String)>,
+  // The line naming what the buttons decide, shown above them on a row, as a drop request's saga and reason.
+  pub title: Option<String>,
+  // The Reject and Accept buttons' words.
+  pub labels: (&'static str, &'static str),
   // The held step whose own row carries these buttons, whose Accept takes the waiting color, or none for the band.
   pub row: Option<usize>,
 }
 
 fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
-  let label = if accept { "Accept" } else { "Reject" };
+  let label = if accept { buttons.labels.1 } else { buttons.labels.0 };
   let id = match (large, buttons.row) {
     (true, _) => ("dialog-button", usize::from(accept)),
     (false, Some(number)) => ("row-button", number * 2 + usize::from(accept)),
@@ -32,6 +36,7 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
   shown = match (accept, large) {
     (true, _) => shown.bg(rgb(accent)).text_color(rgb(BACKGROUND)).font_weight(FontWeight::SEMIBOLD),
     (false, true) => shown.bg(rgb(LINE)).text_color(rgb(TEXT)).font_weight(FontWeight::SEMIBOLD),
+    (false, false) if buttons.title.is_some() => shown.bg(rgb(LINE)).text_color(rgb(TEXT)).font_weight(FontWeight::SEMIBOLD),
     (false, false) => shown.border_1().border_color(rgb(LINE)).text_color(rgb(MUTED)),
   };
   shown = if large { shown.w_full().h(px(44.)).text_size(px(15.)) } else { shown.h(px(28.)).px_3().text_size(px(13.)) };

@@ -27,6 +27,7 @@ mod format {
 }
 mod gates {
   pub(crate) mod check;
+  pub(crate) mod drop;
   pub(crate) mod keys;
   pub(crate) mod outcome;
   pub(crate) mod process;
@@ -63,6 +64,7 @@ pub(crate) use format::lint::*;
 pub(crate) use format::saga::*;
 pub(crate) use format::version::*;
 pub(crate) use gates::check::*;
+pub(crate) use gates::drop::*;
 pub(crate) use gates::keys::*;
 pub(crate) use gates::outcome::*;
 pub(crate) use gates::process::*;
@@ -77,7 +79,7 @@ pub(crate) use state::seal::*;
 pub(crate) use state::store::*;
 pub(crate) use state::types::*;
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] [--key <k>] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | list | drop [--force] [--key <k>] [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes --key <k> [--run <id>]] | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] [--key <k>] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | list | drop --reason <text> [--key <k>] [--run <id>] <name> | drop --keep --key <k> <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes --key <k> [--run <id>]] | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -139,6 +141,10 @@ fn run(words: Vec<&str>) -> Outcome {
   if is_write && std::env::var_os("SAGA_CHECK").is_some() {
     return Err(String::from(IN_CHECK));
   }
+  // A drop cut off midway finishes before anything reads the saga it was removing.
+  if !is_write && std::env::var_os("SAGA_CHECK").is_none() && Path::new(".saga/dropped").exists() {
+    let _ = lock();
+  }
   match words.as_slice() {
     ["start", "--force", saga] if bare => start(saga, true, None),
     ["start", "--force", "--key", key, saga] if bare => start(saga, true, Some(key)),
@@ -155,14 +161,10 @@ fn run(words: Vec<&str>) -> Outcome {
     ["status"] => status(chosen, false),
     ["status", "--marks"] => status(chosen, true),
     ["list"] if bare => list(),
-    ["drop", "--force", name] if bare => drop_saga(name, true, None, None),
-    ["drop", name] if bare => drop_saga(name, false, None, None),
-    ["drop", "--force", "--run", run, name] if bare => drop_saga(name, true, Some(run), None),
-    ["drop", "--run", run, name] if bare => drop_saga(name, false, Some(run), None),
-    ["drop", "--force", "--key", key, name] if bare => drop_saga(name, true, None, Some(key)),
-    ["drop", "--key", key, name] if bare => drop_saga(name, false, None, Some(key)),
-    ["drop", "--force", "--key", key, "--run", run, name] if bare => drop_saga(name, true, Some(run), Some(key)),
-    ["drop", "--key", key, "--run", run, name] if bare => drop_saga(name, false, Some(run), Some(key)),
+    ["drop", flags @ ..] if bare => match drop_flags(flags) {
+      Some(flags) => drop_saga(flags),
+      None => Err(String::from(USAGE)),
+    },
     ["add", side, number, table] => add(chosen, side, number, table),
     ["move", number, side, target] => move_entry(chosen, number, side, target),
     ["label", number, text] => label(chosen, number, text),

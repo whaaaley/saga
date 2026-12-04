@@ -55,8 +55,10 @@ pub fn segment_gaps(status: &Status) -> Vec<f32> {
   gaps
 }
 
-pub fn header(status: &Status, complete: bool, held: bool) -> impl IntoElement {
-  let state = if complete {
+pub fn header(status: &Status, complete: bool, held: bool, dropping: bool) -> impl IntoElement {
+  let state = if dropping {
+    div().text_color(rgb(AMBER)).child("DROP REQUESTED")
+  } else if complete {
     div().text_color(rgb(GREEN)).child("COMPLETE")
   } else if held {
     div().text_color(rgb(RED)).child("HELD")

@@ -42,6 +42,7 @@ pub(crate) enum Sealed {
   State,
   Runners,
   Accept,
+  Drop,
 }
 
 fn seal_of(secret: &[u8], kind: Sealed, name: &str, body: &str) -> Result<Hmac<sha2::Sha256>, String> {
@@ -49,6 +50,7 @@ fn seal_of(secret: &[u8], kind: Sealed, name: &str, body: &str) -> Result<Hmac<s
     Sealed::State => "state",
     Sealed::Runners => "runners",
     Sealed::Accept => "accept",
+    Sealed::Drop => "drop",
   };
   let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret).map_err(|error| error.to_string())?;
   mac.update(hash_fields(&[String::from(kind), String::from(name)]).as_bytes());
@@ -65,8 +67,8 @@ pub(crate) fn sealed(kind: Sealed, name: &str, body: &str) -> Result<String, Str
 // A state's body once its seal checks, refusing a state with no seal as written by an older saga and one whose seal
 // fails as changed outside saga.
 pub(crate) fn unseal(kind: Sealed, name: &str, bytes: &[u8]) -> Result<String, String> {
-  let older = format!("state for {} was written by an older saga: run saga drop --force {} and start it again", name, name);
-  let changed = format!("state for {} was changed outside saga: run saga drop --force {} and start it again", name, name);
+  let older = format!("state for {} was written by an older saga: the user drops it with its key and starts it again", name);
+  let changed = format!("state for {} was changed outside saga: the user drops it with its key and starts it again", name);
   let Ok(text) = std::str::from_utf8(bytes) else { return Err(changed) };
   let Some(rest) = text.strip_prefix(SEAL_PREFIX) else { return Err(older) };
   let Some((tag, body)) = rest.split_once('\n') else { return Err(changed) };
