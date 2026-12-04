@@ -15,21 +15,26 @@ const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 const INCLUDE_DEPTH: usize = 64;
 // The failing advance that brings a chapter's count to this holds it, so a chapter the agent cannot pass is never looped on.
 const HOLD_AFTER: usize = 5;
-const USAGE: &str = "usage: saga init | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--chapter <n>] | verdict [--saga <name>] [--chapter <n>] clean | verdict [--saga <name>] [--chapter <n>] dirty <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | list | drop [--force] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes] | window [<project>...]";
+const USAGE: &str = "usage: saga init | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] | review [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | list | drop [--force] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes] | window [<project>...]";
 const HELD_NEXT: &str = "next: tell the user these chapters wait on them, then stop";
-const CLEAN_HINT: &str = "the clean verdict passes this chapter on the next saga advance";
 const EDITED: &str = "saga status shows the new order and numbers";
 const NO_DODGE: &str = "add or move an entry to get past a failing chapter";
 const ACCEPT_HINT: &str = "accept is the user's sign-off: run saga accept --yes only once the user approves the change in chat";
 const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting on this output";
-const NO_SELF_VERDICT: &str = "record a verdict yourself";
-const HAND_OFF: &str = "hand the work to your reviewer, naming the chapter and what changed and asking it to number each finding and open it with the path:line it concerns; the reviewer records its verdict with saga verdict and tells you, and the chapter waits until it does";
+const HAND_OFF: &str = "saga review hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the chapter waits until it does";
+const NO_KEY_FOLDER: &str = "no folder for unlock keys: set XDG_STATE_HOME";
+const IN_CHECK: &str = "a check cannot change a saga";
+// The longest a check or a review may run before saga stops it and rejects the attempt.
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+const REVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+const CHECKPOINTS: &str = ".saga/checkpoints";
 
 // A saga as written, where each chapter is either its own goal and check or another saga to splice in.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SagaFile {
   name: String,
+  reviewer: Option<String>,
   #[serde(flatten)]
   texts: Texts,
   chapter: Vec<ChapterEntry>,
@@ -41,7 +46,6 @@ struct SagaFile {
 struct Texts {
   next: Option<String>,
   next_review: Option<String>,
-  next_clean: Option<String>,
   next_dirty: Option<String>,
 }
 
@@ -64,6 +68,8 @@ struct ChapterEntry {
 #[derive(PartialEq)]
 struct Saga {
   name: String,
+  // The command `saga review` hands the work to, `scripts/review` when the saga file names none.
+  reviewer: String,
   chapter: Vec<Chapter>,
   entries: Vec<Entry>,
 }
@@ -97,7 +103,7 @@ struct Entry {
   resolves: Option<String>,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, PartialEq, Clone)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Check {
   Command {
@@ -113,7 +119,7 @@ enum Check {
   Verdict {},
 }
 
-#[derive(Deserialize, Default, PartialEq)]
+#[derive(Deserialize, Default, PartialEq, Clone)]
 #[serde(rename_all = "lowercase")]
 enum Expect {
   #[default]
@@ -144,6 +150,12 @@ struct State {
   rejected: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   fixing: Option<usize>,
+  // The last attempt number given out, so every attempt and every consumed key has its own.
+  #[serde(default, skip_serializing_if = "is_zero")]
+  attempts: usize,
+  // The current work checkpoint's file under .saga/checkpoints, which a check reads as SAGA_STATE.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  checkpoint: Option<String>,
   #[serde(default)]
   passed: Vec<Passed>,
   #[serde(default)]
@@ -158,8 +170,11 @@ struct State {
   // Every finished round's findings as they stood, a record that resolve and advance never read.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   kept: Vec<Kept>,
+  // The one check or review being decided, which every write to the saga waits out.
   #[serde(skip_serializing_if = "Option::is_none")]
-  verdict: Option<Verdict>,
+  running: Option<Attempt>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  receipts: Vec<Receipt>,
   // The active chapter's place among the spliced chapters, worked out by `load`.
   #[serde(skip)]
   at: usize,
@@ -173,14 +188,70 @@ struct Passed {
   chapters: usize,
 }
 
-// A chapter set aside for the user: its entry, its place in that entry, why, and any verdict recorded on it since.
+// A chapter set aside for the user: its entry, its place in that entry, why, the hash of the user key that opens it,
+// and the work fingerprint that key is bound to.
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 struct Held {
   id: String,
   inner: usize,
   reason: String,
+  #[serde(default)]
+  key: String,
+  #[serde(default)]
+  work: String,
+}
+
+// A running process, known by its id, its start time and the boot it started in, so a reused id never matches.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+struct Identity {
+  pid: u32,
+  start: u64,
+  boot: String,
+}
+
+// A check or review being decided: what it decides, the hash of the key its opener presents, the work it was
+// issued for, and the processes that prove it alive.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+struct Attempt {
+  number: usize,
+  gate: Gate,
+  hash: String,
+  entry: String,
+  inner: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
-  verdict: Option<Verdict>,
+  fixing: Option<usize>,
+  work: String,
+  // The fingerprint of every entry of the saga when the attempt was issued, so any edit to the work cancels it.
+  whole: String,
+  started: u64,
+  supervisor: Identity,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  runner: Option<Identity>,
+  // The user key a held check's retry consumed, kept for its receipt.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  consumed: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Gate {
+  Check,
+  Review,
+  Retry,
+}
+
+// What one unlock applied, kept until its waiter reads it, so a repeated unlock replays it rather than applying again.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+struct Receipt {
+  number: usize,
+  hashes: Vec<String>,
+  outcome: String,
+  // The exit code of the unlock that applied it, and of the waiting command.
+  code: i32,
+  waiter: i32,
+  // Whether a hold it made has no published key, so its command exits 2 naming the missing folder.
+  #[serde(default)]
+  keyless: bool,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -222,12 +293,6 @@ enum Lifecycle {
   Complete,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
-struct Verdict {
-  clean: bool,
-  reason: String,
-}
-
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
 
@@ -241,6 +306,7 @@ fn main() {
   let outcome = match words.as_slice() {
     ["window", ..] => window(args[1..].to_vec()),
     // Copying the library needs no started saga, so it skips the state migration every other command runs first.
+    ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(String::from(IN_CHECK)),
     ["init"] => init(),
     ["init", ..] => Err(String::from(USAGE)),
     _ => match migrate() {
@@ -366,16 +432,20 @@ fn run(words: Vec<&str>) -> Outcome {
     _ => (None, words),
   };
   let bare = chosen.is_none();
+  // A check reads saga but never changes it, so its result stays the check's own.
+  let is_write = !matches!(words.as_slice(), ["current"] | ["status", ..] | ["list"]);
+  if is_write && std::env::var_os("SAGA_CHECK").is_some() {
+    return Err(String::from(IN_CHECK));
+  }
   match words.as_slice() {
     ["start", "--force", saga] if bare => start(saga, true),
     ["start", saga] if bare => start(saga, false),
     ["current"] => current(chosen),
     ["advance"] => advance(chosen),
-    ["advance", "--chapter", number] => advance_held(chosen, number),
-    ["verdict", "clean"] => verdict(chosen, true, String::new()),
-    ["verdict", "dirty", reason] => verdict(chosen, false, reason.to_string()),
-    ["verdict", "--chapter", number, "clean"] => verdict_held(chosen, number, true, String::new()),
-    ["verdict", "--chapter", number, "dirty", reason] => verdict_held(chosen, number, false, reason.to_string()),
+    ["review"] => review(chosen),
+    ["unlock", id, "approve"] if bare => unlock(id, Answer::Approve),
+    ["unlock", id, "reject", text] if bare => unlock(id, Answer::Reject(text.to_string())),
+    ["unlock", id, "escalate", text] if bare => unlock(id, Answer::Escalate(text.to_string())),
     ["status"] => status(chosen, false),
     ["status", "--marks"] => status(chosen, true),
     ["list"] if bare => list(),
@@ -417,6 +487,9 @@ fn start(argument: &str, force: bool) -> Outcome {
   fs::create_dir_all(STATES).map_err(|error| error.to_string())?;
   let _lock = lock()?;
   let replacing = Path::new(&state_path(&name)).exists();
+  if replacing && let Ok(old) = read_state(&name) {
+    refuse_running(&old)?;
+  }
   if !force && replacing {
     let old = read_state(&name)?;
     if old.saga != path {
@@ -444,18 +517,25 @@ fn start(argument: &str, force: bool) -> Outcome {
     failures: 0,
     rejected: 0,
     fixing: None,
+    attempts: 0,
+    checkpoint: None,
     passed: Vec::new(),
     held: Vec::new(),
     rounds: Vec::new(),
     superseded: Vec::new(),
     findings: Vec::new(),
     kept: Vec::new(),
-    verdict: None,
+    running: None,
+    receipts: Vec::new(),
     at: 0,
   };
   let state = place(&saga, fresh, 0, 0);
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(|error| error.to_string())?;
   write_state(&name, &state)?;
+  // The old run's keys open nothing now, so its key files go with it.
+  if replacing {
+    retire_keys(&name);
+  }
   if replacing {
     record(&name, &[format!("Saga restarted: {}", name)]);
   }
@@ -521,9 +601,8 @@ fn print_held(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
 }
 
 fn print_held_guide(name: &str) -> Result<(), String> {
-  let hint = "held chapters wait on the user's sign-off, given in chat or with the window's buttons; once the user approves one in chat, pass it with saga verdict --chapter or saga advance --chapter";
-  let dont = String::from("run saga accept, saga verdict --chapter or saga advance --chapter before the user approves it");
-  print_named(hint_lines(hint, &[dont]), name)?;
+  let hint = "held chapters wait on the user's sign-off, given with the window's buttons, which hold the only key";
+  print_named(hint_lines(hint, &[]), name)?;
   println!("{}", HELD_NEXT);
   Ok(())
 }
@@ -563,12 +642,14 @@ fn print_named(lines: Vec<String>, name: &str) -> Result<(), String> {
 }
 
 fn advance(chosen: Option<String>) -> Outcome {
+  let guard = lock()?;
   let Some(name) = pick(chosen)? else {
+    drop(guard);
     print_waiting()?;
     return Ok(0);
   };
-  let before = read_state(&name)?;
   let (saga, state) = load(&name)?;
+  refuse_running(&state)?;
 
   if state.complete {
     print_saga(&saga, &state, &name)?;
@@ -583,95 +664,61 @@ fn advance(chosen: Option<String>) -> Outcome {
   }
 
   let chapter = &saga.chapter[state.at];
+  let number = state.at + 1;
+  if state.fixing.is_none() && chapter.by_user {
+    let (held, published) = hold(&name, &saga, record_rounds(keep_findings(state)), String::from("by user"));
+    let written = write_state(&name, &step(&saga, held))?;
+    record(&name, &[format!("Chapter {} held: {}", number, chapter.goal)]);
+    println!("held chapter {}: by user", number);
+    print_saga(&saga, &written, &name)?;
+    return if published { Ok(0) } else { Err(String::from(NO_KEY_FOLDER)) };
+  }
+  if state.fixing.is_none()
+    && let Check::Verdict {} = chapter.check
+  {
+    println!("not yet: run saga review");
+    print_guide(&saga, &state, &name)?;
+    return Ok(1);
+  }
+
   let working = match state.fixing {
     Some(index) => &chapter.steps[index],
     None => chapter,
   };
-  let checked = run_check(&working.check, &state, &name);
-
-  let (_lock, fresh) = unchanged(&name, &before, &saga)?;
-
-  let failures = state.failures + 1;
-  let number = state.at + 1;
-  let held_reason = match (&checked, state.fixing) {
-    (Ok(()), Some(index)) => {
-      let moved = if index + 1 < chapter.steps.len() {
-        State { fixing: Some(index + 1), ..state }
-      } else {
-        State { fixing: None, verdict: None, ..state }
-      };
-      write_state(&name, &moved)?;
-      print_saga(&fresh, &moved, &name)?;
-      return Ok(0);
-    }
-    (Ok(()), None) => None,
-    (Err(_), None) if chapter.by_user => Some(String::from("by user")),
-    (Err(why), _) if failures >= HOLD_AFTER => Some(why.clone()),
-    (Err(why), _) => {
-      // Only a dirty verdict the review read is a rejected review, which opens a round and any fix steps.
-      let rejected = state.fixing.is_none() && matches!(state.verdict, Some(Verdict { clean: false, .. }));
-      let entering = rejected && !chapter.steps.is_empty();
-      let (state, findings) = match (&state.verdict, rejected) {
-        (Some(verdict), true) => {
-          let findings = split_findings(&verdict.reason);
-          (keep_findings(state), findings)
-        }
-        _ => {
-          let findings = state.findings.clone();
-          (state, findings)
-        }
-      };
-      let failed = State {
-        findings,
-        failures,
-        rejected: if rejected { state.rejected + 1 } else { state.rejected },
-        fixing: if entering { Some(0) } else { state.fixing },
-        ..state
-      };
-      write_state(&name, &failed)?;
-      println!("not yet: {}", why);
-      if entering {
-        print_saga(&fresh, &failed, &name)?;
-      } else {
-        print_guide(&fresh, &failed, &name)?;
-      }
-      return Ok(1);
-    }
+  let target = Target {
+    entry: state.entry.clone().unwrap_or_default(),
+    inner: state.inner.unwrap_or_default(),
+    fixing: state.fixing,
+    work: state.worked.clone().unwrap_or_default(),
+    whole: whole_work(&saga),
   };
+  let (id, launched, _) = issue(&name, state, Gate::Check, target, &working.check, None)?;
+  drop(guard);
+  let answer = run_runner(launched, &working.check);
 
-  let goal = chapter.goal.clone();
-  // A dirty verdict that holds the chapter is a round of its own, kept as the last one.
-  let holding_review = state.fixing.is_none() && held_reason.is_some() && matches!(state.verdict, Some(Verdict { clean: false, .. }));
-  let mut state = keep_findings(state);
-  if let (Some(verdict), true) = (&state.verdict, holding_review) {
-    let round = Kept {
-      id: state.entry.clone().unwrap_or_default(),
-      inner: state.inner.unwrap_or_default(),
-      round: state.rejected + 1,
-      findings: split_findings(&verdict.reason),
-    };
-    state.kept.push(round);
+  let guard = lock()?;
+  let Unlocked::Applied { receipt, .. } = unlock_key(&guard, &id, answer)? else {
+    return Err(String::from("the check's key opened no gate"));
+  };
+  acknowledge(&name, &receipt)?;
+  drop(guard);
+  // A check whose work changed while it ran decided nothing, so the advance is refused rather than failed.
+  if receipt.code == 2 {
+    return Err(receipt.outcome);
   }
-  let worked = record_rounds(state);
-  let state = match &held_reason {
-    Some(reason) => step(&saga, hold(worked, reason.clone())),
-    None => {
-      let index = worked.at;
-      supersede(&saga, index, step(&saga, worked))
-    }
-  };
-  write_state(&name, &state)?;
-  let events = match held_reason {
-    Some(_) => vec![format!("Chapter {} held: {}", number, goal)],
-    None => passed_events(number, &goal, &state),
-  };
-  record(&name, &events);
-
-  if let Some(reason) = held_reason {
-    println!("held chapter {}: {}", number, reason);
+  if !receipt.outcome.starts_with("passed ") {
+    println!("{}", receipt.outcome);
   }
-  print_saga(&fresh, &state, &name)?;
-  Ok(0)
+  let (fresh, after) = load(&name)?;
+  if receipt.waiter == 1 {
+    print_guide(&fresh, &after, &name)?;
+  } else {
+    print_saga(&fresh, &after, &name)?;
+  }
+  if receipt.keyless {
+    return Err(String::from(NO_KEY_FOLDER));
+  }
+  Ok(receipt.waiter)
 }
 
 // A rejected review's reason as findings: one per line starting `<k>. `, counting up from 1, or the whole reason as one.
@@ -732,150 +779,788 @@ fn keep_findings(state: State) -> State {
   State { kept, findings: Vec::new(), ..state }
 }
 
-// Sets the active chapter aside for the user, so advance moves past it rather than looping on it.
-fn hold(state: State, reason: String) -> State {
-  let held = Held {
-    id: state.entry.clone().unwrap_or_default(),
-    inner: state.inner.unwrap_or_default(),
-    reason,
-    verdict: None,
-  };
+// Sets the active chapter aside for the user under a fresh user key, published before the state that names it, so
+// advance moves past it rather than looping on it; the flag says whether the key reached the user's folder.
+fn hold(name: &str, saga: &Saga, state: State, reason: String) -> (State, bool) {
+  let id = state.entry.clone().unwrap_or_default();
+  let inner = state.inner.unwrap_or_default();
+  let work = saga.entries.iter().position(|entry| entry.id == id).map(|entry| fingerprint(saga, entry, inner + 1)).unwrap_or_default();
+  let mut held = Held { id, inner, reason, key: String::new(), work };
+  let published = publish_key(name, saga, &mut held);
   let all = state.held.iter().cloned().chain(std::iter::once(held)).collect();
-  State { held: all, ..state }
+  (State { held: all, ..state }, published)
 }
 
-fn verdict(chosen: Option<String>, clean: bool, reason: String) -> Outcome {
-  let _lock = lock()?;
+// The answer an opener presents with a gate's key.
+enum Answer {
+  Approve,
+  Reject(String),
+  Escalate(String),
+}
+
+// What presenting a key did: applied an outcome, replayed one a receipt kept, or consumed a held check's user key and
+// started its retry, whose own key the caller presents once the check returns.
+enum Unlocked {
+  Applied { name: String, receipt: Receipt },
+  Replayed { name: String, receipt: Receipt },
+  Retry { name: String, id: String, launched: Launched, check: Check },
+}
+
+// The chapter or fix step an attempt decides, and the work fingerprint it was issued for.
+struct Target {
+  entry: String,
+  inner: usize,
+  fixing: Option<usize>,
+  work: String,
+  whole: String,
+}
+
+// A check's runner, started blocked so nothing runs before the attempt that owns it is written.
+enum Launched {
+  Command { child: std::process::Child },
+  File,
+}
+
+// Starts the check's runner blocked, then writes the attempt that owns it in one state write, returning the
+// attempt's key, which only the caller holds.
+fn issue(name: &str, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>) -> Result<(String, Launched, State), String> {
+  let state = with_checkpoint(name, state)?;
+  let checkpoint = state.checkpoint.clone().unwrap_or_default();
+  let id = fresh_id()?;
+  let launched = launch(check, &checkpoint)?;
+  let runner = match &launched {
+    Launched::Command { child } => identity(child.id()),
+    Launched::File => None,
+  };
+  let number = state.attempts + 1;
+  let attempt = Attempt {
+    number,
+    gate,
+    hash: hash_key(&id),
+    entry: target.entry,
+    inner: target.inner,
+    fixing: target.fixing,
+    work: target.work,
+    whole: target.whole,
+    started: now_millis(),
+    supervisor: own_identity()?,
+    runner,
+    consumed,
+  };
+  let issued = State {
+    attempts: number,
+    running: Some(attempt),
+    ..state
+  };
+  let written = write_state(name, &issued)?;
+  Ok((id, launched, written))
+}
+
+// A command check's runner: a shell leading its own process group that waits for one line before it runs the check,
+// with SAGA_CHECK set so the check cannot change a saga, and SAGA_STATE naming the work checkpoint.
+fn launch(check: &Check, checkpoint: &str) -> Result<Launched, String> {
+  use std::os::unix::process::CommandExt;
+  let Check::Command { run, output, .. } = check else { return Ok(Launched::File) };
+  let mut command = Command::new("sh");
+  command.args(["-c", "read _released; exec sh -c \"$1\" < /dev/null", "sh", run]).process_group(0).stdin(Stdio::piped());
+  command.env("SAGA_CHECK", "1").env("SAGA_STATE", checkpoint);
+  if output.is_some() {
+    command.stdout(Stdio::piped());
+  }
+  let child = command.spawn().map_err(|error| format!("could not start the runner for `{}`: {}", run, error))?;
+  Ok(Launched::Command { child })
+}
+
+// Releases a check's runner and waits for it within CHECK_TIMEOUT, then answers its key with the result: approve on
+// the result the check expects, reject with the reason otherwise, and `check timed out` on a stopped check.
+fn run_runner(launched: Launched, check: &Check) -> Answer {
+  use std::io::{Read, Write};
+  let (Launched::Command { mut child }, Check::Command { run, expect, output }) = (launched, check) else {
+    return match check {
+      Check::File { path } if Path::new(path).is_file() => Answer::Approve,
+      Check::File { path } => Answer::Reject(format!("{} is not a file", path)),
+      _ => Answer::Reject(String::from("this chapter has no check saga runs")),
+    };
+  };
+  if let Some(mut released) = child.stdin.take() {
+    let _ = released.write_all(b"\n");
+  }
+  let reader = child.stdout.take().map(|mut printed| {
+    std::thread::spawn(move || {
+      let mut bytes = Vec::new();
+      printed.read_to_end(&mut bytes).map(|_| bytes)
+    })
+  });
+  let started = now_millis();
+  let status = loop {
+    // The check is over once its command exits, so processes it left behind in its group, which would hold its output
+    // open, are stopped while the unreaped runner still holds the group's id, and only then is the runner reaped.
+    if exited_unreaped(child.id()) {
+      stop_group(child.id());
+      match child.wait() {
+        Ok(status) => break Some(status),
+        Err(error) => return Answer::Reject(format!("could not wait for `{}`: {}", run, error)),
+      }
+    }
+    if past_deadline(started, now_millis(), CHECK_TIMEOUT) {
+      stop_group(child.id());
+      let _ = child.wait();
+      break None;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+  };
+  let printed = match reader.map(|handle| handle.join()) {
+    None => None,
+    Some(Ok(Ok(bytes))) => Some(bytes),
+    Some(_) => return Answer::Reject(format!("could not read the output of `{}`", run)),
+  };
+  let Some(status) = status else { return Answer::Reject(String::from("check timed out")) };
+  let met = check_met(Some(status.success()), expect);
+  let exited = format!("`{}` exited with {}, expected {}", run, status, describe_expect(expect));
+  let (Some(wanted), Some(printed)) = (output, printed) else {
+    return if met { Answer::Approve } else { Answer::Reject(exited) };
+  };
+  let actual = String::from_utf8_lossy(&printed);
+  let actual = actual.trim_end();
+  let compared = format!("expected output {}, got {}", wanted, actual);
+  if !met {
+    return Answer::Reject(format!("{}\n{}", exited, compared));
+  }
+  if actual == wanted { Answer::Approve } else { Answer::Reject(format!("`{}` printed other output\n{}", run, compared)) }
+}
+
+// Whether a check's exit meets its expect, where a check that never exited, as one timed out, never does.
+fn check_met(success: Option<bool>, expect: &Expect) -> bool {
+  match (success, expect) {
+    (None, _) => false,
+    (Some(passed), Expect::Pass) => passed,
+    (Some(passed), Expect::Fail) => !passed,
+  }
+}
+
+fn past_deadline(started: u64, now: u64, limit: std::time::Duration) -> bool {
+  now.saturating_sub(started) >= limit.as_millis() as u64
+}
+
+// The one unlock function every gate goes through, under the lock its caller holds: it finds the pending attempt or
+// held chapter whose key hashes to the id's, applies its gate's outcome and leaves a receipt in one state write, or
+// replays the receipt an earlier unlock with that key left.
+fn unlock_key(_guard: &fs::File, id: &str, answer: Answer) -> Result<Unlocked, String> {
+  let hash = hash_key(id);
+  for name in started()? {
+    let Ok(stored) = read_state(&name) else { continue };
+    if let Some(attempt) = stored.running.clone().filter(|attempt| attempt.hash == hash) {
+      let receipt = settle_attempt(&name, stored, attempt, answer)?;
+      return Ok(Unlocked::Applied { name, receipt });
+    }
+    if let Some(place) = stored.held.iter().position(|held| !held.key.is_empty() && held.key == hash) {
+      return open_hold(&name, stored, place, hash, answer);
+    }
+    if let Some(receipt) = stored.receipts.iter().find(|receipt| receipt.hashes.contains(&hash)) {
+      return Ok(Unlocked::Replayed { name, receipt: receipt.clone() });
+    }
+  }
+  Err(String::from("no gate waits on that key"))
+}
+
+// Applies an answer to the running attempt, or cancels it when the work it was issued for changed meanwhile.
+fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer) -> Result<Receipt, String> {
+  let mut hashes = vec![attempt.hash.clone()];
+  hashes.extend(attempt.consumed.clone());
+  let cleared = State { running: None, ..stored.clone() };
+  let read = read_saga(&stored.saga);
+  let standing = read.as_ref().ok().and_then(|saga| {
+    let entry = saga.entries.iter().position(|found| found.id == attempt.entry)?;
+    (attempt.inner < saga.entries[entry].count).then_some(entry)
+  });
+  let unchanged = matches!((&read, standing), (Ok(saga), Some(entry)) if fingerprint(saga, entry, attempt.inner + 1) == attempt.work && whole_work(saga) == attempt.whole);
+  let (Ok(saga), true) = (read, unchanged) else {
+    return cancel(name, cleared, &attempt, hashes);
+  };
+  let state = settle(&saga, cleared.clone())?;
+  // Appended chapters can displace the entry an attempt decides, which then decides nothing.
+  let moved = state.entry.as_deref() != Some(attempt.entry.as_str()) || state.inner != Some(attempt.inner) || state.fixing != attempt.fixing;
+  if attempt.gate != Gate::Retry && moved {
+    return cancel(name, cleared, &attempt, hashes);
+  }
+  let number = attempt.number;
+  let (state, outcome, events, code, waiter, keyless) = match attempt.gate {
+    Gate::Check => check_outcome(name, &saga, state, answer)?,
+    Gate::Review => review_outcome(name, &saga, state, answer)?,
+    Gate::Retry => retry_outcome(name, &saga, state, &attempt, answer)?,
+  };
+  let receipt = Receipt {
+    number,
+    hashes,
+    outcome,
+    code,
+    waiter,
+    keyless,
+  };
+  let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
+  write_state(name, &State { receipts, ..state })?;
+  record(name, &events);
+  Ok(receipt)
+}
+
+// An attempt whose work changed while it ran counts nothing; a review's chapter starts over on its new wording, and a
+// held check's retry keeps its hold under a fresh key.
+fn cancel(name: &str, cleared: State, attempt: &Attempt, hashes: Vec<String>) -> Result<Receipt, String> {
+  let reason = format!("{} changed during the {}", cleared.saga, gate_word(attempt.gate));
+  let mut state = cleared;
+  let mut keyless = false;
+  if attempt.gate == Gate::Retry {
+    let saga = read_saga(&state.saga).ok();
+    if let Some(held) = state.held.iter_mut().find(|held| held.id == attempt.entry && held.inner == attempt.inner) {
+      held.reason = reason.clone();
+      keyless = !saga.as_ref().is_some_and(|saga| publish_key(name, saga, held));
+    }
+  } else if let Ok(saga) = read_saga(&state.saga)
+    && let Some(entry) = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref())
+    && attempt.inner < saga.entries[entry].count
+  {
+    state.worked = Some(fingerprint(&saga, entry, attempt.inner + 1));
+  }
+  let receipt = Receipt {
+    number: attempt.number,
+    hashes,
+    outcome: format!("cancelled: {}", reason),
+    code: 2,
+    waiter: 1,
+    keyless,
+  };
+  let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
+  write_state(name, &State { receipts, ..state })?;
+  Ok(receipt)
+}
+
+// The state an outcome leaves, its printed outcome, its history events, the unlock's and the waiter's exit codes, and
+// whether a hold it made has no published key.
+type Applied = (State, String, Vec<String>, i32, i32, bool);
+
+// A check gate's policy: approve passes the chapter or fix step, and a reject counts one failed advance, holding the
+// chapter at HOLD_AFTER.
+fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Result<Applied, String> {
+  let chapter = &saga.chapter[state.at];
+  let number = state.at + 1;
+  match (answer, state.fixing) {
+    (Answer::Approve, Some(index)) => {
+      let fixing = if index + 1 < chapter.steps.len() { Some(index + 1) } else { None };
+      Ok((State { fixing, ..state }, format!("passed fix step {}", index + 1), Vec::new(), 0, 0, false))
+    }
+    (Answer::Approve, None) => Ok(pass_active(saga, state)),
+    (Answer::Reject(why), _) if state.failures + 1 >= HOLD_AFTER => {
+      let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
+      let events = vec![format!("Chapter {} held: {}", number, chapter.goal)];
+      Ok((step(saga, held), format!("held chapter {}: {}", number, why), events, 0, 0, !published))
+    }
+    (Answer::Reject(why), _) => {
+      let failures = state.failures + 1;
+      Ok((State { failures, ..state }, format!("not yet: {}", why), Vec::new(), 0, 1, false))
+    }
+    (Answer::Escalate(_), _) => Err(String::from("a check gate takes approve or reject")),
+  }
+}
+
+// A review gate's policy: approve passes the chapter, a reject counts one failed advance and opens a round with its
+// findings and fix steps, holding the chapter at HOLD_AFTER, and escalate holds it for the user at once.
+fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Result<Applied, String> {
+  let chapter = &saga.chapter[state.at];
+  let number = state.at + 1;
+  let held_event = format!("Chapter {} held: {}", number, chapter.goal);
+  match answer {
+    Answer::Approve => Ok(pass_active(saga, state)),
+    Answer::Reject(text) => {
+      let rejected_event = format!("Review rejected on chapter {}: {}", number, text);
+      if state.failures + 1 >= HOLD_AFTER {
+        // A reject that holds the chapter is a round of its own, kept as the last one.
+        let mut kept = keep_findings(state);
+        let round = Kept {
+          id: kept.entry.clone().unwrap_or_default(),
+          inner: kept.inner.unwrap_or_default(),
+          round: kept.rejected + 1,
+          findings: split_findings(&text),
+        };
+        kept.kept.push(round);
+        let (held, published) = hold(name, saga, record_rounds(kept), text.clone());
+        return Ok((step(saga, held), format!("held chapter {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published));
+      }
+      let entering = !chapter.steps.is_empty();
+      let kept = keep_findings(state);
+      let rejected = State {
+        findings: split_findings(&text),
+        failures: kept.failures + 1,
+        rejected: kept.rejected + 1,
+        fixing: if entering { Some(0) } else { None },
+        ..kept
+      };
+      Ok((rejected, format!("not yet: {}", text), vec![rejected_event], 0, 1, false))
+    }
+    Answer::Escalate(reason) => {
+      let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), reason.clone());
+      Ok((step(saga, held), format!("held chapter {}: {}", number, reason), vec![held_event], 0, 0, !published))
+    }
+  }
+}
+
+// A held check's retry: a pass passes the held chapter, and anything else keeps the hold under a fresh key, counting nothing.
+fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Attempt, answer: Answer) -> Result<Applied, String> {
+  let Some(place) = state.held.iter().position(|held| held.id == attempt.entry && held.inner == attempt.inner) else {
+    return Err(String::from("the held chapter this retry checks is no longer held"));
+  };
+  match answer {
+    Answer::Approve => Ok(pass_held(saga, state, place)),
+    Answer::Reject(why) | Answer::Escalate(why) => {
+      let mut kept = state;
+      kept.held[place].reason = why.clone();
+      let published = publish_key(name, saga, &mut kept.held[place]);
+      Ok((kept, format!("not yet: {}", why), Vec::new(), 1, 1, !published))
+    }
+  }
+}
+
+// Passes the active chapter, unlocking the next one and superseding what its entry resolves.
+fn pass_active(saga: &Saga, state: State) -> Applied {
+  let number = state.at + 1;
+  let worked = record_rounds(keep_findings(state));
+  let index = worked.at;
+  let passed = supersede(saga, index, step(saga, worked));
+  let events = passed_events(number, &saga.chapter[index].goal, &passed);
+  (passed, format!("passed chapter {}", number), events, 0, 0, false)
+}
+
+fn pass_held(saga: &Saga, state: State, place: usize) -> Applied {
+  let index = held_index(saga, &state.held[place]);
+  let held = without(&state.held, place);
+  let passed = supersede(saga, index, State { held, ..state });
+  let events = passed_events(index + 1, &saga.chapter[index].goal, &passed);
+  (passed, format!("passed chapter {}", index + 1), events, 0, 0, false)
+}
+
+// A user key presented for a held chapter: approve passes it, or for a held check starts a fresh check attempt in the
+// same write that consumes the key, and reject keeps the hold with the user's reason under a fresh key.
+fn open_hold(name: &str, stored: State, place: usize, hash: String, answer: Answer) -> Result<Unlocked, String> {
+  let saga = read_saga(&stored.saga)?;
+  let state = settle(&saga, stored)?;
+  let held = state.held[place].clone();
+  let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
+    return Err(format!("{} no longer holds the held entry {}; restore it", state.saga, held.id));
+  };
+  if fingerprint(&saga, entry, held.inner + 1) != held.work {
+    return Err(format!("chapter {} changed since its key was issued; run saga accept", held_index(&saga, &held) + 1));
+  }
+  refuse_running(&state)?;
+  let index = held_index(&saga, &held);
+  let number = state.attempts + 1;
+  let (state, outcome, events, code, keyless) = match answer {
+    Answer::Escalate(_) => return Err(String::from("a held chapter takes approve or reject")),
+    Answer::Approve if !matches!(saga.chapter[index].check, Check::Verdict {}) => {
+      let target = Target {
+        entry: held.id.clone(),
+        inner: held.inner,
+        fixing: None,
+        work: held.work.clone(),
+        whole: whole_work(&saga),
+      };
+      let mut consumed = state;
+      consumed.held[place].key = String::new();
+      let check = saga.chapter[index].check.clone();
+      let (id, launched, _) = issue(name, consumed, Gate::Retry, target, &check, Some(hash))?;
+      return Ok(Unlocked::Retry {
+        name: String::from(name),
+        id,
+        launched,
+        check,
+      });
+    }
+    Answer::Approve => {
+      let (passed, outcome, events, code, _, keyless) = pass_held(&saga, state, place);
+      (passed, outcome, events, code, keyless)
+    }
+    Answer::Reject(reason) => {
+      let mut kept = state;
+      kept.held[place].reason = reason.clone();
+      let published = publish_key(name, &saga, &mut kept.held[place]);
+      let event = format!("Sign-off rejected on chapter {}: {}", index + 1, reason);
+      (kept, format!("rejected chapter {}: {}", index + 1, reason), vec![event], if published { 0 } else { 2 }, !published)
+    }
+  };
+  let receipt = Receipt {
+    number,
+    hashes: vec![hash],
+    outcome,
+    code,
+    waiter: code,
+    keyless,
+  };
+  let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
+  write_state(name, &State { attempts: number, receipts, ..state })?;
+  record(name, &events);
+  Ok(Unlocked::Applied { name: String::from(name), receipt })
+}
+
+// Removes a receipt its waiter read, matching its attempt number and every key it consumed.
+fn acknowledge(name: &str, receipt: &Receipt) -> Result<(), String> {
+  let state = read_state(name)?;
+  let receipts: Vec<Receipt> = state.receipts.iter().filter(|kept| kept.number != receipt.number || kept.hashes != receipt.hashes).cloned().collect();
+  if receipts.len() == state.receipts.len() {
+    return Err(String::from("the result was lost to a restart"));
+  }
+  write_state(name, &State { receipts, ..state })?;
+  Ok(())
+}
+
+fn gate_word(gate: Gate) -> &'static str {
+  match gate {
+    Gate::Check | Gate::Retry => "check",
+    Gate::Review => "review",
+  }
+}
+
+// Refuses a write while a check or review of the saga runs, naming it.
+fn refuse_running(state: &State) -> Result<(), String> {
+  match &state.running {
+    Some(attempt) => Err(format!("a {} of {} is running; wait for it to finish", gate_word(attempt.gate), state.saga)),
+    None => Ok(()),
+  }
+}
+
+fn review(chosen: Option<String>) -> Outcome {
+  use std::io::Write;
+  use std::os::unix::process::CommandExt;
+  let guard = lock()?;
   let Some(name) = pick(chosen)? else {
     return Err(String::from("no saga is in progress"));
   };
   let (saga, state) = load(&name)?;
-
+  refuse_running(&state)?;
   if state.complete {
     return Err(String::from("the saga has no active chapter"));
   }
-
-  if !matches!(saga.chapter[state.at].check, Check::Verdict {}) {
-    return Err(format!("chapter {} is not checked by a verdict", state.at + 1));
+  let chapter = &saga.chapter[state.at];
+  let number = state.at + 1;
+  if !matches!(chapter.check, Check::Verdict {}) || chapter.by_user {
+    return Err(format!("chapter {} is not a review gate", number));
+  }
+  if let Some(index) = state.fixing {
+    return Err(format!("chapter {} is on fix step {}; run saga advance until its steps pass", number, index + 1));
+  }
+  let open = state.findings.iter().filter(|finding| !finding.resolved).count();
+  if open > 0 {
+    return Err(format!("{} findings are open; fix each and run saga resolve <k> before the next review", open));
   }
 
-  // A clean verdict ends any fix steps, returning the chapter to its review; a dirty one keeps the current step.
-  let fixing = if clean { None } else { state.fixing };
-  let dirty = format!("Dirty verdict on chapter {}: {}", state.at + 1, reason);
-  // A dirty verdict during fix steps stays in its round, so it replaces that round's findings rather than keeping them.
-  let replacing = !clean && state.fixing.is_some();
-  let findings = if replacing { split_findings(&reason) } else { Vec::new() };
-  let state = if replacing { state } else { keep_findings(state) };
-  let recorded = State {
-    verdict: Some(Verdict { clean, reason }),
-    fixing,
-    findings,
-    ..state
+  let id = fresh_id()?;
+  let mut command = Command::new("sh");
+  command.args(["-c", "read _released; exec sh -c \"$1\"", "sh", &saga.reviewer]).process_group(0);
+  let spawned = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+  let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", saga.reviewer, error))?;
+  let state = with_checkpoint(&name, state)?;
+  let attempt_number = state.attempts + 1;
+  let attempt = Attempt {
+    number: attempt_number,
+    gate: Gate::Review,
+    hash: hash_key(&id),
+    entry: state.entry.clone().unwrap_or_default(),
+    inner: state.inner.unwrap_or_default(),
+    fixing: None,
+    work: state.worked.clone().unwrap_or_default(),
+    whole: whole_work(&saga),
+    started: now_millis(),
+    supervisor: own_identity()?,
+    runner: identity(child.id()),
+    consumed: None,
   };
-  write_state(&name, &recorded)?;
-  if !clean {
-    record(&name, &[dirty]);
+  let run = state.run;
+  write_state(
+    &name,
+    &State {
+      attempts: attempt_number,
+      running: Some(attempt),
+      ..state
+    },
+  )?;
+  drop(guard);
+
+  let brief = brief(&saga, number, &id);
+  if let Some(mut released) = child.stdin.take() {
+    let _ = released.write_all(format!("\n{}", brief).as_bytes());
   }
-  print_after(&saga, &recorded, &name)?;
-  Ok(0)
+  let started = now_millis();
+  let receipt = loop {
+    let _ = child.try_wait();
+    let Ok(now) = read_state(&name) else { return Err(String::from("the result was lost to a restart")) };
+    if now.run != run {
+      return Err(String::from("the result was lost to a restart"));
+    }
+    if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == attempt_number) {
+      break found.clone();
+    }
+    if past_deadline(started, now_millis(), REVIEW_TIMEOUT) {
+      stop_group(child.id());
+      let _ = child.wait();
+      let guard = lock()?;
+      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, Answer::Reject(String::from("review timed out"))) {
+        break receipt;
+      }
+      continue;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+  };
+
+  let guard = lock()?;
+  acknowledge(&name, &receipt)?;
+  drop(guard);
+  println!("{}", receipt.outcome);
+  let (fresh, after) = load(&name)?;
+  print_saga(&fresh, &after, &name)?;
+  if lifecycle(&after) == Lifecycle::Complete {
+    print_after(&fresh, &after, &name)?;
+  }
+  if receipt.keyless {
+    return Err(String::from(NO_KEY_FOLDER));
+  }
+  Ok(receipt.waiter)
 }
 
-// The saga a `--chapter` command acts on: the one named, or else the one started saga holding any chapter.
-fn pick_held(chosen: Option<String>) -> Result<String, String> {
-  if let Some(name) = chosen {
-    check_started(&name)?;
-    return Ok(name);
+// What the reviewer reads on standard input, the chapter under review first and the unlock id on the last line.
+fn brief(saga: &Saga, number: usize, id: &str) -> String {
+  let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
+  let lines = [
+    format!("Review chapter {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
+    String::from("Read the work and run what you need, proving each finding against the code."),
+    String::from("Number each finding and open it with the path:line it concerns."),
+    String::from("Answer with saga unlock and the id below: approve, reject with your findings, or escalate with the reason only the user can decide."),
+    format!("unlock id: {}", id),
+  ];
+  format!("{}\n", lines.join("\n"))
+}
+
+fn unlock(id: &str, answer: Answer) -> Outcome {
+  let guard = lock()?;
+  let (name, receipt) = match unlock_key(&guard, id, answer)? {
+    Unlocked::Applied { name, receipt } | Unlocked::Replayed { name, receipt } => (name, receipt),
+    Unlocked::Retry { name, id, launched, check } => {
+      drop(guard);
+      let answer = run_runner(launched, &check);
+      let guard = lock()?;
+      let Unlocked::Applied { receipt, .. } = unlock_key(&guard, &id, answer)? else {
+        return Err(String::from("the retry's key opened no gate"));
+      };
+      acknowledge(&name, &receipt)?;
+      (name, receipt)
+    }
+  };
+  println!("{}", receipt.outcome);
+  if let Ok((saga, state)) = load(&name) {
+    print_after(&saga, &state, &name)?;
   }
-  let mut holding = Vec::new();
-  for name in started()? {
-    if !load(&name)?.1.held.is_empty() {
-      holding.push(name);
+  if receipt.keyless {
+    return Err(String::from(NO_KEY_FOLDER));
+  }
+  Ok(receipt.code)
+}
+
+// The user's unlock folder, or none when neither XDG_STATE_HOME nor HOME is set.
+fn key_folder() -> Option<PathBuf> {
+  registry_path().map(|registry| registry.with_file_name("unlock"))
+}
+
+// The folder holding this project's keys for one saga, under the user's unlock folder.
+fn saga_key_folder(name: &str) -> Option<PathBuf> {
+  let project = fs::canonicalize(".").ok()?;
+  let relative = project.strip_prefix("/").unwrap_or(&project).to_path_buf();
+  Some(key_folder()?.join(relative).join(name))
+}
+
+// A held chapter's key file, named for its entry and its number in the saga, the number the window shows it by.
+fn key_file(name: &str, saga: &Saga, held: &Held) -> Option<PathBuf> {
+  Some(saga_key_folder(name)?.join(format!("{}-{}", held.id, held_index(saga, held) + 1)))
+}
+
+// Writes a fresh user key for a held chapter to a private file, synced and renamed over the old one, and only then
+// stores its hash in the record, so the state never names a key no file carries.
+fn publish_key(name: &str, saga: &Saga, held: &mut Held) -> bool {
+  use std::io::Write;
+  use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+  let write = || -> Option<String> {
+    let path = key_file(name, saga, held)?;
+    let folder = path.parent()?;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).ok()?;
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).ok()?;
+    let id = fresh_id().ok()?;
+    let temporary = folder.join(format!(".{}.{}.tmp", held.id, std::process::id()));
+    // A file left at the temporary path keeps its own mode, so it goes first and the key lands in a new private file.
+    let _ = fs::remove_file(&temporary);
+    let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).ok()?;
+    file.write_all(id.as_bytes()).ok()?;
+    file.sync_all().ok()?;
+    fs::rename(&temporary, &path).ok()?;
+    Some(hash_key(&id))
+  };
+  match write() {
+    Some(hash) => {
+      held.key = hash;
+      true
+    }
+    None => {
+      held.key = String::new();
+      false
     }
   }
-  match holding.as_slice() {
-    [only] => Ok(only.clone()),
-    [] => Err(String::from("no started saga holds a chapter")),
-    _ => Err(format!("several sagas hold chapters: {}; name one with --saga", holding.join(", "))),
+}
+
+fn key_matches(name: &str, saga: &Saga, held: &Held) -> bool {
+  let Some(path) = key_file(name, saga, held) else { return false };
+  !held.key.is_empty() && fs::read_to_string(path).is_ok_and(|id| hash_key(id.trim()) == held.key)
+}
+
+// Removes every key file of a saga, as when its run ends.
+fn retire_keys(name: &str) {
+  if let Some(folder) = saga_key_folder(name) {
+    let _ = fs::remove_dir_all(folder);
   }
 }
 
-// The place in `held` of the held chapter numbered `number` in saga status.
-fn held_target(saga: &Saga, state: &State, number: &str) -> Result<usize, String> {
-  let wanted: usize = number.parse().map_err(|_| format!("{} is not a chapter number", number))?;
-  if wanted == 0 || wanted > saga.chapter.len() {
-    return Err(format!("{} has no chapter {}", saga.name, number));
+// Reissues each held chapter's key whose file is missing, unreadable or mismatched, and removes key files no held
+// chapter names, so the user can always open a hold and no passed one keeps a key.
+fn repair_keys(name: &str, stored: State) -> Result<(), String> {
+  let retrying = stored.running.as_ref().filter(|attempt| attempt.gate == Gate::Retry).map(|attempt| (attempt.entry.clone(), attempt.inner));
+  if key_folder().is_none() {
+    let unpublished = stored.held.iter().any(|held| held.key.is_empty() && Some((held.id.clone(), held.inner)) != retrying);
+    return if unpublished { Err(String::from(NO_KEY_FOLDER)) } else { Ok(()) };
   }
-  state.held.iter().position(|held| held_index(saga, held) + 1 == wanted).ok_or_else(|| format!("chapter {} is not held", wanted))
+  // Without a readable saga no key file can be named, and the command reading it refuses on its own.
+  let Ok(saga) = read_saga(&stored.saga) else { return Ok(()) };
+  let mut held = stored.held.clone();
+  let mut changed = false;
+  let mut failed = false;
+  for record in held.iter_mut() {
+    if Some((record.id.clone(), record.inner)) == retrying || key_matches(name, &saga, record) {
+      continue;
+    }
+    if record.work.is_empty()
+      && let Some(entry) = saga.entries.iter().position(|found| found.id == record.id)
+    {
+      record.work = fingerprint(&saga, entry, record.inner + 1);
+    }
+    changed = true;
+    failed |= !publish_key(name, &saga, record);
+  }
+  let wanted: Vec<PathBuf> = held.iter().filter_map(|record| key_file(name, &saga, record)).collect();
+  if let Some(folder) = saga_key_folder(name)
+    && let Ok(entries) = fs::read_dir(folder)
+  {
+    for entry in entries.flatten() {
+      if !wanted.contains(&entry.path()) {
+        let _ = fs::remove_file(entry.path());
+      }
+    }
+  }
+  if changed {
+    write_state(name, &State { held, ..stored })?;
+  }
+  if failed { Err(String::from(NO_KEY_FOLDER)) } else { Ok(()) }
 }
 
-// Records a verdict on a held chapter: clean passes it, dirty keeps it held with the reason.
-fn verdict_held(chosen: Option<String>, number: &str, clean: bool, reason: String) -> Outcome {
-  let _lock = lock()?;
-  let name = pick_held(chosen)?;
-  let (saga, state) = load(&name)?;
-  let target = held_target(&saga, &state, number)?;
-  let index = held_index(&saga, &state.held[target]);
-  if !matches!(saga.chapter[index].check, Check::Verdict {}) {
-    return Err(format!("chapter {} is not checked by a verdict", index + 1));
+// Rejects an attempt whose supervising saga is gone, stopping its runner first, so a crashed check or review never
+// leaves the saga locked; a live one is left alone.
+fn recover(name: &str, stored: State) -> Result<State, String> {
+  let Some(attempt) = stored.running.clone() else { return Ok(stored) };
+  if alive(&attempt.supervisor) {
+    return Ok(stored);
   }
-  let goal = saga.chapter[index].goal.clone();
-  let dirty = format!("Dirty verdict on chapter {}: {}", index + 1, reason);
-  let held = if clean {
-    without(&state.held, target)
-  } else {
-    let mut kept = state.held.clone();
-    kept[target].verdict = Some(Verdict { clean, reason });
-    kept
-  };
-  let written = State { held, ..state };
-  let written = if clean { supersede(&saga, index, written) } else { written };
-  write_state(&name, &written)?;
-  let events = if clean { passed_events(index + 1, &goal, &written) } else { vec![dirty] };
-  record(&name, &events);
-  print_after(&saga, &written, &name)?;
-  Ok(0)
+  if let Some(runner) = &attempt.runner
+    && alive(runner)
+  {
+    stop_group(runner.pid);
+  }
+  let reason = format!("{} interrupted", gate_word(attempt.gate));
+  settle_attempt(name, stored, attempt, Answer::Reject(reason))?;
+  read_state(name)
 }
 
-// Runs a held chapter's own check again, against its own verdict, and passes it on success.
-fn advance_held(chosen: Option<String>, number: &str) -> Outcome {
-  let name = pick_held(chosen)?;
-  let before = read_state(&name)?;
-  let (saga, state) = load(&name)?;
-  let target = held_target(&saga, &state, number)?;
-  let index = held_index(&saga, &state.held[target]);
-  let own = State {
-    verdict: state.held[target].verdict.clone(),
-    ..state.clone()
-  };
-  if let Err(why) = run_check(&saga.chapter[index].check, &own, &name) {
-    println!("not yet: {}", why);
-    print_after(&saga, &state, &name)?;
-    return Ok(1);
+// The upkeep every command taking the lock runs first, for every started saga.
+fn maintain() {
+  let Ok(names) = started() else { return };
+  for name in names {
+    let Ok(stored) = read_state(&name) else { continue };
+    if stored.chapter.is_some() {
+      continue;
+    }
+    match recover(&name, stored) {
+      Ok(recovered) => {
+        if let Err(problem) = repair_keys(&name, recovered) {
+          warn(problem);
+        }
+      }
+      Err(problem) => warn(problem),
+    }
   }
-
-  let (_lock, _) = unchanged(&name, &before, &saga)?;
-  let goal = saga.chapter[index].goal.clone();
-  let written = supersede(&saga, index, State { held: without(&state.held, target), ..state });
-  write_state(&name, &written)?;
-  record(&name, &passed_events(index + 1, &goal, &written));
-  println!("passed chapter {}", index + 1);
-  print_after(&saga, &written, &name)?;
-  Ok(0)
 }
 
-// Takes the lock after a check ran, refusing when the state or saga changed meanwhile: a check can run for minutes, a
-// verdict recorded meanwhile is the newer word, and an edited saga could make the successor worked out the wrong one.
-// Returns the saga as read now, whose guidance may have changed without changing its work.
-fn unchanged(name: &str, before: &State, saga: &Saga) -> Result<(fs::File, Saga), String> {
-  let held = lock()?;
-  if &read_state(name)? != before {
-    return Err(String::from("the saga changed while the check ran"));
+// A fresh one-time id: 128 random bits from the kernel, as hex.
+fn fresh_id() -> Result<String, String> {
+  use std::io::Read;
+  let mut bytes = [0u8; 16];
+  let mut random = fs::File::open("/dev/urandom").map_err(|error| format!("cannot read /dev/urandom: {}", error))?;
+  random.read_exact(&mut bytes).map_err(|error| format!("cannot read /dev/urandom: {}", error))?;
+  Ok(bytes.iter().map(|byte| format!("{:02x}", byte)).collect())
+}
+
+fn hash_key(id: &str) -> String {
+  use sha2::Digest;
+  sha2::Sha256::digest(id.as_bytes()).iter().map(|byte| format!("{:02x}", byte)).collect()
+}
+
+fn now_millis() -> u64 {
+  SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
+}
+
+fn boot_id() -> String {
+  fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|id| id.trim().to_string()).unwrap_or_default()
+}
+
+// A process's start time in clock ticks since boot, field 22 of /proc/<pid>/stat, read after the command name.
+fn start_time(pid: u32) -> Option<u64> {
+  let stat = fs::read_to_string(format!("/proc/{}/stat", pid)).ok()?;
+  let (_, after) = stat.rsplit_once(')')?;
+  after.split_whitespace().nth(19)?.parse().ok()
+}
+
+fn identity(pid: u32) -> Option<Identity> {
+  Some(Identity {
+    pid,
+    start: start_time(pid)?,
+    boot: boot_id(),
+  })
+}
+
+fn own_identity() -> Result<Identity, String> {
+  identity(std::process::id()).ok_or_else(|| String::from("cannot read this process's start time from /proc"))
+}
+
+fn alive(identity: &Identity) -> bool {
+  identity.boot == boot_id() && start_time(identity.pid) == Some(identity.start)
+}
+
+// Kills a runner's whole process group, which it leads.
+// Whether a child has exited, leaving it unreaped so its pid, and the group id it leads, cannot be reused yet.
+fn exited_unreaped(pid: u32) -> bool {
+  let id: libc::id_t = pid;
+  // SAFETY: waitid writes only into the zeroed siginfo it is given, and WNOWAIT leaves the child to be reaped later.
+  unsafe {
+    let mut info: libc::siginfo_t = std::mem::zeroed();
+    libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0 && info.si_pid() != 0
   }
-  let fresh = read_saga(&before.saga)?;
-  if &fresh != saga {
-    return Err(format!("{} changed while the check ran; run saga advance again", before.saga));
+}
+
+fn stop_group(pid: u32) {
+  let Ok(group) = i32::try_from(pid) else { return };
+  // SAFETY: kill takes plain integers and touches no memory of this process.
+  unsafe {
+    libc::kill(-group, libc::SIGKILL);
   }
-  Ok((held, fresh))
 }
 
 fn without(held: &[Held], target: usize) -> Vec<Held> {
@@ -924,7 +1609,7 @@ fn status(chosen: Option<String>, marks: bool) -> Outcome {
   for (index, name) in names.iter().enumerate() {
     let (saga, state) = load(name)?;
     if marks {
-      print_marks(&saga, name);
+      print_marks(&saga, &state, name);
     } else {
       if index > 0 {
         println!();
@@ -942,10 +1627,15 @@ fn status(chosen: Option<String>, marks: bool) -> Outcome {
   Ok(0)
 }
 
-// One line per chapter: `gate` for a check saga runs itself, `free-form` for a verdict, which rests on someone's word.
-fn print_marks(saga: &Saga, name: &str) {
+// One line per chapter naming its gate, a held chapter's being the user's, whose key alone opens it.
+fn print_marks(saga: &Saga, state: &State, name: &str) {
+  let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
   for (index, chapter) in saga.chapter.iter().enumerate() {
-    let mark = if matches!(chapter.check, Check::Verdict {}) { "free-form" } else { "gate" };
+    let mark = match &chapter.check {
+      _ if held.contains(&index) || chapter.by_user => "user",
+      Check::Verdict {} => "review",
+      Check::Command { .. } | Check::File { .. } => "check",
+    };
     println!("{} {} {}", name, index + 1, mark);
   }
 }
@@ -1096,6 +1786,8 @@ const LIBRARY: [(&str, &str); 16] = [
   ("ui-tweak", include_str!("../sagas/ui-tweak.toml")),
 ];
 
+const REVIEWER: &str = include_str!("reviewer.sh");
+
 fn init() -> Outcome {
   fs::create_dir_all("sagas").map_err(|error| format!("cannot create sagas: {}", error))?;
   for (name, text) in LIBRARY {
@@ -1107,17 +1799,35 @@ fn init() -> Outcome {
     fs::write(&path, text).map_err(|error| format!("cannot write {}: {}", path, error))?;
     println!("wrote {}", path);
   }
+  write_reviewer()?;
   print_lines(hint_lines("saga start <name> begins one of the sagas in sagas/", &[]));
   Ok(0)
+}
+
+// Writes the bundled default reviewer to scripts/review, executable, keeping one the project already has.
+fn write_reviewer() -> Result<(), String> {
+  use std::os::unix::fs::PermissionsExt;
+  let path = "scripts/review";
+  if Path::new(path).exists() {
+    println!("kept {}", path);
+    return Ok(());
+  }
+  fs::create_dir_all("scripts").map_err(|error| format!("cannot create scripts: {}", error))?;
+  fs::write(path, REVIEWER).map_err(|error| format!("cannot write {}: {}", path, error))?;
+  fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(|error| format!("cannot make {} executable: {}", path, error))?;
+  println!("wrote {}", path);
+  Ok(())
 }
 
 fn drop_saga(name: &str, force: bool) -> Outcome {
   let _lock = lock()?;
   check_started(name)?;
+  refuse_running(&read_state(name)?)?;
   if !force && lifecycle(&load(name)?.1) != Lifecycle::Complete {
     return Err(format!("{} is not complete; finish it or drop it with --force", name));
   }
   fs::remove_file(state_path(name)).map_err(|error| format!("cannot remove {}: {}", state_path(name), error))?;
+  retire_keys(name);
   match fs::remove_file(history_path(name)) {
     Err(error) if error.kind() != std::io::ErrorKind::NotFound => warn(format!("cannot remove {}: {}", history_path(name), error)),
     _ => {}
@@ -1208,6 +1918,9 @@ fn accept(chosen: Option<String>, yes: bool) -> Outcome {
     },
   };
   let stored = read_state(&name)?;
+  if yes {
+    refuse_running(&stored)?;
+  }
   let saga = read_saga(&stored.saga)?;
   if settle(&saga, stored.clone()).is_ok() {
     println!("nothing to accept");
@@ -1246,14 +1959,28 @@ fn accept(chosen: Option<String>, yes: bool) -> Outcome {
   settle(&saga, accepted.clone())?;
 
   let word = if yes { "accepted" } else { "changed" };
+  let mut keyless = false;
   if yes {
-    write_state(&name, &accepted)?;
+    // A held chapter whose own work changed gets a fresh key, so a press from an old window cannot pass the new work.
+    let mut rekeyed = accepted;
+    for held in rekeyed.held.iter_mut() {
+      let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else { continue };
+      let work = fingerprint(&saga, entry, held.inner + 1);
+      if work != held.work {
+        held.work = work;
+        keyless |= !publish_key(&name, &saga, held);
+      }
+    }
+    write_state(&name, &rekeyed)?;
   }
   for entry in changed {
     let first = saga.entries[entry].first;
     println!("{} {}. {}", word, first + 1, saga.chapter[first].goal);
   }
   print_lines(hint_lines(ACCEPT_HINT, &[]));
+  if keyless {
+    return Err(String::from(NO_KEY_FOLDER));
+  }
   Ok(if yes { 0 } else { 1 })
 }
 
@@ -1264,6 +1991,7 @@ fn resolve_finding(chosen: Option<String>, number: &str) -> Outcome {
     return Err(String::from("no saga is in progress"));
   };
   let (saga, state) = load(&name)?;
+  refuse_running(&state)?;
   let wanted: usize = number.parse().map_err(|_| format!("{} is not a finding number", number))?;
   let Some(place) = wanted.checked_sub(1).filter(|place| *place < state.findings.len()) else {
     return Err(format!("the active chapter holds no finding {}", wanted));
@@ -1326,6 +2054,7 @@ fn reshape(chosen: Option<String>, edit: impl Fn(&Saga, &State, Vec<toml_edit::T
     return Err(String::from("every started saga is complete; name one with --saga"));
   };
   let (saga, state) = load(&name)?;
+  refuse_running(&state)?;
   let text = fs::read_to_string(&state.saga).map_err(|error| format!("cannot read {}: {}", state.saga, error))?;
   let mut document: toml_edit::DocumentMut = text.parse().map_err(|error| format!("{} is not valid TOML: {}", state.saga, error))?;
   let Some(chapters) = document["chapter"].as_array_of_tables_mut() else {
@@ -1350,7 +2079,7 @@ fn reshape(chosen: Option<String>, edit: impl Fn(&Saga, &State, Vec<toml_edit::T
     chapters.push(table);
   }
   let written = document.to_string();
-  saga_from(&state.saga, &written)?;
+  let reshaped_saga = saga_from(&state.saga, &written)?;
 
   let renamed = |id: String| match stamped.iter().find(|(position, _)| position.clone() == id) {
     Some((_, stamp)) => stamp.clone(),
@@ -1393,6 +2122,14 @@ fn reshape(chosen: Option<String>, edit: impl Fn(&Saga, &State, Vec<toml_edit::T
     ..state
   };
   write_file(&restamped.saga, &written)?;
+  // A held chapter's key file is named for its entry's id, so it moves with the id the stamp gave it.
+  for (old, new) in state.held.iter().zip(&restamped.held) {
+    if let (Some(from), Some(to)) = (key_file(&name, &saga, old), key_file(&name, &reshaped_saga, new))
+      && from != to
+    {
+      let _ = fs::rename(from, to);
+    }
+  }
   write_state(&name, &restamped)?;
   Ok(0)
 }
@@ -1524,45 +2261,6 @@ fn move_old_state() -> Result<(), String> {
   fs::rename(OLD_STATE, &target).map_err(|error| format!("cannot move {} to {}: {}", OLD_STATE, target, error))
 }
 
-fn run_check(check: &Check, state: &State, name: &str) -> Result<(), String> {
-  match check {
-    Check::Command { run, expect, output } => {
-      let mut command = Command::new("sh");
-      command.arg("-c").arg(run).env("SAGA_STATE", state_path(name));
-      let ran = match output {
-        Some(_) => command.stderr(Stdio::inherit()).output().map(|ran| (ran.status, Some(ran.stdout))),
-        None => command.status().map(|status| (status, None)),
-      };
-      let (status, printed) = ran.map_err(|error| format!("could not run `{}`: {}", run, error))?;
-      let met = match expect {
-        Expect::Pass => status.success(),
-        Expect::Fail => !status.success(),
-      };
-      let exited = format!("`{}` exited with {}, expected {}", run, status, describe_expect(expect));
-      let (Some(wanted), Some(printed)) = (output, printed) else { return if met { Ok(()) } else { Err(exited) } };
-      let actual = String::from_utf8_lossy(&printed);
-      let actual = actual.trim_end();
-      let compared = format!("expected output {}, got {}", wanted, actual);
-      if !met {
-        return Err(format!("{}\n{}", exited, compared));
-      }
-      if actual == wanted { Ok(()) } else { Err(format!("`{}` printed other output\n{}", run, compared)) }
-    }
-    Check::File { path } => {
-      if Path::new(path).is_file() {
-        Ok(())
-      } else {
-        Err(format!("{} is not a file", path))
-      }
-    }
-    Check::Verdict {} => match &state.verdict {
-      None => Err(String::from("no verdict is recorded; a reviewer runs `saga verdict`")),
-      Some(verdict) if verdict.clean => Ok(()),
-      Some(verdict) => Err(format!("the reviewer's verdict is dirty: {}", verdict.reason)),
-    },
-  }
-}
-
 fn print_chapter(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
   let chapter = &saga.chapter[state.at];
   let place = format!("{}: chapter {} of {}", saga.name, state.at + 1, saga.chapter.len());
@@ -1576,6 +2274,9 @@ fn print_chapter(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
       chapter
     }
   };
+  if let Some(attempt) = state.running.as_ref().filter(|attempt| attempt.gate != Gate::Retry) {
+    println!("running: {}", gate_word(attempt.gate));
+  }
   if state.rejected > 0 {
     println!("round: {}", state.rejected + 1);
   }
@@ -1583,9 +2284,6 @@ fn print_chapter(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
   println!("check: {}", describe_check(&working.check));
   for (index, finding) in state.findings.iter().enumerate() {
     println!("finding: {}. {} ({})", index + 1, finding.text, if finding.resolved { "resolved" } else { "open" });
-  }
-  if let Some(Verdict { clean: false, reason }) = &state.verdict {
-    println!("dirty verdict: {}", reason);
   }
   print_guide(saga, state, name)
 }
@@ -1598,53 +2296,41 @@ fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
     None => chapter,
   };
   let open = state.findings.iter().any(|finding| !finding.resolved);
-  let dirty = Some(Verdict { clean: false, reason: String::new() });
-  let (hint, donts, next) = match (&working.check, state.fixing, open) {
+  let (hint, donts) = match (&working.check, state.fixing, open) {
     (Check::Verdict {}, None, true) => (
-      String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved hand the work back to your reviewer"),
-      vec![String::from("resolve a finding you have not fixed"), String::from(NO_SELF_VERDICT)],
-      String::from("fix each open finding, then run saga resolve <k> for it"),
+      String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga review again"),
+      vec![String::from("resolve a finding you have not fixed")],
     ),
-    (Check::Verdict {}, _, _) if !state.findings.is_empty() => (String::from(HAND_OFF), vec![String::from(NO_SELF_VERDICT)], next_action(working, &dirty)),
-    (Check::Verdict {}, _, _) if matches!(state.verdict, Some(Verdict { clean: true, .. })) => (String::from(CLEAN_HINT), Vec::new(), next_action(working, &state.verdict)),
-    (Check::Verdict {}, _, _) if working.by_user && state.verdict.is_none() => (
-      String::from("this chapter waits on the user's own verdict, which no reviewer records"),
-      vec![String::from(NO_SELF_VERDICT)],
-      next_action(working, &state.verdict),
-    ),
-    (Check::Verdict {}, _, _) => (String::from(HAND_OFF), vec![String::from(NO_SELF_VERDICT)], next_action(working, &state.verdict)),
+    (Check::Verdict {}, _, _) if working.by_user => (String::from("this chapter waits on the user's own sign-off, given with the window's buttons"), Vec::new()),
+    (Check::Verdict {}, _, _) => (String::from(HAND_OFF), Vec::new()),
     (Check::Command { .. } | Check::File { .. }, _, _) => (
       format!("saga advance runs this check itself, so the chapter passes only once its check holds: {}", describe_check(&working.check)),
       vec![String::from("edit the saga file or its check to make it pass")],
-      next_action(working, &state.verdict),
     ),
   };
+  let next = next_action(working, open && state.fixing.is_none());
   let mut lines = hint_lines(&hint, &donts);
   lines.push(format!("next: {}", next));
   print_named(lines, name)
 }
 
 // The chapter's own text for its state, or else saga's built-in one.
-fn next_action(chapter: &Chapter, verdict: &Option<Verdict>) -> String {
+fn next_action(chapter: &Chapter, open: bool) -> String {
   let texts = &chapter.texts;
-  let (written, built_in) = match (&chapter.check, verdict) {
-    (Check::Verdict {}, None) if chapter.by_user => (&texts.next_review, "show the user the work, then run saga advance, which holds this chapter for the user's verdict"),
-    (Check::Verdict {}, None) => (&texts.next_review, "ask your reviewer to run saga verdict, never recording a verdict yourself, then run saga advance"),
-    (Check::Verdict {}, Some(verdict)) if verdict.clean => (&texts.next_clean, "run saga advance"),
-    (Check::Verdict {}, Some(_)) => (
-      &texts.next_dirty,
-      "address the reviewer's reason, then ask your reviewer to review again, never recording a verdict yourself, then run saga advance",
-    ),
+  let (written, built_in) = match (&chapter.check, open) {
+    (Check::Verdict {}, true) => (&texts.next_dirty, "fix each open finding, then run saga resolve <k> for it"),
+    (Check::Verdict {}, false) if chapter.by_user => (&texts.next_review, "show the user the work, then run saga advance, which holds this chapter for the user's sign-off"),
+    (Check::Verdict {}, false) => (&texts.next_review, "run saga review, which hands the work to your reviewer and waits for its unlock"),
     (Check::Command { .. } | Check::File { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
   };
   written.clone().unwrap_or_else(|| String::from(built_in))
 }
 
-// Names the saga in every `saga advance`, `saga verdict` and `saga resolve` a text gives that names none yet.
+// Names the saga in every `saga advance`, `saga review`, `saga resolve` and `saga accept` a text gives that names none yet.
 fn with_saga(text: &str, name: &str) -> String {
   let flag = format!(" --saga {}", shell_quoted(name));
   let mut named = String::from(text);
-  for command in ["saga advance", "saga verdict", "saga resolve", "saga accept"] {
+  for command in ["saga advance", "saga review", "saga resolve", "saga accept"] {
     let pieces: Vec<&str> = named.split(command).collect();
     let mut joined = String::from(pieces[0]);
     for piece in &pieces[1..] {
@@ -1673,7 +2359,7 @@ fn describe_check(check: &Check) -> String {
     Check::Command { run, expect, output: None } => format!("command `{}` must {}", run, describe_expect(expect)),
     Check::Command { run, expect, output: Some(output) } => format!("command `{}` must {} and print {}", run, describe_expect(expect), output),
     Check::File { path } => format!("file {} must exist", path),
-    Check::Verdict {} => String::from("verdict clean from a reviewer"),
+    Check::Verdict {} => String::from("an approving unlock from its opener"),
   }
 }
 
@@ -1708,7 +2394,7 @@ fn read_saga(path: &str) -> Result<Saga, String> {
 
 // Reads a saga from text, so a reorganizing command can check its edit before writing it.
 fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
-  let (name, spliced) = splice(path, text, Vec::new())?;
+  let (name, reviewer, spliced) = splice(path, text, Vec::new())?;
   let mut chapter = Vec::new();
   let mut entries = Vec::new();
   for (index, (id, group, resolves, chapters)) in spliced.into_iter().enumerate() {
@@ -1739,15 +2425,16 @@ fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
     });
     chapter.extend(chapters);
   }
-  Ok(Saga { name, chapter, entries })
+  let reviewer = reviewer.unwrap_or_else(|| String::from("scripts/review"));
+  Ok(Saga { name, reviewer, chapter, entries })
 }
 
 // One top-level entry as spliced: its written id, the label of the group it starts, and its chapters.
 type Spliced = (Option<String>, Option<String>, Option<String>, Vec<Chapter>);
 
-// Returns a saga file's name and its top-level entries, each included saga spliced in.
+// Returns a saga file's name, its reviewer and its top-level entries, each included saga spliced in.
 // `open` holds the files being spliced right now, so a file meeting itself again is a cycle.
-fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spliced>), String> {
+fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Option<String>, Vec<Spliced>), String> {
   let file: SagaFile = toml::from_str(text).map_err(|error| format!("{} is not a valid saga: {}", path, error))?;
   if file.chapter.is_empty() {
     return Err(format!("{} has no chapters", path));
@@ -1774,7 +2461,7 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
       (Some(other), _) => return Err(format!("chapter {} of {} holds by = \"{}\"; the only value is \"user\"", number, path, other)),
     };
     check_texts(&entry.texts, path)?;
-    let written = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_clean, &entry.texts.next_dirty];
+    let written = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
     let holds_text = written.iter().any(|text| text.is_some());
     match (entry.saga, entry.goal, entry.check) {
       (Some(included), None, None) => {
@@ -1786,12 +2473,12 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
       }
       (None, Some(goal), Some(check)) => {
         let is_verdict = matches!(check, Check::Verdict {});
-        let review_text = entry.texts.next_review.is_some() || entry.texts.next_clean.is_some() || entry.texts.next_dirty.is_some();
+        let review_text = entry.texts.next_review.is_some() || entry.texts.next_dirty.is_some();
         if is_verdict && entry.texts.next.is_some() {
-          return Err(format!("chapter {} of {} holds next, which a verdict chapter takes as next_review, next_clean and next_dirty", number, path));
+          return Err(format!("chapter {} of {} holds next, which a verdict chapter takes as next_review and next_dirty", number, path));
         }
         if !is_verdict && review_text {
-          return Err(format!("chapter {} of {} holds a next_review, next_clean or next_dirty, which only a verdict chapter takes", number, path));
+          return Err(format!("chapter {} of {} holds a next_review or next_dirty, which only a verdict chapter takes", number, path));
         }
         let steps = match entry.on_dirty {
           None => Vec::new(),
@@ -1802,7 +2489,6 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
         let texts = Texts {
           next: entry.texts.next.or(file.texts.next.clone()),
           next_review: entry.texts.next_review.or(file.texts.next_review.clone()),
-          next_clean: entry.texts.next_clean.or(file.texts.next_clean.clone()),
           next_dirty: entry.texts.next_dirty.or(file.texts.next_dirty.clone()),
         };
         entries.push((entry.id, entry.label, entry.resolves, vec![Chapter { goal, check, by_user, steps, texts }]));
@@ -1811,14 +2497,14 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
     }
   }
 
-  Ok((file.name, entries))
+  Ok((file.name, file.reviewer, entries))
 }
 
 // Every chapter of an included saga, spliced.
 fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<(String, Vec<Chapter>), String> {
   let included_path = resolve(included);
   let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
-  let (name, included_entries) = splice(&included_path, &included_text, inside)?;
+  let (name, _, included_entries) = splice(&included_path, &included_text, inside)?;
   let chapters = included_entries.into_iter().flat_map(|(_, _, _, chapters)| chapters).collect();
   Ok((name, chapters))
 }
@@ -1836,7 +2522,7 @@ fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
 
 // A text holding a newline would break every reader of the one-line `next:`.
 fn check_texts(texts: &Texts, path: &str) -> Result<(), String> {
-  let written = [&texts.next, &texts.next_review, &texts.next_clean, &texts.next_dirty];
+  let written = [&texts.next, &texts.next_review, &texts.next_dirty];
   if written.iter().any(|text| text.as_deref().is_some_and(|line| line.contains('\n'))) {
     return Err(format!("{} holds a next text with a newline, which must stay one line", path));
   }
@@ -1861,12 +2547,42 @@ fn lock() -> Result<fs::File, String> {
   let opened = fs::OpenOptions::new().create(true).truncate(false).write(true).open(LOCK_FILE);
   let file = opened.map_err(|error| format!("cannot open {}: {}", LOCK_FILE, error))?;
   file.lock().map_err(|error| format!("cannot lock {}: {}", LOCK_FILE, error))?;
+  maintain();
   Ok(file)
 }
 
-fn write_state(name: &str, state: &State) -> Result<(), String> {
-  let text = toml::to_string(state).map_err(|error| error.to_string())?;
-  write_file(&state_path(name), &text)
+// Writes a saga's state by rename, selecting a fresh work checkpoint first whenever the work it stands on changed.
+fn write_state(name: &str, state: &State) -> Result<State, String> {
+  let written = with_checkpoint(name, state.clone())?;
+  let text = toml::to_string(&written).map_err(|error| error.to_string())?;
+  write_file(&state_path(name), &text)?;
+  Ok(written)
+}
+
+// The work a checkpoint dates: the run, the active chapter, its fix step and its round.
+fn work_target(state: &State) -> (u64, bool, Option<String>, Option<usize>, Option<usize>, usize) {
+  (state.run, state.complete, state.entry.clone(), state.inner, state.fixing, state.rejected)
+}
+
+// Gives a state its work checkpoint: the stored one while the work stands, a fresh one once it changes, and for a
+// state from before checkpoints one dated to the state file's own time.
+fn with_checkpoint(name: &str, state: State) -> Result<State, String> {
+  let stored = read_state(name).ok();
+  let same_work = stored.as_ref().is_some_and(|old| work_target(old) == work_target(&state));
+  let kept = stored.as_ref().and_then(|old| old.checkpoint.clone()).filter(|_| same_work);
+  if let Some(checkpoint) = kept.filter(|path| Path::new(path).is_file()) {
+    return Ok(State { checkpoint: Some(checkpoint), ..state });
+  }
+  let dated = match (same_work, fs::metadata(state_path(name)).and_then(|found| found.modified())) {
+    (true, Ok(modified)) => modified,
+    _ => SystemTime::now(),
+  };
+  fs::create_dir_all(CHECKPOINTS).map_err(|error| format!("cannot create {}: {}", CHECKPOINTS, error))?;
+  let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos();
+  let path = format!("{}/{}-{}", CHECKPOINTS, name, stamp);
+  let file = fs::File::create(&path).map_err(|error| format!("cannot write {}: {}", path, error))?;
+  file.set_modified(dated).map_err(|error| format!("cannot date {}: {}", path, error))?;
+  Ok(State { checkpoint: Some(path), ..state })
 }
 
 // Reads a saga and its state and works out the active chapter from the state's ids and fingerprints,
@@ -1940,7 +2656,7 @@ fn settle(saga: &Saga, stored: State) -> Result<State, String> {
       held: stored.held.iter().filter(|held| Some(held.id.clone()) != displaced).cloned().collect(),
       rounds: stored.rounds.iter().filter(|record| Some(record.id.clone()) != displaced).cloned().collect(),
       kept: stored.kept.iter().filter(|round| Some(round.id.clone()) != displaced).cloned().collect(),
-      verdict: None,
+      running: None,
       failures: 0,
       rejected: 0,
       fixing: None,
@@ -1997,12 +2713,11 @@ fn passed_entry(saga: &Saga, entry: usize) -> Passed {
   }
 }
 
-// Unlocks the chapter after the active one, clearing the verdict, the failure count, the round and any fix step, so none carries over.
+// Unlocks the chapter after the active one, clearing the failure count, the round and any fix step, so none carries over.
 fn step(saga: &Saga, state: State) -> State {
   let entry = state.passed.len();
   let inner = state.inner.unwrap_or_default() + 1;
   let cleared = State {
-    verdict: None,
     failures: 0,
     rejected: 0,
     fixing: None,
@@ -2066,6 +2781,12 @@ fn fingerprint(saga: &Saga, entry: usize, count: usize) -> String {
   format!("{:016x}", hash)
 }
 
+// Every entry's id and fingerprint together, so an edit anywhere in the saga's work changes it, while guidance does not.
+fn whole_work(saga: &Saga) -> String {
+  let entries: Vec<String> = (0..saga.entries.len()).map(|entry| format!("{} {}", saga.entries[entry].id, fingerprint(saga, entry, saga.entries[entry].count))).collect();
+  hash_key(&entries.join("\n"))
+}
+
 fn check_fields(check: &Check) -> Vec<String> {
   match check {
     Check::Command { run, expect, output } => {
@@ -2079,5 +2800,44 @@ fn check_fields(check: &Check) -> Vec<String> {
     }
     Check::File { path } => vec![String::from("file"), path.clone()],
     Check::Verdict {} => vec![String::from("verdict")],
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::time::Duration;
+
+  #[test]
+  fn a_check_that_ran_meets_the_exit_it_expects() {
+    assert!(check_met(Some(true), &Expect::Pass));
+    assert!(check_met(Some(false), &Expect::Fail));
+  }
+
+  #[test]
+  fn a_check_that_ran_misses_the_exit_it_does_not_expect() {
+    assert!(!check_met(Some(false), &Expect::Pass));
+    assert!(!check_met(Some(true), &Expect::Fail));
+  }
+
+  #[test]
+  fn a_check_that_never_finished_meets_no_expectation_not_even_fail() {
+    assert!(!check_met(None, &Expect::Pass));
+    assert!(!check_met(None, &Expect::Fail));
+  }
+
+  #[test]
+  fn a_deadline_is_past_once_the_limit_has_elapsed() {
+    assert!(past_deadline(1_000, 2_000, Duration::from_millis(1_000)));
+  }
+
+  #[test]
+  fn a_deadline_is_not_past_one_millisecond_before_the_limit() {
+    assert!(!past_deadline(1_000, 1_999, Duration::from_millis(1_000)));
+  }
+
+  #[test]
+  fn a_clock_behind_the_start_is_not_past_the_deadline() {
+    assert!(!past_deadline(2_000, 1_000, Duration::from_millis(1)));
   }
 }

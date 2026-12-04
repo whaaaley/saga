@@ -2,8 +2,8 @@
 // findings under it.
 
 use crate::{
-  BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, FREE_FORM_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, RED, SPINNER_PATH, Step, StepLabel,
-  TEXT, UNCHECKED_PATH, locked,
+  BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, EYE_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, RED, SPINNER_PATH, Step,
+  StepLabel, TEXT, UNCHECKED_PATH, locked,
 };
 use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::time::Duration;
@@ -88,8 +88,9 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
 pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   let Some(mark) = mark else { return div().flex_none().size(px(ICON_SIZE)).into_any_element() };
   let path = match mark {
-    Mark::Gate => GATE_PATH,
-    Mark::FreeForm => FREE_FORM_PATH,
+    Mark::Check => GATE_PATH,
+    Mark::Review => EYE_PATH,
+    Mark::User => PERSON_PATH,
   };
   let glyph = svg().path(String::from(path)).size(px(size)).text_color(rgb(MUTED));
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
@@ -113,15 +114,17 @@ fn mark_column(mark: Option<Mark>) -> AnyElement {
 
 pub fn mark_meaning(mark: Mark) -> &'static str {
   match mark {
-    Mark::Gate => "Gate: a check saga runs itself passes the chapter",
-    Mark::FreeForm => "Free-form: the chapter rests on a verdict someone records",
+    Mark::Check => "Check gate: saga runs the check, and only the result it expects opens it",
+    Mark::Review => "Review gate: only the saga's reviewer holds its key",
+    Mark::User => "User gate: only you hold its key, pressed with Accept or Reject",
   }
 }
 
 pub fn mark_word(mark: Mark) -> &'static str {
   match mark {
-    Mark::Gate => "gate",
-    Mark::FreeForm => "free-form",
+    Mark::Check => "check gate",
+    Mark::Review => "review gate",
+    Mark::User => "user gate",
   }
 }
 

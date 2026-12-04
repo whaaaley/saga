@@ -1,6 +1,6 @@
 ---
 name: saga
-description: "Runs a saga, an ordered list of chapters each passed by a check, from the project's root: reading the active chapter with saga current, working toward its goal, passing it with saga advance, handing verdict chapters to a reviewer, and stopping only when held chapters wait on the user. Use when working a saga or epic, running saga current, advance, verdict, status or init, or when a chapter is blocked."
+description: "Runs a saga, an ordered list of chapters each passed by a check, from the project's root: reading the active chapter with saga current, working toward its goal, passing it with saga advance, handing review gates to the reviewer with saga review, and stopping only when held chapters wait on the user. Use when working a saga or epic, running saga current, advance, review, resolve, status or init, or when a chapter is blocked."
 ---
 
 Run every saga command yourself, never handing one to the user
@@ -24,9 +24,6 @@ Only a reviewer's verdict catches what a check cannot run, so work with no revie
 Gate a chapter on a command that proves its goal, adding `output` where what it prints is the proof, as `check = { kind = "command", run = "grep -c TODO src/main.rs", expect = "fail", output = "0" }`
 A command saga runs itself passes only on real work, where a goal checked by the agent's word passes on a claim
 
-Gate a review on the agent gate, `check = { kind = "command", run = "scripts/review", output = "approve" }`, once the project holds its own `scripts/review` copied from saga's and adapted
-The script hands the work to a reviewer agent and prints approve or its findings, so no one relays a verdict, and without the script every advance fails
-
 Write a reusable saga as `sagas/<name>.toml` holding `name` and one `[[chapter]]` table per chapter, each a `goal` and `check` or only `saga = "<name>"` to include one, and start a one-off saga by its path
 `start` resolves a bare name to `sagas/<name>.toml` and anything else as a path, so a one-off never joins the library
 
@@ -36,23 +33,20 @@ Only `advance` runs the check that passes a chapter, and the `next:` line says w
 Follow each `next:` line exactly as printed, `--saga <name>` included
 It is written for the chapter's state, and the flag keeps the command from refusing when several sagas run
 
-Hand a verdict chapter to its reviewer and let the reviewer run `saga verdict`, never recording one yourself unless the user tells you to
-A verdict recorded by the agent it judges passes work no one reviewed
+Run `saga review` on a review gate and wait for it to return, never running `saga unlock` yourself
+The reviewer alone holds the gate's key, so an unlock from the agent it judges is refused and passes nothing
 
-Ask the reviewer to number each finding in a dirty verdict, `1.`, `2.` and on, and to open each with the path and line it concerns, as `src/main.rs:604`
-Numbered findings become subtasks the worker resolves one by one, and a path:line takes the worker straight to the spot
+Fix each open finding a rejected review prints, then mark it with `saga resolve <k>`, before running `saga review` again
+Review refuses while a finding is open, and a resolve on an unfixed finding sends the same finding back next round
 
-Address a dirty verdict's reason, then ask the reviewer to review again before the next `saga advance`, on a chapter with no fix steps
-The reason is the reviewer's finding, and advancing past it unread only fails again
-
-Run `saga advance` on a dirty verdict when the chapter holds `on_dirty`, then work and advance each fix step it prints until the `next:` line asks for review again
-The advance that reads the dirty verdict starts the steps, and asking for a clean verdict first ends them before the fix is proven
+Work and advance each fix step a rejected review prints, when the chapter holds `on_dirty`, until the `next:` line asks for review again
+The steps prove the fix before the reviewer sees it, and review refuses until the last one passes
 
 Let saga hold a chapter it cannot pass, `by = "user"` or failed too often, and work on from the next chapter it prints
 Held chapters exist so a loop never waits on the user, and stopping to ask stalls every chapter after it
 
-Skip a chapter blocked on the user's decision by running `saga advance` until saga holds it
-The hold sets it aside for the user without anyone passing work that was not done
+Skip a check gate blocked on the user's decision by running `saga advance` until saga holds it, and leave a review gate that needs the user to the reviewer, which escalates it with its own key
+The hold sets it aside for the user without anyone passing work that was not done, and advance on a review gate counts nothing, so it never holds one
 
 Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after the active entry, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to the active chapter's own work stays in that chapter's fix loop
 Work done outside a chapter passes no check and no review, so the saga reads complete over changes nobody verified
@@ -69,8 +63,8 @@ Accepting your own edit to work already passed on your own judgment undoes the c
 Stop once `saga status` exits 3, telling the user which held chapters wait on them
 Only held chapters are left, and each clears on the user's sign-off, given with the window's buttons or in chat
 
-Pass a held chapter with `saga verdict --chapter <n> clean` or `saga advance --chapter <n>` only once the user approves that chapter in chat
-The user's approval is the sign-off, so running it without one passes work nobody signed off
+Leave a held chapter to the user's Accept or Reject in the window, never reading its key from the user's unlock folder
+The key is the user's sign-off, so presenting it yourself passes work nobody signed off
 
 Keep working while `saga status` exits 1, and stop at 0, when every saga is complete
 Exit 1 means an active chapter remains, so stopping there leaves the saga unfinished

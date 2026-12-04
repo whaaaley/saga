@@ -1,4 +1,4 @@
-// The band under the list: the active chapter's check, verdict and next step, and any sign-off buttons.
+// The band under the list: the active chapter's gate and what it waits on, its findings and next step, and any sign-off buttons.
 
 use crate::components::chapter_row::{clipped, mark_glyph, mark_word};
 use crate::components::scroll::Scroll;
@@ -30,11 +30,11 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
   }
   let rows = listed.into_iter().enumerate().map(|(index, (label, value))| {
     let marked = match mark {
-      Some(mark) if label == "check" => Some(mark),
+      Some(mark) if label == "gate" => Some(mark),
       _ => None,
     };
     let (label_color, value_color) = match label.as_str() {
-      "dirty" => (rgb(RED), rgb(RED)),
+      "dirty" | "finding" => (rgb(RED), rgb(RED)),
       "state" => (rgb(GREEN), rgb(GREEN)),
       _ => (rgb(MUTED), rgb(TEXT)),
     };
