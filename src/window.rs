@@ -12,7 +12,7 @@ mod components {
   pub mod tabs;
 }
 
-use components::chapter_row::{clipped, mark_glyph, mark_meaning, mark_word, row};
+use components::chapter_row::{clipped, mark_glyph, mark_meaning, mark_word, row, step_row};
 use components::scroll::{FADE_SHARE, Scroll};
 use components::shortcuts::{Shortcut, shortcuts_dialog};
 use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, band_buttons, sign_off_dialog};
@@ -1619,17 +1619,11 @@ impl SagaWindow {
     self.states.get(&tab).cloned()
   }
 
-  // Keeps the active row just below the top gradient, which covers the view's top quarter, so it stays in
-  // full view as rows are added under it; the list's first child is its spacer.
   fn place_list(&self, smooth: bool, window: &mut Window) {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else {
       return;
     };
-    let active = match status.chapters.iter().position(|chapter| chapter.label == Label::Active) {
-      Some(index) => index,
-      None => status.chapters.len().saturating_sub(1),
-    };
-    let Some(distance) = self.list.placing(active + 1, FADE_SHARE) else { return };
+    let Some(distance) = self.list.placing(centered_line(&status.chapters)) else { return };
     if smooth {
       self.list.glide(distance, window);
     } else {
@@ -1725,7 +1719,7 @@ impl SagaWindow {
       }
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
-    let rows = status.chapters.iter().map(row);
+    let rows = status.chapters.iter().flat_map(|chapter| std::iter::once(row(chapter)).chain(chapter.steps.iter().map(step_row)));
     let list = div().size_full().flex().flex_col().px(px(INSET)).pb_2().child(div().flex_1()).children(rows);
     let area = self.list.area("list", list).flex_1();
     div()
@@ -1908,8 +1902,17 @@ fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
   results
 }
 
+// The list child holding the row to center: the active chapter's, else the first held one's, else
+// the last chapter's; the list's first child is its spacer, and each row's steps follow it as children of their own.
+fn centered_line(chapters: &[ChapterLine]) -> usize {
+  let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
+  let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
+  let target = active.or(held).unwrap_or(chapters.len().saturating_sub(1));
+  1 + chapters[..target].iter().map(|chapter| 1 + chapter.steps.len()).sum::<usize>()
+}
+
 // Whether a poll moves the list: at once for a first draw, a restart or a saga back from an error,
-// and smoothly when the active chapter or the chapter count changed.
+// and smoothly when the active chapter, the chapter count or the row to center changed.
 fn placement(before: &Option<View>, after: &View) -> Option<bool> {
   let Some(before) = before else { return Some(false) };
   if restarted(before, after) {
@@ -1920,7 +1923,7 @@ fn placement(before: &Option<View>, after: &View) -> Option<bool> {
   if active_number(status, *complete) != active_number(was, *was_complete) {
     return Some(true);
   }
-  if status.chapters.len() != was.chapters.len() {
+  if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters) != centered_line(&was.chapters) {
     return Some(true);
   }
   None
@@ -3758,6 +3761,68 @@ run = 42
   }
 
   // What `played_through` handed a player that saves its standard input, removing the saved file after.
+  fn chapter(label: Label, steps: usize) -> ChapterLine {
+    let step = Step {
+      label: StepLabel::Open,
+      goal: "a finding".into(),
+    };
+    ChapterLine {
+      label,
+      number: 1,
+      goal: "a goal".into(),
+      group: None,
+      rounds: 1,
+      steps: vec![step; steps],
+      mark: None,
+    }
+  }
+
+  #[test]
+  fn the_list_centers_the_active_row_past_earlier_rows_steps() {
+    let chapters = [chapter(Label::Passed, 2), chapter(Label::Active, 1), chapter(Label::Locked, 0)];
+
+    assert_eq!(centered_line(&chapters), 4);
+  }
+
+  fn held_view(chapters: Vec<ChapterLine>) -> View {
+    let status = Status { name: "release".into(), chapters };
+    View::Saga {
+      status,
+      current: None,
+      complete: false,
+      held: true,
+    }
+  }
+
+  #[test]
+  fn a_held_row_passing_glides_to_the_next_held_row() {
+    let before = held_view(vec![chapter(Label::Held, 0), chapter(Label::Held, 0)]);
+    let after = held_view(vec![chapter(Label::Passed, 0), chapter(Label::Held, 0)]);
+
+    assert_eq!(placement(&Some(before), &after), Some(true));
+  }
+
+  #[test]
+  fn an_active_row_outranks_an_earlier_held_one() {
+    let chapters = [chapter(Label::Held, 0), chapter(Label::Active, 0), chapter(Label::Locked, 0)];
+
+    assert_eq!(centered_line(&chapters), 2);
+  }
+
+  #[test]
+  fn a_held_saga_centers_its_first_held_row() {
+    let chapters = [chapter(Label::Passed, 0), chapter(Label::Held, 0), chapter(Label::Held, 0), chapter(Label::Locked, 0)];
+
+    assert_eq!(centered_line(&chapters), 2);
+  }
+
+  #[test]
+  fn a_complete_saga_centers_its_last_row() {
+    let chapters = [chapter(Label::Passed, 3), chapter(Label::Passed, 0)];
+
+    assert_eq!(centered_line(&chapters), 5);
+  }
+
   #[test]
   fn a_player_that_exits_without_reading_is_still_waited_on() {
     let played = played_through(&args(&["sh", "-c", "exit 3"]), Ding::Complete);

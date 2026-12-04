@@ -77,8 +77,7 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     .child(text)
     .child(div().flex_none().text_color(rgb(MUTED)).child(rounds))
     .child(mark_column(chapter.mark));
-  let steps = chapter.steps.iter().map(step_row);
-  div().flex().flex_col().child(line).children(steps).into_any_element()
+  line.into_any_element()
 }
 
 // `size` is the shape's box, small at a row's end and at the state icons' size in the band.
@@ -123,7 +122,7 @@ pub fn mark_word(mark: Mark) -> &'static str {
 }
 
 // A fix step drawn under the active row, past its label, number and icon columns, the running one highlighted.
-fn step_row(step: &Step) -> AnyElement {
+pub fn step_row(step: &Step) -> AnyElement {
   let color: Hsla = match step.label {
     StepLabel::Done => rgb(GREEN).into(),
     StepLabel::Active => rgb(BLUE).into(),
