@@ -6,7 +6,7 @@ check = { kind = "command", run = "scripts/check lint && ! scripts/check test" }
 
 [[step]]
 goal = "Review the reproducing tests with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
-check = { kind = "verdict" }
+check = { kind = "agent" }
 
 [[step]]
 goal = "Fix each bug until format, lint and tests pass"
@@ -14,7 +14,7 @@ check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
 [[step]]
 goal = "Review the fix with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
-check = { kind = "verdict" }
+check = { kind = "agent" }
 
 [[step]]
 saga = "commit"

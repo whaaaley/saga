@@ -8,4 +8,4 @@ check = { kind = "command", run = "test \"$(sed -n 's/^saga: //p' .saga/saga-ref
 [[step]]
 goal = "Review the refactored saga file with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
 # Why: a second reader confirms the edit does what the list said.
-check = { kind = "verdict" }
+check = { kind = "agent" }

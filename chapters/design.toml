@@ -6,5 +6,4 @@ check = { kind = "command", run = "test -n \"$(find .saga/design -newer \"$SAGA_
 
 [[step]]
 goal = "Show the user the design, then run saga advance, which holds this chapter for the user's own verdict, with no reviewer standing in"
-check = { kind = "verdict" }
-by = "user"
+check = { kind = "user" }

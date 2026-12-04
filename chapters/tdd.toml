@@ -6,7 +6,7 @@ check = { kind = "command", run = "scripts/check lint && ! scripts/check test" }
 
 [[step]]
 goal = "Review the tests with one reviewer, back and forth, until it comes back clean"
-check = { kind = "verdict" }
+check = { kind = "agent" }
 
 [[step]]
 goal = "Implement the behavior until format, lint and tests pass"
@@ -14,4 +14,4 @@ check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
 [[step]]
 goal = "Review the implementation with one reviewer, back and forth, until it comes back clean"
-check = { kind = "verdict" }
+check = { kind = "agent" }

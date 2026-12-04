@@ -59,9 +59,8 @@ struct ChapterEntry {
   id: Option<String>,
   label: Option<String>,
   goal: Option<String>,
-  check: Option<Check>,
+  check: Option<WrittenCheck>,
   saga: Option<String>,
-  by: Option<String>,
   on_dirty: Option<String>,
   resolves: Option<String>,
   needs: Option<Vec<String>>,
@@ -109,9 +108,10 @@ struct Entry {
   written: bool,
 }
 
-#[derive(Deserialize, PartialEq, Clone)]
+// A check as written, its kind naming who opens the gate.
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-enum Check {
+enum WrittenCheck {
   Command {
     run: String,
     #[serde(default)]
@@ -121,7 +121,17 @@ enum Check {
   File {
     path: String,
   },
-  // A struct variant, so a field such as `output` on a verdict check is refused like any unknown field.
+  // Struct variants, so a field such as `output` on an agent or user check is refused like any unknown field.
+  Agent {},
+  User {},
+}
+
+// A check as saga works it, an agent or user gate both a verdict, the user's marked by its step's `by_user`, so the
+// fingerprint of a saga written before the gates were renamed stays the same.
+#[derive(PartialEq, Clone)]
+enum Check {
+  Command { run: String, expect: Expect, output: Option<String> },
+  File { path: String },
   Verdict {},
 }
 
@@ -1874,8 +1884,8 @@ fn print_marks(saga: &Saga, state: &State, name: &str) {
   for (index, chapter) in saga.chapter.iter().enumerate() {
     let mark = match &chapter.check {
       _ if held.contains(&index) || chapter.by_user => "user",
-      Check::Verdict {} => "review",
-      Check::Command { .. } | Check::File { .. } => "check",
+      Check::Verdict {} => "agent",
+      Check::Command { .. } | Check::File { .. } => "command",
     };
     println!("{} {} {}", name, index + 1, mark);
   }
@@ -2610,7 +2620,7 @@ fn next_action(chapter: &Chapter, open: bool, beside: bool) -> String {
   let texts = &chapter.texts;
   let (written, built_in) = match (&chapter.check, open) {
     (Check::Verdict {}, true) => (&texts.next_dirty, "fix each open finding, then run saga resolve <k> for it"),
-    (Check::Verdict {}, false) if chapter.by_user => (&texts.next_review, "show the user the work, then run saga advance, which holds this step for the user's sign-off"),
+    (Check::Verdict {}, false) if chapter.by_user => (&texts.next, "show the user the work, then run saga advance, which holds this step for the user's sign-off"),
     (Check::Verdict {}, false) if beside => (&texts.next_review, "run saga review in the background, then run saga current to work the other active step while the reviewer reads"),
     (Check::Verdict {}, false) => (&texts.next_review, "run saga review, which hands the work to your reviewer and waits for its unlock"),
     (Check::Command { .. } | Check::File { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
@@ -2861,36 +2871,35 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
     if !open.is_empty() && entry.needs.is_some() {
       return Err(format!("needs in {} is allowed only in the started saga file", path));
     }
-    let by_user = match (entry.by.as_deref(), &entry.check) {
-      (None, _) => false,
-      (Some("user"), Some(Check::Verdict {})) => true,
-      (Some("user"), _) => return Err(format!("step {} of {} holds by = \"user\", which only a verdict check takes", number, path)),
-      (Some(other), _) => return Err(format!("step {} of {} holds by = \"{}\"; the only value is \"user\"", number, path, other)),
-    };
+    let by_user = matches!(entry.check, Some(WrittenCheck::User {}));
+    let check = entry.check.map(|written| match written {
+      WrittenCheck::Command { run, expect, output } => Check::Command { run, expect, output },
+      WrittenCheck::File { path } => Check::File { path },
+      WrittenCheck::Agent {} | WrittenCheck::User {} => Check::Verdict {},
+    });
     check_texts(&entry.texts, path)?;
     let written = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
     let holds_text = written.iter().any(|text| text.is_some());
-    match (entry.saga, entry.goal, entry.check) {
+    match (entry.saga, entry.goal, check) {
       (Some(included), None, None) => {
-        if by_user || entry.on_dirty.is_some() || holds_text {
-          return Err(format!("step {} of {} includes a saga, so it takes no by, on_dirty or next text", number, path));
+        if entry.on_dirty.is_some() || holds_text {
+          return Err(format!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
         }
         let (_, chapters) = spliced_chapters(&included, inside.clone())?;
         entries.push((entry.id, entry.label, entry.resolves, entry.needs, chapters));
       }
       (None, Some(goal), Some(check)) => {
-        let is_verdict = matches!(check, Check::Verdict {});
+        let is_agent = matches!(check, Check::Verdict {}) && !by_user;
         let review_text = entry.texts.next_review.is_some() || entry.texts.next_dirty.is_some();
-        if is_verdict && entry.texts.next.is_some() {
-          return Err(format!("step {} of {} holds next, which a verdict step takes as next_review and next_dirty", number, path));
+        if is_agent && entry.texts.next.is_some() {
+          return Err(format!("step {} of {} holds next, which an agent step takes as next_review and next_dirty", number, path));
         }
-        if !is_verdict && review_text {
-          return Err(format!("step {} of {} holds a next_review or next_dirty, which only a verdict step takes", number, path));
+        if !is_agent && review_text {
+          return Err(format!("step {} of {} holds a next_review or next_dirty, which only an agent step takes", number, path));
         }
         let steps = match entry.on_dirty {
           None => Vec::new(),
-          Some(_) if !is_verdict => return Err(format!("step {} of {} holds on_dirty, which only a verdict step takes", number, path)),
-          Some(_) if by_user => return Err(format!("step {} of {} holds both by = \"user\" and on_dirty, and a step held at once never runs fixes", number, path)),
+          Some(_) if !is_agent => return Err(format!("step {} of {} holds on_dirty, which only an agent step takes", number, path)),
           Some(gate) => fix_steps(&gate, inside.clone())?,
         };
         let texts = Texts {
@@ -2921,7 +2930,7 @@ fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
   let (_, steps) = spliced_chapters(gate, inside)?;
   for step in &steps {
     if matches!(step.check, Check::Verdict {}) {
-      return Err(format!("the fix `{}` in {} is a verdict check; a fix is a command or file check", step.goal, resolve("chapters", gate)));
+      return Err(format!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, resolve("chapters", gate)));
     }
   }
   Ok(steps)

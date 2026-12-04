@@ -2,5 +2,4 @@ name = "Try"
 
 [[step]]
 goal = "Try every new feature for real with the user, then run saga advance, which holds this chapter for the user's verdict"
-check = { kind = "verdict" }
-by = "user"
+check = { kind = "user" }

@@ -2,4 +2,4 @@ name = "Review"
 
 [[step]]
 goal = "Get the reviewer agent's approval of the work, fixing each finding it rejects with, until it approves"
-check = { kind = "verdict" }
+check = { kind = "agent" }
