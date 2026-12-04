@@ -1,0 +1,114 @@
+use crate::*;
+
+// Deeper includes than this are refused rather than risking the stack.
+pub(crate) const INCLUDE_DEPTH: usize = 64;
+
+// A saga as written, where each chapter is either its own goal and check or another saga to splice in.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SagaFile {
+  pub(crate) name: String,
+  #[serde(flatten)]
+  pub(crate) texts: Texts,
+  #[serde(rename = "step")]
+  pub(crate) chapter: Vec<ChapterEntry>,
+}
+
+// The `next:` lines a saga writes in place of the built-in ones, each for one state of a chapter.
+#[derive(Deserialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Texts {
+  pub(crate) next: Option<String>,
+  pub(crate) next_review: Option<String>,
+  pub(crate) next_dirty: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChapterEntry {
+  pub(crate) id: Option<String>,
+  pub(crate) label: Option<String>,
+  pub(crate) goal: Option<String>,
+  pub(crate) check: Option<WrittenCheck>,
+  pub(crate) saga: Option<String>,
+  pub(crate) on_dirty: Option<String>,
+  pub(crate) resolves: Option<String>,
+  pub(crate) needs: Option<Vec<String>>,
+  #[serde(flatten)]
+  pub(crate) texts: Texts,
+}
+
+// A saga with every included saga spliced in, which every command reads.
+#[derive(PartialEq)]
+pub(crate) struct Saga {
+  pub(crate) name: String,
+  pub(crate) chapter: Vec<Chapter>,
+  pub(crate) entries: Vec<Entry>,
+}
+
+pub(crate) struct Chapter {
+  pub(crate) goal: String,
+  pub(crate) check: Check,
+  // Only the user records this chapter's verdict, so advance holds it rather than waiting.
+  pub(crate) by_user: bool,
+  // The fix steps a dirty verdict sends the agent through before the review repeats.
+  pub(crate) steps: Vec<Chapter>,
+  pub(crate) texts: Texts,
+}
+
+// Guidance says how to work a chapter, not what passing it means, so two chapters differing only in it are the same work.
+impl PartialEq for Chapter {
+  fn eq(&self, other: &Chapter) -> bool {
+    self.goal == other.goal && self.check == other.check && self.by_user == other.by_user && self.steps == other.steps
+  }
+}
+
+// One top-level chapter entry: its id, written or `@<n>` by position, the chapters it spliced in, and
+// the label of the group it starts, if it starts one.
+#[derive(PartialEq)]
+pub(crate) struct Entry {
+  pub(crate) id: String,
+  pub(crate) first: usize,
+  pub(crate) count: usize,
+  pub(crate) group: Option<String>,
+  // The id of an earlier entry whose held chapters this entry's passing supersedes.
+  pub(crate) resolves: Option<String>,
+  // The entries this one needs: its written `needs`, or else the entry before it, which a hold never blocks.
+  pub(crate) needs: Vec<String>,
+  pub(crate) written: bool,
+}
+
+// A check as written, its kind naming who opens the gate.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub(crate) enum WrittenCheck {
+  Command {
+    run: String,
+    #[serde(default)]
+    expect: Expect,
+    output: Option<String>,
+  },
+  File {
+    path: String,
+  },
+  // Struct variants, so a field such as `output` on an agent or user check is refused like any unknown field.
+  Agent {},
+  User {},
+}
+
+// A check as saga works it, an agent or user gate both a verdict, the user's marked by its step's `by_user`, so the
+// fingerprint of a saga written before the gates were renamed stays the same.
+#[derive(PartialEq, Clone)]
+pub(crate) enum Check {
+  Command { run: String, expect: Expect, output: Option<String> },
+  File { path: String },
+  Verdict {},
+}
+
+#[derive(Deserialize, Default, PartialEq, Clone)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Expect {
+  #[default]
+  Pass,
+  Fail,
+}

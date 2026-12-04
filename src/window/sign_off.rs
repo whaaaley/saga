@@ -1,0 +1,592 @@
+use crate::*;
+
+pub(crate) fn band(current: Option<&Current>, total: usize) -> Vec<(String, String)> {
+  let Some(current) = current else {
+    return vec![(String::from("state"), format!("complete: all {} chapters passed", total))];
+  };
+  let mut rows = Vec::new();
+  for held in &current.held {
+    rows.push((String::from("held"), held.clone()));
+  }
+  for blocked in &current.blocked {
+    rows.push((String::from("blocked"), blocked.clone()));
+  }
+  // The gate row says what the gate waits on: the user's sign-off, a running review or check, or the check itself.
+  let waiting = match current.running.as_deref() {
+    _ if !current.held.is_empty() => String::from("held for your sign-off, accept or reject"),
+    Some("review") => String::from("reviewing, the reviewer holds the unlock"),
+    Some(_) => format!("checking: {}", current.check),
+    None => current.check.clone(),
+  };
+  rows.push((String::from("gate"), waiting));
+  for finding in &current.open {
+    rows.push((String::from("finding"), finding.clone()));
+  }
+  rows.push((String::from("next"), current.next.clone()));
+  for other in &current.others {
+    rows.push((String::from("also active"), other.clone()));
+  }
+  rows
+}
+
+// What the sign-off buttons act on: chapters whose work changed, the first held chapter, or a complete saga.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) enum Waiting {
+  Changed(Vec<String>),
+  Held { number: usize, goal: String },
+  Complete,
+}
+
+// The band's buttons for one saga, each the `saga` arguments its button runs, Reject absent where nothing can be refused.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct SignOff {
+  pub(crate) waiting: Waiting,
+  pub(crate) accept: Vec<String>,
+  pub(crate) reject: Option<Vec<String>>,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(crate) enum Focus {
+  Reject,
+  Accept,
+}
+
+// Changed work outranks the rest, since every other command refuses a changed saga, and an edit `saga accept` refuses
+// shows no buttons at all.
+pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Option<SignOff> {
+  let run = run.to_string();
+  let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
+  match preview {
+    Run::Exited { code: 1, stdout, .. } => {
+      let changed = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("changed "))
+        .filter_map(|line| line.split_once(". "))
+        .map(|(_, goal)| goal.to_string())
+        .collect();
+      return Some(SignOff {
+        waiting: Waiting::Changed(changed),
+        accept: saga(&["accept", "--saga", name, "--yes", "--run", &run]),
+        reject: None,
+      });
+    }
+    Run::Exited { code: 0, .. } => {}
+    _ => return None,
+  }
+  let View::Saga { status, complete, .. } = view else { return None };
+  if let Some(held) = status.chapters.iter().find(|chapter| chapter.label == Label::Held) {
+    let waiting = Waiting::Held {
+      number: held.number,
+      goal: held.goal.clone(),
+    };
+    // Without its key the hold has nothing to press with, so it shows no buttons until the key is there.
+    let id = key(held.number)?;
+    return Some(SignOff {
+      waiting,
+      accept: saga(&["unlock", &id, "approve"]),
+      reject: Some(saga(&["unlock", &id, "reject", "rejected in the window"])),
+    });
+  }
+  if !complete {
+    return None;
+  }
+  Some(SignOff {
+    waiting: Waiting::Complete,
+    accept: saga(&["drop", "--run", &run, name]),
+    reject: None,
+  })
+}
+
+pub(crate) fn focus_moved(focus: Focus, sign_off: &SignOff) -> Focus {
+  match (focus, &sign_off.reject) {
+    (_, None) => Focus::Accept,
+    (Focus::Accept, Some(_)) => Focus::Reject,
+    (Focus::Reject, Some(_)) => Focus::Accept,
+  }
+}
+
+pub(crate) fn opens_sign_off(sign_off: Option<&SignOff>, busy: bool) -> bool {
+  sign_off.is_some() && !busy
+}
+
+pub(crate) fn button_failure(run: &Run) -> Option<String> {
+  match run {
+    Run::Exited { code: 0, .. } => None,
+    Run::Exited { stdout, stderr, .. } => {
+      let said = if stderr.trim().is_empty() { stdout } else { stderr };
+      Some(said.lines().next().unwrap_or_default().to_string())
+    }
+    Run::Failed(reason) => Some(reason.clone()),
+    Run::NotFound => Some(String::from("saga not found")),
+  }
+}
+
+// The file standing at the window's executable path: its inode, and whether it is a regular file.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(crate) struct Standing {
+  pub(crate) inode: u64,
+  pub(crate) regular: bool,
+}
+
+// The inode of a newer build to replace the window with, if it should restart now.
+pub(crate) fn replacement(started: Option<u64>, standing: Option<Standing>, busy: bool, failed: Option<u64>) -> Option<u64> {
+  let (Some(started), Some(standing)) = (started, standing) else { return None };
+  let stale = standing.regular && standing.inode != started && Some(standing.inode) != failed;
+  if busy || !stale {
+    return None;
+  }
+  Some(standing.inode)
+}
+
+// The arguments the replacement window starts with: every project the window watches, in order.
+pub(crate) fn restart_arguments(projects: &[PathBuf]) -> Vec<std::ffi::OsString> {
+  projects.iter().map(|project| project.as_os_str().to_owned()).collect()
+}
+
+// Saves the window's settings, then replaces the window with the build at `executable`, returning only when that
+// fails, with the reason for the caller's warning line.
+pub(crate) fn restart(executable: &Path, projects: &[PathBuf], save: &mut dyn FnMut()) -> String {
+  use std::os::unix::process::CommandExt;
+  save();
+  let error = Command::new(executable).args(restart_arguments(projects)).exec();
+  // An exec resets SIGPIPE to its default before trying, so a failed one would let a later write to a closed pipe kill
+  // the window; Rust starts every program with it ignored, and this puts that back.
+  // SAFETY: signal takes plain integers and changes only this process's handling of SIGPIPE.
+  unsafe {
+    libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+  }
+  format!("cannot start the new build {}: {}", executable.display(), error)
+}
+
+// The file standing at a path, or none while the path holds nothing, as mid-install.
+pub(crate) fn standing_at(path: &Path) -> Option<Standing> {
+  use std::os::unix::fs::MetadataExt;
+  let metadata = fs::metadata(path).ok()?;
+  Some(Standing {
+    inode: metadata.ino(),
+    regular: metadata.is_file(),
+  })
+}
+
+// A saga whose sign-off command runs: the run it was pressed on, and once it exits the last poll started by then.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Pressing {
+  pub(crate) run: u64,
+  pub(crate) exited_at: Option<u64>,
+}
+
+pub(crate) type Busy = HashMap<SagaTab, Pressing>;
+
+// The command a press runs and the saga marked busy, or nothing for a busy saga or a Reject not shown.
+pub(crate) fn press(busy: &Busy, tab: &SagaTab, run: u64, sign_off: &SignOff, accept: bool) -> Option<(Busy, Vec<String>)> {
+  if busy.contains_key(tab) {
+    return None;
+  }
+  let command = if accept { sign_off.accept.clone() } else { sign_off.reject.clone()? };
+  let mut pressed = busy.clone();
+  pressed.insert(tab.clone(), Pressing { run, exited_at: None });
+  Some((pressed, command))
+}
+
+pub(crate) fn finished(busy: &Busy, tab: &SagaTab, polls_started: u64) -> Busy {
+  let mut after = busy.clone();
+  if let Some(pressing) = after.get_mut(tab) {
+    pressing.exited_at = Some(polls_started);
+  }
+  after
+}
+
+// A poll frees each saga whose command exited before that poll started, so the buttons act on what it shows.
+pub(crate) fn released(busy: &Busy, started: u64) -> Busy {
+  let mut after = busy.clone();
+  after.retain(|_, pressing| pressing.exited_at.is_none_or(|at| at >= started));
+  after
+}
+
+// A failure belongs to the saga and run it was pressed on, so a restart meanwhile shows none.
+pub(crate) fn failure_for(busy: &Busy, tab: &SagaTab, run: u64, result: &Run) -> Option<String> {
+  let pressing = busy.get(tab)?;
+  if pressing.run != run {
+    return None;
+  }
+  button_failure(result)
+}
+
+// A command's result, checked against the saga's run when it finished, so a restart meanwhile drops its failure.
+pub(crate) fn completed(busy: &Busy, tab: &SagaTab, current_run: Option<u64>, polls_started: u64, result: &Run) -> (Busy, Option<String>) {
+  let failure = current_run.and_then(|run| failure_for(busy, tab, run, result));
+  (finished(busy, tab, polls_started), failure)
+}
+
+// Ctrl+P does nothing while the sign-off dialog is open, as no shortcut but its own acts there.
+pub(crate) fn toggled_switcher(switcher: Option<usize>, signing: bool, first: usize) -> Option<usize> {
+  match (switcher, signing) {
+    (_, true) => switcher,
+    (Some(_), false) => None,
+    (None, false) => Some(first),
+  }
+}
+
+// An accept preview refusing an edit made after the saga's other reads shows that refusal, as any exit 2 does.
+pub(crate) fn previewed(view: View, preview: &Run) -> View {
+  match preview {
+    Run::Exited { code: 2, stderr, .. } => View::Refused(stderr.trim().to_string()),
+    _ => view,
+  }
+}
+
+pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
+  match waiting {
+    Waiting::Changed(_) => String::from("CHANGED STEPS"),
+    Waiting::Held { number, .. } => format!("HELD STEP {}", number),
+    Waiting::Complete => String::from("COMPLETE"),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::fixtures::*;
+
+  #[test]
+  fn a_new_regular_file_at_the_path_restarts_the_window_onto_it() {
+    assert_eq!(super::replacement(Some(1), standing(2), false, None), Some(2));
+  }
+
+  #[test]
+  fn the_file_the_window_started_from_restarts_nothing() {
+    assert_eq!(super::replacement(Some(1), standing(1), false, None), None);
+  }
+
+  #[test]
+  fn an_empty_path_mid_install_restarts_nothing() {
+    assert_eq!(super::replacement(Some(1), None, false, None), None);
+  }
+
+  #[test]
+  fn a_window_whose_own_file_was_unreadable_at_start_never_restarts() {
+    assert_eq!(super::replacement(None, standing(2), false, None), None);
+  }
+
+  #[test]
+  fn a_path_holding_no_regular_file_restarts_nothing() {
+    assert_eq!(super::replacement(Some(1), Some(super::Standing { inode: 2, regular: false }), false, None), None);
+  }
+
+  #[test]
+  fn a_running_button_command_holds_the_restart() {
+    assert_eq!(super::replacement(Some(1), standing(2), true, None), None);
+  }
+
+  #[test]
+  fn a_build_that_failed_to_start_is_not_tried_again() {
+    assert_eq!(super::replacement(Some(1), standing(2), false, Some(2)), None);
+  }
+
+  #[test]
+  fn yet_another_build_after_a_failed_one_is_tried() {
+    assert_eq!(super::replacement(Some(1), standing(3), false, Some(2)), Some(3));
+  }
+
+  #[test]
+  fn a_restart_holds_until_the_poll_after_the_last_button_command_exits() {
+    let pressed = tab("/a", "plan");
+    let sign_off = super::SignOff {
+      waiting: super::Waiting::Complete,
+      accept: vec![String::from("drop")],
+      reject: None,
+    };
+    let (busy, _) = super::press(&super::Busy::new(), &pressed, 7, &sign_off, true).unwrap();
+    let running = super::replacement(Some(1), standing(2), !busy.is_empty(), None);
+    let exited = super::finished(&busy, &pressed, 5);
+    let older_poll = super::released(&exited, 5);
+    let held_by_older_poll = super::replacement(Some(1), standing(2), !older_poll.is_empty(), None);
+    let next_poll = super::released(&exited, 6);
+
+    let after_next_poll = super::replacement(Some(1), standing(2), !next_poll.is_empty(), None);
+
+    assert_eq!(running, None);
+    assert_eq!(held_by_older_poll, None);
+    assert_eq!(after_next_poll, Some(2));
+  }
+
+  #[test]
+  fn a_build_that_cannot_start_leaves_the_window_running_with_its_settings_saved_and_a_reason() {
+    let folder = std::env::temp_dir().join(format!("saga-restart-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let build = folder.join("saga-window");
+    std::fs::write(&build, "not a program").unwrap();
+    let mut saved = 0;
+
+    let reason = super::restart(&build, &[std::path::PathBuf::from("/a")], &mut || saved += 1);
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(saved, 1);
+    assert!(reason.contains(&build.display().to_string()), "{}", reason);
+  }
+
+  #[test]
+  fn a_restart_saves_the_settings_before_it_starts_the_build() {
+    let folder = std::env::temp_dir().join(format!("saga-restart-order-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let build = folder.join("saga-window");
+    std::fs::write(&build, "not a program").unwrap();
+    // The save removes the build, so only a start attempted after the save finds no file.
+    let mut save = || std::fs::remove_file(&build).unwrap();
+
+    let reason = super::restart(&build, &[], &mut save);
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(reason.contains("No such file"), "{}", reason);
+  }
+
+  #[test]
+  fn a_held_band_lists_each_blocked_line_after_the_held_ones() {
+    let rows = band(parse_current("Deps: held\nheld: 1. Work a (by user)\nblocked: 2. Work b (needs 1)\nnext: stop\n").as_ref(), 2);
+
+    let labels: Vec<&str> = rows.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels[..2], ["held", "blocked"], "{:?}", rows);
+    assert_eq!(rows[1].1, "2. Work b (needs 1)");
+  }
+
+  #[test]
+  fn a_held_band_shows_the_held_lines_and_the_next_line() {
+    let rows = band(parse_current(HELD_CURRENT).as_ref(), 2);
+
+    assert!(rows.iter().any(|(_, value)| value.contains("Show the user (by user)")), "{:?}", rows);
+    assert!(rows.iter().any(|(_, value)| value == "tell the user these chapters wait on them, then stop"), "{:?}", rows);
+  }
+
+  #[test]
+  fn the_band_once_complete_states_it() {
+    assert_eq!(band(None, 12), vec![(String::from("state"), "complete: all 12 chapters passed".to_string())]);
+  }
+
+  #[test]
+  fn a_registered_project_with_no_started_saga_left_is_skipped() {
+    let folder = socket_folder("finished");
+    let dropped = folder.join("dropped");
+    std::fs::create_dir_all(dropped.join(".saga/state")).unwrap();
+    let gone = folder.join("gone");
+
+    let found = watched(&[], vec![dropped, gone]);
+    let _ = std::fs::remove_dir_all(&folder);
+
+    assert!(found.is_empty(), "{:?}", found);
+  }
+
+  #[test]
+  fn a_held_chapter_in_a_running_saga_is_accepted_or_rejected_with_its_unlock_key() {
+    let shown = holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
+
+    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key);
+
+    let expected = SignOff {
+      waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
+      accept: args(&["unlock", "key2", "approve"]),
+      reject: Some(args(&["unlock", "key2", "reject", "rejected in the window"])),
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn a_held_chapter_without_its_key_file_shows_no_buttons() {
+    let shown = holding("Saga 2 user\n");
+
+    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &no_key), None);
+  }
+
+  #[test]
+  fn a_held_chapter_in_a_held_saga_is_accepted_or_rejected_with_its_unlock_key() {
+    let found = sign_off("plan", 7, &held_only("Saga 2 user\n"), &exited(0, NOTHING_CHANGED), &key);
+
+    let expected = SignOff {
+      waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
+      accept: args(&["unlock", "key2", "approve"]),
+      reject: Some(args(&["unlock", "key2", "reject", "rejected in the window"])),
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn changed_work_outranks_a_held_chapter_in_a_saga_still_read_whole() {
+    let shown = holding("Saga 2 user\nSaga 4 user\n");
+
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
+  }
+
+  #[test]
+  fn a_press_runs_its_button_s_command_and_marks_the_saga_busy() {
+    let found = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), true);
+
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+    assert_eq!(found, Some((busy, args(&["unlock", "key2", "approve"]))));
+  }
+
+  #[test]
+  fn a_reject_press_runs_reject_s_command() {
+    let Some((_, command)) = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), false) else {
+      panic!("the reject press ran nothing")
+    };
+
+    assert_eq!(command, args(&["unlock", "key2", "reject"]));
+  }
+
+  #[test]
+  fn a_second_press_while_the_first_command_runs_does_nothing() {
+    let Some((busy, _)) = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), true) else {
+      panic!("the first press ran nothing")
+    };
+
+    assert_eq!(press(&busy, &pressed_tab(), 7, &review_sign_off(), false), None);
+  }
+
+  #[test]
+  fn a_press_on_another_saga_runs_while_one_saga_is_busy() {
+    let Some((busy, _)) = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), true) else {
+      panic!("the first press ran nothing")
+    };
+
+    assert!(press(&busy, &tab("/a", "other"), 3, &review_sign_off(), true).is_some());
+  }
+
+  #[test]
+  fn reject_runs_nothing_where_no_reject_is_shown() {
+    let shown = SignOff { reject: None, ..review_sign_off() };
+
+    assert_eq!(press(&Busy::new(), &pressed_tab(), 7, &shown, false), None);
+  }
+
+  #[test]
+  fn the_buttons_stay_dimmed_through_a_poll_started_before_the_command_exited() {
+    assert_eq!(released(&exited_busy(5), 5), exited_busy(5));
+  }
+
+  #[test]
+  fn the_buttons_return_once_a_poll_started_after_the_command_exited_finishes() {
+    assert_eq!(released(&exited_busy(5), 6), Busy::new());
+  }
+
+  #[test]
+  fn a_command_still_running_keeps_its_saga_busy_through_any_poll() {
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+
+    assert_eq!(released(&busy, 9), busy);
+  }
+
+  #[test]
+  fn an_exited_command_is_stamped_with_the_last_poll_started() {
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+
+    assert_eq!(finished(&busy, &pressed_tab(), 5), exited_busy(5));
+  }
+
+  #[test]
+  fn a_failure_shows_on_the_saga_and_run_it_was_pressed_for() {
+    let failed = Run::Exited {
+      code: 1,
+      stdout: String::new(),
+      stderr: String::from("not yet: tests fail\n"),
+    };
+
+    assert_eq!(failure_for(&exited_busy(5), &pressed_tab(), 7, &failed), Some(String::from("not yet: tests fail")));
+    assert_eq!(failure_for(&exited_busy(5), &pressed_tab(), 8, &failed), None);
+    assert_eq!(failure_for(&exited_busy(5), &tab("/a", "other"), 7, &failed), None);
+  }
+
+  #[test]
+  fn a_command_finishing_after_its_saga_restarted_shows_no_failure() {
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+
+    assert_eq!(completed(&busy, &pressed_tab(), Some(8), 5, &failed_run()), (exited_busy(5), None));
+  }
+
+  #[test]
+  fn a_command_finishing_on_the_run_it_was_pressed_on_shows_its_failure() {
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+
+    assert_eq!(completed(&busy, &pressed_tab(), Some(7), 5, &failed_run()), (exited_busy(5), Some(String::from("not yet: tests fail"))));
+  }
+
+  #[test]
+  fn ctrl_p_opens_no_switcher_while_the_sign_off_dialog_is_open() {
+    assert_eq!(toggled_switcher(None, true, 0), None);
+  }
+
+  #[test]
+  fn ctrl_p_opens_the_switcher_on_its_first_selection_otherwise() {
+    assert_eq!(toggled_switcher(None, false, 2), Some(2));
+  }
+
+  #[test]
+  fn ctrl_p_closes_an_open_switcher() {
+    assert_eq!(toggled_switcher(Some(1), false, 0), None);
+  }
+
+  #[test]
+  fn an_accept_preview_that_refuses_nothing_keeps_the_view() {
+    let shown = holding("Saga 2 user\n");
+
+    assert_eq!(previewed(shown.clone(), &exited(1, CHANGED_PREVIEW)), shown);
+  }
+
+  #[test]
+  fn a_complete_saga_is_accepted_by_dropping_it_and_cannot_be_rejected() {
+    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 command\n"));
+
+    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key);
+
+    let expected = SignOff {
+      waiting: Waiting::Complete,
+      accept: args(&["drop", "--run", "7", "plan"]),
+      reject: None,
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn tab_moves_the_focus_to_the_other_button_and_wraps() {
+    let shown = review_sign_off();
+
+    assert_eq!(focus_moved(Focus::Accept, &shown), Focus::Reject);
+    assert_eq!(focus_moved(Focus::Reject, &shown), Focus::Accept);
+  }
+
+  #[test]
+  fn the_focus_stays_on_accept_when_no_reject_is_shown() {
+    let shown = SignOff { reject: None, ..review_sign_off() };
+
+    assert_eq!(focus_moved(Focus::Accept, &shown), Focus::Accept);
+  }
+
+  #[test]
+  fn ctrl_enter_opens_the_sign_off_dialog_only_while_accept_shows_and_no_command_runs() {
+    let shown = review_sign_off();
+
+    assert!(opens_sign_off(Some(&shown), false));
+    assert!(!opens_sign_off(Some(&shown), true));
+    assert!(!opens_sign_off(None, false));
+  }
+
+  #[test]
+  fn a_failed_button_with_no_stderr_shows_its_first_line_of_output() {
+    assert_eq!(button_failure(&exited(1, "not yet: 2 findings open\nnext: fix\n")), Some(String::from("not yet: 2 findings open")));
+  }
+
+  #[test]
+  fn a_button_whose_command_succeeds_shows_no_failure() {
+    assert_eq!(button_failure(&exited(0, "passed step 2\n")), None);
+  }
+
+  #[test]
+  fn the_sign_off_dialog_names_what_waits() {
+    assert_eq!(sign_off_title(&Waiting::Held { number: 17, goal: String::from("Push") }), "HELD STEP 17");
+    assert_eq!(sign_off_title(&Waiting::Changed(vec![String::from("Push")])), "CHANGED STEPS");
+    assert_eq!(sign_off_title(&Waiting::Complete), "COMPLETE");
+  }
+}

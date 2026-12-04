@@ -1,0 +1,175 @@
+use crate::*;
+
+// The longest a check or a review may run before saga stops it and rejects the attempt.
+pub(crate) const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+pub(crate) const REVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+// How long a reviewer's printed output may stay open after it exits, held by a child it left, before its answer applies.
+pub(crate) const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
+// A check's runner, started blocked so nothing runs before the attempt that owns it is written.
+pub(crate) enum Launched {
+  Command { child: std::process::Child },
+  File,
+}
+
+// A command check's runner: a shell leading its own process group that waits for one line before it runs the check,
+// with SAGA_CHECK set so the check cannot change a saga, and SAGA_STATE naming the work checkpoint.
+pub(crate) fn launch(check: &Check, checkpoint: &str) -> Result<Launched, String> {
+  use std::os::unix::process::CommandExt;
+  let Check::Command { run, output, .. } = check else { return Ok(Launched::File) };
+  let mut command = Command::new("sh");
+  command.args(["-c", "read _released; exec sh -c \"$1\" < /dev/null", "sh", run]).process_group(0).stdin(Stdio::piped());
+  command.env("SAGA_CHECK", "1").env("SAGA_STATE", checkpoint);
+  if output.is_some() {
+    command.stdout(Stdio::piped());
+  }
+  let child = command.spawn().map_err(|error| format!("could not start the runner for `{}`: {}", run, error))?;
+  Ok(Launched::Command { child })
+}
+
+// Releases a check's runner and waits for it within CHECK_TIMEOUT, then answers its key with the result: approve on
+// the result the check expects, reject with the reason otherwise, and `check timed out` on a stopped check.
+pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
+  use std::io::{Read, Write};
+  let (Launched::Command { mut child }, Check::Command { run, expect, output }) = (launched, check) else {
+    return match check {
+      Check::File { path } if Path::new(path).is_file() => Answer::Approve,
+      Check::File { path } => Answer::Reject(format!("{} is not a file", path)),
+      _ => Answer::Reject(String::from("this step has no check saga runs")),
+    };
+  };
+  if let Some(mut released) = child.stdin.take() {
+    let _ = released.write_all(b"\n");
+  }
+  let reader = child.stdout.take().map(|mut printed| {
+    std::thread::spawn(move || {
+      let mut bytes = Vec::new();
+      printed.read_to_end(&mut bytes).map(|_| bytes)
+    })
+  });
+  let started = now_millis();
+  let status = loop {
+    // The check is over once its command exits, so processes it left behind in its group, which would hold its output
+    // open, are stopped while the unreaped runner still holds the group's id, and only then is the runner reaped.
+    if exited_unreaped(child.id()) {
+      stop_group(child.id());
+      match child.wait() {
+        Ok(status) => break Some(status),
+        Err(error) => return Answer::Reject(format!("could not wait for `{}`: {}", run, error)),
+      }
+    }
+    if past_deadline(started, now_millis(), CHECK_TIMEOUT) {
+      stop_group(child.id());
+      let _ = child.wait();
+      break None;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+  };
+  let printed = match reader.map(|handle| handle.join()) {
+    None => None,
+    Some(Ok(Ok(bytes))) => Some(bytes),
+    Some(_) => return Answer::Reject(format!("could not read the output of `{}`", run)),
+  };
+  let Some(status) = status else { return Answer::Reject(String::from("check timed out")) };
+  let met = check_met(Some(status.success()), expect);
+  let exited = format!("`{}` exited with {}, expected {}", run, status, describe_expect(expect));
+  let (Some(wanted), Some(printed)) = (output, printed) else {
+    return if met { Answer::Approve } else { Answer::Reject(exited) };
+  };
+  let actual = String::from_utf8_lossy(&printed);
+  let actual = actual.trim_end();
+  let compared = format!("expected output {}, got {}", wanted, actual);
+  if !met {
+    return Answer::Reject(format!("{}\n{}", exited, compared));
+  }
+  if actual == wanted { Answer::Approve } else { Answer::Reject(format!("`{}` printed other output\n{}", run, compared)) }
+}
+
+// Whether a check's exit meets its expect, where a check that never exited, as one timed out, never does.
+pub(crate) fn check_met(success: Option<bool>, expect: &Expect) -> bool {
+  match (success, expect) {
+    (None, _) => false,
+    (Some(passed), Expect::Pass) => passed,
+    (Some(passed), Expect::Fail) => !passed,
+  }
+}
+
+pub(crate) fn past_deadline(started: u64, now: u64, limit: std::time::Duration) -> bool {
+  now.saturating_sub(started) >= limit.as_millis() as u64
+}
+
+// A check gate's policy: approve passes the chapter or fix step, and a reject counts one failed advance, holding the
+// step at the round cap.
+pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> Result<Applied, String> {
+  let chapter = &saga.chapter[state.at];
+  let number = state.at + 1;
+  match (answer, state.fixing) {
+    (Answer::Approve, Some(index)) => {
+      let fixing = if index + 1 < chapter.steps.len() { Some(index + 1) } else { None };
+      Ok((State { fixing, ..state }, format!("passed fix {}", index + 1), Vec::new(), 0, 0, false))
+    }
+    (Answer::Approve, None) => Ok(pass_active(saga, state)),
+    (Answer::Reject(why), _) if state.failures + 1 >= cap => {
+      let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
+      let events = vec![format!("Step {} held: {}", number, chapter.goal)];
+      Ok((step(saga, held), format!("held step {}: {}", number, why), events, 0, 0, !published))
+    }
+    (Answer::Reject(why), _) => {
+      let failures = state.failures + 1;
+      Ok((State { failures, ..state }, format!("not yet: {}", why), Vec::new(), 0, 1, false))
+    }
+    (Answer::Escalate(_), _) => Err(String::from("a check gate takes approve or reject")),
+  }
+}
+
+// Records new fingerprints for passed or active work the saga files changed under, the user's command for a
+// deliberate edit, listing the changed entries first and writing only with --yes.
+// A command the window queued for one run refuses once the saga was restarted, so it never acts on the new run.
+pub(crate) fn check_run(name: &str, run: Option<&str>) -> Result<(), String> {
+  let Some(run) = run else { return Ok(()) };
+  if read_state(name)?.run.to_string() == run {
+    return Ok(());
+  }
+  Err(format!("{} was restarted since run {}; it acts on no other run", name, run))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::time::Duration;
+
+  #[test]
+  fn a_check_that_ran_meets_the_exit_it_expects() {
+    assert!(check_met(Some(true), &Expect::Pass));
+    assert!(check_met(Some(false), &Expect::Fail));
+  }
+
+  #[test]
+  fn a_check_that_ran_misses_the_exit_it_does_not_expect() {
+    assert!(!check_met(Some(false), &Expect::Pass));
+    assert!(!check_met(Some(true), &Expect::Fail));
+  }
+
+  #[test]
+  fn a_check_that_never_finished_meets_no_expectation_not_even_fail() {
+    assert!(!check_met(None, &Expect::Pass));
+    assert!(!check_met(None, &Expect::Fail));
+  }
+
+  #[test]
+  fn a_deadline_is_past_once_the_limit_has_elapsed() {
+    assert!(past_deadline(1_000, 2_000, Duration::from_millis(1_000)));
+  }
+
+  #[test]
+  fn a_deadline_is_not_past_one_millisecond_before_the_limit() {
+    assert!(!past_deadline(1_000, 1_999, Duration::from_millis(1_000)));
+  }
+
+  #[test]
+  fn a_clock_behind_the_start_is_not_past_the_deadline() {
+    assert!(!past_deadline(2_000, 1_000, Duration::from_millis(1)));
+  }
+}

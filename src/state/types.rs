@@ -1,0 +1,205 @@
+use crate::*;
+
+pub(crate) const STATE_FOLDER: &str = ".saga";
+
+pub(crate) const STATES: &str = ".saga/state";
+
+// Where one saga ran before a project could run many, moved under its name by the first command that finds it.
+pub(crate) const OLD_STATE: &str = ".saga/state.toml";
+
+pub(crate) const LOCK_FILE: &str = ".saga/lock";
+
+pub(crate) const CHECKPOINTS: &str = ".saga/checkpoints";
+
+// Plain values come before `passed` and `verdict`, since TOML writes every value of a table before its subtables.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct State {
+  pub(crate) saga: String,
+  pub(crate) run: u64,
+  // Only a state from before ids holds the active chapter's number, read once and never written again.
+  #[serde(default, skip_serializing)]
+  pub(crate) chapter: Option<usize>,
+  #[serde(default)]
+  pub(crate) complete: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) entry: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) inner: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) worked: Option<String>,
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub(crate) failures: usize,
+  // The active chapter's rejected reviews that held nothing, so its round is one more.
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub(crate) rejected: usize,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) fixing: Option<usize>,
+  // The last attempt number given out, so every attempt and every consumed key has its own.
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub(crate) attempts: usize,
+  // The current work checkpoint's file under .saga/checkpoints, which a check reads as SAGA_STATE.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) checkpoint: Option<String>,
+  #[serde(default)]
+  pub(crate) passed: Vec<Passed>,
+  #[serde(default)]
+  pub(crate) held: Vec<Held>,
+  #[serde(default)]
+  pub(crate) rounds: Vec<Rounds>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) superseded: Vec<Superseded>,
+  // The active chapter's findings from its last rejected review, each open until the worker resolves it.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) findings: Vec<Finding>,
+  // Every finished round's findings as they stood, a record that resolve and advance never read.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) kept: Vec<Kept>,
+  // The one check or review being decided, which every write to the saga waits out.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) running: Option<Attempt>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) receipts: Vec<Receipt>,
+  // Every other active entry, opened beside a review, each with its own progress and attempt.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) others: Vec<Active>,
+  // Attempts no active entry carries: held checks' retries, and any attempt of an entry appended chapters displaced,
+  // kept until its opener answers so its waiter gets a cancellation.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) detached: Vec<Attempt>,
+  // The active chapter's place among the spliced chapters, worked out by `load`.
+  #[serde(skip)]
+  pub(crate) at: usize,
+}
+
+// An active entry besides the one a command works on, holding what the state's own active fields hold for that one.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Active {
+  pub(crate) entry: String,
+  pub(crate) inner: usize,
+  pub(crate) worked: String,
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub(crate) failures: usize,
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub(crate) rejected: usize,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) fixing: Option<usize>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) checkpoint: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) findings: Vec<Finding>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) running: Option<Attempt>,
+}
+
+// A top-level entry the agent has worked past, each of its chapters passed or held.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Passed {
+  pub(crate) id: String,
+  pub(crate) fingerprint: String,
+  pub(crate) chapters: usize,
+}
+
+// A chapter set aside for the user: its entry, its place in that entry, why, the hash of the user key that opens it,
+// and the work fingerprint that key is bound to.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Held {
+  pub(crate) id: String,
+  pub(crate) inner: usize,
+  pub(crate) reason: String,
+  #[serde(default)]
+  pub(crate) key: String,
+  #[serde(default)]
+  pub(crate) work: String,
+}
+
+// A running process, known by its id, its start time and the boot it started in, so a reused id never matches.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Identity {
+  pub(crate) pid: u32,
+  pub(crate) start: u64,
+  pub(crate) boot: String,
+}
+
+// A check or review being decided: what it decides, the hash of the key its opener presents, the work it was
+// issued for, and the processes that prove it alive.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Attempt {
+  pub(crate) number: usize,
+  pub(crate) gate: Gate,
+  pub(crate) hash: String,
+  pub(crate) entry: String,
+  pub(crate) inner: usize,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) fixing: Option<usize>,
+  pub(crate) work: String,
+  // The fingerprint of every entry of the saga when the attempt was issued, so any edit to the work cancels it.
+  pub(crate) whole: String,
+  pub(crate) started: u64,
+  pub(crate) supervisor: Identity,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) runner: Option<Identity>,
+  // The user key a held check's retry consumed, kept for its receipt.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) consumed: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Gate {
+  Check,
+  Review,
+  Retry,
+}
+
+// What one unlock applied, kept until its waiter reads it, so a repeated unlock replays it rather than applying again.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Receipt {
+  pub(crate) number: usize,
+  pub(crate) hashes: Vec<String>,
+  pub(crate) outcome: String,
+  // The exit code of the unlock that applied it, and of the waiting command.
+  pub(crate) code: i32,
+  pub(crate) waiter: i32,
+  // Whether a hold it made has no published key, so its command exits 2 naming the missing folder.
+  #[serde(default)]
+  pub(crate) keyless: bool,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Finding {
+  pub(crate) text: String,
+  pub(crate) resolved: bool,
+}
+
+// One review round's findings, kept under the chapter its entry and place name.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Kept {
+  pub(crate) id: String,
+  pub(crate) inner: usize,
+  pub(crate) round: usize,
+  pub(crate) findings: Vec<Finding>,
+}
+
+// A held chapter no longer waiting on the user, since the entry `by` resolved it.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Superseded {
+  pub(crate) id: String,
+  pub(crate) inner: usize,
+  pub(crate) by: String,
+}
+
+// A chapter worked past after more than one round: its entry, its place in that entry, and its rounds.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Rounds {
+  pub(crate) id: String,
+  pub(crate) inner: usize,
+  pub(crate) rounds: usize,
+}
+
+// Where a saga stands: an active chapter left, only held chapters left, or neither.
+#[derive(PartialEq)]
+pub(crate) enum Lifecycle {
+  InProgress,
+  Held,
+  Complete,
+}

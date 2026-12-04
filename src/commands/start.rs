@@ -1,0 +1,71 @@
+use crate::*;
+
+pub(crate) fn start(argument: &str, force: bool) -> Outcome {
+  let path = resolve("sagas", argument);
+  let name = stem(&path);
+  if name.chars().any(|letter| letter.is_whitespace()) {
+    return Err(format!("the saga name `{}` holds whitespace; rename {}", name, path));
+  }
+  let saga = read_saga(&path)?;
+
+  fs::create_dir_all(STATES).map_err(|error| error.to_string())?;
+  let _lock = lock()?;
+  let replacing = Path::new(&state_path(&name)).exists();
+  if replacing && let Ok(old) = read_state(&name) {
+    refuse_any(&old)?;
+  }
+  if !force && replacing {
+    let old = read_state(&name)?;
+    if old.saga != path {
+      return Err(format!("{} was started from {}; drop it or start with --force", name, old.saga));
+    }
+    // A saga whose file is gone or broken since can no longer reopen it, so its saved flags decide.
+    let unfinished = match load(&name) {
+      Ok((_, loaded)) => lifecycle(&loaded) != Lifecycle::Complete,
+      Err(_) => lifecycle(&old) != Lifecycle::Complete,
+    };
+    if unfinished {
+      return Err(format!("{} is not complete; finish it or start with --force", name));
+    }
+  }
+
+  let run = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos() as u64;
+  let fresh = State {
+    saga: path,
+    run,
+    chapter: None,
+    complete: false,
+    entry: None,
+    inner: None,
+    worked: None,
+    failures: 0,
+    rejected: 0,
+    fixing: None,
+    attempts: 0,
+    checkpoint: None,
+    passed: Vec::new(),
+    held: Vec::new(),
+    rounds: Vec::new(),
+    superseded: Vec::new(),
+    findings: Vec::new(),
+    kept: Vec::new(),
+    running: None,
+    receipts: Vec::new(),
+    others: Vec::new(),
+    detached: Vec::new(),
+    at: 0,
+  };
+  let state = place(&saga, fresh, 0, 0);
+  fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(|error| error.to_string())?;
+  write_state(&name, &state)?;
+  // The old run's keys open nothing now, so its key files go with it.
+  if replacing {
+    retire_keys(&name);
+  }
+  if replacing {
+    record(&name, &[format!("Saga restarted: {}", name)]);
+  }
+
+  print_chapter(&saga, &state, &name)?;
+  Ok(0)
+}

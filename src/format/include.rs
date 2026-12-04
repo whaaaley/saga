@@ -1,0 +1,171 @@
+use crate::*;
+
+// A name with no slash and no .toml ending means <folder>/<name>.toml, sagas/ to start and chapters/ to include; anything
+// else is a path.
+pub(crate) fn resolve(folder: &str, name: &str) -> String {
+  if name.contains('/') || name.ends_with(".toml") { String::from(name) } else { format!("{}/{}.toml", folder, name) }
+}
+
+// A saga's name is its file's stem, as `plan` for `sagas/plan.toml`.
+pub(crate) fn stem(path: &str) -> String {
+  match Path::new(path).file_stem() {
+    Some(found) => found.to_string_lossy().into_owned(),
+    None => String::from(path),
+  }
+}
+
+pub(crate) fn read_saga(path: &str) -> Result<Saga, String> {
+  let text = fs::read_to_string(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
+  saga_from(path, &text)
+}
+
+// Reads a saga from text, so a reorganizing command can check its edit before writing it.
+pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
+  let (name, spliced) = splice(path, text, Vec::new())?;
+  let mut chapter = Vec::new();
+  let mut entries = Vec::new();
+  for (index, (id, group, resolves, written, chapters)) in spliced.into_iter().enumerate() {
+    let id = match id {
+      Some(written) if written.starts_with('@') => return Err(format!("the id {} in {} starts with @, which saga keeps for positions", written, path)),
+      Some(written) => written,
+      None => format!("@{}", index + 1),
+    };
+    if entries.iter().any(|entry: &Entry| entry.id == id) {
+      return Err(format!("the id {} appears twice in {}", id, path));
+    }
+    if let Some(target) = &resolves
+      && target.starts_with('@')
+    {
+      return Err(format!("the entry {} in {} resolves {}, a position; give the entry it resolves an id and name that", id, path, target));
+    }
+    if let Some(target) = &resolves
+      && !entries.iter().any(|entry: &Entry| &entry.id == target)
+    {
+      return Err(format!("the entry {} in {} resolves {}, which names no earlier entry", id, path, target));
+    }
+    for need in written.iter().flatten() {
+      let earlier = !need.starts_with('@') && entries.iter().any(|entry: &Entry| &entry.id == need);
+      if !earlier {
+        return Err(format!("entry {} in {} needs {}, which is no earlier entry's id", id, path, need));
+      }
+    }
+    let needs = match &written {
+      Some(listed) => listed.clone(),
+      None => entries.last().map(|before: &Entry| vec![before.id.clone()]).unwrap_or_default(),
+    };
+    entries.push(Entry {
+      id,
+      first: chapter.len(),
+      count: chapters.len(),
+      group,
+      resolves,
+      needs,
+      written: written.is_some(),
+    });
+    chapter.extend(chapters);
+  }
+  Ok(Saga { name, chapter, entries })
+}
+
+// One top-level entry as spliced: its written id, the label of the group it starts, and its chapters.
+pub(crate) type Spliced = (Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Vec<Chapter>);
+
+// Returns a saga file's name and its top-level entries, each included saga spliced in.
+// `open` holds the files being spliced right now, so a file meeting itself again is a cycle.
+pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spliced>), String> {
+  let file: SagaFile = toml::from_str(text).map_err(|error| format!("{} is not a valid saga: {}", path, error))?;
+  if file.chapter.is_empty() {
+    return Err(format!("{} has no steps", path));
+  }
+
+  let canonical = fs::canonicalize(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
+  if open.contains(&canonical) {
+    return Err(format!("{} includes itself", path));
+  }
+  if open.len() >= INCLUDE_DEPTH {
+    return Err(format!("{} nests includes deeper than {}", path, INCLUDE_DEPTH));
+  }
+  let mut inside = open.clone();
+  inside.push(canonical);
+
+  check_texts(&file.texts, path)?;
+  let mut entries = Vec::new();
+  for (index, entry) in file.chapter.into_iter().enumerate() {
+    let number = index + 1;
+    // An included saga is a method whose order is its meaning, so only the started file orders entries by need.
+    if !open.is_empty() && entry.needs.is_some() {
+      return Err(format!("needs in {} is allowed only in the started saga file", path));
+    }
+    let by_user = matches!(entry.check, Some(WrittenCheck::User {}));
+    let check = entry.check.map(|written| match written {
+      WrittenCheck::Command { run, expect, output } => Check::Command { run, expect, output },
+      WrittenCheck::File { path } => Check::File { path },
+      WrittenCheck::Agent {} | WrittenCheck::User {} => Check::Verdict {},
+    });
+    check_texts(&entry.texts, path)?;
+    let written = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
+    let holds_text = written.iter().any(|text| text.is_some());
+    match (entry.saga, entry.goal, check) {
+      (Some(included), None, None) => {
+        if entry.on_dirty.is_some() || holds_text {
+          return Err(format!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
+        }
+        let (_, chapters) = spliced_chapters(&included, inside.clone())?;
+        entries.push((entry.id, entry.label, entry.resolves, entry.needs, chapters));
+      }
+      (None, Some(goal), Some(check)) => {
+        let is_agent = matches!(check, Check::Verdict {}) && !by_user;
+        let review_text = entry.texts.next_review.is_some() || entry.texts.next_dirty.is_some();
+        if is_agent && entry.texts.next.is_some() {
+          return Err(format!("step {} of {} holds next, which an agent step takes as next_review and next_dirty", number, path));
+        }
+        if !is_agent && review_text {
+          return Err(format!("step {} of {} holds a next_review or next_dirty, which only an agent step takes", number, path));
+        }
+        let steps = match entry.on_dirty {
+          None => Vec::new(),
+          Some(_) if !is_agent => return Err(format!("step {} of {} holds on_dirty, which only an agent step takes", number, path)),
+          Some(gate) => fix_steps(&gate, inside.clone())?,
+        };
+        let texts = Texts {
+          next: entry.texts.next.or(file.texts.next.clone()),
+          next_review: entry.texts.next_review.or(file.texts.next_review.clone()),
+          next_dirty: entry.texts.next_dirty.or(file.texts.next_dirty.clone()),
+        };
+        entries.push((entry.id, entry.label, entry.resolves, entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
+      }
+      _ => return Err(format!("step {} of {} must hold either saga, or goal and check", number, path)),
+    }
+  }
+
+  Ok((file.name, entries))
+}
+
+// Every chapter of an included saga, spliced.
+pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<(String, Vec<Chapter>), String> {
+  let included_path = resolve("chapters", included);
+  let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
+  let (name, included_entries) = splice(&included_path, &included_text, inside)?;
+  let chapters = included_entries.into_iter().flat_map(|(_, _, _, _, chapters)| chapters).collect();
+  Ok((name, chapters))
+}
+
+// A gate's fix steps, each a command or file check, so no step waits on a reviewer or the user.
+pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
+  let (_, steps) = spliced_chapters(gate, inside)?;
+  for step in &steps {
+    if matches!(step.check, Check::Verdict {}) {
+      return Err(format!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, resolve("chapters", gate)));
+    }
+  }
+  Ok(steps)
+}
+
+// A text holding a newline would break every reader of the one-line `next:`.
+pub(crate) fn check_texts(texts: &Texts, path: &str) -> Result<(), String> {
+  let written = [&texts.next, &texts.next_review, &texts.next_dirty];
+  if written.iter().any(|text| text.as_deref().is_some_and(|line| line.contains('\n'))) {
+    return Err(format!("{} holds a next text with a newline, which must stay one line", path));
+  }
+  Ok(())
+}
