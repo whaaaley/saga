@@ -117,7 +117,7 @@ pub(crate) fn sound(ding: Ding) -> &'static [u8] {
 }
 
 // One project's poll: each listed saga with its view, or the view shown when `saga list` failed.
-pub(crate) type Polled = (PathBuf, Result<Vec<(Listed, View, Option<SignOff>)>, View>);
+pub(crate) type Polled = (PathBuf, Result<Vec<(Listed, View, SignOffs)>, View>);
 
 // What each project's poll read whole, for the bell and the sounds.
 pub(crate) fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {

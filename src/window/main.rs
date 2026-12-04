@@ -225,6 +225,18 @@ impl SagaWindow {
   fn press_sign_off(&mut self, accept: bool, cx: &mut Context<Self>) {
     self.signing = None;
     let Some((tab, sign_off)) = self.shown_sign_off() else { return };
+    self.press_with(tab, sign_off, accept, cx);
+  }
+
+  // A held step's own row presses the sign-off this poll gave that step.
+  fn press_row(&mut self, number: usize, accept: bool, cx: &mut Context<Self>) {
+    let Some(tab) = self.tabs.tabs.get(self.tabs.shown).cloned() else { return };
+    let Some(state) = self.states.get(&tab) else { return };
+    let Some((_, sign_off)) = state.rows.iter().find(|(held, _)| *held == number).cloned() else { return };
+    self.press_with(tab, sign_off, accept, cx);
+  }
+
+  fn press_with(&mut self, tab: SagaTab, sign_off: SignOff, accept: bool, cx: &mut Context<Self>) {
     let run_id = self.runs.get(&tab).copied().unwrap_or_default();
     let Some((busy, command)) = press(&self.busy, &tab, run_id, &sign_off, accept) else { return };
     self.busy = busy;
@@ -309,10 +321,14 @@ impl SagaWindow {
   }
 
   fn place_list(&self, smooth: bool, window: &mut Window) {
-    let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else {
+    let Some(Project {
+      view: Some(View::Saga { status, .. }), rows, ..
+    }) = self.shown_state()
+    else {
       return;
     };
-    let Some(distance) = self.list.placing(centered_line(&status.chapters)) else { return };
+    let with_buttons: Vec<usize> = rows.iter().map(|(number, _)| *number).collect();
+    let Some(distance) = self.list.placing(centered_line(&status.chapters, &with_buttons)) else { return };
     if smooth {
       self.list.glide(distance, window);
     } else {
@@ -359,8 +375,12 @@ impl SagaWindow {
     status_bar(event)
   }
 
-  fn sign_off_buttons(&self, cx: &mut Context<Self>) -> Option<SignOffButtons> {
+  // The band takes only a sign-off that is not a held step's, which its own row carries, while the dialog takes any.
+  fn sign_off_buttons(&self, band: bool, cx: &mut Context<Self>) -> Option<SignOffButtons> {
     let (tab, sign_off) = self.shown_sign_off()?;
+    if band && !in_band(&sign_off) {
+      return None;
+    }
     let window = cx.entity();
     let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_sign_off(accept, cx)));
     Some(SignOffButtons {
@@ -368,7 +388,28 @@ impl SagaWindow {
       busy: self.busy.contains_key(&tab),
       on_press,
       names: signing_off(&sign_off.waiting),
+      row: None,
     })
+  }
+
+  fn row_buttons(&self, cx: &mut Context<Self>) -> Vec<(usize, SignOffButtons)> {
+    let Some(tab) = self.tabs.tabs.get(self.tabs.shown) else { return Vec::new() };
+    let Some(state) = self.states.get(tab) else { return Vec::new() };
+    let busy = self.busy.contains_key(tab);
+    let rows = state.rows.iter().map(|(number, sign_off)| {
+      let window = cx.entity();
+      let number = *number;
+      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_row(number, accept, cx)));
+      let buttons = SignOffButtons {
+        rejectable: sign_off.reject.is_some(),
+        busy,
+        on_press,
+        names: None,
+        row: Some(number),
+      };
+      (number, buttons)
+    });
+    rows.collect()
   }
 
   fn body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -377,7 +418,7 @@ impl SagaWindow {
       Some(_) => return div().flex_1().into_any_element(),
       None => (self.empty.clone(), None),
     };
-    let buttons = self.sign_off_buttons(cx);
+    let buttons = self.sign_off_buttons(true, cx);
     let (status, current, complete, held) = match view {
       View::NotFound => return centered(SEARCH_PATH, MUTED, "saga not found".into()),
       View::NoSaga => return centered(SEARCH_PATH, MUTED, "no saga is started".into()),
@@ -388,7 +429,7 @@ impl SagaWindow {
       }
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
-    let list = step_list(&status.chapters);
+    let list = step_list(&status.chapters, self.row_buttons(cx));
     let area = self.list.area("list", list).flex_1();
     let band = BandInput {
       current: current.as_deref(),
@@ -465,7 +506,7 @@ impl Render for SagaWindow {
         .collect();
       shown = shown.child(switcher_dialog(rows, selected));
     }
-    if let (Some(focus), Some((_, sign_off)), Some(buttons)) = (self.signing, self.shown_sign_off(), self.sign_off_buttons(cx)) {
+    if let (Some(focus), Some((_, sign_off)), Some(buttons)) = (self.signing, self.shown_sign_off(), self.sign_off_buttons(false, cx)) {
       let lines = match &sign_off.waiting {
         Waiting::Changed(goals) => goals.clone(),
         Waiting::Held { goal, .. } => vec![goal.clone()],
@@ -485,11 +526,13 @@ impl Render for SagaWindow {
 
 // The list child holding the row to center: the active chapter's, else the first held one's, else
 // the last chapter's; the list's first child is its spacer, and each row's steps follow it as children of their own.
-fn centered_line(chapters: &[ChapterLine]) -> usize {
+// A held step with buttons draws them as one more list child under its row, so the count passes over them too.
+fn centered_line(chapters: &[ChapterLine], with_buttons: &[usize]) -> usize {
   let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
   let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
   let target = active.or(held).unwrap_or(chapters.len().saturating_sub(1));
-  1 + chapters[..target].iter().map(|chapter| 1 + chapter.steps.len()).sum::<usize>()
+  let buttons = |chapter: &ChapterLine| usize::from(with_buttons.contains(&chapter.number));
+  1 + chapters[..target].iter().map(|chapter| 1 + buttons(chapter) + chapter.steps.len()).sum::<usize>()
 }
 
 // Whether a poll moves the list: at once for a first draw, a restart or a saga back from an error,
@@ -504,7 +547,7 @@ fn placement(before: &Option<View>, after: &View) -> Option<bool> {
   if active_number(status, *complete) != active_number(was, *was_complete) {
     return Some(true);
   }
-  if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters) != centered_line(&was.chapters) {
+  if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters, &[]) != centered_line(&was.chapters, &[]) {
     return Some(true);
   }
   None
@@ -534,7 +577,7 @@ impl SagaWindow {
           found.push((project, names));
         }
         Err(problem) => {
-          views.extend(failed_views(&self.tabs, &project, &problem).into_iter().map(|(tab, view)| (tab, view, None)));
+          views.extend(failed_views(&self.tabs, &project, &problem).into_iter().map(|(tab, view)| (tab, view, SignOffs::default())));
           empty = problem;
         }
       }
@@ -585,9 +628,11 @@ impl SagaWindow {
         view: None,
         event: None,
         sign_off: None,
+        rows: Vec::new(),
         failure: None,
       });
-      state.sign_off = waiting;
+      state.sign_off = waiting.target;
+      state.rows = waiting.rows;
       if !self.busy.contains_key(&tab) {
         state.failure = None;
       }

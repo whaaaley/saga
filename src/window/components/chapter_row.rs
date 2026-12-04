@@ -1,6 +1,7 @@
 // One chapter's row in the list, its group label, number, state icon, goal, rounds and mark, with any fix steps or
 // findings under it.
 
+use crate::components::sign_off::{SignOffButtons, band_buttons};
 use crate::{
   AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, ROBOT_PATH,
   SPINNER_PATH, Step, StepLabel, TEXT, UNCHECKED_PATH, locked,
@@ -187,8 +188,17 @@ pub fn step_row(step: &Step) -> AnyElement {
 }
 
 // Every step's row with its fix steps or findings under it, bottom-aligned by a spacer so a short list sits above the band.
-pub fn step_list(chapters: &[ChapterLine]) -> Div {
-  let rows = chapters.iter().flat_map(|chapter| std::iter::once(row(chapter)).chain(chapter.steps.iter().map(step_row)));
+pub fn step_list(chapters: &[ChapterLine], mut buttons: Vec<(usize, SignOffButtons)>) -> Div {
+  let indent = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
+  let mut rows = Vec::new();
+  for chapter in chapters {
+    rows.push(row(chapter));
+    if let Some(index) = buttons.iter().position(|(number, _)| *number == chapter.number) {
+      let (_, held) = buttons.remove(index);
+      rows.push(div().pl(px(indent)).pr(px(INSET)).pt(px(4.)).pb(px(8.)).child(band_buttons(&held)).into_any_element());
+    }
+    rows.extend(chapter.steps.iter().map(step_row));
+  }
   div().size_full().flex().flex_col().pb_2().child(div().flex_1()).children(rows)
 }
 

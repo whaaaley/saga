@@ -45,6 +45,13 @@ pub(crate) struct SignOff {
   pub(crate) reject: Option<Vec<String>>,
 }
 
+// One poll's sign-offs for a saga: what the band and the dialog act on, and each held step's own row buttons.
+#[derive(Debug, PartialEq, Clone, Default)]
+pub(crate) struct SignOffs {
+  pub(crate) target: Option<SignOff>,
+  pub(crate) rows: Vec<(usize, SignOff)>,
+}
+
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum Focus {
   Reject,
@@ -74,18 +81,8 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
     _ => return None,
   }
   let View::Saga { status, complete, .. } = view else { return None };
-  if let Some(held) = status.chapters.iter().find(|chapter| chapter.label == Label::Held) {
-    let waiting = Waiting::Held {
-      number: held.number,
-      goal: held.goal.clone(),
-    };
-    // Without its key the hold has nothing to press with, so it shows no buttons until the key is there.
-    let id = key(held.number)?;
-    return Some(SignOff {
-      waiting,
-      accept: saga(&["unlock", &id, "approve"]),
-      reject: Some(saga(&["unlock", &id, "reject", "rejected in the window"])),
-    });
+  if status.chapters.iter().any(|chapter| chapter.label == Label::Held) {
+    return held_sign_offs(view, key).into_iter().next().map(|(_, sign_off)| sign_off);
   }
   if !complete {
     return None;
@@ -95,6 +92,40 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
     accept: saga(&["drop", "--run", &run, name]),
     reject: None,
   })
+}
+
+// The Reject and Accept each held step's own row carries, by step number, for every held step whose key is there.
+// Changed work leaves no row buttons, since every unlock refuses a changed saga.
+pub(crate) fn row_sign_offs(_name: &str, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
+  if !matches!(preview, Run::Exited { code: 0, .. }) {
+    return Vec::new();
+  }
+  held_sign_offs(view, key)
+}
+
+// Each held step's unlock pair, in list order, skipping a step whose key file is missing, which has nothing to press with.
+fn held_sign_offs(view: &View, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
+  let View::Saga { status, .. } = view else { return Vec::new() };
+  let held = status.chapters.iter().filter(|chapter| chapter.label == Label::Held);
+  held
+    .filter_map(|chapter| {
+      let id = key(chapter.number)?;
+      let sign_off = SignOff {
+        waiting: Waiting::Held {
+          number: chapter.number,
+          goal: chapter.goal.clone(),
+        },
+        accept: vec![String::from("unlock"), id.clone(), String::from("approve")],
+        reject: Some(vec![String::from("unlock"), id, String::from("reject"), String::from("rejected in the window")]),
+      };
+      Some((chapter.number, sign_off))
+    })
+    .collect()
+}
+
+// Whether the band carries the buttons for a sign-off, rather than the held step's own row.
+pub(crate) fn in_band(sign_off: &SignOff) -> bool {
+  !matches!(sign_off.waiting, Waiting::Held { .. })
 }
 
 pub(crate) fn focus_moved(focus: Focus, sign_off: &SignOff) -> Focus {
@@ -459,6 +490,65 @@ mod tests {
       reject: Some(args(&["unlock", "key2", "reject", "rejected in the window"])),
     };
     assert_eq!(found, Some(expected));
+  }
+
+  fn held_sign_off(number: usize, goal: &str) -> SignOff {
+    let key = format!("key{}", number);
+    SignOff {
+      waiting: Waiting::Held { number, goal: String::from(goal) },
+      accept: args(&["unlock", &key, "approve"]),
+      reject: Some(args(&["unlock", &key, "reject", "rejected in the window"])),
+    }
+  }
+
+  #[test]
+  fn every_held_step_carries_its_own_sign_off_on_its_row() {
+    let shown = holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
+
+    let rows = row_sign_offs("plan", &shown, &exited(0, NOTHING_CHANGED), &key);
+
+    assert_eq!(rows, vec![(2, held_sign_off(2, "Show it")), (4, held_sign_off(4, "Demo it"))]);
+  }
+
+  #[test]
+  fn a_held_step_without_its_key_file_has_no_row_buttons() {
+    let shown = holding("Saga 2 user\nSaga 4 user\n");
+    let only_4 = |number: usize| if number == 4 { key(number) } else { None };
+
+    let rows = row_sign_offs("plan", &shown, &exited(0, NOTHING_CHANGED), &only_4);
+
+    assert_eq!(rows, vec![(4, held_sign_off(4, "Demo it"))]);
+  }
+
+  #[test]
+  fn changed_work_leaves_no_row_buttons() {
+    let shown = holding("Saga 2 user\n");
+
+    assert_eq!(row_sign_offs("plan", &shown, &exited(1, CHANGED_PREVIEW), &key), Vec::new());
+  }
+
+  #[test]
+  fn the_dialog_targets_the_first_held_step_whose_row_shows_accept() {
+    let shown = holding("Saga 2 user\nSaga 4 user\n");
+    let only_4 = |number: usize| if number == 4 { key(number) } else { None };
+
+    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &only_4), Some(held_sign_off(4, "Demo it")));
+  }
+
+  #[test]
+  fn a_held_sign_off_is_not_in_the_band() {
+    assert!(!in_band(&held_sign_off(2, "Show it")));
+  }
+
+  #[test]
+  fn changed_work_and_a_complete_saga_keep_their_buttons_in_the_band() {
+    assert!(in_band(&accepting_changes()));
+    let complete = SignOff {
+      waiting: Waiting::Complete,
+      accept: args(&["drop", "--run", "7", "plan"]),
+      reject: None,
+    };
+    assert!(in_band(&complete));
   }
 
   #[test]

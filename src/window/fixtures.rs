@@ -202,7 +202,7 @@ pub(crate) fn poll_reading(status: &str, complete: bool) -> Vec<ProjectPoll> {
     complete,
     held: false,
   };
-  notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, view, None)]))])
+  notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, view, SignOffs::default())]))])
 }
 
 // Step 59's real status reads while its round 3 findings were resolved one at a time.
