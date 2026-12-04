@@ -1,8 +1,9 @@
 # saga
 
-saga is a library of work templates for coding agents.
-Each template, a saga, is a run of chapters, each a goal and a check, so naming one saga lays down a whole run of steps rather than a single to-do.
-The built-in sagas cover common work such as a feature, a bug fix, a tweak, a design or a commit, each laying down the tests, reviews or sign-offs that work calls for, and a project writes its own or composes them by including one saga in another.
+saga plans a coding agent's work as reusable, composable sagas, and keeps the agent from moving on until each step's check passes.
+
+A saga is a series of chapters. Each chapter is a goal and a gate. The agent moves to the next chapter only once the gate opens. A gate opens when its check passes: a command succeeds, a reviewer approves, or the user signs off. A chapter may depend on earlier chapters. A chapter waiting on the user then stops only the work that depends on it. Starting one saga sets up a whole plan, not a single to-do.
+Sagas compose: a project writes its own, or builds one from others by including them, and a library of sagas for common work, such as a feature, a bug fix, a tweak, a design or a commit, ships as a starting point, each laying down the tests, reviews or sign-offs that work calls for.
 saga then holds the agent to the active chapter alone and unlocks the next only once its check passes, or once it holds the chapter for the user: a sign-off only the user gives, or a chapter that failed too often, is set aside as held, and the saga is not complete while any held chapter is neither passed by the user nor superseded by a later entry that resolves it.
 
 ![The saga window on a CSV export saga partway through: the test review in its second round, one finding fixed and two open](docs/window.png)
