@@ -1,6 +1,6 @@
 // The saga's header: its passed count, name and state above a bar of one segment per chapter.
 
-use crate::{BLUE, ChapterLine, GREEN, GROUP_GAP, INSET, LINE, Label, MUTED, PULSE_LOW, RED, SEGMENT_GAP, Status, eyebrow};
+use crate::{AMBER, BLUE, ChapterLine, GREEN, GROUP_GAP, INSET, LINE, Label, MUTED, PULSE_LOW, RED, SEGMENT_GAP, Status, eyebrow};
 use gpui::{Animation, AnimationExt, AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, ease_in_out, px, rgb};
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       (true, _) => bar.bg(rgb(GREEN)).into_any_element(),
       (false, Label::Passed) => bar.bg(rgb(BLUE)).into_any_element(),
       (false, Label::Locked) => bar.bg(rgb(LINE)).into_any_element(),
-      (false, Label::Held) => bar.bg(rgb(RED)).into_any_element(),
+      (false, Label::Held) => bar.bg(rgb(AMBER)).into_any_element(),
       (false, Label::Superseded | Label::Blocked) => bar.bg(rgb(LINE)).into_any_element(),
       (false, Label::Active) => bar
         .with_animation(("pulse", chapter.number), Animation::new(Duration::from_millis(1500)).repeat(), |bar, turn| {

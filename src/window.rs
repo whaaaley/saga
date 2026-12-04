@@ -1368,6 +1368,8 @@ const BLUE: u32 = 0x0ea5e9;
 const PULSE_LOW: u32 = 0x3c6071;
 const GREEN: u32 = 0x34d399;
 const RED: u32 = 0xf87171;
+// A step held for the user, waiting on a verdict rather than failed.
+const AMBER: u32 = 0xfbbf24;
 const ICON_SIZE: f32 = 24.;
 const GLYPH_SIZE: f32 = 18.;
 const SPINNER_LINE: f32 = 3.;
