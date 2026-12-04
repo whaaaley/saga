@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_PROJECT: AtomicUsize = AtomicUsize::new(0);
 
-// HOLD_AFTER in src/main.rs: the failing advance that brings a step's count to it holds the step.
+// The round cap each test project's tools config sets: the failing advance that brings a step's count to it holds the step.
 const HOLD_AFTER: usize = 5;
 
 const TWO_FILE_CHAPTERS: &str = r#"
@@ -88,7 +88,7 @@ impl Project {
     fs::create_dir_all(root.join("sagas")).unwrap();
     let project = Project { root };
     project.write_reviewer();
-    project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
+    project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"sh scripts/review\", \"round_cap\": 5 } }");
     project
   }
 
@@ -7159,6 +7159,55 @@ mod gates {
 
       assert_eq!(run.code, 1, "{}", run.text);
       assert!(status_line(&project, 2).starts_with("  locked"), "{}", status_line(&project, 2));
+    }
+
+    const FAILING: &str = "name = \"Failing\"\n\n[[step]]\ngoal = \"Make it pass\"\ncheck = { kind = \"command\", run = \"false\" }\n";
+
+    // The exit code of each failing advance until the step holds or `limit` advances ran.
+    fn advances_until_held(project: &Project, limit: usize) -> Vec<i32> {
+      let mut codes = Vec::new();
+      for _ in 0..limit {
+        let code = project.saga(&["advance"]).code;
+        codes.push(code);
+        if code != 1 {
+          break;
+        }
+      }
+      codes
+    }
+
+    #[test]
+    fn with_no_round_cap_set_the_tenth_failing_advance_holds_the_step() {
+      let project = started("failing", FAILING);
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
+
+      let codes = advances_until_held(&project, 12);
+
+      let mut expected = vec![1; 9];
+      expected.push(0);
+      assert_eq!(codes, expected);
+      assert!(status_line(&project, 1).starts_with("  held"), "{}", status_line(&project, 1));
+    }
+
+    #[test]
+    fn a_configured_round_cap_holds_the_step_on_that_failing_advance() {
+      let project = started("failing", FAILING);
+      project.write(CONFIG, "{ \"saga\": { \"round_cap\": 3 } }");
+
+      let codes = advances_until_held(&project, 12);
+
+      assert_eq!(codes, vec![1, 1, 0]);
+    }
+
+    #[test]
+    fn a_round_cap_below_1_is_refused() {
+      let project = started("failing", FAILING);
+      project.write(CONFIG, "{ \"saga\": { \"round_cap\": 0 } }");
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("saga.round_cap is not a whole number of at least 1"), "{}", run.text);
     }
 
     #[test]

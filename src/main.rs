@@ -13,8 +13,9 @@ const LOCK_FILE: &str = ".saga/lock";
 const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 // Deeper includes than this are refused rather than risking the stack.
 const INCLUDE_DEPTH: usize = 64;
-// The failing advance that brings a chapter's count to this holds it, so a chapter the agent cannot pass is never looped on.
-const HOLD_AFTER: usize = 5;
+// The failing advance that brings a step's count to this holds it when the tools config sets no `saga.round_cap`, so a
+// step the agent cannot pass is never looped on.
+const DEFAULT_ROUND_CAP: usize = 10;
 const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | list | drop [--force] [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes [--run <id>]] | window [<project>...]";
 const HELD_NEXT: &str = "next: tell the user these steps wait on them, then stop";
 const EDITED: &str = "saga status shows the new order and numbers";
@@ -1074,8 +1075,8 @@ fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer) -
   }
   let number = attempt.number;
   let (state, outcome, events, code, waiter, keyless) = match attempt.gate {
-    Gate::Check => check_outcome(name, &saga, state, answer)?,
-    Gate::Review => review_outcome(name, &saga, state, answer)?,
+    Gate::Check => check_outcome(name, &saga, state, answer, round_cap()?)?,
+    Gate::Review => review_outcome(name, &saga, state, answer, round_cap()?)?,
     Gate::Retry => retry_outcome(name, &saga, state, &attempt, answer)?,
   };
   let receipt = Receipt {
@@ -1133,8 +1134,8 @@ fn cancel(name: &str, cleared: State, attempt: &Attempt, hashes: Vec<String>) ->
 type Applied = (State, String, Vec<String>, i32, i32, bool);
 
 // A check gate's policy: approve passes the chapter or fix step, and a reject counts one failed advance, holding the
-// chapter at HOLD_AFTER.
-fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Result<Applied, String> {
+// step at the round cap.
+fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> Result<Applied, String> {
   let chapter = &saga.chapter[state.at];
   let number = state.at + 1;
   match (answer, state.fixing) {
@@ -1143,7 +1144,7 @@ fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Resul
       Ok((State { fixing, ..state }, format!("passed fix {}", index + 1), Vec::new(), 0, 0, false))
     }
     (Answer::Approve, None) => Ok(pass_active(saga, state)),
-    (Answer::Reject(why), _) if state.failures + 1 >= HOLD_AFTER => {
+    (Answer::Reject(why), _) if state.failures + 1 >= cap => {
       let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
       let events = vec![format!("Step {} held: {}", number, chapter.goal)];
       Ok((step(saga, held), format!("held step {}: {}", number, why), events, 0, 0, !published))
@@ -1157,8 +1158,8 @@ fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Resul
 }
 
 // A review gate's policy: approve passes the chapter, a reject counts one failed advance and opens a round with its
-// findings and fix steps, holding the chapter at HOLD_AFTER, and escalate holds it for the user at once.
-fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Result<Applied, String> {
+// findings and fix steps, holding the step at the round cap, and escalate holds it for the user at once.
+fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> Result<Applied, String> {
   let chapter = &saga.chapter[state.at];
   let number = state.at + 1;
   let held_event = format!("Step {} held: {}", number, chapter.goal);
@@ -1166,7 +1167,7 @@ fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Resu
     Answer::Approve => Ok(pass_active(saga, state)),
     Answer::Reject(text) => {
       let rejected_event = format!("Review rejected on step {}: {}", number, text);
-      if state.failures + 1 >= HOLD_AFTER {
+      if state.failures + 1 >= cap {
         // A reject that holds the chapter is a round of its own, kept as the last one.
         let mut kept = keep_findings(state);
         let round = Kept {
@@ -1545,25 +1546,45 @@ fn printed_answer(output: &str) -> Answer {
 }
 
 // The reviewer the user's tools config names, so the working agent never picks its own.
-fn configured_reviewer() -> Result<String, String> {
-  let path = PathBuf::from("tools.config.json");
-  let unset = format!("no reviewer set: add saga.reviewer to {}", path.display());
-  let text = match fs::read_to_string(&path) {
+// The tools config's `saga` object, or none when the file or the key is missing.
+fn tools_config(path: &Path) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
+  let text = match fs::read_to_string(path) {
     Ok(text) => text,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(unset),
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
     Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
   };
   let unreadable = |reason: &str| format!("cannot read {}: {}", path.display(), reason);
   let config: serde_json::Value = serde_json::from_str(&text).map_err(|error| unreadable(&error.to_string()))?;
   let Some(config) = config.as_object() else { return Err(unreadable("it is not a JSON object")) };
-  let Some(tools) = config.get("saga") else { return Err(unset) };
+  let Some(tools) = config.get("saga") else { return Ok(None) };
   let Some(tools) = tools.as_object() else { return Err(unreadable("saga is not an object")) };
+  Ok(Some(tools.clone()))
+}
+
+fn configured_reviewer() -> Result<String, String> {
+  let path = PathBuf::from("tools.config.json");
+  let unset = format!("no reviewer set: add saga.reviewer to {}", path.display());
+  let Some(tools) = tools_config(&path)? else { return Err(unset) };
   let Some(reviewer) = tools.get("reviewer") else { return Err(unset) };
-  let Some(reviewer) = reviewer.as_str() else { return Err(unreadable("saga.reviewer is not a string")) };
+  let Some(reviewer) = reviewer.as_str() else {
+    return Err(format!("cannot read {}: saga.reviewer is not a string", path.display()));
+  };
   if reviewer.trim().is_empty() {
     return Err(unset);
   }
   Ok(reviewer.to_string())
+}
+
+// The failing advance that holds a step: the tools config's `saga.round_cap`, a whole number of at least 1, else
+// DEFAULT_ROUND_CAP.
+fn round_cap() -> Result<usize, String> {
+  let path = PathBuf::from("tools.config.json");
+  let Some(tools) = tools_config(&path)? else { return Ok(DEFAULT_ROUND_CAP) };
+  let Some(cap) = tools.get("round_cap") else { return Ok(DEFAULT_ROUND_CAP) };
+  match cap.as_u64() {
+    Some(cap) if cap >= 1 => Ok(cap as usize),
+    _ => Err(format!("cannot read {}: saga.round_cap is not a whole number of at least 1", path.display())),
+  }
 }
 
 // What the reviewer reads on standard input, the chapter under review first and the unlock id on the last line.
