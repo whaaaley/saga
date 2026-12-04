@@ -48,8 +48,24 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
   } else {
     format!("{} rounds", chapter.rounds)
   };
+  // Every column's text takes the icon's height as its line height and the row aligns to the top, so each first line
+  // sits centered in the same band, its baseline shared across columns.
+  let (chapter_number, chapter_label, chapter_color, chapter_weight) = match &chapter.group {
+    Some((number, label, state)) => {
+      let (color, weight) = match state {
+        Label::Passed => (Hsla::from(rgb(GREEN)), FontWeight::NORMAL),
+        Label::Active => (rgb(TEXT).into(), FontWeight::SEMIBOLD),
+        Label::Held => (rgb(RED).into(), FontWeight::NORMAL),
+        _ => (rgb(MUTED).into(), FontWeight::NORMAL),
+      };
+      (number.to_string(), label.clone(), color, weight)
+    }
+    None => (String::new(), String::new(), rgb(MUTED).into(), FontWeight::NORMAL),
+  };
   let mut line = div()
     .flex()
+    .items_start()
+    .line_height(px(ICON_SIZE))
     .gap(px(COLUMN_GAP))
     .px(px(INSET))
     .py(px(6.))
@@ -60,8 +76,10 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
         .h(px(ICON_SIZE))
         .flex()
         .items_center()
-        .text_color(rgb(MUTED))
-        .child(clipped(chapter.group.clone().unwrap_or_default())),
+        .gap(px(COLUMN_GAP))
+        .text_color(chapter_color)
+        .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).child(chapter_number))
+        .child(clipped(chapter_label).font_weight(chapter_weight)),
     )
     .child(
       div()
@@ -100,7 +118,9 @@ pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
 // A row's mark with its word beside it, in a column wide enough for either word so every mark lines up.
 fn mark_column(mark: Option<Mark>) -> AnyElement {
   let word = mark.map(mark_word).unwrap_or_default();
-  let label = div().text_size(px(12.)).text_color(rgb(MUTED)).child(word);
+  // A smaller font centered in the same line sits higher, by half its ascent less its descent per pixel of size, so the
+  // word drops by that much to share the row's baseline.
+  let label = div().relative().top(px((14. - 12.) * 0.363)).text_size(px(12.)).text_color(rgb(MUTED)).child(word);
   div()
     .flex_none()
     .w(px(MARK_COLUMN))
@@ -129,6 +149,9 @@ pub fn mark_word(mark: Mark) -> &'static str {
   }
 }
 
+// The line height of a fix step's or finding's text, so its icon can be placed against the first line.
+const STEP_LINE: f32 = 20.;
+
 // A fix step drawn under the active row, past its label, number and icon columns, the running one highlighted.
 pub fn step_row(step: &Step) -> AnyElement {
   let color: Hsla = match step.label {
@@ -139,7 +162,7 @@ pub fn step_row(step: &Step) -> AnyElement {
     StepLabel::Fixed => rgb(GREEN).into(),
     StepLabel::Round => rgb(MUTED).into(),
   };
-  let mut goal = div().text_size(px(13.)).text_color(color).child(step.goal.clone());
+  let mut goal = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(step.goal.clone());
   if step.label == StepLabel::Active {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
@@ -150,7 +173,10 @@ pub fn step_row(step: &Step) -> AnyElement {
     StepLabel::Fixed => CHECKED_PATH,
     _ => return div().pl(px(indent)).pr(px(INSET)).py(px(2.)).child(goal).into_any_element(),
   };
-  let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(3.)).text_color(color);
+  // The icon centers on the first line's lowercase letters, which sit below the line's middle by the baseline's drop
+  // less half the x-height.
+  let x_middle = STEP_LINE / 2. + 13. * (0.363 - 0.546 / 2.);
+  let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(x_middle - MARK_SIZE / 2.)).text_color(color);
   // The goal shrinks below its text's width, so a long finding wraps rather than running past the window.
   div().pl(px(indent)).pr(px(INSET)).py(px(2.)).flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }

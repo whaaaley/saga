@@ -77,7 +77,8 @@ struct ChapterLine {
   label: Label,
   number: usize,
   goal: String,
-  group: Option<String>,
+  // The chapter this line starts, its number, label and state.
+  group: Option<(usize, String, Label)>,
   // Its review rounds, 1 for a chapter worked in one round or not yet reviewed again.
   rounds: usize,
   steps: Vec<Step>,
@@ -259,23 +260,45 @@ fn parse_status(text: &str) -> Status {
   let mut group = None;
   for line in lines {
     if let Some(label) = chapter_heading(line) {
-      group = Some(label.to_string());
+      group = Some(label);
     } else if let Some(step) = parse_step_line(line) {
       if let Some(chapter) = chapters.last_mut() {
         chapter.steps.push(step);
       }
     } else if let Some(mut chapter) = parse_chapter_line(line) {
-      chapter.group = group.take();
+      chapter.group = group.take().map(|(number, label)| (number, label, Label::Locked));
       chapters.push(chapter);
+    }
+  }
+  let starts: Vec<usize> = chapters.iter().enumerate().filter(|(_, line)| line.group.is_some()).map(|(index, _)| index).collect();
+  for (k, &start) in starts.iter().enumerate() {
+    let end = starts.get(k + 1).copied().unwrap_or(chapters.len());
+    let state = chapter_state(chapters[start..end].iter().map(|line| line.label.clone()));
+    if let Some(group) = chapters[start].group.as_mut() {
+      group.2 = state;
     }
   }
   Status { name, chapters }
 }
 
-// The label of a `chapter <k>: <label>` heading.
-fn chapter_heading(line: &str) -> Option<&str> {
+// A chapter is held once any step in it is held, passed once all are, active while one is, and locked otherwise.
+fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Label {
+  if labels.clone().any(|label| label == Label::Held) {
+    return Label::Held;
+  }
+  if labels.clone().all(|label| label == Label::Passed) {
+    return Label::Passed;
+  }
+  if labels.clone().any(|label| label == Label::Active) {
+    return Label::Active;
+  }
+  Label::Locked
+}
+
+// The number and label of a `chapter <k>: <label>` heading.
+fn chapter_heading(line: &str) -> Option<(usize, String)> {
   let (number, label) = line.strip_prefix("chapter ")?.split_once(": ")?;
-  number.parse::<usize>().ok().map(|_| label)
+  Some((number.parse().ok()?, String::from(label)))
 }
 
 fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
@@ -1344,7 +1367,7 @@ const BELL_PATH: &str = "bell.svg";
 const MARK_SIZE: f32 = 14.;
 const MARK_COLUMN: f32 = 136.;
 const INSET: f32 = 32.;
-const LABEL_WIDTH: f32 = 120.;
+const LABEL_WIDTH: f32 = 200.;
 const COLUMN_GAP: f32 = 12.;
 const NUMBER_WIDTH: f32 = 20.;
 const SEGMENT_GAP: f32 = 3.;
@@ -2783,10 +2806,30 @@ mod tests {
   }
 
   #[test]
-  fn a_group_line_labels_the_chapter_under_it() {
+  fn a_chapter_heading_labels_the_step_under_it_with_its_number() {
     let chapters = parse_status(GROUPED).chapters;
 
-    assert_eq!(chapters[1].group, Some(String::from("tests")));
+    assert_eq!(chapters[1].group.clone().map(|(number, label, _)| (number, label)), Some((1, String::from("tests"))));
+  }
+
+  #[test]
+  fn a_chapter_with_a_held_step_is_held() {
+    assert_eq!(chapter_state([Label::Passed, Label::Held, Label::Locked].into_iter()), Label::Held);
+  }
+
+  #[test]
+  fn a_chapter_whose_steps_all_passed_is_passed() {
+    assert_eq!(chapter_state([Label::Passed, Label::Passed].into_iter()), Label::Passed);
+  }
+
+  #[test]
+  fn a_chapter_with_an_active_step_is_active() {
+    assert_eq!(chapter_state([Label::Passed, Label::Active, Label::Locked].into_iter()), Label::Active);
+  }
+
+  #[test]
+  fn a_chapter_not_yet_started_is_locked() {
+    assert_eq!(chapter_state([Label::Locked, Label::Locked].into_iter()), Label::Locked);
   }
 
   #[test]
@@ -2805,7 +2848,7 @@ mod tests {
   #[test]
   fn segments_of_one_group_sit_closer_than_segments_across_groups() {
     let mut status = parse_status(GROUPED);
-    status.chapters[1].group = Some(String::from("tests"));
+    status.chapters[1].group = Some((1, String::from("tests"), Label::Locked));
 
     let gaps = segment_gaps(&status);
 
