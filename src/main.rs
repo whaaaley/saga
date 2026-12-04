@@ -14,7 +14,7 @@ const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 // Deeper includes than this are refused rather than risking the stack.
 const INCLUDE_DEPTH: usize = 64;
 // The failing advance that brings a chapter's count to this holds it, so a chapter the agent cannot pass is never looped on.
-const HOLD_AFTER: usize = 3;
+const HOLD_AFTER: usize = 5;
 const USAGE: &str = "usage: saga init | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--chapter <n>] | verdict [--saga <name>] [--chapter <n>] clean | verdict [--saga <name>] [--chapter <n>] dirty <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | list | drop [--force] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes] | window [<project>...]";
 const HELD_NEXT: &str = "next: tell the user these chapters wait on them, then stop";
 const CLEAN_HINT: &str = "the clean verdict passes this chapter on the next saga advance";

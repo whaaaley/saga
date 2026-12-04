@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_PROJECT: AtomicUsize = AtomicUsize::new(0);
 
+// HOLD_AFTER in src/main.rs: the failing advance that brings a chapter's count to it holds the chapter.
+const HOLD_AFTER: usize = 5;
+
 const TWO_FILE_CHAPTERS: &str = r#"
 name = "Two"
 
@@ -2624,9 +2627,6 @@ check = { kind = "verdict" }
 mod held {
   use super::*;
 
-  // HOLD_AFTER in src/main.rs: the failing advance that brings a chapter's count to it holds the chapter.
-  const HOLD_AFTER: usize = 3;
-
   const USER_THEN_FILE: &str = "name = \"Shown\"\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n\n[[chapter]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
 
   const FILE_THEN_USER: &str = "name = \"Shown\"\n\n[[chapter]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[chapter]]\ngoal = \"Show the user\"\ncheck = { kind = \"verdict\" }\nby = \"user\"\n";
@@ -2822,6 +2822,10 @@ by = "user"
       project.saga(&["list"]);
       project.saga(&["verdict", "dirty", "first round"]);
       assert_eq!(project.saga(&["advance"]).code, 1);
+      for _ in 3..HOLD_AFTER {
+        project.saga(&["verdict", "dirty", "another round"]);
+        assert_eq!(project.saga(&["advance"]).code, 1);
+      }
       project.saga(&["verdict", "clean"]);
       project.saga(&["verdict", "dirty", "second round"]);
       project.saga(&["current"]);
@@ -3360,9 +3364,6 @@ check = { kind = "file", path = "last.txt" }
 mod gated {
   use super::*;
 
-  // HOLD_AFTER in src/main.rs.
-  const HOLD_AFTER: usize = 3;
-
   // Two file steps: reproduce, then fix.
   const STEPS: &str = r#"name = "Steps"
 
@@ -3832,7 +3833,7 @@ check = { kind = "file", path = "b.txt" }
     }
 
     #[test]
-    fn three_rejected_reviews_with_passing_steps_hold_on_the_third_with_3_rounds() {
+    fn rejected_reviews_with_passing_steps_hold_on_the_last_with_a_round_each() {
       let project = Project::new();
       start_gated(&project);
       project.write("repro.txt", "");
@@ -3844,8 +3845,10 @@ check = { kind = "file", path = "b.txt" }
         project.saga(&["advance"]);
       }
 
-      assert_eq!(codes, vec![1, 1, 0]);
-      assert_eq!(status_line(&project, 1), "  held    1. Review it (3 rounds)");
+      let mut expected = vec![1; HOLD_AFTER - 1];
+      expected.push(0);
+      assert_eq!(codes, expected);
+      assert_eq!(status_line(&project, 1), format!("  held    1. Review it ({} rounds)", HOLD_AFTER));
     }
 
     #[test]
@@ -3957,7 +3960,7 @@ check = { kind = "file", path = "b.txt" }
     }
 
     #[test]
-    fn a_plain_review_held_on_its_third_rejection_records_3_rounds() {
+    fn a_plain_review_held_on_its_last_rejection_records_a_round_per_rejection() {
       let project = Project::new();
       project.write("sagas/plain.toml", PLAIN);
       project.saga(&["start", "plain"]);
@@ -3966,7 +3969,7 @@ check = { kind = "file", path = "b.txt" }
         project.saga(&["advance"]);
       }
 
-      assert_eq!(status_line(&project, 1), "  held    1. Review it (3 rounds)");
+      assert_eq!(status_line(&project, 1), format!("  held    1. Review it ({} rounds)", HOLD_AFTER));
     }
 
     #[test]
@@ -4853,7 +4856,7 @@ mod history {
     let project = Project::new();
     project.write("sagas/shown.toml", FILE_THEN_FILE);
     project.saga(&["start", "shown"]);
-    for _ in 0..3 {
+    for _ in 0..HOLD_AFTER {
       project.saga(&["advance"]);
     }
     project.write("done.txt", "");
@@ -6073,23 +6076,22 @@ mod findings {
     let project = Project::new();
     project.write("sagas/plain.toml", PLAIN);
     project.saga(&["start", "plain"]);
-    for (round, finding) in ["1. one", "1. two"].iter().enumerate() {
-      assert_eq!(project.saga(&["verdict", "dirty", finding]).code, 0);
-      assert_eq!(project.saga(&["advance"]).code, 1, "round {}", round + 1);
+    let mut expected = vec![format!("  held    1. Review it ({} rounds)", HOLD_AFTER)];
+    for round in 1..HOLD_AFTER {
+      assert_eq!(project.saga(&["verdict", "dirty", &format!("1. finding {}", round)]).code, 0);
+      assert_eq!(project.saga(&["advance"]).code, 1, "round {}", round);
       assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+      expected.push(format!("    round {}\n    fixed   1. finding {}", round, round));
     }
-    assert_eq!(project.saga(&["verdict", "dirty", "1. three"]).code, 0);
+    assert_eq!(project.saga(&["verdict", "dirty", "1. the last"]).code, 0);
+    expected.push(format!("    round {}\n    open    1. the last\n", HOLD_AFTER));
 
     let holding = project.saga(&["advance"]);
 
     assert_eq!(holding.code, 0, "{}", holding.text);
     assert!(holding.text.contains("held chapter 1"), "{}", holding.text);
     let status = project.saga(&["status"]).text;
-    assert!(
-      status.contains("  held    1. Review it (3 rounds)\n    round 1\n    fixed   1. one\n    round 2\n    fixed   1. two\n    round 3\n    open    1. three\n"),
-      "{}",
-      status
-    );
+    assert!(status.contains(&expected.join("\n")), "{}", status);
   }
 
   #[test]
