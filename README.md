@@ -10,8 +10,6 @@ saga then holds the agent to the active step alone and unlocks the next only onc
 
 It runs from the root of the project it works on, which holds that project's reusable sagas in `sagas/`, the chapters they include in `chapters/`, and its running saga's state in `.saga/`; `saga` carries a library of sagas and chapters only for `saga init` to copy into those folders, and `start` reads the project's own files, never falling back to the library.
 
-[PLAN.md](PLAN.md) holds the design and every decision behind it, and [TODO.md](TODO.md) the ideas not yet formed into sagas.
-
 ## How is this different from a to-do list?
 
 A to-do list records what is left, and trusts whoever works it to decide when an item is done.
@@ -27,7 +25,7 @@ saga changes who decides that a step is done:
 - **Nothing waits on the user.** A step only the user can pass, or one the agent fails too often, is held and passed over, and `saga status` exits 3 once only held steps are left, so the agent stops rather than loops and the user passes them later.
 - **Each step says what to do next.** Every printed step ends with a `next:` line, so an agent resuming after a restart or a compaction picks up the exact action, not a list to reread.
 
-A to-do list still has its place: ideas not yet shaped into a saga belong in one, as [TODO.md](TODO.md) holds this project's.
+A to-do list still has its place: ideas not yet shaped into a saga belong in one.
 
 ## Composing work
 
@@ -174,7 +172,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 ### `saga init`
 
-- `saga init` writes the library built into `saga` under the current directory, creating each folder when it is missing: the chapters (`bugfix`, `commit`, `contract`, `demo`, `design`, `feature`, `new-saga-sign-off`, `new-saga-write`, `plan`, `polish`, `probe`, `prove`, `push`, `refactor-saga-edit`, `refactor-saga-list`, `refactor-saga-sign-off`, `review`, `screens`, `tdd`, `try`, `tweak`, `ui-feature`, `ui-tweak`, `untangle-land`, `untangle-plan`, `untangle-replay` and `untangle-snapshot`) into `chapters/`, and the sagas (`new-saga`, `refactor-saga`, `release` and `untangle`) into `sagas/`, and the project owns and edits the copies from then on.
+- `saga init` writes the library built into `saga` under the current directory, creating each folder when it is missing: the chapters (`bugfix`, `commit`, `contract`, `demo`, `design`, `feature`, `plan`, `polish`, `probe`, `prove`, `push`, `review`, `saga-create-sign-off`, `saga-create-write`, `saga-refactor-edit`, `saga-refactor-list`, `saga-refactor-sign-off`, `screens`, `tdd`, `try`, `tweak`, `ui-feature`, `ui-tweak`, `untangle-land`, `untangle-plan`, `untangle-replay` and `untangle-snapshot`) into `chapters/`, and the sagas (`release`, `saga-create`, `saga-refactor` and `untangle`) into `sagas/`, and the project owns and edits the copies from then on.
 - `saga init` never overwrites: a file already at `chapters/<name>.toml` or `sagas/<name>.toml` is left as it is, whatever it holds, so running it again, or after editing a copy, changes nothing the project wrote.
 - `saga init` prints one line per library file, the chapters in name order and then the sagas in name order, `wrote <folder>/<name>.toml` for each it wrote and `kept <folder>/<name>.toml` for each already there, and exits 0; it needs no started saga and touches no state.
 - `saga init` given any argument exits 2 with the usage, and a folder or file it cannot create or write exits 2 naming the path, keeping every file it wrote before the failure.
@@ -500,8 +498,8 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 - `tests/cli.rs`: The CLI tests, each running the built binary in its own temporary project.
 - `tests/window.rs`: The window tests that need no display, and `saga window`'s.
 - `rustfmt.toml`: The format settings, 240-column lines and two-space indents.
-- `chapters/`: The library's chapters `saga init` copies, each a set of steps a saga includes: the core chapters `plan`, `probe`, `contract`, `tdd`, `demo` and `commit`; the mini chapters `prove`, which reproduces each finding in a failing test then fixes it, `design`, which draws the change in pen into `.saga/design/` for the user's verdict, `screens`, which screenshots the running app into `.saga/screens/` for a reviewer to compare with the design, `polish`, which runs the harden, refine and speed passes, and `tweak`, a small change with no new contract, each then reviewed; `review`, one step gated on the reviewer's approval; the composed `feature`, `bugfix`, `ui-feature` (design, contract, tdd, screens, demo, commit) and `ui-tweak` (tweak, screens, demo, commit); and the chapters the library's sagas are built from, `try` and `push` for `release`, `untangle-snapshot`, `untangle-plan`, `untangle-replay` and `untangle-land` for `untangle`, `new-saga-write` and `new-saga-sign-off` for `new-saga`, and `refactor-saga-list`, `refactor-saga-edit` and `refactor-saga-sign-off` for `refactor-saga`.
-- `sagas/`: The library's sagas `saga init` copies, each started by name and made only of labeled includes of chapters from `chapters/`: `release`, which tries the new features with the user, commits, pushes and watches the release run; `untangle`, which splits a tangled working tree into one commit per feature or fix, each replayed and checked in a scratch worktree before it lands without touching a file; `new-saga`, which writes a new saga and has it reviewed and signed off; and `refactor-saga`, which lists a saga's changes, makes them and has each reviewed and signed off.
+- `chapters/`: The library's chapters `saga init` copies, each a set of steps a saga includes: the core chapters `plan`, `probe`, `contract`, `tdd`, `demo` and `commit`; the mini chapters `prove`, which reproduces each finding in a failing test then fixes it, `design`, which draws the change in pen into `.saga/design/` for the user's verdict, `screens`, which screenshots the running app into `.saga/screens/` for a reviewer to compare with the design, `polish`, which runs the harden, refine and speed passes, and `tweak`, a small change with no new contract, each then reviewed; `review`, one step gated on the reviewer's approval; the composed `feature`, `bugfix`, `ui-feature` (design, contract, tdd, screens, demo, commit) and `ui-tweak` (tweak, screens, demo, commit); and the chapters the library's sagas are built from, `try` and `push` for `release`, `untangle-snapshot`, `untangle-plan`, `untangle-replay` and `untangle-land` for `untangle`, `saga-create-write` and `saga-create-sign-off` for `saga-create`, and `saga-refactor-list`, `saga-refactor-edit` and `saga-refactor-sign-off` for `saga-refactor`.
+- `sagas/`: The library's sagas `saga init` copies, each started by name and made only of labeled includes of chapters from `chapters/`: `release`, which tries the new features with the user, commits, pushes and watches the release run; `untangle`, which splits a tangled working tree into one commit per feature or fix, each replayed and checked in a scratch worktree before it lands without touching a file; `saga-create`, which writes a new saga and has it reviewed and signed off; and `saga-refactor`, which lists a saga's changes, makes them and has each reviewed and signed off.
 - `.saga/`: The running saga's state, its lock, and its working files, kept out of git.
 
 ## Testing instructions

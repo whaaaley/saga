@@ -1,0 +1,13 @@
+name = "Refactor a saga"
+
+[[step]]
+label = "List the changes"
+saga = "saga-refactor-list"
+
+[[step]]
+label = "Refactor"
+saga = "saga-refactor-edit"
+
+[[step]]
+label = "Sign-off"
+saga = "saga-refactor-sign-off"
