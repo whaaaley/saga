@@ -540,6 +540,53 @@ fn button_failure(run: &Run) -> Option<String> {
   }
 }
 
+// The file standing at the window's executable path: its inode, and whether it is a regular file.
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct Standing {
+  inode: u64,
+  regular: bool,
+}
+
+// The inode of a newer build to replace the window with, if it should restart now.
+fn replacement(started: Option<u64>, standing: Option<Standing>, busy: bool, failed: Option<u64>) -> Option<u64> {
+  let (Some(started), Some(standing)) = (started, standing) else { return None };
+  let stale = standing.regular && standing.inode != started && Some(standing.inode) != failed;
+  if busy || !stale {
+    return None;
+  }
+  Some(standing.inode)
+}
+
+// The arguments the replacement window starts with: every project the window watches, in order.
+fn restart_arguments(projects: &[PathBuf]) -> Vec<std::ffi::OsString> {
+  projects.iter().map(|project| project.as_os_str().to_owned()).collect()
+}
+
+// Saves the window's settings, then replaces the window with the build at `executable`, returning only when that
+// fails, with the reason for the caller's warning line.
+fn restart(executable: &Path, projects: &[PathBuf], save: &mut dyn FnMut()) -> String {
+  use std::os::unix::process::CommandExt;
+  save();
+  let error = Command::new(executable).args(restart_arguments(projects)).exec();
+  // An exec resets SIGPIPE to its default before trying, so a failed one would let a later write to a closed pipe kill
+  // the window; Rust starts every program with it ignored, and this puts that back.
+  // SAFETY: signal takes plain integers and changes only this process's handling of SIGPIPE.
+  unsafe {
+    libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+  }
+  format!("cannot start the new build {}: {}", executable.display(), error)
+}
+
+// The file standing at a path, or none while the path holds nothing, as mid-install.
+fn standing_at(path: &Path) -> Option<Standing> {
+  use std::os::unix::fs::MetadataExt;
+  let metadata = fs::metadata(path).ok()?;
+  Some(Standing {
+    inode: metadata.ino(),
+    regular: metadata.is_file(),
+  })
+}
+
 // A saga whose sign-off command runs: the run it was pressed on, and once it exits the last poll started by then.
 #[derive(Debug, PartialEq, Clone)]
 struct Pressing {
@@ -730,15 +777,40 @@ fn listen(path: &Path) -> std::io::Result<UnixListener> {
   }
 }
 
-// Sends the projects to the window answering on the socket, false when none answers.
+// How long a sender keeps trying a window that closed its request unanswered, as one restarting onto a new build does.
+const RESEND_FOR: Duration = Duration::from_secs(30);
+
+// Sends the projects to the window answering on the socket, false when none answers. A window answers with one byte once
+// the projects joined its list, and one that closes the request unanswered is sent it again until RESEND_FOR passes.
 fn send(path: &Path, projects: &[PathBuf]) -> bool {
-  let Ok(mut stream) = UnixStream::connect(path) else { return false };
   let mut bytes = Vec::new();
   for project in projects {
     bytes.extend_from_slice(project.as_os_str().as_bytes());
     bytes.push(0);
   }
-  stream.write_all(&bytes).is_ok()
+  let Ok(first) = UnixStream::connect(path) else { return false };
+  let started = std::time::Instant::now();
+  let mut connected = Ok(first);
+  loop {
+    if let Ok(stream) = connected
+      && answered(stream, &bytes)
+    {
+      return true;
+    }
+    if started.elapsed() >= RESEND_FOR {
+      return false;
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    connected = UnixStream::connect(path);
+  }
+}
+
+// Whether the window took one request, answering it before closing.
+fn answered(mut stream: UnixStream, bytes: &[u8]) -> bool {
+  let written = stream.write_all(bytes).and_then(|_| stream.shutdown(std::net::Shutdown::Write));
+  let timed = stream.set_read_timeout(Some(RESEND_FOR));
+  let mut answer = [0u8; 1];
+  written.is_ok() && timed.is_ok() && stream.read(&mut answer).is_ok_and(|count| count == 1)
 }
 
 // The projects one request names, each ended by a NUL byte.
@@ -794,7 +866,7 @@ fn holds_started_saga(project: &Path) -> bool {
 }
 
 // Hands each request the socket receives to the window, reading each under a bound so a stuck sender never stops the rest.
-fn receive(listener: UnixListener, requests: mpsc::Sender<Vec<PathBuf>>) {
+fn receive(listener: UnixListener, requests: mpsc::Sender<(Vec<PathBuf>, UnixStream)>) {
   for connection in listener.incoming() {
     let Ok(mut stream) = connection else { continue };
     if stream.set_read_timeout(Some(Duration::from_secs(5))).is_err() {
@@ -804,9 +876,16 @@ fn receive(listener: UnixListener, requests: mpsc::Sender<Vec<PathBuf>>) {
     if stream.read_to_end(&mut bytes).is_err() {
       continue;
     }
-    if requests.send(requested(&bytes)).is_err() {
+    if requests.send((requested(&bytes), stream)).is_err() {
       return;
     }
+  }
+}
+
+// Tells each sender its projects joined the window's list.
+fn answer(senders: Vec<UnixStream>) {
+  for mut sender in senders {
+    let _ = sender.write_all(b"\n");
   }
 }
 
@@ -1342,6 +1421,11 @@ struct SagaWindow {
   // The saga executables to try, which the sign-off buttons run as the poll does.
   sagas: Vec<PathBuf>,
   notices: Notices,
+  // The path the window started from and that file's inode, none when it could not be read, so it never restarts.
+  executable: PathBuf,
+  started_build: Option<u64>,
+  // The inode of a build that failed to start, tried again only once another file stands at the path.
+  failed_build: Option<u64>,
 }
 
 impl SagaWindow {
@@ -1475,6 +1559,17 @@ impl SagaWindow {
     if written.is_err() {
       let _ = fs::remove_file(&temporary);
     }
+  }
+
+  // Replaces the window with a newer build standing at its executable's path, once no button command is pending.
+  fn check_build(&mut self) {
+    let standing = standing_at(&self.executable);
+    let Some(inode) = replacement(self.started_build, standing, !self.busy.is_empty(), self.failed_build) else { return };
+    let projects = self.projects.clone();
+    let executable = self.executable.clone();
+    let reason = restart(&executable, &projects, &mut || self.save_layout());
+    eprintln!("warning: {}", reason);
+    self.failed_build = Some(inode);
   }
 
   fn shown_state(&self) -> Option<Project> {
@@ -1917,6 +2012,9 @@ fn main() {
     },
     None => (None, Layout::default()),
   };
+  // Read once at start, since a replaced file reads back as deleted afterward.
+  let executable = env::current_exe().unwrap_or_default();
+  let started_build = standing_at(&executable).map(|standing| standing.inode);
   let sagas = match env::current_exe() {
     Ok(executable) => candidates(&executable),
     Err(_) => vec![PathBuf::from("saga")],
@@ -1966,20 +2064,30 @@ fn main() {
         // The commands run off the window's thread, so a slow saga never freezes it.
         cx.spawn(async move |this, cx| {
           loop {
-            let asked: Vec<PathBuf> = received.try_iter().flatten().collect();
+            let (asked, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
             let added = |window: &mut SagaWindow, _: &mut Context<SagaWindow>| {
-              window.projects = with_requested(&window.projects, asked);
+              window.projects = with_requested(&window.projects, asked.into_iter().flatten().collect());
               window.polls_started += 1;
               (window.projects.clone(), window.polls_started)
             };
             let Ok((given, started)) = this.update(cx, added) else { break };
+            answer(senders);
             let registry = registry_path(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
             let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| requested(&bytes)).unwrap_or_default();
             let open = watched(&given, registered);
             let sagas = polled_sagas.clone();
             let polling = open.clone();
             let results = cx.background_executor().spawn(async move { poll(&sagas, &polling) }).await;
-            if this.update(cx, |window: &mut SagaWindow, cx| window.polled(results, open, started, cx)).is_err() {
+            let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+              window.polled(results, open, started, cx);
+              // Projects sent during the poll join before any restart, so the new build is given them too; a request
+              // arriving after this stays unanswered, and its sender sends it again to the new build.
+              let (late, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
+              window.projects = with_requested(&window.projects, late.into_iter().flatten().collect());
+              answer(senders);
+              window.check_build();
+            };
+            if this.update(cx, settled).is_err() {
               break;
             }
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -2012,6 +2120,9 @@ fn main() {
           polls_started: 0,
           notices: Notices::default(),
           sagas: sagas.clone(),
+          executable: executable.clone(),
+          started_build,
+          failed_build: None,
         }
       })
     });
@@ -2036,6 +2147,109 @@ mod tests {
 
   fn tab_set(tabs: Vec<super::SagaTab>, closed: Vec<super::SagaTab>, shown: usize) -> super::SagaTabs {
     super::SagaTabs { tabs, closed, shown }
+  }
+
+  fn standing(inode: u64) -> Option<super::Standing> {
+    Some(super::Standing { inode, regular: true })
+  }
+
+  #[test]
+  fn a_new_regular_file_at_the_path_restarts_the_window_onto_it() {
+    assert_eq!(super::replacement(Some(1), standing(2), false, None), Some(2));
+  }
+
+  #[test]
+  fn the_file_the_window_started_from_restarts_nothing() {
+    assert_eq!(super::replacement(Some(1), standing(1), false, None), None);
+  }
+
+  #[test]
+  fn an_empty_path_mid_install_restarts_nothing() {
+    assert_eq!(super::replacement(Some(1), None, false, None), None);
+  }
+
+  #[test]
+  fn a_window_whose_own_file_was_unreadable_at_start_never_restarts() {
+    assert_eq!(super::replacement(None, standing(2), false, None), None);
+  }
+
+  #[test]
+  fn a_path_holding_no_regular_file_restarts_nothing() {
+    assert_eq!(super::replacement(Some(1), Some(super::Standing { inode: 2, regular: false }), false, None), None);
+  }
+
+  #[test]
+  fn a_running_button_command_holds_the_restart() {
+    assert_eq!(super::replacement(Some(1), standing(2), true, None), None);
+  }
+
+  #[test]
+  fn a_build_that_failed_to_start_is_not_tried_again() {
+    assert_eq!(super::replacement(Some(1), standing(2), false, Some(2)), None);
+  }
+
+  #[test]
+  fn yet_another_build_after_a_failed_one_is_tried() {
+    assert_eq!(super::replacement(Some(1), standing(3), false, Some(2)), Some(3));
+  }
+
+  #[test]
+  fn a_restart_holds_until_the_poll_after_the_last_button_command_exits() {
+    let pressed = tab("/a", "plan");
+    let sign_off = super::SignOff {
+      waiting: super::Waiting::Complete,
+      accept: vec![String::from("drop")],
+      reject: None,
+    };
+    let (busy, _) = super::press(&super::Busy::new(), &pressed, 7, &sign_off, true).unwrap();
+    let running = super::replacement(Some(1), standing(2), !busy.is_empty(), None);
+    let exited = super::finished(&busy, &pressed, 5);
+    let older_poll = super::released(&exited, 5);
+    let held_by_older_poll = super::replacement(Some(1), standing(2), !older_poll.is_empty(), None);
+    let next_poll = super::released(&exited, 6);
+
+    let after_next_poll = super::replacement(Some(1), standing(2), !next_poll.is_empty(), None);
+
+    assert_eq!(running, None);
+    assert_eq!(held_by_older_poll, None);
+    assert_eq!(after_next_poll, Some(2));
+  }
+
+  #[test]
+  fn a_build_that_cannot_start_leaves_the_window_running_with_its_settings_saved_and_a_reason() {
+    let folder = std::env::temp_dir().join(format!("saga-restart-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let build = folder.join("saga-window");
+    std::fs::write(&build, "not a program").unwrap();
+    let mut saved = 0;
+
+    let reason = super::restart(&build, &[std::path::PathBuf::from("/a")], &mut || saved += 1);
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(saved, 1);
+    assert!(reason.contains(&build.display().to_string()), "{}", reason);
+  }
+
+  #[test]
+  fn a_restart_saves_the_settings_before_it_starts_the_build() {
+    let folder = std::env::temp_dir().join(format!("saga-restart-order-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let build = folder.join("saga-window");
+    std::fs::write(&build, "not a program").unwrap();
+    // The save removes the build, so only a start attempted after the save finds no file.
+    let mut save = || std::fs::remove_file(&build).unwrap();
+
+    let reason = super::restart(&build, &[], &mut save);
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(reason.contains("No such file"), "{}", reason);
+  }
+
+  #[test]
+  fn the_replacement_is_given_every_watched_project_in_order() {
+    let projects = vec![std::path::PathBuf::from("/a"), std::path::PathBuf::from("/b c")];
+
+    assert_eq!(super::restart_arguments(&projects), vec![std::ffi::OsString::from("/a"), std::ffi::OsString::from("/b c")]);
   }
 
   #[test]
