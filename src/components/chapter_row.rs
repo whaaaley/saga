@@ -2,8 +2,8 @@
 // findings under it.
 
 use crate::{
-  BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, FREE_FORM_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, LABEL_WIDTH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, RED, SPINNER_PATH, Step, StepLabel, TEXT,
-  UNCHECKED_PATH, locked,
+  BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, FREE_FORM_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, RED, SPINNER_PATH, Step, StepLabel,
+  TEXT, UNCHECKED_PATH, locked,
 };
 use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::time::Duration;
@@ -47,9 +47,10 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
   } else {
     format!("{} rounds", chapter.rounds)
   };
-  let line = div()
+  let mut line = div()
     .flex()
     .gap(px(COLUMN_GAP))
+    .px(px(INSET))
     .py(px(6.))
     .child(
       div()
@@ -77,6 +78,9 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     .child(text)
     .child(div().flex_none().text_color(rgb(MUTED)).child(rounds))
     .child(mark_column(chapter.mark));
+  if highlighted(&chapter.label) {
+    line = line.bg(Hsla::from(rgb(LINE)).opacity(0.5));
+  }
   line.into_any_element()
 }
 
@@ -135,14 +139,37 @@ pub fn step_row(step: &Step) -> AnyElement {
   if step.label == StepLabel::Active {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
-  let indent = LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
+  let indent = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
   // A finding carries its own state icon, so a review with findings reads as issues being resolved.
   let path = match step.label {
     StepLabel::Open => UNCHECKED_PATH,
     StepLabel::Fixed => CHECKED_PATH,
-    _ => return div().pl(px(indent)).py(px(2.)).child(goal).into_any_element(),
+    _ => return div().pl(px(indent)).pr(px(INSET)).py(px(2.)).child(goal).into_any_element(),
   };
   let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(3.)).text_color(color);
   // The goal shrinks below its text's width, so a long finding wraps rather than running past the window.
-  div().pl(px(indent)).py(px(2.)).flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
+  div().pl(px(indent)).pr(px(INSET)).py(px(2.)).flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
+}
+
+// Only the active chapter's row carries the line highlight, so the eye follows one line across the window.
+fn highlighted(label: &Label) -> bool {
+  matches!(label, Label::Active)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_active_row_is_highlighted() {
+    assert!(highlighted(&Label::Active));
+  }
+
+  #[test]
+  fn a_passed_held_locked_or_superseded_row_is_not_highlighted() {
+    assert!(!highlighted(&Label::Passed));
+    assert!(!highlighted(&Label::Held));
+    assert!(!highlighted(&Label::Locked));
+    assert!(!highlighted(&Label::Superseded));
+  }
 }
