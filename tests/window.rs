@@ -103,29 +103,48 @@ impl Drop for Runtime {
   }
 }
 
-// A listener on a runtime folder's socket in place of a running window, so a test reads what saga-window sends.
+// A listener on a runtime folder's socket in place of a running window, which records what each connection sends and
+// answers it as a window does once the projects joined its list, except the first `silent` connections, which it
+// closes unanswered as a restarting window does.
 struct Listening {
   runtime: Runtime,
-  listener: std::os::unix::net::UnixListener,
+  sent: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
 }
 
 impl Listening {
   fn new(name: &str) -> Listening {
-    let runtime = Runtime::new(name);
-    let listener = std::os::unix::net::UnixListener::bind(runtime.folder.join("saga-window.sock")).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    Listening { runtime, listener }
+    Listening::answering_after(name, 0)
   }
 
-  // Everything one connection sent, or nothing when none came, read under the deadline.
+  fn answering_after(name: &str, silent: usize) -> Listening {
+    use std::io::{Read, Write};
+    let runtime = Runtime::new(name);
+    let listener = std::os::unix::net::UnixListener::bind(runtime.folder.join("saga-window.sock")).unwrap();
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recording = sent.clone();
+    std::thread::spawn(move || {
+      for (index, connection) in listener.incoming().enumerate() {
+        let Ok(mut stream) = connection else { continue };
+        stream.set_read_timeout(Some(DEADLINE)).unwrap();
+        let mut bytes = Vec::new();
+        let _ = stream.read_to_end(&mut bytes);
+        recording.lock().unwrap().push(bytes);
+        if index >= silent {
+          let _ = stream.write_all(b"\n");
+        }
+      }
+    });
+    Listening { runtime, sent }
+  }
+
+  // Everything each connection sent, in order.
+  fn connections(&self) -> Vec<Vec<u8>> {
+    self.sent.lock().unwrap().clone()
+  }
+
+  // Everything the first connection sent, or nothing when none came.
   fn received(&self) -> Vec<u8> {
-    use std::io::Read;
-    let Ok((mut stream, _)) = self.listener.accept() else { return Vec::new() };
-    stream.set_nonblocking(false).unwrap();
-    stream.set_read_timeout(Some(DEADLINE)).unwrap();
-    let mut bytes = Vec::new();
-    stream.read_to_end(&mut bytes).unwrap();
-    bytes
+    self.connections().into_iter().next().unwrap_or_default()
   }
 }
 
@@ -141,6 +160,17 @@ fn a_running_window_receives_each_project_as_an_absolute_path_ended_by_nul_and_n
 
   assert_eq!(ended.code, Some(0), "{}", ended.stderr);
   assert_eq!(listening.received(), format!("{}\0{}\0", absolute("."), absolute("src")).into_bytes());
+}
+
+#[test]
+fn a_window_closing_a_request_unanswered_is_sent_it_again() {
+  let listening = Listening::answering_after("again", 1);
+
+  let ended = listening.runtime.window(&["."]);
+
+  assert_eq!(ended.code, Some(0), "{}", ended.stderr);
+  let sent = format!("{}\0", absolute(".")).into_bytes();
+  assert_eq!(listening.connections(), vec![sent.clone(), sent]);
 }
 
 #[test]
