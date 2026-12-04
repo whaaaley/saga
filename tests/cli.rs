@@ -4929,45 +4929,16 @@ mod init {
   }
 
   #[test]
-  fn the_old_reviewer_key_is_moved_to_agent_review_and_review_accepts_it() {
+  fn init_refuses_the_old_reviewer_key_and_changes_nothing() {
     let project = Project::new();
-    project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
-    project.write("sagas/reviewed.toml", "name = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n");
+    let config = "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }";
+    project.write("tools.config.json", config);
 
     let run = init_answering(&project, "");
 
-    assert!(run.text.contains("moved saga.reviewer to saga.agent_review in tools.config.json\n"), "{}", run.text);
-    assert_eq!(agent_review(&project), serde_json::json!("sh scripts/review"));
-    project.saga(&["start", "reviewed"]);
-    assert_eq!(project.saga(&["review"]).code, 0);
-  }
-
-  #[test]
-  fn a_moved_whitespace_reviewer_is_asked_for() {
-    let project = Project::new();
-    project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"  \" } }");
-
-    let run = init_answering(&project, "codex exec -\n");
-
-    assert!(run.text.contains("moved saga.reviewer to saga.agent_review in tools.config.json\n"), "{}", run.text);
-    assert!(run.text.contains(PROMPT), "{}", run.text);
-    assert_eq!(agent_review(&project), serde_json::json!("codex exec -"));
-  }
-
-  #[test]
-  fn a_moved_whitespace_reviewer_left_unanswered_stays_moved_with_the_hint_after_the_move() {
-    for answer in ["\n", ""] {
-      let project = Project::new();
-      project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"  \" } }");
-
-      let run = init_answering(&project, answer);
-
-      let moved = run.text.find("moved saga.reviewer to saga.agent_review in tools.config.json\n");
-      let hint = run.text.find(UNSET_HINT);
-      assert!(moved.is_some() && hint.is_some() && moved < hint, "{:?}: {}", answer, run.text);
-      let config: serde_json::Value = serde_json::from_str(&project.read("tools.config.json")).unwrap();
-      assert_eq!(config["saga"], serde_json::json!({ "agent_review": "  " }), "{:?}", answer);
-    }
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("cannot read tools.config.json: saga.reviewer is now saga.agent_review"), "{}", run.text);
+    assert_eq!(project.read("tools.config.json"), config);
   }
 
   #[test]

@@ -22,21 +22,11 @@ fn ask_agent_review() -> Result<(), String> {
     Some(serde_json::Value::Object(saga)) => saga,
     Some(_) => return Err(unreadable("saga is not an object")),
   };
-  for key in ["agent_review", "reviewer"] {
-    if saga.get(key).is_some_and(|value| !value.is_string()) {
-      return Err(unreadable(&format!("saga.{} is not a string", key)));
-    }
+  if saga.get("agent_review").is_some_and(|value| !value.is_string()) {
+    return Err(unreadable("saga.agent_review is not a string"));
   }
-  if saga.contains_key("reviewer") && saga.contains_key("agent_review") {
+  if saga.contains_key("reviewer") {
     return Err(unreadable("saga.reviewer is now saga.agent_review"));
-  }
-  let moved = saga.get("reviewer").cloned();
-  let saga: serde_json::Map<String, serde_json::Value> = match &moved {
-    Some(old) => saga.into_iter().filter(|(key, _)| key != "reviewer").chain([(String::from("agent_review"), old.clone())]).collect(),
-    None => saga,
-  };
-  if moved.is_some() {
-    println!("moved saga.reviewer to saga.agent_review in {}", path);
   }
   let with_saga = |saga: serde_json::Map<String, serde_json::Value>| {
     let root: serde_json::Map<String, serde_json::Value> = root.clone().into_iter().filter(|(key, _)| key != "saga").chain([(String::from("saga"), serde_json::Value::Object(saga))]).collect();
@@ -44,9 +34,6 @@ fn ask_agent_review() -> Result<(), String> {
   };
   let set = saga.get("agent_review").and_then(|value| value.as_str()).is_some_and(|command| !command.trim().is_empty());
   if set {
-    if moved.is_some() {
-      return write_config(path, &with_saga(saga));
-    }
     println!("kept {}", path);
     return Ok(());
   }
@@ -56,9 +43,6 @@ fn ask_agent_review() -> Result<(), String> {
   println!();
   let answer = answer.trim();
   if answer.is_empty() {
-    if moved.is_some() {
-      write_config(path, &with_saga(saga))?;
-    }
     println!("hint: add saga.agent_review to {} before saga review", path);
     return Ok(());
   }
