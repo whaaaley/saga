@@ -379,7 +379,7 @@ Unlocking a chapter clears the verdict, so no verdict carries over to the next r
 
 - `src/main.rs`: The whole CLI, its saga format, commands and checks.
 - `src/window.rs`: The window's layout and logic, built with the `window` feature.
-- `src/components/`: The window's reusable pieces, one file each: the scroll area, the tab bar, the shortcuts dialog and the switcher.
+- `src/components/`: The window's reusable pieces, one file each: the chapter row, the dialog card, the scroll area, the sign-off buttons and dialog, the tab bar, the shortcuts dialog and the switcher.
 - `scripts/`: `check`, the project's format, lint and test gate, and `review`, the agent gate handing a chapter to a reviewer agent.
 - `tests/cli.rs`: The CLI tests, each running the built binary in its own temporary project.
 - `tests/window.rs`: The window tests that need no display, and `saga window`'s.
