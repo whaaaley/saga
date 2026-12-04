@@ -88,6 +88,7 @@ impl Project {
     fs::create_dir_all(root.join("sagas")).unwrap();
     let project = Project { root };
     project.write_reviewer();
+    project.write("config-home/saga/tools.config.json", "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
     project
   }
 
@@ -4885,10 +4886,7 @@ mod init {
     let run = project.saga(&["init"]);
 
     let wrote: String = LIBRARY.iter().map(|name| format!("wrote sagas/{}.toml\n", name)).collect();
-    let expected = format!(
-      "{}kept scripts/review\n\nhint: saga start <name> begins one of the sagas in sagas/\nskill: read saga's SKILL.md before acting on this output\n",
-      wrote
-    );
+    let expected = format!("{}\nhint: saga start <name> begins one of the sagas in sagas/\nskill: read saga's SKILL.md before acting on this output\n", wrote);
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(run.text, expected);
   }
@@ -6548,20 +6546,6 @@ mod gates {
     }
 
     #[test]
-    fn the_saga_files_reviewer_gets_a_brief_ending_with_the_unlock_id() {
-      let project = started("reviewed", &REVIEWED.replace("name = \"Reviewed\"\n", "name = \"Reviewed\"\nreviewer = \"sh own-review\"\n"));
-      let saga = env!("CARGO_BIN_EXE_saga");
-      project.write("own-review", &format!("cat > brief.txt\nid=$(tail -n 1 brief.txt | sed -n 's/^unlock id: //p')\n'{}' unlock \"$id\" approve\n", saga));
-
-      let run = project.saga(&["review"]);
-
-      assert_eq!(run.code, 0, "{}", run.text);
-      let brief = project.read("brief.txt");
-      assert!(brief.trim_end().lines().last().is_some_and(|line| line.starts_with("unlock id: ")), "{}", brief);
-      assert!(status_line(&project, 2).starts_with("  active"), "{}", status_line(&project, 2));
-    }
-
-    #[test]
     fn an_id_whose_receipt_was_acknowledged_exits_2_changing_nothing() {
       let project = started("reviewed", REVIEWED);
       project.review("approve");
@@ -6982,45 +6966,292 @@ mod gates {
 
   mod init {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn init_writes_the_bundled_default_reviewer_executable() {
+    fn init_writes_no_reviewer_into_the_project() {
       let project = Project::new();
-      project.remove("scripts/review");
+      fs::remove_dir_all(project.root.join("scripts")).unwrap();
 
       let run = project.saga(&["init"]);
 
       assert_eq!(run.code, 0, "{}", run.text);
-      assert!(run.text.contains("wrote scripts/review\n"), "{}", run.text);
-      assert_eq!(fs::metadata(project.root.join("scripts/review")).unwrap().permissions().mode() & 0o111, 0o111);
-      let bundled = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/reviewer.sh")).unwrap_or_default();
-      assert!(!bundled.is_empty());
-      assert_eq!(project.read("scripts/review"), bundled);
+      assert!(!run.text.contains("scripts/review"), "{}", run.text);
+      assert!(!project.root.join("scripts").exists());
+    }
+  }
+
+  mod reviewer {
+    use super::*;
+
+    const CONFIG: &str = "config-home/saga/tools.config.json";
+
+    // The config file path as the refusal prints it.
+    fn config_path(project: &Project) -> String {
+      project.root.join(CONFIG).display().to_string()
     }
 
     #[test]
-    fn init_that_cannot_write_the_reviewer_exits_2_keeping_the_sagas_it_wrote() {
+    fn a_saga_file_naming_a_reviewer_is_invalid() {
       let project = Project::new();
-      fs::remove_dir_all(project.root.join("scripts")).unwrap();
-      project.write("scripts", "a file where the folder goes");
+      project.write("sagas/reviewed.toml", &REVIEWED.replace("name = \"Reviewed\"\n", "name = \"Reviewed\"\nreviewer = \"sh own-review\"\n"));
 
-      let run = project.saga(&["init"]);
+      let run = project.saga(&["start", "reviewed"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.contains("scripts"), "{}", run.text);
-      assert!(project.root.join("sagas/demo.toml").is_file());
+      assert!(run.text.contains("reviewer"), "{}", run.text);
     }
 
     #[test]
-    fn init_keeps_a_reviewer_the_project_wrote() {
-      let project = Project::new();
-      let before = project.read("scripts/review");
+    fn the_configured_reviewer_gets_a_brief_ending_with_the_unlock_id() {
+      let project = started("reviewed", REVIEWED);
+      let saga = env!("CARGO_BIN_EXE_saga");
+      project.write("own-review", &format!("cat > brief.txt\nid=$(tail -n 1 brief.txt | sed -n 's/^unlock id: //p')\n'{}' unlock \"$id\" approve\n", saga));
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"sh own-review\" } }");
 
-      let run = project.saga(&["init"]);
+      let run = project.saga(&["review"]);
 
-      assert!(run.text.contains("kept scripts/review\n"), "{}", run.text);
-      assert_eq!(project.read("scripts/review"), before);
+      assert_eq!(run.code, 0, "{}", run.text);
+      let brief = project.read("brief.txt");
+      assert!(brief.trim_end().lines().last().is_some_and(|line| line.starts_with("unlock id: ")), "{}", brief);
+      assert!(status_line(&project, 2).starts_with("  active"), "{}", status_line(&project, 2));
+    }
+
+    #[test]
+    fn the_reviewer_is_read_from_home_when_xdg_config_home_is_unset() {
+      let project = started("reviewed", REVIEWED);
+      project.write("home/.config/saga/tools.config.json", "{ \"saga\": { \"reviewer\": \"cat > /dev/null; echo approve\" } }");
+
+      let output = project.command(&["review"]).env_remove("XDG_CONFIG_HOME").env("HOME", project.root.join("home")).output().unwrap();
+
+      assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+      assert!(status_line(&project, 2).starts_with("  active"), "{}", status_line(&project, 2));
+    }
+
+    #[test]
+    fn a_printed_approve_passes_the_chapter() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; printf 'Looks right.\\\\napprove\\\\n'\" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("passed chapter 1"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_printed_reject_rejects_with_its_findings() {
+      let project = started("reviewed", REVIEWED);
+      project.write("reply.txt", "Two problems.\nreject\n1. src/a.rs:1: one\n2. src/b.rs:2: two\n");
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; cat reply.txt\" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 1, "{}", run.text);
+      let status = project.saga(&["status"]).text;
+      assert!(status.contains("    open    1. src/a.rs:1: one\n    open    2. src/b.rs:2: two\n"), "{}", status);
+    }
+
+    #[test]
+    fn the_last_printed_answer_is_the_one_applied() {
+      let project = started("reviewed", REVIEWED);
+      project.write("reply.txt", "I will end with approve or reject.\nreject\n1. a draft finding\napprove\n");
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; cat reply.txt\" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("passed chapter 1"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_printed_escalate_holds_the_chapter_with_its_reason() {
+      let project = started("reviewed", REVIEWED);
+      project.write("reply.txt", "escalate\nneeds a product call\n");
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; cat reply.txt\" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.contains("held chapter 1: needs a product call"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_reviewer_printing_no_answer_escalates_for_the_user() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; echo thinking\" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.contains("held chapter 1: the reviewer gave no answer"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_missing_config_exits_2_naming_where_to_set_the_reviewer() {
+      let project = started("reviewed", REVIEWED);
+      project.remove(CONFIG);
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: no reviewer set: add saga.reviewer to {}\n", config_path(&project))), "{}", run.text);
+      assert!(!project.read(".saga/state/reviewed.toml").contains("running"));
+    }
+
+    #[test]
+    fn a_config_without_a_saga_key_names_no_reviewer() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{}");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: no reviewer set: add saga.reviewer to "), "{}", run.text);
+    }
+
+    #[test]
+    fn a_saga_object_without_a_reviewer_names_no_reviewer() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": {} }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: no reviewer set: add saga.reviewer to "), "{}", run.text);
+    }
+
+    #[test]
+    fn a_whitespace_reviewer_names_no_reviewer() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"  \" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: no reviewer set: add saga.reviewer to "), "{}", run.text);
+    }
+
+    #[test]
+    fn a_config_that_is_not_json_exits_2_as_unreadable() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "saga = 1");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+    }
+
+    #[test]
+    fn a_config_that_is_not_an_object_exits_2_as_unreadable() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "[]");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+    }
+
+    #[test]
+    fn a_saga_that_is_not_an_object_exits_2_as_unreadable() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": \"sh scripts/review\" }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+    }
+
+    #[test]
+    fn a_config_that_is_an_array_of_objects_exits_2_as_unreadable() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "[{ \"reviewer\": \"cat > /dev/null; echo approve\" }]");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+    }
+
+    #[test]
+    fn a_saga_that_is_an_array_exits_2_as_unreadable() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": [\"cat > /dev/null; echo approve\"] }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+    }
+
+    #[test]
+    fn a_null_saga_exits_2_as_unreadable() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": null }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+    }
+
+    #[test]
+    fn a_null_reviewer_exits_2_as_unreadable() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": null } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+    }
+
+    #[test]
+    fn a_printed_answer_applies_while_an_escaped_child_still_holds_the_output() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; setsid sleep 30 & echo approve\" } }");
+      let begun = std::time::Instant::now();
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(begun.elapsed() < std::time::Duration::from_secs(10), "{:?}", begun.elapsed());
+    }
+
+    #[test]
+    fn a_reviewer_that_is_not_a_string_exits_2_as_unreadable() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": 1 } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_exits_2_as_unreadable() {
+      let project = started("reviewed", REVIEWED);
+      project.remove(CONFIG);
+      fs::create_dir_all(project.root.join(CONFIG)).unwrap();
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+    }
+
+    #[test]
+    fn with_neither_config_home_nor_home_set_review_exits_2() {
+      let project = started("reviewed", REVIEWED);
+
+      let output = project.command(&["review"]).env_remove("XDG_CONFIG_HOME").env_remove("HOME").output().unwrap();
+
+      let stderr = String::from_utf8_lossy(&output.stderr);
+      assert_eq!(output.status.code(), Some(2));
+      assert!(stderr.starts_with("saga: no reviewer set: set XDG_CONFIG_HOME\n"), "{}", stderr);
     }
   }
 }

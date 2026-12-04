@@ -45,7 +45,7 @@ All three kinds share one lock interface, so each is as hard to get past as the 
 | Gate | Opened by | Key | How the key reaches the lock |
 | --- | --- | --- | --- |
 | check gate | saga | a one-time unlock id issued to the check's runner | the runner presents it when the check returns the result it expects |
-| review gate | the saga's reviewer agent | a one-time unlock id in the reviewer's brief | the reviewer runs `saga unlock <id> approve`, `reject` or `escalate` |
+| review gate | the reviewer the user's tools config names | a one-time unlock id saga holds while the reviewer runs | saga presents it with the answer the reviewer prints, or the reviewer runs `saga unlock <id>` with the id in its brief |
 | user gate | the user | a one-time unlock id in the user's unlock folder | the window's Accept or Reject runs `saga unlock <id>` |
 
 Every gate goes through the same steps: saga takes the gate's lock and issues a one-time id, storing only its hash; the opener presents the id through one unlock function; the outcome is applied in one state write; and the lock is released.
@@ -68,7 +68,21 @@ A check ends when its command exits: saga stops any process the command left run
 A check can read saga but never change it: every command that writes a saga exits 2 with `a check cannot change a saga` from inside a check.
 
 A review gate is a `verdict` chapter, `check = { kind = "verdict" }`.
-`saga review` hands the work to the saga's reviewer, the saga file's `reviewer` command, `scripts/review` by default, which `saga init` writes when the project has none; run through `sh -c` in the project folder with its brief on standard input, the brief's last line reading `unlock id: <id>`; the reviewer answers with `saga unlock`, so no one relays a verdict and the working agent can record none.
+`saga review` hands the work to the reviewer the user names in their tools config, so the working agent never picks its own reviewer:
+
+```json
+{
+  "saga": {
+    "reviewer": "codex exec resume <session-id> -"
+  }
+}
+```
+
+- The tools config is `$XDG_CONFIG_HOME/saga/tools.config.json`, or `$HOME/.config/saga/tools.config.json` when that variable is unset, a JSON object whose `saga` object holds `reviewer`, a command saga runs through `sh -c` in the project folder.
+- saga reads the reviewer from there alone: a saga file holding `reviewer` is invalid as any unknown key is, and no project file or environment variable names one.
+- The reviewer reads its brief on standard input, the brief's last line reading `unlock id: <id>`, and either runs `saga unlock` with that id or prints its reply on standard output, ending with a line holding only `approve`, or a line holding only `reject` or `escalate` followed by its findings or reason; when it exits with no unlock landed, saga presents the id with the last such answer in its output once that output ends, or `OUTPUT_GRACE`, set in `src/main.rs`, after the exit when a child it left still holds the output open, and with `escalate` and `the reviewer gave no answer` when it printed none.
+- A reviewer such as `codex exec resume <session-id> -` keeps one agent session across reviews, so each review reads the ones before it.
+- `saga review` exits 2 before issuing any id with `no reviewer set: add saga.reviewer to <path>` when the tools config file does not exist, has no `saga` key, its `saga` object has no `reviewer` key, or `reviewer` holds only whitespace; with `cannot read <path>: <reason>` when the file cannot be read for any other reason, is not valid JSON, is not an object, or holds a `saga` that is not an object or a `reviewer` that is not a string; and with `no reviewer set: set XDG_CONFIG_HOME` when neither `XDG_CONFIG_HOME` nor `HOME` is set.
 
 A user gate is a `verdict` chapter with `by = "user"`, and every chapter saga holds becomes one, whatever held it: the user's Accept or Reject in the window runs the unlock with a key only the window can read.
 
@@ -160,9 +174,9 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 ### `saga init`
 
-- `saga init` writes the library, the sagas built into `saga` (`bugfix`, `commit`, `contract`, `demo`, `design`, `feature`, `plan`, `polish`, `probe`, `prove`, `release`, `review`, `screens`, `tdd`, `tweak`, `ui-feature`, `ui-tweak` and `untangle`), into `sagas/` under the current directory, and the default reviewer into `scripts/review`, executable, creating either folder when it is missing, and the project owns and edits the copies from then on.
-- `saga init` never overwrites: a file already at `sagas/<name>.toml` or `scripts/review` is left as it is, whatever it holds, so running it again, or after editing a copy, changes nothing the project wrote.
-- `saga init` prints one line per library saga in name order, `wrote sagas/<name>.toml` for each it wrote and `kept sagas/<name>.toml` for each already there, then `wrote scripts/review` or `kept scripts/review`, and exits 0; it needs no started saga and touches no state.
+- `saga init` writes the library, the sagas built into `saga` (`bugfix`, `commit`, `contract`, `demo`, `design`, `feature`, `plan`, `polish`, `probe`, `prove`, `release`, `review`, `screens`, `tdd`, `tweak`, `ui-feature`, `ui-tweak` and `untangle`), into `sagas/` under the current directory, creating the folder when it is missing, and the project owns and edits the copies from then on.
+- `saga init` never overwrites: a file already at `sagas/<name>.toml` is left as it is, whatever it holds, so running it again, or after editing a copy, changes nothing the project wrote.
+- `saga init` prints one line per library saga in name order, `wrote sagas/<name>.toml` for each it wrote and `kept sagas/<name>.toml` for each already there, and exits 0; it needs no started saga and touches no state.
 - `saga init` given any argument exits 2 with the usage, and a folder or file it cannot create or write exits 2 naming the path, keeping every file it wrote before the failure.
 
 ### `saga start`
@@ -194,7 +208,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 ### `saga review`
 
-- `saga review [--saga <name>]` on an active review gate issues its one-time id, starts the saga's reviewer with the id in its brief on standard input, and waits for the reviewer's unlock, never printing the id.
+- `saga review [--saga <name>]` on an active review gate issues its one-time id, starts the reviewer the tools config names with the id in its brief on standard input, and waits for its unlock or its printed answer, never printing the id.
 - It prints the outcome once the unlock lands: `approve` passes the chapter and exits 0; a `reject` below `HOLD_AFTER` prints the findings, and the first fix step when the chapter has one, and exits 1; a reject reaching `HOLD_AFTER` or an `escalate` prints `held chapter <n>: <reason>` and exits 0; a cancelled review, after the saga file changed during it, prints why and exits 1.
 - A review with no unlock within `REVIEW_TIMEOUT`, set in `src/main.rs`, is rejected with `review timed out` and its reviewer stopped; one whose `saga review` died is rejected with `review interrupted` by the next command that takes the lock.
 - A check whose `saga advance` died is rejected with `check interrupted` by the next command that takes the lock, counting one failure as any failed check does.
@@ -203,7 +217,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 ### `saga unlock`
 
-- `saga unlock <id> approve`, `saga unlock <id> reject <findings>` and `saga unlock <id> escalate <reason>` present a gate's key, run by the saga's reviewer for a review gate and by the window's buttons for a user gate, where `approve` and `reject` are the two answers.
+- `saga unlock <id> approve`, `saga unlock <id> reject <findings>` and `saga unlock <id> escalate <reason>` present a gate's key, run by the reviewer for a review gate and by the window's buttons for a user gate, where `approve` and `reject` are the two answers.
 - An unlock whose id matches a pending gate applies its outcome, leaves a receipt, and exits 0; one matching no pending gate exits 2 changing nothing, except an id whose receipt remains, which prints the outcome it recorded and applies nothing again.
 - A receipt stays until its waiter acknowledges it, matching the run, attempt number and key, or the saga starts over or is dropped, never because its waiter died.
 - A review gate's `reject` counts one failed advance and starts its fix steps, and `escalate` holds the chapter for the user at once; a user gate's `approve` passes the held chapter, or for a held check gate runs its check again, passing only on the result it expects, and its `reject` keeps the hold and issues a fresh key, counting nothing.
@@ -481,11 +495,11 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 - `src/main.rs`: The whole CLI, its saga format, commands and checks.
 - `src/window.rs`: The window's layout and logic, built with the `window` feature.
 - `src/components/`: The window's reusable pieces, one file each: the header, the chapter row, the band, the empty and refused messages, the status bar, the dialog card, the scroll area, the sign-off buttons and dialog, the tab bar, the shortcuts dialog and the switcher.
-- `scripts/`: `check`, the project's format, lint and test gate, `sounds`, which writes the window's sounds into `assets/sounds/` with sox, and `review`, the default reviewer `saga review` starts, which hands the brief to a reviewer agent and answers with `saga unlock`.
+- `scripts/`: `check`, the project's format, lint and test gate, and `sounds`, which writes the window's sounds into `assets/sounds/` with sox.
 - `tests/cli.rs`: The CLI tests, each running the built binary in its own temporary project.
 - `tests/window.rs`: The window tests that need no display, and `saga window`'s.
 - `rustfmt.toml`: The format settings, 240-column lines and two-space indents.
-- `sagas/`: The library `saga init` copies: the core sagas `plan`, `probe`, `contract`, `tdd`, `demo` and `commit`; the mini sagas `prove`, which reproduces each finding in a failing test then fixes it, `design`, which draws the change in pen into `.saga/design/` for the user's verdict, `screens`, which screenshots the running app into `.saga/screens/` for a reviewer to compare with the design, `polish`, which runs the harden, refine and speed passes, and `tweak`, a small change with no new contract, each then reviewed; `review`, one chapter gated on a reviewer agent's approval through `scripts/review`; `release`, which tries the new features with the user, commits, pushes and watches the release run; `untangle`, which splits a tangled working tree into one commit per feature or fix, each replayed and checked in a scratch worktree before it lands without touching a file; and the composed `feature`, `bugfix`, `ui-feature` (design, contract, tdd, screens, demo, commit) and `ui-tweak` (tweak, screens, demo, commit).
+- `sagas/`: The library `saga init` copies: the core sagas `plan`, `probe`, `contract`, `tdd`, `demo` and `commit`; the mini sagas `prove`, which reproduces each finding in a failing test then fixes it, `design`, which draws the change in pen into `.saga/design/` for the user's verdict, `screens`, which screenshots the running app into `.saga/screens/` for a reviewer to compare with the design, `polish`, which runs the harden, refine and speed passes, and `tweak`, a small change with no new contract, each then reviewed; `review`, one chapter gated on the reviewer's approval; `release`, which tries the new features with the user, commits, pushes and watches the release run; `untangle`, which splits a tangled working tree into one commit per feature or fix, each replayed and checked in a scratch worktree before it lands without touching a file; and the composed `feature`, `bugfix`, `ui-feature` (design, contract, tdd, screens, demo, commit) and `ui-tweak` (tweak, screens, demo, commit).
 - `.saga/`: The running saga's state, its lock, and its working files, kept out of git.
 
 ## Testing instructions

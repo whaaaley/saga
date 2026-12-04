@@ -27,6 +27,8 @@ const IN_CHECK: &str = "a check cannot change a saga";
 // The longest a check or a review may run before saga stops it and rejects the attempt.
 const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 const REVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+// How long a reviewer's printed output may stay open after it exits, held by a child it left, before its answer applies.
+const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 const CHECKPOINTS: &str = ".saga/checkpoints";
 // The most entries active at once, the second opening only beside a review, so the work stays mostly in order.
 const PARALLEL_LIMIT: usize = 2;
@@ -36,7 +38,6 @@ const PARALLEL_LIMIT: usize = 2;
 #[serde(deny_unknown_fields)]
 struct SagaFile {
   name: String,
-  reviewer: Option<String>,
   #[serde(flatten)]
   texts: Texts,
   chapter: Vec<ChapterEntry>,
@@ -71,8 +72,6 @@ struct ChapterEntry {
 #[derive(PartialEq)]
 struct Saga {
   name: String,
-  // The command `saga review` hands the work to, `scripts/review` when the saga file names none.
-  reviewer: String,
   chapter: Vec<Chapter>,
   entries: Vec<Entry>,
 }
@@ -1372,7 +1371,7 @@ fn select(saga: &Saga, state: State, selector: Option<&str>) -> Result<State, St
 }
 
 fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
-  use std::io::Write;
+  use std::io::{Read, Write};
   use std::os::unix::process::CommandExt;
   let guard = lock()?;
   let Some(name) = pick(chosen)? else {
@@ -1398,11 +1397,34 @@ fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
     return Err(format!("{} findings are open; fix each and run saga resolve <k> before the next review", open));
   }
 
+  let reviewer = configured_reviewer()?;
   let id = fresh_id()?;
   let mut command = Command::new("sh");
-  command.args(["-c", "read _released; exec sh -c \"$1\"", "sh", &saga.reviewer]).process_group(0);
-  let spawned = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-  let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", saga.reviewer, error))?;
+  command.args(["-c", "read _released; exec sh -c \"$1\"", "sh", &reviewer]).process_group(0);
+  let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+  let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", reviewer, error))?;
+  // The output gathers as it arrives, so a child that escaped the reviewer's group and holds its output open never
+  // keeps the printed answer from applying.
+  let gathered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+  let (ended, at_end) = std::sync::mpsc::channel::<()>();
+  if let Some(mut output) = child.stdout.take() {
+    let into = std::sync::Arc::clone(&gathered);
+    std::thread::spawn(move || {
+      let mut chunk = [0u8; 4096];
+      while let Ok(count) = output.read(&mut chunk) {
+        if count == 0 {
+          break;
+        }
+        if let Ok(mut held) = into.lock() {
+          held.extend_from_slice(&chunk[..count]);
+        }
+      }
+      let _ = ended.send(());
+    });
+  }
+  let mut exited_at: Option<u64> = None;
+  let mut output_ended = false;
+  let mut answered = false;
   let state = with_checkpoint(&name, state)?;
   let attempt_number = state.attempts + 1;
   let attempt = Attempt {
@@ -1434,7 +1456,7 @@ fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
   }
   let started = now_millis();
   let receipt = loop {
-    let _ = child.try_wait();
+    let exited = exited_at.is_none() && exited_unreaped(child.id());
     let Ok(now) = read_state(&name) else { return Err(String::from("the result was lost to a restart")) };
     if now.run != run {
       return Err(String::from("the result was lost to a restart"));
@@ -1442,9 +1464,31 @@ fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
     if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == attempt_number) {
       break found.clone();
     }
-    if past_deadline(started, now_millis(), REVIEW_TIMEOUT) {
+    // The exited reviewer stays unreaped until its group is stopped, so its id cannot pass to another process first.
+    if exited {
       stop_group(child.id());
       let _ = child.wait();
+      exited_at = Some(now_millis());
+    }
+
+    // A reviewer that exited without unlocking answers through what it printed, which saga presents with the id it holds
+    // once the output ends or OUTPUT_GRACE passes.
+    output_ended = output_ended || at_end.try_recv().is_ok();
+    let drained = output_ended || exited_at.is_some_and(|at| past_deadline(at, now_millis(), OUTPUT_GRACE));
+    if !answered && exited_at.is_some() && drained {
+      answered = true;
+      let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
+      let guard = lock()?;
+      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, printed_answer(&output)) {
+        break receipt;
+      }
+      continue;
+    }
+    if past_deadline(started, now_millis(), REVIEW_TIMEOUT) {
+      if exited_at.is_none() {
+        stop_group(child.id());
+        let _ = child.wait();
+      }
       let guard = lock()?;
       if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, Answer::Reject(String::from("review timed out"))) {
         break receipt;
@@ -1474,6 +1518,48 @@ fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
   Ok(receipt.waiter)
 }
 
+// The answer a reviewer printed: its last line holding only approve, reject or escalate, with the lines after it as the
+// findings or reason, or an escalation when it printed none.
+fn printed_answer(output: &str) -> Answer {
+  let lines: Vec<&str> = output.lines().collect();
+  let Some(start) = lines.iter().rposition(|line| matches!(line.trim(), "approve" | "reject" | "escalate")) else {
+    return Answer::Escalate(String::from("the reviewer gave no answer"));
+  };
+  let text = lines[start + 1..].join("\n").trim().to_string();
+  match lines[start].trim() {
+    "approve" => Answer::Approve,
+    "reject" => Answer::Reject(text),
+    _ => Answer::Escalate(text),
+  }
+}
+
+// The reviewer the user's tools config names, so the working agent never picks its own.
+fn configured_reviewer() -> Result<String, String> {
+  let config_home = std::env::var_os("XDG_CONFIG_HOME").filter(|folder| !folder.is_empty()).map(PathBuf::from);
+  let home_config = || std::env::var_os("HOME").filter(|folder| !folder.is_empty()).map(|home| PathBuf::from(home).join(".config"));
+  let Some(folder) = config_home.or_else(home_config) else {
+    return Err(String::from("no reviewer set: set XDG_CONFIG_HOME"));
+  };
+  let path = folder.join("saga/tools.config.json");
+  let unset = format!("no reviewer set: add saga.reviewer to {}", path.display());
+  let text = match fs::read_to_string(&path) {
+    Ok(text) => text,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(unset),
+    Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
+  };
+  let unreadable = |reason: &str| format!("cannot read {}: {}", path.display(), reason);
+  let config: serde_json::Value = serde_json::from_str(&text).map_err(|error| unreadable(&error.to_string()))?;
+  let Some(config) = config.as_object() else { return Err(unreadable("it is not a JSON object")) };
+  let Some(tools) = config.get("saga") else { return Err(unset) };
+  let Some(tools) = tools.as_object() else { return Err(unreadable("saga is not an object")) };
+  let Some(reviewer) = tools.get("reviewer") else { return Err(unset) };
+  let Some(reviewer) = reviewer.as_str() else { return Err(unreadable("saga.reviewer is not a string")) };
+  if reviewer.trim().is_empty() {
+    return Err(unset);
+  }
+  Ok(reviewer.to_string())
+}
+
 // What the reviewer reads on standard input, the chapter under review first and the unlock id on the last line.
 fn brief(saga: &Saga, number: usize, id: &str) -> String {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
@@ -1481,7 +1567,7 @@ fn brief(saga: &Saga, number: usize, id: &str) -> String {
     format!("Review chapter {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
     String::from("Read the work and run what you need, proving each finding against the code."),
     String::from("Number each finding and open it with the path:line it concerns."),
-    String::from("Answer with saga unlock and the id below: approve, reject with your findings, or escalate with the reason only the user can decide."),
+    String::from("End your reply with a line holding only approve, a line holding only reject followed by your numbered findings, or a line holding only escalate followed by the reason only the user can decide."),
     format!("unlock id: {}", id),
   ];
   format!("{}\n", lines.join("\n"))
@@ -1952,8 +2038,6 @@ const LIBRARY: [(&str, &str); 18] = [
   ("untangle", include_str!("../sagas/untangle.toml")),
 ];
 
-const REVIEWER: &str = include_str!("reviewer.sh");
-
 fn init() -> Outcome {
   fs::create_dir_all("sagas").map_err(|error| format!("cannot create sagas: {}", error))?;
   for (name, text) in LIBRARY {
@@ -1965,24 +2049,8 @@ fn init() -> Outcome {
     fs::write(&path, text).map_err(|error| format!("cannot write {}: {}", path, error))?;
     println!("wrote {}", path);
   }
-  write_reviewer()?;
   print_lines(hint_lines("saga start <name> begins one of the sagas in sagas/", &[]));
   Ok(0)
-}
-
-// Writes the bundled default reviewer to scripts/review, executable, keeping one the project already has.
-fn write_reviewer() -> Result<(), String> {
-  use std::os::unix::fs::PermissionsExt;
-  let path = "scripts/review";
-  if Path::new(path).exists() {
-    println!("kept {}", path);
-    return Ok(());
-  }
-  fs::create_dir_all("scripts").map_err(|error| format!("cannot create scripts: {}", error))?;
-  fs::write(path, REVIEWER).map_err(|error| format!("cannot write {}: {}", path, error))?;
-  fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(|error| format!("cannot make {} executable: {}", path, error))?;
-  println!("wrote {}", path);
-  Ok(())
 }
 
 fn drop_saga(name: &str, force: bool, run: Option<&str>) -> Outcome {
@@ -2700,7 +2768,7 @@ fn read_saga(path: &str) -> Result<Saga, String> {
 
 // Reads a saga from text, so a reorganizing command can check its edit before writing it.
 fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
-  let (name, reviewer, spliced) = splice(path, text, Vec::new())?;
+  let (name, spliced) = splice(path, text, Vec::new())?;
   let mut chapter = Vec::new();
   let mut entries = Vec::new();
   for (index, (id, group, resolves, written, chapters)) in spliced.into_iter().enumerate() {
@@ -2743,16 +2811,15 @@ fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
     });
     chapter.extend(chapters);
   }
-  let reviewer = reviewer.unwrap_or_else(|| String::from("scripts/review"));
-  Ok(Saga { name, reviewer, chapter, entries })
+  Ok(Saga { name, chapter, entries })
 }
 
 // One top-level entry as spliced: its written id, the label of the group it starts, and its chapters.
 type Spliced = (Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Vec<Chapter>);
 
-// Returns a saga file's name, its reviewer and its top-level entries, each included saga spliced in.
+// Returns a saga file's name and its top-level entries, each included saga spliced in.
 // `open` holds the files being spliced right now, so a file meeting itself again is a cycle.
-fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Option<String>, Vec<Spliced>), String> {
+fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spliced>), String> {
   let file: SagaFile = toml::from_str(text).map_err(|error| format!("{} is not a valid saga: {}", path, error))?;
   if file.chapter.is_empty() {
     return Err(format!("{} has no chapters", path));
@@ -2819,14 +2886,14 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Option<
     }
   }
 
-  Ok((file.name, file.reviewer, entries))
+  Ok((file.name, entries))
 }
 
 // Every chapter of an included saga, spliced.
 fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<(String, Vec<Chapter>), String> {
   let included_path = resolve(included);
   let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
-  let (name, _, included_entries) = splice(&included_path, &included_text, inside)?;
+  let (name, included_entries) = splice(&included_path, &included_text, inside)?;
   let chapters = included_entries.into_iter().flat_map(|(_, _, _, _, chapters)| chapters).collect();
   Ok((name, chapters))
 }
