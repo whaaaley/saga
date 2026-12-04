@@ -1,9 +1,9 @@
 name = "Prove"
 
-[[chapter]]
+[[step]]
 goal = "Reproduce each finding in a test, formatted and lint-clean, which fails until it is fixed"
 check = { kind = "command", run = "scripts/check lint && ! scripts/check test" }
 
-[[chapter]]
+[[step]]
 goal = "Fix each finding until format, lint and tests pass"
 check = { kind = "command", run = "scripts/check lint && scripts/check test" }

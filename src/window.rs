@@ -251,14 +251,14 @@ fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
 }
 
 // Each chapter line is two spaces, a label padded to seven characters, a space, `<n>. ` and the goal,
-// and a `group: <label>` line labels the chapter right under it.
+// and a `chapter <k>: <label>` line labels the chapter right under it.
 fn parse_status(text: &str) -> Status {
   let mut lines = text.lines();
   let name = lines.next().unwrap_or_default().to_string();
   let mut chapters: Vec<ChapterLine> = Vec::new();
   let mut group = None;
   for line in lines {
-    if let Some(label) = line.strip_prefix("group: ") {
+    if let Some(label) = chapter_heading(line) {
       group = Some(label.to_string());
     } else if let Some(step) = parse_step_line(line) {
       if let Some(chapter) = chapters.last_mut() {
@@ -270,6 +270,12 @@ fn parse_status(text: &str) -> Status {
     }
   }
   Status { name, chapters }
+}
+
+// The label of a `chapter <k>: <label>` heading.
+fn chapter_heading(line: &str) -> Option<&str> {
+  let (number, label) = line.strip_prefix("chapter ")?.split_once(": ")?;
+  number.parse::<usize>().ok().map(|_| label)
 }
 
 fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
@@ -373,8 +379,8 @@ fn parse_current(text: &str) -> Option<Current> {
   }
   let mut lines = text.lines();
   let heading = lines.next().unwrap_or_default().to_string();
-  // Each further active chapter's block opens with the same `<name>: chapter ` its first line does.
-  let opening = heading.split_once(": chapter ").map(|(name, _)| format!("{}: chapter ", name));
+  // Each further active step's block opens with the same `<name>: step ` its first line does.
+  let opening = heading.split_once(": step ").map(|(name, _)| format!("{}: step ", name));
   let mut current = Current {
     step: fix_step(&heading),
     heading,
@@ -416,9 +422,9 @@ fn parse_current(text: &str) -> Option<Current> {
   Some(current)
 }
 
-// The `fix step <k> of <m>` a heading ends with while a step runs.
+// The `fix <k> of <m>` a heading ends with while a fix runs.
 fn fix_step(heading: &str) -> Option<(usize, usize)> {
-  let (_, place) = heading.rsplit_once(", fix step ")?;
+  let (_, place) = heading.rsplit_once(", fix ")?;
   let (running, total) = place.split_once(" of ")?;
   Some((running.parse().ok()?, total.parse().ok()?))
 }
@@ -448,6 +454,29 @@ fn ago(seconds: u64) -> String {
     3600..86400 => format!("{}h ago", seconds / 3600),
     _ => format!("{}d ago", seconds / 86400),
   }
+}
+
+// Chapters whose steps have all passed, the steps before the first label counting as one.
+fn chapters_done(status: &Status) -> usize {
+  let mut done = 0;
+  let mut open = false;
+  for (index, line) in status.chapters.iter().enumerate() {
+    if index > 0 && line.group.is_some() {
+      done += usize::from(!open);
+      open = false;
+    }
+    open = open || line.label != Label::Passed;
+  }
+  done + usize::from(!status.chapters.is_empty() && !open)
+}
+
+fn active_rounds(status: &Status) -> Vec<(usize, usize)> {
+  status.chapters.iter().filter(|line| line.label == Label::Active).map(|line| (line.number, line.rounds)).collect()
+}
+
+// Whether a step active in both polls is on a later review round now.
+fn rounds_rose(before: &[(usize, usize)], now: &[(usize, usize)]) -> bool {
+  now.iter().any(|(number, round)| before.iter().any(|(was, earlier)| was == number && round > earlier))
 }
 
 fn passed_count(status: &Status) -> usize {
@@ -702,11 +731,14 @@ fn previewed(view: View, preview: &Run) -> View {
 }
 
 // What a poll last read whole of one saga run.
-#[derive(Debug, PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Clone)]
 struct Seen {
   lifecycle: Lifecycle,
   passed: usize,
   held: usize,
+  // Chapters whose steps have all passed, and each active step's number with its review round.
+  chapters: usize,
+  rounds: Vec<(usize, usize)>,
 }
 
 // One saga run, so a restart under the same name is a different run with its own memory and bell.
@@ -724,6 +756,7 @@ struct Notices {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Ding {
+  Step,
   Chapter,
   Saga,
   Held,
@@ -749,14 +782,17 @@ fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&SagaTab>) ->
           if shown != Some(&key.tab) {
             found.bells.insert(key.clone());
           }
-        } else if now.lifecycle != Lifecycle::Complete && now.passed > before.passed {
+        } else if now.lifecycle == Lifecycle::Complete {
+        } else if now.chapters > before.chapters {
           dings.push(Ding::Chapter);
+        } else if now.passed > before.passed || rounds_rose(&before.rounds, &now.rounds) {
+          dings.push(Ding::Step);
         }
         if now.held > before.held {
           dings.push(Ding::Held);
         }
       }
-      found.seen.insert(key.clone(), *now);
+      found.seen.insert(key.clone(), now.clone());
     }
   }
   (found, dings)
@@ -782,6 +818,7 @@ fn ding_command() -> Vec<String> {
 
 fn sound(ding: Ding) -> &'static [u8] {
   match ding {
+    Ding::Step => include_bytes!("../assets/sounds/step.wav"),
     Ding::Chapter => include_bytes!("../assets/sounds/chapter.wav"),
     Ding::Saga => include_bytes!("../assets/sounds/saga.wav"),
     Ding::Held => include_bytes!("../assets/sounds/held.wav"),
@@ -790,8 +827,8 @@ fn sound(ding: Ding) -> &'static [u8] {
 
 fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
-    Waiting::Changed(_) => String::from("CHANGED CHAPTERS"),
-    Waiting::Held { number, .. } => format!("HELD CHAPTER {}", number),
+    Waiting::Changed(_) => String::from("CHANGED STEPS"),
+    Waiting::Held { number, .. } => format!("HELD STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
   }
 }
@@ -1853,6 +1890,8 @@ fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
           },
           passed: passed_count(status),
           held: held_count(status),
+          chapters: chapters_done(status),
+          rounds: active_rounds(status),
         }),
         _ => None,
       };
@@ -2541,7 +2580,7 @@ mod tests {
     };
     let current = Run::Exited {
       code: 0,
-      stdout: String::from("Saga: chapter 2 of 2\ngoal: Review\n"),
+      stdout: String::from("Saga: step 2 of 2\ngoal: Review\n"),
       stderr: String::new(),
     };
     let marks = Run::Exited {
@@ -2609,7 +2648,7 @@ mod tests {
     assert_eq!(parse_status(text).chapters.len(), 1);
   }
 
-  const GROUPED: &str = "Epic\n  passed  1. Fold the plan\ngroup: tests\n  active  2. Write the tests\n  locked  3. Review the tests\n";
+  const GROUPED: &str = "Epic\n  passed  1. Fold the plan\nchapter 1: tests\n  active  2. Write the tests\n  locked  3. Review the tests\n";
 
   const HELD_CURRENT: &str = "Shown: held\nheld: 2. Show the user (by user)\nnext: tell the user these chapters wait on them, then stop\n";
 
@@ -2643,8 +2682,7 @@ mod tests {
 
   #[test]
   fn a_current_with_two_blocks_reads_the_first_and_lists_the_others_goal() {
-    let text =
-      "Deps: chapter 1 of 2\nrunning: review\ngoal: Work a\ncheck: an approving unlock from its opener\n\nhint: wait\nnext: wait for it\n\nDeps: chapter 2 of 2\ngoal: Work b\ncheck: file b.txt must exist\n\nhint: work\nnext: work b\n";
+    let text = "Deps: step 1 of 2\nrunning: review\ngoal: Work a\ncheck: an approving unlock from its opener\n\nhint: wait\nnext: wait for it\n\nDeps: step 2 of 2\ngoal: Work b\ncheck: file b.txt must exist\n\nhint: work\nnext: work b\n";
 
     let current = parse_current(text).unwrap_or_default();
 
@@ -2701,10 +2739,10 @@ mod tests {
 
   #[test]
   fn a_current_on_a_fix_step_keeps_its_heading_round_and_step_place() {
-    let current = parse_current("Saga: chapter 2 of 3, fix step 2 of 3\nround: 3\ngoal: Fix it\ncheck: file fixed.txt must exist\nnext: work\n");
+    let current = parse_current("Saga: step 2 of 3, fix 2 of 3\nround: 3\ngoal: Fix it\ncheck: file fixed.txt must exist\nnext: work\n");
     let shown = format!("{:?}", current);
 
-    assert!(shown.contains("heading: \"Saga: chapter 2 of 3, fix step 2 of 3\""), "{}", shown);
+    assert!(shown.contains("heading: \"Saga: step 2 of 3, fix 2 of 3\""), "{}", shown);
     assert!(shown.contains("round: 3"), "{}", shown);
     assert!(shown.contains("step: Some((2, 3))"), "{}", shown);
     assert!(shown.contains("goal: \"Fix it\""), "{}", shown);
@@ -2776,12 +2814,12 @@ mod tests {
 
   #[test]
   fn current_reads_every_prefixed_line() {
-    let text = "Saga: chapter 2 of 3\nrunning: review\ngoal: Review it\ncheck: an approving unlock from its opener\nfinding: 1. too vague (open)\nnext: address it\n";
+    let text = "Saga: step 2 of 3\nrunning: review\ngoal: Review it\ncheck: an approving unlock from its opener\nfinding: 1. too vague (open)\nnext: address it\n";
 
     assert_eq!(
       parse_current(text),
       Some(Current {
-        heading: "Saga: chapter 2 of 3".into(),
+        heading: "Saga: step 2 of 3".into(),
         goal: "Review it".into(),
         check: "an approving unlock from its opener".into(),
         running: Some("review".into()),
@@ -2798,12 +2836,12 @@ mod tests {
 
   #[test]
   fn current_with_nothing_running_has_no_running_gate() {
-    let text = "Saga: chapter 1 of 3\ngoal: Write it\ncheck: file a.txt\nnext: work\n";
+    let text = "Saga: step 1 of 3\ngoal: Write it\ncheck: file a.txt\nnext: work\n";
 
     assert_eq!(
       parse_current(text),
       Some(Current {
-        heading: "Saga: chapter 1 of 3".into(),
+        heading: "Saga: step 1 of 3".into(),
         goal: "Write it".into(),
         check: "file a.txt".into(),
         running: None,
@@ -2831,7 +2869,7 @@ mod tests {
     }
   }
 
-  const CURRENT: &str = "Saga: chapter 1 of 1\ngoal: Only\ncheck: file a.txt\nnext: work\n";
+  const CURRENT: &str = "Saga: step 1 of 1\ngoal: Only\ncheck: file a.txt\nnext: work\n";
 
   #[test]
   fn candidates_try_the_saga_beside_the_window_then_the_path() {
@@ -2932,8 +2970,8 @@ mod tests {
 
   const AT_2: &str = "Saga\n  passed  1. Write it\n  active  2. Review it\n  locked  3. Ship it\n";
   const AT_3: &str = "Saga\n  passed  1. Write it\n  passed  2. Review it\n  active  3. Ship it\n";
-  const ON_2: &str = "Saga: chapter 2 of 3\ngoal: Review it\ncheck: an approving unlock from its opener\nnext: ask\n";
-  const ON_3: &str = "Saga: chapter 3 of 3\ngoal: Ship it\ncheck: file a.txt\nnext: work\n";
+  const ON_2: &str = "Saga: step 2 of 3\ngoal: Review it\ncheck: an approving unlock from its opener\nnext: ask\n";
+  const ON_3: &str = "Saga: step 3 of 3\ngoal: Ship it\ncheck: file a.txt\nnext: work\n";
 
   #[test]
   fn a_rising_active_chapter_is_no_restart() {
@@ -3619,7 +3657,7 @@ run = 42
 
   #[test]
   fn changed_work_a_refusing_saga_holds_is_accepted_and_cannot_be_rejected() {
-    let shown = View::Refused(String::from("saga: chapter 2 changed"));
+    let shown = View::Refused(String::from("saga: step 2 changed"));
 
     assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
   }
@@ -3718,7 +3756,13 @@ run = 42
   }
 
   fn seen(lifecycle: Lifecycle, passed: usize, held: usize) -> Option<Seen> {
-    Some(Seen { lifecycle, passed, held })
+    Some(Seen {
+      lifecycle,
+      passed,
+      held,
+      chapters: 0,
+      rounds: Vec::new(),
+    })
   }
 
   fn listing_of(runs: Vec<(RunKey, Option<Seen>)>) -> Vec<ProjectPoll> {
@@ -3784,8 +3828,8 @@ run = 42
   }
 
   #[test]
-  fn a_rising_passed_count_dings_chapter() {
-    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 2, 0)).1, vec![Ding::Chapter]);
+  fn a_rising_passed_count_dings_step() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 2, 0)).1, vec![Ding::Step]);
   }
 
   #[test]
@@ -3794,8 +3838,8 @@ run = 42
   }
 
   #[test]
-  fn several_chapters_passing_in_one_poll_ding_chapter_once() {
-    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 4, 0)).1, vec![Ding::Chapter]);
+  fn several_steps_passing_in_one_poll_ding_step_once() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 4, 0)).1, vec![Ding::Step]);
   }
 
   #[test]
@@ -3809,8 +3853,8 @@ run = 42
   }
 
   #[test]
-  fn a_chapter_passing_as_another_is_held_plays_both() {
-    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 2, 1)).1, vec![Ding::Chapter, Ding::Held]);
+  fn a_step_passing_as_another_is_held_plays_both() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 2, 1)).1, vec![Ding::Step, Ding::Held]);
   }
 
   #[test]
@@ -3920,11 +3964,20 @@ run = 42
 
     let found = notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, None)]))]);
 
-    assert_eq!(found, listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 1, 2))]));
+    let expected = Seen {
+      rounds: vec![(3, 1)],
+      ..seen(Lifecycle::InProgress, 1, 2).unwrap_or_else(|| unreachable!())
+    };
+    assert_eq!(found, listing_of(vec![(plan_run(7), Some(expected))]));
   }
 
   // One poll of the plan saga reading `status` as in progress.
   fn poll_of(status: &str) -> Vec<ProjectPoll> {
+    poll_reading(status, false)
+  }
+
+  // A poll whose status reads `status`, the saga complete when `complete` holds.
+  fn poll_reading(status: &str, complete: bool) -> Vec<ProjectPoll> {
     let listed = Listed {
       name: String::from("plan"),
       lifecycle: Lifecycle::InProgress,
@@ -3933,19 +3986,97 @@ run = 42
     let view = View::Saga {
       status: parse_status(status),
       current: None,
-      complete: false,
+      complete,
       held: false,
     };
     notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, view, None)]))])
   }
 
   #[test]
-  fn a_chapter_passing_between_two_polls_of_the_status_dings_chapter() {
+  fn a_step_passing_inside_a_chapter_between_two_polls_dings_step() {
     let (known, _) = noticed(&Notices::default(), &poll_of("Saga\n  passed  1. Write it\n  active  2. Show it\n  locked  3. Ship it\n"), None);
 
     let (_, dings) = noticed(&known, &poll_of("Saga\n  passed  1. Write it\n  passed  2. Show it\n  active  3. Ship it\n"), None);
 
+    assert_eq!(dings, vec![Ding::Step]);
+  }
+
+  #[test]
+  fn the_last_step_of_a_chapter_passing_dings_chapter_alone() {
+    let before = "Saga\nchapter 1: first\n  passed  1. Write it\n  active  2. Show it\nchapter 2: second\n  locked  3. Ship it\n";
+    let after = "Saga\nchapter 1: first\n  passed  1. Write it\n  passed  2. Show it\nchapter 2: second\n  active  3. Ship it\n";
+    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
+
+    let (_, dings) = noticed(&known, &poll_of(after), None);
+
     assert_eq!(dings, vec![Ding::Chapter]);
+  }
+
+  #[test]
+  fn the_unlabeled_steps_before_a_label_finishing_ding_chapter() {
+    let before = "Saga\n  active  1. Write it\nchapter 1: later\n  locked  2. Ship it\n";
+    let after = "Saga\n  passed  1. Write it\nchapter 1: later\n  active  2. Ship it\n";
+    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
+
+    let (_, dings) = noticed(&known, &poll_of(after), None);
+
+    assert_eq!(dings, vec![Ding::Chapter]);
+  }
+
+  #[test]
+  fn the_last_step_finishing_its_chapter_and_the_saga_dings_saga_alone() {
+    let before = "Saga\nchapter 1: first\n  passed  1. Write it\nchapter 2: second\n  active  2. Ship it\n";
+    let after = "Saga\nchapter 1: first\n  passed  1. Write it\nchapter 2: second\n  passed  2. Ship it\n";
+    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
+
+    let (_, dings) = noticed(&known, &poll_reading(after, true), None);
+
+    assert_eq!(dings, vec![Ding::Saga]);
+  }
+
+  #[test]
+  fn a_round_ending_on_the_second_of_two_active_steps_dings_step() {
+    let before = "Saga\n  active  1. Review this (round 2)\n  active  2. Review that (round 2)\n";
+    let after = "Saga\n  active  1. Review this (round 2)\n  active  2. Review that (round 3)\n";
+    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
+
+    let (_, dings) = noticed(&known, &poll_of(after), None);
+
+    assert_eq!(dings, vec![Ding::Step]);
+  }
+
+  #[test]
+  fn a_held_step_superseded_finishes_no_chapter() {
+    let before = "Saga\nchapter 1: first\n  passed  1. Write it\n  held    2. Show it\nchapter 2: second\n  active  3. Fix it\n  locked  4. Ship it\n";
+    let after = "Saga\nchapter 1: first\n  passed  1. Write it\n  superseded 2. Show it (by 3)\nchapter 2: second\n  passed  3. Fix it\n  locked  4. Ship it\n";
+    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
+
+    let (_, dings) = noticed(&known, &poll_of(after), None);
+
+    assert_eq!(dings, vec![Ding::Step]);
+  }
+
+  #[test]
+  fn a_review_round_ending_on_the_active_step_dings_step() {
+    let (known, _) = noticed(&Notices::default(), &poll_of("Saga\n  passed  1. Write it\n  active  2. Review it (round 2)\n"), None);
+
+    let (_, dings) = noticed(&known, &poll_of("Saga\n  passed  1. Write it\n  active  2. Review it (round 3)\n"), None);
+
+    assert_eq!(dings, vec![Ding::Step]);
+  }
+
+  #[test]
+  fn a_round_count_reset_by_another_step_becoming_active_plays_nothing_for_the_round() {
+    let (known, _) = noticed(&Notices::default(), &poll_of("Saga\n  active  1. Review it (round 2)\n  locked  2. Review that\n"), None);
+
+    let (_, dings) = noticed(&known, &poll_of("Saga\n  held    1. Review it (2 rounds)\n  active  2. Review that (round 3)\n"), None);
+
+    assert_eq!(dings, vec![Ding::Held]);
+  }
+
+  #[test]
+  fn a_step_passing_plays_the_bundled_step_sound() {
+    assert_eq!(sound(Ding::Step), bundled("step.wav").as_slice());
   }
 
   #[test]
@@ -4156,10 +4287,10 @@ run = 42
     let refused = Run::Exited {
       code: 2,
       stdout: String::new(),
-      stderr: String::from("saga: chapter 2 is missing\n"),
+      stderr: String::from("saga: step 2 is missing\n"),
     };
 
-    assert_eq!(previewed(shown, &refused), View::Refused(String::from("saga: chapter 2 is missing")));
+    assert_eq!(previewed(shown, &refused), View::Refused(String::from("saga: step 2 is missing")));
   }
 
   #[test]
@@ -4175,7 +4306,7 @@ run = 42
     let refused = Run::Exited {
       code: 2,
       stdout: String::new(),
-      stderr: String::from("saga: chapter 2 is missing"),
+      stderr: String::from("saga: step 2 is missing"),
     };
 
     assert_eq!(sign_off("plan", 7, &shown, &refused, &key), None);
@@ -4252,13 +4383,13 @@ run = 42
 
   #[test]
   fn a_button_whose_command_succeeds_shows_no_failure() {
-    assert_eq!(button_failure(&exited(0, "passed chapter 2\n")), None);
+    assert_eq!(button_failure(&exited(0, "passed step 2\n")), None);
   }
 
   #[test]
   fn the_sign_off_dialog_names_what_waits() {
-    assert_eq!(sign_off_title(&Waiting::Held { number: 17, goal: String::from("Push") }), "HELD CHAPTER 17");
-    assert_eq!(sign_off_title(&Waiting::Changed(vec![String::from("Push")])), "CHANGED CHAPTERS");
+    assert_eq!(sign_off_title(&Waiting::Held { number: 17, goal: String::from("Push") }), "HELD STEP 17");
+    assert_eq!(sign_off_title(&Waiting::Changed(vec![String::from("Push")])), "CHANGED STEPS");
     assert_eq!(sign_off_title(&Waiting::Complete), "COMPLETE");
   }
 

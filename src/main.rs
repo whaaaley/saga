@@ -15,13 +15,13 @@ const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 const INCLUDE_DEPTH: usize = 64;
 // The failing advance that brings a chapter's count to this holds it, so a chapter the agent cannot pass is never looped on.
 const HOLD_AFTER: usize = 5;
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--chapter <n>] | review [--saga <name>] [--chapter <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--chapter <n>] <k> | list | drop [--force] [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes [--run <id>]] | window [<project>...]";
-const HELD_NEXT: &str = "next: tell the user these chapters wait on them, then stop";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | list | drop [--force] [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes [--run <id>]] | window [<project>...]";
+const HELD_NEXT: &str = "next: tell the user these steps wait on them, then stop";
 const EDITED: &str = "saga status shows the new order and numbers";
-const NO_DODGE: &str = "add or move an entry to get past a failing chapter";
+const NO_DODGE: &str = "add or move an entry to get past a failing step";
 const ACCEPT_HINT: &str = "accept is the user's sign-off: run saga accept --yes only once the user approves the change in chat";
 const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting on this output";
-const HAND_OFF: &str = "saga review hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the chapter waits until it does";
+const HAND_OFF: &str = "saga review hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the step waits until it does";
 const NO_KEY_FOLDER: &str = "no folder for unlock keys: set XDG_STATE_HOME";
 const IN_CHECK: &str = "a check cannot change a saga";
 // The longest a check or a review may run before saga stops it and rejects the attempt.
@@ -40,6 +40,7 @@ struct SagaFile {
   name: String,
   #[serde(flatten)]
   texts: Texts,
+  #[serde(rename = "step")]
   chapter: Vec<ChapterEntry>,
 }
 
@@ -355,7 +356,7 @@ fn main() {
     Err(message) => {
       eprintln!("saga: {}", message);
       if !is_read {
-        for line in hint_lines("run saga status to see every started saga and its chapters", &[String::from("edit the state under .saga/state to get past a refusal")]) {
+        for line in hint_lines("run saga status to see every started saga and its steps", &[String::from("edit the state under .saga/state to get past a refusal")]) {
           eprintln!("{}", line);
         }
       }
@@ -407,7 +408,7 @@ fn record(name: &str, events: &[String]) {
 
 // The pass of one chapter, followed by the completion it brings when no chapter is left.
 fn passed_events(number: usize, goal: &str, after: &State) -> Vec<String> {
-  let mut events = vec![format!("Chapter {} passed: {}", number, goal)];
+  let mut events = vec![format!("Step {} passed: {}", number, goal)];
   if lifecycle(after) == Lifecycle::Complete {
     events.push(String::from("Saga complete"));
   }
@@ -477,9 +478,9 @@ fn run(words: Vec<&str>) -> Outcome {
     ["start", saga] if bare => start(saga, false),
     ["current"] => current(chosen),
     ["advance"] => advance(chosen, None),
-    ["advance", "--chapter", number] => advance(chosen, Some(number)),
+    ["advance", "--step", number] => advance(chosen, Some(number)),
     ["review"] => review(chosen, None),
-    ["review", "--chapter", number] => review(chosen, Some(number)),
+    ["review", "--step", number] => review(chosen, Some(number)),
     ["unlock", id, "approve"] if bare => unlock(id, Answer::Approve),
     ["unlock", id, "reject", text] if bare => unlock(id, Answer::Reject(text.to_string())),
     ["unlock", id, "escalate", text] if bare => unlock(id, Answer::Escalate(text.to_string())),
@@ -494,7 +495,7 @@ fn run(words: Vec<&str>) -> Outcome {
     ["move", number, side, target] => move_entry(chosen, number, side, target),
     ["label", number, text] => label(chosen, number, text),
     ["resolve", number] => resolve_finding(chosen, None, number),
-    ["resolve", "--chapter", chapter, number] => resolve_finding(chosen, Some(chapter), number),
+    ["resolve", "--step", chapter, number] => resolve_finding(chosen, Some(chapter), number),
     ["accept"] => accept(chosen, false, None),
     ["accept", "--yes"] => accept(chosen, true, None),
     ["accept", "--yes", "--run", run] => accept(chosen, true, Some(run)),
@@ -657,7 +658,7 @@ fn print_held(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
 }
 
 fn print_held_guide(name: &str) -> Result<(), String> {
-  let hint = "held chapters wait on the user's sign-off, given with the window's buttons, which hold the only key";
+  let hint = "held steps wait on the user's sign-off, given with the window's buttons, which hold the only key";
   print_named(hint_lines(hint, &[]), name)?;
   println!("{}", HELD_NEXT);
   Ok(())
@@ -725,8 +726,8 @@ fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome {
   if state.fixing.is_none() && chapter.by_user {
     let (held, published) = hold(&name, &saga, record_rounds(keep_findings(state)), String::from("by user"));
     let written = write_state(&name, &step(&saga, held))?;
-    record(&name, &[format!("Chapter {} held: {}", number, chapter.goal)]);
-    println!("held chapter {}: by user", number);
+    record(&name, &[format!("Step {} held: {}", number, chapter.goal)]);
+    println!("held step {}: by user", number);
     print_saga(&saga, &written, &name)?;
     return if published { Ok(0) } else { Err(String::from(NO_KEY_FOLDER)) };
   }
@@ -944,7 +945,7 @@ fn run_runner(launched: Launched, check: &Check) -> Answer {
     return match check {
       Check::File { path } if Path::new(path).is_file() => Answer::Approve,
       Check::File { path } => Answer::Reject(format!("{} is not a file", path)),
-      _ => Answer::Reject(String::from("this chapter has no check saga runs")),
+      _ => Answer::Reject(String::from("this step has no check saga runs")),
     };
   };
   if let Some(mut released) = child.stdin.take() {
@@ -1129,13 +1130,13 @@ fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Resul
   match (answer, state.fixing) {
     (Answer::Approve, Some(index)) => {
       let fixing = if index + 1 < chapter.steps.len() { Some(index + 1) } else { None };
-      Ok((State { fixing, ..state }, format!("passed fix step {}", index + 1), Vec::new(), 0, 0, false))
+      Ok((State { fixing, ..state }, format!("passed fix {}", index + 1), Vec::new(), 0, 0, false))
     }
     (Answer::Approve, None) => Ok(pass_active(saga, state)),
     (Answer::Reject(why), _) if state.failures + 1 >= HOLD_AFTER => {
       let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
-      let events = vec![format!("Chapter {} held: {}", number, chapter.goal)];
-      Ok((step(saga, held), format!("held chapter {}: {}", number, why), events, 0, 0, !published))
+      let events = vec![format!("Step {} held: {}", number, chapter.goal)];
+      Ok((step(saga, held), format!("held step {}: {}", number, why), events, 0, 0, !published))
     }
     (Answer::Reject(why), _) => {
       let failures = state.failures + 1;
@@ -1150,11 +1151,11 @@ fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Resul
 fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Result<Applied, String> {
   let chapter = &saga.chapter[state.at];
   let number = state.at + 1;
-  let held_event = format!("Chapter {} held: {}", number, chapter.goal);
+  let held_event = format!("Step {} held: {}", number, chapter.goal);
   match answer {
     Answer::Approve => Ok(pass_active(saga, state)),
     Answer::Reject(text) => {
-      let rejected_event = format!("Review rejected on chapter {}: {}", number, text);
+      let rejected_event = format!("Review rejected on step {}: {}", number, text);
       if state.failures + 1 >= HOLD_AFTER {
         // A reject that holds the chapter is a round of its own, kept as the last one.
         let mut kept = keep_findings(state);
@@ -1166,7 +1167,7 @@ fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Resu
         };
         kept.kept.push(round);
         let (held, published) = hold(name, saga, record_rounds(kept), text.clone());
-        return Ok((step(saga, held), format!("held chapter {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published));
+        return Ok((step(saga, held), format!("held step {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published));
       }
       let entering = !chapter.steps.is_empty();
       let kept = keep_findings(state);
@@ -1181,7 +1182,7 @@ fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Resu
     }
     Answer::Escalate(reason) => {
       let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), reason.clone());
-      Ok((step(saga, held), format!("held chapter {}: {}", number, reason), vec![held_event], 0, 0, !published))
+      Ok((step(saga, held), format!("held step {}: {}", number, reason), vec![held_event], 0, 0, !published))
     }
   }
 }
@@ -1189,7 +1190,7 @@ fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer) -> Resu
 // A held check's retry: a pass passes the held chapter, and anything else keeps the hold under a fresh key, counting nothing.
 fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Attempt, answer: Answer) -> Result<Applied, String> {
   let Some(place) = state.held.iter().position(|held| held.id == attempt.entry && held.inner == attempt.inner) else {
-    return Err(String::from("the held chapter this retry checks is no longer held"));
+    return Err(String::from("the held step this retry checks is no longer held"));
   };
   match answer {
     Answer::Approve => Ok(pass_held(saga, state, place)),
@@ -1209,7 +1210,7 @@ fn pass_active(saga: &Saga, state: State) -> Applied {
   let index = worked.at;
   let passed = wake(saga, supersede(saga, index, step(saga, worked)));
   let events = passed_events(number, &saga.chapter[index].goal, &passed);
-  (passed, format!("passed chapter {}", number), events, 0, 0, false)
+  (passed, format!("passed step {}", number), events, 0, 0, false)
 }
 
 fn pass_held(saga: &Saga, state: State, place: usize) -> Applied {
@@ -1217,7 +1218,7 @@ fn pass_held(saga: &Saga, state: State, place: usize) -> Applied {
   let held = without(&state.held, place);
   let passed = wake(saga, supersede(saga, index, State { held, ..state }));
   let events = passed_events(index + 1, &saga.chapter[index].goal, &passed);
-  (passed, format!("passed chapter {}", index + 1), events, 0, 0, false)
+  (passed, format!("passed step {}", index + 1), events, 0, 0, false)
 }
 
 // A user key presented for a held chapter: approve passes it, or for a held check starts a fresh check attempt in the
@@ -1234,12 +1235,12 @@ fn open_hold(name: &str, stored: State, hash: String, answer: Answer) -> Result<
     return Err(format!("{} no longer holds the held entry {}; restore it", state.saga, held.id));
   };
   if fingerprint(&saga, entry, held.inner + 1) != held.work {
-    return Err(format!("chapter {} changed since its key was issued; run saga accept", held_index(&saga, &held) + 1));
+    return Err(format!("step {} changed since its key was issued; run saga accept", held_index(&saga, &held) + 1));
   }
   let index = held_index(&saga, &held);
   let number = state.attempts + 1;
   let (state, outcome, events, code, keyless) = match answer {
-    Answer::Escalate(_) => return Err(String::from("a held chapter takes approve or reject")),
+    Answer::Escalate(_) => return Err(String::from("a held step takes approve or reject")),
     Answer::Approve if !matches!(saga.chapter[index].check, Check::Verdict {}) => {
       let target = Target {
         entry: held.id.clone(),
@@ -1267,8 +1268,8 @@ fn open_hold(name: &str, stored: State, hash: String, answer: Answer) -> Result<
       let mut kept = state;
       kept.held[place].reason = reason.clone();
       let published = publish_key(name, &saga, &mut kept.held[place]);
-      let event = format!("Sign-off rejected on chapter {}: {}", index + 1, reason);
-      (kept, format!("rejected chapter {}: {}", index + 1, reason), vec![event], if published { 0 } else { 2 }, !published)
+      let event = format!("Sign-off rejected on step {}: {}", index + 1, reason);
+      (kept, format!("rejected step {}: {}", index + 1, reason), vec![event], if published { 0 } else { 2 }, !published)
     }
   };
   let receipt = Receipt {
@@ -1321,7 +1322,7 @@ fn refuse_any(state: &State) -> Result<(), String> {
 
 fn running_message(state: &State, attempt: &Attempt, of: &str) -> String {
   let index = read_saga(&state.saga).ok().and_then(|saga| index_of(&saga, &attempt.entry, attempt.inner)).unwrap_or(attempt.inner);
-  format!("a {} of chapter {}{} is running; wait for it to finish", gate_word(attempt.gate), index + 1, of)
+  format!("a {} of step {}{} is running; wait for it to finish", gate_word(attempt.gate), index + 1, of)
 }
 
 // Every attempt a state carries: each active entry's, then the detached ones.
@@ -1344,7 +1345,7 @@ fn without_attempt(state: State, hash: &str) -> State {
 // A `--chapter` naming any chapter where no chapter is active names one that is not.
 fn refuse_selector(selector: Option<&str>) -> Result<(), String> {
   match selector {
-    Some(number) => Err(format!("chapter {} is not active", number)),
+    Some(number) => Err(format!("step {} is not active", number)),
     None => Ok(()),
   }
 }
@@ -1354,9 +1355,9 @@ fn select(saga: &Saga, state: State, selector: Option<&str>) -> Result<State, St
   let list = in_file_order(saga, actives(&state));
   let place = |active: &Active| index_of(saga, &active.entry, active.inner).unwrap_or_default();
   if let Some(number) = selector {
-    let wanted: usize = number.parse().map_err(|_| format!("{} is not a chapter number", number))?;
+    let wanted: usize = number.parse().map_err(|_| format!("{} is not a step number", number))?;
     let Some(found) = list.iter().find(|active| place(active) + 1 == wanted) else {
-      return Err(format!("chapter {} is not active", wanted));
+      return Err(format!("step {} is not active", wanted));
     };
     return Ok(focus(saga, state.clone(), &found.entry));
   }
@@ -1367,7 +1368,7 @@ fn select(saga: &Saga, state: State, selector: Option<&str>) -> Result<State, St
     return Ok(focus(saga, state.clone(), &idle.entry));
   }
   let numbers: Vec<String> = list.iter().map(|active| (place(active) + 1).to_string()).collect();
-  Err(format!("every active chapter's check or review runs: chapters {}", numbers.join(", ")))
+  Err(format!("every active step's check or review runs: steps {}", numbers.join(", ")))
 }
 
 fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
@@ -1381,16 +1382,16 @@ fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
   let (saga, loaded) = load(&name)?;
   let state = select(&saga, loaded, selector)?;
   if state.complete {
-    return Err(String::from("the saga has no active chapter"));
+    return Err(String::from("the saga has no active step"));
   }
   refuse_running(&state)?;
   let chapter = &saga.chapter[state.at];
   let number = state.at + 1;
   if !matches!(chapter.check, Check::Verdict {}) || chapter.by_user {
-    return Err(format!("chapter {} is not a review gate", number));
+    return Err(format!("step {} is not a review gate", number));
   }
   if let Some(index) = state.fixing {
-    return Err(format!("chapter {} is on fix step {}; run saga advance until its steps pass", number, index + 1));
+    return Err(format!("step {} is on fix {}; run saga advance until its steps pass", number, index + 1));
   }
   let open = state.findings.iter().filter(|finding| !finding.resolved).count();
   if open > 0 {
@@ -1564,7 +1565,7 @@ fn configured_reviewer() -> Result<String, String> {
 fn brief(saga: &Saga, number: usize, id: &str) -> String {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let lines = [
-    format!("Review chapter {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
+    format!("Review step {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
     String::from("Read the work and run what you need, proving each finding against the code."),
     String::from("Number each finding and open it with the path:line it concerns."),
     String::from("End your reply with a line holding only approve, a line holding only reject followed by your numbered findings, or a line holding only escalate followed by the reason only the user can decide."),
@@ -1884,6 +1885,7 @@ fn print_status(saga: &Saga, state: &State) {
   let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
   let waits = waiting(saga, state);
   let list = actives(state);
+  let mut labeled = 0;
   println!("{}", saga.name);
   for (place, entry) in saga.entries.iter().enumerate() {
     let worked_past = is_worked_past(state, &entry.id);
@@ -1891,7 +1893,8 @@ fn print_status(saga: &Saga, state: &State) {
     let blocked = is_blocked(state, entry, &waits[place]);
     let focused = active.map(|found| focus(saga, state.clone(), &found.entry));
     if let Some(group) = &entry.group {
-      println!("group: {}", group);
+      labeled += 1;
+      println!("chapter {}: {}", labeled, group);
     }
     for (index, chapter) in saga.chapter.iter().enumerate().skip(entry.first).take(entry.count) {
       let replaced = state.superseded.iter().find(|record| index_of(saga, &record.id, record.inner) == Some(index));
@@ -2068,7 +2071,7 @@ fn drop_saga(name: &str, force: bool, run: Option<&str>) -> Outcome {
     _ => {}
   }
   println!("dropped {}", name);
-  print_lines(hint_lines("saga current prints the active chapter's goal and next step", &[]));
+  print_lines(hint_lines("saga current prints the active step's goal and next step", &[]));
   Ok(0)
 }
 
@@ -2098,10 +2101,10 @@ fn move_entry(chosen: Option<String>, number: &str, side: &str, target: &str) ->
     let source = entry_of(saga, number)?;
     let destination = entry_of(saga, target)?;
     if is_worked_past(state, &saga.entries[source].id) {
-      return Err(format!("chapter {} has passed, so its entry stays where it was worked", number));
+      return Err(format!("step {} has passed, so its entry stays where it was worked", number));
     }
     if is_active(state, &saga.entries[source].id) {
-      return Err(format!("chapter {} is in an active entry, which stays where the agent is working", number));
+      return Err(format!("step {} is in an active entry, which stays where the agent is working", number));
     }
     let beside = if after { destination + 1 } else { destination };
     // Taking the entry out first shifts every later place down by one.
@@ -2184,7 +2187,7 @@ fn accept(chosen: Option<String>, yes: bool, run: Option<&str>) -> Outcome {
       return Err(format!("{} no longer holds the active entry {}; restore it", stored.saga, active.entry));
     };
     if active.inner >= saga.entries[entry].count {
-      return Err(format!("{} now ends the active entry {} before its active chapter", stored.saga, active.entry));
+      return Err(format!("{} now ends the active entry {} before its active step", stored.saga, active.entry));
     }
     let now = fingerprint(&saga, entry, active.inner + 1);
     if active.worked != now {
@@ -2233,7 +2236,7 @@ fn resolve_finding(chosen: Option<String>, selector: Option<&str>, number: &str)
   refuse_running(&state)?;
   let wanted: usize = number.parse().map_err(|_| format!("{} is not a finding number", number))?;
   let Some(place) = wanted.checked_sub(1).filter(|place| *place < state.findings.len()) else {
-    return Err(format!("the active chapter holds no finding {}", wanted));
+    return Err(format!("the active step holds no finding {}", wanted));
   };
   if state.findings[place].resolved {
     return Err(format!("finding {} is already resolved", wanted));
@@ -2264,9 +2267,9 @@ fn side_of(word: &str) -> Result<bool, String> {
 
 // The top-level entry holding the chapter numbered `number` in saga status.
 fn entry_of(saga: &Saga, number: &str) -> Result<usize, String> {
-  let wanted: usize = number.parse().map_err(|_| format!("{} is not a chapter number", number))?;
+  let wanted: usize = number.parse().map_err(|_| format!("{} is not a step number", number))?;
   let found = saga.entries.iter().position(|entry| wanted > entry.first && wanted <= entry.first + entry.count);
-  found.ok_or(format!("{} has no chapter {}", saga.name, number))
+  found.ok_or(format!("{} has no step {}", saga.name, number))
 }
 
 // The lowest `c<n>` no entry uses as its id.
@@ -2300,8 +2303,8 @@ fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Saga, &State, 
   }
   let text = fs::read_to_string(&state.saga).map_err(|error| format!("cannot read {}: {}", state.saga, error))?;
   let mut document: toml_edit::DocumentMut = text.parse().map_err(|error| format!("{} is not valid TOML: {}", state.saga, error))?;
-  let Some(chapters) = document["chapter"].as_array_of_tables_mut() else {
-    return Err(format!("{} holds no [[chapter]] tables", state.saga));
+  let Some(chapters) = document["step"].as_array_of_tables_mut() else {
+    return Err(format!("{} holds no [[step]] tables", state.saga));
   };
 
   let mut tables: Vec<toml_edit::Table> = chapters.iter().cloned().collect();
@@ -2495,7 +2498,7 @@ fn numbered_state(saga: &Saga, state: &State) -> Result<State, String> {
   let passed_through = |count: usize| (0..count).map(|entry| passed_entry(saga, entry)).collect();
   if index >= saga.chapter.len() {
     if !state.complete {
-      return Err(format!("{} now ends before chapter {}", state.saga, index + 1));
+      return Err(format!("{} now ends before step {}", state.saga, index + 1));
     }
     let converted = State {
       chapter: None,
@@ -2505,7 +2508,7 @@ fn numbered_state(saga: &Saga, state: &State) -> Result<State, String> {
     return Ok(finish(converted));
   }
   let Some(entry) = saga.entries.iter().position(|found| index < found.first + found.count) else {
-    return Err(format!("{} now ends before chapter {}", state.saga, index + 1));
+    return Err(format!("{} now ends before step {}", state.saga, index + 1));
   };
   let converted = State {
     chapter: None,
@@ -2531,10 +2534,10 @@ fn move_old_state() -> Result<(), String> {
 
 fn print_chapter(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
   let chapter = &saga.chapter[state.at];
-  let place = format!("{}: chapter {} of {}", saga.name, state.at + 1, saga.chapter.len());
+  let place = format!("{}: step {} of {}", saga.name, state.at + 1, saga.chapter.len());
   let working = match state.fixing {
     Some(index) => {
-      println!("{}, fix step {} of {}", place, index + 1, chapter.steps.len());
+      println!("{}, fix {} of {}", place, index + 1, chapter.steps.len());
       &chapter.steps[index]
     }
     None => {
@@ -2569,10 +2572,10 @@ fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
       String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga review again"),
       vec![String::from("resolve a finding you have not fixed")],
     ),
-    (Check::Verdict {}, _, _) if working.by_user => (String::from("this chapter waits on the user's own sign-off, given with the window's buttons"), Vec::new()),
+    (Check::Verdict {}, _, _) if working.by_user => (String::from("this step waits on the user's own sign-off, given with the window's buttons"), Vec::new()),
     (Check::Verdict {}, _, _) => (String::from(HAND_OFF), Vec::new()),
     (Check::Command { .. } | Check::File { .. }, _, _) => (
-      format!("saga advance runs this check itself, so the chapter passes only once its check holds: {}", describe_check(&working.check)),
+      format!("saga advance runs this check itself, so the step passes only once its check holds: {}", describe_check(&working.check)),
       vec![String::from("edit the saga file or its check to make it pass")],
     ),
   };
@@ -2593,8 +2596,8 @@ fn next_action(chapter: &Chapter, open: bool, beside: bool) -> String {
   let texts = &chapter.texts;
   let (written, built_in) = match (&chapter.check, open) {
     (Check::Verdict {}, true) => (&texts.next_dirty, "fix each open finding, then run saga resolve <k> for it"),
-    (Check::Verdict {}, false) if chapter.by_user => (&texts.next_review, "show the user the work, then run saga advance, which holds this chapter for the user's sign-off"),
-    (Check::Verdict {}, false) if beside => (&texts.next_review, "run saga review in the background, then run saga current to work the other active chapter while the reviewer reads"),
+    (Check::Verdict {}, false) if chapter.by_user => (&texts.next_review, "show the user the work, then run saga advance, which holds this step for the user's sign-off"),
+    (Check::Verdict {}, false) if beside => (&texts.next_review, "run saga review in the background, then run saga current to work the other active step while the reviewer reads"),
     (Check::Verdict {}, false) => (&texts.next_review, "run saga review, which hands the work to your reviewer and waits for its unlock"),
     (Check::Command { .. } | Check::File { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
   };
@@ -2603,7 +2606,7 @@ fn next_action(chapter: &Chapter, open: bool, beside: bool) -> String {
 
 // Names the chapter in every `saga advance`, `saga review` and `saga resolve` a text gives that names none yet.
 fn with_chapter(text: &str, number: usize) -> String {
-  let flag = format!(" --chapter {}", number);
+  let flag = format!(" --step {}", number);
   let mut named = String::from(text);
   for command in ["saga advance", "saga review", "saga resolve"] {
     let pieces: Vec<&str> = named.split(command).collect();
@@ -2619,7 +2622,7 @@ fn with_chapter(text: &str, number: usize) -> String {
         None => ("", *piece),
       };
       joined.push_str(named_saga);
-      if !rest.starts_with(" --chapter ") {
+      if !rest.starts_with(" --step ") {
         joined.push_str(&flag);
       }
       joined.push_str(rest);
@@ -2680,11 +2683,11 @@ fn lint(name: &str) -> Outcome {
   for (index, chapter) in saga.chapter.iter().enumerate() {
     let number = index + 1;
     if let Some(warning) = weakness(&chapter.check) {
-      warnings.push(format!("warning: chapter {}: {}", number, warning));
+      warnings.push(format!("warning: step {}: {}", number, warning));
     }
     for (step, fix) in chapter.steps.iter().enumerate() {
       if let Some(warning) = weakness(&fix.check) {
-        warnings.push(format!("warning: chapter {} step {}: {}", number, step + 1, warning));
+        warnings.push(format!("warning: step {} fix {}: {}", number, step + 1, warning));
       }
     }
   }
@@ -2822,7 +2825,7 @@ type Spliced = (Option<String>, Option<String>, Option<String>, Option<Vec<Strin
 fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spliced>), String> {
   let file: SagaFile = toml::from_str(text).map_err(|error| format!("{} is not a valid saga: {}", path, error))?;
   if file.chapter.is_empty() {
-    return Err(format!("{} has no chapters", path));
+    return Err(format!("{} has no steps", path));
   }
 
   let canonical = fs::canonicalize(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
@@ -2846,8 +2849,8 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
     let by_user = match (entry.by.as_deref(), &entry.check) {
       (None, _) => false,
       (Some("user"), Some(Check::Verdict {})) => true,
-      (Some("user"), _) => return Err(format!("chapter {} of {} holds by = \"user\", which only a verdict check takes", number, path)),
-      (Some(other), _) => return Err(format!("chapter {} of {} holds by = \"{}\"; the only value is \"user\"", number, path, other)),
+      (Some("user"), _) => return Err(format!("step {} of {} holds by = \"user\", which only a verdict check takes", number, path)),
+      (Some(other), _) => return Err(format!("step {} of {} holds by = \"{}\"; the only value is \"user\"", number, path, other)),
     };
     check_texts(&entry.texts, path)?;
     let written = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
@@ -2855,7 +2858,7 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
     match (entry.saga, entry.goal, entry.check) {
       (Some(included), None, None) => {
         if by_user || entry.on_dirty.is_some() || holds_text {
-          return Err(format!("chapter {} of {} includes a saga, so it takes no by, on_dirty or next text", number, path));
+          return Err(format!("step {} of {} includes a saga, so it takes no by, on_dirty or next text", number, path));
         }
         let (_, chapters) = spliced_chapters(&included, inside.clone())?;
         entries.push((entry.id, entry.label, entry.resolves, entry.needs, chapters));
@@ -2864,15 +2867,15 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
         let is_verdict = matches!(check, Check::Verdict {});
         let review_text = entry.texts.next_review.is_some() || entry.texts.next_dirty.is_some();
         if is_verdict && entry.texts.next.is_some() {
-          return Err(format!("chapter {} of {} holds next, which a verdict chapter takes as next_review and next_dirty", number, path));
+          return Err(format!("step {} of {} holds next, which a verdict step takes as next_review and next_dirty", number, path));
         }
         if !is_verdict && review_text {
-          return Err(format!("chapter {} of {} holds a next_review or next_dirty, which only a verdict chapter takes", number, path));
+          return Err(format!("step {} of {} holds a next_review or next_dirty, which only a verdict step takes", number, path));
         }
         let steps = match entry.on_dirty {
           None => Vec::new(),
-          Some(_) if !is_verdict => return Err(format!("chapter {} of {} holds on_dirty, which only a verdict chapter takes", number, path)),
-          Some(_) if by_user => return Err(format!("chapter {} of {} holds both by = \"user\" and on_dirty, and a chapter held at once never runs fix steps", number, path)),
+          Some(_) if !is_verdict => return Err(format!("step {} of {} holds on_dirty, which only a verdict step takes", number, path)),
+          Some(_) if by_user => return Err(format!("step {} of {} holds both by = \"user\" and on_dirty, and a step held at once never runs fixes", number, path)),
           Some(gate) => fix_steps(&gate, inside.clone())?,
         };
         let texts = Texts {
@@ -2882,7 +2885,7 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
         };
         entries.push((entry.id, entry.label, entry.resolves, entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
       }
-      _ => return Err(format!("chapter {} of {} must hold either saga, or goal and check", number, path)),
+      _ => return Err(format!("step {} of {} must hold either saga, or goal and check", number, path)),
     }
   }
 
@@ -2903,7 +2906,7 @@ fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
   let (_, steps) = spliced_chapters(gate, inside)?;
   for step in &steps {
     if matches!(step.check, Check::Verdict {}) {
-      return Err(format!("the fix step `{}` in {} is a verdict check; a fix step is a command or file check", step.goal, resolve(gate)));
+      return Err(format!("the fix `{}` in {} is a verdict check; a fix is a command or file check", step.goal, resolve(gate)));
     }
   }
   Ok(steps)
@@ -3027,14 +3030,14 @@ fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> Result<Stat
     };
     let before_active = list.iter().any(|active| active.entry == held.id && held.inner < active.inner);
     if !(is_worked_past(&stored, &held.id) || before_active) || held.inner >= saga.entries[entry].count {
-      return Err(format!("the held chapter {} of entry {} no longer stands in worked-past work in {}; restore it", held.inner + 1, held.id, stored.saga));
+      return Err(format!("the held step {} of entry {} no longer stands in worked-past work in {}; restore it", held.inner + 1, held.id, stored.saga));
     }
   }
 
   for superseded in &stored.superseded {
     for id in [&superseded.id, &superseded.by] {
       if !saga.entries.iter().any(|found| &found.id == id) {
-        return Err(format!("{} no longer holds the entry {} a superseded chapter names; restore it", stored.saga, id));
+        return Err(format!("{} no longer holds the entry {} a superseded step names; restore it", stored.saga, id));
       }
     }
   }
@@ -3067,10 +3070,10 @@ fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> Result<Stat
   for active in list.iter().filter(|active| deciding.is_none_or(|id| id == active.entry)) {
     let entry = saga.entries.iter().position(|found| found.id == active.entry).unwrap_or_default();
     if active.inner >= saga.entries[entry].count {
-      return Err(format!("{} now ends before chapter {}", stored.saga, saga.entries[entry].first + active.inner + 1));
+      return Err(format!("{} now ends before step {}", stored.saga, saga.entries[entry].first + active.inner + 1));
     }
     if active.worked != fingerprint(saga, entry, active.inner + 1) {
-      return Err(format!("the active entry {} changed at or before its active chapter in {}; restore it", active.entry, stored.saga));
+      return Err(format!("the active entry {} changed at or before its active step in {}; restore it", active.entry, stored.saga));
     }
   }
 
@@ -3093,7 +3096,7 @@ fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize, deciding: 
   for other in saga.entries.iter().filter(|other| other.needs.contains(id)) {
     let fixed = is_worked_past(stored, &other.id) || (other.written && is_active(stored, &other.id));
     if fixed {
-      return Err(format!("entry {} needs {}, so {} cannot reopen for chapters appended to it", other.id, id, id));
+      return Err(format!("entry {} needs {}, so {} cannot reopen for steps appended to it", other.id, id, id));
     }
   }
   let displaced: Vec<String> = saga.entries.iter().filter(|other| other.needs.contains(id) && is_active(stored, &other.id)).map(|other| other.id.clone()).collect();
@@ -3283,7 +3286,7 @@ fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> {
     let why = if !is_worked_past(state, need) {
       "is not done yet"
     } else if found.written && state.held.iter().any(|held| &held.id == need) {
-      "holds a chapter waiting on the user"
+      "holds a step waiting on the user"
     } else {
       continue;
     };

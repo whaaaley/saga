@@ -1,9 +1,9 @@
 name = "Polish"
 
-[[chapter]]
+[[step]]
 goal = "Run the harden, refine and speed passes over the code the change touched until format, lint and tests pass"
 check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
-[[chapter]]
+[[step]]
 goal = "Review the passes' changes with one reviewer, fixing each finding it returns and marking it with saga resolve, until they come back clean"
 check = { kind = "verdict" }

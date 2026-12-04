@@ -1,9 +1,9 @@
 name = "Plan"
 
-[[chapter]]
+[[step]]
 goal = "Fold the plan into PLAN.md: what will be built, its files in the tree, and each new decision with what it rejected"
 check = { kind = "command", run = "test PLAN.md -nt \"$SAGA_STATE\"" }
 
-[[chapter]]
+[[step]]
 goal = "Review PLAN.md with one reviewer, fixing each finding it returns and marking it with saga resolve, until no concerns are left"
 check = { kind = "verdict" }

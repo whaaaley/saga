@@ -1,9 +1,9 @@
 name = "Contract"
 
-[[chapter]]
+[[step]]
 goal = "Write the work into README.md as the contract: what it does, its commands or interface, and its errors"
 check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" }
 
-[[chapter]]
+[[step]]
 goal = "Review README.md with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
 check = { kind = "verdict" }
