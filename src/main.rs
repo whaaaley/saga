@@ -519,7 +519,7 @@ fn window(projects: Vec<String>) -> Outcome {
 }
 
 fn start(argument: &str, force: bool) -> Outcome {
-  let path = resolve(argument);
+  let path = resolve("sagas", argument);
   let name = stem(&path);
   if name.chars().any(|letter| letter.is_whitespace()) {
     return Err(format!("the saga name `{}` holds whitespace; rename {}", name, path));
@@ -2019,37 +2019,51 @@ fn list() -> Outcome {
   Ok(0)
 }
 
-// The library `saga init` copies, in name order, each saga's file as this repository holds it.
-const LIBRARY: [(&str, &str); 18] = [
-  ("bugfix", include_str!("../sagas/bugfix.toml")),
-  ("commit", include_str!("../sagas/commit.toml")),
-  ("contract", include_str!("../sagas/contract.toml")),
-  ("demo", include_str!("../sagas/demo.toml")),
-  ("design", include_str!("../sagas/design.toml")),
-  ("feature", include_str!("../sagas/feature.toml")),
-  ("plan", include_str!("../sagas/plan.toml")),
-  ("polish", include_str!("../sagas/polish.toml")),
-  ("probe", include_str!("../sagas/probe.toml")),
-  ("prove", include_str!("../sagas/prove.toml")),
-  ("release", include_str!("../sagas/release.toml")),
-  ("review", include_str!("../sagas/review.toml")),
-  ("screens", include_str!("../sagas/screens.toml")),
-  ("tdd", include_str!("../sagas/tdd.toml")),
-  ("tweak", include_str!("../sagas/tweak.toml")),
-  ("ui-feature", include_str!("../sagas/ui-feature.toml")),
-  ("ui-tweak", include_str!("../sagas/ui-tweak.toml")),
-  ("untangle", include_str!("../sagas/untangle.toml")),
+// The library `saga init` copies, each folder's files in name order, as this repository holds them.
+const LIBRARY: [(&str, &str); 31] = [
+  ("chapters/bugfix.toml", include_str!("../chapters/bugfix.toml")),
+  ("chapters/commit.toml", include_str!("../chapters/commit.toml")),
+  ("chapters/contract.toml", include_str!("../chapters/contract.toml")),
+  ("chapters/demo.toml", include_str!("../chapters/demo.toml")),
+  ("chapters/design.toml", include_str!("../chapters/design.toml")),
+  ("chapters/feature.toml", include_str!("../chapters/feature.toml")),
+  ("chapters/new-saga-sign-off.toml", include_str!("../chapters/new-saga-sign-off.toml")),
+  ("chapters/new-saga-write.toml", include_str!("../chapters/new-saga-write.toml")),
+  ("chapters/plan.toml", include_str!("../chapters/plan.toml")),
+  ("chapters/polish.toml", include_str!("../chapters/polish.toml")),
+  ("chapters/probe.toml", include_str!("../chapters/probe.toml")),
+  ("chapters/prove.toml", include_str!("../chapters/prove.toml")),
+  ("chapters/push.toml", include_str!("../chapters/push.toml")),
+  ("chapters/refactor-saga-edit.toml", include_str!("../chapters/refactor-saga-edit.toml")),
+  ("chapters/refactor-saga-list.toml", include_str!("../chapters/refactor-saga-list.toml")),
+  ("chapters/refactor-saga-sign-off.toml", include_str!("../chapters/refactor-saga-sign-off.toml")),
+  ("chapters/review.toml", include_str!("../chapters/review.toml")),
+  ("chapters/screens.toml", include_str!("../chapters/screens.toml")),
+  ("chapters/tdd.toml", include_str!("../chapters/tdd.toml")),
+  ("chapters/try.toml", include_str!("../chapters/try.toml")),
+  ("chapters/tweak.toml", include_str!("../chapters/tweak.toml")),
+  ("chapters/ui-feature.toml", include_str!("../chapters/ui-feature.toml")),
+  ("chapters/ui-tweak.toml", include_str!("../chapters/ui-tweak.toml")),
+  ("chapters/untangle-land.toml", include_str!("../chapters/untangle-land.toml")),
+  ("chapters/untangle-plan.toml", include_str!("../chapters/untangle-plan.toml")),
+  ("chapters/untangle-replay.toml", include_str!("../chapters/untangle-replay.toml")),
+  ("chapters/untangle-snapshot.toml", include_str!("../chapters/untangle-snapshot.toml")),
+  ("sagas/new-saga.toml", include_str!("../sagas/new-saga.toml")),
+  ("sagas/refactor-saga.toml", include_str!("../sagas/refactor-saga.toml")),
+  ("sagas/release.toml", include_str!("../sagas/release.toml")),
+  ("sagas/untangle.toml", include_str!("../sagas/untangle.toml")),
 ];
 
 fn init() -> Outcome {
-  fs::create_dir_all("sagas").map_err(|error| format!("cannot create sagas: {}", error))?;
-  for (name, text) in LIBRARY {
-    let path = format!("sagas/{}.toml", name);
-    if Path::new(&path).exists() {
+  for folder in ["chapters", "sagas"] {
+    fs::create_dir_all(folder).map_err(|error| format!("cannot create {}: {}", folder, error))?;
+  }
+  for (path, text) in LIBRARY {
+    if Path::new(path).exists() {
       println!("kept {}", path);
       continue;
     }
-    fs::write(&path, text).map_err(|error| format!("cannot write {}: {}", path, error))?;
+    fs::write(path, text).map_err(|error| format!("cannot write {}: {}", path, error))?;
     println!("wrote {}", path);
   }
   print_lines(hint_lines("saga start <name> begins one of the sagas in sagas/", &[]));
@@ -2678,7 +2692,7 @@ fn describe_expect(expect: &Expect) -> String {
 
 // Warns on each check an empty or untouched file would pass, exiting 1 when any does.
 fn lint(name: &str) -> Outcome {
-  let saga = read_saga(&resolve(name))?;
+  let saga = read_saga(&resolve("sagas", name))?;
   let mut warnings: Vec<String> = Vec::new();
   for (index, chapter) in saga.chapter.iter().enumerate() {
     let number = index + 1;
@@ -2747,9 +2761,10 @@ fn counts_lines(run: &str) -> bool {
   })
 }
 
-// A name with no slash and no .toml ending means sagas/<name>.toml; anything else is a path.
-fn resolve(name: &str) -> String {
-  if name.contains('/') || name.ends_with(".toml") { String::from(name) } else { format!("sagas/{}.toml", name) }
+// A name with no slash and no .toml ending means <folder>/<name>.toml, sagas/ to start and chapters/ to include; anything
+// else is a path.
+fn resolve(folder: &str, name: &str) -> String {
+  if name.contains('/') || name.ends_with(".toml") { String::from(name) } else { format!("{}/{}.toml", folder, name) }
 }
 
 // A saga's name is its file's stem, as `plan` for `sagas/plan.toml`.
@@ -2894,7 +2909,7 @@ fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spl
 
 // Every chapter of an included saga, spliced.
 fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<(String, Vec<Chapter>), String> {
-  let included_path = resolve(included);
+  let included_path = resolve("chapters", included);
   let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
   let (name, included_entries) = splice(&included_path, &included_text, inside)?;
   let chapters = included_entries.into_iter().flat_map(|(_, _, _, _, chapters)| chapters).collect();
@@ -2906,7 +2921,7 @@ fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
   let (_, steps) = spliced_chapters(gate, inside)?;
   for step in &steps {
     if matches!(step.check, Check::Verdict {}) {
-      return Err(format!("the fix `{}` in {} is a verdict check; a fix is a command or file check", step.goal, resolve(gate)));
+      return Err(format!("the fix `{}` in {} is a verdict check; a fix is a command or file check", step.goal, resolve("chapters", gate)));
     }
   }
   Ok(steps)

@@ -1,0 +1,5 @@
+name = "Untangle snapshot"
+
+[[step]]
+goal = "Snapshot the whole working tree, untracked files included, as one commit on a branch named untangle on top of HEAD, without touching the working tree or the index, then make no edit to the working tree until the landing chapter, since the replay must equal this snapshot"
+check = { kind = "command", run = "git rev-parse --verify -q untangle >/dev/null && [ \"$(index=$(mktemp -u) && GIT_INDEX_FILE=$index git add -A && GIT_INDEX_FILE=$index git write-tree; rm -f $index)\" = \"$(git rev-parse untangle^{tree})\" ]" }
