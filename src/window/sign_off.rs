@@ -134,7 +134,7 @@ fn held_sign_offs(view: &View, key: &dyn Fn(usize) -> Option<String>) -> Vec<(us
 }
 
 // Whether the band carries the buttons for a sign-off, rather than the held step's own row.
-pub(crate) fn in_band(sign_off: &SignOff) -> bool {
+pub(crate) fn unheld(sign_off: &SignOff) -> bool {
   !matches!(sign_off.waiting, Waiting::Held { .. })
 }
 
@@ -276,12 +276,20 @@ pub(crate) fn previewed(view: View, preview: &Run) -> View {
   }
 }
 
-// The band row naming the held step the sign-off buttons act on, as its number and goal.
-pub(crate) fn signing_off(waiting: &Waiting) -> Option<(String, String, String)> {
+// The line naming what a sign-off on the saga's header decides: only a complete saga's, since changed work refuses
+// every read and shows its Accept under that refusal instead.
+pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
   match waiting {
-    Waiting::Held { number, goal } => Some((String::from("signs off"), number.to_string(), goal.clone())),
+    Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
     _ => None,
   }
+}
+
+// A saga saga refuses is left out of the window, unless the refusal is work changed outside saga that the user can
+// accept, which shows with its Accept under the refusal.
+pub(crate) fn shown(view: &View, preview: &Run) -> bool {
+  let changed = matches!(preview, Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("changed ")));
+  changed || !matches!(view, View::Refused(_))
 }
 
 // The Reject and Accept buttons' words: a drop request's keep and drop, every other sign-off's reject and accept.
@@ -289,13 +297,9 @@ pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
   if matches!(waiting, Waiting::Drop(_)) { ("Keep", "Drop") } else { ("Reject", "Accept") }
 }
 
-// The band's rows as label, number and value: the active step's number on its first row, and a sign-off row first,
-// numbered with the held step it names.
-pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>, names: Option<(String, String, String)>) -> Vec<(String, String, String)> {
+// The band's rows as label, number and value, the active step's number on its first row.
+pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) -> Vec<(String, String, String)> {
   let mut rows = Vec::new();
-  if let Some(row) = names {
-    rows.push(row);
-  }
   for (index, (label, value)) in listed.into_iter().enumerate() {
     let number = match active {
       Some(active) if index == 0 => active.to_string(),
@@ -430,26 +434,12 @@ mod tests {
   }
 
   #[test]
-  fn sign_off_buttons_on_a_held_step_name_it_in_the_band() {
-    let waiting = Waiting::Held {
-      number: 9,
-      goal: String::from("Show the user"),
-    };
-
-    assert_eq!(signing_off(&waiting), Some((String::from("signs off"), String::from("9"), String::from("Show the user"))));
-  }
-
-  #[test]
-  fn a_sign_off_row_carries_the_held_number_and_the_gate_row_keeps_the_active_one() {
+  fn the_gate_row_carries_the_active_number() {
     let listed = vec![(String::from("gate"), String::from("checking")), (String::from("next"), String::from("work"))];
 
-    let rows = band_rows(listed, Some(10), Some((String::from("signs off"), String::from("9"), String::from("Show the user"))));
+    let rows = band_rows(listed, Some(10));
 
-    let expected = vec![
-      (String::from("signs off"), String::from("9"), String::from("Show the user")),
-      (String::from("gate"), String::from("10"), String::from("checking")),
-      (String::from("next"), String::new(), String::from("work")),
-    ];
+    let expected = vec![(String::from("gate"), String::from("10"), String::from("checking")), (String::from("next"), String::new(), String::from("work"))];
     assert_eq!(rows, expected);
   }
 
@@ -461,9 +451,27 @@ mod tests {
   }
 
   #[test]
-  fn sign_off_buttons_on_changed_steps_or_a_complete_saga_add_no_band_row() {
-    assert_eq!(signing_off(&Waiting::Changed(vec![String::from("Write it")])), None);
-    assert_eq!(signing_off(&Waiting::Complete), None);
+  fn a_complete_saga_names_what_its_header_accept_does() {
+    assert_eq!(header_line(&Waiting::Complete), Some(String::from("Saga complete: Accept closes it")));
+  }
+
+  #[test]
+  fn changed_work_puts_no_line_on_the_header() {
+    assert_eq!(header_line(&Waiting::Changed(vec![String::from("tools.config.json")])), None);
+  }
+
+  #[test]
+  fn a_refused_saga_with_changes_to_accept_is_shown() {
+    let refused = View::Refused(String::from("tools.config.json changed since saga start"));
+
+    assert!(shown(&refused, &exited(1, "changed tools.config.json\n")));
+  }
+
+  #[test]
+  fn a_refused_saga_with_nothing_to_accept_is_left_out() {
+    let refused = View::Refused(String::from("state for plan is broken"));
+
+    assert!(!shown(&refused, &exited(0, "nothing to accept\n")));
   }
 
   #[test]
@@ -561,19 +569,19 @@ mod tests {
   }
 
   #[test]
-  fn a_held_sign_off_is_not_in_the_band() {
-    assert!(!in_band(&held_sign_off(2, "Show it")));
+  fn a_held_sign_off_is_not_unheld() {
+    assert!(!unheld(&held_sign_off(2, "Show it")));
   }
 
   #[test]
-  fn changed_work_and_a_complete_saga_keep_their_buttons_in_the_band() {
-    assert!(in_band(&accepting_changes()));
+  fn changed_work_and_a_complete_saga_are_unheld() {
+    assert!(unheld(&accepting_changes()));
     let complete = SignOff {
       waiting: Waiting::Complete,
       accept: args(&["drop", "--reason", "complete", "--run", "7", "plan"]),
       reject: None,
     };
-    assert!(in_band(&complete));
+    assert!(unheld(&complete));
   }
 
   #[test]

@@ -14,8 +14,6 @@ pub struct SignOffButtons {
   // While a button's command runs, both show dimmed and take no clicks.
   pub busy: bool,
   pub on_press: Pressed,
-  // The band row naming what Accept and Reject act on, when that is not the active step.
-  pub names: Option<(String, String, String)>,
   // The line naming what the buttons decide, shown above them on a row, as a drop request's saga and reason.
   pub title: Option<String>,
   // The Reject and Accept buttons' words.
