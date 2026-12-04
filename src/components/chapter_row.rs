@@ -95,7 +95,7 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     )
     .child(icon(chapter))
     .child(text)
-    .child(div().flex_none().text_color(rgb(MUTED)).child(rounds))
+    .child(div().flex_none().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(rounds))
     .child(mark_column(chapter.mark));
   if highlighted(&chapter.label) {
     line = line.bg(Hsla::from(rgb(LINE)).opacity(0.5));
@@ -115,12 +115,17 @@ pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
 }
 
+// The size of a row's round count and gate word.
+const SMALL_TEXT: f32 = 12.;
+
+// A smaller font centered in the row's line sits higher by half its ascent less its descent per pixel of size, so it
+// drops by that much to share the row's baseline.
+const SMALL_DROP: f32 = (14. - SMALL_TEXT) * 0.363;
+
 // A row's mark with its word beside it, in a column wide enough for either word so every mark lines up.
 fn mark_column(mark: Option<Mark>) -> AnyElement {
   let word = mark.map(mark_word).unwrap_or_default();
-  // A smaller font centered in the same line sits higher, by half its ascent less its descent per pixel of size, so the
-  // word drops by that much to share the row's baseline.
-  let label = div().relative().top(px((14. - 12.) * 0.363)).text_size(px(12.)).text_color(rgb(MUTED)).child(word);
+  let label = div().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(word);
   div()
     .flex_none()
     .w(px(MARK_COLUMN))
