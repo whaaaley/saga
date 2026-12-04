@@ -72,10 +72,19 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     return Err(format!("{} findings are open; fix each and run saga resolve <k> before the next review", open));
   }
 
-  let reviewer = configured_reviewer()?;
+  // One read of the config gives the command, its check against the approved fingerprint and the attempt's fingerprint,
+  // so a swap between them cannot launch a command other than the one checked.
+  let config_path = Path::new("tools.config.json");
+  let config_read = fs::read_to_string(config_path);
+  // An unreadable config names its own problem before the comparison that would only say it changed.
+  let reviewer = reviewer_of(config_path, &config_read)?;
+  let config = fingerprint_of_config(config_path, &config_read);
+  if state.config != config {
+    return Err(String::from(CONFIG_CHANGED));
+  }
   let id = fresh_id()?;
   let mut command = Command::new("sh");
-  command.args(["-c", "read _released; exec sh -c \"$1\"", "sh", &reviewer]).process_group(0);
+  command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", &reviewer]).process_group(0);
   let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
   let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", reviewer, error))?;
   // The output gathers as it arrives, so a child that escaped the reviewer's group and holds its output open never
@@ -111,11 +120,15 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     fixing: None,
     work: state.worked.clone().unwrap_or_default(),
     whole: entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
+    config,
     started: now_millis(),
     supervisor: own_identity()?,
     runner: identity(child.id()),
     consumed: None,
   };
+  if let Some(runner) = &attempt.runner {
+    record_runner(&name, runner)?;
+  }
   let run = state.run;
   let issued = State {
     attempts: attempt_number,
@@ -127,7 +140,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
 
   let brief = brief(&saga, number, &id);
   if let Some(mut released) = child.stdin.take() {
-    let _ = released.write_all(format!("\n{}", brief).as_bytes());
+    let _ = released.write_all(&[RELEASE, brief.as_bytes()].concat());
   }
   let started = now_millis();
   let receipt = loop {
@@ -143,6 +156,9 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     if exited {
       stop_group(child.id());
       let _ = child.wait();
+      let guard = lock()?;
+      forget_runner(&guard, &name, child.id());
+      drop(guard);
       exited_at = Some(now_millis());
     }
 
@@ -160,11 +176,12 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
       continue;
     }
     if past_deadline(started, now_millis(), REVIEW_TIMEOUT) {
+      let guard = lock()?;
       if exited_at.is_none() {
         stop_group(child.id());
         let _ = child.wait();
+        forget_runner(&guard, &name, child.id());
       }
-      let guard = lock()?;
       if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, Answer::Reject(String::from("review timed out"))) {
         break receipt;
       }
@@ -213,23 +230,52 @@ pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
 // The reviewer the user's tools config names, so the working agent never picks its own.
 // The tools config's `saga` object, or none when the file or the key is missing.
 pub(crate) fn tools_config(path: &Path) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
-  let text = match fs::read_to_string(path) {
+  tools_config_of(path, &fs::read_to_string(path))
+}
+
+// The `saga` object of one read of the tools config, so what is checked and what is used come from the same bytes.
+pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
+  let text = match read {
     Ok(text) => text,
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
     Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
   };
   let unreadable = |reason: &str| format!("cannot read {}: {}", path.display(), reason);
-  let config: serde_json::Value = serde_json::from_str(&text).map_err(|error| unreadable(&error.to_string()))?;
+  let config: serde_json::Value = serde_json::from_str(text).map_err(|error| unreadable(&error.to_string()))?;
   let Some(config) = config.as_object() else { return Err(unreadable("it is not a JSON object")) };
   let Some(tools) = config.get("saga") else { return Ok(None) };
   let Some(tools) = tools.as_object() else { return Err(unreadable("saga is not an object")) };
   Ok(Some(tools.clone()))
 }
 
-pub(crate) fn configured_reviewer() -> Result<String, String> {
-  let path = PathBuf::from("tools.config.json");
+// The fingerprint of the tools config's `saga` object, or of the file's bytes when it cannot be read as one, so any
+// edit to what decides a gate changes it.
+pub(crate) fn config_fingerprint() -> String {
+  let path = Path::new("tools.config.json");
+  fingerprint_of_config(path, &fs::read_to_string(path))
+}
+
+pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>) -> String {
+  let fields = match tools_config_of(path, read) {
+    Ok(Some(tools)) => vec![String::from("saga"), serde_json::Value::Object(tools).to_string()],
+    Ok(None) => vec![String::from("none")],
+    Err(problem) => vec![String::from("unreadable"), problem],
+  };
+  hash_fields(&fields)
+}
+
+pub(crate) const CONFIG_CHANGED: &str = "tools.config.json changed since saga start: the user accepts it in the window";
+
+pub(crate) fn refuse_changed_config(state: &State) -> Result<(), String> {
+  if state.config == config_fingerprint() {
+    return Ok(());
+  }
+  Err(String::from(CONFIG_CHANGED))
+}
+
+pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> Result<String, String> {
   let unset = format!("no agent review set: run saga init or add saga.agent_review to {}", path.display());
-  let Some(tools) = tools_config(&path)? else { return Err(unset) };
+  let Some(tools) = tools_config_of(path, read)? else { return Err(unset) };
   if tools.contains_key("reviewer") {
     return Err(format!("cannot read {}: saga.reviewer is now saga.agent_review", path.display()));
   }

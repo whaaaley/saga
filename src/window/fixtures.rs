@@ -150,7 +150,7 @@ pub(crate) const CHANGED_PREVIEW: &str = "changed 2. Show it\nchanged 4. Demo it
 pub(crate) fn accepting_changes() -> SignOff {
   SignOff {
     waiting: Waiting::Changed(vec![String::from("Show it"), String::from("Demo it")]),
-    accept: args(&["accept", "--saga", "plan", "--yes", "--run", "7"]),
+    accept: args(&["accept", "--saga", "plan", "--yes", "--key", "k", "--run", "7"]),
     reject: None,
   }
 }

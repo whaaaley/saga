@@ -258,8 +258,9 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
       let saga_view = view(run(sagas, project, &commands[0]), run(sagas, project, &commands[1]), run(sagas, project, &commands[2]));
       let preview = run(sagas, project, &commands[3]);
       let key = |number: usize| read_key(project, &saga.name, number);
+      let accept_key = read_accept_key(project, &saga.name);
       let waiting = SignOffs {
-        target: sign_off(&saga.name, saga.run, &saga_view, &preview, &key),
+        target: sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),
         rows: row_sign_offs(&saga.name, &saga_view, &preview, &key),
       };
       views.push((saga, previewed(saga_view, &preview), waiting));

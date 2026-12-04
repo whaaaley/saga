@@ -8,7 +8,7 @@ pub(crate) const EDITED: &str = "saga status shows the new order and numbers";
 
 pub(crate) const NO_DODGE: &str = "add or move an entry to get past a failing step";
 
-pub(crate) const ACCEPT_HINT: &str = "accept is the user's sign-off: run saga accept --yes only once the user approves the change in chat";
+pub(crate) const ACCEPT_HINT: &str = "accept is the user's sign-off: show the user the change, and the window's Accept records it";
 
 pub(crate) const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting on this output";
 

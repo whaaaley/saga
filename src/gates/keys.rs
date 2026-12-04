@@ -41,8 +41,15 @@ pub(crate) fn unlock(id: &str, answer: Answer) -> Outcome {
     Unlocked::Applied { name, receipt } | Unlocked::Replayed { name, receipt } => (name, receipt),
     Unlocked::Retry { name, id, launched, check } => {
       drop(guard);
+      let pid = match &launched {
+        Launched::Command { child } => Some(child.id()),
+        Launched::File => None,
+      };
       let answer = run_runner(launched, &check);
       let guard = lock()?;
+      if let Some(pid) = pid {
+        forget_runner(&guard, &name, pid);
+      }
       let Unlocked::Applied { receipt, .. } = unlock_key(&guard, &id, answer)? else {
         return Err(String::from("the retry's key opened no gate"));
       };
@@ -151,7 +158,7 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
     && let Ok(entries) = fs::read_dir(folder)
   {
     for entry in entries.flatten() {
-      if !wanted.contains(&entry.path()) {
+      if !wanted.contains(&entry.path()) && Some(entry.path()) != accept_key_file(name) {
         let _ = fs::remove_file(entry.path());
       }
     }
@@ -174,4 +181,77 @@ pub(crate) fn fresh_id() -> Result<String, String> {
 pub(crate) fn hash_key(id: &str) -> String {
   use sha2::Digest;
   sha2::Sha256::digest(id.as_bytes()).iter().map(|byte| format!("{:02x}", byte)).collect()
+}
+
+// What an Accept would approve for one saga: nothing, a change to its work or tools config bound to its run and the
+// fingerprints it would record, or a state that fails its seal, bound to that state's exact bytes.
+pub(crate) enum Proposal {
+  Clean,
+  Changed { binding: String },
+  Broken { binding: String },
+}
+
+pub(crate) const ACCEPT_TAKES_KEY: &str = "accepting a change takes the window's Accept";
+
+fn accept_record_path(name: &str) -> String {
+  format!("{}/{}.accept", STATES, name)
+}
+
+fn accept_key_file(name: &str) -> Option<PathBuf> {
+  Some(saga_key_folder(name)?.join("accept"))
+}
+
+// The binding of a broken state: its exact bytes, so a key shown for one broken file opens no other.
+pub(crate) fn broken_binding(name: &str) -> Result<String, String> {
+  use sha2::Digest;
+  let bytes = state_bytes(name)?;
+  let mut hasher = sha2::Sha256::new();
+  hasher.update(hash_fields(&[String::from("recover"), String::from(name)]).as_bytes());
+  hasher.update(&bytes);
+  Ok(hasher.finalize().iter().map(|byte| format!("{:02x}", byte)).collect())
+}
+
+// Writes a fresh accept key for `binding` to the user's unlock folder, and its hash and binding, sealed, beside the
+// state, replacing any earlier key, so only the change the window shows can be accepted.
+pub(crate) fn publish_accept_key(name: &str, binding: &str) -> Result<(), String> {
+  use std::io::Write;
+  use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+  let path = accept_key_file(name).ok_or(NO_KEY_FOLDER)?;
+  let folder = path.parent().ok_or(NO_KEY_FOLDER)?;
+  fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|_| String::from(NO_KEY_FOLDER))?;
+  let id = fresh_id()?;
+  let temporary = folder.join(format!(".accept.{}.tmp", std::process::id()));
+  let _ = fs::remove_file(&temporary);
+  let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(|_| String::from(NO_KEY_FOLDER))?;
+  file.write_all(id.as_bytes()).map_err(|error| error.to_string())?;
+  file.sync_all().map_err(|error| error.to_string())?;
+  let record = format!("{}\n{}\n", hash_key(&id), binding);
+  write_file(&accept_record_path(name), &sealed(&record)?)?;
+  fs::rename(&temporary, &path).map_err(|error| format!("cannot write {}: {}", path.display(), error))
+}
+
+// Spends the accept key `key` for `binding`: refused when it opens nothing here, and refused as stale when the change
+// moved on since it was shown, writing a fresh key for the change as it now stands.
+pub(crate) fn take_accept_key(name: &str, key: &str, binding: &str) -> Result<(), String> {
+  let opens_nothing = String::from("that accept key opens nothing here: accept in the window");
+  let Ok(bytes) = fs::read(accept_record_path(name)) else { return Err(opens_nothing) };
+  let Ok(record) = unseal(name, &bytes) else { return Err(opens_nothing) };
+  let mut lines = record.lines();
+  let (Some(hash), Some(bound)) = (lines.next(), lines.next()) else { return Err(opens_nothing) };
+  if hash_key(key.trim()) != hash {
+    return Err(opens_nothing);
+  }
+  if bound != binding {
+    publish_accept_key(name, binding)?;
+    return Err(String::from("that accept key is stale: the change moved on since the window showed it; accept the new change"));
+  }
+  retire_accept_key(name);
+  Ok(())
+}
+
+pub(crate) fn retire_accept_key(name: &str) {
+  let _ = fs::remove_file(accept_record_path(name));
+  if let Some(path) = accept_key_file(name) {
+    let _ = fs::remove_file(path);
+  }
 }

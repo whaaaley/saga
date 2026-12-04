@@ -35,6 +35,9 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
     Launched::Command { child } => identity(child.id()),
     Launched::File => None,
   };
+  if let Some(runner) = &runner {
+    record_runner(name, runner)?;
+  }
   let number = state.attempts + 1;
   let attempt = Attempt {
     number,
@@ -45,6 +48,9 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
     fixing: target.fixing,
     work: target.work,
     whole: target.whole,
+    // The fingerprint the user approved, never a fresh read, so a config changed after the caller's check cancels the
+    // attempt at its outcome rather than being recorded as approved.
+    config: state.config.clone(),
     started: now_millis(),
     supervisor: own_identity()?,
     runner,
@@ -76,6 +82,10 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     let entry = saga.entries.iter().position(|found| found.id == attempt.entry)?;
     (attempt.inner < saga.entries[entry].count).then_some(entry)
   });
+  if attempt.config != config_fingerprint() {
+    let reason = format!("tools.config.json changed while the {} ran", gate_word(attempt.gate));
+    return cancel_because(name, cleared, &attempt, hashes, reason);
+  }
   let unchanged = matches!((&read, standing), (Ok(saga), Some(entry)) if fingerprint(saga, entry, attempt.inner + 1) == attempt.work && entry_whole(saga, &attempt.entry) == attempt.whole);
   let (Ok(saga), true) = (read, unchanged) else {
     return cancel(name, cleared, &attempt, hashes);
@@ -123,6 +133,10 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
 // held check's retry keeps its hold under a fresh key.
 pub(crate) fn cancel(name: &str, cleared: State, attempt: &Attempt, hashes: Vec<String>) -> Result<Receipt, String> {
   let reason = format!("{} changed during the {}", cleared.saga, gate_word(attempt.gate));
+  cancel_because(name, cleared, attempt, hashes, reason)
+}
+
+pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hashes: Vec<String>, reason: String) -> Result<Receipt, String> {
   let mut state = cleared;
   let mut keyless = false;
   if attempt.gate == Gate::Retry {
@@ -351,9 +365,6 @@ pub(crate) fn maintain() {
   let Ok(names) = started() else { return };
   for name in names {
     let Ok(stored) = read_state(&name) else { continue };
-    if stored.chapter.is_some() {
-      continue;
-    }
     match recover(&name, stored) {
       Ok(recovered) => {
         if let Err(problem) = repair_keys(&name, recovered) {

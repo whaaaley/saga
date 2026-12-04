@@ -15,6 +15,7 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
     return Ok(0);
   }
   refuse_running(&state)?;
+  refuse_changed_config(&state)?;
 
   let open = state.findings.iter().filter(|finding| !finding.resolved).count();
   if state.fixing.is_none() && open > 0 {
@@ -55,9 +56,16 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
   let advanced = target.entry.clone();
   let (id, launched, _) = issue(&name, state, Gate::Check, target, &working.check, None)?;
   drop(guard);
+  let pid = match &launched {
+    Launched::Command { child } => Some(child.id()),
+    Launched::File => None,
+  };
   let answer = run_runner(launched, &working.check);
 
   let guard = lock()?;
+  if let Some(pid) = pid {
+    forget_runner(&guard, &name, pid);
+  }
   let Unlocked::Applied { receipt, .. } = unlock_key(&guard, &id, answer)? else {
     return Err(String::from("the check's key opened no gate"));
   };

@@ -1,8 +1,7 @@
 use crate::*;
 
-// An FNV-1a hash of every field of an entry's first `count` chapters, written out rather than std's
-// hasher, whose output may change between Rust releases and would refuse every saved state.
-// Each field is hashed after its length, so no text inside one field can pass for a field boundary.
+// The SHA-256 of every field of an entry's first `count` chapters, each after its length, so no text inside one field
+// can pass for a field boundary.
 pub(crate) fn fingerprint(saga: &Saga, entry: usize, count: usize) -> String {
   let mut fields = Vec::new();
   if let Some(target) = &saga.entries[entry].resolves {
@@ -23,14 +22,17 @@ pub(crate) fn fingerprint(saga: &Saga, entry: usize, count: usize) -> String {
       fields.extend(check_fields(&step.check));
     }
   }
-  let mut hash: u64 = 0xcbf29ce484222325;
+  hash_fields(&fields)
+}
+
+pub(crate) fn hash_fields(fields: &[String]) -> String {
+  use sha2::Digest;
+  let mut hasher = sha2::Sha256::new();
   for field in fields {
-    for byte in (field.len() as u64).to_le_bytes().into_iter().chain(field.bytes()) {
-      hash ^= u64::from(byte);
-      hash = hash.wrapping_mul(0x100000001b3);
-    }
+    hasher.update((field.len() as u64).to_le_bytes());
+    hasher.update(field.as_bytes());
   }
-  format!("{:016x}", hash)
+  hasher.finalize().iter().map(|byte| format!("{:02x}", byte)).collect()
 }
 
 // One entry's id and every chapter's fingerprint together, so an edit anywhere in its work changes it, while guidance

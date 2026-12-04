@@ -1,15 +1,27 @@
 use crate::*;
 
-pub(crate) fn drop_saga(name: &str, force: bool, run: Option<&str>) -> Outcome {
+pub(crate) fn drop_saga(name: &str, force: bool, run: Option<&str>, key: Option<&str>) -> Outcome {
   let _lock = lock()?;
   check_started(name)?;
-  check_run(name, run)?;
-  refuse_any(&read_state(name)?)?;
-  if !force && lifecycle(&load(name)?.1) != Lifecycle::Complete {
-    return Err(format!("{} is not complete; finish it or drop it with --force", name));
+  // A broken state vouches for no run, so its recovery key's binding to its exact bytes stands in for the run id.
+  if let Proposal::Broken { binding } = proposal(name)?.0 {
+    if !force {
+      return Err(format!("state for {} is broken: drop it with --force and the window's key", name));
+    }
+    let Some(key) = key else { return Err(format!("state for {} is broken: dropping it takes the window's Accept", name)) };
+    take_accept_key(name, key, &binding)?;
+  } else {
+    check_run(name, run)?;
+    refuse_any(&read_state(name)?)?;
+    if !force && lifecycle(&load(name)?.1) != Lifecycle::Complete {
+      return Err(format!("{} is not complete; finish it or drop it with --force", name));
+    }
+    authorize_discard(name, key)?;
   }
+  stop_runners(name);
   fs::remove_file(state_path(name)).map_err(|error| format!("cannot remove {}: {}", state_path(name), error))?;
   retire_keys(name);
+  retire_accept_key(name);
   match fs::remove_file(history_path(name)) {
     Err(error) if error.kind() != std::io::ErrorKind::NotFound => warn(format!("cannot remove {}: {}", history_path(name), error)),
     _ => {}

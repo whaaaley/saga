@@ -41,86 +41,32 @@ pub(crate) fn running_names() -> Result<Vec<String>, String> {
   Ok(names)
 }
 
-// Moves a state from before many sagas under its saga's name, then rewrites every state from before ids
-// with them, under the lock, so two commands never both move or rewrite one.
-pub(crate) fn migrate() -> Result<(), String> {
-  if !Path::new(OLD_STATE).exists() && numbered()?.is_empty() {
-    return Ok(());
-  }
-  let _lock = lock()?;
-  move_old_state()?;
-  for name in numbered()? {
-    let state = read_state(&name)?;
-    // A saga that cannot be read, or now ends before its chapter, is left as it was, and `load` refuses it.
-    if let Ok(converted) = read_saga(&state.saga).and_then(|saga| numbered_state(&saga, &state)) {
-      write_state(&name, &converted)?;
-    }
+// The layout before one state per saga is never read or moved, so a project still holding it stops every command.
+pub(crate) fn refuse_old_layout() -> Result<(), String> {
+  if Path::new(OLD_STATE).exists() {
+    return Err(format!("{} was written by an older saga: delete it and start the saga again", OLD_STATE));
   }
   Ok(())
-}
-
-// The started sagas whose state still holds a chapter number from before ids.
-pub(crate) fn numbered() -> Result<Vec<String>, String> {
-  let mut names = Vec::new();
-  for name in started()? {
-    if matches!(read_state(&name), Ok(State { chapter: Some(_), .. })) {
-      names.push(name);
-    }
-  }
-  Ok(names)
-}
-
-// Reads a state from before ids against the saga's current chapters, as the binary before ids would.
-pub(crate) fn numbered_state(saga: &Saga, state: &State) -> Result<State, String> {
-  let index = state.chapter.unwrap_or_default();
-  let passed_through = |count: usize| (0..count).map(|entry| passed_entry(saga, entry)).collect();
-  if index >= saga.chapter.len() {
-    if !state.complete {
-      return Err(format!("{} now ends before step {}", state.saga, index + 1));
-    }
-    let converted = State {
-      chapter: None,
-      passed: passed_through(saga.entries.len()),
-      ..state.clone()
-    };
-    return Ok(finish(converted));
-  }
-  let Some(entry) = saga.entries.iter().position(|found| index < found.first + found.count) else {
-    return Err(format!("{} now ends before step {}", state.saga, index + 1));
-  };
-  let converted = State {
-    chapter: None,
-    passed: passed_through(entry),
-    ..state.clone()
-  };
-  Ok(place(saga, converted, entry, index - saga.entries[entry].first))
-}
-
-pub(crate) fn move_old_state() -> Result<(), String> {
-  if !Path::new(OLD_STATE).exists() {
-    return Ok(());
-  }
-  let text = fs::read_to_string(OLD_STATE).map_err(|error| format!("cannot read {}: {}", OLD_STATE, error))?;
-  let state: State = toml::from_str(&text).map_err(|error| format!("{} is not valid: {}", OLD_STATE, error))?;
-  let target = state_path(&stem(&state.saga));
-  if Path::new(&target).exists() {
-    return Err(format!("cannot move {} to {}, which already exists; remove one of them", OLD_STATE, target));
-  }
-  fs::create_dir_all(STATES).map_err(|error| error.to_string())?;
-  fs::rename(OLD_STATE, &target).map_err(|error| format!("cannot move {} to {}: {}", OLD_STATE, target, error))
 }
 
 pub(crate) fn state_path(name: &str) -> String {
   format!("{}/{}.toml", STATES, name)
 }
 
-pub(crate) fn read_state(name: &str) -> Result<State, String> {
+// A state file's bytes as stored, trusting nothing in them, for a recovery that must not read a broken state.
+pub(crate) fn state_bytes(name: &str) -> Result<Vec<u8>, String> {
   let path = state_path(name);
-  let text = fs::read_to_string(&path).map_err(|error| match error.kind() {
+  fs::read(&path).map_err(|error| match error.kind() {
     std::io::ErrorKind::NotFound => format!("no saga named {} is started", name),
     _ => format!("cannot read {}: {}", path, error),
-  })?;
-  toml::from_str(&text).map_err(|error| format!("{} is not valid: {}", path, error))
+  })
+}
+
+pub(crate) fn read_state(name: &str) -> Result<State, String> {
+  let path = state_path(name);
+  let bytes = state_bytes(name)?;
+  let body = unseal(name, &bytes)?;
+  toml::from_str(&body).map_err(|error| format!("{} is not valid: {}", path, error))
 }
 
 // Holds the project's state lock until the returned file drops, so one command at a time checks
@@ -140,7 +86,7 @@ pub(crate) fn lock() -> Result<fs::File, String> {
 pub(crate) fn write_state(name: &str, state: &State) -> Result<State, String> {
   let written = with_checkpoint(name, state.clone())?;
   let text = toml::to_string(&written).map_err(|error| error.to_string())?;
-  write_file(&state_path(name), &text)?;
+  write_file(&state_path(name), &sealed(&text)?)?;
   Ok(written)
 }
 

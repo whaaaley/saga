@@ -124,10 +124,34 @@ saga = "screens"
 - `advance`, `review` and `resolve` take `--step <n>`, after any `--saga <name>`, to act on active step `<n>`, and exit 2 with `step <n> is not active` when it is not; without it they act on the earliest active step with no check or review running, and exit 2 with `every active step's check or review runs: steps <n>, <m>` when every active step's runs.
 - While an entry's check or review runs, `advance`, `review` and `resolve` on it, and `add`, `move` or `label` naming it or an entry it needs, exit 2 with `a check of step <n> is running; wait for it to finish`, or `a review of step <n>` for a review, while the same commands on another active entry go on; `start`, `drop` and `accept` refuse while any check or review of the saga runs.
 - A held step's retry runs one at a time per held step.
-- Each active entry has its own work checkpoint, selected as Every `command` check below states, so another entry opening or advancing never changes the `SAGA_STATE` an entry's checks read; a state from before this change, with one active step, reads as one active entry and keeps its checkpoint.
-- An outcome applies only to its own entry, and cancels its attempt only when its own entry's steps or ids changed or the file now fails the needs refusal above, never because another entry moved on.
+- Each active entry has its own work checkpoint, selected as Every `command` check below states, so another entry opening or advancing never changes the `SAGA_STATE` an entry's checks read.
+- An outcome applies only to its own entry, and cancels its attempt only when its own entry's steps or ids changed, the file now fails the needs refusal above, or the tools config differs from the one the attempt started under, never because another entry moved on.
 - An agent review gate awaiting review, printed while another entry is active or met and with no `next_review` written for it, has the built-in `next:` line `next: run saga review in the background, then run saga current to work the other active step while the reviewer reads`, its `saga review` carrying `--saga <name>` and `--step <n>` by the rules above; a written `next_review` replaces it as it replaces any built-in line.
 - `saga status` labels each active entry's current step `active`, the entry's other steps keeping their `passed`, `held` and `locked` labels, and the window highlights each active step's row, shows the first in the band, and lists each other active step's goal under it.
+
+## Fingerprints
+
+Every input that decides whether a step passes is fingerprinted, so a change made outside saga stops the saga until the user accepts it in the window:
+
+| input | what is fingerprinted | recorded | a mismatch |
+| --- | --- | --- | --- |
+| saga and chapters | each worked-past entry's spliced steps, and each active entry's through its active step, library chapters included by name; pending work stays free to edit | as an entry is worked past or its step becomes active, and at each Accept | `saga accept` lists the changed entry, and other commands exit 2 |
+| tools config | the `saga` object of `tools.config.json`, its `agent_review` and `round_cap` | at `saga start`, and at each Accept | exits 2 with `tools.config.json changed since saga start: the user accepts it in the window` |
+| state | each saga's state file, sealed with an HMAC-SHA256 under a secret saga makes once in `.saga/secret`, readable only by the user | at every write | exits 2 with `state for <saga> was changed outside saga: run saga drop --force <saga> and start it again` |
+| agent review | the review's one-time unlock id, which the reviewer's `verdict <id>: <word>` line must name | when `saga review` starts the configured reviewer | the verdict is plain text and unlocks nothing |
+
+- Every fingerprint is SHA-256 over length-prefixed fields, so no text inside one field can pass for a field boundary.
+- A state recorded under an older fingerprint, or by an older saga, exits 2 naming `saga drop --force` and `saga start` as the way forward; saga converts no old state.
+- A changed tools config alone changes no entry, so `saga accept` lists it as its own line, `changed tools.config.json`, and `--yes --key` prints `accepted tools.config.json`; the window treats that line as it treats a changed entry.
+- An issued review or check records the config fingerprint it started under, and a config changed while it runs cancels it, counting nothing.
+- A mismatch writes a one-time accept key to the user's unlock folder, bound to the project, saga, run and the exact proposed fingerprints; the window's Accept runs `saga accept --key <k>`, which records the new fingerprints.
+  - `saga accept` with no flag stays the preview: it lists the changes and exits 1, and the only file it writes is that accept key, into the unlock folder, never the saga's state; `saga accept --yes` without `--key` exits 2 with `accepting a change takes the window's Accept`.
+  - A key whose proposed fingerprints no longer match the files exits 2 as stale, and saga writes a fresh key for the new change, so one Accept approves only the change the window showed.
+  - Every `start` that replaces a state whose fingerprints differ, or that cannot be verified, takes the same `--key`, a complete saga included, with or without `--force`.
+  - `saga drop --force` on a state that fails its seal takes a recovery key bound to the project, saga, the operation `drop` and the SHA-256 of the refused state's bytes, refused when those bytes change before the drop; `saga accept` on such a state prints `broken <saga>: drop and start again` and exits 1, writing that recovery key.
+  - `saga drop`, with or without `--force`, of a sealed state whose saga or config fingerprints differ takes the accept key too, so dropping and starting again is never a way around an Accept; a drop of a state that matches needs none, since starting again re-runs every gate from its first step.
+- Each check or review runner starts blocked until saga has recorded it, sealed, in `<saga>.runners`, so a recovery or a drop finds every runner without trusting a broken state; a runner whose saga dies before releasing it exits without running.
+- Every key sits in a folder the user's own account can read, and an agent runs as that account, so fingerprints make tampering evident and recorded in the history log, never impossible.
 
 ## Background
 
@@ -172,7 +196,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
   - a held saga: `hint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key`;
   - a saga a command leaves complete, in output that is not only `complete`: `hint: the saga is complete; saga list shows every started saga and saga drop <name> clears a finished one`;
   - a refusal, exit 2: after the reason, `hint: run saga status to see every started saga and its steps`, and `don't: edit the state under .saga/state to get past a refusal`;
-  - `init`: `hint: saga start <name> begins one of the sagas in sagas/`; `drop`: `hint: saga current prints the active step's goal and next step`; `add` and `move`: `hint: saga status shows the new order and numbers`, and `don't: add or move an entry to get past a failing step`; `label`: that hint alone; `resolve`: the hint block of the step it leaves; `accept`: `hint: accept is the user's sign-off: run saga accept --yes only once the user approves the change in chat`.
+  - `init`: `hint: saga start <name> begins one of the sagas in sagas/`; `drop`: `hint: saga current prints the active step's goal and next step`; `add` and `move`: `hint: saga status shows the new order and numbers`, and `don't: add or move an entry to get past a failing step`; `label`: that hint alone; `resolve`: the hint block of the step it leaves; `accept`: `hint: accept is the user's sign-off: show the user the change, and the window's Accept records it`.
 - Whenever more than one saga is started, each `saga advance`, `saga review`, `saga resolve` and `saga accept` a `hint:` or `don't:` line names reads `--saga <name>` after the command, as the `next:` line's do, naming the saga of the block it ends.
 
 ### `saga init`
@@ -231,7 +255,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - An unlock whose id matches a pending gate applies its outcome, leaves a receipt, and exits 0; one matching no pending gate exits 2 changing nothing, except an id whose receipt remains, which prints the outcome it recorded and applies nothing again.
 - A receipt stays until its waiter acknowledges it, matching the run, attempt number and key, or the saga starts over or is dropped, never because its waiter died.
 - An agent review gate's `reject` counts one failed advance and starts its fixes, and `escalate` holds the step for the user at once; a user gate's `approve` passes the held step, or for a held command gate runs its check again, passing only on the result it expects, and its `reject` keeps the hold and issues a fresh key, counting nothing.
-- An unlock whose gate's work changed meanwhile, its steps or ids, cancels the attempt, counting nothing, leaves a cancellation receipt, prints why and exits 2, while the waiting `saga review` prints the cancellation and exits 1, so an edit made mid-review never passes unreviewed; a change only to `next` texts is no change to the work and cancels nothing.
+- An unlock whose gate's work changed meanwhile, its steps or ids, or whose tools config differs from the one the attempt started under, cancels the attempt, counting nothing, leaves a cancellation receipt, prints why and exits 2, while the waiting `saga review` prints the cancellation and exits 1, so an edit made mid-review never passes unreviewed; a change only to `next` texts is no change to the work and cancels nothing.
 - A held step's key lives in `$XDG_STATE_HOME/saga/unlock/<project>/<saga>/<entry>-<place>`, or under `$HOME/.local/state` when `XDG_STATE_HOME` is unset, a file readable by the user alone, written before the state that names it; every command that takes the lock reissues a key whose file is missing, unreadable or mismatched.
 - When neither variable is set or the folder cannot be created, written or kept private, the hold is still written without its key, the command that made it exits 2 with `no folder for unlock keys: set XDG_STATE_HOME`, and every later command retries the key and only warns when it fails, so other work goes on; nothing passes that hold until its key exists.
 - A held check's retry that fails, times out, is interrupted or is cancelled keeps the hold with its reason, counts nothing, and publishes a fresh key.
@@ -274,7 +298,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 ### `saga drop`
 
 - `saga drop <name>` deletes that saga's state, prints `dropped <name>` and exits 0; it exits 2 when no saga of that name is started, and while that saga is running or held unless given `--force`.
-- `saga drop [--force] --run <id> <name>` and `saga accept [--saga <name>] --yes --run <id>` act only on run `<id>`, the id `saga list` printed, and otherwise exit 2 with `<name> was restarted since run <id>; it acts on no other run`, dropping or accepting nothing, so a command queued before a restart never acts on the new run; like every command that takes the lock, it still repairs keys first.
+- `saga drop [--force] --run <id> <name>` and `saga accept [--saga <name>] --yes --key <k> --run <id>` act only on run `<id>`, the id `saga list` printed, and otherwise exit 2 with `<name> was restarted since run <id>; it acts on no other run`, dropping or accepting nothing, so a command queued before a restart never acts on the new run; like every command that takes the lock, it still repairs keys first.
 
 ### `saga add`
 
@@ -298,10 +322,10 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 ### `saga accept`
 
-- `saga accept [--saga <name>]` lists, for an edit to work already done, each passed, held or active entry whose fingerprint no longer matches the saga files, one line each as `changed <n>. <goal>` for the entry's first step, writes nothing and exits 1, or prints `nothing to accept` and exits 0 when every fingerprint matches.
-- `saga accept [--saga <name>] --yes` then records those entries' new fingerprints under the lock, printing `accepted <n>. <goal>` for each, and exits 0, leaving the passed, active and held steps, round counts and round as they were, and issuing a fresh key to each held step whose own work changed while keeping the key of one whose change was guidance only, so a deliberate improvement to a library saga no longer refuses every running saga built from it.
+- `saga accept [--saga <name>]`, the preview, lists, for an edit to work already done or a changed tools config, each passed, held or active entry whose fingerprint no longer matches the saga files, one line each as `changed <n>. <goal>` for the entry's first step, writes only the accept key the window passes back, never the state, and exits 1, or prints `nothing to accept` and exits 0 when every fingerprint matches.
+- `saga accept [--saga <name>] --yes --key <k>` then records those entries' new fingerprints under the lock, printing `accepted <n>. <goal>` for each, and exits 0, leaving the passed, active and held steps, round counts and round as they were, and issuing a fresh key to each held step whose own work changed while keeping the key of one whose change was guidance only, so a deliberate improvement to a library saga no longer refuses every running saga built from it.
 - `accept` takes only a changed fingerprint: an edit that also moves the active step's place out of its entry, or leaves a passed, active or held id missing, still exits 2 naming what to fix, with nothing written.
-- `accept` is the user's sign-off: an agent runs it only once the user approves the change in chat, never on its own judgment, since accepting its own edit to work already passed would undo the check that the work was done.
+- `accept` is the user's sign-off and takes the key only the window passes, so an agent cannot run it on its own; `--yes` without `--key`, or with a stale key, exits 2 as the Fingerprints section states.
 
 ### `saga lint`
 
@@ -349,8 +373,9 @@ To have an agent see a saga through:
 - The list keeps the active step's own row, its number, icon and goal without any fixes or findings under it, centered in its view, the scroll clamped between the list's top and its end, so near either end the row sits as near the center as the list allows and its steps and findings run below it; with no active step left, a held saga centers its first held step's row and a complete saga its last step's row: when a refresh passes or adds steps it glides there from where it was, so steps added below never push the active one off the top and the list never jumps to its end first; opening the window, switching tabs, resizing the window, and a restarted saga place it at once.
 - A mouse wheel scrolls the list and the band smoothly, a notch gliding to its place rather than jumping, and a trackpad scrolls them as it always does.
 - A band under the list shows the active step's gate and check, a rejected review's open findings, and its `next:` line, the `held:` lines and `next:` line `saga current` prints for a held saga, or `complete: all <total> steps passed` once the saga is complete.
-- The band ends on its right with Accept and Reject buttons whenever the shown saga waits on the user, Reject on the left and Accept on the right, each running a `saga` command in the saga's project for the user, so the user signs off in the window rather than typing it; the window also runs `saga accept --saga <name>`, which writes nothing, on each poll, and the first case below that applies decides the buttons:
-  - when `saga accept` exits 1, listing `changed` entries, Accept runs `saga accept --saga <name> --yes --run <id>`, and Reject is not shown, since the user fixes the saga file instead; this outranks the cases below, since every other command refuses the changed saga;
+- The band ends on its right with Accept and Reject buttons whenever the shown saga waits on the user, Reject on the left and Accept on the right, each running a `saga` command in the saga's project for the user, so the user signs off in the window rather than typing it; the window also runs `saga accept --saga <name>`, which writes no state, on each poll, and the first case below that applies decides the buttons:
+  - when `saga accept` exits 1, listing `changed` entries, Accept runs `saga accept --saga <name> --yes --key <k> --run <id>` with the accept key it read from the unlock folder, and Reject is not shown, since the user fixes the saga file instead; this outranks the cases below, since every other command refuses the changed saga;
+  - when `saga accept` exits 1 with `broken <saga>`, Accept runs `saga drop --force --key <k> <name>` with the recovery key and no run id, which a broken state cannot vouch for, the key's binding to the state's exact bytes standing in for it, and closes the tab, and Reject is not shown;
   - when `saga accept` exits 2, refusing an edit it cannot accept, no button shows, and the window shows that refusal as it shows any exit 2;
   - when `saga status` lists any `held` step, whether the saga is held or still in progress, the band shows no buttons, and every held step carries its own Reject and Accept under its goal on its own row in the list, so each pair signs off the step it sits on: Accept runs `saga unlock <id> approve` and Reject runs `saga unlock <id> reject "rejected in the window"`, keeping it held while the user says why in chat, each with that step's key read from the user's unlock folder, which the window rereads and offers again when a press finds its key stale, and a held step whose key file is missing or unreadable shows no buttons;
   - on a complete saga, Accept runs `saga drop --run <id> <name>` and closes its tab, and Reject is not shown, since nothing is left to refuse.
@@ -496,13 +521,11 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 - `saga status` shows a superseded step as `superseded <n>. <goal> (by <m>)`, naming the resolving entry's last step, and that step as `passed <m>. <goal> (resolves <n>)`; the window draws a superseded step gray with an X and the note `replaced by <m>`, and the resolving step with `resolves <n>`.
 - `resolves` naming no earlier entry, an entry after it, itself, or a position such as `@1` rather than a written id makes the saga invalid; it may name an entry with no held step, which then changes nothing.
 - `resolves` is part of the entry's fingerprint, so it cannot be added to an entry after that entry passed.
-- An attempt whose steps or ids changed while it ran is cancelled in its outcome write, as `saga unlock` states, except an edit only to `next` texts, which is no change to the work, so the outcome stands and the next step it prints reads the new wording.
+- An attempt whose steps or ids, or tools config, changed while it ran is cancelled in its outcome write, as `saga unlock` states, except an edit only to `next` texts, which is no change to the work, so the outcome stands and the next step it prints reads the new wording.
 - A running fix clears when its step passes, is held, the saga starts over, or its entry is displaced as above, while a step returning from its fixes to its review keeps its round.
-- A state from before ids, holding a step number, is read on the first command, under the lock, against the current steps, and rewritten naming entries by id or position, never writing the saga file.
-  - Entries wholly before that number pass.
-  - A number inside the steps makes that step active, a complete state included, so a complete saga that gained steps reopens.
-  - A complete state whose number is at or past the end stays complete.
-  - An unfinished state whose number is at or past the end exits 2 that the saga now ends before its active step, writing nothing.
+- A `.saga/state.toml` from the layout before one state per saga stops every command with exit 2, `.saga/state.toml was written by an older saga: delete it and start the saga again`, and saga neither moves nor reads it.
+- A tools config changed while a command check runs cancels it as an edit does, printing `tools.config.json changed while the check ran` and exiting 2.
+- A state written by an older saga, before ids, before several active entries, or before sealed fingerprints, is never converted: every command exits 2 with `state for <saga> was written by an older saga: run saga drop --force <saga> and start it again`, recovered as a broken state is, with the window's recovery key.
 
 ## Project structure
 
