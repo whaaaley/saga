@@ -1,13 +1,19 @@
 name = "Release"
 
 [[step]]
+id = "try"
+needs = []
 label = "Try the new features"
 saga = "try"
 
 [[step]]
+id = "commit"
+needs = ["try"]
 label = "Commit"
 saga = "commit"
 
 [[step]]
+id = "push"
+needs = ["commit"]
 label = "Push and release"
 saga = "push"
