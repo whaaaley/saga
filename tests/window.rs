@@ -216,7 +216,7 @@ fn saga_window_forwards_through_the_running_window_and_exits_0() {
 }
 
 #[test]
-fn license_prints_the_bundled_fonts_full_license_with_no_display() {
+fn license_prints_the_bundled_font_and_icon_licenses_with_no_display() {
   let output = Command::new(env!("CARGO_BIN_EXE_saga-window")).arg("--license").env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").output().unwrap();
   let text = String::from_utf8_lossy(&output.stdout);
 
@@ -224,4 +224,5 @@ fn license_prints_the_bundled_fonts_full_license_with_no_display() {
   assert!(text.contains("Copyright 2016 The Inter Project Authors"), "{}", text);
   assert!(text.contains("SIL OPEN FONT LICENSE Version 1.1"), "{}", text);
   assert!(text.contains("THE FONT SOFTWARE IS PROVIDED \"AS IS\""), "{}", text);
+  assert!(text.contains("Copyright (c) 2023 Phosphor Icons"), "{}", text);
 }

@@ -364,11 +364,11 @@ To have an agent see a saga through:
   - `saga status --saga <name>`: a first line holding the saga's name, then one line per step of two spaces, its label `passed`, `held`, `active`, `blocked` or `locked` padded to seven characters, a space, `<n>. ` and its goal, ending ` (round <k>)` or ` (<k> rounds)` on an agent step as above, the fix lines under the active step, each labeled chapter's steps preceded by an unindented `chapter <k>: <label>` line, then `complete` once the saga is complete.
 - Its header shows `<passed> OF <total> PASSED`, the saga's name, `IN PROGRESS` while `saga status` exits 1, `HELD` in red while it exits 3, or `COMPLETE` in green when it exits 0, in the same small capitals as the passed count, and a bar of one segment per step, the active one pulsing and each held one red, a small gap between segments of one chapter and a larger one between chapters.
 - Its list shows every step's number, icon and goal, each chapter's label beside its first step, passed ones marked done, held ones marked with a red X, the active one's number highlighted and its goal bold, and locked ones dimmed, with the top of the list fading out while steps sit above it, and no fade once scrolled to the top.
-- Each row ends with a muted mark and its gate beside it, a small shield and `command gate`, a robot and `agent review gate`, or a person and `user gate`, read from `saga status --marks`, every mark lined up in one column wide enough for the longest, and the band's `gate` row names the active step's gate and what it waits on, such as `user gate: held for your sign-off, accept or reject` or `review gate: reviewing, the reviewer holds the unlock`, so the user sees which kind of lock each step is behind and who holds its key.
+- Each row ends with a muted mark and its gate beside it, a small terminal and `command gate`, a robot and `agent review gate`, or a person and `user gate`, read from `saga status --marks`, every mark lined up in one column wide enough for the longest, and the band's `gate` row names the active step's gate and what it waits on, such as `user gate: held for your sign-off, accept or reject` or `review gate: reviewing, the reviewer holds the unlock`, so the user sees which kind of lock each step is behind and who holds its key.
 - The active step shows its round beside its goal once past the first, each passed or held step its round count once more than one, and while a fix runs the fixes sit as a small cycle under the active row, the running fix highlighted.
 - The list's rows sit with no gap between them, each row holding its own space above and below as inner padding, so the active step's row is drawn on a subtle background in the border color that covers that padding and runs from the window's left edge to its right, past the list's side padding, tying its group label, number, goal and mark into one line; no other row is highlighted, and its fixes and findings sit below the highlight.
 - It draws its text in Inter, bundled inside `saga-window` and loaded at startup, so it looks the same whatever fonts the machine has.
-- `saga-window --license` prints the bundled font's full license and exits 0 without opening a window.
+- `saga-window --license` prints the full licenses of the bundled font and icons and exits 0 without opening a window.
 - A gradient over the top quarter of the list shows while the list is scrolled down, fading out as the list returns to the top.
 - The list keeps the active step's own row, its number, icon and goal without any fixes or findings under it, centered in its view, the scroll clamped between the list's top and its end, so near either end the row sits as near the center as the list allows and its steps and findings run below it; with no active step left, a held saga centers its first held step's row and a complete saga its last step's row: when a refresh passes or adds steps it glides there from where it was, so steps added below never push the active one off the top and the list never jumps to its end first; opening the window, switching tabs, resizing the window, and a restarted saga place it at once.
 - A mouse wheel scrolls the list and the band smoothly, a notch gliding to its place rather than jumping, and a trackpad scrolls them as it always does.
@@ -529,9 +529,14 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 
 ## Project structure
 
-- `src/main.rs`: The whole CLI, its saga format, commands and checks.
-- `src/window.rs`: The window's layout and logic, built with the `window` feature.
-- `src/components/`: The window's reusable pieces, one file each: the header, the step row, the band, the empty and refused messages, the status bar, the dialog card, the scroll area, the sign-off buttons and dialog, the tab bar, the shortcuts dialog and the switcher.
+- `src/main.rs`: The CLI's entry, routing each command to its module.
+- `src/commands/`: One module per command, such as `start`, `advance`, `accept` and `init`.
+- `src/format/`: The saga file: reading it, splicing its includes, linting it, and fingerprinting its steps.
+- `src/gates/`: The gates and the keys that open them: command checks, reviews, unlocks and outcomes.
+- `src/state/`: The state: its types, its sealed store, progression through the steps, the runner record and the history log.
+- `src/output/`: What commands print: the step, its hints and warnings.
+- `src/window/`: The window, built with the `window` feature, with its reusable pieces in `src/window/components/`.
+- `assets/`: The window's bundled files: the Inter font in `fonts/`, the sounds in `sounds/`, and the icons in `icons/`, Phosphor's own files copied unchanged beside the spinner.
 - `scripts/`: `check`, the project's format, lint and test gate, and `sounds`, which writes the window's sounds into `assets/sounds/` with sox.
 - `tests/cli.rs`: The CLI tests, each running the built binary in its own temporary project.
 - `tests/window.rs`: The window tests that need no display, and `saga window`'s.
@@ -566,4 +571,4 @@ Nothing has been proposed and declined yet.
 
 MIT, copyright Dustin Dowell. See [LICENSE](LICENSE).
 
-The window bundles the Inter typeface, copyright 2016 The Inter Project Authors, under the SIL Open Font License 1.1, in [assets/fonts/OFL.txt](assets/fonts/OFL.txt), whose full text `saga-window --license` prints from inside the installed binary.
+The window bundles the Inter typeface, copyright 2016 The Inter Project Authors, under the SIL Open Font License 1.1, in [assets/fonts/OFL.txt](assets/fonts/OFL.txt), and Phosphor's icons, copyright 2023 Phosphor Icons, under the MIT License, in [assets/icons/LICENSE](assets/icons/LICENSE), each copied unchanged into `assets/icons/`; `saga-window --license` prints both full texts from inside the installed binary.
