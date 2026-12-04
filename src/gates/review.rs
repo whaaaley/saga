@@ -228,11 +228,14 @@ pub(crate) fn tools_config(path: &Path) -> Result<Option<serde_json::Map<String,
 
 pub(crate) fn configured_reviewer() -> Result<String, String> {
   let path = PathBuf::from("tools.config.json");
-  let unset = format!("no reviewer set: add saga.reviewer to {}", path.display());
+  let unset = format!("no agent review set: run saga init or add saga.agent_review to {}", path.display());
   let Some(tools) = tools_config(&path)? else { return Err(unset) };
-  let Some(reviewer) = tools.get("reviewer") else { return Err(unset) };
+  if tools.contains_key("reviewer") {
+    return Err(format!("cannot read {}: saga.reviewer is now saga.agent_review", path.display()));
+  }
+  let Some(reviewer) = tools.get("agent_review") else { return Err(unset) };
   let Some(reviewer) = reviewer.as_str() else {
-    return Err(format!("cannot read {}: saga.reviewer is not a string", path.display()));
+    return Err(format!("cannot read {}: saga.agent_review is not a string", path.display()));
   };
   if reviewer.trim().is_empty() {
     return Err(unset);

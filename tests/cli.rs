@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
@@ -88,7 +89,7 @@ impl Project {
     fs::create_dir_all(root.join("sagas")).unwrap();
     let project = Project { root };
     project.write_reviewer();
-    project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"sh scripts/review\", \"round_cap\": 5 } }");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"round_cap\": 5 } }");
     project
   }
 
@@ -4992,9 +4993,206 @@ mod init {
     let run = project.saga(&["init"]);
 
     let wrote: String = library_paths().iter().map(|path| format!("wrote {}\n", path)).collect();
-    let expected = format!("{}\nhint: saga start <name> begins one of the sagas in sagas/\nskill: read saga's SKILL.md before acting on this output\n", wrote);
+    let expected = format!(
+      "{}kept tools.config.json\n\nhint: saga start <name> begins one of the sagas in sagas/\nskill: read saga's SKILL.md before acting on this output\n",
+      wrote
+    );
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(run.text, expected);
+  }
+
+  const PROMPT: &str = "agent review command (the reviewer saga review runs, such as codex exec resume <session-id> -): ";
+  const UNSET_HINT: &str = "hint: add saga.agent_review to tools.config.json before saga review";
+
+  // Runs `saga init` with `answer` on standard input.
+  fn init_answering(project: &Project, answer: &str) -> Run {
+    let mut child = project.command(&["init"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(answer.as_bytes()).unwrap();
+    Run::from(child.wait_with_output().unwrap())
+  }
+
+  fn agent_review(project: &Project) -> serde_json::Value {
+    let config: serde_json::Value = serde_json::from_str(&project.read("tools.config.json")).unwrap();
+    config["saga"]["agent_review"].clone()
+  }
+
+  #[test]
+  fn init_asks_for_the_agent_review_and_writes_it_into_a_new_tools_config() {
+    let project = Project::new();
+    fs::remove_file(project.root.join("tools.config.json")).unwrap();
+
+    let run = init_answering(&project, "codex exec -\n");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains(PROMPT), "{}", run.text);
+    assert!(run.text.contains("wrote tools.config.json\n"), "{}", run.text);
+    assert_eq!(agent_review(&project), serde_json::json!("codex exec -"));
+  }
+
+  #[test]
+  fn init_keeps_every_other_key_of_the_tools_config_it_writes_into() {
+    let project = Project::new();
+    project.write("tools.config.json", "{ \"other\": { \"a\": 1 }, \"saga\": { \"round_cap\": 7 } }");
+
+    init_answering(&project, "codex exec -\n");
+
+    let config: serde_json::Value = serde_json::from_str(&project.read("tools.config.json")).unwrap();
+    assert_eq!(config["other"], serde_json::json!({ "a": 1 }));
+    assert_eq!(config["saga"]["round_cap"], serde_json::json!(7));
+    assert_eq!(config["saga"]["agent_review"], serde_json::json!("codex exec -"));
+  }
+
+  #[test]
+  fn an_empty_answer_writes_nothing_and_prints_the_hint() {
+    let project = Project::new();
+    fs::remove_file(project.root.join("tools.config.json")).unwrap();
+
+    let run = init_answering(&project, "\n");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains(UNSET_HINT), "{}", run.text);
+    assert!(!project.root.join("tools.config.json").exists());
+  }
+
+  #[test]
+  fn standard_input_at_its_end_writes_nothing_and_prints_the_hint() {
+    let project = Project::new();
+    fs::remove_file(project.root.join("tools.config.json")).unwrap();
+
+    let run = init_answering(&project, "");
+
+    assert!(run.text.contains(UNSET_HINT), "{}", run.text);
+    assert!(!project.root.join("tools.config.json").exists());
+  }
+
+  #[test]
+  fn a_set_agent_review_is_kept_without_asking() {
+    let project = Project::new();
+
+    let run = init_answering(&project, "other -\n");
+
+    assert!(!run.text.contains(PROMPT), "{}", run.text);
+    assert!(run.text.contains("kept tools.config.json\n"), "{}", run.text);
+    assert_eq!(agent_review(&project), serde_json::json!("sh scripts/review"));
+  }
+
+  #[test]
+  fn a_whitespace_agent_review_is_asked_for_and_replaced() {
+    let project = Project::new();
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"   \" } }");
+
+    let run = init_answering(&project, "codex exec -\n");
+
+    assert!(run.text.contains(PROMPT), "{}", run.text);
+    assert_eq!(agent_review(&project), serde_json::json!("codex exec -"));
+  }
+
+  #[test]
+  fn the_old_reviewer_key_is_moved_to_agent_review_and_review_accepts_it() {
+    let project = Project::new();
+    project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
+    project.write("sagas/reviewed.toml", "name = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n");
+
+    let run = init_answering(&project, "");
+
+    assert!(run.text.contains("moved saga.reviewer to saga.agent_review in tools.config.json\n"), "{}", run.text);
+    assert_eq!(agent_review(&project), serde_json::json!("sh scripts/review"));
+    project.saga(&["start", "reviewed"]);
+    assert_eq!(project.saga(&["review"]).code, 0);
+  }
+
+  #[test]
+  fn a_moved_whitespace_reviewer_is_asked_for() {
+    let project = Project::new();
+    project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"  \" } }");
+
+    let run = init_answering(&project, "codex exec -\n");
+
+    assert!(run.text.contains("moved saga.reviewer to saga.agent_review in tools.config.json\n"), "{}", run.text);
+    assert!(run.text.contains(PROMPT), "{}", run.text);
+    assert_eq!(agent_review(&project), serde_json::json!("codex exec -"));
+  }
+
+  #[test]
+  fn a_moved_whitespace_reviewer_left_unanswered_stays_moved_with_the_hint_after_the_move() {
+    for answer in ["\n", ""] {
+      let project = Project::new();
+      project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"  \" } }");
+
+      let run = init_answering(&project, answer);
+
+      let moved = run.text.find("moved saga.reviewer to saga.agent_review in tools.config.json\n");
+      let hint = run.text.find(UNSET_HINT);
+      assert!(moved.is_some() && hint.is_some() && moved < hint, "{:?}: {}", answer, run.text);
+      let config: serde_json::Value = serde_json::from_str(&project.read("tools.config.json")).unwrap();
+      assert_eq!(config["saga"], serde_json::json!({ "agent_review": "  " }), "{:?}", answer);
+    }
+  }
+
+  #[test]
+  fn an_unanswered_prompt_leaves_an_existing_config_byte_for_byte() {
+    for answer in ["\n", ""] {
+      let project = Project::new();
+      let existing = "{ \"other\": { \"a\": 1 },\n  \"saga\": { \"round_cap\": 7 } }";
+      project.write("tools.config.json", existing);
+
+      let run = init_answering(&project, answer);
+
+      assert_eq!(run.code, 0, "{:?}: {}", answer, run.text);
+      assert!(run.text.contains(UNSET_HINT), "{:?}: {}", answer, run.text);
+      assert_eq!(project.read("tools.config.json"), existing, "{:?}", answer);
+    }
+  }
+
+  #[test]
+  fn an_unreadable_config_exits_2_after_the_library_and_changes_nothing() {
+    for bad in ["{ not json", "[1, 2]", "{ \"saga\": { \"reviewer\": 1 } }"] {
+      let project = Project::new();
+      project.write("tools.config.json", bad);
+
+      let run = init_answering(&project, "codex exec -\n");
+
+      assert_eq!(run.code, 2, "{}: {}", bad, run.text);
+      assert!(run.text.contains("cannot read tools.config.json: "), "{}: {}", bad, run.text);
+      assert_eq!(project.read("tools.config.json"), bad);
+      assert!(project.root.join("sagas/release.toml").exists(), "{}", bad);
+    }
+  }
+
+  #[test]
+  fn both_keys_exit_2_and_change_nothing() {
+    let project = Project::new();
+    let both = "{ \"saga\": { \"reviewer\": \"a\", \"agent_review\": \"b\" } }";
+    project.write("tools.config.json", both);
+
+    let run = init_answering(&project, "");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("cannot read tools.config.json: saga.reviewer is now saga.agent_review"), "{}", run.text);
+    assert_eq!(project.read("tools.config.json"), both);
+  }
+
+  #[test]
+  fn a_saga_that_is_not_an_object_exits_2_and_changes_nothing() {
+    let project = Project::new();
+    project.write("tools.config.json", "{ \"saga\": 3 }");
+
+    let run = init_answering(&project, "codex exec -\n");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("cannot read tools.config.json: "), "{}", run.text);
+    assert_eq!(project.read("tools.config.json"), "{ \"saga\": 3 }");
+  }
+
+  #[test]
+  fn an_agent_review_that_is_not_a_string_exits_2() {
+    let project = Project::new();
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": 1 } }");
+
+    let run = init_answering(&project, "codex exec -\n");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("cannot read tools.config.json: "), "{}", run.text);
   }
 
   #[test]
@@ -7135,7 +7333,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       let saga = env!("CARGO_BIN_EXE_saga");
       project.write("own-review", &format!("cat > brief.txt\nid=$(tail -n 1 brief.txt | sed -n 's/^unlock id: //p')\n'{}' unlock \"$id\" approve\n", saga));
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"sh own-review\" } }");
+      project.write(CONFIG, "{ \"saga\": { \"agent_review\": \"sh own-review\" } }");
 
       let run = project.saga(&["review"]);
 
@@ -7148,7 +7346,7 @@ mod gates {
     #[test]
     fn the_reviewer_is_read_from_the_project_folder_not_the_user_config() {
       let project = started("reviewed", REVIEWED);
-      project.write("config-home/saga/tools.config.json", "{ \"saga\": { \"reviewer\": \"cat > /dev/null; echo approve\" } }");
+      project.write("config-home/saga/tools.config.json", "{ \"saga\": { \"agent_review\": \"cat > /dev/null; echo approve\" } }");
       project.write("reply.txt", "verdict {id}: reject\n1. a.rs:1: wrong\n");
       replying(&project);
 
@@ -7176,7 +7374,7 @@ mod gates {
     #[test]
     fn with_no_round_cap_set_the_tenth_failing_advance_holds_the_step() {
       let project = started("failing", FAILING);
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
+      project.write(CONFIG, "{ \"saga\": { \"agent_review\": \"sh scripts/review\" } }");
 
       let codes = advances_until_held(&project, 12);
 
@@ -7210,7 +7408,18 @@ mod gates {
     // A reviewer that prints `reply.txt` with `{id}` replaced by the unlock id its brief carries.
     fn replying(project: &Project) {
       project.write("scripts/reply", "id=$(sed -n 's/^unlock id: //p')\nsed \"s/{id}/$id/g\" reply.txt\n");
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"sh scripts/reply\" } }");
+      project.write(CONFIG, "{ \"saga\": { \"agent_review\": \"sh scripts/reply\" } }");
+    }
+
+    #[test]
+    fn the_old_reviewer_key_is_refused_by_name() {
+      let project = started("reviewed", REVIEWED);
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("saga.reviewer is now saga.agent_review"), "{}", run.text);
     }
 
     #[test]
@@ -7265,7 +7474,7 @@ mod gates {
     #[test]
     fn a_reviewer_printing_no_answer_escalates_for_the_user() {
       let project = started("reviewed", REVIEWED);
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; echo thinking\" } }");
+      project.write(CONFIG, "{ \"saga\": { \"agent_review\": \"cat > /dev/null; echo thinking\" } }");
 
       let run = project.saga(&["review"]);
 
@@ -7281,7 +7490,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: no reviewer set: add saga.reviewer to {}\n", CONFIG)), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: no agent review set: run saga init or add saga.agent_review to {}\n", CONFIG)), "{}", run.text);
       assert!(!project.read(".saga/state/reviewed.toml").contains("running"));
     }
 
@@ -7293,7 +7502,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with("saga: no reviewer set: add saga.reviewer to "), "{}", run.text);
+      assert!(run.text.starts_with("saga: no agent review set: run saga init or add saga.agent_review to "), "{}", run.text);
     }
 
     #[test]
@@ -7304,18 +7513,18 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with("saga: no reviewer set: add saga.reviewer to "), "{}", run.text);
+      assert!(run.text.starts_with("saga: no agent review set: run saga init or add saga.agent_review to "), "{}", run.text);
     }
 
     #[test]
     fn a_whitespace_reviewer_names_no_reviewer() {
       let project = started("reviewed", REVIEWED);
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"  \" } }");
+      project.write(CONFIG, "{ \"saga\": { \"agent_review\": \"  \" } }");
 
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with("saga: no reviewer set: add saga.reviewer to "), "{}", run.text);
+      assert!(run.text.starts_with("saga: no agent review set: run saga init or add saga.agent_review to "), "{}", run.text);
     }
 
     #[test]
@@ -7387,7 +7596,7 @@ mod gates {
     #[test]
     fn a_null_reviewer_exits_2_as_unreadable() {
       let project = started("reviewed", REVIEWED);
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": null } }");
+      project.write(CONFIG, "{ \"saga\": { \"agent_review\": null } }");
 
       let run = project.saga(&["review"]);
 
@@ -7398,7 +7607,7 @@ mod gates {
     #[test]
     fn a_printed_answer_applies_while_an_escaped_child_still_holds_the_output() {
       let project = started("reviewed", REVIEWED);
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"id=$(sed -n 's/^unlock id: //p'); setsid sleep 30 & echo verdict $id: approve\" } }");
+      project.write(CONFIG, "{ \"saga\": { \"agent_review\": \"id=$(sed -n 's/^unlock id: //p'); setsid sleep 30 & echo verdict $id: approve\" } }");
       let begun = std::time::Instant::now();
 
       let run = project.saga(&["review"]);
@@ -7410,7 +7619,7 @@ mod gates {
     #[test]
     fn a_reviewer_that_is_not_a_string_exits_2_as_unreadable() {
       let project = started("reviewed", REVIEWED);
-      project.write(CONFIG, "{ \"saga\": { \"reviewer\": 1 } }");
+      project.write(CONFIG, "{ \"saga\": { \"agent_review\": 1 } }");
 
       let run = project.saga(&["review"]);
 

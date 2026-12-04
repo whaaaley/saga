@@ -71,12 +71,12 @@ An agent review gate is an `agent` step, `check = { kind = "agent" }`.
 ```json
 {
   "saga": {
-    "reviewer": "codex exec resume <session-id> -"
+    "agent_review": "codex exec resume <session-id> -"
   }
 }
 ```
 
-- The tools config is `tools.config.json` in the project folder, the folder saga runs from, beside any other tool's settings there, a JSON object whose `saga` object holds `reviewer`, a command saga runs through `sh -c` in that folder, so the project's file chooses the command `saga review` runs.
+- The tools config is `tools.config.json` in the project folder, the folder saga runs from, beside any other tool's settings there, a JSON object whose `saga` object holds `agent_review`, the agent review command saga runs through `sh -c` in that folder, so the project's file chooses the command `saga review` runs.
 - saga reads the reviewer from there alone: a saga file holding `reviewer` is invalid as any unknown key is, and no user config folder or environment variable names one.
 - The reviewer reads its brief on standard input, the brief's last line reading `unlock id: <id>`, and either runs `saga unlock` with that id or prints its reply on standard output, ending with a verdict line naming that id, exactly `verdict <id>: approve`, or `verdict <id>: reject` or `verdict <id>: escalate` followed by its findings or reason; a bare `approve` and a verdict line naming another id or another word are plain text, so a finding quoting a verdict cannot pass for one; when it exits with no unlock landed, saga presents the id with the last verdict line in its output and the lines after it once that output ends, or `OUTPUT_GRACE`, set in `src/gates/check.rs`, after the exit when a child it left still holds the output open, and with `escalate` and `the reviewer gave no answer` when it printed none.
 - Each of these reviewers reads the brief on standard input and prints its reply:
@@ -84,7 +84,8 @@ An agent review gate is an `agent` step, `check = { kind = "agent" }`.
   - Codex, resuming a kept session so each review reads the ones before it: `codex exec resume <session-id> -`.
   - Gemini CLI, which answers once and exits when its input is piped: `gemini`.
   - opencode, handed the brief as its message: `opencode run "$(cat)"`.
-- `saga review` exits 2 before issuing any id with `no reviewer set: add saga.reviewer to <path>` when the tools config file does not exist, has no `saga` key, its `saga` object has no `reviewer` key, or `reviewer` holds only whitespace; with `cannot read <path>: <reason>` when the file cannot be read for any other reason, is not valid JSON, is not an object, or holds a `saga` that is not an object or a `reviewer` that is not a string.
+- `saga review` exits 2 before issuing any id with `no agent review set: run saga init or add saga.agent_review to <path>` when the tools config file does not exist, has no `saga` key, its `saga` object has no `agent_review` key, or `agent_review` holds only whitespace; with `cannot read <path>: <reason>` when the file cannot be read for any other reason, is not valid JSON, is not an object, or holds a `saga` that is not an object or an `agent_review` that is not a string.
+- A `saga` object still holding the old `reviewer` key makes `saga review` exit 2 with `cannot read <path>: saga.reviewer is now saga.agent_review`, so a renamed setting is never silently ignored.
 
 A user gate is a `user` step, `check = { kind = "user" }`, and every step saga holds becomes one, whatever held it: the user's Accept or Reject in the window runs the unlock with a key only the window can read.
 
@@ -179,6 +180,12 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - `saga init` writes the library built into `saga` under the current directory, creating each folder when it is missing: the chapters (`bugfix`, `commit`, `contract`, `demo`, `design`, `feature`, `plan`, `polish`, `probe`, `prove`, `push`, `review`, `saga-create-sign-off`, `saga-create-write`, `saga-refactor-edit`, `saga-refactor-list`, `saga-refactor-sign-off`, `screens`, `tdd`, `try`, `tweak`, `ui-feature`, `ui-tweak`, `untangle-land`, `untangle-plan`, `untangle-replay` and `untangle-snapshot`) into `chapters/`, and the sagas (`release`, `saga-create`, `saga-refactor` and `untangle`) into `sagas/`, and the project owns and edits the copies from then on.
 - `saga init` never overwrites: a file already at `chapters/<name>.toml` or `sagas/<name>.toml` is left as it is, whatever it holds, so running it again, or after editing a copy, changes nothing the project wrote.
 - `saga init` prints one line per library file, the chapters in name order and then the sagas in name order, `wrote <folder>/<name>.toml` for each it wrote and `kept <folder>/<name>.toml` for each already there, and exits 0; it needs no started saga and touches no state.
+- After the library, `saga init` asks for the agent review command when `tools.config.json` names none: it prints `agent review command (the reviewer saga review runs, such as codex exec resume <session-id> -):` and reads one line from standard input.
+  - A non-empty answer is written as `saga.agent_review` into `tools.config.json`, created when missing, keeping every other key the file holds, and `saga init` prints `wrote tools.config.json`.
+  - An empty answer, or standard input at its end, as when an agent runs `saga init` with nothing piped in, writes nothing and prints `hint: add saga.agent_review to tools.config.json before saga review`.
+  - When `saga.agent_review` holds a command with anything but whitespace, `saga init` asks nothing and prints `kept tools.config.json`; one holding only whitespace counts as unset, is asked for, and is replaced by a non-empty answer.
+  - A `saga` object holding the old `reviewer` key and no `agent_review` has it renamed to `agent_review` in place, its value kept, and `saga init` prints `moved saga.reviewer to saga.agent_review in tools.config.json`, so `saga review` accepts the result; the rule for an unset command then applies to the moved value, so one holding only whitespace is asked for as above, and on an empty answer the moved key stays in the file with the hint printed after the `moved` line; one holding both keys exits 2 with `cannot read tools.config.json: saga.reviewer is now saga.agent_review`, changing nothing.
+  - A `tools.config.json` that `saga review` would refuse as unreadable, by the same reasons, exits 2 with the same `cannot read tools.config.json: <reason>` after the library is written, changing nothing in it: a file that is not valid JSON or not an object, a `saga` that is not an object, or an `agent_review` or `reviewer` that is not a string.
 - `saga init` given any argument exits 2 with the usage, and a folder or file it cannot create or write exits 2 naming the path, keeping every file it wrote before the failure.
 
 ### `saga start`
