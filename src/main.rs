@@ -15,7 +15,7 @@ const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 const INCLUDE_DEPTH: usize = 64;
 // The failing advance that brings a chapter's count to this holds it, so a chapter the agent cannot pass is never looped on.
 const HOLD_AFTER: usize = 5;
-const USAGE: &str = "usage: saga init | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] | review [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | list | drop [--force] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes] | window [<project>...]";
+const USAGE: &str = "usage: saga init | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] | review [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | list | drop [--force] [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes [--run <id>]] | window [<project>...]";
 const HELD_NEXT: &str = "next: tell the user these chapters wait on them, then stop";
 const EDITED: &str = "saga status shows the new order and numbers";
 const NO_DODGE: &str = "add or move an entry to get past a failing chapter";
@@ -449,14 +449,17 @@ fn run(words: Vec<&str>) -> Outcome {
     ["status"] => status(chosen, false),
     ["status", "--marks"] => status(chosen, true),
     ["list"] if bare => list(),
-    ["drop", "--force", name] if bare => drop_saga(name, true),
-    ["drop", name] if bare => drop_saga(name, false),
+    ["drop", "--force", name] if bare => drop_saga(name, true, None),
+    ["drop", name] if bare => drop_saga(name, false, None),
+    ["drop", "--force", "--run", run, name] if bare => drop_saga(name, true, Some(run)),
+    ["drop", "--run", run, name] if bare => drop_saga(name, false, Some(run)),
     ["add", side, number, table] => add(chosen, side, number, table),
     ["move", number, side, target] => move_entry(chosen, number, side, target),
     ["label", number, text] => label(chosen, number, text),
     ["resolve", number] => resolve_finding(chosen, number),
-    ["accept"] => accept(chosen, false),
-    ["accept", "--yes"] => accept(chosen, true),
+    ["accept"] => accept(chosen, false, None),
+    ["accept", "--yes"] => accept(chosen, true, None),
+    ["accept", "--yes", "--run", run] => accept(chosen, true, Some(run)),
     _ => Err(String::from(USAGE)),
   }
 }
@@ -1819,9 +1822,10 @@ fn write_reviewer() -> Result<(), String> {
   Ok(())
 }
 
-fn drop_saga(name: &str, force: bool) -> Outcome {
+fn drop_saga(name: &str, force: bool, run: Option<&str>) -> Outcome {
   let _lock = lock()?;
   check_started(name)?;
+  check_run(name, run)?;
   refuse_running(&read_state(name)?)?;
   if !force && lifecycle(&load(name)?.1) != Lifecycle::Complete {
     return Err(format!("{} is not complete; finish it or drop it with --force", name));
@@ -1904,7 +1908,16 @@ fn label(chosen: Option<String>, number: &str, text: &str) -> Outcome {
 // The first place a new or moved entry may stand: after the active entry, or after every passed one once complete.
 // Records new fingerprints for passed or active work the saga files changed under, the user's command for a
 // deliberate edit, listing the changed entries first and writing only with --yes.
-fn accept(chosen: Option<String>, yes: bool) -> Outcome {
+// A command the window queued for one run refuses once the saga was restarted, so it never acts on the new run.
+fn check_run(name: &str, run: Option<&str>) -> Result<(), String> {
+  let Some(run) = run else { return Ok(()) };
+  if read_state(name)?.run.to_string() == run {
+    return Ok(());
+  }
+  Err(format!("{} was restarted since run {}; it acts on no other run", name, run))
+}
+
+fn accept(chosen: Option<String>, yes: bool, run: Option<&str>) -> Outcome {
   let _lock = lock()?;
   let name = match chosen {
     Some(name) => {
@@ -1917,6 +1930,7 @@ fn accept(chosen: Option<String>, yes: bool) -> Outcome {
       several => return Err(format!("several sagas are started: {}; name one with --saga", several.join(", "))),
     },
   };
+  check_run(&name, run)?;
   let stored = read_state(&name)?;
   if yes {
     refuse_running(&stored)?;

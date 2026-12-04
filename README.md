@@ -209,6 +209,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 ### `saga drop`
 
 - `saga drop <name>` deletes that saga's state, prints `dropped <name>` and exits 0; it exits 2 when no saga of that name is started, and while that saga is running or held unless given `--force`.
+- `saga drop [--force] --run <id> <name>` and `saga accept [--saga <name>] --yes --run <id>` act only on run `<id>`, the id `saga list` printed, and otherwise exit 2 with `<name> was restarted since run <id>; it acts on no other run`, dropping or accepting nothing, so a command queued before a restart never acts on the new run; like every command that takes the lock, it still repairs keys first.
 
 ### `saga add`
 
@@ -269,11 +270,11 @@ To have an agent see a saga through:
 - A mouse wheel scrolls the list and the band smoothly, a notch gliding to its place rather than jumping, and a trackpad scrolls them as it always does.
 - A band under the list shows the active chapter's gate and check, a rejected review's open findings, and its `next:` line, the `held:` lines and `next:` line `saga current` prints for a held saga, or `complete: all <total> chapters passed` once the saga is complete.
 - The band ends on its right with Accept and Reject buttons whenever the shown saga waits on the user, Reject on the left and Accept on the right, each running a `saga` command in the saga's project for the user, so the user signs off in the window rather than typing it; the window also runs `saga accept --saga <name>`, which writes nothing, on each poll, and the first case below that applies decides the buttons:
-  - when `saga accept` exits 1, listing `changed` entries, Accept runs `saga accept --saga <name> --yes`, and Reject is not shown, since the user fixes the saga file instead; this outranks the cases below, since every other command refuses the changed saga;
+  - when `saga accept` exits 1, listing `changed` entries, Accept runs `saga accept --saga <name> --yes --run <id>`, and Reject is not shown, since the user fixes the saga file instead; this outranks the cases below, since every other command refuses the changed saga;
   - when `saga accept` exits 2, refusing an edit it cannot accept, no button shows, and the window shows that refusal as it shows any exit 2;
   - when `saga status` lists any `held` chapter, whether the saga is held or still in progress, both act on the first held chapter `saga status` lists: Accept runs `saga unlock <id> approve` and Reject runs `saga unlock <id> reject "rejected in the window"`, keeping it held while the user says why in chat, each with that chapter's key read from the user's unlock folder, which the window rereads and offers again when a press finds its key stale, and no button shows while that key file is missing or unreadable;
-  - on a complete saga, Accept runs `saga drop <name>` and closes its tab, and Reject is not shown, since nothing is left to refuse.
-- The window runs each button's command directly, the saga's name, the key and the reason each passed as one argument and never through a shell, in the saga's project folder.
+  - on a complete saga, Accept runs `saga drop --run <id> <name>` and closes its tab, and Reject is not shown, since nothing is left to refuse.
+- The window runs each button's command directly, the saga's name, its run id, the key and the reason each passed as one argument and never through a shell, in the saga's project folder.
 - While a button's command runs, both buttons, in the band and in the sign-off dialog, show dimmed and take no clicks, Enter and Ctrl+Enter do nothing for that saga, and the command stays bound to the project, saga, run and chapter it was started for, whichever tab is shown meanwhile; the buttons return once the command exits and the next poll of that saga finishes, so they act on what that poll shows.
 - A button's command that exits 2 refusing a stale or missing key changes nothing; one that exits otherwise than 0 may still have recorded an outcome, a held check's failed retry keeping the hold with a fresh key, or a hold written without its key; either way the band shows the command's first line of stderr, or of its output when stderr is empty, until the saga's next poll, which shows what the saga now holds.
 - Each command appends the event it causes to the saga's history, `.saga/history/<name>.log`, one line per event, `<epoch milliseconds> <event>`, with any newline in the event written as a space:

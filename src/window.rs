@@ -472,7 +472,8 @@ enum Focus {
 
 // Changed work outranks the rest, since every other command refuses a changed saga, and an edit `saga accept` refuses
 // shows no buttons at all.
-fn sign_off(name: &str, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Option<SignOff> {
+fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Option<SignOff> {
+  let run = run.to_string();
   let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
   match preview {
     Run::Exited { code: 1, stdout, .. } => {
@@ -484,7 +485,7 @@ fn sign_off(name: &str, view: &View, preview: &Run, key: &dyn Fn(usize) -> Optio
         .collect();
       return Some(SignOff {
         waiting: Waiting::Changed(changed),
-        accept: saga(&["accept", "--saga", name, "--yes"]),
+        accept: saga(&["accept", "--saga", name, "--yes", "--run", &run]),
         reject: None,
       });
     }
@@ -510,7 +511,7 @@ fn sign_off(name: &str, view: &View, preview: &Run, key: &dyn Fn(usize) -> Optio
   }
   Some(SignOff {
     waiting: Waiting::Complete,
-    accept: saga(&["drop", name]),
+    accept: saga(&["drop", "--run", &run, name]),
     reject: None,
   })
 }
@@ -1741,7 +1742,7 @@ fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
       let saga_view = view(run(sagas, project, &commands[0]), run(sagas, project, &commands[1]), run(sagas, project, &commands[2]));
       let preview = run(sagas, project, &commands[3]);
       let key = |number: usize| read_key(project, &saga.name, number);
-      let waiting = sign_off(&saga.name, &saga_view, &preview, &key);
+      let waiting = sign_off(&saga.name, saga.run, &saga_view, &preview, &key);
       views.push((saga, previewed(saga_view, &preview), waiting));
     }
     results.push((project.clone(), Ok(views)));
@@ -3291,7 +3292,7 @@ run = 42
   fn a_held_chapter_in_a_running_saga_is_accepted_or_rejected_with_its_unlock_key() {
     let shown = holding("Saga 1 check\nSaga 2 user\nSaga 3 check\nSaga 4 user\n");
 
-    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED), &key);
+    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key);
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
@@ -3305,14 +3306,14 @@ run = 42
   fn a_held_chapter_without_its_key_file_shows_no_buttons() {
     let shown = holding("Saga 2 user\n");
 
-    assert_eq!(sign_off("plan", &shown, &exited(0, NOTHING_CHANGED), &no_key), None);
+    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &no_key), None);
   }
 
   #[test]
   fn changed_work_a_refusing_saga_holds_is_accepted_and_cannot_be_rejected() {
     let shown = View::Refused(String::from("saga: chapter 2 changed"));
 
-    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
   }
 
   const HELD_ONLY_STATUS: &str = "Saga\n  passed  1. Write it\n  held    2. Show it\n  passed  3. Ship it\n";
@@ -3323,7 +3324,7 @@ run = 42
 
   #[test]
   fn a_held_chapter_in_a_held_saga_is_accepted_or_rejected_with_its_unlock_key() {
-    let found = sign_off("plan", &held_only("Saga 2 user\n"), &exited(0, NOTHING_CHANGED), &key);
+    let found = sign_off("plan", 7, &held_only("Saga 2 user\n"), &exited(0, NOTHING_CHANGED), &key);
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
@@ -3338,7 +3339,7 @@ run = 42
   fn accepting_changes() -> SignOff {
     SignOff {
       waiting: Waiting::Changed(vec![String::from("Show it"), String::from("Demo it")]),
-      accept: args(&["accept", "--saga", "plan", "--yes"]),
+      accept: args(&["accept", "--saga", "plan", "--yes", "--run", "7"]),
       reject: None,
     }
   }
@@ -3347,14 +3348,14 @@ run = 42
   fn changed_work_outranks_a_held_chapter_in_a_saga_still_read_whole() {
     let shown = holding("Saga 2 user\nSaga 4 user\n");
 
-    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
   }
 
   #[test]
   fn changed_work_outranks_a_complete_saga() {
     let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 check\n"));
 
-    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
   }
 
   fn pressed_tab() -> SagaTab {
@@ -3869,18 +3870,18 @@ run = 42
       stderr: String::from("saga: chapter 2 is missing"),
     };
 
-    assert_eq!(sign_off("plan", &shown, &refused, &key), None);
+    assert_eq!(sign_off("plan", 7, &shown, &refused, &key), None);
   }
 
   #[test]
   fn a_complete_saga_is_accepted_by_dropping_it_and_cannot_be_rejected() {
     let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 check\n"));
 
-    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED), &key);
+    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key);
 
     let expected = SignOff {
       waiting: Waiting::Complete,
-      accept: args(&["drop", "plan"]),
+      accept: args(&["drop", "--run", "7", "plan"]),
       reject: None,
     };
     assert_eq!(found, Some(expected));
@@ -3890,7 +3891,7 @@ run = 42
   fn a_running_saga_with_nothing_held_or_changed_waits_on_no_one() {
     let shown = view(exited(1, "Saga\n  active  1. Write it\n"), exited(0, CURRENT), exited(1, "Saga 1 check\n"));
 
-    assert_eq!(sign_off("plan", &shown, &exited(0, NOTHING_CHANGED), &key), None);
+    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key), None);
   }
 
   fn review_sign_off() -> SignOff {
