@@ -3,14 +3,17 @@ use gpui::{
   black, div, ease_in_out, percentage, prelude::*, px, relative, rgb, size, svg, white,
 };
 mod components {
+  pub mod dialog;
   pub mod scroll;
   pub mod shortcuts;
+  pub mod sign_off;
   pub mod switcher;
   pub mod tabs;
 }
 
 use components::scroll::{FADE_SHARE, Scroll};
 use components::shortcuts::{Shortcut, shortcuts_dialog};
+use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, band_buttons, sign_off_dialog};
 use components::switcher::{SwitcherRow, switcher_dialog};
 use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
 use serde::{Deserialize, Serialize};
@@ -43,7 +46,9 @@ actions!(
     SwitcherDown,
     SwitcherPick,
     ShowShortcuts,
-    CloseShortcuts
+    CloseShortcuts,
+    OpenSignOff,
+    SignOffFocus
   ]
 );
 
@@ -424,6 +429,178 @@ fn band(current: Option<&Current>, total: usize) -> Vec<(String, String)> {
   rows
 }
 
+// What the sign-off buttons act on: chapters whose work changed, the first held chapter, or a complete saga.
+#[derive(Debug, PartialEq, Clone)]
+enum Waiting {
+  Changed(Vec<String>),
+  Held { number: usize, goal: String },
+  Complete,
+}
+
+// The band's buttons for one saga, each the `saga` arguments its button runs, Reject absent where nothing can be refused.
+#[derive(Debug, PartialEq, Clone)]
+struct SignOff {
+  waiting: Waiting,
+  accept: Vec<String>,
+  reject: Option<Vec<String>>,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Focus {
+  Reject,
+  Accept,
+}
+
+// Changed work outranks the rest, since every other command refuses a changed saga, and an edit `saga accept` refuses
+// shows no buttons at all.
+fn sign_off(name: &str, view: &View, preview: &Run) -> Option<SignOff> {
+  let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
+  match preview {
+    Run::Exited { code: 1, stdout, .. } => {
+      let changed = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("changed "))
+        .filter_map(|line| line.split_once(". "))
+        .map(|(_, goal)| goal.to_string())
+        .collect();
+      return Some(SignOff {
+        waiting: Waiting::Changed(changed),
+        accept: saga(&["accept", "--saga", name, "--yes"]),
+        reject: None,
+      });
+    }
+    Run::Exited { code: 0, .. } => {}
+    _ => return None,
+  }
+  let View::Saga { status, complete, .. } = view else { return None };
+  if let Some(held) = status.chapters.iter().find(|chapter| chapter.label == Label::Held) {
+    let number = held.number.to_string();
+    let waiting = Waiting::Held {
+      number: held.number,
+      goal: held.goal.clone(),
+    };
+    if held.mark == Some(Mark::FreeForm) {
+      return Some(SignOff {
+        waiting,
+        accept: saga(&["verdict", "--saga", name, "--chapter", &number, "clean"]),
+        reject: Some(saga(&["verdict", "--saga", name, "--chapter", &number, "dirty", "rejected in the window"])),
+      });
+    }
+    return Some(SignOff {
+      waiting,
+      accept: saga(&["advance", "--saga", name, "--chapter", &number]),
+      reject: None,
+    });
+  }
+  if !complete {
+    return None;
+  }
+  Some(SignOff {
+    waiting: Waiting::Complete,
+    accept: saga(&["drop", name]),
+    reject: None,
+  })
+}
+
+fn focus_moved(focus: Focus, sign_off: &SignOff) -> Focus {
+  match (focus, &sign_off.reject) {
+    (_, None) => Focus::Accept,
+    (Focus::Accept, Some(_)) => Focus::Reject,
+    (Focus::Reject, Some(_)) => Focus::Accept,
+  }
+}
+
+fn opens_sign_off(sign_off: Option<&SignOff>, busy: bool) -> bool {
+  sign_off.is_some() && !busy
+}
+
+fn button_failure(run: &Run) -> Option<String> {
+  match run {
+    Run::Exited { code: 0, .. } => None,
+    Run::Exited { stdout, stderr, .. } => {
+      let said = if stderr.trim().is_empty() { stdout } else { stderr };
+      Some(said.lines().next().unwrap_or_default().to_string())
+    }
+    Run::Failed(reason) => Some(reason.clone()),
+    Run::NotFound => Some(String::from("saga not found")),
+  }
+}
+
+// A saga whose sign-off command runs: the run it was pressed on, and once it exits the last poll started by then.
+#[derive(Debug, PartialEq, Clone)]
+struct Pressing {
+  run: u64,
+  exited_at: Option<u64>,
+}
+
+type Busy = HashMap<SagaTab, Pressing>;
+
+// The command a press runs and the saga marked busy, or nothing for a busy saga or a Reject not shown.
+fn press(busy: &Busy, tab: &SagaTab, run: u64, sign_off: &SignOff, accept: bool) -> Option<(Busy, Vec<String>)> {
+  if busy.contains_key(tab) {
+    return None;
+  }
+  let command = if accept { sign_off.accept.clone() } else { sign_off.reject.clone()? };
+  let mut pressed = busy.clone();
+  pressed.insert(tab.clone(), Pressing { run, exited_at: None });
+  Some((pressed, command))
+}
+
+fn finished(busy: &Busy, tab: &SagaTab, polls_started: u64) -> Busy {
+  let mut after = busy.clone();
+  if let Some(pressing) = after.get_mut(tab) {
+    pressing.exited_at = Some(polls_started);
+  }
+  after
+}
+
+// A poll frees each saga whose command exited before that poll started, so the buttons act on what it shows.
+fn released(busy: &Busy, started: u64) -> Busy {
+  let mut after = busy.clone();
+  after.retain(|_, pressing| pressing.exited_at.is_none_or(|at| at >= started));
+  after
+}
+
+// A failure belongs to the saga and run it was pressed on, so a restart meanwhile shows none.
+fn failure_for(busy: &Busy, tab: &SagaTab, run: u64, result: &Run) -> Option<String> {
+  let pressing = busy.get(tab)?;
+  if pressing.run != run {
+    return None;
+  }
+  button_failure(result)
+}
+
+// A command's result, checked against the saga's run when it finished, so a restart meanwhile drops its failure.
+fn completed(busy: &Busy, tab: &SagaTab, current_run: Option<u64>, polls_started: u64, result: &Run) -> (Busy, Option<String>) {
+  let failure = current_run.and_then(|run| failure_for(busy, tab, run, result));
+  (finished(busy, tab, polls_started), failure)
+}
+
+// Ctrl+P does nothing while the sign-off dialog is open, as no shortcut but its own acts there.
+fn toggled_switcher(switcher: Option<usize>, signing: bool, first: usize) -> Option<usize> {
+  match (switcher, signing) {
+    (_, true) => switcher,
+    (Some(_), false) => None,
+    (None, false) => Some(first),
+  }
+}
+
+// An accept preview refusing an edit made after the saga's other reads shows that refusal, as any exit 2 does.
+fn previewed(view: View, preview: &Run) -> View {
+  match preview {
+    Run::Exited { code: 2, stderr, .. } => View::Refused(stderr.trim().to_string()),
+    _ => view,
+  }
+}
+
+fn sign_off_title(waiting: &Waiting) -> String {
+  match waiting {
+    Waiting::Changed(_) => String::from("CHANGED CHAPTERS"),
+    Waiting::Held { number, .. } => format!("HELD CHAPTER {}", number),
+    Waiting::Complete => String::from("COMPLETE"),
+  }
+}
+
 // The socket the one window listens on, in the user's runtime folder, or none without one.
 fn socket_path(runtime: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
   runtime.map(|folder| Path::new(folder).join("saga-window.sock"))
@@ -783,7 +960,8 @@ fn poll_commands(saga: &str) -> Vec<Vec<String>> {
   let status = vec![String::from("status"), String::from("--saga"), String::from(saga)];
   let current = vec![String::from("current"), String::from("--saga"), String::from(saga)];
   let marks = vec![String::from("status"), String::from("--saga"), String::from(saga), String::from("--marks")];
-  vec![status, current, marks]
+  let accept = vec![String::from("accept"), String::from("--saga"), String::from(saga)];
+  vec![status, current, marks, accept]
 }
 
 fn tab_name(project: &Path) -> String {
@@ -1189,8 +1367,29 @@ fn step_row(step: &Step) -> AnyElement {
   div().pl(px(indent)).py(px(2.)).flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
-fn band_view(current: Option<&Current>, total: usize, active: usize, mark: Option<Mark>, scroll: &Scroll) -> impl IntoElement {
-  let rows = band(current, total).into_iter().enumerate().map(|(index, (label, value))| {
+struct BandInput<'a> {
+  current: Option<&'a Current>,
+  total: usize,
+  active: usize,
+  mark: Option<Mark>,
+  buttons: Option<SignOffButtons>,
+  failure: Option<String>,
+}
+
+fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
+  let BandInput {
+    current,
+    total,
+    active,
+    mark,
+    buttons,
+    failure,
+  } = input;
+  let mut listed = band(current, total);
+  if let Some(failure) = failure {
+    listed.push((String::from("dirty"), failure));
+  }
+  let rows = listed.into_iter().enumerate().map(|(index, (label, value))| {
     let marked = match mark {
       Some(mark) if label == "check" => Some(mark),
       _ => None,
@@ -1213,8 +1412,12 @@ fn band_view(current: Option<&Current>, total: usize, active: usize, mark: Optio
         None => value,
       }))
   });
-  let rows = div().w_full().flex().flex_col().gap(px(8.)).px(px(INSET)).py(px(16.)).max_h_full().children(rows);
-  scroll.area("band", rows).flex().flex_none().max_h(relative(0.45)).bg(black().opacity(0.25)).border_t_1().border_color(rgb(LINE))
+  let rows = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(8.)).children(rows);
+  let mut content = div().w_full().flex().gap(px(COLUMN_GAP)).px(px(INSET)).py(px(16.)).max_h_full().child(rows);
+  if let Some(buttons) = buttons {
+    content = content.child(band_buttons(&buttons));
+  }
+  scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(black().opacity(0.25)).border_t_1().border_color(rgb(LINE))
 }
 
 // A refusal's first line is its message, and any lines after it are command output, such as a parse error's pointer,
@@ -1266,6 +1469,7 @@ fn shortcuts() -> Vec<Shortcut> {
     ("Ctrl+Shift+L", "Move the shown tab right"),
     ("Ctrl+W", "Close the shown tab"),
     ("Ctrl+P", "Show a saga in progress"),
+    ("Ctrl+Enter", "Sign off what waits on you"),
     ("Space", "Scroll the list down a page"),
     ("Shift+Space", "Scroll the list up a page"),
     ("Ctrl+?", "Show these shortcuts"),
@@ -1302,6 +1506,9 @@ struct Project {
   view: Option<View>,
   // The last line of the saga's history, with its time in epoch milliseconds.
   event: Option<(u64, String)>,
+  sign_off: Option<SignOff>,
+  // The first line a failed sign-off button printed, shown until the saga's next poll.
+  failure: Option<String>,
 }
 
 struct SagaWindow {
@@ -1328,14 +1535,18 @@ struct SagaWindow {
   listing: Vec<(SagaTab, Lifecycle)>,
   // The switcher's selected row while it is open.
   switcher: Option<usize>,
+  // The sign-off dialog's focused button while it is open.
+  signing: Option<Focus>,
+  busy: Busy,
+  polls_started: u64,
+  // The saga executables to try, which the sign-off buttons run as the poll does.
+  sagas: Vec<PathBuf>,
 }
 
 impl SagaWindow {
   fn toggle_switcher(&mut self, cx: &mut Context<Self>) {
-    self.switcher = match self.switcher {
-      Some(_) => None,
-      None => Some(first_selected(&switcher_rows(&self.listing), self.tabs.tabs.get(self.tabs.shown))),
-    };
+    let first = first_selected(&switcher_rows(&self.listing), self.tabs.tabs.get(self.tabs.shown));
+    self.switcher = toggled_switcher(self.switcher, self.signing.is_some(), first);
     self.showing_shortcuts = false;
     cx.notify();
   }
@@ -1360,6 +1571,61 @@ impl SagaWindow {
   fn close_dialogs(&mut self, cx: &mut Context<Self>) {
     self.switcher = None;
     self.showing_shortcuts = false;
+    self.signing = None;
+    cx.notify();
+  }
+
+  fn shown_sign_off(&self) -> Option<(SagaTab, SignOff)> {
+    let tab = self.tabs.tabs.get(self.tabs.shown)?.clone();
+    let sign_off = self.states.get(&tab)?.sign_off.clone()?;
+    Some((tab, sign_off))
+  }
+
+  fn open_sign_off(&mut self, cx: &mut Context<Self>) {
+    let shown = self.shown_sign_off();
+    let busy = shown.as_ref().is_some_and(|(tab, _)| self.busy.contains_key(tab));
+    if opens_sign_off(shown.as_ref().map(|(_, sign_off)| sign_off), busy) {
+      self.signing = Some(Focus::Accept);
+      self.showing_shortcuts = false;
+      cx.notify();
+    }
+  }
+
+  fn move_sign_off_focus(&mut self, cx: &mut Context<Self>) {
+    let (Some(focus), Some((_, sign_off))) = (self.signing, self.shown_sign_off()) else { return };
+    self.signing = Some(focus_moved(focus, &sign_off));
+    cx.notify();
+  }
+
+  // Enter runs the focused sign-off button while that dialog is open, and picks the switcher's row otherwise.
+  fn confirm(&mut self, cx: &mut Context<Self>) {
+    match self.signing.take() {
+      Some(focus) => self.press_sign_off(focus == Focus::Accept, cx),
+      None => self.pick_switched(cx),
+    }
+  }
+
+  // The command runs off the window's thread, bound to the saga and run it was pressed on whatever is shown meanwhile.
+  fn press_sign_off(&mut self, accept: bool, cx: &mut Context<Self>) {
+    self.signing = None;
+    let Some((tab, sign_off)) = self.shown_sign_off() else { return };
+    let run_id = self.runs.get(&tab).copied().unwrap_or_default();
+    let Some((busy, command)) = press(&self.busy, &tab, run_id, &sign_off, accept) else { return };
+    self.busy = busy;
+    let sagas = self.sagas.clone();
+    let project = tab.project.clone();
+    cx.spawn(async move |this, cx| {
+      let result = cx.background_executor().spawn(async move { run(&sagas, &project, &command) }).await;
+      let _ = this.update(cx, |window: &mut SagaWindow, cx| {
+        let (busy, failure) = completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
+        window.busy = busy;
+        if let (Some(failure), Some(state)) = (failure, window.states.get_mut(&tab)) {
+          state.failure = Some(failure);
+        }
+        cx.notify();
+      });
+    })
+    .detach();
     cx.notify();
   }
 
@@ -1488,16 +1754,36 @@ impl SagaWindow {
     bar.into_any_element()
   }
 
-  fn body(&self) -> AnyElement {
-    let view = match self.shown_state() {
-      Some(Project { view: Some(view), .. }) => view,
+  fn sign_off_buttons(&self, cx: &mut Context<Self>) -> Option<SignOffButtons> {
+    let (tab, sign_off) = self.shown_sign_off()?;
+    let window = cx.entity();
+    let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_sign_off(accept, cx)));
+    Some(SignOffButtons {
+      rejectable: sign_off.reject.is_some(),
+      busy: self.busy.contains_key(&tab),
+      on_press,
+    })
+  }
+
+  fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+    let (view, failure) = match self.shown_state() {
+      Some(Project { view: Some(view), failure, .. }) => (view, failure),
       Some(_) => return div().flex_1().into_any_element(),
-      None => self.empty.clone(),
+      None => (self.empty.clone(), None),
     };
+    let buttons = self.sign_off_buttons(cx);
     let (status, current, complete, held) = match view {
       View::NotFound => return centered(SEARCH_PATH, MUTED, "saga not found".into()),
       View::NoSaga => return centered(SEARCH_PATH, MUTED, "no saga is started".into()),
-      View::Refused(reason) => return refused(&reason),
+      // Changed work refuses every read, so its Accept sits under the refusal rather than in a band.
+      View::Refused(reason) => {
+        let Some(buttons) = buttons else { return refused(&reason) };
+        let mut below = div().flex().flex_col().flex_none().items_center().gap_2().pb(px(24.)).child(band_buttons(&buttons));
+        if let Some(failure) = failure {
+          below = below.child(div().text_color(rgb(RED)).child(failure));
+        }
+        return div().flex_1().flex().flex_col().child(refused(&reason)).child(below).into_any_element();
+      }
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
     let rows = status.chapters.iter().map(row);
@@ -1510,7 +1796,17 @@ impl SagaWindow {
       .flex_col()
       .child(header(&status, complete, held))
       .child(area)
-      .child(band_view(current.as_deref(), status.chapters.len(), active_number(&status, complete), active_mark(&status, complete), &self.band))
+      .child(band_view(
+        BandInput {
+          current: current.as_deref(),
+          total: status.chapters.len(),
+          active: active_number(&status, complete),
+          mark: active_mark(&status, complete),
+          buttons,
+          failure,
+        },
+        &self.band,
+      ))
       .into_any_element()
   }
 }
@@ -1544,10 +1840,11 @@ impl Render for SagaWindow {
       .on_action(cx.listener(|this, _: &ToggleSwitcher, _, cx| this.toggle_switcher(cx)))
       .on_action(cx.listener(|this, _: &SwitcherUp, _, cx| this.move_selection(-1, cx)))
       .on_action(cx.listener(|this, _: &SwitcherDown, _, cx| this.move_selection(1, cx)))
-      .on_action(cx.listener(|this, _: &SwitcherPick, _, cx| this.pick_switched(cx)))
+      .on_action(cx.listener(|this, _: &SwitcherPick, _, cx| this.confirm(cx)))
+      .on_action(cx.listener(|this, _: &SignOffFocus, _, cx| this.move_sign_off_focus(cx)))
       .on_action(cx.listener(|this, _: &CloseShortcuts, _, cx| this.close_dialogs(cx)));
-    // While the switcher is open its own keys are the only ones that act.
-    if self.switcher.is_none() {
+    // While the switcher or the sign-off dialog is open its own keys are the only ones that act.
+    if self.switcher.is_none() && self.signing.is_none() {
       shown = shown
         .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.show_tabs(stepped(&this.tabs, -1), cx)))
         .on_action(cx.listener(|this, _: &NextTab, _, cx| this.show_tabs(stepped(&this.tabs, 1), cx)))
@@ -1556,9 +1853,10 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_tab(this.tabs.shown, cx)))
         .on_action(cx.listener(|this, _: &PageDown, window, _| this.page(1., window)))
         .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
-        .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)));
+        .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
+        .on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)));
     }
-    shown = shown.relative().child(self.body()).child(self.status_bar());
+    shown = shown.relative().child(self.body(cx)).child(self.status_bar());
     if self.showing_shortcuts {
       shown = shown.child(shortcuts_dialog(shortcuts(), legend()));
     }
@@ -1572,12 +1870,26 @@ impl Render for SagaWindow {
         .collect();
       shown = shown.child(switcher_dialog(rows, selected));
     }
+    if let (Some(focus), Some((_, sign_off)), Some(buttons)) = (self.signing, self.shown_sign_off(), self.sign_off_buttons(cx)) {
+      let lines = match &sign_off.waiting {
+        Waiting::Changed(goals) => goals.clone(),
+        Waiting::Held { goal, .. } => vec![goal.clone()],
+        Waiting::Complete => self.tabs.tabs.get(self.tabs.shown).map(|tab| vec![tab.saga.clone()]).unwrap_or_default(),
+      };
+      let dialog = SignOffDialog {
+        title: sign_off_title(&sign_off.waiting),
+        lines,
+        accept_focused: focus == Focus::Accept,
+        buttons,
+      };
+      shown = shown.child(sign_off_dialog(dialog));
+    }
     shown
   }
 }
 
 // One project's poll: each listed saga with its view, or the view shown when `saga list` failed.
-type Polled = (PathBuf, Result<Vec<(Listed, View)>, View>);
+type Polled = (PathBuf, Result<Vec<(Listed, View, Option<SignOff>)>, View>);
 
 fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
   let mut results = Vec::new();
@@ -1593,7 +1905,9 @@ fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
     for saga in listed(&listing) {
       let commands = poll_commands(&saga.name);
       let saga_view = view(run(sagas, project, &commands[0]), run(sagas, project, &commands[1]), run(sagas, project, &commands[2]));
-      views.push((saga, saga_view));
+      let preview = run(sagas, project, &commands[3]);
+      let waiting = sign_off(&saga.name, &saga_view, &preview);
+      views.push((saga, previewed(saga_view, &preview), waiting));
     }
     results.push((project.clone(), Ok(views)));
   }
@@ -1619,7 +1933,7 @@ fn placement(before: &Option<View>, after: &View) -> Option<bool> {
 }
 
 impl SagaWindow {
-  fn polled(&mut self, results: Vec<Polled>, open: Vec<PathBuf>, cx: &mut Context<Self>) {
+  fn polled(&mut self, results: Vec<Polled>, open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
     let mut found = unwatched(&self.tabs, &open);
     self.watching = open;
     let mut views = Vec::new();
@@ -1629,19 +1943,19 @@ impl SagaWindow {
       match result {
         Ok(sagas) => {
           let mut names = Vec::new();
-          for (saga, saga_view) in sagas {
+          for (saga, saga_view, waiting) in sagas {
             let tab = SagaTab {
               project: project.clone(),
               saga: saga.name.clone(),
             };
             listing.push((tab.clone(), saga.lifecycle));
-            views.push((tab, saga_view));
+            views.push((tab, saga_view, waiting));
             names.push(saga);
           }
           found.push((project, names));
         }
         Err(problem) => {
-          views.extend(failed_views(&self.tabs, &project, &problem));
+          views.extend(failed_views(&self.tabs, &project, &problem).into_iter().map(|(tab, view)| (tab, view, None)));
           empty = problem;
         }
       }
@@ -1681,8 +1995,18 @@ impl SagaWindow {
       self.place = Some(false);
     }
 
-    for (tab, view) in views {
-      let state = self.states.entry(tab.clone()).or_insert(Project { view: None, event: None });
+    self.busy = released(&self.busy, started);
+    for (tab, view, waiting) in views {
+      let state = self.states.entry(tab.clone()).or_insert(Project {
+        view: None,
+        event: None,
+        sign_off: None,
+        failure: None,
+      });
+      state.sign_off = waiting;
+      if !self.busy.contains_key(&tab) {
+        state.failure = None;
+      }
       let moved = if Some(tab.clone()) == shown { placement(&state.view, &view) } else { None };
       if let Some(smooth) = moved {
         self.place = Some(smooth);
@@ -1775,6 +2099,9 @@ fn main() {
       KeyBinding::new("ctrl-?", ShowShortcuts, None),
       KeyBinding::new("ctrl-shift-/", ShowShortcuts, None),
       KeyBinding::new("escape", CloseShortcuts, None),
+      KeyBinding::new("ctrl-enter", OpenSignOff, None),
+      KeyBinding::new("tab", SignOffFocus, None),
+      KeyBinding::new("shift-tab", SignOffFocus, None),
     ]);
     let options = WindowOptions {
       window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(720.), px(760.)), cx))),
@@ -1784,22 +2111,24 @@ fn main() {
       cx.new(|cx| {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let polled_sagas = sagas.clone();
         // The commands run off the window's thread, so a slow saga never freezes it.
         cx.spawn(async move |this, cx| {
           loop {
             let asked: Vec<PathBuf> = received.try_iter().flatten().collect();
             let added = |window: &mut SagaWindow, _: &mut Context<SagaWindow>| {
               window.projects = with_requested(&window.projects, asked);
-              window.projects.clone()
+              window.polls_started += 1;
+              (window.projects.clone(), window.polls_started)
             };
-            let Ok(given) = this.update(cx, added) else { break };
+            let Ok((given, started)) = this.update(cx, added) else { break };
             let registry = registry_path(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
             let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| requested(&bytes)).unwrap_or_default();
             let open = watched(&given, registered);
-            let sagas = sagas.clone();
+            let sagas = polled_sagas.clone();
             let polling = open.clone();
             let results = cx.background_executor().spawn(async move { poll(&sagas, &polling) }).await;
-            if this.update(cx, |window: &mut SagaWindow, cx| window.polled(results, open, cx)).is_err() {
+            if this.update(cx, |window: &mut SagaWindow, cx| window.polled(results, open, started, cx)).is_err() {
               break;
             }
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -1827,6 +2156,10 @@ fn main() {
           showing_shortcuts: false,
           listing: Vec::new(),
           switcher: None,
+          signing: None,
+          busy: Busy::new(),
+          polls_started: 0,
+          sagas: sagas.clone(),
         }
       })
     });
@@ -2005,11 +2338,12 @@ mod tests {
   }
 
   #[test]
-  fn a_poll_runs_status_current_and_marks_for_each_listed_saga() {
+  fn a_poll_runs_status_current_marks_and_the_accept_preview_for_each_listed_saga() {
     let status = vec![String::from("status"), String::from("--saga"), String::from("plan")];
     let current = vec![String::from("current"), String::from("--saga"), String::from("plan")];
     let marks = vec![String::from("status"), String::from("--saga"), String::from("plan"), String::from("--marks")];
-    let expected = vec![status, current, marks];
+    let accept = vec![String::from("accept"), String::from("--saga"), String::from("plan")];
+    let expected = vec![status, current, marks, accept];
 
     assert_eq!(super::poll_commands("plan"), expected);
   }
@@ -3080,5 +3414,354 @@ run = 42
   #[test]
   fn closing_the_shown_first_tab_shows_the_next() {
     assert_eq!(left(closed(&tabs(&["a", "b"], 0), 0)), names(&["b"], 0));
+  }
+
+  const HOLDING_STATUS: &str = "Saga\n  passed  1. Write it\n  held    2. Show it\n  active  3. Ship it\n  held    4. Demo it\n";
+
+  const NOTHING_CHANGED: &str = "nothing to accept\n";
+
+  fn args(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| String::from(*word)).collect()
+  }
+
+  fn holding(marks: &str) -> View {
+    view(exited(1, HOLDING_STATUS), exited(0, ON_3), exited(1, marks))
+  }
+
+  #[test]
+  fn a_held_review_chapter_in_a_running_saga_is_accepted_clean_or_rejected_with_one_reason_argument() {
+    let shown = holding("Saga 1 gate\nSaga 2 free-form\nSaga 3 gate\nSaga 4 free-form\n");
+
+    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED));
+
+    let expected = SignOff {
+      waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
+      accept: args(&["verdict", "--saga", "plan", "--chapter", "2", "clean"]),
+      reject: Some(args(&["verdict", "--saga", "plan", "--chapter", "2", "dirty", "rejected in the window"])),
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn a_held_gate_chapter_is_accepted_by_running_its_check_again_and_cannot_be_rejected() {
+    let shown = holding("Saga 1 gate\nSaga 2 gate\nSaga 3 gate\nSaga 4 free-form\n");
+
+    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED));
+
+    let expected = SignOff {
+      waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
+      accept: args(&["advance", "--saga", "plan", "--chapter", "2"]),
+      reject: None,
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn changed_work_a_refusing_saga_holds_is_accepted_and_cannot_be_rejected() {
+    let shown = View::Refused(String::from("saga: chapter 2 changed"));
+
+    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW)), Some(accepting_changes()));
+  }
+
+  const HELD_ONLY_STATUS: &str = "Saga\n  passed  1. Write it\n  held    2. Show it\n  passed  3. Ship it\n";
+
+  fn held_only(marks: &str) -> View {
+    view(exited(3, HELD_ONLY_STATUS), exited(0, HELD_CURRENT), exited(3, marks))
+  }
+
+  #[test]
+  fn a_held_review_chapter_in_a_held_saga_is_accepted_clean_or_rejected() {
+    let found = sign_off("plan", &held_only("Saga 2 free-form\n"), &exited(0, NOTHING_CHANGED));
+
+    let expected = SignOff {
+      waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
+      accept: args(&["verdict", "--saga", "plan", "--chapter", "2", "clean"]),
+      reject: Some(args(&["verdict", "--saga", "plan", "--chapter", "2", "dirty", "rejected in the window"])),
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn a_held_gate_chapter_in_a_held_saga_is_accepted_by_running_its_check_again() {
+    let found = sign_off("plan", &held_only("Saga 2 gate\n"), &exited(0, NOTHING_CHANGED));
+
+    let expected = SignOff {
+      waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
+      accept: args(&["advance", "--saga", "plan", "--chapter", "2"]),
+      reject: None,
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  const CHANGED_PREVIEW: &str = "changed 2. Show it\nchanged 4. Demo it\n\nhint: accept is the user's command\n";
+
+  fn accepting_changes() -> SignOff {
+    SignOff {
+      waiting: Waiting::Changed(vec![String::from("Show it"), String::from("Demo it")]),
+      accept: args(&["accept", "--saga", "plan", "--yes"]),
+      reject: None,
+    }
+  }
+
+  #[test]
+  fn changed_work_outranks_a_held_chapter_in_a_saga_still_read_whole() {
+    let shown = holding("Saga 2 free-form\nSaga 4 free-form\n");
+
+    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW)), Some(accepting_changes()));
+  }
+
+  #[test]
+  fn changed_work_outranks_a_complete_saga() {
+    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 gate\n"));
+
+    assert_eq!(sign_off("plan", &shown, &exited(1, CHANGED_PREVIEW)), Some(accepting_changes()));
+  }
+
+  fn pressed_tab() -> SagaTab {
+    tab("/a", "plan")
+  }
+
+  #[test]
+  fn a_press_runs_its_button_s_command_and_marks_the_saga_busy() {
+    let found = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), true);
+
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+    assert_eq!(found, Some((busy, args(&["verdict", "clean"]))));
+  }
+
+  #[test]
+  fn a_reject_press_runs_reject_s_command() {
+    let Some((_, command)) = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), false) else {
+      panic!("the reject press ran nothing")
+    };
+
+    assert_eq!(command, args(&["verdict", "dirty"]));
+  }
+
+  #[test]
+  fn a_second_press_while_the_first_command_runs_does_nothing() {
+    let Some((busy, _)) = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), true) else {
+      panic!("the first press ran nothing")
+    };
+
+    assert_eq!(press(&busy, &pressed_tab(), 7, &review_sign_off(), false), None);
+  }
+
+  #[test]
+  fn a_press_on_another_saga_runs_while_one_saga_is_busy() {
+    let Some((busy, _)) = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), true) else {
+      panic!("the first press ran nothing")
+    };
+
+    assert!(press(&busy, &tab("/a", "other"), 3, &review_sign_off(), true).is_some());
+  }
+
+  #[test]
+  fn reject_runs_nothing_where_no_reject_is_shown() {
+    let shown = SignOff { reject: None, ..review_sign_off() };
+
+    assert_eq!(press(&Busy::new(), &pressed_tab(), 7, &shown, false), None);
+  }
+
+  fn exited_busy(at: u64) -> Busy {
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: Some(at) });
+    busy
+  }
+
+  #[test]
+  fn the_buttons_stay_dimmed_through_a_poll_started_before_the_command_exited() {
+    assert_eq!(released(&exited_busy(5), 5), exited_busy(5));
+  }
+
+  #[test]
+  fn the_buttons_return_once_a_poll_started_after_the_command_exited_finishes() {
+    assert_eq!(released(&exited_busy(5), 6), Busy::new());
+  }
+
+  #[test]
+  fn a_command_still_running_keeps_its_saga_busy_through_any_poll() {
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+
+    assert_eq!(released(&busy, 9), busy);
+  }
+
+  #[test]
+  fn an_exited_command_is_stamped_with_the_last_poll_started() {
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+
+    assert_eq!(finished(&busy, &pressed_tab(), 5), exited_busy(5));
+  }
+
+  #[test]
+  fn a_failure_shows_on_the_saga_and_run_it_was_pressed_for() {
+    let failed = Run::Exited {
+      code: 1,
+      stdout: String::new(),
+      stderr: String::from("not yet: tests fail\n"),
+    };
+
+    assert_eq!(failure_for(&exited_busy(5), &pressed_tab(), 7, &failed), Some(String::from("not yet: tests fail")));
+    assert_eq!(failure_for(&exited_busy(5), &pressed_tab(), 8, &failed), None);
+    assert_eq!(failure_for(&exited_busy(5), &tab("/a", "other"), 7, &failed), None);
+  }
+
+  fn failed_run() -> Run {
+    Run::Exited {
+      code: 1,
+      stdout: String::new(),
+      stderr: String::from("not yet: tests fail\n"),
+    }
+  }
+
+  #[test]
+  fn a_command_finishing_after_its_saga_restarted_shows_no_failure() {
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+
+    assert_eq!(completed(&busy, &pressed_tab(), Some(8), 5, &failed_run()), (exited_busy(5), None));
+  }
+
+  #[test]
+  fn a_command_finishing_on_the_run_it_was_pressed_on_shows_its_failure() {
+    let mut busy = Busy::new();
+    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+
+    assert_eq!(completed(&busy, &pressed_tab(), Some(7), 5, &failed_run()), (exited_busy(5), Some(String::from("not yet: tests fail"))));
+  }
+
+  #[test]
+  fn ctrl_p_opens_no_switcher_while_the_sign_off_dialog_is_open() {
+    assert_eq!(toggled_switcher(None, true, 0), None);
+  }
+
+  #[test]
+  fn ctrl_p_opens_the_switcher_on_its_first_selection_otherwise() {
+    assert_eq!(toggled_switcher(None, false, 2), Some(2));
+  }
+
+  #[test]
+  fn ctrl_p_closes_an_open_switcher() {
+    assert_eq!(toggled_switcher(Some(1), false, 0), None);
+  }
+
+  #[test]
+  fn an_accept_preview_refusing_after_the_saga_read_whole_shows_its_refusal() {
+    let shown = holding("Saga 2 free-form\n");
+    let refused = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: String::from("saga: chapter 2 is missing\n"),
+    };
+
+    assert_eq!(previewed(shown, &refused), View::Refused(String::from("saga: chapter 2 is missing")));
+  }
+
+  #[test]
+  fn an_accept_preview_that_refuses_nothing_keeps_the_view() {
+    let shown = holding("Saga 2 free-form\n");
+
+    assert_eq!(previewed(shown.clone(), &exited(1, CHANGED_PREVIEW)), shown);
+  }
+
+  #[test]
+  fn an_edit_saga_accept_refuses_shows_no_buttons() {
+    let shown = holding("Saga 2 free-form\n");
+    let refused = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: String::from("saga: chapter 2 is missing"),
+    };
+
+    assert_eq!(sign_off("plan", &shown, &refused), None);
+  }
+
+  #[test]
+  fn a_complete_saga_is_accepted_by_dropping_it_and_cannot_be_rejected() {
+    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 gate\n"));
+
+    let found = sign_off("plan", &shown, &exited(0, NOTHING_CHANGED));
+
+    let expected = SignOff {
+      waiting: Waiting::Complete,
+      accept: args(&["drop", "plan"]),
+      reject: None,
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn a_running_saga_with_nothing_held_or_changed_waits_on_no_one() {
+    let shown = view(exited(1, "Saga\n  active  1. Write it\n"), exited(0, CURRENT), exited(1, "Saga 1 gate\n"));
+
+    assert_eq!(sign_off("plan", &shown, &exited(0, NOTHING_CHANGED)), None);
+  }
+
+  fn review_sign_off() -> SignOff {
+    SignOff {
+      waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
+      accept: args(&["verdict", "clean"]),
+      reject: Some(args(&["verdict", "dirty"])),
+    }
+  }
+
+  #[test]
+  fn tab_moves_the_focus_to_the_other_button_and_wraps() {
+    let shown = review_sign_off();
+
+    assert_eq!(focus_moved(Focus::Accept, &shown), Focus::Reject);
+    assert_eq!(focus_moved(Focus::Reject, &shown), Focus::Accept);
+  }
+
+  #[test]
+  fn the_focus_stays_on_accept_when_no_reject_is_shown() {
+    let shown = SignOff { reject: None, ..review_sign_off() };
+
+    assert_eq!(focus_moved(Focus::Accept, &shown), Focus::Accept);
+  }
+
+  #[test]
+  fn ctrl_enter_opens_the_sign_off_dialog_only_while_accept_shows_and_no_command_runs() {
+    let shown = review_sign_off();
+
+    assert!(opens_sign_off(Some(&shown), false));
+    assert!(!opens_sign_off(Some(&shown), true));
+    assert!(!opens_sign_off(None, false));
+  }
+
+  #[test]
+  fn a_failed_button_shows_its_first_line_of_stderr() {
+    let failed = Run::Exited {
+      code: 1,
+      stdout: String::from("ignored\n"),
+      stderr: String::from("not yet: tests fail\nmore\n"),
+    };
+
+    assert_eq!(button_failure(&failed), Some(String::from("not yet: tests fail")));
+  }
+
+  #[test]
+  fn a_failed_button_with_no_stderr_shows_its_first_line_of_output() {
+    assert_eq!(button_failure(&exited(1, "not yet: 2 findings open\nnext: fix\n")), Some(String::from("not yet: 2 findings open")));
+  }
+
+  #[test]
+  fn a_button_whose_command_succeeds_shows_no_failure() {
+    assert_eq!(button_failure(&exited(0, "passed chapter 2\n")), None);
+  }
+
+  #[test]
+  fn the_sign_off_dialog_names_what_waits() {
+    assert_eq!(sign_off_title(&Waiting::Held { number: 17, goal: String::from("Push") }), "HELD CHAPTER 17");
+    assert_eq!(sign_off_title(&Waiting::Changed(vec![String::from("Push")])), "CHANGED CHAPTERS");
+    assert_eq!(sign_off_title(&Waiting::Complete), "COMPLETE");
+  }
+
+  #[test]
+  fn the_shortcuts_dialog_lists_ctrl_enter() {
+    assert!(shortcuts().iter().any(|shortcut| shortcut.keys == "Ctrl+Enter"));
   }
 }
