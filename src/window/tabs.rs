@@ -260,7 +260,8 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
       }
       let preview = run(sagas, project, &commands[3]);
       let key = |number: usize| read_key(project, &saga.name, number);
-      let accept_key = read_accept_key(project, &saga.name);
+      // A drop request takes the drop key in place of the accept key, since the two never wait at once.
+      let accept_key = read_accept_key(project, &saga.name, &preview);
       let waiting = SignOffs {
         target: sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),
         rows: row_sign_offs(&saga.name, &saga_view, &preview, &key),

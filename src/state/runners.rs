@@ -46,6 +46,10 @@ pub(crate) fn forget_runner(_guard: &fs::File, name: &str, pid: u32) {
   }
 }
 
+pub(crate) fn has_live_runners(name: &str) -> bool {
+  read_runners(name).runner.iter().any(alive)
+}
+
 // Stops every recorded runner still alive as the process it was, then removes the record.
 pub(crate) fn stop_runners(name: &str) {
   for runner in read_runners(name).runner.iter().filter(|runner| alive(runner)) {

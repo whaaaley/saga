@@ -116,6 +116,11 @@ pub(crate) fn accept(chosen: Option<String>, flags: AcceptFlags) -> Outcome {
   let binding = match proposed {
     Proposal::Clean => {
       check_run(&name, flags.run.as_deref())?;
+      if let Some(reason) = pending_drop_reason(&name) {
+        println!("drop requested: {}", reason);
+        print_lines(hint_lines(ACCEPT_HINT, &[]));
+        return Ok(1);
+      }
       println!("nothing to accept");
       print_lines(hint_lines(ACCEPT_HINT, &[]));
       return Ok(0);

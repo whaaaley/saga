@@ -391,6 +391,8 @@ impl SagaWindow {
       busy: self.busy.contains_key(&tab),
       on_press,
       names: signing_off(&sign_off.waiting),
+      title: None,
+      labels: button_labels(&sign_off.waiting),
       row: None,
     })
   }
@@ -408,6 +410,8 @@ impl SagaWindow {
         busy,
         on_press,
         names: None,
+        title: None,
+        labels: button_labels(&sign_off.waiting),
         row: Some(number),
       };
       (number, buttons)
@@ -421,7 +425,11 @@ impl SagaWindow {
       Some(_) => return div().flex_1().into_any_element(),
       None => (self.empty.clone(), None),
     };
-    let buttons = self.sign_off_buttons(true, cx);
+    let mut buttons = self.sign_off_buttons(true, cx);
+    let reason = match self.shown_sign_off() {
+      Some((_, SignOff { waiting: Waiting::Drop(reason), .. })) => Some(reason),
+      _ => None,
+    };
     let (status, current, complete, held) = match view {
       View::NotFound => return centered(SEARCH_PATH, MUTED, "saga not found".into()),
       View::NoSaga => return centered(SEARCH_PATH, MUTED, "no saga is started".into()),
@@ -432,7 +440,15 @@ impl SagaWindow {
       }
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
-    let list = step_list(&status.chapters, self.row_buttons(cx));
+    let mut rows = self.row_buttons(cx);
+    // A drop request sits inline on the active step's row, naming the saga it drops and why, never in the band.
+    if let (Some(reason), Some(mut taken)) = (&reason, buttons.take_if(|_| reason.is_some())) {
+      taken.title = Some(format!("Drop {}: reason \"{}\"", status.name, reason));
+      taken.row = Some(active_number(&status, complete));
+      taken.names = None;
+      rows.push((active_number(&status, complete), taken));
+    }
+    let list = step_list(&status.chapters, rows);
     let area = self.list.area("list", list).flex_1();
     let band = BandInput {
       current: current.as_deref(),
@@ -441,8 +457,9 @@ impl SagaWindow {
       mark: active_mark(&status, complete),
       buttons,
       failure,
+      dropping: reason.is_some(),
     };
-    saga_view(header(&status, complete, held), area, band_view(band, &self.band))
+    saga_view(header(&status, complete, held, reason.is_some()), area, band_view(band, &self.band))
   }
 }
 
@@ -512,7 +529,7 @@ impl Render for SagaWindow {
     if let (Some(focus), Some((_, sign_off)), Some(buttons)) = (self.signing, self.shown_sign_off(), self.sign_off_buttons(false, cx)) {
       let lines = match &sign_off.waiting {
         Waiting::Changed(goals) => goals.clone(),
-        Waiting::Broken => vec![String::from("drop the saga and start it again")],
+        Waiting::Drop(reason) => vec![reason.clone()],
         Waiting::Held { goal, .. } => vec![goal.clone()],
         Waiting::Complete => self.tabs.tabs.get(self.tabs.shown).map(|tab| vec![tab.saga.clone()]).unwrap_or_default(),
       };

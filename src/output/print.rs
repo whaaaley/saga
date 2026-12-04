@@ -136,7 +136,10 @@ pub(crate) fn next_action(chapter: &Chapter, open: bool, beside: bool) -> String
   let texts = &chapter.texts;
   let (written, built_in) = match (&chapter.check, open) {
     (Check::Verdict {}, true) => (&texts.next_dirty, "fix each open finding, then run saga resolve <k> for it"),
-    (Check::Verdict {}, false) if chapter.by_user => (&texts.next, "show the user the work, then run saga advance, which holds this step for the user's sign-off"),
+    (Check::Verdict {}, false) if chapter.by_user => (
+      &texts.next,
+      "run saga advance now, which holds this step and puts Accept and Reject on its row in the window, then show the user the work and stop",
+    ),
     (Check::Verdict {}, false) if beside => (&texts.next_review, "run saga review in the background, then run saga current to work the other active step while the reviewer reads"),
     (Check::Verdict {}, false) => (&texts.next_review, "run saga review, which hands the work to your reviewer and waits for its unlock"),
     (Check::Command { .. } | Check::File { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
