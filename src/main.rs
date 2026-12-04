@@ -2030,39 +2030,7 @@ fn list() -> Outcome {
 }
 
 // The library `saga init` copies, each folder's files in name order, as this repository holds them.
-const LIBRARY: [(&str, &str); 31] = [
-  ("chapters/bugfix.toml", include_str!("../chapters/bugfix.toml")),
-  ("chapters/commit.toml", include_str!("../chapters/commit.toml")),
-  ("chapters/contract.toml", include_str!("../chapters/contract.toml")),
-  ("chapters/demo.toml", include_str!("../chapters/demo.toml")),
-  ("chapters/design.toml", include_str!("../chapters/design.toml")),
-  ("chapters/feature.toml", include_str!("../chapters/feature.toml")),
-  ("chapters/plan.toml", include_str!("../chapters/plan.toml")),
-  ("chapters/polish.toml", include_str!("../chapters/polish.toml")),
-  ("chapters/probe.toml", include_str!("../chapters/probe.toml")),
-  ("chapters/prove.toml", include_str!("../chapters/prove.toml")),
-  ("chapters/push.toml", include_str!("../chapters/push.toml")),
-  ("chapters/review.toml", include_str!("../chapters/review.toml")),
-  ("chapters/saga-create-sign-off.toml", include_str!("../chapters/saga-create-sign-off.toml")),
-  ("chapters/saga-create-write.toml", include_str!("../chapters/saga-create-write.toml")),
-  ("chapters/saga-refactor-edit.toml", include_str!("../chapters/saga-refactor-edit.toml")),
-  ("chapters/saga-refactor-list.toml", include_str!("../chapters/saga-refactor-list.toml")),
-  ("chapters/saga-refactor-sign-off.toml", include_str!("../chapters/saga-refactor-sign-off.toml")),
-  ("chapters/screens.toml", include_str!("../chapters/screens.toml")),
-  ("chapters/tdd.toml", include_str!("../chapters/tdd.toml")),
-  ("chapters/try.toml", include_str!("../chapters/try.toml")),
-  ("chapters/tweak.toml", include_str!("../chapters/tweak.toml")),
-  ("chapters/ui-feature.toml", include_str!("../chapters/ui-feature.toml")),
-  ("chapters/ui-tweak.toml", include_str!("../chapters/ui-tweak.toml")),
-  ("chapters/untangle-land.toml", include_str!("../chapters/untangle-land.toml")),
-  ("chapters/untangle-plan.toml", include_str!("../chapters/untangle-plan.toml")),
-  ("chapters/untangle-replay.toml", include_str!("../chapters/untangle-replay.toml")),
-  ("chapters/untangle-snapshot.toml", include_str!("../chapters/untangle-snapshot.toml")),
-  ("sagas/release.toml", include_str!("../sagas/release.toml")),
-  ("sagas/saga-create.toml", include_str!("../sagas/saga-create.toml")),
-  ("sagas/saga-refactor.toml", include_str!("../sagas/saga-refactor.toml")),
-  ("sagas/untangle.toml", include_str!("../sagas/untangle.toml")),
-];
+include!(concat!(env!("OUT_DIR"), "/library.rs"));
 
 fn init() -> Outcome {
   for folder in ["chapters", "sagas"] {
