@@ -135,8 +135,15 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     running: Some(attempt),
     ..state
   };
-  write_state(&name, &open_beside(&saga, issued))?;
+  let (opened, held_steps, published) = hold_user_gates(&name, &saga, open_beside(&saga, issued));
+  write_state(&name, &opened)?;
+  if !held_steps.is_empty() {
+    record(&name, &held_events(&held_steps));
+  }
   drop(guard);
+  for (number, _) in &held_steps {
+    println!("held step {}: by user", number);
+  }
 
   let brief = brief(&saga, number, &id);
   if let Some(mut released) = child.stdin.take() {
@@ -204,7 +211,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     }
     Err(problem) => warn(problem),
   }
-  if receipt.keyless {
+  if receipt.keyless || !published {
     return Err(String::from(NO_KEY_FOLDER));
   }
   Ok(receipt.waiter)

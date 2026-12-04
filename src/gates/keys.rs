@@ -14,6 +14,59 @@ pub(crate) fn hold(name: &str, saga: &Saga, state: State, reason: String) -> (St
   (State { held: all, ..state }, published)
 }
 
+// Holds every user gate the state has made active, in the same write, so its Accept and Reject show the moment it is
+// reached and the agent only shows the user the work; it returns each held step's number and goal, and whether every
+// key was published.
+pub(crate) fn hold_user_gates(name: &str, saga: &Saga, state: State) -> (State, Vec<(usize, String)>, bool) {
+  let mut state = state;
+  let mut held_steps = Vec::new();
+  let mut published = true;
+  while !state.complete && state.fixing.is_none() && state.entry.is_some() && saga.chapter.get(state.at).is_some_and(|chapter| chapter.by_user) {
+    held_steps.push((state.at + 1, saga.chapter[state.at].goal.clone()));
+    let (held, keyed) = hold(name, saga, record_rounds(keep_findings(state)), String::from("by user"));
+    published &= keyed;
+    state = step(saga, held);
+  }
+  // A step opened beside a running review is held the same way, its entry's next step or the next met entry opening
+  // in its place.
+  let by_user = |other: &Active| other.fixing.is_none() && index_of(saga, &other.entry, other.inner).is_some_and(|index| saga.chapter[index].by_user);
+  let waiting = |state: &State| state.others.iter().position(by_user);
+  while let Some(place) = waiting(&state) {
+    let other = state.others.remove(place);
+    let index = index_of(saga, &other.entry, other.inner).unwrap_or_default();
+    held_steps.push((index + 1, saga.chapter[index].goal.clone()));
+    let mut held = Held {
+      id: other.entry.clone(),
+      inner: other.inner,
+      reason: String::from("by user"),
+      key: String::new(),
+      work: other.worked.clone(),
+    };
+    published &= publish_key(name, saga, &mut held);
+    state.held.push(held);
+    let entry = saga.entries.iter().position(|found| found.id == other.entry).unwrap_or_default();
+    if other.inner + 1 < saga.entries[entry].count {
+      state.others.push(fresh_active(saga, entry, other.inner + 1));
+    } else {
+      // A held entry counts as worked past, as `step` records it, so the next opening never picks it again.
+      state.passed.push(passed_entry(saga, entry));
+      state = open_beside(saga, state);
+    }
+  }
+  (state, held_steps, published)
+}
+
+pub(crate) fn held_events(held_steps: &[(usize, String)]) -> Vec<String> {
+  held_steps.iter().map(|(number, goal)| format!("Step {} held: {}", number, goal)).collect()
+}
+
+// The outcome with a `held step <n>: by user` line for each user gate it held, so the command that reached them says so.
+pub(crate) fn with_held_lines(outcome: String, held_steps: &[(usize, String)]) -> String {
+  let mut lines = vec![outcome];
+  lines.extend(held_steps.iter().map(|(number, _)| format!("held step {}: by user", number)));
+  lines.join("\n")
+}
+
 // The one unlock function every gate goes through, under the lock its caller holds: it finds the pending attempt or
 // held chapter whose key hashes to the id's, applies its gate's outcome and leaves a receipt in one state write, or
 // replays the receipt an earlier unlock with that key left.

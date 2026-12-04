@@ -2190,8 +2190,8 @@ check = { kind = "agent" }
   #[test]
   fn list_leaves_out_a_saga_with_a_broken_seal_and_keeps_its_neighbor() {
     let project = Project::new();
-    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
-    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"file\", path = \"x\" }\n");
+    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"file\", path = \"x\" }\n");
     project.saga(&["start", "one"]);
     project.saga(&["start", "two"]);
     let state = project.read(".saga/state/one.toml");
@@ -2207,13 +2207,13 @@ check = { kind = "agent" }
   #[test]
   fn list_leaves_out_a_saga_whose_file_is_gone_or_declares_no_current_version() {
     let project = Project::new();
-    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
-    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"file\", path = \"x\" }\n");
+    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"file\", path = \"x\" }\n");
     project.saga(&["start", "one"]);
     project.saga(&["start", "two"]);
     fs::remove_file(project.root.join("sagas/one.toml")).unwrap();
-    project.write("sagas/two.toml", "name = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
-    project.write("sagas/three.toml", "version = 1\nname = \"Three\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
+    project.write("sagas/two.toml", "name = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"file\", path = \"x\" }\n");
+    project.write("sagas/three.toml", "version = 1\nname = \"Three\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"file\", path = \"x\" }\n");
     project.saga(&["start", "three"]);
 
     let run = project.saga(&["list"]);
@@ -3033,16 +3033,47 @@ mod held {
     use super::*;
 
     #[test]
-    fn advance_holds_a_user_step_without_a_clean_verdict_and_unlocks_the_next() {
+    fn a_user_step_is_held_the_moment_it_is_reached_and_unlocks_the_next() {
       let project = Project::new();
       project.write("sagas/shown.toml", USER_THEN_FILE);
-      project.saga(&["start", "shown"]);
 
-      let run = project.saga(&["advance"]);
+      let run = project.saga(&["start", "shown"]);
 
       assert_eq!(run.code, 0);
       assert!(run.text.starts_with("held step 1: by user\n"), "{}", run.text);
       assert!(run.text.contains("goal: Write the done file"));
+      assert!(status_line(&project, "shown", 1).starts_with("  held   "));
+    }
+
+    #[test]
+    fn consecutive_user_steps_are_each_held_when_reached() {
+      let project = Project::new();
+      let saga = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Show one\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Show two\"\ncheck = { kind = \"user\" }\n";
+      project.write("sagas/two.toml", saga);
+
+      let run = project.saga(&["start", "two"]);
+
+      assert!(run.text.starts_with("held step 1: by user\nheld step 2: by user\n"), "{}", run.text);
+      assert!(status_line(&project, "two", 2).starts_with("  held   "));
+    }
+
+    #[test]
+    fn advance_on_a_user_step_left_active_holds_it_and_each_user_step_after() {
+      let project = Project::new();
+      let files = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Show one\"\ncheck = { kind = \"file\", path = \"one\" }\n\n[[step]]\ngoal = \"Show two\"\ncheck = { kind = \"file\", path = \"two\" }\n";
+      project.write("sagas/two.toml", files);
+      project.saga(&["start", "two"]);
+      let users = files
+        .replace("{ kind = \"file\", path = \"one\" }", "{ kind = \"user\" }")
+        .replace("{ kind = \"file\", path = \"two\" }", "{ kind = \"user\" }");
+      project.write("sagas/two.toml", &users);
+      assert_eq!(project.accept_yes(&[]).code, 0);
+
+      let run = project.saga(&["advance"]);
+
+      assert!(run.text.starts_with("held step 1: by user\nheld step 2: by user\n"), "{}", run.text);
+      assert!(status_line(&project, "two", 1).starts_with("  held   "));
+      assert!(status_line(&project, "two", 2).starts_with("  held   "));
     }
 
     #[test]
@@ -3050,7 +3081,6 @@ mod held {
       let project = Project::new();
       project.write("sagas/shown.toml", USER_THEN_FILE);
       project.saga(&["start", "shown"]);
-      project.saga(&["advance"]);
 
       let run = project.saga(&["unlock", &project.held_key(), "approve"]);
 
@@ -3100,7 +3130,6 @@ by = "user"
       project.write("sagas/shown.toml", FILE_THEN_USER);
       project.write("done.txt", "");
       project.saga(&["start", "shown"]);
-      project.saga(&["advance"]);
 
       let run = project.saga(&["advance"]);
 
@@ -3114,8 +3143,7 @@ by = "user"
       let project = Project::new();
       project.write("chapters/pair.toml", PAIR);
       project.write("sagas/wrapper.toml", PAIR_THEN_LAST);
-      project.saga(&["start", "wrapper"]);
-      assert!(project.saga(&["advance"]).text.starts_with("held step 1: by user\n"));
+      assert!(project.saga(&["start", "wrapper"]).text.starts_with("held step 1: by user\n"));
       assert!(status_line(&project, "wrapper", 2).starts_with("  active "));
       project.write("done.txt", "");
 
@@ -7109,7 +7137,6 @@ mod hints {
   fn held(project: &Project) {
     project.write("sagas/held.toml", USER_REVIEW);
     assert_eq!(project.saga(&["start", "held"]).code, 0);
-    assert_eq!(project.saga(&["advance"]).code, 0);
     project.write("done.txt", "");
   }
 
@@ -7288,7 +7315,7 @@ mod hints {
   }
 
   #[test]
-  fn the_library_demo_step_hints_at_the_users_sign_off() {
+  fn the_library_demo_step_is_held_for_the_user_once_started() {
     let project = Project::new();
     project.saga(&["init"]);
     project.saga(&["start", "chapters/demo.toml"]);
@@ -7296,7 +7323,7 @@ mod hints {
     let run = project.saga(&["current"]);
 
     let expected = format!(
-      "hint: this step waits on the user's own sign-off, given with the window's buttons\n{}next: run saga advance now, which holds this step and puts Accept and Reject on its row in the window, then show the user the work and stop\n",
+      "hint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key\n{}next: tell the user these steps wait on them, then stop\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
@@ -7697,13 +7724,14 @@ mod gates {
 
     #[test]
     fn a_hold_makes_an_existing_open_key_folder_private() {
-      let project = started("signed", SIGNED);
+      let project = Project::new();
+      project.write("sagas/signed.toml", SIGNED);
       let root = fs::canonicalize(&project.root).unwrap();
       let folder = project.state_home().join("saga/unlock").join(root.strip_prefix("/").unwrap()).join("signed");
       fs::create_dir_all(&folder).unwrap();
       fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
 
-      project.saga(&["advance"]);
+      project.saga(&["start", "signed"]);
 
       assert!(!project.held_key().is_empty());
       assert_eq!(fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
@@ -7744,9 +7772,10 @@ mod gates {
 
     #[test]
     fn a_hold_without_a_key_folder_is_written_and_exits_2() {
-      let project = started("signed", SIGNED);
+      let project = Project::new();
+      project.write("sagas/signed.toml", SIGNED);
 
-      let output = project.command(&["advance"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
+      let output = project.command(&["start", "signed"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
       let run = Run::from(output);
 
       assert_eq!(run.code, 2, "{}", run.text);
@@ -7825,9 +7854,10 @@ mod gates {
 
     #[test]
     fn without_xdg_state_home_the_key_lives_under_home() {
-      let project = started("signed", SIGNED);
+      let project = Project::new();
+      project.write("sagas/signed.toml", SIGNED);
 
-      let output = project.command(&["advance"]).env_remove("XDG_STATE_HOME").env("HOME", project.root.join("home")).output().unwrap();
+      let output = project.command(&["start", "signed"]).env_remove("XDG_STATE_HOME").env("HOME", project.root.join("home")).output().unwrap();
 
       assert_eq!(output.status.code(), Some(0));
       assert!(project.key_files().is_empty());
@@ -7850,8 +7880,9 @@ mod gates {
 
     #[test]
     fn after_a_hold_without_its_key_later_commands_warn_and_work_goes_on() {
-      let project = started("signed", SIGNED);
-      project.command(&["advance"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
+      let project = Project::new();
+      project.write("sagas/signed.toml", SIGNED);
+      project.command(&["start", "signed"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
       project.write("done.txt", "");
 
       let later = Run::from(project.command(&["advance"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap());
@@ -8860,7 +8891,6 @@ mod needs {
     fn a_hold_skips_the_entry_needing_it_and_activates_the_next_met_one() {
       let project = started(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE), entry("c", Some("[]"), FILE)]);
 
-      project.saga(&["advance"]);
       let status = project.saga(&["status"]);
 
       assert_eq!(status.code, 1, "{}", status.text);
@@ -8873,7 +8903,6 @@ mod needs {
     fn without_needs_a_hold_moves_on_to_the_next_entry_as_before() {
       let project = started(&[entry("a", None, USER), entry("b", None, FILE)]);
 
-      project.saga(&["advance"]);
       let status = project.saga(&["status"]);
 
       assert!(status.text.contains("  active  2. Work b\n"), "{}", status.text);
@@ -9003,6 +9032,30 @@ mod needs {
 
       assert!(status.contains("  active  1. Work a\n"), "{}", status);
       assert!(status.contains("  active  2. Work b\n"), "{}", status);
+    }
+
+    #[test]
+    fn a_user_step_opened_beside_a_review_is_already_held() {
+      let project = started(&[entry("a", None, REVIEW), entry("b", Some("[]"), USER)]);
+      let saga = env!("CARGO_BIN_EXE_saga");
+      project.write(".during", &format!("'{}' status > during-status.txt", saga));
+
+      project.review("approve");
+
+      let status = project.read("during-status.txt");
+      assert!(status.contains("  held    2. Work b\n"), "{}", status);
+    }
+
+    #[test]
+    fn a_user_step_held_beside_a_review_without_a_key_folder_ends_the_review_with_2() {
+      let project = started(&[entry("a", None, REVIEW), entry("b", Some("[]"), USER)]);
+      project.write(".answer", "approve");
+
+      let output = project.command(&["review"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
+      let run = Run::from(output);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(project.saga(&["status"]).text.contains("  held    2. Work b\n"));
     }
 
     #[test]
@@ -9193,8 +9246,6 @@ mod needs {
     fn a_written_need_through_another_written_need_is_blocked_by_the_first_hold() {
       let project = started(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE), entry("c", Some(r#"["b"]"#), FILE)]);
 
-      project.saga(&["advance"]);
-
       assert!(project.saga(&["status"]).text.contains("  blocked 3. Work c (needs 1)\n"));
     }
 
@@ -9202,7 +9253,6 @@ mod needs {
     fn a_superseded_hold_unblocks_the_entries_needing_it() {
       let fixer = "[[step]]\nid = \"fix\"\nneeds = []\ngoal = \"Work fix\"\ncheck = { kind = \"file\", path = \"Cargo.toml\" }\nresolves = \"a\"\n".to_string();
       let project = started(&[entry("a", None, USER), fixer, entry("b", Some(r#"["a"]"#), FILE)]);
-      project.saga(&["advance"]);
 
       project.saga(&["advance"]);
 
@@ -9221,7 +9271,6 @@ mod needs {
       );
       project.saga(&["start", "deps"]);
 
-      project.saga(&["advance"]);
       let mid = project.saga(&["status"]);
       project.saga(&["advance"]);
       let after = project.saga(&["status"]);

@@ -25,12 +25,13 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
   }
 
   let chapter = &saga.chapter[state.at];
-  let number = state.at + 1;
   if state.fixing.is_none() && chapter.by_user {
-    let (held, published) = hold(&name, &saga, record_rounds(keep_findings(state)), String::from("by user"));
-    let written = write_state(&name, &step(&saga, held))?;
-    record(&name, &[format!("Step {} held: {}", number, chapter.goal)]);
-    println!("held step {}: by user", number);
+    let (held, held_steps, published) = hold_user_gates(&name, &saga, state);
+    let written = write_state(&name, &held)?;
+    record(&name, &held_events(&held_steps));
+    for (number, _) in &held_steps {
+      println!("held step {}: by user", number);
+    }
     print_saga(&saga, &written, &name)?;
     return if published { Ok(0) } else { Err(String::from(NO_KEY_FOLDER)) };
   }
@@ -75,8 +76,8 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
   if receipt.code == 2 {
     return Err(receipt.outcome);
   }
-  if !receipt.outcome.starts_with("passed ") {
-    println!("{}", receipt.outcome);
+  for line in receipt.outcome.lines().filter(|line| !line.starts_with("passed ")) {
+    println!("{}", line);
   }
   // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
   match load(&name) {
