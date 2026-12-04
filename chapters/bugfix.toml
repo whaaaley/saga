@@ -2,18 +2,22 @@ name = "Bug fix"
 
 [[step]]
 goal = "Reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed"
+# Why: a test that fails first proves the bug is real and the fix is what makes it pass.
 check = { kind = "command", run = "scripts/check lint && ! scripts/check test" }
 
 [[step]]
-goal = "Review the reproducing tests with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+goal = "Review the reproducing tests with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches a test that would pass with the bug still in place.
 check = { kind = "agent" }
 
 [[step]]
 goal = "Fix each bug until format, lint and tests pass"
+# Why: the fix lands only once every check holds, the reproducing tests included.
 check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
 [[step]]
-goal = "Review the fix with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+goal = "Review the fix with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches a fix that hides the symptom rather than the cause.
 check = { kind = "agent" }
 
 [[step]]

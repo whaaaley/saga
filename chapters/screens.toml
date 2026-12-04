@@ -2,8 +2,10 @@ name = "Screens"
 
 [[step]]
 goal = "Screenshot the running app into .saga/screens/, one per state the design draws"
-check = { kind = "command", run = "test -n \"$(find .saga/screens -newer \"$SAGA_STATE\" -type f -print -quit)\"" }
+# Why: screenshots of the running app show what the user will really see.
+check = { kind = "command", run = "test -n \"$(find .saga/screens -newer \"$SAGA_STATE\" -type f -size +0 -print -quit)\"" }
 
 [[step]]
-goal = "Compare each screenshot in .saga/screens/ with its design in .saga/design/ with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+goal = "Compare each screenshot in .saga/screens/ with its design in .saga/design/ with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches where the built screens drift from the design.
 check = { kind = "agent" }

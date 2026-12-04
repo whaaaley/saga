@@ -2,5 +2,6 @@ name = "Push"
 
 [[step]]
 goal = "Push and watch the release run until its checks pass and a release exists for the head commit"
+# Why: the work is released only once the release run passes for the commit pushed.
 check = { kind = "command", run = "head=$(git rev-parse HEAD) && test \"$(gh run list --commit \"$head\" --json conclusion -q 'length > 0 and all(.[]; .conclusion == \"success\")')\" = true && test \"$(gh release view --json targetCommitish -q .targetCommitish)\" = \"$head\"" }
 next = "push the branch, watch its release run with gh run watch until it passes, then run saga advance"

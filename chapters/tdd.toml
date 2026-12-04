@@ -2,16 +2,20 @@ name = "Test-driven"
 
 [[step]]
 goal = "Write tests for the behavior as README.md states it, formatted and lint-clean, which fail until it exists"
+# Why: tests that fail first prove they check the behavior the contract states.
 check = { kind = "command", run = "scripts/check lint && ! scripts/check test" }
 
 [[step]]
-goal = "Review the tests with one reviewer, back and forth, until it comes back clean"
+goal = "Review the tests with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches a test that would pass without the behavior.
 check = { kind = "agent" }
 
 [[step]]
 goal = "Implement the behavior until format, lint and tests pass"
+# Why: the behavior is done only once every check holds, the new tests included.
 check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
 [[step]]
-goal = "Review the implementation with one reviewer, back and forth, until it comes back clean"
+goal = "Review the implementation with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches code that passes the tests but misses the contract.
 check = { kind = "agent" }

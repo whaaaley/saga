@@ -2,8 +2,10 @@ name = "Plan"
 
 [[step]]
 goal = "Fold the plan into PLAN.md: what will be built, its files in the tree, and each new decision with what it rejected"
-check = { kind = "command", run = "test PLAN.md -nt \"$SAGA_STATE\"" }
+# Why: the plan is written down before work starts, so its decisions can be reviewed.
+check = { kind = "command", run = "test PLAN.md -nt \"$SAGA_STATE\" && grep -q . PLAN.md" }
 
 [[step]]
-goal = "Review PLAN.md with one reviewer, fixing each finding it returns and marking it with saga resolve, until no concerns are left"
+goal = "Review PLAN.md with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches a decision whose rejected alternative was never weighed.
 check = { kind = "agent" }
