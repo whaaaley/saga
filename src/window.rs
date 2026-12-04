@@ -499,6 +499,20 @@ fn active_rounds(status: &Status) -> Vec<(usize, usize)> {
   status.chapters.iter().filter(|line| line.label == Label::Active).map(|line| (line.number, line.rounds)).collect()
 }
 
+// Only the latest round counts, since an earlier round's findings are kept as they were left.
+fn open_findings(status: &Status) -> Vec<(usize, usize)> {
+  let latest = |line: &ChapterLine| {
+    let start = line.steps.iter().rposition(|step| step.label == StepLabel::Round).unwrap_or(0);
+    line.steps[start..].iter().filter(|step| step.label == StepLabel::Open).count()
+  };
+  status.chapters.iter().filter(|line| line.label == Label::Active).map(|line| (line.number, latest(line))).collect()
+}
+
+// Whether a step active in both polls had open findings and now has none.
+fn findings_cleared(before: &[(usize, usize)], now: &[(usize, usize)]) -> bool {
+  now.iter().any(|(number, open)| *open == 0 && before.iter().any(|(was, earlier)| was == number && *earlier > 0))
+}
+
 // Whether a step active in both polls is on a later review round now.
 fn rounds_rose(before: &[(usize, usize)], now: &[(usize, usize)]) -> bool {
   now.iter().any(|(number, round)| before.iter().any(|(was, earlier)| was == number && round > earlier))
@@ -764,6 +778,8 @@ struct Seen {
   // Chapters whose steps have all passed, and each active step's number with its review round.
   chapters: usize,
   rounds: Vec<(usize, usize)>,
+  // Each active step's number with the findings still open in its latest round.
+  open: Vec<(usize, usize)>,
 }
 
 // One saga run, so a restart under the same name is a different run with its own memory and bell.
@@ -810,7 +826,7 @@ fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&SagaTab>) ->
         } else if now.lifecycle == Lifecycle::Complete {
         } else if now.chapters > before.chapters {
           dings.push(Ding::Chapter);
-        } else if now.passed > before.passed || rounds_rose(&before.rounds, &now.rounds) {
+        } else if now.passed > before.passed || rounds_rose(&before.rounds, &now.rounds) || findings_cleared(&before.open, &now.open) {
           dings.push(Ding::Step);
         }
         if now.held > before.held {
@@ -1902,6 +1918,7 @@ fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
           held: held_count(status),
           chapters: chapters_done(status),
           rounds: active_rounds(status),
+          open: open_findings(status),
         }),
         _ => None,
       };
@@ -3792,6 +3809,7 @@ run = 42
       held,
       chapters: 0,
       rounds: Vec::new(),
+      open: Vec::new(),
     })
   }
 
@@ -3996,6 +4014,7 @@ run = 42
 
     let expected = Seen {
       rounds: vec![(3, 1)],
+      open: vec![(3, 0)],
       ..seen(Lifecycle::InProgress, 1, 2).unwrap_or_else(|| unreachable!())
     };
     assert_eq!(found, listing_of(vec![(plan_run(7), Some(expected))]));
@@ -4027,6 +4046,78 @@ run = 42
     let (known, _) = noticed(&Notices::default(), &poll_of("Saga\n  passed  1. Write it\n  active  2. Show it\n  locked  3. Ship it\n"), None);
 
     let (_, dings) = noticed(&known, &poll_of("Saga\n  passed  1. Write it\n  passed  2. Show it\n  active  3. Ship it\n"), None);
+
+    assert_eq!(dings, vec![Ding::Step]);
+  }
+
+  // Step 59's real status reads while its round 3 findings were resolved one at a time.
+  const ROUND_OPEN: &str = r#"Tweaks
+  active  59. Reproduce and fix: the user heard no step ding when a review round ended, then heard one once the next step began; find from the window's real polls which read saw which state, prove the cause in a failing test, then fix it (round 4)
+    round 1
+    fixed   1. .saga/refactor-saga-run.toml:109: The requested investigation and fix are not present to review. The working tree is clean, the latest commit changes only round-text sizing, and the sound tests already existed before this step. Provide the real poll sequence showing the delayed transition, a regression that fails on the diagnosed behavior, and the corresponding fix before requesting approval.
+    round 2
+    fixed   1. .saga/refactor-saga-run.toml:109: The previous finding remains unresolved: no poll evidence, new regression or sound fix is present. The working tree is still clean and HEAD remains the round-text sizing commit. Complete the investigation and provide the failing-first test and fix before requesting another review.
+    round 3
+    open    1. src/window.rs:4049: The regression uses invented status strings rather than the requested real poll evidence. It tests resolving findings, which is distinct from a review ending; its active step also lacks the round-2 suffix expected after the first rejection. Capture which actual reads preceded and followed the missed sound, then reproduce that sequence before concluding this new trigger fixes the reported delay.
+    open    2. src/window.rs:502: `open_findings` counts every open finding under every active step, including immutable kept rounds. An old kept open finding can prevent the count reaching zero forever; with two active reviews, resolving one review’s last finding also produces no sound while the other has findings. Track live findings per step and round, and test both boundaries instead of using a saga-wide zero transition.
+"#;
+  const ROUND_ONE_FIXED: &str = r#"Tweaks
+  active  59. Reproduce and fix: the user heard no step ding when a review round ended, then heard one once the next step began; find from the window's real polls which read saw which state, prove the cause in a failing test, then fix it (round 4)
+    round 1
+    fixed   1. .saga/refactor-saga-run.toml:109: The requested investigation and fix are not present to review. The working tree is clean, the latest commit changes only round-text sizing, and the sound tests already existed before this step. Provide the real poll sequence showing the delayed transition, a regression that fails on the diagnosed behavior, and the corresponding fix before requesting approval.
+    round 2
+    fixed   1. .saga/refactor-saga-run.toml:109: The previous finding remains unresolved: no poll evidence, new regression or sound fix is present. The working tree is still clean and HEAD remains the round-text sizing commit. Complete the investigation and provide the failing-first test and fix before requesting another review.
+    round 3
+    open    1. src/window.rs:4049: The regression uses invented status strings rather than the requested real poll evidence. It tests resolving findings, which is distinct from a review ending; its active step also lacks the round-2 suffix expected after the first rejection. Capture which actual reads preceded and followed the missed sound, then reproduce that sequence before concluding this new trigger fixes the reported delay.
+    fixed   2. src/window.rs:502: `open_findings` counts every open finding under every active step, including immutable kept rounds. An old kept open finding can prevent the count reaching zero forever; with two active reviews, resolving one review’s last finding also produces no sound while the other has findings. Track live findings per step and round, and test both boundaries instead of using a saga-wide zero transition.
+"#;
+  const ROUND_FIXED: &str = r#"Tweaks
+  active  59. Reproduce and fix: the user heard no step ding when a review round ended, then heard one once the next step began; find from the window's real polls which read saw which state, prove the cause in a failing test, then fix it (round 4)
+    round 1
+    fixed   1. .saga/refactor-saga-run.toml:109: The requested investigation and fix are not present to review. The working tree is clean, the latest commit changes only round-text sizing, and the sound tests already existed before this step. Provide the real poll sequence showing the delayed transition, a regression that fails on the diagnosed behavior, and the corresponding fix before requesting approval.
+    round 2
+    fixed   1. .saga/refactor-saga-run.toml:109: The previous finding remains unresolved: no poll evidence, new regression or sound fix is present. The working tree is still clean and HEAD remains the round-text sizing commit. Complete the investigation and provide the failing-first test and fix before requesting another review.
+    round 3
+    fixed   1. src/window.rs:4049: The regression uses invented status strings rather than the requested real poll evidence. It tests resolving findings, which is distinct from a review ending; its active step also lacks the round-2 suffix expected after the first rejection. Capture which actual reads preceded and followed the missed sound, then reproduce that sequence before concluding this new trigger fixes the reported delay.
+    fixed   2. src/window.rs:502: `open_findings` counts every open finding under every active step, including immutable kept rounds. An old kept open finding can prevent the count reaching zero forever; with two active reviews, resolving one review’s last finding also produces no sound while the other has findings. Track live findings per step and round, and test both boundaries instead of using a saga-wide zero transition.
+"#;
+
+  #[test]
+  fn resolving_a_rounds_last_open_finding_dings_step() {
+    let (known, _) = noticed(&Notices::default(), &poll_of(ROUND_ONE_FIXED), None);
+
+    let (_, dings) = noticed(&known, &poll_of(ROUND_FIXED), None);
+
+    assert_eq!(dings, vec![Ding::Step]);
+  }
+
+  #[test]
+  fn resolving_a_finding_while_others_stay_open_plays_nothing() {
+    let (known, _) = noticed(&Notices::default(), &poll_of(ROUND_OPEN), None);
+
+    let (_, dings) = noticed(&known, &poll_of(ROUND_ONE_FIXED), None);
+
+    assert_eq!(dings, Vec::new());
+  }
+
+  #[test]
+  fn an_earlier_rounds_open_finding_does_not_hold_back_the_ding() {
+    let before = "Saga\n  active  1. Review it  round 2\n    round 1\n    open    1. a.rs:1: kept\n    round 2\n    open    1. a.rs:2: live\n";
+    let after = "Saga\n  active  1. Review it  round 2\n    round 1\n    open    1. a.rs:1: kept\n    round 2\n    fixed   1. a.rs:2: live\n";
+    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
+
+    let (_, dings) = noticed(&known, &poll_of(after), None);
+
+    assert_eq!(dings, vec![Ding::Step]);
+  }
+
+  #[test]
+  fn one_of_two_active_steps_clearing_its_findings_dings_while_the_other_has_some() {
+    let before = "Saga\n  active  1. Review one\n    round 1\n    open    1. a.rs:1: first\n  active  2. Review two\n    round 1\n    open    1. b.rs:1: second\n";
+    let after = "Saga\n  active  1. Review one\n    round 1\n    fixed   1. a.rs:1: first\n  active  2. Review two\n    round 1\n    open    1. b.rs:1: second\n";
+    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
+
+    let (_, dings) = noticed(&known, &poll_of(after), None);
 
     assert_eq!(dings, vec![Ding::Step]);
   }
