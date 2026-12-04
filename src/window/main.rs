@@ -655,7 +655,7 @@ impl SagaWindow {
 fn main() {
   let args: Vec<String> = env::args().skip(1).collect();
   if args == ["--license"] {
-    print!("{}", INTER_LICENSE);
+    print!("{}\n{}", INTER_LICENSE, PHOSPHOR_LICENSE);
     exit(0);
   }
   let projects = match projects(&args) {
