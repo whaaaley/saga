@@ -3,7 +3,7 @@
 use crate::components::chapter_row::{clipped, mark_glyph, mark_word};
 use crate::components::scroll::Scroll;
 use crate::components::sign_off::{SignOffButtons, band_buttons};
-use crate::{BLUE, COLUMN_GAP, Current, GLYPH_SIZE, GREEN, INSET, LABEL_WIDTH, LINE, MUTED, Mark, NUMBER_WIDTH, RED, TEXT, band};
+use crate::{BLUE, COLUMN_GAP, Current, GLYPH_SIZE, GREEN, INSET, LABEL_WIDTH, LINE, MUTED, Mark, NUMBER_WIDTH, RED, TEXT, band, band_rows};
 use gpui::{FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb};
 
 pub struct BandInput<'a> {
@@ -28,7 +28,9 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
   if let Some(failure) = failure {
     listed.push((String::from("dirty"), failure));
   }
-  let rows = listed.into_iter().enumerate().map(|(index, (label, value))| {
+  let names = buttons.as_ref().and_then(|buttons| buttons.names.clone());
+  let first = if current.is_some() { Some(active) } else { None };
+  let rows = band_rows(listed, first, names).into_iter().map(|(label, shown_number, value)| {
     let marked = match mark {
       Some(mark) if label == "gate" => Some(mark),
       _ => None,
@@ -38,7 +40,6 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       "state" => (rgb(GREEN), rgb(GREEN)),
       _ => (rgb(MUTED), rgb(TEXT)),
     };
-    let shown_number = if index == 0 && current.is_some() { active.to_string() } else { String::new() };
     div()
       .w_full()
       .flex()

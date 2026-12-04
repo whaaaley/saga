@@ -235,6 +235,29 @@ pub(crate) fn previewed(view: View, preview: &Run) -> View {
   }
 }
 
+// The band row naming the held step the sign-off buttons act on, as its number and goal.
+pub(crate) fn signing_off(waiting: &Waiting) -> Option<(usize, String)> {
+  let Waiting::Held { number, goal } = waiting else { return None };
+  Some((*number, goal.clone()))
+}
+
+// The band's rows as label, number and value: the active step's number on its first row, and a sign-off row first,
+// numbered with the held step it names.
+pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>, names: Option<(usize, String)>) -> Vec<(String, String, String)> {
+  let mut rows = Vec::new();
+  if let Some((number, goal)) = names {
+    rows.push((String::from("signs off"), number.to_string(), goal));
+  }
+  for (index, (label, value)) in listed.into_iter().enumerate() {
+    let number = match active {
+      Some(active) if index == 0 => active.to_string(),
+      _ => String::new(),
+    };
+    rows.push((label, number, value));
+  }
+  rows
+}
+
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
@@ -355,6 +378,36 @@ mod tests {
 
     assert!(rows.iter().any(|(_, value)| value.contains("Show the user (by user)")), "{:?}", rows);
     assert!(rows.iter().any(|(_, value)| value == "tell the user these chapters wait on them, then stop"), "{:?}", rows);
+  }
+
+  #[test]
+  fn sign_off_buttons_on_a_held_step_name_it_in_the_band() {
+    let waiting = Waiting::Held {
+      number: 9,
+      goal: String::from("Show the user"),
+    };
+
+    assert_eq!(signing_off(&waiting), Some((9, String::from("Show the user"))));
+  }
+
+  #[test]
+  fn a_sign_off_row_carries_the_held_number_and_the_gate_row_keeps_the_active_one() {
+    let listed = vec![(String::from("gate"), String::from("checking")), (String::from("next"), String::from("work"))];
+
+    let rows = band_rows(listed, Some(10), Some((9, String::from("Show the user"))));
+
+    let expected = vec![
+      (String::from("signs off"), String::from("9"), String::from("Show the user")),
+      (String::from("gate"), String::from("10"), String::from("checking")),
+      (String::from("next"), String::new(), String::from("work")),
+    ];
+    assert_eq!(rows, expected);
+  }
+
+  #[test]
+  fn sign_off_buttons_on_changed_steps_or_a_complete_saga_add_no_band_row() {
+    assert_eq!(signing_off(&Waiting::Changed(vec![String::from("Write it")])), None);
+    assert_eq!(signing_off(&Waiting::Complete), None);
   }
 
   #[test]

@@ -14,6 +14,8 @@ pub struct SignOffButtons {
   // While a button's command runs, both show dimmed and take no clicks.
   pub busy: bool,
   pub on_press: Pressed,
+  // The band row naming what Accept and Reject act on, when that is not the active step.
+  pub names: Option<(usize, String)>,
 }
 
 fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
