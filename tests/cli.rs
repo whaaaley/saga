@@ -4856,7 +4856,7 @@ mod init {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("sagas/{}.toml", name))).unwrap()
   }
 
-  const LIBRARY: [&str; 17] = [
+  const LIBRARY: [&str; 18] = [
     "bugfix",
     "commit",
     "contract",
@@ -4874,6 +4874,7 @@ mod init {
     "tweak",
     "ui-feature",
     "ui-tweak",
+    "untangle",
   ];
 
   #[test]
