@@ -2,7 +2,7 @@
 // findings under it.
 
 use crate::{
-  BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, RED, ROBOT_PATH, SPINNER_PATH,
+  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH,
   Step, StepLabel, TEXT, UNCHECKED_PATH, locked,
 };
 use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
@@ -19,7 +19,7 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
   let shown = match chapter.label {
     Label::Passed => glyph(CHECKED_PATH, rgb(GREEN).into()).into_any_element(),
     Label::Locked => glyph(UNCHECKED_PATH, locked()).into_any_element(),
-    Label::Held => glyph(HELD_PATH, rgb(RED).into()).into_any_element(),
+    Label::Held => glyph(HELD_PATH, rgb(AMBER).into()).into_any_element(),
     Label::Superseded => glyph(HELD_PATH, locked()).into_any_element(),
     Label::Blocked => glyph(LOCK_PATH, locked()).into_any_element(),
     Label::Active => glyph(SPINNER_PATH, rgb(BLUE).into())
@@ -34,7 +34,7 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
     Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
     Label::Locked => (locked(), locked()),
-    Label::Held => (rgb(RED).into(), rgb(RED).into()),
+    Label::Held => (rgb(AMBER).into(), rgb(AMBER).into()),
     Label::Superseded | Label::Blocked => (locked(), locked()),
   };
   let mut text = div().flex_1().min_w(px(0.)).text_color(goal).child(chapter.goal.clone());
@@ -55,7 +55,7 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
       let (color, weight) = match state {
         Label::Passed => (Hsla::from(rgb(GREEN)), FontWeight::NORMAL),
         Label::Active => (rgb(TEXT).into(), FontWeight::SEMIBOLD),
-        Label::Held => (rgb(RED).into(), FontWeight::NORMAL),
+        Label::Held => (rgb(AMBER).into(), FontWeight::NORMAL),
         _ => (rgb(MUTED).into(), FontWeight::NORMAL),
       };
       (number.to_string(), label.clone(), color, weight)
