@@ -1728,7 +1728,7 @@ impl SagaWindow {
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
     let rows = status.chapters.iter().flat_map(|chapter| std::iter::once(row(chapter)).chain(chapter.steps.iter().map(step_row)));
-    let list = div().size_full().flex().flex_col().px(px(INSET)).pb_2().child(div().flex_1()).children(rows);
+    let list = div().size_full().flex().flex_col().pb_2().child(div().flex_1()).children(rows);
     let area = self.list.area("list", list).flex_1();
     div()
       .flex_1()
