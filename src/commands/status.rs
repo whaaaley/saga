@@ -1,0 +1,169 @@
+use crate::*;
+
+pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
+  let names = match chosen {
+    Some(name) => {
+      check_started(&name)?;
+      vec![name]
+    }
+    None => started()?,
+  };
+  if names.is_empty() {
+    return Err(String::from(NO_SAGA));
+  }
+
+  // Work an agent can still do outranks work waiting on the user, which outranks none.
+  let mut lifecycles = Vec::new();
+  for (index, name) in names.iter().enumerate() {
+    let (saga, state) = load(name)?;
+    if marks {
+      print_marks(&saga, &state, name);
+    } else {
+      if index > 0 {
+        println!();
+      }
+      print_status(&saga, &state);
+    }
+    lifecycles.push(lifecycle(&state));
+  }
+  if lifecycles.contains(&Lifecycle::InProgress) {
+    return Ok(1);
+  }
+  if lifecycles.contains(&Lifecycle::Held) {
+    return Ok(3);
+  }
+  Ok(0)
+}
+
+// One line per chapter naming its gate, a held chapter's being the user's, whose key alone opens it.
+pub(crate) fn print_marks(saga: &Saga, state: &State, name: &str) {
+  let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+  for (index, chapter) in saga.chapter.iter().enumerate() {
+    let mark = match &chapter.check {
+      _ if held.contains(&index) || chapter.by_user => "user",
+      Check::Verdict {} => "agent",
+      Check::Command { .. } | Check::File { .. } => "command",
+    };
+    println!("{} {} {}", name, index + 1, mark);
+  }
+}
+
+pub(crate) fn print_status(saga: &Saga, state: &State) {
+  let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+  let waits = waiting(saga, state);
+  let list = actives(state);
+  let mut labeled = 0;
+  println!("{}", saga.name);
+  for (place, entry) in saga.entries.iter().enumerate() {
+    let worked_past = is_worked_past(state, &entry.id);
+    let active = list.iter().find(|active| active.entry == entry.id);
+    let blocked = is_blocked(state, entry, &waits[place]);
+    let focused = active.map(|found| focus(saga, state.clone(), &found.entry));
+    if let Some(group) = &entry.group {
+      labeled += 1;
+      println!("chapter {}: {}", labeled, group);
+    }
+    for (index, chapter) in saga.chapter.iter().enumerate().skip(entry.first).take(entry.count) {
+      let replaced = state.superseded.iter().find(|record| index_of(saga, &record.id, record.inner) == Some(index));
+      if let Some(record) = replaced {
+        let by = saga.entries.iter().find(|found| found.id == record.by).map_or(0, |found| found.first + found.count);
+        println!("  superseded {}. {} (by {})", index + 1, chapter.goal, by);
+        continue;
+      }
+      let inner = index - entry.first;
+      let label = match active {
+        _ if held.contains(&index) => "held",
+        _ if worked_past => "passed",
+        Some(found) if inner < found.inner => "passed",
+        Some(found) if inner == found.inner => "active",
+        None if blocked => "blocked",
+        _ => "locked",
+      };
+      let shown = focused.as_ref().unwrap_or(state);
+      let needs = if label == "blocked" { needs_suffix(&waits[place]) } else { String::new() };
+      let rounds = round_suffix(saga, shown, index, label);
+      let resolves = resolves_suffix(saga, state, entry, index);
+      println!("  {:<7} {}. {}{}{}{}", label, index + 1, chapter.goal, rounds, resolves, needs);
+      if label == "active" {
+        print_steps(chapter, shown);
+      }
+      for round in state.kept.iter().filter(|round| index_of(saga, &round.id, round.inner) == Some(index)) {
+        print_round(round.round, &round.findings);
+      }
+      if label == "active" && !shown.findings.is_empty() {
+        print_round(shown.rejected, &shown.findings);
+      }
+    }
+  }
+  if lifecycle(state) == Lifecycle::Complete {
+    println!("complete");
+  }
+}
+
+pub(crate) fn print_round(round: usize, findings: &[Finding]) {
+  println!("    round {}", round);
+  for (number, finding) in findings.iter().enumerate() {
+    println!("    {:<7} {}. {}", if finding.resolved { "fixed" } else { "open" }, number + 1, finding.text);
+  }
+}
+
+// ` (round <k>)` on the active chapter past its first round, ` (<k> rounds)` on a chapter worked past in more than one,
+// and always one of them on a goal that itself ends like one, so a reader taking off one suffix keeps the whole goal.
+pub(crate) fn round_suffix(saga: &Saga, state: &State, index: usize, label: &str) -> String {
+  let goal = &saga.chapter[index].goal;
+  let forced = ends_like_rounds(goal);
+  if label == "active" {
+    if state.rejected == 0 && !forced {
+      return String::new();
+    }
+    return format!(" (round {})", state.rejected + 1);
+  }
+  let found = state.rounds.iter().find(|record| index_of(saga, &record.id, record.inner) == Some(index));
+  match found {
+    Some(record) => format!(" ({} rounds)", record.rounds),
+    None if forced => String::from(" (1 rounds)"),
+    None => String::new(),
+  }
+}
+
+// ` (resolves <n>, ...)` on a resolving entry's last chapter, naming the chapters its passing superseded.
+pub(crate) fn resolves_suffix(saga: &Saga, state: &State, entry: &Entry, index: usize) -> String {
+  if index + 1 != entry.first + entry.count {
+    return String::new();
+  }
+  let mut numbers: Vec<usize> = state
+    .superseded
+    .iter()
+    .filter(|record| record.by == entry.id)
+    .filter_map(|record| index_of(saga, &record.id, record.inner))
+    .map(|found| found + 1)
+    .collect();
+  if numbers.is_empty() {
+    return String::new();
+  }
+  numbers.sort();
+  let listed: Vec<String> = numbers.iter().map(|number| number.to_string()).collect();
+  format!(" (resolves {})", listed.join(", "))
+}
+
+// Whether text ends in ` (round <k>)` or ` (<k> rounds)`, as a round suffix does.
+pub(crate) fn ends_like_rounds(text: &str) -> bool {
+  let Some((_, suffix)) = text.rsplit_once(" (") else { return false };
+  let Some(inside) = suffix.strip_suffix(')') else { return false };
+  let counted = inside.strip_prefix("round ").or_else(|| inside.strip_suffix(" rounds"));
+  counted.is_some_and(|count| count.parse::<usize>().is_ok())
+}
+
+pub(crate) fn print_steps(chapter: &Chapter, state: &State) {
+  let Some(running) = state.fixing else { return };
+  for (index, step) in chapter.steps.iter().enumerate() {
+    let label = if index < running {
+      "done"
+    } else if index == running {
+      "active"
+    } else {
+      "locked"
+    };
+    println!("    {:<7} {}", label, step.goal);
+  }
+}

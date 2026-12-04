@@ -22,5 +22,5 @@ path = "src/main.rs"
 
 [[bin]]
 name = "saga-window"
-path = "src/window.rs"
+path = "src/window/main.rs"
 required-features = ["window"]

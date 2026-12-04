@@ -1,0 +1,1104 @@
+use crate::*;
+
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) enum Label {
+  Passed,
+  Active,
+  Locked,
+  Held,
+  Superseded,
+  // An entry waiting on held chapters it needs, its goal carrying the note `needs <m>, <k>`.
+  Blocked,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct ChapterLine {
+  pub(crate) label: Label,
+  pub(crate) number: usize,
+  pub(crate) goal: String,
+  // The chapter this line starts, its number, label and state.
+  pub(crate) group: Option<(usize, String, Label)>,
+  // Its review rounds, 1 for a chapter worked in one round or not yet reviewed again.
+  pub(crate) rounds: usize,
+  pub(crate) steps: Vec<Step>,
+  // Which gate the chapter waits behind, from `saga status --marks`, or none when that listing named no such chapter.
+  pub(crate) mark: Option<Mark>,
+}
+
+// Who opens a chapter's gate: saga running its check, the saga's reviewer, or the user.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(crate) enum Mark {
+  Check,
+  Review,
+  User,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) enum StepLabel {
+  Done,
+  Active,
+  Locked,
+  // A finding of the review's last rejection, open or resolved.
+  Open,
+  Fixed,
+  // The heading of one review round's findings, kept under its chapter.
+  Round,
+}
+
+// One fix step `saga status` lists under the active chapter.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Step {
+  pub(crate) label: StepLabel,
+  pub(crate) goal: String,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Status {
+  pub(crate) name: String,
+  pub(crate) chapters: Vec<ChapterLine>,
+}
+
+#[derive(Debug, PartialEq, Default, Clone)]
+pub(crate) struct Current {
+  pub(crate) heading: String,
+  pub(crate) goal: String,
+  pub(crate) check: String,
+  // The gate decided right now, `check` or `review`, from the `running: ` line.
+  pub(crate) running: Option<String>,
+  pub(crate) open: Vec<String>,
+  pub(crate) held: Vec<String>,
+  // Each `blocked:` line of a held saga, a blocked entry's first chapter and the holds it needs.
+  pub(crate) blocked: Vec<String>,
+  // Every active chapter after the first, as `<n>. <goal>`, from the blocks after the first.
+  pub(crate) others: Vec<String>,
+  pub(crate) next: String,
+  // The review round once past the first, else 0.
+  pub(crate) round: usize,
+  // The running fix step's place and the step count, from the heading.
+  pub(crate) step: Option<(usize, usize)>,
+}
+
+// What running one saga command gave: its exit code and output, a saga that would not run or
+// ended on a signal, or no saga found at all.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Run {
+  Exited { code: i32, stdout: String, stderr: String },
+  Failed(String),
+  NotFound,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) enum View {
+  NotFound,
+  NoSaga,
+  Refused(String),
+  Saga { status: Status, current: Option<Box<Current>>, complete: bool, held: bool },
+}
+
+// The saga beside the window first, so one install keeps both the same version, then the PATH's.
+pub(crate) fn candidates(executable: &Path) -> Vec<PathBuf> {
+  let mut found = Vec::new();
+  if let Some(folder) = executable.parent() {
+    found.push(folder.join("saga"));
+  }
+  found.push(PathBuf::from("saga"));
+  found
+}
+
+pub(crate) fn run(sagas: &[PathBuf], project: &Path, args: &[String]) -> Run {
+  let command = args.join(" ");
+  for saga in sagas {
+    let output = match Command::new(saga).args(args).current_dir(project).output() {
+      Ok(output) => output,
+      Err(error) if error.kind() == ErrorKind::NotFound => continue,
+      Err(error) => return Run::Failed(format!("cannot run {}: {}", saga.display(), error)),
+    };
+    let Some(code) = output.status.code() else {
+      return Run::Failed(format!("{} {} ended on a signal", saga.display(), command));
+    };
+    return Run::Exited {
+      code,
+      stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+      stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    };
+  }
+  Run::NotFound
+}
+
+// A command's exit code and output, or the view to show in place of every other line.
+pub(crate) enum Output {
+  Printed(i32, String),
+  Shown(View),
+}
+
+pub(crate) fn output(run: Run) -> Output {
+  match run {
+    Run::NotFound => Output::Shown(View::NotFound),
+    Run::Failed(reason) => Output::Shown(View::Refused(reason)),
+    Run::Exited { code: 2, stderr, .. } => Output::Shown(View::Refused(stderr.trim().to_string())),
+    Run::Exited { code, stdout, .. } => Output::Printed(code, stdout),
+  }
+}
+
+pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
+  let (code, status) = match output(status) {
+    Output::Printed(code, text) => (code, text),
+    Output::Shown(view) => return view,
+  };
+  let current = match output(current) {
+    Output::Printed(_, text) => text,
+    Output::Shown(view) => return view,
+  };
+  let marks = match output(marks) {
+    Output::Printed(_, text) => text,
+    Output::Shown(view) => return view,
+  };
+  let parsed = parse_status(&status);
+  let marked = parse_marks(&marks);
+  let chapters = parsed
+    .chapters
+    .into_iter()
+    .map(|chapter| ChapterLine {
+      mark: marked.iter().find(|(number, _)| *number == chapter.number).map(|(_, mark)| *mark),
+      ..chapter
+    })
+    .collect();
+  View::Saga {
+    status: Status { chapters, ..parsed },
+    current: parse_current(&current).map(Box::new),
+    complete: code == 0,
+    held: code == 3,
+  }
+}
+
+// Each line of `saga status --marks` is the saga's name, the chapter's number and its gate, `check`, `review` or `user`.
+pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
+  let mut marks = Vec::new();
+  for line in text.lines() {
+    let mut words = line.rsplitn(3, ' ');
+    let (Some(mark), Some(number)) = (words.next(), words.next()) else { continue };
+    let mark = match mark {
+      "command" => Mark::Check,
+      "agent" => Mark::Review,
+      "user" => Mark::User,
+      _ => continue,
+    };
+    if let Ok(number) = number.parse() {
+      marks.push((number, mark));
+    }
+  }
+  marks
+}
+
+// Each chapter line is two spaces, a label padded to seven characters, a space, `<n>. ` and the goal,
+// and a `chapter <k>: <label>` line labels the chapter right under it.
+pub(crate) fn parse_status(text: &str) -> Status {
+  let mut lines = text.lines();
+  let name = lines.next().unwrap_or_default().to_string();
+  let mut chapters: Vec<ChapterLine> = Vec::new();
+  let mut group = None;
+  for line in lines {
+    if let Some(label) = chapter_heading(line) {
+      group = Some(label);
+    } else if let Some(step) = parse_step_line(line) {
+      if let Some(chapter) = chapters.last_mut() {
+        chapter.steps.push(step);
+      }
+    } else if let Some(mut chapter) = parse_chapter_line(line) {
+      chapter.group = group.take().map(|(number, label)| (number, label, Label::Locked));
+      chapters.push(chapter);
+    }
+  }
+  let starts: Vec<usize> = chapters.iter().enumerate().filter(|(_, line)| line.group.is_some()).map(|(index, _)| index).collect();
+  for (k, &start) in starts.iter().enumerate() {
+    let end = starts.get(k + 1).copied().unwrap_or(chapters.len());
+    let state = chapter_state(chapters[start..end].iter().map(|line| line.label.clone()));
+    if let Some(group) = chapters[start].group.as_mut() {
+      group.2 = state;
+    }
+  }
+  Status { name, chapters }
+}
+
+// A chapter is held once any step in it is held, passed once all are, active while one is, and locked otherwise.
+pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Label {
+  if labels.clone().any(|label| label == Label::Held) {
+    return Label::Held;
+  }
+  if labels.clone().all(|label| label == Label::Passed) {
+    return Label::Passed;
+  }
+  if labels.clone().any(|label| label == Label::Active) {
+    return Label::Active;
+  }
+  Label::Locked
+}
+
+// The number and label of a `chapter <k>: <label>` heading.
+pub(crate) fn chapter_heading(line: &str) -> Option<(usize, String)> {
+  let (number, label) = line.strip_prefix("chapter ")?.split_once(": ")?;
+  Some((number.parse().ok()?, String::from(label)))
+}
+
+pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
+  let rest = line.strip_prefix("  ")?;
+  if let Some(rest) = rest.strip_prefix("superseded ") {
+    return parse_superseded(rest);
+  }
+  let (label, rest) = rest.split_at_checked(8)?;
+  let label = match label.trim_end() {
+    "passed" => Label::Passed,
+    "active" => Label::Active,
+    "locked" => Label::Locked,
+    "held" => Label::Held,
+    "blocked" => Label::Blocked,
+    _ => return None,
+  };
+  let (number, written) = rest.split_once(". ")?;
+  if label == Label::Blocked {
+    return parse_blocked(number, written);
+  }
+  let (goal, rounds) = split_rounds(written);
+  Some(ChapterLine {
+    label,
+    number: number.parse().ok()?,
+    goal,
+    group: None,
+    rounds,
+    steps: Vec::new(),
+    mark: None,
+  })
+}
+
+// A superseded line ends ` (by <m>)`, which the window shows as the note `replaced by <m>`.
+pub(crate) fn parse_superseded(rest: &str) -> Option<ChapterLine> {
+  let (number, written) = rest.split_once(". ")?;
+  let (goal, by) = written.rsplit_once(" (by ")?;
+  let by = by.strip_suffix(')')?;
+  Some(ChapterLine {
+    label: Label::Superseded,
+    number: number.parse().ok()?,
+    goal: format!("{}  replaced by {}", goal, by),
+    group: None,
+    rounds: 1,
+    steps: Vec::new(),
+    mark: None,
+  })
+}
+
+// A blocked line ends ` (needs <m>, <k>)`, which the window shows as the note `needs <m>, <k>`.
+pub(crate) fn parse_blocked(number: &str, written: &str) -> Option<ChapterLine> {
+  let (goal, needs) = written.rsplit_once(" (needs ")?;
+  let needs = needs.strip_suffix(')')?;
+  Some(ChapterLine {
+    label: Label::Blocked,
+    number: number.parse().ok()?,
+    goal: format!("{}  needs {}", goal, needs),
+    group: None,
+    rounds: 1,
+    steps: Vec::new(),
+    mark: None,
+  })
+}
+
+// Takes a ` (round <k>)` or ` (<k> rounds)` suffix off a goal, giving the goal and its rounds.
+pub(crate) fn split_rounds(written: &str) -> (String, usize) {
+  let Some((goal, suffix)) = written.rsplit_once(" (") else {
+    return (String::from(written), 1);
+  };
+  let inside = suffix.strip_suffix(')').unwrap_or_default();
+  let counted = inside.strip_prefix("round ").or_else(|| inside.strip_suffix(" rounds"));
+  match counted.and_then(|count| count.parse().ok()) {
+    Some(rounds) => (String::from(goal), rounds),
+    None => (String::from(written), 1),
+  }
+}
+
+// A step line is four spaces, a label padded to seven characters, a space and the step's goal.
+pub(crate) fn parse_step_line(line: &str) -> Option<Step> {
+  let rest = line.strip_prefix("    ")?;
+  if rest.starts_with("round ") {
+    return Some(Step {
+      label: StepLabel::Round,
+      goal: String::from(rest),
+    });
+  }
+  let (label, goal) = rest.split_at_checked(8)?;
+  let label = match label.trim_end() {
+    "done" => StepLabel::Done,
+    "active" => StepLabel::Active,
+    "locked" => StepLabel::Locked,
+    "open" => StepLabel::Open,
+    "fixed" => StepLabel::Fixed,
+    _ => return None,
+  };
+  Some(Step { label, goal: String::from(goal) })
+}
+
+pub(crate) fn parse_current(text: &str) -> Option<Current> {
+  if text.trim() == "complete" {
+    return None;
+  }
+  let mut lines = text.lines();
+  let heading = lines.next().unwrap_or_default().to_string();
+  // Each further active step's block opens with the same `<name>: step ` its first line does.
+  let opening = heading.split_once(": step ").map(|(name, _)| format!("{}: step ", name));
+  let mut current = Current {
+    step: fix_step(&heading),
+    heading,
+    ..Current::default()
+  };
+  let mut further: Option<String> = None;
+  for line in lines {
+    if let Some(opening) = opening.as_ref().filter(|opening| line.starts_with(opening.as_str())) {
+      let place = line.trim_start_matches(opening.as_str());
+      further = place.split_once(" of ").map(|(number, _)| String::from(number));
+      continue;
+    }
+    if let Some(number) = &further {
+      if let Some(goal) = line.strip_prefix("goal: ") {
+        current.others.push(format!("{}. {}", number, goal));
+      }
+      continue;
+    }
+    if let Some(round) = line.strip_prefix("round: ") {
+      current.round = round.parse().unwrap_or_default();
+    } else if let Some(goal) = line.strip_prefix("goal: ") {
+      current.goal = goal.to_string();
+    } else if let Some(check) = line.strip_prefix("check: ") {
+      current.check = check.to_string();
+    } else if let Some(finding) = line.strip_prefix("finding: ") {
+      if let Some(open) = finding.strip_suffix(" (open)") {
+        current.open.push(open.to_string());
+      }
+    } else if let Some(running) = line.strip_prefix("running: ") {
+      current.running = Some(running.to_string());
+    } else if let Some(held) = line.strip_prefix("held: ") {
+      current.held.push(held.to_string());
+    } else if let Some(blocked) = line.strip_prefix("blocked: ") {
+      current.blocked.push(blocked.to_string());
+    } else if let Some(next) = line.strip_prefix("next: ") {
+      current.next = next.to_string();
+    }
+  }
+  Some(current)
+}
+
+// The `fix <k> of <m>` a heading ends with while a fix runs.
+pub(crate) fn fix_step(heading: &str) -> Option<(usize, usize)> {
+  let (_, place) = heading.rsplit_once(", fix ")?;
+  let (running, total) = place.split_once(" of ")?;
+  Some((running.parse().ok()?, total.parse().ok()?))
+}
+
+// The active chapter's number, or one past the last once no chapter is active, complete or held only.
+pub(crate) fn active_number(status: &Status, complete: bool) -> usize {
+  let active = status.chapters.iter().find(|chapter| chapter.label == Label::Active);
+  match active {
+    Some(chapter) if !complete => chapter.number,
+    _ => status.chapters.len() + 1,
+  }
+}
+
+// Whether a poll shows the saga started over, under another name or with its active chapter falling, so the list jumps
+// to the active chapter rather than gliding.
+pub(crate) fn restarted(before: &View, after: &View) -> bool {
+  let (View::Saga { status: was, complete: was_complete, .. }, View::Saga { status, complete, .. }) = (before, after) else {
+    return false;
+  };
+  status.name != was.name || active_number(status, *complete) < active_number(was, *was_complete)
+}
+
+pub(crate) fn ago(seconds: u64) -> String {
+  match seconds {
+    0..60 => "just now".into(),
+    60..3600 => format!("{}m ago", seconds / 60),
+    3600..86400 => format!("{}h ago", seconds / 3600),
+    _ => format!("{}d ago", seconds / 86400),
+  }
+}
+
+// Chapters whose steps have all passed, the steps before the first label counting as one.
+pub(crate) fn chapters_done(status: &Status) -> usize {
+  let mut done = 0;
+  let mut open = false;
+  for (index, line) in status.chapters.iter().enumerate() {
+    if index > 0 && line.group.is_some() {
+      done += usize::from(!open);
+      open = false;
+    }
+    open = open || line.label != Label::Passed;
+  }
+  done + usize::from(!status.chapters.is_empty() && !open)
+}
+
+pub(crate) fn active_rounds(status: &Status) -> Vec<(usize, usize)> {
+  status.chapters.iter().filter(|line| line.label == Label::Active).map(|line| (line.number, line.rounds)).collect()
+}
+
+pub(crate) fn passed_count(status: &Status) -> usize {
+  status.chapters.iter().filter(|chapter| chapter.label == Label::Passed).count()
+}
+
+pub(crate) fn eyebrow(status: &Status) -> String {
+  format!("{} OF {} PASSED", passed_count(status), status.chapters.len())
+}
+
+// The gate the band names: the active chapter's, or the user's while only held chapters are left.
+pub(crate) fn active_mark(status: &Status, complete: bool) -> Option<Mark> {
+  let active = active_number(status, complete);
+  let found = status.chapters.iter().find(|chapter| chapter.number == active).and_then(|chapter| chapter.mark);
+  let held = status.chapters.iter().any(|chapter| chapter.label == Label::Held);
+  if found.is_none() && held { Some(Mark::User) } else { found }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::components::header::segment_gaps;
+  use crate::fixtures::*;
+
+  #[test]
+  fn list_lines_read_as_each_saga_and_its_state() {
+    let found = super::listed("one complete run 1\nplan in progress run 1\n");
+
+    assert_eq!(found, vec![listed_saga("one", true), listed_saga("plan", false)]);
+  }
+
+  #[test]
+  fn a_passed_chapter_keeps_its_rounds_findings_under_their_heading() {
+    let chapters = parse_status("Saga\n  passed  1. Review it (2 rounds)\n    round 1\n    fixed   1. one\n  active  2. Write it\n").chapters;
+
+    let found: Vec<(StepLabel, String)> = chapters[0].steps.iter().map(|step| (step.label.clone(), step.goal.clone())).collect();
+    assert_eq!(found, vec![(StepLabel::Round, String::from("round 1")), (StepLabel::Fixed, String::from("1. one"))]);
+  }
+
+  #[test]
+  fn finding_lines_sit_under_the_active_chapter_as_open_or_fixed() {
+    let chapters = parse_status("Saga\n  active  1. Review it (round 2)\n    fixed   1. one\n    open    2. two\n").chapters;
+
+    let found: Vec<(StepLabel, String)> = chapters[0].steps.iter().map(|step| (step.label.clone(), step.goal.clone())).collect();
+    assert_eq!(found, vec![(StepLabel::Fixed, String::from("1. one")), (StepLabel::Open, String::from("2. two"))]);
+  }
+
+  #[test]
+  fn marks_lines_read_each_gate_by_chapter_number() {
+    let marks = parse_marks("my saga 1 command\nmy saga 2 agent\nmy saga 3 user\nmy saga 4 other\n");
+
+    assert_eq!(marks, vec![(1, Mark::Check), (2, Mark::Review), (3, Mark::User)]);
+  }
+
+  #[test]
+  fn a_view_gives_each_chapter_the_mark_its_number_has() {
+    let status = Run::Exited {
+      code: 1,
+      stdout: String::from("Saga\n  passed  1. Build\n  active  2. Review\n"),
+      stderr: String::new(),
+    };
+    let current = Run::Exited {
+      code: 0,
+      stdout: String::from("Saga: step 2 of 2\ngoal: Review\n"),
+      stderr: String::new(),
+    };
+    let marks = Run::Exited {
+      code: 1,
+      stdout: String::from("saga 1 command\nsaga 2 agent\n"),
+      stderr: String::new(),
+    };
+
+    let View::Saga { status, complete, .. } = view(status, current, marks) else { panic!("no saga view") };
+
+    let found: Vec<Option<Mark>> = status.chapters.iter().map(|chapter| chapter.mark).collect();
+    assert_eq!(found, vec![Some(Mark::Check), Some(Mark::Review)]);
+    assert_eq!(active_mark(&status, complete), Some(Mark::Review));
+  }
+
+  #[test]
+  fn status_reads_the_name_from_the_first_line() {
+    assert_eq!(parse_status(STATUS).name, "GPUI window");
+  }
+
+  #[test]
+  fn status_reads_each_chapter_label_number_and_goal() {
+    let chapters = parse_status(STATUS).chapters;
+
+    assert_eq!(
+      chapters,
+      vec![
+        ChapterLine {
+          label: Label::Passed,
+          number: 1,
+          goal: "Fold the plan".into(),
+          group: None,
+          rounds: 1,
+          steps: Vec::new(),
+          mark: None,
+        },
+        ChapterLine {
+          label: Label::Active,
+          number: 2,
+          goal: "Review the plan".into(),
+          group: None,
+          rounds: 1,
+          steps: Vec::new(),
+          mark: None,
+        },
+        ChapterLine {
+          label: Label::Locked,
+          number: 10,
+          goal: "Commit the work".into(),
+          group: None,
+          rounds: 1,
+          steps: Vec::new(),
+          mark: None,
+        },
+      ]
+    );
+  }
+
+  #[test]
+  fn status_skips_the_closing_complete_line() {
+    let text = "Done\n  passed  1. Only\ncomplete\n";
+
+    assert_eq!(parse_status(text).chapters.len(), 1);
+  }
+
+  #[test]
+  fn a_held_chapter_line_keeps_its_held_label_number_and_goal() {
+    let chapters = parse_status("Shown\n  passed  1. Write the done file\n  held    2. Show the user\n").chapters;
+
+    assert_eq!(chapters.len(), 2);
+    assert_eq!(format!("{:?}", chapters[1].label), "Held");
+    assert_eq!(chapters[1].number, 2);
+    assert_eq!(chapters[1].goal, "Show the user");
+  }
+
+  #[test]
+  fn a_blocked_chapter_line_keeps_its_label_and_shows_its_needs_as_a_note() {
+    let chapters = parse_status("Deps\n  held    1. Work a\n  blocked 2. Work b (needs 1, 3)\n").chapters;
+
+    assert_eq!(chapters[1].label, Label::Blocked);
+    assert_eq!(chapters[1].number, 2);
+    assert_eq!(chapters[1].goal, "Work b  needs 1, 3");
+  }
+
+  #[test]
+  fn a_current_with_two_blocks_reads_the_first_and_lists_the_others_goal() {
+    let text = "Deps: step 1 of 2\nrunning: review\ngoal: Work a\ncheck: an approving unlock from its opener\n\nhint: wait\nnext: wait for it\n\nDeps: step 2 of 2\ngoal: Work b\ncheck: file b.txt must exist\n\nhint: work\nnext: work b\n";
+
+    let current = parse_current(text).unwrap_or_default();
+
+    assert_eq!(current.goal, "Work a");
+    assert_eq!(current.next, "wait for it");
+    assert_eq!(current.others, vec![String::from("2. Work b")]);
+    assert_eq!(band(Some(&current), 2).last(), Some(&(String::from("also active"), String::from("2. Work b"))));
+  }
+
+  #[test]
+  fn a_held_list_line_is_read_as_held_rather_than_in_progress() {
+    let found = listed("shown held run 4\nother in progress run 5\n");
+
+    assert!(format!("{:?}", found[0]).to_lowercase().contains("held"), "{:?}", found[0]);
+    assert!(!format!("{:?}", found[1]).to_lowercase().contains("held"), "{:?}", found[1]);
+  }
+
+  #[test]
+  fn a_round_suffix_is_read_apart_from_the_goal() {
+    let chapters = parse_status(ROUNDS_STATUS).chapters;
+
+    assert_eq!(chapters[0].goal, "Write it");
+    assert_eq!(chapters[1].goal, "Review it");
+    assert_eq!(chapters[3].goal, "Show it");
+    assert!(format!("{:?}", chapters[0]).contains("rounds: 2"), "{:?}", chapters[0]);
+    assert!(format!("{:?}", chapters[1]).contains("rounds: 3"), "{:?}", chapters[1]);
+    assert!(format!("{:?}", chapters[3]).contains("rounds: 3"), "{:?}", chapters[3]);
+    assert!(format!("{:?}", chapters[2]).contains("rounds: 1"), "{:?}", chapters[2]);
+  }
+
+  #[test]
+  fn a_goal_ending_like_a_suffix_keeps_it_under_the_real_suffix() {
+    let chapters = parse_status("Saga\n  passed  1. Deliver (2 rounds) (1 rounds)\n  active  2. Ship (round 4) (round 1)\n").chapters;
+
+    assert_eq!(chapters[0].goal, "Deliver (2 rounds)");
+    assert_eq!(chapters[0].rounds, 1);
+    assert_eq!(chapters[1].goal, "Ship (round 4)");
+    assert_eq!(chapters[1].rounds, 1);
+  }
+
+  #[test]
+  fn step_lines_belong_in_order_to_the_chapter_above_them() {
+    let chapters = parse_status(ROUNDS_STATUS).chapters;
+    let shown = format!("{:?}", chapters[1]);
+    let at = |needle: &str| shown.find(needle).unwrap_or_else(|| panic!("{} missing from {}", needle, shown));
+
+    assert_eq!(chapters.len(), 4);
+    assert!(at("Done, goal: \"Reproduce it\"") < at("Active, goal: \"Fix it\""), "{}", shown);
+    assert!(at("Active, goal: \"Fix it\"") < at("Locked, goal: \"Ship the fix\""), "{}", shown);
+    assert!(format!("{:?}", chapters[2]).contains("steps: []"), "{:?}", chapters[2]);
+  }
+
+  #[test]
+  fn a_current_on_a_fix_step_keeps_its_heading_round_and_step_place() {
+    let current = parse_current("Saga: step 2 of 3, fix 2 of 3\nround: 3\ngoal: Fix it\ncheck: file fixed.txt must exist\nnext: work\n");
+    let shown = format!("{:?}", current);
+
+    assert!(shown.contains("heading: \"Saga: step 2 of 3, fix 2 of 3\""), "{}", shown);
+    assert!(shown.contains("round: 3"), "{}", shown);
+    assert!(shown.contains("step: Some((2, 3))"), "{}", shown);
+    assert!(shown.contains("goal: \"Fix it\""), "{}", shown);
+  }
+
+  #[test]
+  fn a_held_current_block_keeps_each_held_line() {
+    let current = parse_current(HELD_CURRENT);
+
+    assert!(format!("{:?}", current).contains("2. Show the user (by user)"), "{:?}", current);
+  }
+
+  #[test]
+  fn a_status_exiting_3_gives_a_view_apart_from_exit_1_over_the_same_held_rows() {
+    let exited = |code: i32| Run::Exited {
+      code,
+      stdout: String::from("Shown\n  passed  1. Write the done file\n  held    2. Show the user\n"),
+      stderr: String::new(),
+    };
+    let current = || Run::Exited {
+      code: 0,
+      stdout: String::from(HELD_CURRENT),
+      stderr: String::new(),
+    };
+
+    let held = view(exited(3), current(), unmarked());
+    let in_progress = view(exited(1), current(), unmarked());
+
+    assert_ne!(held, in_progress);
+  }
+
+  #[test]
+  fn a_chapter_heading_labels_the_step_under_it_with_its_number() {
+    let chapters = parse_status(GROUPED).chapters;
+
+    assert_eq!(chapters[1].group.clone().map(|(number, label, _)| (number, label)), Some((1, String::from("tests"))));
+  }
+
+  #[test]
+  fn a_chapter_with_a_held_step_is_held() {
+    assert_eq!(chapter_state([Label::Passed, Label::Held, Label::Locked].into_iter()), Label::Held);
+  }
+
+  #[test]
+  fn a_chapter_whose_steps_all_passed_is_passed() {
+    assert_eq!(chapter_state([Label::Passed, Label::Passed].into_iter()), Label::Passed);
+  }
+
+  #[test]
+  fn a_chapter_with_an_active_step_is_active() {
+    assert_eq!(chapter_state([Label::Passed, Label::Active, Label::Locked].into_iter()), Label::Active);
+  }
+
+  #[test]
+  fn a_chapter_not_yet_started_is_locked() {
+    assert_eq!(chapter_state([Label::Locked, Label::Locked].into_iter()), Label::Locked);
+  }
+
+  #[test]
+  fn a_chapter_under_no_group_line_has_no_label() {
+    let chapters = parse_status(GROUPED).chapters;
+
+    assert_eq!(chapters[0].group, None);
+    assert_eq!(chapters[2].group, None);
+  }
+
+  #[test]
+  fn a_group_line_is_not_read_as_a_chapter() {
+    assert_eq!(parse_status(GROUPED).chapters.len(), 3);
+  }
+
+  #[test]
+  fn segments_of_one_group_sit_closer_than_segments_across_groups() {
+    let mut status = parse_status(GROUPED);
+    status.chapters[1].group = Some((1, String::from("tests"), Label::Locked));
+
+    let gaps = segment_gaps(&status);
+
+    assert!(gaps[0] > gaps[1], "{:?}", gaps);
+  }
+
+  #[test]
+  fn current_reads_every_prefixed_line() {
+    let text = "Saga: step 2 of 3\nrunning: review\ngoal: Review it\ncheck: an approving unlock from its opener\nfinding: 1. too vague (open)\nnext: address it\n";
+
+    assert_eq!(
+      parse_current(text),
+      Some(Current {
+        heading: "Saga: step 2 of 3".into(),
+        goal: "Review it".into(),
+        check: "an approving unlock from its opener".into(),
+        running: Some("review".into()),
+        open: vec!["1. too vague".into()],
+        held: Vec::new(),
+        blocked: Vec::new(),
+        others: Vec::new(),
+        round: 0,
+        step: None,
+        next: "address it".into(),
+      })
+    );
+  }
+
+  #[test]
+  fn current_with_nothing_running_has_no_running_gate() {
+    let text = "Saga: step 1 of 3\ngoal: Write it\ncheck: file a.txt\nnext: work\n";
+
+    assert_eq!(
+      parse_current(text),
+      Some(Current {
+        heading: "Saga: step 1 of 3".into(),
+        goal: "Write it".into(),
+        check: "file a.txt".into(),
+        running: None,
+        open: Vec::new(),
+        held: Vec::new(),
+        blocked: Vec::new(),
+        others: Vec::new(),
+        round: 0,
+        step: None,
+        next: "work".into(),
+      })
+    );
+  }
+
+  #[test]
+  fn current_reading_complete_has_no_chapter() {
+    assert_eq!(parse_current("complete\n"), None);
+  }
+
+  #[test]
+  fn candidates_try_the_saga_beside_the_window_then_the_path() {
+    let found = candidates(Path::new("/opt/bin/saga-window"));
+
+    assert_eq!(found, vec![PathBuf::from("/opt/bin/saga"), PathBuf::from("saga")]);
+  }
+
+  #[test]
+  fn a_status_exiting_1_is_in_progress() {
+    let shown = view(exited(1, "Saga\n  active  1. Only\n"), exited(0, CURRENT), unmarked());
+
+    assert!(matches!(shown, View::Saga { complete: false, current: Some(_), .. }));
+  }
+
+  #[test]
+  fn a_current_exiting_2_shows_its_stderr() {
+    let broken = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: "sagas/two.toml is not a valid saga\n".into(),
+    };
+
+    assert_eq!(view(exited(1, "Saga\n  active  1. Only\n"), broken, unmarked()), View::Refused("sagas/two.toml is not a valid saga".into()));
+  }
+
+  #[test]
+  fn a_status_exiting_0_is_complete() {
+    let shown = view(exited(0, "Saga\n  passed  1. Only\ncomplete\n"), exited(0, "complete\n"), unmarked());
+
+    assert!(matches!(shown, View::Saga { complete: true, current: None, .. }));
+  }
+
+  #[test]
+  fn a_status_exiting_2_shows_its_stderr() {
+    let refused = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: "no saga is started\n".into(),
+    };
+
+    assert_eq!(view(refused, exited(2, ""), unmarked()), View::Refused("no saga is started".into()));
+  }
+
+  #[test]
+  fn a_saga_that_failed_to_run_shows_why() {
+    let failed = Run::Failed("cannot run /opt/bin/saga: permission denied".into());
+
+    assert_eq!(view(failed, Run::NotFound, unmarked()), View::Refused("cannot run /opt/bin/saga: permission denied".into()));
+  }
+
+  #[test]
+  fn run_reports_a_saga_that_exists_but_will_not_run() {
+    let folder = env::temp_dir().join(format!("saga-window-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let saga = folder.join("saga");
+    std::fs::write(&saga, "not a program").unwrap();
+
+    let ran = run(&[saga.clone(), PathBuf::from("saga")], &folder, &[String::from("status")]);
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(matches!(ran, Run::Failed(reason) if reason.starts_with("cannot run")));
+  }
+
+  #[test]
+  fn a_saga_that_will_not_run_is_not_found() {
+    assert_eq!(view(Run::NotFound, Run::NotFound, unmarked()), View::NotFound);
+  }
+
+  #[test]
+  fn a_rising_active_chapter_is_no_restart() {
+    assert!(!restarted(&polled(AT_2, ON_2), &polled(AT_3, ON_3)));
+  }
+
+  #[test]
+  fn an_unchanged_poll_is_no_restart() {
+    assert!(!restarted(&polled(AT_2, ON_2), &polled(AT_2, ON_2)));
+  }
+
+  #[test]
+  fn the_last_active_chapter_held_is_no_restart() {
+    let held_only = "Saga\n  passed  1. Write it\n  passed  2. Review it\n  held    3. Ship it\n";
+    let on_held = "Saga: held\nheld: 3. Ship it (by user)\nnext: tell the user these chapters wait on them, then stop\n";
+
+    assert!(!restarted(&polled(AT_3, ON_3), &view(exited(3, held_only), exited(0, on_held), unmarked())));
+  }
+
+  #[test]
+  fn a_falling_active_chapter_is_a_restart() {
+    assert!(restarted(&polled(AT_3, ON_3), &polled(AT_2, ON_2)));
+  }
+
+  #[test]
+  fn a_new_saga_name_is_a_restart() {
+    let other = AT_2.replacen("Saga", "Other", 1);
+
+    assert!(restarted(&polled(AT_2, ON_2), &polled(&other, ON_2)));
+  }
+
+  #[test]
+  fn a_refused_poll_on_either_side_is_no_restart() {
+    let refused = View::Refused("no saga is started".into());
+
+    assert!(!restarted(&polled(AT_2, ON_2), &refused));
+    assert!(!restarted(&refused, &polled(AT_2, ON_2)));
+  }
+
+  #[test]
+  fn a_complete_saga_reopened_by_a_new_chapter_is_no_restart() {
+    let done = "Saga\n  passed  1. Write it\n  passed  2. Review it\ncomplete\n";
+
+    assert!(!restarted(&polled(done, "complete\n"), &polled(AT_3, ON_3)));
+  }
+
+  #[test]
+  fn under_a_minute_is_just_now() {
+    assert_eq!(ago(59), "just now");
+  }
+
+  #[test]
+  fn a_minute_reads_in_minutes() {
+    assert_eq!(ago(60), "1m ago");
+  }
+
+  #[test]
+  fn under_an_hour_reads_in_minutes() {
+    assert_eq!(ago(3599), "59m ago");
+  }
+
+  #[test]
+  fn an_hour_reads_in_hours() {
+    assert_eq!(ago(3600), "1h ago");
+  }
+
+  #[test]
+  fn under_a_day_reads_in_hours() {
+    assert_eq!(ago(86399), "23h ago");
+  }
+
+  #[test]
+  fn a_day_reads_in_days() {
+    assert_eq!(ago(86400), "1d ago");
+  }
+
+  #[test]
+  fn a_list_line_ends_with_its_runs_id() {
+    let found = listed("one complete run 17\nmy plan in progress run 9\n");
+
+    assert_eq!(found.iter().map(|saga| (saga.name.as_str(), saga.run)).collect::<Vec<_>>(), vec![("one", 17), ("my plan", 9)]);
+    assert_eq!(found[0].lifecycle, Lifecycle::Complete);
+  }
+
+  #[test]
+  fn a_closed_tab_stays_closed_only_while_its_run_is_listed_or_its_project_unpolled() {
+    let closed = vec![(tab("/a", "same"), 5), (tab("/a", "restarted"), 5), (tab("/a", "dropped"), 5), (tab("/b", "unpolled"), 5)];
+    let mut same = listed_saga("same", false);
+    same.run = 5;
+    let mut restarted = listed_saga("restarted", false);
+    restarted.run = 6;
+    let found = vec![(PathBuf::from("/a"), vec![same, restarted])];
+
+    assert_eq!(still_closed(&closed, &found), vec![(tab("/a", "same"), 5), (tab("/b", "unpolled"), 5)]);
+  }
+
+  #[test]
+  fn the_eyebrow_counts_passed_of_total() {
+    assert_eq!(eyebrow(&parse_status(AT_3)), "2 OF 3 PASSED");
+  }
+
+  #[test]
+  fn the_band_shows_the_gate_then_next() {
+    let current = parse_current(ON_2);
+
+    let expected = vec![(String::from("gate"), "an approving unlock from its opener".to_string()), (String::from("next"), "ask".to_string())];
+    assert_eq!(band(current.as_ref(), 3), expected);
+  }
+
+  #[test]
+  fn the_band_lists_only_the_open_findings_between_gate_and_next() {
+    let findings = ["finding: 1. No comma test (resolved)", "finding: 2. Exit code only (open)", "finding: 3. Index order (open)"];
+    let current = parse_current(&format!("{}{}\n", ON_2, findings.join("\n")));
+
+    assert_eq!(
+      band(current.as_ref(), 3),
+      vec![
+        (String::from("gate"), "an approving unlock from its opener".to_string()),
+        (String::from("finding"), "2. Exit code only".to_string()),
+        (String::from("finding"), "3. Index order".to_string()),
+        (String::from("next"), "ask".to_string()),
+      ]
+    );
+  }
+
+  #[test]
+  fn the_band_names_a_running_review_as_held_by_the_reviewer() {
+    let current = parse_current(&ON_2.replace("goal: ", "running: review\ngoal: "));
+
+    let expected = vec![(String::from("gate"), "reviewing, the reviewer holds the unlock".to_string()), (String::from("next"), "ask".to_string())];
+    assert_eq!(band(current.as_ref(), 3), expected);
+  }
+
+  #[test]
+  fn the_band_names_a_running_check_as_checking() {
+    let current = parse_current(&ON_3.replace("goal: ", "running: check\ngoal: "));
+
+    let expected = vec![(String::from("gate"), "checking: file a.txt".to_string()), (String::from("next"), "work".to_string())];
+    assert_eq!(band(current.as_ref(), 3), expected);
+  }
+
+  #[test]
+  fn the_band_names_a_held_saga_as_waiting_on_the_users_sign_off() {
+    let current = parse_current("Saga: held\nheld: 2. Review it (by user)\nnext: tell the user\n");
+
+    let expected = vec![
+      (String::from("held"), "2. Review it (by user)".to_string()),
+      (String::from("gate"), "held for your sign-off, accept or reject".to_string()),
+      (String::from("next"), "tell the user".to_string()),
+    ];
+    assert_eq!(band(current.as_ref(), 3), expected);
+  }
+
+  #[test]
+  fn the_socket_lives_in_the_runtime_folder() {
+    let runtime = std::ffi::OsString::from("/run/user/1000");
+
+    assert_eq!(socket_path(Some(&runtime)), Some(PathBuf::from("/run/user/1000/saga-window.sock")));
+  }
+
+  #[test]
+  fn a_failed_listing_shows_its_failure_on_only_that_projects_tabs() {
+    let mut shown = tabs(&["one", "two"], 0);
+    shown.tabs[1].project = PathBuf::from("elsewhere");
+
+    let views = failed_views(&shown, Path::new("."), &View::NotFound);
+
+    assert_eq!(views, vec![(shown.tabs[0].clone(), View::NotFound)]);
+  }
+
+  #[test]
+  fn changed_work_a_refusing_saga_holds_is_accepted_and_cannot_be_rejected() {
+    let shown = View::Refused(String::from("saga: step 2 changed"));
+
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
+  }
+
+  #[test]
+  fn changed_work_outranks_a_complete_saga() {
+    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 command\n"));
+
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
+  }
+
+  #[test]
+  fn the_list_centers_the_active_row_past_earlier_rows_steps() {
+    let chapters = [chapter(Label::Passed, 2), chapter(Label::Active, 1), chapter(Label::Locked, 0)];
+
+    assert_eq!(centered_line(&chapters), 4);
+  }
+
+  #[test]
+  fn a_held_row_passing_glides_to_the_next_held_row() {
+    let before = held_view(vec![chapter(Label::Held, 0), chapter(Label::Held, 0)]);
+    let after = held_view(vec![chapter(Label::Passed, 0), chapter(Label::Held, 0)]);
+
+    assert_eq!(placement(&Some(before), &after), Some(true));
+  }
+
+  #[test]
+  fn an_active_row_outranks_an_earlier_held_one() {
+    let chapters = [chapter(Label::Held, 0), chapter(Label::Active, 0), chapter(Label::Locked, 0)];
+
+    assert_eq!(centered_line(&chapters), 2);
+  }
+
+  #[test]
+  fn a_held_saga_centers_its_first_held_row() {
+    let chapters = [chapter(Label::Passed, 0), chapter(Label::Held, 0), chapter(Label::Held, 0), chapter(Label::Locked, 0)];
+
+    assert_eq!(centered_line(&chapters), 2);
+  }
+
+  #[test]
+  fn a_complete_saga_centers_its_last_row() {
+    let chapters = [chapter(Label::Passed, 3), chapter(Label::Passed, 0)];
+
+    assert_eq!(centered_line(&chapters), 5);
+  }
+
+  #[test]
+  fn an_accept_preview_refusing_after_the_saga_read_whole_shows_its_refusal() {
+    let shown = holding("Saga 2 user\n");
+    let refused = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: String::from("saga: step 2 is missing\n"),
+    };
+
+    assert_eq!(previewed(shown, &refused), View::Refused(String::from("saga: step 2 is missing")));
+  }
+
+  #[test]
+  fn an_edit_saga_accept_refuses_shows_no_buttons() {
+    let shown = holding("Saga 2 user\n");
+    let refused = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: String::from("saga: step 2 is missing"),
+    };
+
+    assert_eq!(sign_off("plan", 7, &shown, &refused, &key), None);
+  }
+
+  #[test]
+  fn a_running_saga_with_nothing_held_or_changed_waits_on_no_one() {
+    let shown = view(exited(1, "Saga\n  active  1. Write it\n"), exited(0, CURRENT), exited(1, "Saga 1 command\n"));
+
+    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key), None);
+  }
+
+  #[test]
+  fn a_failed_button_shows_its_first_line_of_stderr() {
+    let failed = Run::Exited {
+      code: 1,
+      stdout: String::from("ignored\n"),
+      stderr: String::from("not yet: tests fail\nmore\n"),
+    };
+
+    assert_eq!(button_failure(&failed), Some(String::from("not yet: tests fail")));
+  }
+}

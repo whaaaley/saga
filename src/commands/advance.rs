@@ -1,0 +1,83 @@
+use crate::*;
+
+pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome {
+  let guard = lock()?;
+  let Some(name) = pick(chosen)? else {
+    drop(guard);
+    refuse_selector(selector)?;
+    print_waiting()?;
+    return Ok(0);
+  };
+  let (saga, loaded) = load(&name)?;
+  let state = select(&saga, loaded, selector)?;
+  if state.complete {
+    print_saga(&saga, &state, &name)?;
+    return Ok(0);
+  }
+  refuse_running(&state)?;
+
+  let open = state.findings.iter().filter(|finding| !finding.resolved).count();
+  if state.fixing.is_none() && open > 0 {
+    println!("not yet: {} findings open", open);
+    print_guide(&saga, &state, &name)?;
+    return Ok(1);
+  }
+
+  let chapter = &saga.chapter[state.at];
+  let number = state.at + 1;
+  if state.fixing.is_none() && chapter.by_user {
+    let (held, published) = hold(&name, &saga, record_rounds(keep_findings(state)), String::from("by user"));
+    let written = write_state(&name, &step(&saga, held))?;
+    record(&name, &[format!("Step {} held: {}", number, chapter.goal)]);
+    println!("held step {}: by user", number);
+    print_saga(&saga, &written, &name)?;
+    return if published { Ok(0) } else { Err(String::from(NO_KEY_FOLDER)) };
+  }
+  if state.fixing.is_none()
+    && let Check::Verdict {} = chapter.check
+  {
+    println!("not yet: run saga review");
+    print_guide(&saga, &state, &name)?;
+    return Ok(1);
+  }
+
+  let working = match state.fixing {
+    Some(index) => &chapter.steps[index],
+    None => chapter,
+  };
+  let target = Target {
+    entry: state.entry.clone().unwrap_or_default(),
+    inner: state.inner.unwrap_or_default(),
+    fixing: state.fixing,
+    work: state.worked.clone().unwrap_or_default(),
+    whole: entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
+  };
+  let advanced = target.entry.clone();
+  let (id, launched, _) = issue(&name, state, Gate::Check, target, &working.check, None)?;
+  drop(guard);
+  let answer = run_runner(launched, &working.check);
+
+  let guard = lock()?;
+  let Unlocked::Applied { receipt, .. } = unlock_key(&guard, &id, answer)? else {
+    return Err(String::from("the check's key opened no gate"));
+  };
+  acknowledge(&name, &receipt)?;
+  drop(guard);
+  // A check whose work changed while it ran decided nothing, so the advance is refused rather than failed.
+  if receipt.code == 2 {
+    return Err(receipt.outcome);
+  }
+  if !receipt.outcome.starts_with("passed ") {
+    println!("{}", receipt.outcome);
+  }
+  // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
+  match load(&name) {
+    Ok((fresh, after)) if receipt.waiter == 1 => print_guide(&fresh, &focus(&fresh, after, &advanced), &name)?,
+    Ok((fresh, after)) => print_saga(&fresh, &after, &name)?,
+    Err(problem) => warn(problem),
+  }
+  if receipt.keyless {
+    return Err(String::from(NO_KEY_FOLDER));
+  }
+  Ok(receipt.waiter)
+}

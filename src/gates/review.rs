@@ -1,0 +1,264 @@
+use crate::*;
+
+// The failing advance that brings a step's count to this holds it when the tools config sets no `saga.round_cap`, so a
+// step the agent cannot pass is never looped on.
+pub(crate) const DEFAULT_ROUND_CAP: usize = 10;
+
+// A review gate's policy: approve passes the chapter, a reject counts one failed advance and opens a round with its
+// findings and fix steps, holding the step at the round cap, and escalate holds it for the user at once.
+pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> Result<Applied, String> {
+  let chapter = &saga.chapter[state.at];
+  let number = state.at + 1;
+  let held_event = format!("Step {} held: {}", number, chapter.goal);
+  match answer {
+    Answer::Approve => Ok(pass_active(saga, state)),
+    Answer::Reject(text) => {
+      let rejected_event = format!("Review rejected on step {}: {}", number, text);
+      if state.failures + 1 >= cap {
+        // A reject that holds the chapter is a round of its own, kept as the last one.
+        let mut kept = keep_findings(state);
+        let round = Kept {
+          id: kept.entry.clone().unwrap_or_default(),
+          inner: kept.inner.unwrap_or_default(),
+          round: kept.rejected + 1,
+          findings: split_findings(&text),
+        };
+        kept.kept.push(round);
+        let (held, published) = hold(name, saga, record_rounds(kept), text.clone());
+        return Ok((step(saga, held), format!("held step {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published));
+      }
+      let entering = !chapter.steps.is_empty();
+      let kept = keep_findings(state);
+      let rejected = State {
+        findings: split_findings(&text),
+        failures: kept.failures + 1,
+        rejected: kept.rejected + 1,
+        fixing: if entering { Some(0) } else { None },
+        ..kept
+      };
+      Ok((rejected, format!("not yet: {}", text), vec![rejected_event], 0, 1, false))
+    }
+    Answer::Escalate(reason) => {
+      let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), reason.clone());
+      Ok((step(saga, held), format!("held step {}: {}", number, reason), vec![held_event], 0, 0, !published))
+    }
+  }
+}
+
+pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
+  use std::io::{Read, Write};
+  use std::os::unix::process::CommandExt;
+  let guard = lock()?;
+  let Some(name) = pick(chosen)? else {
+    refuse_selector(selector)?;
+    return Err(String::from("no saga is in progress"));
+  };
+  let (saga, loaded) = load(&name)?;
+  let state = select(&saga, loaded, selector)?;
+  if state.complete {
+    return Err(String::from("the saga has no active step"));
+  }
+  refuse_running(&state)?;
+  let chapter = &saga.chapter[state.at];
+  let number = state.at + 1;
+  if !matches!(chapter.check, Check::Verdict {}) || chapter.by_user {
+    return Err(format!("step {} is not a review gate", number));
+  }
+  if let Some(index) = state.fixing {
+    return Err(format!("step {} is on fix {}; run saga advance until its steps pass", number, index + 1));
+  }
+  let open = state.findings.iter().filter(|finding| !finding.resolved).count();
+  if open > 0 {
+    return Err(format!("{} findings are open; fix each and run saga resolve <k> before the next review", open));
+  }
+
+  let reviewer = configured_reviewer()?;
+  let id = fresh_id()?;
+  let mut command = Command::new("sh");
+  command.args(["-c", "read _released; exec sh -c \"$1\"", "sh", &reviewer]).process_group(0);
+  let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+  let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", reviewer, error))?;
+  // The output gathers as it arrives, so a child that escaped the reviewer's group and holds its output open never
+  // keeps the printed answer from applying.
+  let gathered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+  let (ended, at_end) = std::sync::mpsc::channel::<()>();
+  if let Some(mut output) = child.stdout.take() {
+    let into = std::sync::Arc::clone(&gathered);
+    std::thread::spawn(move || {
+      let mut chunk = [0u8; 4096];
+      while let Ok(count) = output.read(&mut chunk) {
+        if count == 0 {
+          break;
+        }
+        if let Ok(mut held) = into.lock() {
+          held.extend_from_slice(&chunk[..count]);
+        }
+      }
+      let _ = ended.send(());
+    });
+  }
+  let mut exited_at: Option<u64> = None;
+  let mut output_ended = false;
+  let mut answered = false;
+  let state = with_checkpoint(&name, state)?;
+  let attempt_number = state.attempts + 1;
+  let attempt = Attempt {
+    number: attempt_number,
+    gate: Gate::Review,
+    hash: hash_key(&id),
+    entry: state.entry.clone().unwrap_or_default(),
+    inner: state.inner.unwrap_or_default(),
+    fixing: None,
+    work: state.worked.clone().unwrap_or_default(),
+    whole: entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
+    started: now_millis(),
+    supervisor: own_identity()?,
+    runner: identity(child.id()),
+    consumed: None,
+  };
+  let run = state.run;
+  let issued = State {
+    attempts: attempt_number,
+    running: Some(attempt),
+    ..state
+  };
+  write_state(&name, &open_beside(&saga, issued))?;
+  drop(guard);
+
+  let brief = brief(&saga, number, &id);
+  if let Some(mut released) = child.stdin.take() {
+    let _ = released.write_all(format!("\n{}", brief).as_bytes());
+  }
+  let started = now_millis();
+  let receipt = loop {
+    let exited = exited_at.is_none() && exited_unreaped(child.id());
+    let Ok(now) = read_state(&name) else { return Err(String::from("the result was lost to a restart")) };
+    if now.run != run {
+      return Err(String::from("the result was lost to a restart"));
+    }
+    if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == attempt_number) {
+      break found.clone();
+    }
+    // The exited reviewer stays unreaped until its group is stopped, so its id cannot pass to another process first.
+    if exited {
+      stop_group(child.id());
+      let _ = child.wait();
+      exited_at = Some(now_millis());
+    }
+
+    // A reviewer that exited without unlocking answers through what it printed, which saga presents with the id it holds
+    // once the output ends or OUTPUT_GRACE passes.
+    output_ended = output_ended || at_end.try_recv().is_ok();
+    let drained = output_ended || exited_at.is_some_and(|at| past_deadline(at, now_millis(), OUTPUT_GRACE));
+    if !answered && exited_at.is_some() && drained {
+      answered = true;
+      let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
+      let guard = lock()?;
+      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, printed_answer(&output)) {
+        break receipt;
+      }
+      continue;
+    }
+    if past_deadline(started, now_millis(), REVIEW_TIMEOUT) {
+      if exited_at.is_none() {
+        stop_group(child.id());
+        let _ = child.wait();
+      }
+      let guard = lock()?;
+      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, Answer::Reject(String::from("review timed out"))) {
+        break receipt;
+      }
+      continue;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+  };
+
+  let guard = lock()?;
+  acknowledge(&name, &receipt)?;
+  drop(guard);
+  println!("{}", receipt.outcome);
+  // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
+  match load(&name) {
+    Ok((fresh, after)) => {
+      print_saga(&fresh, &after, &name)?;
+      if lifecycle(&after) == Lifecycle::Complete {
+        print_after(&fresh, &after, &name)?;
+      }
+    }
+    Err(problem) => warn(problem),
+  }
+  if receipt.keyless {
+    return Err(String::from(NO_KEY_FOLDER));
+  }
+  Ok(receipt.waiter)
+}
+
+// The answer a reviewer printed: its last line holding only approve, reject or escalate, with the lines after it as the
+// findings or reason, or an escalation when it printed none.
+pub(crate) fn printed_answer(output: &str) -> Answer {
+  let lines: Vec<&str> = output.lines().collect();
+  let Some(start) = lines.iter().rposition(|line| matches!(line.trim(), "approve" | "reject" | "escalate")) else {
+    return Answer::Escalate(String::from("the reviewer gave no answer"));
+  };
+  let text = lines[start + 1..].join("\n").trim().to_string();
+  match lines[start].trim() {
+    "approve" => Answer::Approve,
+    "reject" => Answer::Reject(text),
+    _ => Answer::Escalate(text),
+  }
+}
+
+// The reviewer the user's tools config names, so the working agent never picks its own.
+// The tools config's `saga` object, or none when the file or the key is missing.
+pub(crate) fn tools_config(path: &Path) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
+  let text = match fs::read_to_string(path) {
+    Ok(text) => text,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+    Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
+  };
+  let unreadable = |reason: &str| format!("cannot read {}: {}", path.display(), reason);
+  let config: serde_json::Value = serde_json::from_str(&text).map_err(|error| unreadable(&error.to_string()))?;
+  let Some(config) = config.as_object() else { return Err(unreadable("it is not a JSON object")) };
+  let Some(tools) = config.get("saga") else { return Ok(None) };
+  let Some(tools) = tools.as_object() else { return Err(unreadable("saga is not an object")) };
+  Ok(Some(tools.clone()))
+}
+
+pub(crate) fn configured_reviewer() -> Result<String, String> {
+  let path = PathBuf::from("tools.config.json");
+  let unset = format!("no reviewer set: add saga.reviewer to {}", path.display());
+  let Some(tools) = tools_config(&path)? else { return Err(unset) };
+  let Some(reviewer) = tools.get("reviewer") else { return Err(unset) };
+  let Some(reviewer) = reviewer.as_str() else {
+    return Err(format!("cannot read {}: saga.reviewer is not a string", path.display()));
+  };
+  if reviewer.trim().is_empty() {
+    return Err(unset);
+  }
+  Ok(reviewer.to_string())
+}
+
+// The failing advance that holds a step: the tools config's `saga.round_cap`, a whole number of at least 1, else
+// DEFAULT_ROUND_CAP.
+pub(crate) fn round_cap() -> Result<usize, String> {
+  let path = PathBuf::from("tools.config.json");
+  let Some(tools) = tools_config(&path)? else { return Ok(DEFAULT_ROUND_CAP) };
+  let Some(cap) = tools.get("round_cap") else { return Ok(DEFAULT_ROUND_CAP) };
+  match cap.as_u64() {
+    Some(cap) if cap >= 1 => Ok(cap as usize),
+    _ => Err(format!("cannot read {}: saga.round_cap is not a whole number of at least 1", path.display())),
+  }
+}
+
+// What the reviewer reads on standard input, the chapter under review first and the unlock id on the last line.
+pub(crate) fn brief(saga: &Saga, number: usize, id: &str) -> String {
+  let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
+  let lines = [
+    format!("Review step {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
+    String::from("Read the work and run what you need, proving each finding against the code."),
+    String::from("Number each finding and open it with the path:line it concerns."),
+    String::from("End your reply with a line holding only approve, a line holding only reject followed by your numbered findings, or a line holding only escalate followed by the reason only the user can decide."),
+    format!("unlock id: {}", id),
+  ];
+  format!("{}\n", lines.join("\n"))
+}

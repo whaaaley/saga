@@ -1,0 +1,789 @@
+use gpui::{AnyElement, App, AssetSource, Bounds, Context, FocusHandle, FontFeatures, Hsla, IntoElement, KeyBinding, Render, SharedString, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size, white};
+
+#[cfg(test)]
+mod fixtures;
+mod icons;
+mod layout;
+mod parse;
+mod sign_off;
+mod socket;
+mod sound;
+mod style;
+mod tabs;
+
+pub(crate) use icons::*;
+pub(crate) use layout::*;
+pub(crate) use parse::*;
+pub(crate) use sign_off::*;
+pub(crate) use socket::*;
+pub(crate) use sound::*;
+pub(crate) use style::*;
+pub(crate) use tabs::*;
+
+mod components {
+  pub mod band;
+  pub mod chapter_row;
+  pub mod dialog;
+  pub mod header;
+  pub mod message;
+  pub mod saga_view;
+  pub mod scroll;
+  pub mod shortcuts;
+  pub mod sign_off;
+  pub mod status_bar;
+  pub mod switcher;
+  pub mod tabs;
+}
+
+pub(crate) use components::band::{BandInput, band_view};
+pub(crate) use components::chapter_row::{mark_glyph, mark_meaning, step_list};
+pub(crate) use components::header::header;
+pub(crate) use components::message::{centered, refused, refused_with_buttons};
+pub(crate) use components::saga_view::saga_view;
+pub(crate) use components::scroll::{FADE_SHARE, Scroll};
+pub(crate) use components::shortcuts::{Shortcut, shortcuts_dialog};
+pub(crate) use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, sign_off_dialog};
+pub(crate) use components::status_bar::status_bar;
+pub(crate) use components::switcher::{SwitcherRow, switcher_dialog};
+pub(crate) use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
+pub(crate) use serde::{Deserialize, Serialize};
+pub(crate) use std::borrow::Cow;
+pub(crate) use std::collections::{HashMap, HashSet};
+pub(crate) use std::env;
+pub(crate) use std::fs;
+pub(crate) use std::io::{ErrorKind, Read, Write};
+pub(crate) use std::os::unix::ffi::OsStrExt;
+pub(crate) use std::os::unix::fs::FileTypeExt;
+pub(crate) use std::os::unix::net::{UnixListener, UnixStream};
+pub(crate) use std::path::{Path, PathBuf};
+pub(crate) use std::process::{Command, Stdio, exit};
+pub(crate) use std::rc::Rc;
+pub(crate) use std::sync::{Arc, mpsc};
+pub(crate) use std::time::Duration;
+
+actions!(
+  saga,
+  [
+    PreviousTab,
+    NextTab,
+    MoveTabLeft,
+    MoveTabRight,
+    CloseTab,
+    PageDown,
+    PageUp,
+    ToggleSwitcher,
+    SwitcherUp,
+    SwitcherDown,
+    SwitcherPick,
+    ShowShortcuts,
+    CloseShortcuts,
+    OpenSignOff,
+    SignOffFocus
+  ]
+);
+
+const USAGE: &str = "usage: saga-window [<project>...] | --license";
+
+pub(crate) fn locked() -> Hsla {
+  white().opacity(0.5)
+}
+
+fn shortcuts() -> Vec<Shortcut> {
+  let listed = [
+    ("Ctrl+H", "Show the tab to the left"),
+    ("Ctrl+L", "Show the tab to the right"),
+    ("Ctrl+Shift+H", "Move the shown tab left"),
+    ("Ctrl+Shift+L", "Move the shown tab right"),
+    ("Ctrl+W", "Close the shown tab"),
+    ("Ctrl+P", "Show a saga in progress"),
+    ("Ctrl+Enter", "Sign off what waits on you"),
+    ("Space", "Scroll the list down a page"),
+    ("Shift+Space", "Scroll the list up a page"),
+    ("Ctrl+?", "Show these shortcuts"),
+    ("Esc", "Close this dialog"),
+  ];
+  let mut found = Vec::new();
+  for (keys, action) in listed {
+    let shortcut = Shortcut {
+      keys: String::from(keys),
+      action: String::from(action),
+    };
+    found.push(shortcut);
+  }
+  found
+}
+
+fn legend() -> Vec<(AnyElement, String)> {
+  vec![
+    (mark_glyph(Some(Mark::Check), MARK_SIZE), String::from(mark_meaning(Mark::Check))),
+    (mark_glyph(Some(Mark::Review), MARK_SIZE), String::from(mark_meaning(Mark::Review))),
+    (mark_glyph(Some(Mark::User), MARK_SIZE), String::from(mark_meaning(Mark::User))),
+  ]
+}
+
+struct SagaWindow {
+  // The projects given on the command line or sent over the socket, which the window watches for as long as it runs.
+  projects: Vec<PathBuf>,
+  // Every project the last poll watched, the given ones and each registered one holding a started saga.
+  watching: Vec<PathBuf>,
+  // Where the tab order and closed tabs are saved, none with no config folder, and what was saved there.
+  layout_file: Option<PathBuf>,
+  layout: Layout,
+  // Each listed saga's run, so a tab closed now is saved with the run it closed.
+  runs: HashMap<SagaTab, u64>,
+  tabs: SagaTabs,
+  states: HashMap<SagaTab, Project>,
+  // What to show with no tab: no saga started, or a project whose `saga list` failed.
+  empty: View,
+  list: Scroll,
+  band: Scroll,
+  place: Option<bool>,
+  height: f32,
+  focus: FocusHandle,
+  showing_shortcuts: bool,
+  // Each polled saga and where it stands, which the switcher lists from.
+  listing: Vec<(SagaTab, Lifecycle)>,
+  // The switcher's selected row while it is open.
+  switcher: Option<usize>,
+  // The sign-off dialog's focused button while it is open.
+  signing: Option<Focus>,
+  busy: Busy,
+  polls_started: u64,
+  // The saga executables to try, which the sign-off buttons run as the poll does.
+  sagas: Vec<PathBuf>,
+  notices: Notices,
+  // The path the window started from and that file's inode, none when it could not be read, so it never restarts.
+  executable: PathBuf,
+  started_build: Option<u64>,
+  // The inode of a build that failed to start, tried again only once another file stands at the path.
+  failed_build: Option<u64>,
+}
+
+impl SagaWindow {
+  fn toggle_switcher(&mut self, cx: &mut Context<Self>) {
+    let first = first_selected(&switcher_rows(&self.listing), self.tabs.tabs.get(self.tabs.shown));
+    self.switcher = toggled_switcher(self.switcher, self.signing.is_some(), first);
+    self.showing_shortcuts = false;
+    cx.notify();
+  }
+
+  fn move_selection(&mut self, step: isize, cx: &mut Context<Self>) {
+    let Some(index) = self.switcher else { return };
+    self.switcher = Some(selection_moved(index, switcher_rows(&self.listing).len(), step));
+    cx.notify();
+  }
+
+  fn pick_switched(&mut self, cx: &mut Context<Self>) {
+    let Some(index) = self.switcher.take() else { return };
+    if let Some(tab) = switcher_rows(&self.listing).get(index) {
+      self.tabs = switched(&self.tabs, tab);
+      self.layout.closed.retain(|(closed, _)| closed != tab);
+      self.place = Some(false);
+      self.save_layout();
+    }
+    cx.notify();
+  }
+
+  fn close_dialogs(&mut self, cx: &mut Context<Self>) {
+    self.switcher = None;
+    self.showing_shortcuts = false;
+    self.signing = None;
+    cx.notify();
+  }
+
+  fn shown_sign_off(&self) -> Option<(SagaTab, SignOff)> {
+    let tab = self.tabs.tabs.get(self.tabs.shown)?.clone();
+    let sign_off = self.states.get(&tab)?.sign_off.clone()?;
+    Some((tab, sign_off))
+  }
+
+  fn open_sign_off(&mut self, cx: &mut Context<Self>) {
+    let shown = self.shown_sign_off();
+    let busy = shown.as_ref().is_some_and(|(tab, _)| self.busy.contains_key(tab));
+    if opens_sign_off(shown.as_ref().map(|(_, sign_off)| sign_off), busy) {
+      self.signing = Some(Focus::Accept);
+      self.showing_shortcuts = false;
+      cx.notify();
+    }
+  }
+
+  fn move_sign_off_focus(&mut self, cx: &mut Context<Self>) {
+    let (Some(focus), Some((_, sign_off))) = (self.signing, self.shown_sign_off()) else { return };
+    self.signing = Some(focus_moved(focus, &sign_off));
+    cx.notify();
+  }
+
+  // Enter runs the focused sign-off button while that dialog is open, and picks the switcher's row otherwise.
+  fn confirm(&mut self, cx: &mut Context<Self>) {
+    match self.signing.take() {
+      Some(focus) => self.press_sign_off(focus == Focus::Accept, cx),
+      None => self.pick_switched(cx),
+    }
+  }
+
+  // The command runs off the window's thread, bound to the saga and run it was pressed on whatever is shown meanwhile.
+  fn press_sign_off(&mut self, accept: bool, cx: &mut Context<Self>) {
+    self.signing = None;
+    let Some((tab, sign_off)) = self.shown_sign_off() else { return };
+    let run_id = self.runs.get(&tab).copied().unwrap_or_default();
+    let Some((busy, command)) = press(&self.busy, &tab, run_id, &sign_off, accept) else { return };
+    self.busy = busy;
+    let sagas = self.sagas.clone();
+    let project = tab.project.clone();
+    cx.spawn(async move |this, cx| {
+      let result = cx.background_executor().spawn(async move { run(&sagas, &project, &command) }).await;
+      let _ = this.update(cx, |window: &mut SagaWindow, cx| {
+        let (busy, failure) = completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
+        window.busy = busy;
+        if let (Some(failure), Some(state)) = (failure, window.states.get_mut(&tab)) {
+          state.failure = Some(failure);
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
+  }
+
+  fn show_shortcuts(&mut self, showing: bool, cx: &mut Context<Self>) {
+    self.showing_shortcuts = showing;
+    cx.notify();
+  }
+
+  fn show_tabs(&mut self, tabs: SagaTabs, cx: &mut Context<Self>) {
+    self.tabs = tabs;
+    self.place = Some(false);
+    cx.notify();
+  }
+
+  fn page(&mut self, direction: f32, window: &mut Window) {
+    let height = f32::from(self.list.view().size.height);
+    self.list.glide(paged(self.list.scrolled(), height, self.list.overflow(), direction), window);
+  }
+
+  fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+    let was = self.tabs.clone();
+    self.tabs = closed(&self.tabs, index);
+    for tab in self.tabs.closed.iter().filter(|tab| !was.closed.contains(tab)) {
+      if let Some(run) = self.runs.get(tab) {
+        self.layout.closed.push((tab.clone(), *run));
+      }
+    }
+    self.place = Some(false);
+    self.save_layout();
+    cx.notify();
+  }
+
+  fn move_tabs(&mut self, tabs: SagaTabs, cx: &mut Context<Self>) {
+    self.show_tabs(tabs, cx);
+    self.save_layout();
+  }
+
+  // Saves the tabs in their order, keeping each saved tab not shown now in its place, and writes the file whole; a failed
+  // save keeps the window as it is.
+  fn save_layout(&mut self) {
+    self.layout.order = merged_order(&self.layout.order, &self.tabs.tabs);
+    let Some(path) = &self.layout_file else { return };
+    let Some(folder) = path.parent() else { return };
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let written = fs::create_dir_all(folder).and_then(|_| fs::write(&temporary, layout_text(&self.layout))).and_then(|_| fs::rename(&temporary, path));
+    if written.is_err() {
+      let _ = fs::remove_file(&temporary);
+    }
+  }
+
+  // Replaces the window with a newer build standing at its executable's path, once no button command is pending.
+  fn check_build(&mut self) {
+    let standing = standing_at(&self.executable);
+    let Some(inode) = replacement(self.started_build, standing, !self.busy.is_empty(), self.failed_build) else { return };
+    let projects = self.projects.clone();
+    let executable = self.executable.clone();
+    let reason = restart(&executable, &projects, &mut || self.save_layout());
+    eprintln!("warning: {}", reason);
+    self.failed_build = Some(inode);
+  }
+
+  fn shown_state(&self) -> Option<Project> {
+    let tab = self.tabs.tabs.get(self.tabs.shown)?.clone();
+    self.states.get(&tab).cloned()
+  }
+
+  fn place_list(&self, smooth: bool, window: &mut Window) {
+    let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else {
+      return;
+    };
+    let Some(distance) = self.list.placing(centered_line(&status.chapters)) else { return };
+    if smooth {
+      self.list.glide(distance, window);
+    } else {
+      self.list.jump(distance);
+      window.refresh();
+    }
+  }
+
+  fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    let mut tabs = Vec::new();
+    for tab in self.tabs.tabs.clone() {
+      let state = match self.states.get(&tab) {
+        _ if rings(&self.notices, &tab) => TabState::Bell,
+        Some(project) => tab_state(&project.view),
+        None => TabState::Running,
+      };
+      let (name, detail) = saga_tab(&tab.saga, &tab.project, self.watching.len());
+      tabs.push(Tab { name, detail, state });
+    }
+    let window = cx.entity();
+    let shown_window = window.clone();
+    let on_show: Picked = Rc::new(move |index, _, cx| {
+      shown_window.update(cx, |this, cx| {
+        this.tabs.shown = index;
+        this.place = Some(false);
+        cx.notify();
+      })
+    });
+    let on_close: Picked = Rc::new(move |index, _, cx| window.update(cx, |this, cx| this.close_tab(index, cx)));
+    tab_bar(TabBarInput {
+      tabs,
+      shown: self.tabs.shown,
+      on_show,
+      on_close,
+    })
+  }
+
+  fn status_bar(&self) -> AnyElement {
+    let shown = self.shown_state();
+    let event = match &shown {
+      Some(Project { event: Some(event), .. }) => Some(event),
+      _ => None,
+    };
+    status_bar(event)
+  }
+
+  fn sign_off_buttons(&self, cx: &mut Context<Self>) -> Option<SignOffButtons> {
+    let (tab, sign_off) = self.shown_sign_off()?;
+    let window = cx.entity();
+    let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_sign_off(accept, cx)));
+    Some(SignOffButtons {
+      rejectable: sign_off.reject.is_some(),
+      busy: self.busy.contains_key(&tab),
+      on_press,
+    })
+  }
+
+  fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+    let (view, failure) = match self.shown_state() {
+      Some(Project { view: Some(view), failure, .. }) => (view, failure),
+      Some(_) => return div().flex_1().into_any_element(),
+      None => (self.empty.clone(), None),
+    };
+    let buttons = self.sign_off_buttons(cx);
+    let (status, current, complete, held) = match view {
+      View::NotFound => return centered(SEARCH_PATH, MUTED, "saga not found".into()),
+      View::NoSaga => return centered(SEARCH_PATH, MUTED, "no saga is started".into()),
+      // Changed work refuses every read, so its Accept sits under the refusal rather than in a band.
+      View::Refused(reason) => {
+        let Some(buttons) = buttons else { return refused(&reason) };
+        return refused_with_buttons(&reason, &buttons, failure);
+      }
+      View::Saga { status, current, complete, held } => (status, current, complete, held),
+    };
+    let list = step_list(&status.chapters);
+    let area = self.list.area("list", list).flex_1();
+    let band = BandInput {
+      current: current.as_deref(),
+      total: status.chapters.len(),
+      active: active_number(&status, complete),
+      mark: active_mark(&status, complete),
+      buttons,
+      failure,
+    };
+    saga_view(header(&status, complete, held), area, band_view(band, &self.band))
+  }
+}
+
+impl Render for SagaWindow {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    // However a tab came to be shown, showing it acknowledges its bell.
+    if let Some(shown) = self.tabs.tabs.get(self.tabs.shown) {
+      self.notices = acknowledged(&self.notices, shown);
+    }
+    // A resized list places the active row again at once, as the view it was placed in is gone.
+    let height = f32::from(self.list.view().size.height);
+    if height != self.height {
+      self.height = height;
+      self.place = Some(false);
+    }
+    if let Some(smooth) = self.place.take() {
+      cx.on_next_frame(window, move |this, window, _| this.place_list(smooth, window));
+    }
+    let mut shown = div()
+      .size_full()
+      .flex()
+      .flex_col()
+      .bg(rgb(BACKGROUND))
+      .font_family("Inter")
+      .font_features(tabular_figures())
+      .text_color(rgb(TEXT))
+      .text_size(px(14.))
+      .line_height(px(14. * LINE_RATIO));
+    if self.tabs.tabs.len() > 1 {
+      shown = shown.child(self.tab_bar(cx));
+    }
+    shown = shown
+      .track_focus(&self.focus)
+      .on_action(cx.listener(|this, _: &ToggleSwitcher, _, cx| this.toggle_switcher(cx)))
+      .on_action(cx.listener(|this, _: &SwitcherUp, _, cx| this.move_selection(-1, cx)))
+      .on_action(cx.listener(|this, _: &SwitcherDown, _, cx| this.move_selection(1, cx)))
+      .on_action(cx.listener(|this, _: &SwitcherPick, _, cx| this.confirm(cx)))
+      .on_action(cx.listener(|this, _: &SignOffFocus, _, cx| this.move_sign_off_focus(cx)))
+      .on_action(cx.listener(|this, _: &CloseShortcuts, _, cx| this.close_dialogs(cx)));
+    // While the switcher or the sign-off dialog is open its own keys are the only ones that act.
+    if self.switcher.is_none() && self.signing.is_none() {
+      shown = shown
+        .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.show_tabs(stepped(&this.tabs, -1), cx)))
+        .on_action(cx.listener(|this, _: &NextTab, _, cx| this.show_tabs(stepped(&this.tabs, 1), cx)))
+        .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_tabs(moved(&this.tabs, -1), cx)))
+        .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_tabs(moved(&this.tabs, 1), cx)))
+        .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_tab(this.tabs.shown, cx)))
+        .on_action(cx.listener(|this, _: &PageDown, window, _| this.page(1., window)))
+        .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
+        .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
+        .on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)));
+    }
+    shown = shown.relative().child(self.body(cx)).child(self.status_bar());
+    if self.showing_shortcuts {
+      shown = shown.child(shortcuts_dialog(shortcuts(), legend()));
+    }
+    if let Some(selected) = self.switcher {
+      let rows = switcher_rows(&self.listing)
+        .into_iter()
+        .map(|tab| SwitcherRow {
+          folder: tab_name(&tab.project),
+          name: tab.saga,
+        })
+        .collect();
+      shown = shown.child(switcher_dialog(rows, selected));
+    }
+    if let (Some(focus), Some((_, sign_off)), Some(buttons)) = (self.signing, self.shown_sign_off(), self.sign_off_buttons(cx)) {
+      let lines = match &sign_off.waiting {
+        Waiting::Changed(goals) => goals.clone(),
+        Waiting::Held { goal, .. } => vec![goal.clone()],
+        Waiting::Complete => self.tabs.tabs.get(self.tabs.shown).map(|tab| vec![tab.saga.clone()]).unwrap_or_default(),
+      };
+      let dialog = SignOffDialog {
+        title: sign_off_title(&sign_off.waiting),
+        lines,
+        accept_focused: focus == Focus::Accept,
+        buttons,
+      };
+      shown = shown.child(sign_off_dialog(dialog));
+    }
+    shown
+  }
+}
+
+// The list child holding the row to center: the active chapter's, else the first held one's, else
+// the last chapter's; the list's first child is its spacer, and each row's steps follow it as children of their own.
+fn centered_line(chapters: &[ChapterLine]) -> usize {
+  let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
+  let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
+  let target = active.or(held).unwrap_or(chapters.len().saturating_sub(1));
+  1 + chapters[..target].iter().map(|chapter| 1 + chapter.steps.len()).sum::<usize>()
+}
+
+// Whether a poll moves the list: at once for a first draw, a restart or a saga back from an error,
+// and smoothly when the active chapter, the chapter count or the row to center changed.
+fn placement(before: &Option<View>, after: &View) -> Option<bool> {
+  let Some(before) = before else { return Some(false) };
+  if restarted(before, after) {
+    return Some(false);
+  }
+  let View::Saga { status, complete, .. } = after else { return None };
+  let View::Saga { status: was, complete: was_complete, .. } = before else { return Some(false) };
+  if active_number(status, *complete) != active_number(was, *was_complete) {
+    return Some(true);
+  }
+  if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters) != centered_line(&was.chapters) {
+    return Some(true);
+  }
+  None
+}
+
+impl SagaWindow {
+  fn polled(&mut self, results: Vec<Polled>, open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
+    let mut found = unwatched(&self.tabs, &open);
+    self.watching = open;
+    let notice_polls = notice_polls(&results);
+    let mut views = Vec::new();
+    let mut listing = Vec::new();
+    let mut empty = View::NoSaga;
+    for (project, result) in results {
+      match result {
+        Ok(sagas) => {
+          let mut names = Vec::new();
+          for (saga, saga_view, waiting) in sagas {
+            let tab = SagaTab {
+              project: project.clone(),
+              saga: saga.name.clone(),
+            };
+            listing.push((tab.clone(), saga.lifecycle));
+            views.push((tab, saga_view, waiting));
+            names.push(saga);
+          }
+          found.push((project, names));
+        }
+        Err(problem) => {
+          views.extend(failed_views(&self.tabs, &project, &problem).into_iter().map(|(tab, view)| (tab, view, None)));
+          empty = problem;
+        }
+      }
+    }
+    self.empty = empty;
+    for (project, sagas) in &found {
+      for saga in sagas {
+        let tab = SagaTab {
+          project: project.clone(),
+          saga: saga.name.clone(),
+        };
+        self.runs.insert(tab, saga.run);
+      }
+    }
+    if let Some(index) = self.switcher {
+      self.switcher = Some(reselected(&switcher_rows(&self.listing), &switcher_rows(&listing), index));
+    }
+    self.listing = listing;
+    // A closed tab opens again once its run is gone, dropped or started over, whether the window saw it happen or not.
+    let still = still_closed(&self.layout.closed, &found);
+    let reopened = still != self.layout.closed;
+    self.layout.closed = still;
+    self.tabs.closed = self.layout.closed.iter().map(|(tab, _)| tab.clone()).collect();
+    let was_shown = self.tabs.tabs.get(self.tabs.shown).cloned();
+    self.tabs = reconciled(&self.tabs, found);
+    self.tabs.tabs = ordered(&self.layout.order, self.tabs.tabs.clone());
+    // A tab found since the last save takes its place now, so the first move of it is saved against it.
+    self.layout.order = merged_order(&self.layout.order, &self.tabs.tabs);
+    if let Some(index) = was_shown.as_ref().and_then(|was| self.tabs.tabs.iter().position(|tab| tab == was)) {
+      self.tabs.shown = index;
+    }
+    if reopened {
+      self.save_layout();
+    }
+    let shown = self.tabs.tabs.get(self.tabs.shown).cloned();
+    if shown != was_shown {
+      self.place = Some(false);
+    }
+    let (notices, dings) = noticed(&self.notices, &notice_polls, shown.as_ref());
+    self.notices = notices;
+    for ding in dings {
+      play(ding);
+    }
+
+    self.busy = released(&self.busy, started);
+    for (tab, view, waiting) in views {
+      let state = self.states.entry(tab.clone()).or_insert(Project {
+        view: None,
+        event: None,
+        sign_off: None,
+        failure: None,
+      });
+      state.sign_off = waiting;
+      if !self.busy.contains_key(&tab) {
+        state.failure = None;
+      }
+      let moved = if Some(tab.clone()) == shown { placement(&state.view, &view) } else { None };
+      if let Some(smooth) = moved {
+        self.place = Some(smooth);
+      }
+      // Only a saga read whole speaks for its history, so a refusal or a missing saga keeps the last event.
+      if matches!(view, View::Saga { .. }) {
+        let history = tab.project.join(".saga/history").join(format!("{}.log", tab.saga));
+        state.event = next_event(state.event.take(), fs::read_to_string(history));
+      }
+      state.view = Some(view);
+    }
+    cx.notify();
+  }
+}
+
+fn main() {
+  let args: Vec<String> = env::args().skip(1).collect();
+  if args == ["--license"] {
+    print!("{}", INTER_LICENSE);
+    exit(0);
+  }
+  let projects = match projects(&args) {
+    Ok(projects) => projects,
+    Err(refused) => {
+      eprintln!("{}", refused);
+      exit(2);
+    }
+  };
+  // A window resolves no relative path against another's directory, so every project travels absolute.
+  let projects: Vec<PathBuf> = projects.iter().map(|project| fs::canonicalize(project).unwrap_or_else(|_| project.clone())).collect();
+  let socket = socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref());
+  let listener = match &socket {
+    Some(path) if send(path, &projects) => exit(0),
+    Some(path) => match listen(path) {
+      Ok(listener) => Some(listener),
+      // Another window began listening since the send found none, so it takes the projects.
+      Err(error) if error.kind() == ErrorKind::AddrInUse && send(path, &projects) => exit(0),
+      Err(error) => {
+        eprintln!("cannot share a window through {}: {}", path.display(), error);
+        exit(2);
+      }
+    },
+    None => None,
+  };
+  let (requests, received) = mpsc::channel();
+  if let Some(listener) = listener {
+    std::thread::spawn(move || receive(listener, requests));
+  }
+  let layout_file = layout_path(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
+  let (layout_file, layout) = match layout_file {
+    Some(path) => match loaded_layout(fs::read_to_string(&path)) {
+      Some(layout) => (Some(path), layout),
+      None => {
+        eprintln!("cannot read {}; tab order and closed tabs are not saved this run", path.display());
+        (None, Layout::default())
+      }
+    },
+    None => (None, Layout::default()),
+  };
+  // Read once at start, since a replaced file reads back as deleted afterward.
+  let executable = env::current_exe().unwrap_or_default();
+  let started_build = standing_at(&executable).map(|standing| standing.inode);
+  let sagas = match env::current_exe() {
+    Ok(executable) => candidates(&executable),
+    Err(_) => vec![PathBuf::from("saga")],
+  };
+
+  let application = gpui_platform::application().with_assets(Assets);
+  application.run(move |cx: &mut App| {
+    // Inter ships inside the window under its OFL license, so it draws the same whatever fonts the machine has.
+    let inter = vec![Cow::Borrowed(INTER_REGULAR), Cow::Borrowed(INTER_SEMIBOLD)];
+    if let Err(error) = cx.text_system().add_fonts(inter) {
+      eprintln!("cannot load Inter: {}", error);
+    }
+    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    cx.bind_keys([
+      KeyBinding::new("ctrl-h", PreviousTab, None),
+      KeyBinding::new("ctrl-l", NextTab, None),
+      KeyBinding::new("ctrl-shift-h", MoveTabLeft, None),
+      KeyBinding::new("ctrl-shift-l", MoveTabRight, None),
+      // A desktop that turns Ctrl+H and Ctrl+L into tab keys for every app sends these instead, so both reach the tabs.
+      KeyBinding::new("ctrl-pageup", PreviousTab, None),
+      KeyBinding::new("ctrl-pagedown", NextTab, None),
+      KeyBinding::new("ctrl-shift-pageup", MoveTabLeft, None),
+      KeyBinding::new("ctrl-shift-pagedown", MoveTabRight, None),
+      KeyBinding::new("ctrl-w", CloseTab, None),
+      KeyBinding::new("ctrl-p", ToggleSwitcher, None),
+      KeyBinding::new("up", SwitcherUp, None),
+      KeyBinding::new("down", SwitcherDown, None),
+      KeyBinding::new("enter", SwitcherPick, None),
+      KeyBinding::new("space", PageDown, None),
+      KeyBinding::new("shift-space", PageUp, None),
+      KeyBinding::new("ctrl-?", ShowShortcuts, None),
+      KeyBinding::new("ctrl-shift-/", ShowShortcuts, None),
+      KeyBinding::new("escape", CloseShortcuts, None),
+      KeyBinding::new("ctrl-enter", OpenSignOff, None),
+      KeyBinding::new("tab", SignOffFocus, None),
+      KeyBinding::new("shift-tab", SignOffFocus, None),
+    ]);
+    let options = WindowOptions {
+      window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(720.), px(760.)), cx))),
+      ..WindowOptions::default()
+    };
+    let opened = cx.open_window(options, |window, cx| {
+      cx.new(|cx| {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let polled_sagas = sagas.clone();
+        // The commands run off the window's thread, so a slow saga never freezes it.
+        cx.spawn(async move |this, cx| {
+          loop {
+            let (asked, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
+            let added = |window: &mut SagaWindow, _: &mut Context<SagaWindow>| {
+              window.projects = with_requested(&window.projects, asked.into_iter().flatten().collect());
+              window.polls_started += 1;
+              (window.projects.clone(), window.polls_started)
+            };
+            let Ok((given, started)) = this.update(cx, added) else { break };
+            answer(senders);
+            let registry = registry_path(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
+            let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| requested(&bytes)).unwrap_or_default();
+            let open = watched(&given, registered);
+            let sagas = polled_sagas.clone();
+            let polling = open.clone();
+            let results = cx.background_executor().spawn(async move { poll(&sagas, &polling) }).await;
+            let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+              window.polled(results, open, started, cx);
+              // Projects sent during the poll join before any restart, so the new build is given them too; a request
+              // arriving after this stays unanswered, and its sender sends it again to the new build.
+              let (late, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
+              window.projects = with_requested(&window.projects, late.into_iter().flatten().collect());
+              answer(senders);
+              window.check_build();
+            };
+            if this.update(cx, settled).is_err() {
+              break;
+            }
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+          }
+        })
+        .detach();
+        SagaWindow {
+          projects,
+          watching: Vec::new(),
+          layout_file: layout_file.clone(),
+          layout: layout.clone(),
+          runs: HashMap::new(),
+          tabs: SagaTabs {
+            tabs: Vec::new(),
+            closed: Vec::new(),
+            shown: 0,
+          },
+          states: HashMap::new(),
+          empty: View::NoSaga,
+          list: Scroll::new(Some(rgb(BACKGROUND)), rgb(LINE)),
+          band: Scroll::new(None, rgb(LINE)),
+          place: None,
+          height: 0.,
+          focus,
+          showing_shortcuts: false,
+          listing: Vec::new(),
+          switcher: None,
+          signing: None,
+          busy: Busy::new(),
+          polls_started: 0,
+          notices: Notices::default(),
+          sagas: sagas.clone(),
+          executable: executable.clone(),
+          started_build,
+          failed_build: None,
+        }
+      })
+    });
+    if let Err(error) = opened {
+      eprintln!("cannot open a window: {}", error);
+      exit(2);
+    }
+  });
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::components::message::printed_lines;
+
+  #[test]
+  fn a_refusal_keeps_every_printed_line_with_its_leading_spaces() {
+    let reason = "saga: bad saga: TOML parse error\n    |\n342 | [[chapter]]\n    | ^\n";
+
+    assert_eq!(printed_lines(reason), vec!["saga: bad saga: TOML parse error", "    |", "342 | [[chapter]]", "    | ^"]);
+  }
+
+  #[test]
+  fn the_shortcuts_dialog_lists_ctrl_enter() {
+    assert!(shortcuts().iter().any(|shortcut| shortcut.keys == "Ctrl+Enter"));
+  }
+}
