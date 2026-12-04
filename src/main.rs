@@ -1546,12 +1546,7 @@ fn printed_answer(output: &str) -> Answer {
 
 // The reviewer the user's tools config names, so the working agent never picks its own.
 fn configured_reviewer() -> Result<String, String> {
-  let config_home = std::env::var_os("XDG_CONFIG_HOME").filter(|folder| !folder.is_empty()).map(PathBuf::from);
-  let home_config = || std::env::var_os("HOME").filter(|folder| !folder.is_empty()).map(|home| PathBuf::from(home).join(".config"));
-  let Some(folder) = config_home.or_else(home_config) else {
-    return Err(String::from("no reviewer set: set XDG_CONFIG_HOME"));
-  };
-  let path = folder.join("saga/tools.config.json");
+  let path = PathBuf::from("tools.config.json");
   let unset = format!("no reviewer set: add saga.reviewer to {}", path.display());
   let text = match fs::read_to_string(&path) {
     Ok(text) => text,
