@@ -18,7 +18,7 @@ use components::switcher::{SwitcherRow, switcher_dialog};
 use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -26,7 +26,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, exit};
+use std::process::{Command, Stdio, exit};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -593,6 +593,87 @@ fn previewed(view: View, preview: &Run) -> View {
   }
 }
 
+// What a poll last read whole of one saga run.
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct Seen {
+  lifecycle: Lifecycle,
+  held: usize,
+}
+
+// One saga run, so a restart under the same name is a different run with its own memory and bell.
+#[derive(Debug, PartialEq, Eq, Hash, Clone)]
+struct RunKey {
+  tab: SagaTab,
+  run: u64,
+}
+
+#[derive(Debug, PartialEq, Default, Clone)]
+struct Notices {
+  seen: HashMap<RunKey, Seen>,
+  bells: HashSet<RunKey>,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Ding {
+  Complete,
+  Held,
+}
+
+// One project's poll: `None` when its `saga list` failed, else each listed run and what was read of it, `None` for a
+// read that failed or exited 2.
+type ProjectPoll = (PathBuf, Option<Vec<(RunKey, Option<Seen>)>>);
+
+fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&SagaTab>) -> (Notices, Vec<Ding>) {
+  let mut found = notices.clone();
+  let mut dings = Vec::new();
+  for (project, runs) in polls {
+    let Some(runs) = runs else { continue };
+    let listed: HashSet<&RunKey> = runs.iter().map(|(key, _)| key).collect();
+    found.seen.retain(|key, _| key.tab.project != *project || listed.contains(key));
+    found.bells.retain(|key| key.tab.project != *project || listed.contains(key));
+    for (key, read) in runs {
+      let Some(now) = read else { continue };
+      if let Some(before) = found.seen.get(key) {
+        if before.lifecycle != Lifecycle::Complete && now.lifecycle == Lifecycle::Complete {
+          dings.push(Ding::Complete);
+          if shown != Some(&key.tab) {
+            found.bells.insert(key.clone());
+          }
+        }
+        if now.held > before.held {
+          dings.push(Ding::Held);
+        }
+      }
+      found.seen.insert(key.clone(), *now);
+    }
+  }
+  (found, dings)
+}
+
+fn acknowledged(notices: &Notices, shown: &SagaTab) -> Notices {
+  let mut found = notices.clone();
+  found.bells.retain(|key| key.tab != *shown);
+  found
+}
+
+fn rings(notices: &Notices, tab: &SagaTab) -> bool {
+  notices.bells.iter().any(|key| key.tab == *tab)
+}
+
+fn held_count(status: &Status) -> usize {
+  status.chapters.iter().filter(|chapter| chapter.label == Label::Held).count()
+}
+
+const SOUNDS: &str = "/usr/share/sounds/freedesktop/stereo";
+
+fn ding_command(ding: Ding) -> Vec<String> {
+  let sound = match ding {
+    Ding::Complete => "complete.oga",
+    Ding::Held => "dialog-warning.oga",
+  };
+  vec![String::from("paplay"), format!("{SOUNDS}/{sound}")]
+}
+
 fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED CHAPTERS"),
@@ -1062,6 +1143,7 @@ const SEARCH_PATH: &str = "search.svg";
 const HELD_PATH: &str = "held.svg";
 const GATE_PATH: &str = "gate.svg";
 const FREE_FORM_PATH: &str = "free-form.svg";
+const BELL_PATH: &str = "bell.svg";
 const MARK_SIZE: f32 = 14.;
 const MARK_COLUMN: f32 = 84.;
 const INSET: f32 = 32.;
@@ -1098,6 +1180,7 @@ const WARNING_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none"
 // An X in a circle at the icon size, for a chapter held for the user.
 const HELD_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="9" r="8.25" stroke="white" stroke-width="1.5"/><path d="M6.5 6.5 L11.5 11.5 M11.5 6.5 L6.5 11.5" stroke="white" stroke-linecap="round" stroke-width="1.75"/></svg>"#;
 // A shield, for a chapter whose check saga runs itself.
+const BELL_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M4.5 12.5 V8 C4.5 5.5 6.5 3.5 9 3.5 C11.5 3.5 13.5 5.5 13.5 8 V12.5 L15 14 H3 Z M7.5 15.5 C7.8 16.3 8.4 16.75 9 16.75 C9.6 16.75 10.2 16.3 10.5 15.5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5"/></svg>"#;
 const GATE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M9 1.75 L15 4 V8.5 C15 12.25 12.5 15 9 16.25 C5.5 15 3 12.25 3 8.5 V4 Z" stroke="white" stroke-linejoin="round" stroke-width="1.5"/></svg>"#;
 // An outlined speech bubble, for a chapter resting on a verdict someone records.
 const FREE_FORM_SVG: &str =
@@ -1126,6 +1209,7 @@ impl AssetSource for Assets {
       SEARCH_PATH => SEARCH_SVG.into(),
       HELD_PATH => HELD_SVG.into(),
       GATE_PATH => GATE_SVG.into(),
+      BELL_PATH => BELL_SVG.into(),
       FREE_FORM_PATH => FREE_FORM_SVG.into(),
       _ => return Ok(None),
     };
@@ -1530,6 +1614,7 @@ struct SagaWindow {
   polls_started: u64,
   // The saga executables to try, which the sign-off buttons run as the poll does.
   sagas: Vec<PathBuf>,
+  notices: Notices,
 }
 
 impl SagaWindow {
@@ -1693,6 +1778,7 @@ impl SagaWindow {
     let mut tabs = Vec::new();
     for tab in self.tabs.tabs.clone() {
       let state = match self.states.get(&tab) {
+        _ if rings(&self.notices, &tab) => TabState::Bell,
         Some(project) => tab_state(&project.view),
         None => TabState::Running,
       };
@@ -1802,6 +1888,10 @@ impl SagaWindow {
 
 impl Render for SagaWindow {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    // However a tab came to be shown, showing it acknowledges its bell.
+    if let Some(shown) = self.tabs.tabs.get(self.tabs.shown) {
+      self.notices = acknowledged(&self.notices, shown);
+    }
     // A resized list places the active row again at once, as the view it was placed in is gone.
     let height = f32::from(self.list.view().size.height);
     if height != self.height {
@@ -1880,6 +1970,48 @@ impl Render for SagaWindow {
 // One project's poll: each listed saga with its view, or the view shown when `saga list` failed.
 type Polled = (PathBuf, Result<Vec<(Listed, View, Option<SignOff>)>, View>);
 
+// What each project's poll read whole, for the bell and the sounds.
+fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
+  let mut found = Vec::new();
+  for (project, result) in results {
+    let Ok(sagas) = result else {
+      found.push((project.clone(), None));
+      continue;
+    };
+    let mut runs = Vec::new();
+    for (saga, view, _) in sagas {
+      let tab = SagaTab {
+        project: project.clone(),
+        saga: saga.name.clone(),
+      };
+      let read = match view {
+        // The lifecycle comes from the status read with the chapters, since `saga list` ran earlier and an append can
+        // reopen a complete saga between the two.
+        View::Saga { status, complete, held, .. } => Some(Seen {
+          lifecycle: match (complete, held) {
+            (true, _) => Lifecycle::Complete,
+            (false, true) => Lifecycle::Held,
+            (false, false) => Lifecycle::InProgress,
+          },
+          held: held_count(status),
+        }),
+        _ => None,
+      };
+      runs.push((RunKey { tab, run: saga.run }, read));
+    }
+    found.push((project.clone(), Some(runs)));
+  }
+  found
+}
+
+// A sound plays off the window's thread, and a missing player or file plays nothing.
+fn play(ding: Ding) {
+  let command = ding_command(ding);
+  std::thread::spawn(move || {
+    let _ = Command::new(&command[0]).args(&command[1..]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+  });
+}
+
 fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
   let mut results = Vec::new();
   for project in projects {
@@ -1925,6 +2057,7 @@ impl SagaWindow {
   fn polled(&mut self, results: Vec<Polled>, open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
     let mut found = unwatched(&self.tabs, &open);
     self.watching = open;
+    let notice_polls = notice_polls(&results);
     let mut views = Vec::new();
     let mut listing = Vec::new();
     let mut empty = View::NoSaga;
@@ -1982,6 +2115,11 @@ impl SagaWindow {
     let shown = self.tabs.tabs.get(self.tabs.shown).cloned();
     if shown != was_shown {
       self.place = Some(false);
+    }
+    let (notices, dings) = noticed(&self.notices, &notice_polls, shown.as_ref());
+    self.notices = notices;
+    for ding in dings {
+      play(ding);
     }
 
     self.busy = released(&self.busy, started);
@@ -2148,6 +2286,7 @@ fn main() {
           signing: None,
           busy: Busy::new(),
           polls_started: 0,
+          notices: Notices::default(),
           sagas: sagas.clone(),
         }
       })
@@ -3551,6 +3690,190 @@ run = 42
     let shown = SignOff { reject: None, ..review_sign_off() };
 
     assert_eq!(press(&Busy::new(), &pressed_tab(), 7, &shown, false), None);
+  }
+
+  fn plan_run(run: u64) -> RunKey {
+    RunKey { tab: pressed_tab(), run }
+  }
+
+  fn seen(lifecycle: Lifecycle, held: usize) -> Option<Seen> {
+    Some(Seen { lifecycle, held })
+  }
+
+  fn listing_of(runs: Vec<(RunKey, Option<Seen>)>) -> Vec<ProjectPoll> {
+    vec![(PathBuf::from("/a"), Some(runs))]
+  }
+
+  // The notices after a first poll reading `first` and a second reading `second`, with no tab shown.
+  fn two_polls(first: Option<Seen>, second: Option<Seen>) -> (Notices, Vec<Ding>) {
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), first)]), None);
+    noticed(&known, &listing_of(vec![(plan_run(7), second)]), None)
+  }
+
+  #[test]
+  fn a_run_first_seen_complete_plays_nothing_and_shows_no_bell() {
+    let (found, dings) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0))]), None);
+
+    assert_eq!(dings, Vec::new());
+    assert!(!rings(&found, &pressed_tab()));
+  }
+
+  #[test]
+  fn a_run_seen_in_progress_then_complete_dings_and_rings() {
+    let (found, dings) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+
+    assert_eq!(dings, vec![Ding::Complete]);
+    assert!(rings(&found, &pressed_tab()));
+  }
+
+  #[test]
+  fn a_run_seen_held_then_complete_dings() {
+    assert_eq!(two_polls(seen(Lifecycle::Held, 1), seen(Lifecycle::Complete, 1)).1, vec![Ding::Complete]);
+  }
+
+  #[test]
+  fn a_run_complete_on_both_polls_plays_nothing() {
+    let (known, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+
+    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0))]), None);
+
+    assert_eq!(dings, Vec::new());
+  }
+
+  #[test]
+  fn a_run_completing_on_its_shown_tab_dings_without_a_bell() {
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0))]), None);
+
+    let (found, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0))]), Some(&pressed_tab()));
+
+    assert_eq!(dings, vec![Ding::Complete]);
+    assert!(!rings(&found, &pressed_tab()));
+  }
+
+  #[test]
+  fn showing_a_ringing_tab_clears_its_bell() {
+    let (ringing, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+
+    assert!(!rings(&acknowledged(&ringing, &pressed_tab()), &pressed_tab()));
+  }
+
+  #[test]
+  fn a_rising_held_count_dings_held() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1), seen(Lifecycle::InProgress, 2)).1, vec![Ding::Held]);
+  }
+
+  #[test]
+  fn an_unchanged_held_count_plays_nothing() {
+    assert_eq!(two_polls(seen(Lifecycle::Held, 2), seen(Lifecycle::Held, 2)).1, Vec::new());
+  }
+
+  #[test]
+  fn a_falling_held_count_plays_nothing() {
+    assert_eq!(two_polls(seen(Lifecycle::Held, 2), seen(Lifecycle::InProgress, 1)).1, Vec::new());
+  }
+
+  #[test]
+  fn a_restarted_run_already_complete_is_a_first_sighting() {
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0))]), None);
+
+    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(8), seen(Lifecycle::Complete, 0))]), None);
+
+    assert_eq!(dings, Vec::new());
+  }
+
+  #[test]
+  fn a_run_gone_from_the_list_is_forgotten_with_its_bell() {
+    let (ringing, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+
+    let (found, _) = noticed(&ringing, &listing_of(Vec::new()), None);
+
+    assert_eq!(found, Notices::default());
+  }
+
+  #[test]
+  fn a_failed_list_keeps_what_its_project_s_runs_remembered() {
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 2))]), None);
+
+    let (found, _) = noticed(&known, &[(PathBuf::from("/a"), None)], None);
+
+    assert_eq!(found, known);
+  }
+
+  #[test]
+  fn a_failed_read_keeps_what_its_run_remembered() {
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 2))]), None);
+
+    let (found, dings) = noticed(&known, &listing_of(vec![(plan_run(7), None)]), None);
+
+    assert_eq!((found, dings), (known, Vec::new()));
+  }
+
+  #[test]
+  fn a_bell_stays_through_later_polls_until_its_tab_is_shown() {
+    let (ringing, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+
+    let (found, _) = noticed(&ringing, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0))]), None);
+
+    assert!(rings(&found, &pressed_tab()));
+  }
+
+  #[test]
+  fn showing_one_tab_leaves_another_tab_s_bell() {
+    let other = RunKey { tab: tab("/a", "other"), run: 3 };
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0)), (other.clone(), seen(Lifecycle::InProgress, 0))]), None);
+    let (ringing, _) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0)), (other, seen(Lifecycle::Complete, 0))]), None);
+
+    let found = acknowledged(&ringing, &pressed_tab());
+
+    assert!(rings(&found, &tab("/a", "other")));
+  }
+
+  #[test]
+  fn a_first_held_chapter_dings_held() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::InProgress, 1)).1, vec![Ding::Held]);
+  }
+
+  #[test]
+  fn a_held_count_read_later_is_the_one_the_next_poll_compares_against() {
+    let (known, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::InProgress, 1));
+
+    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 1))]), None);
+
+    assert_eq!(dings, Vec::new());
+  }
+
+  #[test]
+  fn a_saga_listed_complete_but_read_in_progress_is_seen_in_progress() {
+    let listed = Listed {
+      name: String::from("plan"),
+      lifecycle: Lifecycle::Complete,
+      run: 7,
+    };
+    let reopened = View::Saga {
+      status: parse_status(HOLDING_STATUS),
+      current: None,
+      complete: false,
+      held: false,
+    };
+
+    let found = notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, None)]))]);
+
+    assert_eq!(found, listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 2))]));
+  }
+
+  #[test]
+  fn held_chapters_are_counted_from_status() {
+    assert_eq!(held_count(&parse_status(HOLDING_STATUS)), 2);
+  }
+
+  #[test]
+  fn a_completion_plays_the_complete_sound() {
+    assert_eq!(ding_command(Ding::Complete), args(&["paplay", "/usr/share/sounds/freedesktop/stereo/complete.oga"]));
+  }
+
+  #[test]
+  fn a_held_chapter_plays_the_warning_sound() {
+    assert_eq!(ding_command(Ding::Held), args(&["paplay", "/usr/share/sounds/freedesktop/stereo/dialog-warning.oga"]));
   }
 
   fn exited_busy(at: u64) -> Busy {

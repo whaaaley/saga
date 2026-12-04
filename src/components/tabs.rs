@@ -1,7 +1,7 @@
 // A bar of rounded tabs under a 1px border, each a state icon, a name and a muted detail: the shown
 // tab filled with its name white, the others' names muted, a hovered tab lit with an X that closes it.
 
-use crate::{BLUE, CHECKED_PATH, HOVERED, LINE, MUTED, RED, SPINNER_PATH, SURFACE, TEXT, WARNING_PATH};
+use crate::{BELL_PATH, BLUE, CHECKED_PATH, HOVERED, LINE, MUTED, RED, SPINNER_PATH, SURFACE, TEXT, WARNING_PATH};
 use gpui::{
   Animation, AnimationExt, AnyElement, App, HighlightStyle, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg, transparent_black,
 };
@@ -11,6 +11,8 @@ use std::time::Duration;
 pub enum TabState {
   Running,
   Complete,
+  // Complete and not yet seen.
+  Bell,
   Problem,
 }
 
@@ -37,6 +39,7 @@ pub fn state_icon(state: &TabState, index: usize) -> AnyElement {
       .with_animation(("tab-spinner", index), turning, |svg, turn| svg.with_transformation(Transformation::rotate(percentage(turn))))
       .into_any_element(),
     TabState::Complete => svg().path(CHECKED_PATH).size(px(TAB_ICON)).text_color(rgb(BLUE)).into_any_element(),
+    TabState::Bell => svg().path(BELL_PATH).size(px(TAB_ICON)).text_color(rgb(BLUE)).into_any_element(),
     TabState::Problem => svg().path(WARNING_PATH).size(px(TAB_ICON)).text_color(rgb(RED)).into_any_element(),
   }
 }
