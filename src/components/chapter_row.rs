@@ -2,8 +2,8 @@
 // findings under it.
 
 use crate::{
-  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH,
-  Step, StepLabel, TEXT, UNCHECKED_PATH, locked,
+  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, ROBOT_PATH,
+  SPINNER_PATH, Step, StepLabel, TEXT, UNCHECKED_PATH, locked,
 };
 use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::time::Duration;
@@ -155,7 +155,7 @@ pub fn mark_word(mark: Mark) -> &'static str {
 }
 
 // The line height of a fix step's or finding's text, so its icon can be placed against the first line.
-const STEP_LINE: f32 = 20.;
+const STEP_LINE: f32 = 13. * LINE_RATIO;
 
 // A fix step drawn under the active row, past its label, number and icon columns, the running one highlighted.
 pub fn step_row(step: &Step) -> AnyElement {
