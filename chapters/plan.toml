@@ -1,7 +1,8 @@
+version = 1
 name = "Plan"
 
 [[step]]
-goal = "Fold the plan into PLAN.md: what will be built, its files in the tree, and each new decision with what it rejected"
+goal = "Fold the plan into PLAN.md: what will be built, its files in the tree, and each new decision with what it rejected, updating the user flows and agent flows in PLAN.md for every change a user or an agent sees"
 # Why: the plan is written down before work starts, so its decisions can be reviewed.
 check = { kind = "command", run = "test PLAN.md -nt \"$SAGA_STATE\" && grep -q . PLAN.md" }
 

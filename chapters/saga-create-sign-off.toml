@@ -1,3 +1,4 @@
+version = 1
 name = "Saga sign-off"
 
 [[step]]

@@ -245,17 +245,19 @@ pub(crate) struct Project {
 pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
   let mut results = Vec::new();
   for project in projects {
-    let listing = match output(run(sagas, project, &[String::from("list")])) {
-      Output::Printed(_, text) => text,
-      Output::Shown(view) => {
-        results.push((project.clone(), Err(view)));
-        continue;
-      }
+    // A project holding nothing valid lists no sagas, so a tab it showed before closes rather than staying stale.
+    let listing = match holds_current_saga(project).then(|| output(run(sagas, project, &[String::from("list")]))) {
+      Some(Output::Printed(_, text)) => text,
+      _ => String::new(),
     };
     let mut views = Vec::new();
-    for saga in listed(&listing) {
+    for saga in listed(&listing).into_iter().filter(|saga| declares_current_version(project, &saga.name)) {
       let commands = poll_commands(&saga.name);
       let saga_view = view(run(sagas, project, &commands[0]), run(sagas, project, &commands[1]), run(sagas, project, &commands[2]));
+      // Only a saga saga can read is shown; one it refuses is left out rather than drawn as an error.
+      if matches!(saga_view, View::Refused(_)) {
+        continue;
+      }
       let preview = run(sagas, project, &commands[3]);
       let key = |number: usize| read_key(project, &saga.name, number);
       let accept_key = read_accept_key(project, &saga.name);
@@ -274,6 +276,20 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
 mod tests {
   use super::*;
   use crate::fixtures::*;
+
+  #[test]
+  fn a_project_holding_no_current_saga_polls_as_an_empty_listing() {
+    let project = std::env::temp_dir().join(format!("saga-poll-old-{}", std::process::id()));
+    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+    std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
+    std::fs::write(project.join("run.toml"), "name = \"Run\"\n").unwrap();
+
+    let polled = poll(&[], std::slice::from_ref(&project));
+    let _ = std::fs::remove_dir_all(&project);
+
+    assert_eq!(polled.len(), 1);
+    assert!(matches!(&polled[0].1, Ok(views) if views.is_empty()));
+  }
 
   #[test]
   fn the_replacement_is_given_every_watched_project_in_order() {

@@ -7,6 +7,7 @@ pub(crate) const INCLUDE_DEPTH: usize = 64;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SagaFile {
+  pub(crate) version: Option<i64>,
   pub(crate) name: String,
   #[serde(flatten)]
   pub(crate) texts: Texts,

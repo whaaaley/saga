@@ -82,6 +82,9 @@ fn printable(what: &str, text: &str, path: &str) -> Result<(), String> {
 // `open` holds the files being spliced right now, so a file meeting itself again is a cycle.
 pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spliced>), String> {
   let file: SagaFile = toml::from_str(text).map_err(|error| format!("{} is not a valid saga: {}", path, error))?;
+  if let Some(version) = file.version.filter(|version| *version != SAGA_VERSION) {
+    return Err(format!("{} declares saga version {}, but this saga reads version {}: update the file first", path, version, SAGA_VERSION));
+  }
   if file.chapter.is_empty() {
     return Err(format!("{} has no steps", path));
   }

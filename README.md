@@ -174,6 +174,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 ### Rules every command shares
 
 - A project runs any number of sagas at once, each known by its name, the file stem of `start`'s argument, such as `plan` for `sagas/plan.toml`, which `--saga`, `list`, `drop`, the state's path, the sort order and the window's tabs all use, and `start` exits 2 on a stem holding whitespace.
+- A saga or chapter file may declare `version = 1`, the saga format it is written for, set by `SAGA_VERSION` in `src/format/version.rs`; a file declaring another version exits 2 at any command with `<path> declares saga version <n>, but this saga reads version <m>: update the file first`, and the window shows only valid sagas: it leaves out every started saga whose file declares no version or another one, and every saga saga refuses to read, changed work awaiting Accept included, so nothing invalid is drawn; a project left with no valid saga shows no tabs. The user approves such hidden changed work from their own terminal: `saga accept --saga <name>` lists the change and writes its key to `<unlock folder>/<project path>/<name>/accept`, and `saga accept --saga <name> --yes --key "$(cat <that file>)"` accepts it, a key the agent never reads, so the saga shows again. Every library file declares it.
 - The saga file's TOML `name` stays the heading: `sagas/plan.toml` holding `name = "Planning work"` is `plan` to `--saga`, `list` and the tabs, and prints `Planning work: step 1 of 2` in `current`, `Planning work` atop `status`, and `Planning work` as the window's header.
 - A saga is started once `start` writes its state, `.saga/state/<name>.toml`, and stays started until dropped; a started saga is in progress while it has an active step, held once it has none but some step is held, as below, and complete once it has neither, and only an in-progress saga is running.
 - `current`, `advance` and `review` take `--saga <name>`, naming any started saga, and exit 2 when no saga of that name is started.
@@ -294,6 +295,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 ### `saga list`
 
 - `saga list` prints one line per started saga, sorted by name, its name, a space, `in progress`, `held` or `complete`, a space, and `run <id>`, the number `start` gives each run, new at every start, and exits 0, printing nothing with no saga started.
+- `saga list` leaves out a started saga whose file is gone or declares no `version` or another one, so only sagas this saga can run are listed; a saga whose work changed outside saga is listed by its stored state, and one whose state cannot be read, such as a broken seal, is left out, so no one saga stops the listing of the rest.
 
 ### `saga drop`
 
