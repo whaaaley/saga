@@ -8,7 +8,7 @@ saga then holds the agent to the active step alone and unlocks the next only onc
 
 ![The saga window on a CSV export saga partway through: the test review in its second round, one finding fixed and two open](docs/window.png)
 
-It runs from the root of the project it works on, which holds that project's reusable sagas in `sagas/` and its running saga's state in `.saga/`; `saga` carries a library of sagas only for `saga init` to copy into `sagas/`, and `start` reads the project's own files, never falling back to the library.
+It runs from the root of the project it works on, which holds that project's reusable sagas in `sagas/`, the chapters they include in `chapters/`, and its running saga's state in `.saga/`; `saga` carries a library of sagas and chapters only for `saga init` to copy into those folders, and `start` reads the project's own files, never falling back to the library.
 
 [PLAN.md](PLAN.md) holds the design and every decision behind it, and [TODO.md](TODO.md) the ideas not yet formed into sagas.
 
@@ -32,7 +32,7 @@ A to-do list still has its place: ideas not yet shaped into a saga belong in one
 ## Composing work
 
 A saga is composed rather than written out step by step.
-To add a piece of work, write one labelled step that starts its chapter and names it, such as the contract for a search command, and a verdict step reviewing it, then include the library saga that carries its method, such as `{ saga = "tdd" }`, which lays down the failing tests, their review, the implementation and its review.
+To add a piece of work, write one labelled step that starts its chapter and names it, such as the contract for a search command, and a verdict step reviewing it, then include the library chapter that carries its method, such as `{ saga = "tdd" }`, which lays down the failing tests, their review, the implementation and its review.
 The library's goals are generic on purpose: the labelled step says what is being built, and the include says how every piece of that kind is built and checked.
 Pick the include by the kind of work: `feature` for a whole feature with its contract and commit, `tdd` after a contract you wrote, `bugfix` for a reported bug, `tweak` for a small change, `ui-feature` and `ui-tweak` for work the user sees, and `plan` for a design decision.
 Writing the same work as a list of hand-made steps drops the reviews, so add a verdict step after any step the library does not cover.
@@ -174,9 +174,9 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 ### `saga init`
 
-- `saga init` writes the library, the sagas built into `saga` (`bugfix`, `commit`, `contract`, `demo`, `design`, `feature`, `plan`, `polish`, `probe`, `prove`, `release`, `review`, `screens`, `tdd`, `tweak`, `ui-feature`, `ui-tweak` and `untangle`), into `sagas/` under the current directory, creating the folder when it is missing, and the project owns and edits the copies from then on.
-- `saga init` never overwrites: a file already at `sagas/<name>.toml` is left as it is, whatever it holds, so running it again, or after editing a copy, changes nothing the project wrote.
-- `saga init` prints one line per library saga in name order, `wrote sagas/<name>.toml` for each it wrote and `kept sagas/<name>.toml` for each already there, and exits 0; it needs no started saga and touches no state.
+- `saga init` writes the library built into `saga` under the current directory, creating each folder when it is missing: the chapters (`bugfix`, `commit`, `contract`, `demo`, `design`, `feature`, `new-saga-sign-off`, `new-saga-write`, `plan`, `polish`, `probe`, `prove`, `push`, `refactor-saga-edit`, `refactor-saga-list`, `refactor-saga-sign-off`, `review`, `screens`, `tdd`, `try`, `tweak`, `ui-feature`, `ui-tweak`, `untangle-land`, `untangle-plan`, `untangle-replay` and `untangle-snapshot`) into `chapters/`, and the sagas (`new-saga`, `refactor-saga`, `release` and `untangle`) into `sagas/`, and the project owns and edits the copies from then on.
+- `saga init` never overwrites: a file already at `chapters/<name>.toml` or `sagas/<name>.toml` is left as it is, whatever it holds, so running it again, or after editing a copy, changes nothing the project wrote.
+- `saga init` prints one line per library file, the chapters in name order and then the sagas in name order, `wrote <folder>/<name>.toml` for each it wrote and `kept <folder>/<name>.toml` for each already there, and exits 0; it needs no started saga and touches no state.
 - `saga init` given any argument exits 2 with the usage, and a folder or file it cannot create or write exits 2 naming the path, keeping every file it wrote before the failure.
 
 ### `saga start`
@@ -314,7 +314,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 To have an agent see a saga through:
 
-1. Run `saga init` to copy the library into `sagas/`, then write a saga or pick one there.
+1. Run `saga init` to copy the library into `chapters/` and `sagas/`, then write a saga or pick one there.
 2. Run `saga start <saga>`.
 3. Set the harness to keep the agent working while `saga status` exits 1, and to stop it at 0, complete, or 3, held steps waiting on the user, never waiting for 0 alone, which a held step never reaches without the user; in Claude Code the hooks below do this in place of a goal.
 4. The agent works the step `saga current` prints, runs `saga advance`, and repeats.
@@ -449,7 +449,7 @@ saga = "plan"
 saga = "feature"
 ```
 
-- The name resolves as `saga start`'s argument does, `sagas/<name>.toml` or a path, and every include at any depth resolves from the directory saga runs in, never from the including file's folder; the included saga's own `name` never replaces the including saga's heading and labels nothing.
+- A name holding no `/` and not ending in `.toml` resolves to `chapters/<name>.toml`, never to `sagas/`, so a saga in `sagas/` is never included by name, and anything else is read as a path, whichever folder it names, and every include at any depth resolves from the directory saga runs in, never from the including file's folder; the included saga's own `name` never replaces the including saga's heading and labels nothing.
 - An included saga may include others, nesting at most 64 deep, and one saga may be included more than once where that forms no cycle.
 - Every command counts the spliced steps as one list, so `step <n> of <total>` and `saga status` number them in order.
 
@@ -465,7 +465,7 @@ A top-level entry may also hold `id = "<slug>"`, which `add`, `move` and `label`
 A `file` path and a `command` resolve from the directory saga runs in, never from the saga file's folder.
 An unknown key, an unknown kind, or a saga with no steps exits 2, at `start` or at any later command.
 
-A reusable saga lives in `sagas/` and starts by name, and an agent writes a one-off saga for a single task anywhere and starts it by path.
+A reusable saga lives in `sagas/` and starts by name, a reusable chapter lives in `chapters/` and is included by name, and an agent writes a one-off saga or chapter for a single task anywhere and starts or includes it by path.
 Each saga's state lives in `.saga/state/<name>.toml`: the saga file's path, each passed top-level entry's id and fingerprint, the active entry's id, the active step's place in that entry and the fingerprint of that entry's steps through it, its failure count, its round and any running fix, each passed or held step's round count above 1, each held step's entry id, place, reason, its user key's hash and the work fingerprint that key is bound to, the one running check or review with its id's hash and the identities that prove it alive, and the receipt each unlock leaves until its waiter acknowledges it; a passed entry is one worked past, each step passed or held, and a fingerprint covers each step's goal, check, `by` and its `on_dirty` saga's steps, but never its `next` texts, so guidance can change mid-run, passed or active work included, without exiting 2, nor its round counts.
 A fingerprint hashes every field of each of an entry's spliced steps in order, each after its length, so any edit to passed, held or active work, inside an include or not, is noticed.
 Every command that writes a saga's state takes the lock `.saga/lock` for one short read, check and write, never across a check's run or a wait on a reviewer or the user, so concurrent commands take turns and none waits on another's gate.
@@ -500,7 +500,8 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 - `tests/cli.rs`: The CLI tests, each running the built binary in its own temporary project.
 - `tests/window.rs`: The window tests that need no display, and `saga window`'s.
 - `rustfmt.toml`: The format settings, 240-column lines and two-space indents.
-- `sagas/`: The library `saga init` copies: the core sagas `plan`, `probe`, `contract`, `tdd`, `demo` and `commit`; the mini sagas `prove`, which reproduces each finding in a failing test then fixes it, `design`, which draws the change in pen into `.saga/design/` for the user's verdict, `screens`, which screenshots the running app into `.saga/screens/` for a reviewer to compare with the design, `polish`, which runs the harden, refine and speed passes, and `tweak`, a small change with no new contract, each then reviewed; `review`, one step gated on the reviewer's approval; `release`, which tries the new features with the user, commits, pushes and watches the release run; `untangle`, which splits a tangled working tree into one commit per feature or fix, each replayed and checked in a scratch worktree before it lands without touching a file; and the composed `feature`, `bugfix`, `ui-feature` (design, contract, tdd, screens, demo, commit) and `ui-tweak` (tweak, screens, demo, commit).
+- `chapters/`: The library's chapters `saga init` copies, each a set of steps a saga includes: the core chapters `plan`, `probe`, `contract`, `tdd`, `demo` and `commit`; the mini chapters `prove`, which reproduces each finding in a failing test then fixes it, `design`, which draws the change in pen into `.saga/design/` for the user's verdict, `screens`, which screenshots the running app into `.saga/screens/` for a reviewer to compare with the design, `polish`, which runs the harden, refine and speed passes, and `tweak`, a small change with no new contract, each then reviewed; `review`, one step gated on the reviewer's approval; the composed `feature`, `bugfix`, `ui-feature` (design, contract, tdd, screens, demo, commit) and `ui-tweak` (tweak, screens, demo, commit); and the chapters the library's sagas are built from, `try` and `push` for `release`, `untangle-snapshot`, `untangle-plan`, `untangle-replay` and `untangle-land` for `untangle`, `new-saga-write` and `new-saga-sign-off` for `new-saga`, and `refactor-saga-list`, `refactor-saga-edit` and `refactor-saga-sign-off` for `refactor-saga`.
+- `sagas/`: The library's sagas `saga init` copies, each started by name and made only of labeled includes of chapters from `chapters/`: `release`, which tries the new features with the user, commits, pushes and watches the release run; `untangle`, which splits a tangled working tree into one commit per feature or fix, each replayed and checked in a scratch worktree before it lands without touching a file; `new-saga`, which writes a new saga and has it reviewed and signed off; and `refactor-saga`, which lists a saga's changes, makes them and has each reviewed and signed off.
 - `.saga/`: The running saga's state, its lock, and its working files, kept out of git.
 
 ## Testing instructions

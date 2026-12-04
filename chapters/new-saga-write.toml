@@ -1,0 +1,11 @@
+name = "Write the saga"
+
+[[step]]
+goal = "Write the new saga to .saga/new-saga.toml, each chapter one goal and the gate that proves it, including library sagas for the methods they carry, giving independent entries ids and needs, and putting a `# Why:` comment above each check stating its intent, never what it fails to catch"
+# Why: the saga file is the plan, so it is written once and judged as written.
+check = { kind = "command", run = "test .saga/new-saga.toml -nt \"$SAGA_STATE\" && saga lint .saga/new-saga.toml" }
+
+[[step]]
+goal = "Review the saga file with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each chapter one goal whose gate fails until that goal is met"
+# Why: a second reader catches a chapter whose gate would pass before its goal is met.
+check = { kind = "verdict" }

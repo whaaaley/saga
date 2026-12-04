@@ -1,29 +1,17 @@
 name = "Untangle"
 
 [[step]]
-goal = "Snapshot the whole working tree, untracked files included, as one commit on a branch named untangle on top of HEAD, without touching the working tree or the index, then make no edit to the working tree until the landing chapter, since the replay must equal this snapshot"
-check = { kind = "command", run = "git rev-parse --verify -q untangle >/dev/null && [ \"$(index=$(mktemp -u) && GIT_INDEX_FILE=$index git add -A && GIT_INDEX_FILE=$index git write-tree; rm -f $index)\" = \"$(git rev-parse untangle^{tree})\" ]" }
+label = "Snapshot"
+saga = "untangle-snapshot"
 
 [[step]]
-goal = "Plan the split into .saga/untangle.md: one commit per feature or fix in the order each builds on the last, a dependency before the code that uses it, each a heading `## <n>. <subject>` followed by a `files:` line naming every file it carries, a shared file named with the part of it this commit takes"
-check = { kind = "command", run = "test .saga/untangle.md -nt $SAGA_STATE && awk '/^## / { if (want || $0 !~ /^## [0-9]+\\. [^ ]/ || $2 != (n + 1) \".\") bad = 1; n++; want = 1; next } /^files: / { if (!want || $0 !~ /^files: [^ ]/) bad = 1; want = 0 } END { exit (bad || want || n == 0) }' .saga/untangle.md" }
+label = "Plan the split"
+saga = "untangle-plan"
 
 [[step]]
-goal = "Review the split plan with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each planned commit one feature or fix that builds on its own"
-check = { kind = "verdict" }
+label = "Replay"
+saga = "untangle-replay"
 
 [[step]]
-goal = "Replay the plan on a branch named untangle-replay from HEAD in a scratch worktree, one commit per planned entry, each passing format, lint and tests before it is committed, until the branch's tree equals untangle's"
-check = { kind = "command", run = "[ \"$(git rev-parse untangle-replay^{tree})\" = \"$(git rev-parse untangle^{tree})\" ] && [ \"$(git merge-base HEAD untangle-replay)\" = \"$(git rev-parse HEAD)\" ] && [ \"$(git rev-list --count HEAD..untangle-replay)\" = \"$(grep -c '^## [0-9]*\\. ' .saga/untangle.md)\" ] && scratch=$(mktemp -d) && git worktree add -q --detach \"$scratch\" HEAD && for commit in $(git rev-list --reverse HEAD..untangle-replay); do git -C \"$scratch\" checkout -q \"$commit\" && (cd \"$scratch\" && scripts/check lint && scripts/check test) || { git worktree remove --force \"$scratch\"; exit 1; }; done && git worktree remove --force \"$scratch\"" }
-
-[[step]]
-goal = "Review the replayed commits with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each commit matching its planned entry and building and testing on its own"
-check = { kind = "verdict" }
-
-[[step]]
-goal = "Move the checked-out branch to untangle-replay's tip and refresh the index from it with git update-ref and git read-tree, never checkout, reset or stash, which would rewrite the working tree, so the tree reads clean with the work in its commits"
-check = { kind = "command", run = "[ \"$(git rev-parse HEAD^{tree})\" = \"$(git rev-parse untangle^{tree})\" ] && test -z \"$(git status --porcelain)\"" }
-
-[[step]]
-goal = "Remove the scratch worktree and the untangle and untangle-replay branches, whose commits now sit on the checked-out branch"
-check = { kind = "command", run = "! git rev-parse --verify -q untangle >/dev/null && ! git rev-parse --verify -q untangle-replay >/dev/null" }
+label = "Land"
+saga = "untangle-land"
