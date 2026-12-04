@@ -107,6 +107,9 @@ struct Current {
   goal: String,
   check: String,
   dirty: Option<String>,
+  // Whether the last dirty verdict split into findings, whose open ones then stand in for its reason, even after it clears.
+  split: bool,
+  open: Vec<String>,
   held: Vec<String>,
   next: String,
   // The review round once past the first, else 0.
@@ -336,6 +339,11 @@ fn parse_current(text: &str) -> Option<Current> {
       current.goal = goal.to_string();
     } else if let Some(check) = line.strip_prefix("check: ") {
       current.check = check.to_string();
+    } else if let Some(finding) = line.strip_prefix("finding: ") {
+      current.split = true;
+      if let Some(open) = finding.strip_suffix(" (open)") {
+        current.open.push(open.to_string());
+      }
     } else if let Some(reason) = line.strip_prefix("dirty verdict: ") {
       current.dirty = Some(reason.to_string());
     } else if let Some(held) = line.strip_prefix("held: ") {
@@ -405,7 +413,11 @@ fn band(current: Option<&Current>, total: usize) -> Vec<(String, String)> {
   if current.held.is_empty() {
     rows.push((String::from("check"), current.check.clone()));
   }
-  if let Some(reason) = &current.dirty {
+  if current.split {
+    for finding in &current.open {
+      rows.push((String::from("dirty"), finding.clone()));
+    }
+  } else if let Some(reason) = &current.dirty {
     rows.push((String::from("dirty"), reason.clone()));
   }
   rows.push((String::from("next"), current.next.clone()));
@@ -1172,8 +1184,9 @@ fn step_row(step: &Step) -> AnyElement {
     StepLabel::Fixed => CHECKED_PATH,
     _ => return div().pl(px(indent)).py(px(2.)).child(goal).into_any_element(),
   };
-  let glyph = svg().path(String::from(path)).size(px(MARK_SIZE)).text_color(color);
-  div().pl(px(indent)).py(px(2.)).flex().items_center().gap_2().child(glyph).child(goal).into_any_element()
+  let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(3.)).text_color(color);
+  // The goal shrinks below its text's width, so a long finding wraps rather than running past the window.
+  div().pl(px(indent)).py(px(2.)).flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
 fn band_view(current: Option<&Current>, total: usize, active: usize, mark: Option<Mark>, scroll: &Scroll) -> impl IntoElement {
@@ -2271,6 +2284,8 @@ mod tests {
         goal: "Review it".into(),
         check: "verdict clean from a reviewer".into(),
         dirty: Some("too vague".into()),
+        split: false,
+        open: Vec::new(),
         held: Vec::new(),
         round: 0,
         step: None,
@@ -2290,6 +2305,8 @@ mod tests {
         goal: "Write it".into(),
         check: "file a.txt".into(),
         dirty: None,
+        split: false,
+        open: Vec::new(),
         held: Vec::new(),
         round: 0,
         step: None,
@@ -2691,6 +2708,45 @@ run = 42
       vec![
         (String::from("check"), "verdict clean from a reviewer".to_string()),
         (String::from("dirty"), "too vague".to_string()),
+        (String::from("next"), "ask".to_string()),
+      ]
+    );
+  }
+
+  #[test]
+  fn the_band_lists_the_open_findings_as_dirty_rather_than_the_first_line() {
+    let findings = ["finding: 1. No comma test (resolved)", "finding: 2. Exit code only (open)", "finding: 3. Index order (open)", "dirty verdict: 1. No comma test"];
+    let current = parse_current(&format!("{}{}\n", ON_2, findings.join("\n")));
+
+    assert_eq!(
+      band(current.as_ref(), 3),
+      vec![
+        (String::from("check"), "verdict clean from a reviewer".to_string()),
+        (String::from("dirty"), "2. Exit code only".to_string()),
+        (String::from("dirty"), "3. Index order".to_string()),
+        (String::from("next"), "ask".to_string()),
+      ]
+    );
+  }
+
+  #[test]
+  fn the_band_shows_no_dirty_row_once_every_finding_is_resolved() {
+    let findings = ["finding: 1. No comma test (resolved)", "dirty verdict: 1. No comma test"];
+    let current = parse_current(&format!("{}{}\n", ON_2, findings.join("\n")));
+
+    let expected = vec![(String::from("check"), "verdict clean from a reviewer".to_string()), (String::from("next"), "ask".to_string())];
+    assert_eq!(band(current.as_ref(), 3), expected);
+  }
+
+  #[test]
+  fn the_band_keeps_open_findings_after_the_dirty_verdict_clears() {
+    let current = parse_current(&format!("{}finding: 2. Exit code only (open)\n", ON_2));
+
+    assert_eq!(
+      band(current.as_ref(), 3),
+      vec![
+        (String::from("check"), "verdict clean from a reviewer".to_string()),
+        (String::from("dirty"), "2. Exit code only".to_string()),
         (String::from("next"), "ask".to_string()),
       ]
     );
