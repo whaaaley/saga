@@ -7007,3 +7007,264 @@ mod gates {
     }
   }
 }
+
+mod lint {
+  use super::*;
+
+  const HINT: &str = "\nhint: saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it\nskill: read saga's SKILL.md before acting on this output\n";
+  const FILE: &str = "an empty file at PLAN.md passes; check what it must hold, such as grep -q '<text>' PLAN.md";
+  const FRESH: &str = "touching PLAN.md passes; check what was written, such as grep -q '<text>' PLAN.md beside the -nt test";
+  const COUNT: &str = "a count of lines passes on files with nothing in them; count what they must hold, such as grep -c '<text>'";
+
+  // What `saga lint` printed, each stream apart, so a warning on the wrong stream fails.
+  struct Linted {
+    code: i32,
+    stdout: String,
+    stderr: String,
+  }
+
+  fn lint(project: &Project, args: &[&str]) -> Linted {
+    let mut full = vec!["lint"];
+    full.extend_from_slice(args);
+    let output = project.command(&full).output().unwrap();
+    Linted {
+      code: output.status.code().unwrap(),
+      stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+      stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+  }
+
+  // Lints a one-chapter saga holding `check`.
+  fn lint_one(check: &str) -> Linted {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(check));
+    lint(&project, &["one"])
+  }
+
+  fn warned(reasons: &[&str]) -> String {
+    let lines: String = reasons.iter().map(|reason| format!("warning: chapter 1: {}\n", reason)).collect();
+    format!("{}{}", lines, HINT)
+  }
+
+  #[test]
+  fn a_file_check_warns_on_standard_output_that_an_empty_file_passes_and_exits_1() {
+    let linted = lint_one(r#"{ kind = "file", path = "PLAN.md" }"#);
+
+    assert_eq!((linted.code, linted.stderr.as_str()), (1, ""), "{}", linted.stdout);
+    assert_eq!(linted.stdout, warned(&[FILE]));
+  }
+
+  #[test]
+  fn a_saga_with_no_weak_check_exits_0_printing_only_its_hint_block() {
+    let linted = lint_one(r#"{ kind = "command", run = "grep -q Decision PLAN.md" }"#);
+
+    assert_eq!((linted.code, linted.stderr.as_str()), (0, ""), "{}", linted.stdout);
+    assert_eq!(linted.stdout, HINT);
+  }
+
+  #[test]
+  fn a_bare_test_nt_check_ending_in_a_semicolon_warns_that_touching_the_file_passes() {
+    let linted = lint_one(r#"{ kind = "command", run = "test \"PLAN.md\" -nt \"$SAGA_STATE\";" }"#);
+
+    assert_eq!(linted.code, 1, "{}", linted.stdout);
+    assert_eq!(linted.stdout, warned(&[FRESH]));
+  }
+
+  #[test]
+  fn a_bracketed_nt_check_spaced_out_warns_as_test_does() {
+    let linted = lint_one(r#"{ kind = "command", run = "[  'PLAN.md'   -nt x ]" }"#);
+
+    assert_eq!(linted.code, 1, "{}", linted.stdout);
+    assert_eq!(linted.stdout, warned(&[FRESH]));
+  }
+
+  #[test]
+  fn a_freshness_test_followed_by_other_words_is_not_weak() {
+    let linted = lint_one(r#"{ kind = "command", run = "test PLAN.md -nt x && grep -q Decision PLAN.md" }"#);
+
+    assert_eq!(linted.code, 0, "{}", linted.stdout);
+  }
+
+  #[test]
+  fn a_freshness_test_after_another_word_is_not_weak() {
+    let linted = lint_one(r#"{ kind = "command", run = "! test PLAN.md -nt x" }"#);
+
+    assert_eq!(linted.code, 0, "{}", linted.stdout);
+  }
+
+  #[test]
+  fn a_freshness_test_expected_to_fail_is_not_weak() {
+    let linted = lint_one(r#"{ kind = "command", run = "test PLAN.md -nt x", expect = "fail" }"#);
+
+    assert_eq!(linted.code, 0, "{}", linted.stdout);
+  }
+
+  #[test]
+  fn a_line_count_inside_a_command_substitution_warns() {
+    let linted = lint_one(r#"{ kind = "command", run = "test \"$(ls out | wc -l)\" -gt 0" }"#);
+
+    assert_eq!(linted.code, 1, "{}", linted.stdout);
+    assert_eq!(linted.stdout, warned(&[COUNT]));
+  }
+
+  #[test]
+  fn a_line_count_followed_by_whitespace_warns() {
+    let linted = lint_one(r#"{ kind = "command", run = "wc -l < PLAN.md" }"#);
+
+    assert_eq!(linted.code, 1, "{}", linted.stdout);
+  }
+
+  #[test]
+  fn wc_followed_by_a_letter_digit_or_hyphen_is_not_a_line_count() {
+    let codes: Vec<i32> = ["wc -lc PLAN.md", "wc -l2 PLAN.md", "wc -l- PLAN.md"]
+      .iter()
+      .map(|run| lint_one(&format!("{{ kind = \"command\", run = \"{}\" }}", run)).code)
+      .collect();
+
+    assert_eq!(codes, vec![0, 0, 0]);
+  }
+
+  #[test]
+  fn a_line_count_under_pass_with_no_output_or_output_0_warns_and_with_other_output_does_not() {
+    let check = |extra: &str| lint_one(&format!("{{ kind = \"command\", run = \"ls out | wc -l\", expect = \"pass\"{} }}", extra)).code;
+
+    let codes = (check(""), check(", output = \"0\""), check(", output = \"5\""));
+
+    assert_eq!(codes, (1, 1, 0));
+  }
+
+  #[test]
+  fn wc_followed_by_a_non_ascii_letter_is_not_a_line_count() {
+    let linted = lint_one(r#"{ kind = "command", run = "wc -lé PLAN.md" }"#);
+
+    assert_eq!(linted.code, 0, "{}", linted.stdout);
+  }
+
+  #[test]
+  fn a_path_holding_a_newline_stays_on_one_warning_line() {
+    let linted = lint_one(r#"{ kind = "file", path = "a\nb" }"#);
+
+    let warning = "warning: chapter 1: an empty file at a b passes; check what it must hold, such as grep -q '<text>' a b\n";
+    assert_eq!(linted.stdout, format!("{}{}", warning, HINT));
+  }
+
+  #[test]
+  fn a_line_count_expected_to_fail_is_not_weak() {
+    let linted = lint_one(r#"{ kind = "command", run = "ls out | wc -l", expect = "fail", output = "0" }"#);
+
+    assert_eq!(linted.code, 0, "{}", linted.stdout);
+  }
+
+  #[test]
+  fn warnings_number_spliced_chapters_and_each_fix_step_in_order() {
+    let project = Project::new();
+    let fix = "name = \"Fix\"\n\n[[chapter]]\ngoal = \"A\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[chapter]]\ngoal = \"B\"\ncheck = { kind = \"file\", path = \"b\" }\n";
+    project.write("sagas/fix.toml", fix);
+    let inner = "name = \"Inner\"\n\n[[chapter]]\ngoal = \"C\"\ncheck = { kind = \"file\", path = \"c\" }\n\n[[chapter]]\ngoal = \"D\"\ncheck = { kind = \"file\", path = \"d\" }\n";
+    project.write("sagas/inner.toml", inner);
+    let outer = [
+      "name = \"Outer\"",
+      "",
+      "[[chapter]]",
+      "goal = \"Review\"",
+      "check = { kind = \"verdict\" }",
+      "on_dirty = \"fix\"",
+      "",
+      "[[chapter]]",
+      "saga = \"inner\"",
+      "",
+      "[[chapter]]",
+      "goal = \"Write\"",
+      "check = { kind = \"file\", path = \"e\" }",
+    ]
+    .join("\n");
+    project.write("sagas/outer.toml", &outer);
+
+    let linted = lint(&project, &["outer"]);
+
+    let warning = |at: &str, path: &str| format!("warning: {}: an empty file at {} passes; check what it must hold, such as grep -q '<text>' {}\n", at, path, path);
+    let warnings = [
+      warning("chapter 1 step 1", "a"),
+      warning("chapter 1 step 2", "b"),
+      warning("chapter 2", "c"),
+      warning("chapter 3", "d"),
+      warning("chapter 4", "e"),
+    ];
+    assert_eq!((linted.code, linted.stderr.as_str()), (1, ""), "{}", linted.stdout);
+    assert_eq!(linted.stdout, format!("{}{}", warnings.concat(), HINT));
+  }
+
+  #[test]
+  fn a_saga_given_by_path_lints_that_file() {
+    let project = Project::new();
+    project.write("other/one.toml", &one_chapter(r#"{ kind = "file", path = "PLAN.md" }"#));
+
+    let linted = lint(&project, &["other/one.toml"]);
+
+    assert_eq!(linted.code, 1, "{}{}", linted.stdout, linted.stderr);
+    assert_eq!(linted.stdout, warned(&[FILE]));
+  }
+
+  #[test]
+  fn linting_a_started_saga_runs_no_check_and_changes_no_file() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "command", run = "touch ran" }"#));
+    project.saga(&["start", "one"]);
+    let state = project.read(".saga/state/one.toml");
+
+    let linted = lint(&project, &["one"]);
+
+    assert_eq!(linted.code, 0, "{}", linted.stdout);
+    assert!(!project.root.join("ran").exists());
+    assert_eq!(project.read(".saga/state/one.toml"), state);
+  }
+
+  #[test]
+  fn linting_needs_no_started_saga_and_writes_no_state() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "file", path = "PLAN.md" }"#));
+
+    let linted = lint(&project, &["one"]);
+
+    assert_eq!(linted.code, 1, "{}", linted.stdout);
+    assert!(!project.root.join(".saga").exists());
+  }
+
+  #[test]
+  fn a_missing_saga_file_exits_2_with_the_refusal_hint_block() {
+    let project = Project::new();
+
+    let linted = lint(&project, &["absent"]);
+
+    let tail = "\nhint: run saga status to see every started saga and its chapters\nskill: read saga's SKILL.md before acting on this output\ndon't: edit the state under .saga/state to get past a refusal\n";
+    assert_eq!(linted.code, 2, "{}", linted.stdout);
+    assert!(linted.stderr.starts_with("saga: cannot read sagas/absent.toml: "), "{}", linted.stderr);
+    assert!(linted.stderr.ends_with(tail), "{}", linted.stderr);
+  }
+
+  #[test]
+  fn an_invalid_included_saga_exits_2_as_start_does() {
+    let project = Project::new();
+    project.write("sagas/broken.toml", "name = \"Broken\"\n");
+    project.write("sagas/outer.toml", "name = \"Outer\"\n\n[[chapter]]\nsaga = \"broken\"\n");
+
+    let linted = lint(&project, &["outer"]);
+    let started = project.saga(&["start", "outer"]);
+
+    assert_eq!(linted.code, 2, "{}", linted.stdout);
+    assert_eq!(linted.stderr, started.text);
+  }
+
+  #[test]
+  fn lint_with_no_saga_or_two_exits_2_with_the_usage() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_chapter(r#"{ kind = "file", path = "PLAN.md" }"#));
+
+    let bare = lint(&project, &[]);
+    let two = lint(&project, &["one", "one"]);
+
+    assert_eq!((bare.code, two.code), (2, 2), "{}{}", bare.stdout, two.stdout);
+    assert!(bare.stderr.contains(" | lint <saga> | "), "{}", bare.stderr);
+    assert!(two.stderr.contains(" | lint <saga> | "), "{}", two.stderr);
+  }
+}

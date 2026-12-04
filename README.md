@@ -238,6 +238,21 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - `accept` takes only a changed fingerprint: an edit that also moves the active chapter's place out of its entry, or leaves a passed, active or held id missing, still exits 2 naming what to fix, with nothing written.
 - `accept` is the user's sign-off: an agent runs it only once the user approves the change in chat, never on its own judgment, since accepting its own edit to work already passed would undo the check that the work was done.
 
+### `saga lint`
+
+- `saga lint <saga>` reads a saga as `saga start` would, its argument resolved the same way and its includes spliced in, and warns on each chapter or fix step whose check an empty or untouched file would pass, needing no started saga, never running a check, and writing nothing.
+- It reads a `command` check's `run` as text split on whitespace into words, each word's surrounding single or double quotes removed and a trailing `;` dropped from the last, and judges three forms weak, each only under `expect = "pass"`, the default, since a `fail` check inverts what an empty file gives:
+  - a `file` check, any `path`;
+  - a freshness test, a `run` whose words are exactly `test <path> -nt <other>` or `[ <path> -nt <other> ]`, nothing before or after;
+  - a line count, a `run` whose text holds `wc -l` followed by the end, whitespace or a character that is not a letter, digit or `-`, matched on the text before any word split, so a pipeline, a redirect and a command substitution such as `$(ls out | wc -l)` match alike, on a check with no `output` or `output = "0"`, since any other `output` refuses what an empty file prints.
+- Each warning is one line on standard output, `warning: chapter <n>: <reason>; <suggestion>`, `<n>` numbered as `saga status` numbers chapters and a fix step written `chapter <n> step <k>`, in chapter order with a chapter's fix steps right after it, any newline in a path written as a space:
+  - a `file` check: `an empty file at <path> passes; check what it must hold, such as grep -q '<text>' <path>`;
+  - a freshness test: `touching <path> passes; check what was written, such as grep -q '<text>' <path> beside the -nt test`;
+  - a line count: `a count of lines passes on files with nothing in them; count what they must hold, such as grep -c '<text>'`.
+- `saga lint` exits 0 when no check is weak and 1 after every warning when any is, either way ending with its hint block, `hint: saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it` then the shared `skill:` line; it exits 2 with the shared refusal hint block when the saga file is missing or invalid, as `start` would.
+- `saga lint` with no argument or more than one exits 2 with the usage.
+- Other forms that count files or test freshness, such as `test "$(ls out | wc -l)" -gt 0` beside other words, are warned on only when they hold `wc -l`; any other is left to review.
+
 ### `saga window`
 
 - `saga window [<project>...]` opens the window described below.
