@@ -1370,6 +1370,9 @@ const GREEN: u32 = 0x34d399;
 const RED: u32 = 0xf87171;
 // A step held for the user, waiting on a verdict rather than failed.
 const AMBER: u32 = 0xfbbf24;
+
+// Every line's height over its font size, so wrapped text reads with the same spacing at any size.
+const LINE_RATIO: f32 = 24. / 14.;
 const ICON_SIZE: f32 = 24.;
 const GLYPH_SIZE: f32 = 18.;
 const SPINNER_LINE: f32 = 3.;
@@ -1833,7 +1836,7 @@ impl Render for SagaWindow {
       .font_features(tabular_figures())
       .text_color(rgb(TEXT))
       .text_size(px(14.))
-      .line_height(px(24.));
+      .line_height(px(14. * LINE_RATIO));
     if self.tabs.tabs.len() > 1 {
       shown = shown.child(self.tab_bar(cx));
     }

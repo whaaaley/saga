@@ -1,7 +1,7 @@
 // A centered icon and message in place of the list, for a saga that is missing, not started or refused.
 
 use crate::components::sign_off::{SignOffButtons, band_buttons};
-use crate::{INSET, MUTED, RED, SURFACE, WARNING_PATH};
+use crate::{INSET, LINE_RATIO, MUTED, RED, SURFACE, WARNING_PATH};
 use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, rgb, svg};
 
 // A refusal's lines as saga printed them, each kept whole with its leading spaces, so a parse error's pointer stays
@@ -21,6 +21,7 @@ pub fn refused(reason: &str) -> AnyElement {
     .bg(rgb(SURFACE))
     .font_family("monospace")
     .text_size(px(13.))
+    .line_height(px(13. * LINE_RATIO))
     .text_color(rgb(MUTED))
     .children(lines);
   div()
