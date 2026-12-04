@@ -23,6 +23,7 @@ mod format {
   pub(crate) mod include;
   pub(crate) mod lint;
   pub(crate) mod saga;
+  pub(crate) mod version;
 }
 mod gates {
   pub(crate) mod check;
@@ -60,6 +61,7 @@ pub(crate) use format::fingerprint::*;
 pub(crate) use format::include::*;
 pub(crate) use format::lint::*;
 pub(crate) use format::saga::*;
+pub(crate) use format::version::*;
 pub(crate) use gates::check::*;
 pub(crate) use gates::keys::*;
 pub(crate) use gates::outcome::*;

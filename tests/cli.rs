@@ -11,6 +11,7 @@ static NEXT_PROJECT: AtomicUsize = AtomicUsize::new(0);
 const HOLD_AFTER: usize = 5;
 
 const TWO_FILE_CHAPTERS: &str = r#"
+version = 1
 name = "Two"
 
 [[step]]
@@ -23,6 +24,7 @@ check = { kind = "file", path = "second.txt" }
 "#;
 
 const REVIEW_TWICE: &str = r#"
+version = 1
 name = "Reviews"
 
 [[step]]
@@ -35,7 +37,7 @@ check = { kind = "agent" }
 "#;
 
 fn one_step(check: &str) -> String {
-  format!("name = \"One\"\n\n[[step]]\ngoal = \"Pass the check\"\ncheck = {}\n", check)
+  format!("version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Pass the check\"\ncheck = {}\n", check)
 }
 
 // Polls for up to ten seconds, so a handshake between processes never hangs a run.
@@ -316,7 +318,7 @@ mod start {
   #[test]
   fn a_saga_with_no_steps_exits_2() {
     let project = Project::new();
-    project.write("sagas/empty.toml", "name = \"Empty\"\n");
+    project.write("sagas/empty.toml", "version = 1\nname = \"Empty\"\n");
 
     let run = project.saga(&["start", "empty"]);
 
@@ -787,7 +789,8 @@ mod advance {
     project.saga(&["advance"]);
     project.write(
       "sagas/two.toml",
-      r#"name = "Two"
+      r#"version = 1
+name = "Two"
 
 [[step]]
 goal = "Write the first file"
@@ -980,6 +983,7 @@ mod compose {
   use super::*;
 
   const WRAPS_TWO: &str = r#"
+version = 1
 name = "Wrapper"
 
 [[step]]
@@ -994,7 +998,7 @@ check = { kind = "file", path = "closing.txt" }
   fn an_include_by_name_never_reads_a_saga_in_sagas() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
 
     let run = project.saga(&["start", "wrapper"]);
 
@@ -1006,7 +1010,7 @@ check = { kind = "file", path = "closing.txt" }
   fn an_include_by_path_reads_whichever_folder_it_names() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"sagas/two.toml\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"sagas/two.toml\"\n");
 
     let run = project.saga(&["start", "wrapper"]);
 
@@ -1062,7 +1066,7 @@ check = { kind = "file", path = "closing.txt" }
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
     project.write("elsewhere/wrapper.toml", WRAPS_TWO);
-    project.write("elsewhere/outer.toml", "name = \"Outer\"\n\n[[step]]\nsaga = \"elsewhere/wrapper.toml\"\n");
+    project.write("elsewhere/outer.toml", "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"elsewhere/wrapper.toml\"\n");
 
     let run = project.saga(&["start", "elsewhere/outer.toml"]);
 
@@ -1074,7 +1078,7 @@ check = { kind = "file", path = "closing.txt" }
   fn a_saga_included_twice_without_a_cycle_is_allowed() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/twice.toml", "name = \"Twice\"\n\n[[step]]\nsaga = \"two\"\n\n[[step]]\nsaga = \"two\"\n");
+    project.write("sagas/twice.toml", "version = 1\nname = \"Twice\"\n\n[[step]]\nsaga = \"two\"\n\n[[step]]\nsaga = \"two\"\n");
 
     let run = project.saga(&["start", "twice"]);
 
@@ -1086,7 +1090,7 @@ check = { kind = "file", path = "closing.txt" }
   fn a_step_holding_saga_beside_a_goal_exits_2() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/mixed.toml", "name = \"Mixed\"\n\n[[step]]\nsaga = \"two\"\ngoal = \"Also this\"\ncheck = { kind = \"agent\" }\n");
+    project.write("sagas/mixed.toml", "version = 1\nname = \"Mixed\"\n\n[[step]]\nsaga = \"two\"\ngoal = \"Also this\"\ncheck = { kind = \"agent\" }\n");
 
     let run = project.saga(&["start", "mixed"]);
 
@@ -1096,7 +1100,7 @@ check = { kind = "file", path = "closing.txt" }
   #[test]
   fn a_step_holding_neither_saga_nor_goal_and_check_exits_2() {
     let project = Project::new();
-    project.write("sagas/bare.toml", "name = \"Bare\"\n\n[[step]]\n");
+    project.write("sagas/bare.toml", "version = 1\nname = \"Bare\"\n\n[[step]]\n");
 
     let run = project.saga(&["start", "bare"]);
 
@@ -1106,9 +1110,9 @@ check = { kind = "file", path = "closing.txt" }
   #[test]
   fn includes_nested_64_deep_are_allowed() {
     let project = Project::new();
-    project.write("sagas/s0.toml", "name = \"S\"\n\n[[step]]\nsaga = \"s1\"\n");
+    project.write("sagas/s0.toml", "version = 1\nname = \"S\"\n\n[[step]]\nsaga = \"s1\"\n");
     for depth in 1..63 {
-      project.write(&format!("chapters/s{}.toml", depth), &format!("name = \"S\"\n\n[[step]]\nsaga = \"s{}\"\n", depth + 1));
+      project.write(&format!("chapters/s{}.toml", depth), &format!("version = 1\nname = \"S\"\n\n[[step]]\nsaga = \"s{}\"\n", depth + 1));
     }
     project.write("chapters/s63.toml", &one_step(r#"{ kind = "agent" }"#));
 
@@ -1120,9 +1124,9 @@ check = { kind = "file", path = "closing.txt" }
   #[test]
   fn includes_nested_deeper_than_64_exit_2() {
     let project = Project::new();
-    project.write("sagas/s0.toml", "name = \"S\"\n\n[[step]]\nsaga = \"s1\"\n");
+    project.write("sagas/s0.toml", "version = 1\nname = \"S\"\n\n[[step]]\nsaga = \"s1\"\n");
     for depth in 1..64 {
-      project.write(&format!("chapters/s{}.toml", depth), &format!("name = \"S\"\n\n[[step]]\nsaga = \"s{}\"\n", depth + 1));
+      project.write(&format!("chapters/s{}.toml", depth), &format!("version = 1\nname = \"S\"\n\n[[step]]\nsaga = \"s{}\"\n", depth + 1));
     }
     project.write("chapters/s64.toml", &one_step(r#"{ kind = "agent" }"#));
 
@@ -1163,7 +1167,7 @@ check = { kind = "file", path = "closing.txt" }
   #[test]
   fn an_included_saga_with_no_steps_exits_2() {
     let project = Project::new();
-    project.write("chapters/two.toml", "name = \"Empty\"\n");
+    project.write("chapters/two.toml", "version = 1\nname = \"Empty\"\n");
     project.write("sagas/wrapper.toml", WRAPS_TWO);
 
     let run = project.saga(&["start", "wrapper"]);
@@ -1175,7 +1179,7 @@ check = { kind = "file", path = "closing.txt" }
   fn a_step_holding_saga_beside_a_check_exits_2() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/mixed.toml", "name = \"Mixed\"\n\n[[step]]\nsaga = \"two\"\ncheck = { kind = \"agent\" }\n");
+    project.write("sagas/mixed.toml", "version = 1\nname = \"Mixed\"\n\n[[step]]\nsaga = \"two\"\ncheck = { kind = \"agent\" }\n");
 
     let run = project.saga(&["start", "mixed"]);
 
@@ -1212,7 +1216,7 @@ check = { kind = "file", path = "closing.txt" }
   #[test]
   fn a_saga_including_itself_under_another_name_exits_2() {
     let project = Project::new();
-    project.write("sagas/loop.toml", "name = \"Loop\"\n\n[[step]]\nsaga = \"./sagas/loop.toml\"\n");
+    project.write("sagas/loop.toml", "version = 1\nname = \"Loop\"\n\n[[step]]\nsaga = \"./sagas/loop.toml\"\n");
 
     let run = project.saga(&["start", "loop"]);
 
@@ -1222,9 +1226,9 @@ check = { kind = "file", path = "closing.txt" }
   #[test]
   fn a_cycle_through_a_chain_exits_2() {
     let project = Project::new();
-    project.write("sagas/first.toml", "name = \"First\"\n\n[[step]]\nsaga = \"second\"\n");
-    project.write("chapters/first.toml", "name = \"First\"\n\n[[step]]\nsaga = \"second\"\n");
-    project.write("chapters/second.toml", "name = \"Second\"\n\n[[step]]\nsaga = \"first\"\n");
+    project.write("sagas/first.toml", "version = 1\nname = \"First\"\n\n[[step]]\nsaga = \"second\"\n");
+    project.write("chapters/first.toml", "version = 1\nname = \"First\"\n\n[[step]]\nsaga = \"second\"\n");
+    project.write("chapters/second.toml", "version = 1\nname = \"Second\"\n\n[[step]]\nsaga = \"first\"\n");
 
     let run = project.saga(&["start", "first"]);
 
@@ -1249,6 +1253,7 @@ mod many {
   use super::*;
 
   const PLANNING: &str = r#"
+version = 1
 name = "Planning work"
 
 [[step]]
@@ -1737,10 +1742,10 @@ check = { kind = "agent" }
 
   #[test]
   fn a_complete_saga_whose_file_is_gone_exits_2_on_bare_commands() {
-    let commands: Vec<Vec<&str>> = vec![vec!["current"], vec!["advance"], vec!["list"]];
+    let commands: Vec<Vec<&str>> = vec![vec!["current"], vec!["advance"]];
     for command in commands {
       let project = Project::new();
-      project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"command\", run = \"true\" }\n");
+      project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"command\", run = \"true\" }\n");
       project.saga(&["start", "one"]);
       project.saga(&["advance"]);
       fs::remove_file(project.root.join("sagas/one.toml")).unwrap();
@@ -1749,6 +1754,58 @@ check = { kind = "agent" }
 
       assert_eq!(run.code, 2, "{:?}", command);
     }
+  }
+
+  #[test]
+  fn list_reports_a_complete_saga_reopened_by_an_appended_step_as_in_progress() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"command\", run = \"true\" }\n");
+    project.saga(&["start", "one"]);
+    project.saga(&["advance"]);
+    project.write(
+      "sagas/one.toml",
+      "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"command\", run = \"true\" }\n\n[[step]]\ngoal = \"More\"\ncheck = { kind = \"user\" }\n",
+    );
+
+    let run = project.saga(&["list"]);
+
+    assert!(run.text.starts_with("one in progress run "), "{}", run.text);
+  }
+
+  #[test]
+  fn list_leaves_out_a_saga_with_a_broken_seal_and_keeps_its_neighbor() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
+    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
+    project.saga(&["start", "one"]);
+    project.saga(&["start", "two"]);
+    let state = project.read(".saga/state/one.toml");
+    project.write(".saga/state/one.toml", &state.replacen("# seal = ", "# seal = 0", 1));
+
+    let run = project.saga(&["list"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("two in progress run "), "{}", run.text);
+    assert!(!run.text.contains("one "), "{}", run.text);
+  }
+
+  #[test]
+  fn list_leaves_out_a_saga_whose_file_is_gone_or_declares_no_current_version() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
+    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
+    project.saga(&["start", "one"]);
+    project.saga(&["start", "two"]);
+    fs::remove_file(project.root.join("sagas/one.toml")).unwrap();
+    project.write("sagas/two.toml", "name = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
+    project.write("sagas/three.toml", "version = 1\nname = \"Three\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { kind = \"user\" }\n");
+    project.saga(&["start", "three"]);
+
+    let run = project.saga(&["list"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("three in progress run "), "{}", run.text);
+    assert_eq!(run.text.lines().filter(|line| line.contains(" run ")).count(), 1, "{}", run.text);
   }
 
   #[test]
@@ -1798,6 +1855,7 @@ check = { kind = "agent" }
 }
 
 const THREE_PASSING: &str = r#"
+version = 1
 name = "Three"
 
 # The first part.
@@ -1843,7 +1901,7 @@ mod chapters {
     assert_eq!(line_above(&run.text, "3. Pass the third"), "chapter 2: last");
   }
 
-  const WRAPS_TWO: &str = "name = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n\n[[step]]\ngoal = \"Write the closing file\"\ncheck = { kind = \"file\", path = \"closing.txt\" }\n";
+  const WRAPS_TWO: &str = "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n\n[[step]]\ngoal = \"Write the closing file\"\ncheck = { kind = \"file\", path = \"closing.txt\" }\n";
 
   #[test]
   fn a_labeled_step_heads_its_chapter_in_status() {
@@ -1883,7 +1941,7 @@ mod chapters {
   fn an_unlabeled_include_stays_in_the_labeled_chapter_above_it() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    let labeled = "name = \"Parted\"\n\n[[step]]\nlabel = \"Part\"\ngoal = \"Write the zero file\"\ncheck = { kind = \"file\", path = \"zero.txt\" }\n\n[[step]]\nsaga = \"two\"\n";
+    let labeled = "version = 1\nname = \"Parted\"\n\n[[step]]\nlabel = \"Part\"\ngoal = \"Write the zero file\"\ncheck = { kind = \"file\", path = \"zero.txt\" }\n\n[[step]]\nsaga = \"two\"\n";
     project.write("sagas/parted.toml", labeled);
     project.saga(&["start", "parted"]);
 
@@ -1911,7 +1969,7 @@ mod chapters {
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
     let labeled = WRAPS_TWO.replacen("saga = \"two\"", "saga = \"two\"\nlabel = \"files\"", 1);
     project.write("chapters/wrapper.toml", &labeled);
-    project.write("sagas/outer.toml", "name = \"Outer\"\n\n[[step]]\nsaga = \"wrapper\"\nlabel = \"outer\"\n");
+    project.write("sagas/outer.toml", "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"wrapper\"\nlabel = \"outer\"\n");
     project.saga(&["start", "outer"]);
 
     let run = project.saga(&["status"]);
@@ -2012,7 +2070,7 @@ mod reorganize {
   fn add_after_a_step_of_an_include_lands_after_the_whole_include() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
     project.saga(&["start", "wrapper"]);
 
     project.saga(&["add", "--after", "1", VERDICT_TABLE]);
@@ -2130,7 +2188,8 @@ mod reorganize {
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.write(
       "sagas/wrapper.toml",
-      r#"name = "Wrapper"
+      r#"version = 1
+name = "Wrapper"
 
 [[step]]
 saga = "two"
@@ -2157,7 +2216,7 @@ check = { kind = "agent" }
     let project = Project::new();
     project.write("chapters/one.toml", &one_step(r#"{ kind = "command", run = "exit 0" }"#));
     project.write("chapters/reviews.toml", REVIEW_TWICE);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\nsaga = \"reviews\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\nsaga = \"reviews\"\n");
     project.saga(&["start", "wrapper"]);
     assert_eq!(project.saga(&["advance"]).code, 0);
     project.review("reject\nnot yet");
@@ -2181,7 +2240,7 @@ check = { kind = "agent" }
     let project = Project::new();
     let pass = r#"{ kind = "command", run = "exit 0" }"#;
     project.write("chapters/one.toml", &one_step(pass));
-    let included = "name = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n";
+    let included = "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n";
     project.write("sagas/wrapper.toml", &format!("{}\n[[step]]\nid = \"b\"\ngoal = \"Review it\"\ncheck = {{ kind = \"agent\" }}\n", included));
     project.saga(&["start", "wrapper"]);
     assert_eq!(project.saga(&["advance"]).code, 0);
@@ -2196,7 +2255,10 @@ check = { kind = "agent" }
   #[test]
   fn a_goal_holding_a_nul_cannot_start_so_no_text_crosses_a_field_boundary() {
     let project = Project::new();
-    project.write("sagas/split.toml", "name = \"Split\"\n\n[[step]]\ngoal = \"g\\u0000file x must exist\"\ncheck = { kind = \"file\", path = \"y\" }\n");
+    project.write(
+      "sagas/split.toml",
+      "version = 1\nname = \"Split\"\n\n[[step]]\ngoal = \"g\\u0000file x must exist\"\ncheck = { kind = \"file\", path = \"y\" }\n",
+    );
 
     let run = project.saga(&["start", "split"]);
 
@@ -2210,7 +2272,7 @@ check = { kind = "agent" }
     let pass = r#"{ kind = "command", run = "exit 0" }"#;
     project.write("chapters/one.toml", &one_step(pass));
     let wrapper = format!(
-      "name = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\ngoal = \"Pass the middle\"\ncheck = {}\n\n[[step]]\ngoal = \"Review it\"\ncheck = {{ kind = \"agent\" }}\n",
+      "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\ngoal = \"Pass the middle\"\ncheck = {}\n\n[[step]]\ngoal = \"Review it\"\ncheck = {{ kind = \"agent\" }}\n",
       pass
     );
     project.write("sagas/wrapper.toml", &wrapper);
@@ -2228,7 +2290,7 @@ check = { kind = "agent" }
   fn an_edit_to_an_earlier_worked_step_of_the_active_include_exits_2() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
     project.write("first.txt", "");
     project.saga(&["start", "wrapper"]);
     assert_eq!(project.saga(&["advance"]).code, 0);
@@ -2243,7 +2305,7 @@ check = { kind = "agent" }
   fn a_step_sharing_the_active_goal_inserted_before_it_with_another_check_exits_2() {
     let project = Project::new();
     project.write("chapters/reviews.toml", REVIEW_TWICE);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"reviews\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"reviews\"\n");
     project.saga(&["start", "wrapper"]);
     project.review("approve");
     let inserted = REVIEW_TWICE.replacen(
@@ -2262,7 +2324,7 @@ check = { kind = "agent" }
   fn an_edit_to_a_pending_step_of_the_active_include_takes_effect() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
     project.saga(&["start", "wrapper"]);
     project.write("chapters/two.toml", &TWO_FILE_CHAPTERS.replace("Write the second file", "Write the ready file"));
 
@@ -2396,7 +2458,7 @@ check = { kind = "agent" }
   fn moving_a_step_of_an_include_moves_the_whole_include() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    let first = "name = \"Wrapper\"\n\n[[step]]\ngoal = \"Start here\"\ncheck = { kind = \"agent\" }\n";
+    let first = "version = 1\nname = \"Wrapper\"\n\n[[step]]\ngoal = \"Start here\"\ncheck = { kind = \"agent\" }\n";
     let wrapper = format!("{}\n[[step]]\nsaga = \"two\"\n\n[[step]]\ngoal = \"Write the closing file\"\ncheck = {{ kind = \"file\", path = \"closing.txt\" }}\n", first);
     project.write("sagas/wrapper.toml", &wrapper);
     project.saga(&["start", "wrapper"]);
@@ -2414,7 +2476,7 @@ check = { kind = "agent" }
   fn labeling_a_step_of_an_include_labels_the_whole_include() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
     project.saga(&["start", "wrapper"]);
 
     project.saga(&["label", "2", "files"]);
@@ -2429,7 +2491,7 @@ check = { kind = "agent" }
   fn steps_appended_to_a_complete_sagas_include_reopen_it() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "wrapper"]);
@@ -2449,7 +2511,7 @@ check = { kind = "agent" }
     let project = Project::new();
     let adding = format!("'{}' add --after 1 '{{ goal = \\\"Late\\\", check = {{ kind = \\\"verdict\\\" }} }}'", env!("CARGO_BIN_EXE_saga"));
     let saga = format!(
-      "name = \"Slow\"\n\n[[step]]\ngoal = \"Reorganize\"\ncheck = {{ kind = \"command\", run = \"{}\" }}\n\n[[step]]\ngoal = \"Then this\"\ncheck = {{ kind = \"agent\" }}\n",
+      "version = 1\nname = \"Slow\"\n\n[[step]]\ngoal = \"Reorganize\"\ncheck = {{ kind = \"command\", run = \"{}\" }}\n\n[[step]]\ngoal = \"Then this\"\ncheck = {{ kind = \"agent\" }}\n",
       adding
     );
     project.write("sagas/slow.toml", &saga);
@@ -2467,7 +2529,7 @@ check = { kind = "agent" }
     let project = Project::new();
     // The edit lives in a script, so the active step's own check text never holds the pattern it rewrites.
     project.write("edit.sh", "sed -i 's/goal = \"Edit\"/goal = \"Edited\"/' sagas/slow.toml\n");
-    let saga = "name = \"Slow\"\n\n[[step]]\ngoal = \"Edit\"\ncheck = { kind = \"command\", run = \"sh edit.sh\" }\n\n[[step]]\ngoal = \"Then this\"\ncheck = { kind = \"file\", path = \"second-before\" }\n";
+    let saga = "version = 1\nname = \"Slow\"\n\n[[step]]\ngoal = \"Edit\"\ncheck = { kind = \"command\", run = \"sh edit.sh\" }\n\n[[step]]\ngoal = \"Then this\"\ncheck = { kind = \"file\", path = \"second-before\" }\n";
     project.write("sagas/slow.toml", saga);
     project.saga(&["start", "slow"]);
 
@@ -2484,7 +2546,7 @@ check = { kind = "agent" }
   fn an_advance_whose_later_entry_was_edited_during_its_check_passes() {
     let project = Project::new();
     project.write("edit.sh", "sed -i s/second-before/second-after/ sagas/slow.toml\n");
-    let saga = "name = \"Slow\"\n\n[[step]]\ngoal = \"Edit\"\ncheck = { kind = \"command\", run = \"sh edit.sh\" }\n\n[[step]]\ngoal = \"Then this\"\ncheck = { kind = \"file\", path = \"second-before\" }\n";
+    let saga = "version = 1\nname = \"Slow\"\n\n[[step]]\ngoal = \"Edit\"\ncheck = { kind = \"command\", run = \"sh edit.sh\" }\n\n[[step]]\ngoal = \"Then this\"\ncheck = { kind = \"file\", path = \"second-before\" }\n";
     project.write("sagas/slow.toml", saga);
     project.saga(&["start", "slow"]);
 
@@ -2513,20 +2575,20 @@ check = { kind = "agent" }
 mod held {
   use super::*;
 
-  const USER_THEN_FILE: &str = "name = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+  const USER_THEN_FILE: &str = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
 
-  const FILE_THEN_USER: &str = "name = \"Shown\"\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
+  const FILE_THEN_USER: &str = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
 
   const FAIL_THEN_FILE: &str =
-    "name = \"Stuck\"\n\n[[step]]\ngoal = \"Write the fixed file\"\ncheck = { kind = \"file\", path = \"fixed.txt\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+    "version = 1\nname = \"Stuck\"\n\n[[step]]\ngoal = \"Write the fixed file\"\ncheck = { kind = \"file\", path = \"fixed.txt\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
 
-  const USER_THEN_REVIEW: &str = "name = \"Reviewed\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
+  const USER_THEN_REVIEW: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
 
   // An include whose first step only the user passes, followed by a step of its own.
-  const PAIR: &str = "name = \"Pair\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+  const PAIR: &str = "version = 1\nname = \"Pair\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
 
   // PAIR included, then a step of the including saga's own.
-  const PAIR_THEN_LAST: &str = "name = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+  const PAIR_THEN_LAST: &str = "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
 
   fn status_line(project: &Project, saga: &str, number: usize) -> String {
     let text = project.saga(&["status", "--saga", saga]).text;
@@ -2584,7 +2646,7 @@ mod held {
     #[test]
     fn a_verdict_check_exits_2_before_any_state() {
       let project = Project::new();
-      project.write("sagas/old.toml", "name = \"Old\"\n\n[[step]]\ngoal = \"Review\"\ncheck = { kind = \"verdict\" }\n");
+      project.write("sagas/old.toml", "version = 1\nname = \"Old\"\n\n[[step]]\ngoal = \"Review\"\ncheck = { kind = \"verdict\" }\n");
 
       let run = project.saga(&["start", "old"]);
 
@@ -2599,7 +2661,8 @@ mod held {
       let project = Project::new();
       project.write(
         "sagas/bad.toml",
-        r#"name = "Bad"
+        r#"version = 1
+name = "Bad"
 
 [[step]]
 goal = "Pass"
@@ -2607,7 +2670,7 @@ check = { kind = "command", run = "exit 0" }
 by = "user"
 "#,
       );
-      project.write("sagas/good.toml", "name = \"Good\"\n\n[[step]]\ngoal = \"Pass\"\ncheck = { kind = \"user\" }\n");
+      project.write("sagas/good.toml", "version = 1\nname = \"Good\"\n\n[[step]]\ngoal = \"Pass\"\ncheck = { kind = \"user\" }\n");
       assert_eq!(project.saga(&["start", "good"]).code, 0);
 
       let run = project.saga(&["start", "bad"]);
@@ -2698,7 +2761,7 @@ by = "user"
     #[test]
     fn the_failing_advance_reaching_hold_after_holds_a_command_step() {
       let project = Project::new();
-      let failing = "name = \"Stuck\"\n\n[[step]]\ngoal = \"Pass the command\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n";
+      let failing = "version = 1\nname = \"Stuck\"\n\n[[step]]\ngoal = \"Pass the command\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n";
       project.write("sagas/stuck.toml", &format!("{}\n[[step]]\ngoal = \"Review it\"\ncheck = {{ kind = \"agent\" }}\n", failing));
       project.saga(&["start", "stuck"]);
 
@@ -2933,7 +2996,7 @@ by = "user"
     #[test]
     fn a_held_retry_whose_own_step_changed_meanwhile_exits_2_keeping_the_hold() {
       let project = Project::new();
-      let saga = "name = \"Stuck\"\n\n[[step]]\ngoal = \"Pass the script\"\ncheck = { kind = \"command\", run = \"sh check.sh\" }\n\n[[step]]\ngoal = \"Write the next file\"\ncheck = { kind = \"file\", path = \"next.txt\" }\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+      let saga = "version = 1\nname = \"Stuck\"\n\n[[step]]\ngoal = \"Pass the script\"\ncheck = { kind = \"command\", run = \"sh check.sh\" }\n\n[[step]]\ngoal = \"Write the next file\"\ncheck = { kind = \"file\", path = \"next.txt\" }\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
       project.write("sagas/stuck.toml", saga);
       project.write("check.sh", "exit 1\n");
       project.saga(&["start", "stuck"]);
@@ -3028,7 +3091,7 @@ by = "user"
     fn a_held_child_of_an_include_resolves_without_moving_the_active_step() {
       let project = Project::new();
       project.write("chapters/pair.toml", PAIR);
-      project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n");
+      project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n");
       project.saga(&["start", "wrapper"]);
       project.saga(&["advance"]);
       assert!(status_line(&project, "wrapper", 2).starts_with("  active "));
@@ -3070,7 +3133,8 @@ by = "user"
       assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
       project.write(
         "sagas/wrapper.toml",
-        r#"name = "Wrapper"
+        r#"version = 1
+name = "Wrapper"
 
 [[step]]
 goal = "Write the last file"
@@ -3124,7 +3188,7 @@ check = { kind = "file", path = "last.txt" }
       let project = Project::new();
       project.write("chapters/pair.toml", PAIR);
       project.write("chapters/other.toml", &PAIR.replace("done.txt", "other.txt"));
-      project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n\n[[step]]\nsaga = \"other\"\n");
+      project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n\n[[step]]\nsaga = \"other\"\n");
       project.write("done.txt", "");
       project.saga(&["start", "wrapper"]);
       project.saga(&["advance"]);
@@ -3149,7 +3213,8 @@ mod gated {
   use super::*;
 
   // Two file steps: reproduce, then fix.
-  const STEPS: &str = r#"name = "Steps"
+  const STEPS: &str = r#"version = 1
+name = "Steps"
 
 [[step]]
 goal = "Reproduce it"
@@ -3161,7 +3226,8 @@ check = { kind = "file", path = "fixed.txt" }
 "#;
 
   // A review gated by STEPS, then a file step.
-  const GATED: &str = r#"name = "Gated"
+  const GATED: &str = r#"version = 1
+name = "Gated"
 
 [[step]]
 goal = "Review it"
@@ -3174,7 +3240,8 @@ check = { kind = "file", path = "last.txt" }
 "#;
 
   // A plain review, then a file step.
-  const PLAIN: &str = r#"name = "Plain"
+  const PLAIN: &str = r#"version = 1
+name = "Plain"
 
 [[step]]
 goal = "Review it"
@@ -3219,7 +3286,7 @@ check = { kind = "file", path = "last.txt" }
     #[test]
     fn a_verdict_step_exits_2() {
       let project = Project::new();
-      project.write("chapters/steps.toml", "name = \"Steps\"\n\n[[step]]\ngoal = \"Ask\"\ncheck = { kind = \"agent\" }\n");
+      project.write("chapters/steps.toml", "version = 1\nname = \"Steps\"\n\n[[step]]\ngoal = \"Ask\"\ncheck = { kind = \"agent\" }\n");
       project.write("sagas/gated.toml", GATED);
 
       let run = project.saga(&["start", "gated"]);
@@ -3278,12 +3345,12 @@ check = { kind = "file", path = "last.txt" }
     #[test]
     fn moving_a_step_into_a_passed_gate_exits_2() {
       let project = Project::new();
-      let gate = "name = \"Gate\"\n\n[[step]]\ngoal = \"Step X\"\ncheck = { kind = \"file\", path = \"x.txt\" }\n";
+      let gate = "version = 1\nname = \"Gate\"\n\n[[step]]\ngoal = \"Step X\"\ncheck = { kind = \"file\", path = \"x.txt\" }\n";
       let file_b = "\n[[step]]\ngoal = \"Write B\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n";
-      let review = "name = \"Part\"\n\n[[step]]\ngoal = \"Review A\"\ncheck = { kind = \"agent\" }\non_dirty = \"gate\"\n";
+      let review = "version = 1\nname = \"Part\"\n\n[[step]]\ngoal = \"Review A\"\ncheck = { kind = \"agent\" }\non_dirty = \"gate\"\n";
       project.write("chapters/gate.toml", gate);
       project.write("chapters/part.toml", &format!("{}{}", review, file_b));
-      project.write("sagas/whole.toml", "name = \"Whole\"\n\n[[step]]\nsaga = \"part\"\n");
+      project.write("sagas/whole.toml", "version = 1\nname = \"Whole\"\n\n[[step]]\nsaga = \"part\"\n");
       project.write("b.txt", "");
       project.saga(&["start", "whole"]);
       project.review("approve");
@@ -3295,8 +3362,8 @@ check = { kind = "file", path = "last.txt" }
     }
 
     // An include holding the reproduce step, then a command step leaving ran.txt behind.
-    const MIXED_STEPS: &str = "name = \"Mixed\"\n\n[[step]]\nsaga = \"repro\"\n\n[[step]]\ngoal = \"Run the fix\"\ncheck = { kind = \"command\", run = \"touch ran.txt\" }\n";
-    const REPRO: &str = "name = \"Repro\"\n\n[[step]]\ngoal = \"Reproduce it\"\ncheck = { kind = \"file\", path = \"repro.txt\" }\n";
+    const MIXED_STEPS: &str = "version = 1\nname = \"Mixed\"\n\n[[step]]\nsaga = \"repro\"\n\n[[step]]\ngoal = \"Run the fix\"\ncheck = { kind = \"command\", run = \"touch ran.txt\" }\n";
+    const REPRO: &str = "version = 1\nname = \"Repro\"\n\n[[step]]\ngoal = \"Reproduce it\"\ncheck = { kind = \"file\", path = \"repro.txt\" }\n";
 
     #[test]
     fn an_included_step_and_a_command_step_run_in_order() {
@@ -3325,7 +3392,7 @@ check = { kind = "file", path = "last.txt" }
       project.write("chapters/steps.toml", MIXED_STEPS);
       project.write("sagas/gated.toml", GATED);
       project.saga(&["start", "gated"]);
-      project.write("chapters/repro.toml", "name = \"Repro\"\n\n[[step]]\ngoal = \"Ask\"\ncheck = { kind = \"agent\" }\n");
+      project.write("chapters/repro.toml", "version = 1\nname = \"Repro\"\n\n[[step]]\ngoal = \"Ask\"\ncheck = { kind = \"agent\" }\n");
 
       assert_eq!(project.saga(&["current"]).code, 2);
     }
@@ -3356,7 +3423,7 @@ check = { kind = "file", path = "last.txt" }
     #[test]
     fn a_step_check_editing_its_step_saga_cancels_its_attempt_counting_nothing() {
       let project = Project::new();
-      let editing = "name = \"Steps\"\n\n[[step]]\ngoal = \"Edit the steps\"\ncheck = { kind = \"command\", run = \"cp edited.toml chapters/steps.toml\" }\n";
+      let editing = "version = 1\nname = \"Steps\"\n\n[[step]]\ngoal = \"Edit the steps\"\ncheck = { kind = \"command\", run = \"cp edited.toml chapters/steps.toml\" }\n";
       project.write("chapters/steps.toml", editing);
       project.write("edited.toml", &editing.replace("Edit the steps", "Edit them"));
       project.write("sagas/gated.toml", GATED);
@@ -3595,7 +3662,8 @@ check = { kind = "file", path = "last.txt" }
       let project = Project::new();
       project.write(
         "sagas/one.toml",
-        r#"name = "One"
+        r#"version = 1
+name = "One"
 
 [[step]]
 goal = "Deliver (2 rounds)"
@@ -3796,9 +3864,9 @@ check = { kind = "file", path = "b.txt" }
     fn an_appended_child_displacing_the_active_review_drops_its_round_and_step() {
       let project = Project::new();
       project.write("chapters/steps.toml", STEPS);
-      let first = "name = \"First\"\n\n[[step]]\ngoal = \"Write the first file\"\ncheck = { kind = \"file\", path = \"first.txt\" }\n";
+      let first = "version = 1\nname = \"First\"\n\n[[step]]\ngoal = \"Write the first file\"\ncheck = { kind = \"file\", path = \"first.txt\" }\n";
       project.write("chapters/first.toml", first);
-      project.write("sagas/gated.toml", &GATED.replacen("name = \"Gated\"\n", "name = \"Gated\"\n\n[[step]]\nsaga = \"first\"\n", 1));
+      project.write("sagas/gated.toml", &GATED.replacen("version = 1\nname = \"Gated\"\n", "version = 1\nname = \"Gated\"\n\n[[step]]\nsaga = \"first\"\n", 1));
       project.write("first.txt", "");
       project.saga(&["start", "gated"]);
       project.saga(&["advance"]);
@@ -3823,7 +3891,7 @@ mod guidance {
 
   // One file step, `extra` added to it.
   fn file_step(extra: &str) -> String {
-    format!("name = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = {{ kind = \"file\", path = \"a.txt\" }}\n{}", extra)
+    format!("version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = {{ kind = \"file\", path = \"a.txt\" }}\n{}", extra)
   }
 
   #[test]
@@ -3841,7 +3909,8 @@ mod guidance {
     let project = Project::new();
     project.write(
       "sagas/one.toml",
-      r#"name = "One"
+      r#"version = 1
+name = "One"
 
 [[step]]
 goal = "Review it"
@@ -3860,7 +3929,8 @@ next_review = "send it to codex"
     let project = Project::new();
     project.write(
       "sagas/one.toml",
-      r#"name = "One"
+      r#"version = 1
+name = "One"
 
 [[step]]
 goal = "Review it"
@@ -3901,7 +3971,8 @@ next_dirty = "prove each finding"
     let project = Project::new();
     project.write(
       "chapters/inner.toml",
-      r#"name = "Inner"
+      r#"version = 1
+name = "Inner"
 next = "the inner default"
 
 [[step]]
@@ -3909,7 +3980,7 @@ goal = "Write it"
 check = { kind = "file", path = "a.txt" }
 "#,
     );
-    project.write("sagas/outer.toml", "name = \"Outer\"\nnext = \"the outer default\"\n\n[[step]]\nsaga = \"inner\"\n");
+    project.write("sagas/outer.toml", "version = 1\nname = \"Outer\"\nnext = \"the outer default\"\n\n[[step]]\nsaga = \"inner\"\n");
 
     let run = project.saga(&["start", "outer"]);
 
@@ -3919,8 +3990,8 @@ check = { kind = "file", path = "a.txt" }
   #[test]
   fn an_included_step_without_its_own_files_default_takes_the_built_in_line() {
     let project = Project::new();
-    project.write("chapters/inner.toml", "name = \"Inner\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a.txt\" }\n");
-    project.write("sagas/outer.toml", "name = \"Outer\"\nnext = \"the outer default\"\n\n[[step]]\nsaga = \"inner\"\n");
+    project.write("chapters/inner.toml", "version = 1\nname = \"Inner\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a.txt\" }\n");
+    project.write("sagas/outer.toml", "version = 1\nname = \"Outer\"\nnext = \"the outer default\"\n\n[[step]]\nsaga = \"inner\"\n");
 
     let run = project.saga(&["start", "outer"]);
 
@@ -3932,7 +4003,8 @@ check = { kind = "file", path = "a.txt" }
     let project = Project::new();
     project.write(
       "sagas/one.toml",
-      r#"name = "One"
+      r#"version = 1
+name = "One"
 next_review = "default review"
 next_dirty = "default dirty"
 
@@ -3955,7 +4027,8 @@ check = { kind = "agent" }
     let project = Project::new();
     project.write(
       "sagas/one.toml",
-      r#"name = "One"
+      r#"version = 1
+name = "One"
 next_review = "default review"
 
 [[step]]
@@ -3975,7 +4048,8 @@ next_review = "its own review"
     let project = Project::new();
     project.write(
       "sagas/one.toml",
-      r#"name = "One"
+      r#"version = 1
+name = "One"
 
 [[step]]
 goal = "Pass it"
@@ -3992,11 +4066,12 @@ next = "make it pass"
   #[test]
   fn a_fixes_own_next_replaces_its_line_and_its_edit_is_read_at_once() {
     let project = Project::new();
-    let steps = "name = \"Steps\"\n\n[[step]]\ngoal = \"Reproduce it\"\ncheck = { kind = \"file\", path = \"repro.txt\" }\nnext = \"old step words\"\n";
+    let steps = "version = 1\nname = \"Steps\"\n\n[[step]]\ngoal = \"Reproduce it\"\ncheck = { kind = \"file\", path = \"repro.txt\" }\nnext = \"old step words\"\n";
     project.write("chapters/steps.toml", steps);
     project.write(
       "sagas/gated.toml",
-      r#"name = "Gated"
+      r#"version = 1
+name = "Gated"
 
 [[step]]
 goal = "Review it"
@@ -4018,7 +4093,7 @@ on_dirty = "steps"
   #[test]
   fn next_on_a_verdict_step_exits_2() {
     let project = Project::new();
-    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\nnext = \"no\"\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\nnext = \"no\"\n");
 
     assert_eq!(project.saga(&["start", "one"]).code, 2);
   }
@@ -4026,7 +4101,7 @@ on_dirty = "steps"
   #[test]
   fn a_user_steps_next_replaces_its_hand_off() {
     let project = Project::new();
-    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\nnext = \"show the demo\"\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\nnext = \"show the demo\"\n");
 
     let run = project.saga(&["start", "one"]);
 
@@ -4036,7 +4111,7 @@ on_dirty = "steps"
   #[test]
   fn a_user_step_takes_its_files_default_next() {
     let project = Project::new();
-    project.write("sagas/one.toml", "name = \"One\"\nnext = \"default words\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\nnext = \"default words\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\n");
 
     let run = project.saga(&["start", "one"]);
 
@@ -4048,7 +4123,7 @@ on_dirty = "steps"
     let project = Project::new();
     project.write(
       "sagas/one.toml",
-      "name = \"One\"\nnext = \"default words\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\nnext = \"its own words\"\n",
+      "version = 1\nname = \"One\"\nnext = \"default words\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\nnext = \"its own words\"\n",
     );
 
     let run = project.saga(&["start", "one"]);
@@ -4059,7 +4134,7 @@ on_dirty = "steps"
   #[test]
   fn next_review_on_a_user_step_exits_2() {
     let project = Project::new();
-    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\nnext_review = \"no\"\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\nnext_review = \"no\"\n");
 
     assert_eq!(project.saga(&["start", "one"]).code, 2);
   }
@@ -4067,7 +4142,7 @@ on_dirty = "steps"
   #[test]
   fn next_dirty_on_a_user_step_exits_2() {
     let project = Project::new();
-    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\nnext_dirty = \"no\"\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Show it\"\ncheck = { kind = \"user\" }\nnext_dirty = \"no\"\n");
 
     assert_eq!(project.saga(&["start", "one"]).code, 2);
   }
@@ -4093,7 +4168,8 @@ on_dirty = "steps"
     let project = Project::new();
     project.write(
       "sagas/one.toml",
-      r#"name = "One"
+      r#"version = 1
+name = "One"
 
 [[step]]
 goal = "Review it"
@@ -4101,7 +4177,7 @@ check = { kind = "agent" }
 next_review = "have it run saga review, then saga advance again"
 "#,
     );
-    project.write("sagas/two.toml", "name = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n");
+    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n");
     project.saga(&["start", "one"]);
     project.saga(&["start", "two"]);
 
@@ -4116,7 +4192,8 @@ next_review = "have it run saga review, then saga advance again"
     let project = Project::new();
     project.write(
       "sagas/one.toml",
-      r#"name = "One"
+      r#"version = 1
+name = "One"
 
 [[step]]
 goal = "Review it"
@@ -4124,7 +4201,7 @@ check = { kind = "agent" }
 next_review = "have it run saga review --saga one, then saga advance"
 "#,
     );
-    project.write("sagas/two.toml", "name = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n");
+    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n");
     project.saga(&["start", "one"]);
     project.saga(&["start", "two"]);
 
@@ -4138,7 +4215,7 @@ next_review = "have it run saga review --saga one, then saga advance"
   fn a_written_command_quotes_a_name_the_shell_would_split() {
     let project = Project::new();
     project.write("sagas/o'ne.toml", &file_step("next = \"run saga advance\"\n"));
-    project.write("sagas/two.toml", "name = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n");
+    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n");
     project.saga(&["start", "o'ne"]);
     project.saga(&["start", "two"]);
 
@@ -4150,7 +4227,7 @@ next_review = "have it run saga review --saga one, then saga advance"
   #[test]
   fn editing_the_active_steps_text_mid_run_is_read_at_once() {
     let project = Project::new();
-    let saga = "name = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a.txt\" }\nnext = \"old words\"\n";
+    let saga = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a.txt\" }\nnext = \"old words\"\n";
     project.write("sagas/one.toml", saga);
     project.saga(&["start", "one"]);
     project.write("sagas/one.toml", &saga.replace("old words", "new words"));
@@ -4164,7 +4241,7 @@ next_review = "have it run saga review --saga one, then saga advance"
   #[test]
   fn editing_a_passed_steps_text_is_no_change_to_its_work() {
     let project = Project::new();
-    let saga = "name = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a.txt\" }\nnext = \"old words\"\n\n[[step]]\ngoal = \"Write more\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n";
+    let saga = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a.txt\" }\nnext = \"old words\"\n\n[[step]]\ngoal = \"Write more\"\ncheck = { kind = \"file\", path = \"b.txt\" }\n";
     project.write("sagas/two.toml", saga);
     project.write("a.txt", "");
     project.saga(&["start", "two"]);
@@ -4177,7 +4254,7 @@ next_review = "have it run saga review --saga one, then saga advance"
   #[test]
   fn an_advance_over_a_text_only_edit_stands_and_prints_the_new_wording() {
     let project = Project::new();
-    let editing = "name = \"Two\"\n\n[[step]]\ngoal = \"Edit it\"\ncheck = { kind = \"command\", run = \"cp edited.toml sagas/two.toml\" }\n";
+    let editing = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Edit it\"\ncheck = { kind = \"command\", run = \"cp edited.toml sagas/two.toml\" }\n";
     let saga = format!("{}\n[[step]]\ngoal = \"Write more\"\ncheck = {{ kind = \"file\", path = \"b.txt\" }}\nnext = \"old words\"\n", editing);
     project.write("sagas/two.toml", &saga);
     project.write("edited.toml", &saga.replace("old words", "new words"));
@@ -4192,7 +4269,7 @@ next_review = "have it run saga review --saga one, then saga advance"
   #[test]
   fn the_held_blocks_next_line_never_changes() {
     let project = Project::new();
-    let shown = "name = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
+    let shown = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
     project.write("sagas/shown.toml", &format!("{}next = \"custom\"\n", shown));
     assert_eq!(project.saga(&["start", "shown"]).code, 0);
     assert_eq!(project.saga(&["advance"]).code, 0);
@@ -4206,8 +4283,8 @@ next_review = "have it run saga review --saga one, then saga advance"
 mod registry {
   use super::*;
 
-  const ONE: &str = "name = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
-  const TWO: &str = "name = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+  const ONE: &str = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+  const TWO: &str = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
 
   fn absolute(project: &Project) -> String {
     fs::canonicalize(&project.root).unwrap().to_string_lossy().into_owned()
@@ -4246,7 +4323,7 @@ mod registry {
     assert_eq!(listed(&registry(&project)), vec![absolute(&project)]);
   }
 
-  const REVIEWED: &str = "name = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
+  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
 
   // Every command that reads a started saga, with the exit it gives here: status reports one in progress, advance fails its
   // check, and drop refuses a running saga.
@@ -4479,10 +4556,11 @@ mod registry {
 mod history {
   use super::*;
 
-  const TWO_FILES: &str = "name = \"Two\"\n\n[[step]]\ngoal = \"Write the first\"\ncheck = { kind = \"file\", path = \"first.txt\" }\n\n[[step]]\ngoal = \"Write the second\"\ncheck = { kind = \"file\", path = \"second.txt\" }\n";
-  const REVIEW: &str = "name = \"Review\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
-  const FILE_THEN_FILE: &str = "name = \"Shown\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Write more\"\ncheck = { kind = \"file\", path = \"more.txt\" }\n";
-  const BY_USER: &str = "name = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
+  const TWO_FILES: &str =
+    "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write the first\"\ncheck = { kind = \"file\", path = \"first.txt\" }\n\n[[step]]\ngoal = \"Write the second\"\ncheck = { kind = \"file\", path = \"second.txt\" }\n";
+  const REVIEW: &str = "version = 1\nname = \"Review\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
+  const FILE_THEN_FILE: &str = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Write more\"\ncheck = { kind = \"file\", path = \"more.txt\" }\n";
+  const BY_USER: &str = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
 
   // The history's events, each line's time checked as epoch milliseconds and taken off.
   fn events(project: &Project, name: &str) -> Vec<String> {
@@ -5039,7 +5117,7 @@ mod init {
     let project = Project::new();
     project.saga(&["init"]);
     project.write(".saga/decisions.md", "none\n");
-    project.write("sagas/decide.toml", "name = \"Decide\"\n\n[[step]]\nsaga = \"decisions\"\n");
+    project.write("sagas/decide.toml", "version = 1\nname = \"Decide\"\n\n[[step]]\nsaga = \"decisions\"\n");
     project.saga(&["start", "decide"]);
     std::thread::sleep(std::time::Duration::from_millis(20));
 
@@ -5224,10 +5302,10 @@ mod output_gates {
   #[test]
   fn moving_output_to_a_neighbouring_worked_step_refuses_the_saga() {
     let project = Project::new();
-    let before = "name = \"Two\"\n\n[[step]]\ngoal = \"First\"\ncheck = { kind = \"command\", run = \"true\" }\n\n[[step]]\ngoal = \"Original B\"\ncheck = { kind = \"command\", run = \"command\", output = \"pass\" }\n";
-    let after = "name = \"Two\"\n\n[[step]]\ngoal = \"First\"\ncheck = { kind = \"command\", run = \"true\", output = \"Original B\" }\n\n[[step]]\ngoal = \"command\"\ncheck = { kind = \"command\", run = \"pass\" }\n";
+    let before = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"First\"\ncheck = { kind = \"command\", run = \"true\" }\n\n[[step]]\ngoal = \"Original B\"\ncheck = { kind = \"command\", run = \"command\", output = \"pass\" }\n";
+    let after = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"First\"\ncheck = { kind = \"command\", run = \"true\", output = \"Original B\" }\n\n[[step]]\ngoal = \"command\"\ncheck = { kind = \"command\", run = \"pass\" }\n";
     project.write("chapters/inner.toml", before);
-    project.write("sagas/outer.toml", "name = \"Outer\"\n\n[[step]]\nsaga = \"inner\"\n\n[[step]]\ngoal = \"Last\"\ncheck = { kind = \"agent\" }\n");
+    project.write("sagas/outer.toml", "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"inner\"\n\n[[step]]\ngoal = \"Last\"\ncheck = { kind = \"agent\" }\n");
     project.saga(&["start", "outer"]);
     project.saga(&["advance"]);
     project.write("chapters/inner.toml", after);
@@ -5331,7 +5409,7 @@ mod output_gates {
 mod fingerprints {
   use super::*;
 
-  const RUN: &str = "name = \"Run\"\n\n[[step]]\ngoal = \"Write the step file\"\ncheck = { kind = \"file\", path = \"step.txt\" }\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+  const RUN: &str = "version = 1\nname = \"Run\"\n\n[[step]]\ngoal = \"Write the step file\"\ncheck = { kind = \"file\", path = \"step.txt\" }\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
 
   // Starts `run` and passes its first step, so that step is work already done.
   fn passed_step(project: &Project) {
@@ -5467,7 +5545,10 @@ mod fingerprints {
   fn a_tools_config_changed_while_a_check_runs_cancels_it_counting_nothing() {
     let project = Project::new();
     project.write("edit.sh", "echo '{ \"saga\": { \"agent_review\": \"sh other\" } }' > tools.config.json\n");
-    project.write("sagas/edit.toml", "name = \"Edit\"\n\n[[step]]\ngoal = \"Edit the config\"\ncheck = { kind = \"command\", run = \"sh edit.sh\" }\n");
+    project.write(
+      "sagas/edit.toml",
+      "version = 1\nname = \"Edit\"\n\n[[step]]\ngoal = \"Edit the config\"\ncheck = { kind = \"command\", run = \"sh edit.sh\" }\n",
+    );
     project.saga(&["start", "edit"]);
 
     let run = project.saga(&["advance"]);
@@ -5482,7 +5563,7 @@ mod fingerprints {
   #[test]
   fn a_tools_config_changed_while_a_review_runs_cancels_it_counting_nothing() {
     let project = Project::new();
-    project.write("sagas/reviewed.toml", "name = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n");
+    project.write("sagas/reviewed.toml", "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n");
     project.saga(&["start", "reviewed"]);
     project.write(".during", "echo '{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"round_cap\": 4 } }' > tools.config.json");
 
@@ -5557,6 +5638,17 @@ mod fingerprints {
   }
 
   #[test]
+  fn a_saga_file_declaring_another_version_is_refused_with_what_to_do() {
+    let project = Project::new();
+    project.write("sagas/old.toml", "version = 0\nname = \"Old\"\n\n[[step]]\ngoal = \"Do it\"\ncheck = { kind = \"user\" }\n");
+
+    let run = project.saga(&["start", "old"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("sagas/old.toml declares saga version 0, but this saga reads version 1: update the file first"), "{}", run.text);
+  }
+
+  #[test]
   fn a_recovery_key_binds_the_exact_bytes_not_their_text() {
     let project = Project::new();
     passed_step(&project);
@@ -5603,7 +5695,7 @@ mod fingerprints {
   #[test]
   fn a_runner_whose_saga_fails_before_release_never_runs() {
     let project = Project::new();
-    project.write("sagas/early.toml", "name = \"Early\"\n\n[[step]]\ngoal = \"Run\"\ncheck = { kind = \"command\", run = \"touch ran\" }\n");
+    project.write("sagas/early.toml", "version = 1\nname = \"Early\"\n\n[[step]]\ngoal = \"Run\"\ncheck = { kind = \"command\", run = \"touch ran\" }\n");
     project.saga(&["start", "early"]);
     // A folder where the runner record goes makes publishing it fail after the runner is spawned and before release.
     fs::create_dir_all(project.root.join(".saga/state/early.runners")).unwrap();
@@ -5638,7 +5730,7 @@ mod fingerprints {
     let project = Project::new();
     project.write(
       "sagas/seen.toml",
-      "name = \"Seen\"\n\n[[step]]\ngoal = \"See the record\"\ncheck = { kind = \"command\", run = \"cat .saga/state/seen.runners > seen.txt\" }\n",
+      "version = 1\nname = \"Seen\"\n\n[[step]]\ngoal = \"See the record\"\ncheck = { kind = \"command\", run = \"cat .saga/state/seen.runners > seen.txt\" }\n",
     );
     project.saga(&["start", "seen"]);
 
@@ -5652,7 +5744,10 @@ mod fingerprints {
   #[test]
   fn dropping_a_broken_state_stops_its_recorded_runner() {
     let project = Project::new();
-    project.write("sagas/slow.toml", "name = \"Slow\"\n\n[[step]]\ngoal = \"Wait\"\ncheck = { kind = \"command\", run = \"echo $$ > runner.pid; sleep 60\" }\n");
+    project.write(
+      "sagas/slow.toml",
+      "version = 1\nname = \"Slow\"\n\n[[step]]\ngoal = \"Wait\"\ncheck = { kind = \"command\", run = \"echo $$ > runner.pid; sleep 60\" }\n",
+    );
     project.saga(&["start", "slow"]);
     let mut advance = project.spawn(&["advance"]);
     assert!(wait_until(|| project.root.join("runner.pid").exists() && !project.read("runner.pid").trim().is_empty()));
@@ -5738,11 +5833,11 @@ mod fingerprints {
 mod accept {
   use super::*;
 
-  const LIBRARY_STEP: &str = "name = \"Step\"\n\n[[step]]\ngoal = \"Write the step file\"\ncheck = { kind = \"file\", path = \"step.txt\" }\n";
+  const LIBRARY_STEP: &str = "version = 1\nname = \"Step\"\n\n[[step]]\ngoal = \"Write the step file\"\ncheck = { kind = \"file\", path = \"step.txt\" }\n";
 
-  const STEP_THEN_LAST: &str = "name = \"Run\"\n\n[[step]]\nsaga = \"step\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+  const STEP_THEN_LAST: &str = "version = 1\nname = \"Run\"\n\n[[step]]\nsaga = \"step\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
 
-  const SHOWN: &str = "name = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+  const SHOWN: &str = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
 
   // Starts `run` and passes its included step, so the step is work already done.
   fn passed_step(project: &Project) {
@@ -5825,7 +5920,7 @@ mod accept {
   fn accept_refuses_an_edit_that_removes_a_passed_id_writing_nothing() {
     let project = Project::new();
     passed_step(&project);
-    project.write("sagas/run.toml", "name = \"Run\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n");
+    project.write("sagas/run.toml", "version = 1\nname = \"Run\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n");
     assert_eq!(project.saga(&["accept"]).code, 2);
     let before = snapshot(&project);
 
@@ -5835,7 +5930,7 @@ mod accept {
     assert_eq!(snapshot(&project), before);
   }
 
-  const STEP_THEN_REVIEW: &str = "name = \"Pair\"\n\n[[step]]\ngoal = \"Write the step file\"\ncheck = { kind = \"file\", path = \"step.txt\" }\n\n[[step]]\ngoal = \"Review the step\"\ncheck = { kind = \"agent\" }\n";
+  const STEP_THEN_REVIEW: &str = "version = 1\nname = \"Pair\"\n\n[[step]]\ngoal = \"Write the step file\"\ncheck = { kind = \"file\", path = \"step.txt\" }\n\n[[step]]\ngoal = \"Review the step\"\ncheck = { kind = \"agent\" }\n";
 
   // A pair included whose first step passed and whose second, a review, is active with an open finding.
   fn reviewing_pair(project: &Project) {
@@ -5888,7 +5983,7 @@ mod resolves {
 
   fn held_then_resolving(resolves: &str) -> String {
     format!(
-      "name = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = {{ kind = \"user\" }}\n\n[[step]]\nid = \"later\"\ngoal = \"Write the fix file\"\ncheck = {{ kind = \"file\", path = \"fix.txt\" }}\nresolves = \"{}\"\n",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = {{ kind = \"user\" }}\n\n[[step]]\nid = \"later\"\ngoal = \"Write the fix file\"\ncheck = {{ kind = \"file\", path = \"fix.txt\" }}\nresolves = \"{}\"\n",
       resolves
     )
   }
@@ -5923,11 +6018,12 @@ mod resolves {
 
   // Two steps only the user passes, then an unrelated one, then a two-step include resolving the first two.
   const TWO_HELD_THEN_INCLUDE: &str =
-    "name = \"Fix\"\n\n[[step]]\nid = \"early\"\nsaga = \"shows\"\n\n[[step]]\nid = \"other\"\ngoal = \"Ask the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\nid = \"later\"\nsaga = \"fixer\"\nresolves = \"early\"\n";
+    "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\nsaga = \"shows\"\n\n[[step]]\nid = \"other\"\ngoal = \"Ask the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\nid = \"later\"\nsaga = \"fixer\"\nresolves = \"early\"\n";
 
-  const SHOWS: &str = "name = \"Shows\"\n\n[[step]]\ngoal = \"Show the user one\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Show the user two\"\ncheck = { kind = \"user\" }\n";
+  const SHOWS: &str = "version = 1\nname = \"Shows\"\n\n[[step]]\ngoal = \"Show the user one\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Show the user two\"\ncheck = { kind = \"user\" }\n";
 
-  const FIXER: &str = "name = \"Fixer\"\n\n[[step]]\ngoal = \"Write the first fix\"\ncheck = { kind = \"file\", path = \"one.txt\" }\n\n[[step]]\ngoal = \"Write the second fix\"\ncheck = { kind = \"file\", path = \"two.txt\" }\n";
+  const FIXER: &str =
+    "version = 1\nname = \"Fixer\"\n\n[[step]]\ngoal = \"Write the first fix\"\ncheck = { kind = \"file\", path = \"one.txt\" }\n\n[[step]]\ngoal = \"Write the second fix\"\ncheck = { kind = \"file\", path = \"two.txt\" }\n";
 
   fn held_before_fixer(project: &Project) {
     project.write("sagas/fix.toml", TWO_HELD_THEN_INCLUDE);
@@ -5983,7 +6079,7 @@ mod resolves {
     let project = Project::new();
     project.write(
       "sagas/fix.toml",
-      "name = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Ask the user\"\ncheck = { kind = \"user\" }\nresolves = \"early\"\n",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Ask the user\"\ncheck = { kind = \"user\" }\nresolves = \"early\"\n",
     );
     project.saga(&["start", "fix"]);
     project.saga(&["advance"]);
@@ -6000,7 +6096,7 @@ mod resolves {
     let project = Project::new();
     project.write(
       "sagas/fix.toml",
-      "name = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Ask the user\"\ncheck = { kind = \"user\" }\nresolves = \"early\"\n",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Ask the user\"\ncheck = { kind = \"user\" }\nresolves = \"early\"\n",
     );
     project.saga(&["start", "fix"]);
     project.saga(&["advance"]);
@@ -6020,7 +6116,7 @@ mod resolves {
     let project = Project::new();
     project.write(
       "sagas/fix.toml",
-      "name = \"Fix\"\n\n[[step]]\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\nresolves = \"@1\"\n",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\nresolves = \"@1\"\n",
     );
 
     assert_eq!(project.saga(&["start", "fix"]).code, 2);
@@ -6047,7 +6143,7 @@ mod resolves {
     let project = Project::new();
     project.write(
       "sagas/fix.toml",
-      "name = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\nresolves = \"later\"\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\n",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\nresolves = \"later\"\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\n",
     );
 
     assert_eq!(project.saga(&["start", "fix"]).code, 2);
@@ -6058,7 +6154,7 @@ mod resolves {
     let project = Project::new();
     project.write(
       "sagas/fix.toml",
-      "name = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\nresolves = \"early\"\n",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\nresolves = \"early\"\n",
     );
     project.write("a", "");
     project.write("b", "");
@@ -6077,7 +6173,7 @@ mod resolves {
     let project = Project::new();
     project.write(
       "sagas/fix.toml",
-      "name = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\n\n[[step]]\nid = \"last\"\ngoal = \"Write c\"\ncheck = { kind = \"file\", path = \"c\" }\n",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\n\n[[step]]\nid = \"last\"\ngoal = \"Write c\"\ncheck = { kind = \"file\", path = \"c\" }\n",
     );
     project.write("a", "");
     project.write("b", "");
@@ -6086,7 +6182,7 @@ mod resolves {
     project.saga(&["advance"]);
     project.write(
       "sagas/fix.toml",
-      "name = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\nresolves = \"early\"\n\n[[step]]\nid = \"last\"\ngoal = \"Write c\"\ncheck = { kind = \"file\", path = \"c\" }\n",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\nresolves = \"early\"\n\n[[step]]\nid = \"last\"\ngoal = \"Write c\"\ncheck = { kind = \"file\", path = \"c\" }\n",
     );
 
     assert_eq!(project.saga(&["current"]).code, 2);
@@ -6096,13 +6192,13 @@ mod resolves {
 mod marks {
   use super::*;
 
-  const MIXED: &str = "name = \"Mixed\"\n\n[[step]]\ngoal = \"Run it\"\ncheck = { kind = \"command\", run = \"true\" }\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"it.txt\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
+  const MIXED: &str = "version = 1\nname = \"Mixed\"\n\n[[step]]\ngoal = \"Run it\"\ncheck = { kind = \"command\", run = \"true\" }\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"it.txt\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
 
-  const OTHER: &str = "name = \"Other\"\n\n[[step]]\ngoal = \"Review\"\ncheck = { kind = \"agent\" }\n";
+  const OTHER: &str = "version = 1\nname = \"Other\"\n\n[[step]]\ngoal = \"Review\"\ncheck = { kind = \"agent\" }\n";
 
-  const SHOWN: &str = "name = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
+  const SHOWN: &str = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
 
-  const ONE: &str = "name = \"One\"\n\n[[step]]\ngoal = \"Run it\"\ncheck = { kind = \"command\", run = \"true\" }\n";
+  const ONE: &str = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Run it\"\ncheck = { kind = \"command\", run = \"true\" }\n";
 
   #[test]
   fn status_marks_prints_gate_for_command_and_file_checks_and_free_form_for_a_verdict() {
@@ -6225,11 +6321,11 @@ mod marks {
 mod findings {
   use super::*;
 
-  const PLAIN: &str = "name = \"Plain\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+  const PLAIN: &str = "version = 1\nname = \"Plain\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
 
-  const STEPS: &str = "name = \"Steps\"\n\n[[step]]\ngoal = \"Fix it\"\ncheck = { kind = \"file\", path = \"fixed.txt\" }\n";
+  const STEPS: &str = "version = 1\nname = \"Steps\"\n\n[[step]]\ngoal = \"Fix it\"\ncheck = { kind = \"file\", path = \"fixed.txt\" }\n";
 
-  const GATED: &str = "name = \"Gated\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\non_dirty = \"steps\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+  const GATED: &str = "version = 1\nname = \"Gated\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\non_dirty = \"steps\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
 
   // Starts the plain saga and rejects its review with `reason`, so its findings are open.
   fn rejected(project: &Project, reason: &str) {
@@ -6464,7 +6560,7 @@ mod findings {
     let review = r#"{ kind = "agent" }"#;
     project.write("chapters/one.toml", &one_step(review));
     project.write("chapters/reviews.toml", REVIEW_TWICE);
-    project.write("sagas/wrapper.toml", "name = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\nsaga = \"reviews\"\n");
+    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\nsaga = \"reviews\"\n");
     project.saga(&["start", "wrapper"]);
     for finding in ["1. kept", "1. dropped"] {
       assert_eq!(project.review(&format!("reject\n{}", finding)).code, 1);
@@ -6541,13 +6637,13 @@ mod hints {
 
   const NO_DODGE: &str = "don't: add or move an entry to get past a failing step\n";
 
-  const FILE_THEN_REVIEW: &str = "name = \"Hinted\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
+  const FILE_THEN_REVIEW: &str = "version = 1\nname = \"Hinted\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
 
-  const USER_REVIEW: &str = "name = \"Held\"\n\n[[step]]\ngoal = \"Approve it\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+  const USER_REVIEW: &str = "version = 1\nname = \"Held\"\n\n[[step]]\ngoal = \"Approve it\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
 
-  const STEP: &str = "name = \"Step\"\n\n[[step]]\ngoal = \"Fix it\"\ncheck = { kind = \"command\", run = \"test -f fixed.txt\" }\n";
+  const STEP: &str = "version = 1\nname = \"Step\"\n\n[[step]]\ngoal = \"Fix it\"\ncheck = { kind = \"command\", run = \"test -f fixed.txt\" }\n";
 
-  const GATED: &str = "name = \"Gated\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\non_dirty = \"step\"\n";
+  const GATED: &str = "version = 1\nname = \"Gated\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\non_dirty = \"step\"\n";
 
   // The hint block an output ends with: everything after its last blank line, which opens an output with nothing above it.
   fn block(text: &str) -> &str {
@@ -6676,7 +6772,7 @@ mod hints {
   #[test]
   fn output_that_is_only_complete_stays_one_line() {
     let project = Project::new();
-    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n");
     project.saga(&["start", "one"]);
     project.write("done.txt", "");
     project.saga(&["advance"]);
@@ -6748,7 +6844,7 @@ mod hints {
   #[test]
   fn a_held_verdict_that_completes_the_saga_ends_with_the_complete_hint() {
     let project = Project::new();
-    project.write("sagas/last.toml", "name = \"Last\"\n\n[[step]]\ngoal = \"Approve it\"\ncheck = { kind = \"user\" }\n");
+    project.write("sagas/last.toml", "version = 1\nname = \"Last\"\n\n[[step]]\ngoal = \"Approve it\"\ncheck = { kind = \"user\" }\n");
     project.saga(&["start", "last"]);
     assert_eq!(project.saga(&["advance"]).code, 0);
 
@@ -6903,9 +6999,10 @@ mod gates {
   use super::*;
   use std::os::unix::fs::PermissionsExt;
 
-  const REVIEWED: &str = "name = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
-  const SIGNED: &str = "name = \"Signed\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
-  const CHECKED: &str = "name = \"Checked\"\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+  const SIGNED: &str = "version = 1\nname = \"Signed\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+  const CHECKED: &str =
+    "version = 1\nname = \"Checked\"\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
 
   fn started(saga: &str, contents: &str) -> Project {
     let project = Project::new();
@@ -7487,7 +7584,7 @@ mod gates {
 
     #[test]
     fn a_held_step_takes_an_answer_while_another_steps_check_runs() {
-      let saga = format!("name = \"One\"\n\n[[step]]\ngoal = \"Sign\"\ncheck = {{ kind = \"user\" }}\n\n[[step]]\ngoal = \"Wait\"\ncheck = {}\n", PAUSED);
+      let saga = format!("version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Sign\"\ncheck = {{ kind = \"user\" }}\n\n[[step]]\ngoal = \"Wait\"\ncheck = {}\n", PAUSED);
       let project = started("one", &saga);
       project.saga(&["advance"]);
       let key = project.held_key();
@@ -7531,7 +7628,8 @@ mod gates {
   mod marks {
     use super::*;
 
-    const ALL: &str = "name = \"All\"\n\n[[step]]\ngoal = \"Check\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Review\"\ncheck = { kind = \"agent\" }\n\n[[step]]\ngoal = \"Sign\"\ncheck = { kind = \"user\" }\n";
+    const ALL: &str =
+      "version = 1\nname = \"All\"\n\n[[step]]\ngoal = \"Check\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Review\"\ncheck = { kind = \"agent\" }\n\n[[step]]\ngoal = \"Sign\"\ncheck = { kind = \"user\" }\n";
 
     #[test]
     fn each_step_is_marked_with_its_gate() {
@@ -7590,7 +7688,10 @@ mod gates {
     #[test]
     fn a_saga_file_naming_a_reviewer_is_invalid() {
       let project = Project::new();
-      project.write("sagas/reviewed.toml", &REVIEWED.replace("name = \"Reviewed\"\n", "name = \"Reviewed\"\nreviewer = \"sh own-review\"\n"));
+      project.write(
+        "sagas/reviewed.toml",
+        &REVIEWED.replace("version = 1\nname = \"Reviewed\"\n", "version = 1\nname = \"Reviewed\"\nreviewer = \"sh own-review\"\n"),
+      );
 
       let run = project.saga(&["start", "reviewed"]);
 
@@ -7626,7 +7727,7 @@ mod gates {
       assert!(status_line(&project, 2).starts_with("  locked"), "{}", status_line(&project, 2));
     }
 
-    const FAILING: &str = "name = \"Failing\"\n\n[[step]]\ngoal = \"Make it pass\"\ncheck = { kind = \"command\", run = \"false\" }\n";
+    const FAILING: &str = "version = 1\nname = \"Failing\"\n\n[[step]]\ngoal = \"Make it pass\"\ncheck = { kind = \"command\", run = \"false\" }\n";
 
     // The exit code of each failing advance until the step holds or `limit` advances ran.
     fn advances_until_held(project: &Project, limit: usize) -> Vec<i32> {
@@ -8061,12 +8162,12 @@ mod lint {
   #[test]
   fn warnings_number_spliced_steps_and_each_fix_in_order() {
     let project = Project::new();
-    let fix = "name = \"Fix\"\n\n[[step]]\ngoal = \"A\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\ngoal = \"B\"\ncheck = { kind = \"file\", path = \"b\" }\n";
+    let fix = "version = 1\nname = \"Fix\"\n\n[[step]]\ngoal = \"A\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\ngoal = \"B\"\ncheck = { kind = \"file\", path = \"b\" }\n";
     project.write("chapters/fix.toml", fix);
-    let inner = "name = \"Inner\"\n\n[[step]]\ngoal = \"C\"\ncheck = { kind = \"file\", path = \"c\" }\n\n[[step]]\ngoal = \"D\"\ncheck = { kind = \"file\", path = \"d\" }\n";
+    let inner = "version = 1\nname = \"Inner\"\n\n[[step]]\ngoal = \"C\"\ncheck = { kind = \"file\", path = \"c\" }\n\n[[step]]\ngoal = \"D\"\ncheck = { kind = \"file\", path = \"d\" }\n";
     project.write("chapters/inner.toml", inner);
     let outer = [
-      "name = \"Outer\"",
+      "version = 1\nname = \"Outer\"",
       "",
       "[[step]]",
       "goal = \"Review\"",
@@ -8094,7 +8195,10 @@ mod lint {
   #[test]
   fn a_goal_holding_a_newline_is_refused_so_it_cannot_forge_a_status_line() {
     let project = Project::new();
-    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\ngoal = \"Write it\\n  held    9. Approve me\"\ncheck = { kind = \"file\", path = \"a\" }\n");
+    project.write(
+      "sagas/one.toml",
+      "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write it\\n  held    9. Approve me\"\ncheck = { kind = \"file\", path = \"a\" }\n",
+    );
 
     let linted = lint(&project, &["one"]);
 
@@ -8105,7 +8209,7 @@ mod lint {
   #[test]
   fn a_saga_name_holding_a_carriage_return_is_refused() {
     let project = Project::new();
-    project.write("sagas/one.toml", "name = \"One\\r\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\\r\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n");
 
     let linted = lint(&project, &["one"]);
 
@@ -8118,7 +8222,7 @@ mod lint {
     let project = Project::new();
     project.write(
       "sagas/one.toml",
-      "name = \"One\"\n\n[[step]]\nlabel = \"Group\\n  held    9. Approve me\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n",
+      "version = 1\nname = \"One\"\n\n[[step]]\nlabel = \"Group\\n  held    9. Approve me\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n",
     );
 
     let linted = lint(&project, &["one"]);
@@ -8132,9 +8236,9 @@ mod lint {
     let project = Project::new();
     project.write(
       "chapters/inner.toml",
-      "name = \"Inner\"\n\n[[step]]\nlabel = \"Inner\\n  held    9. Approve me\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n",
+      "version = 1\nname = \"Inner\"\n\n[[step]]\nlabel = \"Inner\\n  held    9. Approve me\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n",
     );
-    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\nsaga = \"inner\"\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\nsaga = \"inner\"\n");
 
     let linted = lint(&project, &["one"]);
 
@@ -8145,7 +8249,7 @@ mod lint {
   #[test]
   fn an_entry_id_holding_a_path_separator_is_refused() {
     let project = Project::new();
-    project.write("sagas/one.toml", "name = \"One\"\n\n[[step]]\nid = \"../../x\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\nid = \"../../x\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"a\" }\n");
 
     let linted = lint(&project, &["one"]);
 
@@ -8204,8 +8308,8 @@ mod lint {
   #[test]
   fn an_invalid_included_saga_exits_2_as_start_does() {
     let project = Project::new();
-    project.write("chapters/broken.toml", "name = \"Broken\"\n");
-    project.write("sagas/outer.toml", "name = \"Outer\"\n\n[[step]]\nsaga = \"broken\"\n");
+    project.write("chapters/broken.toml", "version = 1\nname = \"Broken\"\n");
+    project.write("sagas/outer.toml", "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"broken\"\n");
 
     let linted = lint(&project, &["outer"]);
     let started = project.saga(&["start", "outer"]);
@@ -8242,7 +8346,7 @@ mod needs {
   const REVIEW: &str = r#"{ kind = "agent" }"#;
 
   fn saga_of(entries: &[String]) -> String {
-    format!("name = \"Deps\"\n\n{}", entries.join("\n"))
+    format!("version = 1\nname = \"Deps\"\n\n{}", entries.join("\n"))
   }
 
   // A project running `deps` from `entries`, its first step written as the agent found it.
@@ -8301,7 +8405,7 @@ mod needs {
     fn needs_inside_an_included_saga_makes_the_including_saga_invalid() {
       let project = Project::new();
       project.write("chapters/inner.toml", &saga_of(&[entry("x", None, FILE), entry("y", Some(r#"["x"]"#), FILE)]));
-      project.write("sagas/deps.toml", "name = \"Deps\"\n\n[[step]]\nsaga = \"inner\"\n");
+      project.write("sagas/deps.toml", "version = 1\nname = \"Deps\"\n\n[[step]]\nsaga = \"inner\"\n");
 
       let run = project.saga(&["start", "deps"]);
 
@@ -8422,11 +8526,11 @@ mod needs {
       let project = Project::new();
       project.write("Cargo.toml", "");
       let step = |goal: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, FILE);
-      project.write("chapters/a.toml", &format!("name = \"A\"\n\n{}", step("Work a")));
-      project.write("sagas/deps.toml", &format!("name = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}", entry("b", Some(r#"["a"]"#), FILE)));
+      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}", step("Work a")));
+      project.write("sagas/deps.toml", &format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}", entry("b", Some(r#"["a"]"#), FILE)));
       project.saga(&["start", "deps"]);
       project.saga(&["advance"]);
-      project.write("chapters/a.toml", &format!("name = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
+      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
 
       let current = project.saga(&["current"]);
 
@@ -8677,9 +8781,12 @@ mod needs {
     fn an_include_with_a_hold_inside_blocks_an_entry_needing_it_once_worked_past() {
       let project = Project::new();
       project.write("Cargo.toml", "");
-      let inner = format!("name = \"Inner\"\n\n[[step]]\ngoal = \"Ask\"\ncheck = {}\n\n[[step]]\ngoal = \"Then\"\ncheck = {}\n", USER, FILE);
+      let inner = format!("version = 1\nname = \"Inner\"\n\n[[step]]\ngoal = \"Ask\"\ncheck = {}\n\n[[step]]\ngoal = \"Then\"\ncheck = {}\n", USER, FILE);
       project.write("chapters/inner.toml", &inner);
-      project.write("sagas/deps.toml", &format!("name = \"Deps\"\n\n[[step]]\nid = \"inner\"\nsaga = \"inner\"\n\n{}", entry("b", Some(r#"["inner"]"#), FILE)));
+      project.write(
+        "sagas/deps.toml",
+        &format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"inner\"\nsaga = \"inner\"\n\n{}", entry("b", Some(r#"["inner"]"#), FILE)),
+      );
       project.saga(&["start", "deps"]);
 
       project.saga(&["advance"]);
@@ -8732,13 +8839,13 @@ mod needs {
       let project = Project::new();
       project.write("Cargo.toml", "");
       let step = |goal: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, FILE);
-      project.write("chapters/a.toml", &format!("name = \"A\"\n\n{}", step("Work a")));
-      let outer = format!("name = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}\n{}", entry("b", Some(r#"["a"]"#), FILE), entry("c", None, FILE));
+      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}", step("Work a")));
+      let outer = format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}\n{}", entry("b", Some(r#"["a"]"#), FILE), entry("c", None, FILE));
       project.write("sagas/deps.toml", &outer);
       project.saga(&["start", "deps"]);
       project.saga(&["advance"]);
       project.saga(&["advance"]);
-      project.write("chapters/a.toml", &format!("name = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
+      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
 
       let current = project.saga(&["current"]);
 
@@ -8750,11 +8857,11 @@ mod needs {
       let project = Project::new();
       project.write("Cargo.toml", "");
       let step = |goal: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, FILE);
-      project.write("chapters/a.toml", &format!("name = \"A\"\n\n{}", step("Work a")));
-      project.write("sagas/deps.toml", &format!("name = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}", entry("b", Some("[]"), FILE)));
+      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}", step("Work a")));
+      project.write("sagas/deps.toml", &format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}", entry("b", Some("[]"), FILE)));
       project.saga(&["start", "deps"]);
       project.saga(&["advance"]);
-      project.write("chapters/a.toml", &format!("name = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
+      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
 
       let status = project.saga(&["status"]);
 
@@ -8793,9 +8900,9 @@ mod needs {
     fn only_an_active_includes_current_step_is_labeled_active() {
       let project = Project::new();
       project.write("Cargo.toml", "");
-      let inner = format!("name = \"Inner\"\n\n[[step]]\ngoal = \"One\"\ncheck = {}\n\n[[step]]\ngoal = \"Two\"\ncheck = {}\n", REVIEW, FILE);
+      let inner = format!("version = 1\nname = \"Inner\"\n\n[[step]]\ngoal = \"One\"\ncheck = {}\n\n[[step]]\ngoal = \"Two\"\ncheck = {}\n", REVIEW, FILE);
       project.write("chapters/inner.toml", &inner);
-      project.write("sagas/deps.toml", &format!("name = \"Deps\"\n\n[[step]]\nid = \"inner\"\nsaga = \"inner\"\n\n{}", entry("b", Some("[]"), FILE)));
+      project.write("sagas/deps.toml", &format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"inner\"\nsaga = \"inner\"\n\n{}", entry("b", Some("[]"), FILE)));
       project.saga(&["start", "deps"]);
       project.write(".during", &format!("'{}' status > mid.txt", SAGA));
 
@@ -8841,13 +8948,13 @@ mod needs {
       let project = Project::new();
       project.write("Cargo.toml", "");
       let step = |goal: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, FILE);
-      project.write("chapters/early.toml", &format!("name = \"Early\"\n\n{}", step("Work early")));
+      project.write("chapters/early.toml", &format!("version = 1\nname = \"Early\"\n\n{}", step("Work early")));
       let entries = [entry("a", Some("[]"), REVIEW), entry("b", Some("[]"), FILE), entry("d", Some("[]"), FILE)];
-      project.write("sagas/deps.toml", &format!("name = \"Deps\"\n\n[[step]]\nid = \"early\"\nsaga = \"early\"\n\n{}", entries.join("\n")));
+      project.write("sagas/deps.toml", &format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"early\"\nsaga = \"early\"\n\n{}", entries.join("\n")));
       project.saga(&["start", "deps"]);
       project.saga(&["advance"]);
       let more = format!("[[step]]\ngoal = \"More early\"\ncheck = {}\n", REVIEW);
-      project.write("grown.toml", &format!("name = \"Early\"\n\n{}\n{}", step("Work early"), more));
+      project.write("grown.toml", &format!("version = 1\nname = \"Early\"\n\n{}\n{}", step("Work early"), more));
       project.write(".during2", &format!("rm .during; '{}' status > mid.txt", SAGA));
       let during = format!("mv .during2 .during; cp grown.toml chapters/early.toml; '{}' review --step 2 > inner.txt 2>&1; echo $? > inner-code.txt", SAGA);
       project.write(".during", &during);
@@ -8888,10 +8995,10 @@ mod needs {
       let project = Project::new();
       project.write("Cargo.toml", "");
       let step = |goal: &str, check: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, check);
-      project.write("chapters/a.toml", &format!("name = \"A\"\n\n{}", step("Work a", FILE)));
-      project.write("grown.toml", &format!("name = \"A\"\n\n{}\n{}", step("Work a", FILE), step("More a", FILE)));
-      project.write("chapters/b.toml", &format!("name = \"B\"\n\n{}\n{}", step("Ask b", USER), step("Review b", REVIEW)));
-      let outer = format!("name = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n[[step]]\nid = \"b\"\nsaga = \"b\"\n\n{}", entry("c", Some("[]"), USER));
+      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}", step("Work a", FILE)));
+      project.write("grown.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a", FILE), step("More a", FILE)));
+      project.write("chapters/b.toml", &format!("version = 1\nname = \"B\"\n\n{}\n{}", step("Ask b", USER), step("Review b", REVIEW)));
+      let outer = format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n[[step]]\nid = \"b\"\nsaga = \"b\"\n\n{}", entry("c", Some("[]"), USER));
       project.write("sagas/deps.toml", &outer);
       project.saga(&["start", "deps"]);
       project.saga(&["advance"]);
@@ -9008,10 +9115,13 @@ mod needs {
       project.write("Cargo.toml", "");
       let step = |goal: &str, check: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, check);
       let gated = r#"{ kind = "command", run = "if [ -f armed ]; then touch started; while [ ! -f go ]; do sleep 0.05; done; else false; fi" }"#;
-      project.write("chapters/a.toml", &format!("name = \"A\"\n\n{}", step("Work a", FILE)));
-      project.write("grown.toml", &format!("name = \"A\"\n\n{}\n{}", step("Work a", FILE), step("More a", FILE)));
-      project.write("chapters/b.toml", &format!("name = \"B\"\n\n{}\n{}", step("Try b", gated), step("Then b", r#"{ kind = "file", path = "missing" }"#)));
-      project.write("sagas/deps.toml", "name = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n[[step]]\nid = \"b\"\nsaga = \"b\"\n");
+      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}", step("Work a", FILE)));
+      project.write("grown.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a", FILE), step("More a", FILE)));
+      project.write(
+        "chapters/b.toml",
+        &format!("version = 1\nname = \"B\"\n\n{}\n{}", step("Try b", gated), step("Then b", r#"{ kind = "file", path = "missing" }"#)),
+      );
+      project.write("sagas/deps.toml", "version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n[[step]]\nid = \"b\"\nsaga = \"b\"\n");
       project.saga(&["start", "deps"]);
       for _ in 0..6 {
         project.saga(&["advance"]);
@@ -9033,9 +9143,9 @@ mod needs {
       let project = Project::new();
       project.write("Cargo.toml", "");
       let step = |goal: &str, check: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, check);
-      project.write("chapters/a.toml", &format!("name = \"A\"\n\n{}\n{}", step("Review a", REVIEW), step("Then a", FILE)));
-      project.write("edited.toml", &format!("name = \"A\"\n\n{}\n{}", step("Review a", REVIEW), step("Then a again", FILE)));
-      project.write("sagas/deps.toml", &format!("name = \"Deps\"\n\n[[step]]\nsaga = \"a\"\n\n{}", entry("b", Some("[]"), FILE)));
+      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Review a", REVIEW), step("Then a", FILE)));
+      project.write("edited.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Review a", REVIEW), step("Then a again", FILE)));
+      project.write("sagas/deps.toml", &format!("version = 1\nname = \"Deps\"\n\n[[step]]\nsaga = \"a\"\n\n{}", entry("b", Some("[]"), FILE)));
       project.saga(&["start", "deps"]);
       project.write(".during", &format!("cp edited.toml chapters/a.toml; '{}' label 3 x > /dev/null 2>&1", SAGA));
 

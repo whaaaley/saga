@@ -10,6 +10,8 @@ mod socket;
 mod sound;
 mod style;
 mod tabs;
+#[path = "../format/version.rs"]
+mod version;
 
 pub(crate) use icons::*;
 pub(crate) use layout::*;
@@ -19,6 +21,7 @@ pub(crate) use socket::*;
 pub(crate) use sound::*;
 pub(crate) use style::*;
 pub(crate) use tabs::*;
+pub(crate) use version::*;
 
 mod components {
   pub mod band;

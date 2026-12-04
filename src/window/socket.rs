@@ -111,6 +111,17 @@ pub(crate) fn watched(given: &[PathBuf], registered: Vec<PathBuf>) -> Vec<PathBu
   projects
 }
 
+// Whether any saga started in a project declares the current version, so a project holding only sagas written for
+// another format is left out whole, even where its listing refuses before any one saga is read.
+pub(crate) fn holds_current_saga(project: &Path) -> bool {
+  let Ok(entries) = fs::read_dir(project.join(".saga/state")) else { return false };
+  entries.flatten().any(|entry| {
+    let path = entry.path();
+    let started = path.extension().is_some_and(|extension| extension == "toml");
+    started && path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|name| declares_current_version(project, name))
+  })
+}
+
 pub(crate) fn holds_started_saga(project: &Path) -> bool {
   let Ok(entries) = fs::read_dir(project.join(".saga/state")) else { return false };
   entries.flatten().any(|entry| entry.path().extension().is_some_and(|extension| extension == "toml"))
@@ -144,6 +155,39 @@ pub(crate) fn answer(senders: Vec<UnixStream>) {
 mod tests {
   use super::*;
   use crate::fixtures::*;
+
+  #[test]
+  fn only_a_saga_file_declaring_the_current_version_is_shown() {
+    let project = socket_folder("versions");
+    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+    std::fs::write(project.join(".saga/state/run.toml"), "# seal = x\nsaga = \"run.toml\"\n").unwrap();
+    let declared = |text: &str| {
+      std::fs::write(project.join("run.toml"), text).unwrap();
+      declares_current_version(&project, "run")
+    };
+
+    let current = declared(&format!("version = {}\nname = \"Run\"\n", SAGA_VERSION));
+    let missing = declared("name = \"Run\"\n");
+    let outdated = declared(&format!("version = {}\nname = \"Run\"\n", SAGA_VERSION - 1));
+    let _ = std::fs::remove_dir_all(&project);
+
+    assert!(current);
+    assert!(!missing);
+    assert!(!outdated);
+  }
+
+  #[test]
+  fn a_project_holding_only_sagas_of_another_version_is_left_out() {
+    let project = socket_folder("old-project");
+    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+    std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
+    std::fs::write(project.join("run.toml"), "name = \"Run\"\n").unwrap();
+
+    let held = holds_current_saga(&project);
+    let _ = std::fs::remove_dir_all(&project);
+
+    assert!(!held);
+  }
 
   #[test]
   fn with_no_runtime_folder_no_window_is_shared() {

@@ -1,7 +1,8 @@
+version = 1
 name = "Design"
 
 [[step]]
-goal = "Draw the change in pen into .saga/design/, one frame per state the user will see"
+goal = "Draw the change in pen into .saga/design/, one frame per state the user will see, and update the user flows in PLAN.md for every change the user sees"
 # Why: the design is drawn before any code, so the user judges what they will see.
 check = { kind = "command", run = "test -n \"$(find .saga/design -newer \"$SAGA_STATE\" -type f -size +0 -print -quit)\"" }
 
