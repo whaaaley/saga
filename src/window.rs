@@ -607,6 +607,7 @@ fn previewed(view: View, preview: &Run) -> View {
 #[derive(Debug, PartialEq, Clone, Copy)]
 struct Seen {
   lifecycle: Lifecycle,
+  passed: usize,
   held: usize,
 }
 
@@ -625,7 +626,8 @@ struct Notices {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Ding {
-  Complete,
+  Chapter,
+  Saga,
   Held,
 }
 
@@ -645,10 +647,12 @@ fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&SagaTab>) ->
       let Some(now) = read else { continue };
       if let Some(before) = found.seen.get(key) {
         if before.lifecycle != Lifecycle::Complete && now.lifecycle == Lifecycle::Complete {
-          dings.push(Ding::Complete);
+          dings.push(Ding::Saga);
           if shown != Some(&key.tab) {
             found.bells.insert(key.clone());
           }
+        } else if now.lifecycle != Lifecycle::Complete && now.passed > before.passed {
+          dings.push(Ding::Chapter);
         }
         if now.held > before.held {
           dings.push(Ding::Held);
@@ -680,7 +684,8 @@ fn ding_command() -> Vec<String> {
 
 fn sound(ding: Ding) -> &'static [u8] {
   match ding {
-    Ding::Complete => include_bytes!("../assets/sounds/complete.wav"),
+    Ding::Chapter => include_bytes!("../assets/sounds/chapter.wav"),
+    Ding::Saga => include_bytes!("../assets/sounds/saga.wav"),
     Ding::Held => include_bytes!("../assets/sounds/held.wav"),
   }
 }
@@ -1859,6 +1864,7 @@ fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
             (false, true) => Lifecycle::Held,
             (false, false) => Lifecycle::InProgress,
           },
+          passed: passed_count(status),
           held: held_count(status),
         }),
         _ => None,
@@ -3588,8 +3594,8 @@ run = 42
     RunKey { tab: pressed_tab(), run }
   }
 
-  fn seen(lifecycle: Lifecycle, held: usize) -> Option<Seen> {
-    Some(Seen { lifecycle, held })
+  fn seen(lifecycle: Lifecycle, passed: usize, held: usize) -> Option<Seen> {
+    Some(Seen { lifecycle, passed, held })
   }
 
   fn listing_of(runs: Vec<(RunKey, Option<Seen>)>) -> Vec<ProjectPoll> {
@@ -3604,7 +3610,7 @@ run = 42
 
   #[test]
   fn a_run_first_seen_complete_plays_nothing_and_shows_no_bell() {
-    let (found, dings) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0))]), None);
+    let (found, dings) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), None);
 
     assert_eq!(dings, Vec::new());
     assert!(!rings(&found, &pressed_tab()));
@@ -3612,70 +3618,110 @@ run = 42
 
   #[test]
   fn a_run_seen_in_progress_then_complete_dings_and_rings() {
-    let (found, dings) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+    let (found, dings) = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::Complete, 0, 0));
 
-    assert_eq!(dings, vec![Ding::Complete]);
+    assert_eq!(dings, vec![Ding::Saga]);
     assert!(rings(&found, &pressed_tab()));
   }
 
   #[test]
   fn a_run_seen_held_then_complete_dings() {
-    assert_eq!(two_polls(seen(Lifecycle::Held, 1), seen(Lifecycle::Complete, 1)).1, vec![Ding::Complete]);
+    assert_eq!(two_polls(seen(Lifecycle::Held, 0, 1), seen(Lifecycle::Complete, 0, 1)).1, vec![Ding::Saga]);
   }
 
   #[test]
   fn a_run_complete_on_both_polls_plays_nothing() {
-    let (known, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+    let (known, _) = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::Complete, 0, 0));
 
-    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0))]), None);
+    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), None);
 
     assert_eq!(dings, Vec::new());
   }
 
   #[test]
   fn a_run_completing_on_its_shown_tab_dings_without_a_bell() {
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0))]), None);
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 0))]), None);
 
-    let (found, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0))]), Some(&pressed_tab()));
+    let (found, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), Some(&pressed_tab()));
 
-    assert_eq!(dings, vec![Ding::Complete]);
+    assert_eq!(dings, vec![Ding::Saga]);
     assert!(!rings(&found, &pressed_tab()));
   }
 
   #[test]
   fn showing_a_ringing_tab_clears_its_bell() {
-    let (ringing, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+    let (ringing, _) = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::Complete, 0, 0));
 
     assert!(!rings(&acknowledged(&ringing, &pressed_tab()), &pressed_tab()));
   }
 
   #[test]
   fn a_rising_held_count_dings_held() {
-    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1), seen(Lifecycle::InProgress, 2)).1, vec![Ding::Held]);
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 0, 1), seen(Lifecycle::InProgress, 0, 2)).1, vec![Ding::Held]);
+  }
+
+  #[test]
+  fn a_rising_passed_count_dings_chapter() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 2, 0)).1, vec![Ding::Chapter]);
+  }
+
+  #[test]
+  fn an_unchanged_passed_count_plays_nothing() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 2, 0), seen(Lifecycle::InProgress, 2, 0)).1, Vec::new());
+  }
+
+  #[test]
+  fn several_chapters_passing_in_one_poll_ding_chapter_once() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 4, 0)).1, vec![Ding::Chapter]);
+  }
+
+  #[test]
+  fn a_saga_completing_plays_the_saga_sound_alone() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 3, 0), seen(Lifecycle::Complete, 4, 0)).1, vec![Ding::Saga]);
+  }
+
+  #[test]
+  fn a_saga_complete_on_both_polls_with_more_passed_plays_nothing() {
+    assert_eq!(two_polls(seen(Lifecycle::Complete, 1, 0), seen(Lifecycle::Complete, 2, 0)).1, Vec::new());
+  }
+
+  #[test]
+  fn a_chapter_passing_as_another_is_held_plays_both() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 2, 1)).1, vec![Ding::Chapter, Ding::Held]);
+  }
+
+  #[test]
+  fn a_chapter_passing_plays_the_bundled_chapter_sound() {
+    assert_eq!(sound(Ding::Chapter), bundled("chapter.wav").as_slice());
+  }
+
+  #[test]
+  fn a_chapter_passing_pipes_the_whole_chapter_sound_to_the_player() {
+    assert_eq!(heard(Ding::Chapter), bundled("chapter.wav"));
   }
 
   #[test]
   fn an_unchanged_held_count_plays_nothing() {
-    assert_eq!(two_polls(seen(Lifecycle::Held, 2), seen(Lifecycle::Held, 2)).1, Vec::new());
+    assert_eq!(two_polls(seen(Lifecycle::Held, 0, 2), seen(Lifecycle::Held, 0, 2)).1, Vec::new());
   }
 
   #[test]
   fn a_falling_held_count_plays_nothing() {
-    assert_eq!(two_polls(seen(Lifecycle::Held, 2), seen(Lifecycle::InProgress, 1)).1, Vec::new());
+    assert_eq!(two_polls(seen(Lifecycle::Held, 0, 2), seen(Lifecycle::InProgress, 0, 1)).1, Vec::new());
   }
 
   #[test]
   fn a_restarted_run_already_complete_is_a_first_sighting() {
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0))]), None);
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 0))]), None);
 
-    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(8), seen(Lifecycle::Complete, 0))]), None);
+    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(8), seen(Lifecycle::Complete, 0, 0))]), None);
 
     assert_eq!(dings, Vec::new());
   }
 
   #[test]
   fn a_run_gone_from_the_list_is_forgotten_with_its_bell() {
-    let (ringing, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+    let (ringing, _) = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::Complete, 0, 0));
 
     let (found, _) = noticed(&ringing, &listing_of(Vec::new()), None);
 
@@ -3684,7 +3730,7 @@ run = 42
 
   #[test]
   fn a_failed_list_keeps_what_its_project_s_runs_remembered() {
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 2))]), None);
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 0, 2))]), None);
 
     let (found, _) = noticed(&known, &[(PathBuf::from("/a"), None)], None);
 
@@ -3693,7 +3739,7 @@ run = 42
 
   #[test]
   fn a_failed_read_keeps_what_its_run_remembered() {
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 2))]), None);
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 0, 2))]), None);
 
     let (found, dings) = noticed(&known, &listing_of(vec![(plan_run(7), None)]), None);
 
@@ -3702,9 +3748,9 @@ run = 42
 
   #[test]
   fn a_bell_stays_through_later_polls_until_its_tab_is_shown() {
-    let (ringing, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::Complete, 0));
+    let (ringing, _) = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::Complete, 0, 0));
 
-    let (found, _) = noticed(&ringing, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0))]), None);
+    let (found, _) = noticed(&ringing, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), None);
 
     assert!(rings(&found, &pressed_tab()));
   }
@@ -3712,8 +3758,9 @@ run = 42
   #[test]
   fn showing_one_tab_leaves_another_tab_s_bell() {
     let other = RunKey { tab: tab("/a", "other"), run: 3 };
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0)), (other.clone(), seen(Lifecycle::InProgress, 0))]), None);
-    let (ringing, _) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0)), (other, seen(Lifecycle::Complete, 0))]), None);
+    let both = listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 0)), (other.clone(), seen(Lifecycle::InProgress, 0, 0))]);
+    let (known, _) = noticed(&Notices::default(), &both, None);
+    let (ringing, _) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0)), (other, seen(Lifecycle::Complete, 0, 0))]), None);
 
     let found = acknowledged(&ringing, &pressed_tab());
 
@@ -3722,14 +3769,14 @@ run = 42
 
   #[test]
   fn a_first_held_chapter_dings_held() {
-    assert_eq!(two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::InProgress, 1)).1, vec![Ding::Held]);
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::InProgress, 0, 1)).1, vec![Ding::Held]);
   }
 
   #[test]
   fn a_held_count_read_later_is_the_one_the_next_poll_compares_against() {
-    let (known, _) = two_polls(seen(Lifecycle::InProgress, 0), seen(Lifecycle::InProgress, 1));
+    let (known, _) = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::InProgress, 0, 1));
 
-    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 1))]), None);
+    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 1))]), None);
 
     assert_eq!(dings, Vec::new());
   }
@@ -3750,7 +3797,32 @@ run = 42
 
     let found = notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, None)]))]);
 
-    assert_eq!(found, listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 2))]));
+    assert_eq!(found, listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 1, 2))]));
+  }
+
+  // One poll of the plan saga reading `status` as in progress.
+  fn poll_of(status: &str) -> Vec<ProjectPoll> {
+    let listed = Listed {
+      name: String::from("plan"),
+      lifecycle: Lifecycle::InProgress,
+      run: 7,
+    };
+    let view = View::Saga {
+      status: parse_status(status),
+      current: None,
+      complete: false,
+      held: false,
+    };
+    notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, view, None)]))])
+  }
+
+  #[test]
+  fn a_chapter_passing_between_two_polls_of_the_status_dings_chapter() {
+    let (known, _) = noticed(&Notices::default(), &poll_of("Saga\n  passed  1. Write it\n  active  2. Show it\n  locked  3. Ship it\n"), None);
+
+    let (_, dings) = noticed(&known, &poll_of("Saga\n  passed  1. Write it\n  passed  2. Show it\n  active  3. Ship it\n"), None);
+
+    assert_eq!(dings, vec![Ding::Chapter]);
   }
 
   #[test]
@@ -3768,7 +3840,7 @@ run = 42
 
   #[test]
   fn a_completion_plays_the_bundled_complete_sound() {
-    assert_eq!(sound(Ding::Complete), bundled("complete.wav").as_slice());
+    assert_eq!(sound(Ding::Saga), bundled("saga.wav").as_slice());
   }
 
   #[test]
@@ -3841,7 +3913,7 @@ run = 42
 
   #[test]
   fn a_player_that_exits_without_reading_is_still_waited_on() {
-    let played = played_through(&args(&["sh", "-c", "exit 3"]), Ding::Complete);
+    let played = played_through(&args(&["sh", "-c", "exit 3"]), Ding::Saga);
 
     assert_eq!(played.ok().and_then(|status| status.code()), Some(3));
   }
@@ -3858,7 +3930,7 @@ run = 42
 
   #[test]
   fn a_completion_pipes_the_whole_complete_sound_to_the_player() {
-    assert_eq!(heard(Ding::Complete), bundled("complete.wav"));
+    assert_eq!(heard(Ding::Saga), bundled("saga.wav"));
   }
 
   #[test]
