@@ -23,7 +23,7 @@ const NO_DODGE: &str = "add or move an entry to get past a failing chapter";
 const ACCEPT_HINT: &str = "accept is the user's sign-off: run saga accept --yes only once the user approves the change in chat";
 const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting on this output";
 const NO_SELF_VERDICT: &str = "record a verdict yourself";
-const HAND_OFF: &str = "hand the work to your reviewer, naming the chapter and what changed; the reviewer records its verdict with saga verdict and tells you, and the chapter waits until it does";
+const HAND_OFF: &str = "hand the work to your reviewer, naming the chapter and what changed and asking it to number each finding and open it with the path:line it concerns; the reviewer records its verdict with saga verdict and tells you, and the chapter waits until it does";
 
 // A saga as written, where each chapter is either its own goal and check or another saga to splice in.
 #[derive(Deserialize)]

@@ -6201,7 +6201,7 @@ mod hints {
 
   const SKILL: &str = "skill: read saga's SKILL.md before acting on this output\n";
 
-  const HAND_OFF: &str = "hint: hand the work to your reviewer, naming the chapter and what changed; the reviewer records its verdict with saga verdict and tells you, and the chapter waits until it does\n";
+  const HAND_OFF: &str = "hint: hand the work to your reviewer, naming the chapter and what changed and asking it to number each finding and open it with the path:line it concerns; the reviewer records its verdict with saga verdict and tells you, and the chapter waits until it does\n";
 
   const NO_SELF_VERDICT: &str = "don't: record a verdict yourself\n";
 
