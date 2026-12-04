@@ -60,20 +60,30 @@ pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
     detached: Vec::new(),
     at: 0,
   };
-  let state = place(&saga, fresh, 0, 0);
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(|error| error.to_string())?;
-  write_state(&name, &state)?;
-  // The old run's keys open nothing now, so its key files go with it.
+  // The old run's keys open nothing now, so its key files go before the new run's holds publish theirs.
   if replacing {
     stop_runners(&name);
     retire_keys(&name);
     retire_accept_key(&name);
     retire_drop_key(&name);
   }
+  // A saga opening on a user gate holds it in the one write that starts the run.
+  let (state, held_steps, published) = hold_user_gates(&name, &saga, place(&saga, fresh, 0, 0));
+  write_state(&name, &state)?;
   if replacing {
     record(&name, &[format!("Saga restarted: {}", name)]);
   }
+  if !held_steps.is_empty() {
+    record(&name, &held_events(&held_steps));
+  }
+  for (number, _) in &held_steps {
+    println!("held step {}: by user", number);
+  }
 
   print_chapter(&saga, &state, &name)?;
+  if !published {
+    return Err(String::from(NO_KEY_FOLDER));
+  }
   Ok(0)
 }

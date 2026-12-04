@@ -115,6 +115,10 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     Gate::Review => review_outcome(name, &saga, state, answer, round_cap()?)?,
     Gate::Retry => retry_outcome(name, &saga, state, &attempt, answer)?,
   };
+  let (state, held_steps, published) = hold_user_gates(name, &saga, state);
+  let outcome = with_held_lines(outcome, &held_steps);
+  let events = [events, held_events(&held_steps)].concat();
+  let keyless = keyless || !published;
   let receipt = Receipt {
     number,
     hashes,
@@ -258,6 +262,10 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
       (kept, format!("rejected step {}: {}", index + 1, reason), vec![event], if published { 0 } else { 2 }, !published)
     }
   };
+  let (state, held_steps, published) = hold_user_gates(name, &saga, state);
+  let outcome = with_held_lines(outcome, &held_steps);
+  let events = [events, held_events(&held_steps)].concat();
+  let keyless = keyless || !published;
   let receipt = Receipt {
     number,
     hashes: vec![hash],
