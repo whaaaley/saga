@@ -15,7 +15,7 @@ pub(crate) fn runners_path(name: &str) -> String {
 fn read_runners(name: &str) -> Runners {
   let Ok(bytes) = fs::read(runners_path(name)) else { return Runners::default() };
   // An entry that fails its seal is never signalled, so a forged file stops no process.
-  unseal(name, &bytes).ok().and_then(|body| toml::from_str(&body).ok()).unwrap_or_default()
+  unseal(Sealed::Runners, name, &bytes).ok().and_then(|body| toml::from_str(&body).ok()).unwrap_or_default()
 }
 
 fn write_runners(name: &str, runners: &Runners) -> Result<(), String> {
@@ -26,7 +26,7 @@ fn write_runners(name: &str, runners: &Runners) -> Result<(), String> {
     };
   }
   let text = toml::to_string(runners).map_err(|error| error.to_string())?;
-  write_file(&runners_path(name), &sealed(&text)?)
+  write_file(&runners_path(name), &sealed(Sealed::Runners, name, &text)?)
 }
 
 // Records a blocked runner before the state that owns it is written and before it is released.

@@ -65,7 +65,7 @@ pub(crate) fn state_bytes(name: &str) -> Result<Vec<u8>, String> {
 pub(crate) fn read_state(name: &str) -> Result<State, String> {
   let path = state_path(name);
   let bytes = state_bytes(name)?;
-  let body = unseal(name, &bytes)?;
+  let body = unseal(Sealed::State, name, &bytes)?;
   toml::from_str(&body).map_err(|error| format!("{} is not valid: {}", path, error))
 }
 
@@ -86,7 +86,7 @@ pub(crate) fn lock() -> Result<fs::File, String> {
 pub(crate) fn write_state(name: &str, state: &State) -> Result<State, String> {
   let written = with_checkpoint(name, state.clone())?;
   let text = toml::to_string(&written).map_err(|error| error.to_string())?;
-  write_file(&state_path(name), &sealed(&text)?)?;
+  write_file(&state_path(name), &sealed(Sealed::State, name, &text)?)?;
   Ok(written)
 }
 
