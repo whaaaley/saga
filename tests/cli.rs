@@ -4533,6 +4533,84 @@ mod history {
     String::from(line.rsplit_once(" run ").unwrap().1)
   }
 
+  // Starts saga two and passes both its chapters, leaving it complete.
+  fn complete_two(project: &Project) {
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+  }
+
+  #[test]
+  fn drop_naming_the_run_before_a_restart_exits_2_changing_nothing() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    complete_two(&project);
+    let old = run_id(&project, "two");
+    complete_two(&project);
+    let state = project.read(".saga/state/two.toml");
+    let history = project.read(".saga/history/two.log");
+
+    let run = project.saga(&["drop", "--run", &old, "two"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains(&format!("two was restarted since run {}; it acts on no other run", old)), "{}", run.text);
+    assert_eq!(project.read(".saga/state/two.toml"), state);
+    assert_eq!(project.read(".saga/history/two.log"), history);
+  }
+
+  #[test]
+  fn drop_naming_the_current_run_drops_it() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    complete_two(&project);
+
+    let run = project.saga(&["drop", "--run", &run_id(&project, "two"), "two"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!project.root.join(".saga/state/two.toml").exists());
+  }
+
+  #[test]
+  fn accept_naming_the_run_before_a_restart_exits_2_changing_nothing() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+    let old = run_id(&project, "two");
+    project.saga(&["start", "--force", "two"]);
+    project.saga(&["advance"]);
+    project.write("sagas/two.toml", &TWO_FILES.replacen("goal = \"", "goal = \"Now ", 1));
+    let state = project.read(".saga/state/two.toml");
+    let history = project.read(".saga/history/two.log");
+
+    let run = project.saga(&["accept", "--saga", "two", "--yes", "--run", &old]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains(&format!("two was restarted since run {}; it acts on no other run", old)), "{}", run.text);
+    assert_eq!(project.read(".saga/state/two.toml"), state);
+    assert_eq!(project.read(".saga/history/two.log"), history);
+  }
+
+  #[test]
+  fn accept_naming_the_current_run_records_the_new_fingerprints() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+    project.saga(&["advance"]);
+    let current = run_id(&project, "two");
+    project.write("sagas/two.toml", &TWO_FILES.replacen("goal = \"", "goal = \"Now ", 1));
+
+    let run = project.saga(&["accept", "--saga", "two", "--yes", "--run", &current]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("accepted 1. Now Write the first"), "{}", run.text);
+    assert!(project.saga(&["accept", "--saga", "two"]).text.starts_with("nothing to accept"));
+  }
+
   #[test]
   fn list_ends_each_line_with_its_runs_id_which_a_restart_changes() {
     let project = Project::new();
