@@ -1931,7 +1931,7 @@ fn list() -> Outcome {
 }
 
 // The library `saga init` copies, in name order, each saga's file as this repository holds it.
-const LIBRARY: [(&str, &str); 16] = [
+const LIBRARY: [(&str, &str); 17] = [
   ("bugfix", include_str!("../sagas/bugfix.toml")),
   ("commit", include_str!("../sagas/commit.toml")),
   ("contract", include_str!("../sagas/contract.toml")),
@@ -1942,6 +1942,7 @@ const LIBRARY: [(&str, &str); 16] = [
   ("polish", include_str!("../sagas/polish.toml")),
   ("probe", include_str!("../sagas/probe.toml")),
   ("prove", include_str!("../sagas/prove.toml")),
+  ("release", include_str!("../sagas/release.toml")),
   ("review", include_str!("../sagas/review.toml")),
   ("screens", include_str!("../sagas/screens.toml")),
   ("tdd", include_str!("../sagas/tdd.toml")),

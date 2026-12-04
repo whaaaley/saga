@@ -1,0 +1,16 @@
+name = "Release"
+
+[[chapter]]
+goal = "Try every new feature for real with the user, then run saga advance, which holds this chapter for the user's verdict"
+check = { kind = "verdict" }
+by = "user"
+
+[[chapter]]
+goal = "Commit the work"
+check = { kind = "command", run = "test -z \"$(git status --porcelain)\"" }
+next = "commit the docs, tests and code of this work together as one commit, never a docs, test or feat commit alone, then run saga advance"
+
+[[chapter]]
+goal = "Push and watch the release run until its checks pass and a release exists for the head commit"
+check = { kind = "command", run = "head=$(git rev-parse HEAD) && test \"$(gh run list --commit \"$head\" --json conclusion -q 'length > 0 and all(.[]; .conclusion == \"success\")')\" = true && test \"$(gh release view --json targetCommitish -q .targetCommitish)\" = \"$head\"" }
+next = "push the branch, watch its release run with gh run watch until it passes, then run saga advance"
