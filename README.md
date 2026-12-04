@@ -48,7 +48,7 @@ All three kinds share one lock interface, so each is as hard to get past as the 
 | user gate | the user | a one-time unlock id in the user's unlock folder | the window's Accept or Reject runs `saga unlock <id>` |
 
 Every gate goes through the same steps: saga takes the gate's lock and issues a one-time id, storing only its hash; the opener presents the id through one unlock function; the outcome is applied in one state write; and the lock is released.
-While a check or review runs, every command that would change that saga exits 2 naming it, and `status`, `current`, `list` and the window read on.
+While a check or review runs, every command that would change its entry exits 2 naming it, as Two entries side by side states, and `status`, `current`, `list` and the window read on.
 The agent never sees an id: saga prints none where the agent works and keeps only hashes in `.saga/`.
 
 A check gate's check is a `command` or `file` check, and the same chapter shape covers each kind of proof:
@@ -70,6 +70,46 @@ A review gate is a `verdict` chapter, `check = { kind = "verdict" }`.
 `saga review` hands the work to the saga's reviewer, the saga file's `reviewer` command, `scripts/review` by default, which `saga init` writes when the project has none; run through `sh -c` in the project folder with its brief on standard input, the brief's last line reading `unlock id: <id>`; the reviewer answers with `saga unlock`, so no one relays a verdict and the working agent can record none.
 
 A user gate is a `verdict` chapter with `by = "user"`, and every chapter saga holds becomes one, whatever held it: the user's Accept or Reject in the window runs the unlock with a key only the window can read.
+
+## Dependencies
+
+A top-level entry may name the entries it needs, as a GitHub Actions job does, so a held chapter stops only the work that depends on it:
+
+```toml
+[[chapter]]
+id = "contract"
+saga = "contract"
+
+[[chapter]]
+id = "screens"
+needs = ["contract"]
+saga = "screens"
+```
+
+- `needs = ["<id>", ...]` names earlier top-level entries by their written ids, and `needs = []` needs nothing; an entry without `needs` needs the entry before it in file order, derived from the file on every read, so inserting an entry between two makes it the later one's need.
+- A `needs` naming no entry, a later entry, the entry itself, or a position such as `@1` rather than a written id, makes the saga invalid, exiting 2 at any command with `entry <id> in <path> needs <name>, which is no earlier entry's id`, and `needs` in an included saga file exits 2 with `needs in <path> is allowed only in the started saga file`; `move` refuses a result that would place an entry before one it needs with the same first message.
+- A written need is met once its entry is worked past with no held chapter, a superseded one counting as resolved; the implicit need on the entry before is met once that entry is worked past, held chapters or not, so a saga with no `needs` holds a chapter and moves on exactly as before.
+- An entry is blocked while any of its needs, written or implicit, is blocked, or any written need holds a held chapter.
+- When a chapter is held or an entry is worked past, saga makes active the earliest entry in file order that is neither worked past nor active and whose needs are all met.
+- `saga status` labels every chapter of a blocked entry `blocked`, whether or not another entry is active, its line ending ` (needs <m>, <k>)` with every held chapter it waits on, directly or through others, in chapter order, and the window draws such a chapter gray with a lock and the note `needs <m>, <k>`.
+- With no entry active and none met but some blocked, the saga is held and `saga status` exits 3; `saga current` adds one `blocked: <n>. <goal> (needs <m>)` line, in the same form, per blocked entry's first chapter, after the held block's `held:` lines.
+- A blocked entry stays blocked until every hold it waits on passes or is superseded; when the last one does, the saga becomes in progress at the earliest met entry.
+- `needs` is outside the fingerprint, as `next` is, so it can be added to a running saga without `saga accept`; every command refuses with exit 2 a saga file in which a worked-past or active entry has a need that is not met, with `entry <id> needs <name>, which holds a chapter waiting on the user` for a need holding a hold, or `which is not done yet` for one not worked past, and `add` and `move` refuse a result that would.
+- Chapters appended to a worked-past entry reopen it only while no worked-past entry needs it and no active entry names it in a written `needs`, and otherwise exit 2 with `entry <id> needs <name>, so <name> cannot reopen for chapters appended to it`; an active entry needing it only as the entry before it is displaced, as below.
+- Worked-past entries need not stand before the active ones: with A held, B needing A and C needing nothing, C runs and passes while B waits.
+
+### Two entries side by side
+
+- `PARALLEL_LIMIT`, set in `src/main.rs`, caps the entries active at once, the earliest in file order first; only a reopen for appended chapters, below, can pass it, and while it is passed no entry opens beside a review.
+- A second entry becomes active only when `saga review` issues the first active entry's review and a met entry is waiting, so the agent works it while the reviewer reads; it stays active until it is worked past, and no further entry opens while the limit is reached or no review is being issued.
+- `saga current` prints one block per active entry, earliest first, one blank line between, each as a single active chapter's block reads; whenever more than one is active, every `saga advance`, `saga review` and `saga resolve` a block's `next:`, `hint:` or `don't:` line names carries `--chapter <n>` for that block's chapter, after any `--saga <name>`.
+- `advance`, `review` and `resolve` take `--chapter <n>`, after any `--saga <name>`, to act on active chapter `<n>`, and exit 2 with `chapter <n> is not active` when it is not; without it they act on the earliest active chapter with no check or review running, and exit 2 with `every active chapter's check or review runs: chapters <n>, <m>` when every active chapter's runs.
+- While an entry's check or review runs, `advance`, `review` and `resolve` on it, and `add`, `move` or `label` naming it or an entry it needs, exit 2 with `a check of chapter <n> is running; wait for it to finish`, or `a review of chapter <n>` for a review, while the same commands on another active entry go on; `start`, `drop` and `accept` refuse while any check or review of the saga runs.
+- A held chapter's retry runs one at a time per held chapter.
+- Each active entry has its own work checkpoint, selected as Every `command` check below states, so another entry opening or advancing never changes the `SAGA_STATE` an entry's checks read; a state from before this change, with one active chapter, reads as one active entry and keeps its checkpoint.
+- An outcome applies only to its own entry, and cancels its attempt only when its own entry's chapters or ids changed or the file now fails the needs refusal above, never because another entry moved on.
+- A review gate awaiting review, printed while another entry is active or met and with no `next_review` written for it, has the built-in `next:` line `next: run saga review in the background, then run saga current to work the other active chapter while the reviewer reads`, its `saga review` carrying `--saga <name>` and `--chapter <n>` by the rules above; a written `next_review` replaces it as it replaces any built-in line.
+- `saga status` labels each active entry's current chapter `active`, the entry's other chapters keeping their `passed`, `held` and `locked` labels, and the window highlights each active chapter's row, shows the first in the band, and lists each other active chapter's goal under it.
 
 ## Background
 
@@ -140,7 +180,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 - `saga advance` runs the active chapter's check, and on a pass unlocks the next chapter and prints it, or prints `complete` after the last chapter, exiting 0.
 - `saga advance` on a failed check prints why and exits 1; on a review gate it runs nothing, prints `not yet: run saga review` and exits 1, counting nothing; once the saga is complete it prints `complete` and exits 0.
-- `saga advance` runs its check under the gate's lock, so nothing can change the saga between its start and its outcome, and exits 2 naming the running gate when a check or review of that saga already runs.
+- `saga advance` runs its check under the gate's lock, so nothing can change that chapter's entry between its start and its outcome, and exits 2 naming the running gate when a check or review of that chapter's entry already runs.
 - A chapter may hold `by = "user"`, allowed only on a `verdict` check, for a user gate: `saga advance` on it holds it at once and moves on, counting nothing.
 - A chapter's failure count rises by one on each failed check attempt, a fix step's included, and on each review `reject`, and on nothing else, so a refusal such as open findings or `advance` on a review gate counts nothing; it clears only when the chapter unlocks or the saga starts over, and the outcome that brings it to `HOLD_AFTER`, set in `src/main.rs`, holds the chapter instead of failing.
 - Holding a chapter unlocks the next one as passing would, clears the count, issues the held chapter its user key and writes the key to the user's unlock folder, and prints `held chapter <n>: <reason>`, the reason `by user` or the last failure's, above the next chapter or the held block, exiting 0.
@@ -158,7 +198,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - A review with no unlock within `REVIEW_TIMEOUT`, set in `src/main.rs`, is rejected with `review timed out` and its reviewer stopped; one whose `saga review` died is rejected with `review interrupted` by the next command that takes the lock.
 - A check whose `saga advance` died is rejected with `check interrupted` by the next command that takes the lock, counting one failure as any failed check does.
 - That recovery stops the dead attempt's process group only while its runner is still alive, matched by pid, start time and boot id; once the runner has exited, its group id may belong to another process, so processes it left behind are not stopped.
-- It exits 2 when the active chapter is not a review gate, a gate of that saga already runs, or its findings are open.
+- It exits 2 when the active chapter is not a review gate, a gate of that chapter's entry already runs, or its findings are open.
 
 ### `saga unlock`
 
@@ -215,14 +255,14 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 - `saga add [--saga <name>] (--before <n> | --after <n>) '<table>'` inserts one top-level entry, written as a TOML inline table such as `'{ goal = "Write X", check = { kind = "verdict" } }'` or `'{ saga = "tdd", label = "tests" }'`, before or after the whole top-level entry holding chapter `<n>`, and gives it an id.
 - `add` takes chapter numbers `saga status` prints, and naming any chapter of an include names the whole include, so it never splits an include or changes the chapters inside one.
-- `add` exits 2 when the result would place an entry before the active entry, so every passed chapter was worked; without `--saga` it acts on the one running saga, as `advance` does.
+- `add` exits 2 when the result would leave a worked-past or active entry with a need that is not met, as Dependencies states, which placing an entry before the earliest active entry with no `needs` always does, so every passed chapter was worked; without `--saga` it acts on the one running saga, as `advance` does.
 - `add` rewrites only the started saga file, under the lock, keeping its comments, spacing and order, and first gives every top-level entry lacking an id one of the form `c<n>`; it never writes an included file.
 
 ### `saga move`
 
 - `saga move [--saga <name>] <n> (--before <m> | --after <m>)` moves the whole top-level entry holding chapter `<n>` before or after the whole entry holding chapter `<m>`.
 - `move` takes chapter numbers `saga status` prints, and naming any chapter of an include names the whole include, so it never splits an include or changes the chapters inside one.
-- `move` exits 2 when the result would place an entry before the active entry, move a passed entry, or move the active entry, so every passed chapter was worked and the agent stays on its chapter; without `--saga` it acts on the one running saga, as `advance` does.
+- `move` exits 2 when the result would leave a worked-past or active entry with a need that is not met, as Dependencies states, or move a worked-past or active entry, so every passed chapter was worked and the agent stays on its chapter; without `--saga` it acts on the one running saga, as `advance` does.
 - `move` rewrites only the started saga file, under the lock, keeping its comments, spacing and order, and first gives every top-level entry lacking an id one of the form `c<n>`; it never writes an included file.
 
 ### `saga label`
@@ -271,8 +311,8 @@ To have an agent see a saga through:
 - Once a second it runs `saga list` in each project, then `saga status --saga <name>` and `saga current --saga <name>` for each saga listed, off the window's own thread, and draws what they print.
 - It reads no state or saga file itself, so it shows exactly what the CLI reports, parsing only these lines:
   - `saga list`: one line per saga, its name, a space, `in progress`, `held` or `complete`, a space, and `run <id>`.
-  - `saga current --saga <name>`: a first line `<name>: chapter <n> of <total>`, with `, fix step <k> of <m>` after it while a step runs, then lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: `, `current` and `status` reading on while an attempt runs; for a held saga a first line `<name>: held`, then one `held: <n>. <goal> (<reason>)` line per held chapter and a `next: ` line; or the single line `complete`.
-  - `saga status --saga <name>`: a first line holding the saga's name, then one line per chapter of two spaces, its label `passed`, `held`, `active` or `locked` padded to seven characters, a space, `<n>. ` and its goal, ending ` (round <k>)` or ` (<k> rounds)` on a verdict chapter as above, the step lines under the active chapter, each labeled group's chapters preceded by an unindented `group: <label>` line, then `complete` once the saga is complete.
+  - `saga current --saga <name>`: a first line `<name>: chapter <n> of <total>`, with `, fix step <k> of <m>` after it while a step runs, then lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: `, one such block per active entry with one blank line between, `current` and `status` reading on while an attempt runs; for a held saga a first line `<name>: held`, then one `held: <n>. <goal> (<reason>)` line per held chapter, any `blocked: <n>. <goal> (needs <m>)` lines, and a `next: ` line; or the single line `complete`.
+  - `saga status --saga <name>`: a first line holding the saga's name, then one line per chapter of two spaces, its label `passed`, `held`, `active`, `blocked` or `locked` padded to seven characters, a space, `<n>. ` and its goal, ending ` (round <k>)` or ` (<k> rounds)` on a verdict chapter as above, the step lines under the active chapter, each labeled group's chapters preceded by an unindented `group: <label>` line, then `complete` once the saga is complete.
 - Its header shows `<passed> OF <total> PASSED`, the saga's name, `IN PROGRESS` while `saga status` exits 1, `HELD` in red while it exits 3, or `COMPLETE` in green when it exits 0, in the same small capitals as the passed count, and a bar of one segment per chapter, the active one pulsing and each held one red, a small gap between segments of one group and a larger one between groups.
 - Its list shows every chapter's number, icon and goal, each group's label beside its first chapter, passed ones marked done, held ones marked with a red X, the active one's number highlighted and its goal bold, and locked ones dimmed, with the top of the list fading out while chapters sit above it, and no fade once scrolled to the top.
 - Each row ends with a muted mark and its gate beside it, a small shield and `check gate`, an eye and `review gate`, or a person and `user gate`, read from `saga status --marks`, every mark lined up in one column wide enough for the longest, and the band's `gate` row names the active chapter's gate and what it waits on, such as `user gate: held for your sign-off, accept or reject` or `review gate: reviewing, the reviewer holds the unlock`, so the user sees which kind of lock each chapter is behind and who holds its key.
@@ -420,8 +460,8 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 
 - Adding, removing or reordering entries after the active one takes effect at once, and the active chapter stays the one the agent is on wherever entries move.
 - A complete saga that gains a top-level entry after its last passed one becomes active again at that entry's first chapter.
-- When chapters are only appended to the end of the last passed entry, and no entry after it passed, that entry leaves the passed entries and becomes active at its first new chapter, in a complete saga or a running one, where the entry that was active becomes pending again, its held chapters, round counts, round and any running fix step released, and starts over from its first chapter when reached, and any running check or review of the displaced work is cancelled with its live findings and fix step, so nothing from it applies to the new chapter.
-- Any other change to a passed entry or to the active entry's chapters through the active one, a passed entry standing after the active one or an unpassed entry before it, a missing active, passed or held id, a held chapter in an entry neither worked past nor active, or in the active entry at or after the active chapter, and a saga file that is gone or invalid exit 2, naming the entry or file to fix.
+- When chapters are only appended to the end of a worked-past entry that may reopen, as Dependencies states, that entry leaves the worked-past entries and becomes active at its first new chapter, in a complete saga or a running one. An active entry needing it as the entry before it becomes pending again, its held chapters, round counts, round and any running fix step released, and starts over from its first chapter when reached, and any running check or review of that displaced work is cancelled with its live findings and fix step, so nothing from it applies to the new chapter. Every other active entry keeps its progress and any running check or review, even when this makes more than `PARALLEL_LIMIT` entries active.
+- Any other change to a passed entry or to the active entry's chapters through the active one, a worked-past or active entry with a need that is not met, a missing active, passed or held id, a held chapter in an entry neither worked past nor active, or in the active entry at or after the active chapter, and a saga file that is gone or invalid exit 2, naming the entry or file to fix.
 - Each round count is saved with its entry's id, the chapter's place in it and the count; `add`, `move` and `label` restamp held chapters' and round counts' ids with the passed and active ids; reopening the last passed entry for appended chapters keeps its held chapters held; and passing a held chapter later never changes which entries count as worked past.
 - A top-level entry may carry `resolves = "<id>"`, naming an earlier entry by id, and when its last chapter passes, by `advance` or an unlock, every chapter of that earlier entry still held becomes superseded, while holding it supersedes nothing: no longer held, so `saga status` stops listing it and exits 3 no more on its account, and never passed, since its own check never ran clean.
 - `saga status` shows a superseded chapter as `superseded <n>. <goal> (by <m>)`, naming the resolving entry's last chapter, and that chapter as `passed <m>. <goal> (resolves <n>)`; the window draws a superseded chapter gray with an X and the note `replaced by <m>`, and the resolving chapter with `resolves <n>`.

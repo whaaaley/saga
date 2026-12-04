@@ -68,6 +68,8 @@ enum Label {
   Locked,
   Held,
   Superseded,
+  // An entry waiting on held chapters it needs, its goal carrying the note `needs <m>, <k>`.
+  Blocked,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -125,6 +127,10 @@ struct Current {
   running: Option<String>,
   open: Vec<String>,
   held: Vec<String>,
+  // Each `blocked:` line of a held saga, a blocked entry's first chapter and the holds it needs.
+  blocked: Vec<String>,
+  // Every active chapter after the first, as `<n>. <goal>`, from the blocks after the first.
+  others: Vec<String>,
   next: String,
   // The review round once past the first, else 0.
   round: usize,
@@ -277,9 +283,13 @@ fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
     "active" => Label::Active,
     "locked" => Label::Locked,
     "held" => Label::Held,
+    "blocked" => Label::Blocked,
     _ => return None,
   };
   let (number, written) = rest.split_once(". ")?;
+  if label == Label::Blocked {
+    return parse_blocked(number, written);
+  }
   let (goal, rounds) = split_rounds(written);
   Some(ChapterLine {
     label,
@@ -301,6 +311,21 @@ fn parse_superseded(rest: &str) -> Option<ChapterLine> {
     label: Label::Superseded,
     number: number.parse().ok()?,
     goal: format!("{}  replaced by {}", goal, by),
+    group: None,
+    rounds: 1,
+    steps: Vec::new(),
+    mark: None,
+  })
+}
+
+// A blocked line ends ` (needs <m>, <k>)`, which the window shows as the note `needs <m>, <k>`.
+fn parse_blocked(number: &str, written: &str) -> Option<ChapterLine> {
+  let (goal, needs) = written.rsplit_once(" (needs ")?;
+  let needs = needs.strip_suffix(')')?;
+  Some(ChapterLine {
+    label: Label::Blocked,
+    number: number.parse().ok()?,
+    goal: format!("{}  needs {}", goal, needs),
     group: None,
     rounds: 1,
     steps: Vec::new(),
@@ -348,12 +373,26 @@ fn parse_current(text: &str) -> Option<Current> {
   }
   let mut lines = text.lines();
   let heading = lines.next().unwrap_or_default().to_string();
+  // Each further active chapter's block opens with the same `<name>: chapter ` its first line does.
+  let opening = heading.split_once(": chapter ").map(|(name, _)| format!("{}: chapter ", name));
   let mut current = Current {
     step: fix_step(&heading),
     heading,
     ..Current::default()
   };
+  let mut further: Option<String> = None;
   for line in lines {
+    if let Some(opening) = opening.as_ref().filter(|opening| line.starts_with(opening.as_str())) {
+      let place = line.trim_start_matches(opening.as_str());
+      further = place.split_once(" of ").map(|(number, _)| String::from(number));
+      continue;
+    }
+    if let Some(number) = &further {
+      if let Some(goal) = line.strip_prefix("goal: ") {
+        current.others.push(format!("{}. {}", number, goal));
+      }
+      continue;
+    }
     if let Some(round) = line.strip_prefix("round: ") {
       current.round = round.parse().unwrap_or_default();
     } else if let Some(goal) = line.strip_prefix("goal: ") {
@@ -368,6 +407,8 @@ fn parse_current(text: &str) -> Option<Current> {
       current.running = Some(running.to_string());
     } else if let Some(held) = line.strip_prefix("held: ") {
       current.held.push(held.to_string());
+    } else if let Some(blocked) = line.strip_prefix("blocked: ") {
+      current.blocked.push(blocked.to_string());
     } else if let Some(next) = line.strip_prefix("next: ") {
       current.next = next.to_string();
     }
@@ -433,6 +474,9 @@ fn band(current: Option<&Current>, total: usize) -> Vec<(String, String)> {
   for held in &current.held {
     rows.push((String::from("held"), held.clone()));
   }
+  for blocked in &current.blocked {
+    rows.push((String::from("blocked"), blocked.clone()));
+  }
   // The gate row says what the gate waits on: the user's sign-off, a running review or check, or the check itself.
   let waiting = match current.running.as_deref() {
     _ if !current.held.is_empty() => String::from("held for your sign-off, accept or reject"),
@@ -445,6 +489,9 @@ fn band(current: Option<&Current>, total: usize) -> Vec<(String, String)> {
     rows.push((String::from("finding"), finding.clone()));
   }
   rows.push((String::from("next"), current.next.clone()));
+  for other in &current.others {
+    rows.push((String::from("also active"), other.clone()));
+  }
   rows
 }
 
@@ -1252,6 +1299,7 @@ const UNCHECKED_PATH: &str = "unchecked.svg";
 const WARNING_PATH: &str = "warning.svg";
 const SEARCH_PATH: &str = "search.svg";
 const HELD_PATH: &str = "held.svg";
+const LOCK_PATH: &str = "lock.svg";
 const GATE_PATH: &str = "gate.svg";
 const EYE_PATH: &str = "eye.svg";
 const PERSON_PATH: &str = "person.svg";
@@ -1291,6 +1339,8 @@ fn checkbox_svg(checked: bool) -> String {
 const WARNING_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 32 32" width="32" height="32"><circle cx="16" cy="16" r="14" stroke="white" stroke-width="2"/><path d="M16 9 V18" stroke="white" stroke-linecap="round" stroke-width="2.5"/><circle cx="16" cy="23" fill="white" r="1.6"/></svg>"#;
 // An X in a circle at the icon size, for a chapter held for the user.
 const HELD_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="9" r="8.25" stroke="white" stroke-width="1.5"/><path d="M6.5 6.5 L11.5 11.5 M11.5 6.5 L6.5 11.5" stroke="white" stroke-linecap="round" stroke-width="1.75"/></svg>"#;
+// A padlock, for a chapter of an entry blocked on held chapters it needs.
+const LOCK_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><rect height="7.5" rx="1.5" stroke="white" stroke-width="1.5" width="10.5" x="3.75" y="8"/><path d="M6 8 V5.75 C6 4.1 7.35 2.75 9 2.75 C10.65 2.75 12 4.1 12 5.75 V8" stroke="white" stroke-linecap="round" stroke-width="1.5"/></svg>"#;
 // A shield, for a chapter whose check saga runs itself.
 const BELL_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M4.5 12.5 V8 C4.5 5.5 6.5 3.5 9 3.5 C11.5 3.5 13.5 5.5 13.5 8 V12.5 L15 14 H3 Z M7.5 15.5 C7.8 16.3 8.4 16.75 9 16.75 C9.6 16.75 10.2 16.3 10.5 15.5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5"/></svg>"#;
 const GATE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M9 1.75 L15 4 V8.5 C15 12.25 12.5 15 9 16.25 C5.5 15 3 12.25 3 8.5 V4 Z" stroke="white" stroke-linejoin="round" stroke-width="1.5"/></svg>"#;
@@ -1321,6 +1371,7 @@ impl AssetSource for Assets {
       WARNING_PATH => WARNING_SVG.into(),
       SEARCH_PATH => SEARCH_SVG.into(),
       HELD_PATH => HELD_SVG.into(),
+      LOCK_PATH => LOCK_SVG.into(),
       GATE_PATH => GATE_SVG.into(),
       BELL_PATH => BELL_SVG.into(),
       EYE_PATH => EYE_SVG.into(),
@@ -1331,7 +1382,15 @@ impl AssetSource for Assets {
   }
 
   fn list(&self, _path: &str) -> gpui::Result<Vec<SharedString>> {
-    Ok(vec![SPINNER_PATH.into(), CHECKED_PATH.into(), UNCHECKED_PATH.into(), WARNING_PATH.into(), SEARCH_PATH.into(), HELD_PATH.into()])
+    Ok(vec![
+      SPINNER_PATH.into(),
+      CHECKED_PATH.into(),
+      UNCHECKED_PATH.into(),
+      WARNING_PATH.into(),
+      SEARCH_PATH.into(),
+      HELD_PATH.into(),
+      LOCK_PATH.into(),
+    ])
   }
 }
 
@@ -2565,6 +2624,37 @@ mod tests {
   }
 
   #[test]
+  fn a_blocked_chapter_line_keeps_its_label_and_shows_its_needs_as_a_note() {
+    let chapters = parse_status("Deps\n  held    1. Work a\n  blocked 2. Work b (needs 1, 3)\n").chapters;
+
+    assert_eq!(chapters[1].label, Label::Blocked);
+    assert_eq!(chapters[1].number, 2);
+    assert_eq!(chapters[1].goal, "Work b  needs 1, 3");
+  }
+
+  #[test]
+  fn a_held_band_lists_each_blocked_line_after_the_held_ones() {
+    let rows = band(parse_current("Deps: held\nheld: 1. Work a (by user)\nblocked: 2. Work b (needs 1)\nnext: stop\n").as_ref(), 2);
+
+    let labels: Vec<&str> = rows.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels[..2], ["held", "blocked"], "{:?}", rows);
+    assert_eq!(rows[1].1, "2. Work b (needs 1)");
+  }
+
+  #[test]
+  fn a_current_with_two_blocks_reads_the_first_and_lists_the_others_goal() {
+    let text =
+      "Deps: chapter 1 of 2\nrunning: review\ngoal: Work a\ncheck: an approving unlock from its opener\n\nhint: wait\nnext: wait for it\n\nDeps: chapter 2 of 2\ngoal: Work b\ncheck: file b.txt must exist\n\nhint: work\nnext: work b\n";
+
+    let current = parse_current(text).unwrap_or_default();
+
+    assert_eq!(current.goal, "Work a");
+    assert_eq!(current.next, "wait for it");
+    assert_eq!(current.others, vec![String::from("2. Work b")]);
+    assert_eq!(band(Some(&current), 2).last(), Some(&(String::from("also active"), String::from("2. Work b"))));
+  }
+
+  #[test]
   fn a_held_list_line_is_read_as_held_rather_than_in_progress() {
     let found = listed("shown held run 4\nother in progress run 5\n");
 
@@ -2697,6 +2787,8 @@ mod tests {
         running: Some("review".into()),
         open: vec!["1. too vague".into()],
         held: Vec::new(),
+        blocked: Vec::new(),
+        others: Vec::new(),
         round: 0,
         step: None,
         next: "address it".into(),
@@ -2717,6 +2809,8 @@ mod tests {
         running: None,
         open: Vec::new(),
         held: Vec::new(),
+        blocked: Vec::new(),
+        others: Vec::new(),
         round: 0,
         step: None,
         next: "work".into(),
