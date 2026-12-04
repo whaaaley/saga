@@ -18,4 +18,4 @@ NOTES=$(git log ${RANGE:-HEAD} --oneline)
 NOTES=${NOTES:-$(git log -1 HEAD --oneline)}
 
 # The tag goes on the commit the checks ran on, since without --target gh tags the default branch's newest commit.
-gh release create "v0.1.$GITHUB_RUN_NUMBER" --target "$GITHUB_SHA" --title "Release v0.1.$GITHUB_RUN_NUMBER" --notes "$NOTES"
+gh release create "v0.1.$GITHUB_RUN_NUMBER" --target "$GITHUB_SHA" --title "Release v0.1.$GITHUB_RUN_NUMBER" --notes "$NOTES" saga-linux-x86_64.tar.gz

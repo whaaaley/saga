@@ -42,12 +42,6 @@ pub(crate) const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter
 
 pub(crate) const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.otf");
 
-// The OFL requires its full text to travel with every copy of the fonts, and an installed binary travels alone.
-pub(crate) const INTER_LICENSE: &str = include_str!("../../assets/fonts/OFL.txt");
-
-// The MIT license requires its notice to travel with every copy of Phosphor's icons.
-pub(crate) const PHOSPHOR_LICENSE: &str = include_str!("../../assets/icons/LICENSE");
-
 pub(crate) struct Assets;
 
 impl AssetSource for Assets {
