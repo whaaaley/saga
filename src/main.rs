@@ -20,7 +20,7 @@ const HELD_NEXT: &str = "next: tell the user these chapters wait on them, then s
 const CLEAN_HINT: &str = "the clean verdict passes this chapter on the next saga advance";
 const EDITED: &str = "saga status shows the new order and numbers";
 const NO_DODGE: &str = "add or move an entry to get past a failing chapter";
-const ACCEPT_HINT: &str = "accept is the user's command";
+const ACCEPT_HINT: &str = "accept is the user's sign-off: run saga accept --yes only once the user approves the change in chat";
 const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting on this output";
 const NO_SELF_VERDICT: &str = "record a verdict yourself";
 const HAND_OFF: &str = "hand the work to your reviewer, naming the chapter and what changed; the reviewer records its verdict with saga verdict and tells you, and the chapter waits until it does";
@@ -508,8 +508,8 @@ fn print_held(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
 }
 
 fn print_held_guide(name: &str) -> Result<(), String> {
-  let hint = "held chapters wait on the user, who passes them with saga verdict --chapter or saga advance --chapter";
-  let dont = String::from("run saga accept, saga verdict --chapter or saga advance --chapter yourself");
+  let hint = "held chapters wait on the user's sign-off, given in chat or with the window's buttons; once the user approves one in chat, pass it with saga verdict --chapter or saga advance --chapter";
+  let dont = String::from("run saga accept, saga verdict --chapter or saga advance --chapter before the user approves it");
   print_named(hint_lines(hint, &[dont]), name)?;
   println!("{}", HELD_NEXT);
   Ok(())

@@ -99,10 +99,10 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
   - a `verdict` chapter with a clean verdict: `hint: the clean verdict passes this chapter on the next saga advance`;
   - a `verdict` chapter with open findings: `hint: each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved hand the work back to your reviewer`, `don't: resolve a finding you have not fixed`, and `don't: record a verdict yourself`;
   - a `verdict` chapter whose findings are all resolved, or a dirty verdict with fix steps done: the no-verdict hint and don't line;
-  - a held saga: `hint: held chapters wait on the user, who passes them with saga verdict --chapter or saga advance --chapter`, and `don't: run saga accept, saga verdict --chapter or saga advance --chapter yourself`;
+  - a held saga: `hint: held chapters wait on the user's sign-off, given in chat or with the window's buttons; once the user approves one in chat, pass it with saga verdict --chapter or saga advance --chapter`, and `don't: run saga accept, saga verdict --chapter or saga advance --chapter before the user approves it`;
   - a saga a command leaves complete, in output that is not only `complete`: `hint: the saga is complete; saga list shows every started saga and saga drop <name> clears a finished one`;
   - a refusal, exit 2: after the reason, `hint: run saga status to see every started saga and its chapters`, and `don't: edit the state under .saga/state to get past a refusal`;
-  - `init`: `hint: saga start <name> begins one of the sagas in sagas/`; `drop`: `hint: saga current prints the active chapter's goal and next step`; `add` and `move`: `hint: saga status shows the new order and numbers`, and `don't: add or move an entry to get past a failing chapter`; `label`: that hint alone; `resolve`: the hint block of the chapter it leaves; `accept`: `hint: accept is the user's command`.
+  - `init`: `hint: saga start <name> begins one of the sagas in sagas/`; `drop`: `hint: saga current prints the active chapter's goal and next step`; `add` and `move`: `hint: saga status shows the new order and numbers`, and `don't: add or move an entry to get past a failing chapter`; `label`: that hint alone; `resolve`: the hint block of the chapter it leaves; `accept`: `hint: accept is the user's sign-off: run saga accept --yes only once the user approves the change in chat`.
 - Whenever more than one saga is started, each `saga advance`, `saga verdict`, `saga resolve` and `saga accept` a `hint:` or `don't:` line names reads `--saga <name>` after the command, as the `next:` line's do, naming the saga of the block it ends.
 
 ### `saga init`
@@ -195,7 +195,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - `saga accept [--saga <name>]` lists, for an edit to work already done, each passed, held or active entry whose fingerprint no longer matches the saga files, one line each as `changed <n>. <goal>` for the entry's first chapter, writes nothing and exits 1, or prints `nothing to accept` and exits 0 when every fingerprint matches.
 - `saga accept [--saga <name>] --yes` then records those entries' new fingerprints under the lock, printing `accepted <n>. <goal>` for each, and exits 0, leaving the passed, active and held chapters, round counts, round and verdict as they were, so a deliberate improvement to a library saga no longer refuses every running saga built from it.
 - `accept` takes only a changed fingerprint: an edit that also moves the active chapter's place out of its entry, or leaves a passed, active or held id missing, still exits 2 naming what to fix, with nothing written.
-- `accept` is the user's command, as `advance --chapter` is: an agent never runs it, since accepting its own edit to work already passed would undo the check that the work was done.
+- `accept` is the user's sign-off, as `advance --chapter` is: an agent runs it only once the user approves the change in chat, never on its own judgment, since accepting its own edit to work already passed would undo the check that the work was done.
 
 ### `saga window`
 
