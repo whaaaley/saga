@@ -2261,7 +2261,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
   use crate::components::header::segment_gaps;
-  use crate::components::message::headline;
+  use crate::components::message::printed_lines;
 
   fn tab(project: &str, saga: &str) -> super::SagaTab {
     super::SagaTab {
@@ -2378,15 +2378,10 @@ mod tests {
   }
 
   #[test]
-  fn a_refusal_s_first_line_is_its_message_and_the_rest_its_detail() {
-    let reason = "saga: bad saga: TOML parse error\n    |\n342 | [[chapter]]";
+  fn a_refusal_keeps_every_printed_line_with_its_leading_spaces() {
+    let reason = "saga: bad saga: TOML parse error\n    |\n342 | [[chapter]]\n    | ^\n";
 
-    assert_eq!(headline(reason), (String::from("saga: bad saga: TOML parse error"), Some(String::from("    |\n342 | [[chapter]]"))));
-  }
-
-  #[test]
-  fn a_one_line_refusal_has_no_detail() {
-    assert_eq!(headline("no saga is started"), (String::from("no saga is started"), None));
+    assert_eq!(printed_lines(reason), vec!["saga: bad saga: TOML parse error", "    |", "342 | [[chapter]]", "    | ^"]);
   }
 
   #[test]
