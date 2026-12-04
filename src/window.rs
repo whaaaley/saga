@@ -1,8 +1,9 @@
 use gpui::{
-  Animation, AnimationExt, AnyElement, App, AssetSource, Bounds, Context, Div, FocusHandle, FontFeatures, FontWeight, Hsla, IntoElement, KeyBinding, Render, Rgba, SharedString, Transformation, Window, WindowBounds, WindowOptions, actions,
-  black, div, ease_in_out, percentage, prelude::*, px, relative, rgb, size, svg, white,
+  Animation, AnimationExt, AnyElement, App, AssetSource, Bounds, Context, FocusHandle, FontFeatures, FontWeight, Hsla, IntoElement, KeyBinding, Render, Rgba, SharedString, Window, WindowBounds, WindowOptions, actions, black, div,
+  ease_in_out, prelude::*, px, relative, rgb, size, svg, white,
 };
 mod components {
+  pub mod chapter_row;
   pub mod dialog;
   pub mod scroll;
   pub mod shortcuts;
@@ -11,6 +12,7 @@ mod components {
   pub mod tabs;
 }
 
+use components::chapter_row::{clipped, mark_glyph, mark_meaning, mark_word, row};
 use components::scroll::{FADE_SHARE, Scroll};
 use components::shortcuts::{Shortcut, shortcuts_dialog};
 use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, band_buttons, sign_off_dialog};
@@ -1221,7 +1223,7 @@ impl AssetSource for Assets {
   }
 }
 
-fn locked() -> Hsla {
+pub(crate) fn locked() -> Hsla {
   white().opacity(0.5)
 }
 
@@ -1299,145 +1301,6 @@ fn header(status: &Status, complete: bool, held: bool) -> impl IntoElement {
     .pb(px(20.))
     .child(div().flex().justify_between().items_end().child(title).child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)))
     .child(segments(status, complete))
-}
-
-// Text cut to its column with an ellipsis: the text needs a width of its own to truncate, since a flex item grows to its
-// text and is only clipped.
-fn clipped(text: impl Into<SharedString>) -> Div {
-  div().w_full().min_w(px(0.)).truncate().child(text.into())
-}
-
-fn icon(chapter: &ChapterLine) -> AnyElement {
-  let glyph = |path: &str, color: Hsla| svg().path(String::from(path)).size(px(GLYPH_SIZE)).text_color(color);
-  let shown = match chapter.label {
-    Label::Passed => glyph(CHECKED_PATH, rgb(GREEN).into()).into_any_element(),
-    Label::Locked => glyph(UNCHECKED_PATH, locked()).into_any_element(),
-    Label::Held => glyph(HELD_PATH, rgb(RED).into()).into_any_element(),
-    Label::Superseded => glyph(HELD_PATH, locked()).into_any_element(),
-    Label::Active => glyph(SPINNER_PATH, rgb(BLUE).into())
-      .with_animation("spinner", Animation::new(Duration::from_secs(1)).repeat(), |svg, turn| svg.with_transformation(Transformation::rotate(percentage(turn))))
-      .into_any_element(),
-  };
-  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
-}
-
-fn row(chapter: &ChapterLine) -> AnyElement {
-  let (number, goal) = match chapter.label {
-    Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
-    Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
-    Label::Locked => (locked(), locked()),
-    Label::Held => (rgb(RED).into(), rgb(RED).into()),
-    Label::Superseded => (locked(), locked()),
-  };
-  let mut text = div().flex_1().min_w(px(0.)).text_color(goal).child(chapter.goal.clone());
-  if chapter.label == Label::Active {
-    text = text.font_weight(FontWeight::SEMIBOLD);
-  }
-  let rounds = if chapter.rounds < 2 {
-    String::new()
-  } else if chapter.label == Label::Active {
-    format!("round {}", chapter.rounds)
-  } else {
-    format!("{} rounds", chapter.rounds)
-  };
-  let line = div()
-    .flex()
-    .gap(px(COLUMN_GAP))
-    .py(px(6.))
-    .child(
-      div()
-        .flex_none()
-        .w(px(LABEL_WIDTH))
-        .h(px(ICON_SIZE))
-        .flex()
-        .items_center()
-        .text_color(rgb(MUTED))
-        .child(clipped(chapter.group.clone().unwrap_or_default())),
-    )
-    .child(
-      div()
-        .flex_none()
-        .w(px(NUMBER_WIDTH))
-        .h(px(ICON_SIZE))
-        .flex()
-        .items_center()
-        .justify_end()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(number)
-        .child(chapter.number.to_string()),
-    )
-    .child(icon(chapter))
-    .child(text)
-    .child(div().flex_none().text_color(rgb(MUTED)).child(rounds))
-    .child(mark_column(chapter.mark));
-  let steps = chapter.steps.iter().map(step_row);
-  div().flex().flex_col().child(line).children(steps).into_any_element()
-}
-
-// `size` is the shape's box, small at a row's end and at the state icons' size in the band.
-fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
-  let Some(mark) = mark else { return div().flex_none().size(px(ICON_SIZE)).into_any_element() };
-  let path = match mark {
-    Mark::Gate => GATE_PATH,
-    Mark::FreeForm => FREE_FORM_PATH,
-  };
-  let glyph = svg().path(String::from(path)).size(px(size)).text_color(rgb(MUTED));
-  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
-}
-
-// A row's mark with its word beside it, in a column wide enough for either word so every mark lines up.
-fn mark_column(mark: Option<Mark>) -> AnyElement {
-  let word = mark.map(mark_word).unwrap_or_default();
-  let label = div().text_size(px(12.)).text_color(rgb(MUTED)).child(word);
-  div()
-    .flex_none()
-    .w(px(MARK_COLUMN))
-    .h(px(ICON_SIZE))
-    .flex()
-    .items_center()
-    .gap_1()
-    .child(mark_glyph(mark, MARK_SIZE))
-    .child(label)
-    .into_any_element()
-}
-
-fn mark_meaning(mark: Mark) -> &'static str {
-  match mark {
-    Mark::Gate => "Gate: a check saga runs itself passes the chapter",
-    Mark::FreeForm => "Free-form: the chapter rests on a verdict someone records",
-  }
-}
-
-fn mark_word(mark: Mark) -> &'static str {
-  match mark {
-    Mark::Gate => "gate",
-    Mark::FreeForm => "free-form",
-  }
-}
-
-// A fix step drawn under the active row, past its label, number and icon columns, the running one highlighted.
-fn step_row(step: &Step) -> AnyElement {
-  let color: Hsla = match step.label {
-    StepLabel::Done => rgb(GREEN).into(),
-    StepLabel::Active => rgb(BLUE).into(),
-    StepLabel::Locked => locked(),
-    StepLabel::Open => rgb(TEXT).into(),
-    StepLabel::Fixed => rgb(GREEN).into(),
-  };
-  let mut goal = div().text_size(px(13.)).text_color(color).child(step.goal.clone());
-  if step.label == StepLabel::Active {
-    goal = goal.font_weight(FontWeight::SEMIBOLD);
-  }
-  let indent = LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
-  // A finding carries its own state icon, so a review with findings reads as issues being resolved.
-  let path = match step.label {
-    StepLabel::Open => UNCHECKED_PATH,
-    StepLabel::Fixed => CHECKED_PATH,
-    _ => return div().pl(px(indent)).py(px(2.)).child(goal).into_any_element(),
-  };
-  let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(3.)).text_color(color);
-  // The goal shrinks below its text's width, so a long finding wraps rather than running past the window.
-  div().pl(px(indent)).py(px(2.)).flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
 struct BandInput<'a> {
