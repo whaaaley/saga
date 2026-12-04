@@ -1,6 +1,9 @@
 name = "UI tweak"
 
 [[step]]
+saga = "decisions"
+
+[[step]]
 saga = "tweak"
 
 [[step]]

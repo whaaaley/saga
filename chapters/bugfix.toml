@@ -1,6 +1,9 @@
 name = "Bug fix"
 
 [[step]]
+saga = "decisions"
+
+[[step]]
 goal = "Reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed"
 # Why: a test that fails first proves the bug is real and the fix is what makes it pass.
 check = { kind = "command", run = "scripts/check lint && ! scripts/check test" }

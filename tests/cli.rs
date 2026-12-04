@@ -5026,6 +5026,46 @@ mod init {
   }
 
   #[test]
+  fn init_writes_the_decisions_chapter() {
+    let project = Project::new();
+
+    project.saga(&["init"]);
+
+    assert!(project.read("chapters/decisions.toml").contains(".saga/decisions.md"));
+  }
+
+  #[test]
+  fn the_decisions_gate_passes_only_on_a_fresh_file_holding_text() {
+    let project = Project::new();
+    project.saga(&["init"]);
+    project.write(".saga/decisions.md", "none\n");
+    project.write("sagas/decide.toml", "name = \"Decide\"\n\n[[step]]\nsaga = \"decisions\"\n");
+    project.saga(&["start", "decide"]);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    let stale = project.saga(&["advance"]);
+    project.write(".saga/decisions.md", "");
+    let empty = project.saga(&["advance"]);
+    project.write(".saga/decisions.md", "none\n");
+    let fresh = project.saga(&["advance"]);
+
+    assert!(stale.text.contains("not yet"), "{}", stale.text);
+    assert!(empty.text.contains("not yet"), "{}", empty.text);
+    assert_eq!(fresh.code, 0, "{}", fresh.text);
+    assert!(!fresh.text.contains("not yet"), "{}", fresh.text);
+  }
+
+  #[test]
+  fn each_composed_chapter_starts_with_the_decisions_check() {
+    for name in ["feature", "bugfix", "ui-feature", "ui-tweak"] {
+      let text = library_file(&format!("chapters/{}.toml", name));
+      let first = text.find("[[step]]").map(|at| &text[at..]).unwrap_or("");
+
+      assert!(first.starts_with("[[step]]\nsaga = \"decisions\""), "{}: {}", name, first);
+    }
+  }
+
+  #[test]
   fn init_writes_each_file_as_the_library_holds_it() {
     let project = Project::new();
 

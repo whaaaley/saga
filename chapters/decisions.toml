@@ -1,0 +1,6 @@
+name = "Decisions"
+
+[[step]]
+goal = "Read the decision log in PLAN.md and write into .saga/decisions.md each settled decision the work must follow, by its number and title, or none when PLAN.md holds none the work touches or does not exist, stopping for the user if PLAN.md cannot be read"
+# Why: a settled decision is followed rather than reopened, so the work reads the log before it starts.
+check = { kind = "command", run = "test .saga/decisions.md -nt \"$SAGA_STATE\" && grep -q . .saga/decisions.md" }
