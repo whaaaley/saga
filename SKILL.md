@@ -54,6 +54,9 @@ The hold sets it aside for the user without anyone passing work that was not don
 Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after the active entry, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to the active chapter's own work stays in that chapter's fix loop
 Work done outside a chapter passes no check and no review, so the saga reads complete over changes nobody verified
 
+Leave docs, tests and code uncommitted through a piece of work's chapters, committing them together as one commit at its commit chapter
+One commit per feature or fix reads and reverts as a unit, where a docs, test or feat commit alone records a step nobody can use apart from the others
+
 Leave a chapter's check, its saga file and any saga it includes unchanged to make it pass
 Passed work is fingerprinted, so an edit refuses the whole saga, and a loosened check passes work nobody did
 
