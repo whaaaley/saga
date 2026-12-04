@@ -1,5 +1,6 @@
 name = "Demo"
 
 [[step]]
-goal = "Run the work for real as its user would, show the user it working, then run saga advance, which holds this chapter for the user's own verdict, with no reviewer standing in"
+goal = "Run the work for real as its user would and show the user it working, then run saga advance"
+# Why: only the user can say the work does what they asked, so the user signs it off.
 check = { kind = "user" }

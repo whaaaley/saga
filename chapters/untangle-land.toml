@@ -2,8 +2,10 @@ name = "Untangle landing"
 
 [[step]]
 goal = "Move the checked-out branch to untangle-replay's tip and refresh the index from it with git update-ref and git read-tree, never checkout, reset or stash, which would rewrite the working tree, so the tree reads clean with the work in its commits"
+# Why: the branch moves to the replayed commits without rewriting the working tree.
 check = { kind = "command", run = "[ \"$(git rev-parse HEAD^{tree})\" = \"$(git rev-parse untangle^{tree})\" ] && test -z \"$(git status --porcelain)\"" }
 
 [[step]]
 goal = "Remove the scratch worktree and the untangle and untangle-replay branches, whose commits now sit on the checked-out branch"
+# Why: the scratch branches go once their commits sit on the checked-out branch.
 check = { kind = "command", run = "! git rev-parse --verify -q untangle >/dev/null && ! git rev-parse --verify -q untangle-replay >/dev/null" }

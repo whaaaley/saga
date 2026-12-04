@@ -1,5 +1,6 @@
 name = "Try"
 
 [[step]]
-goal = "Try every new feature for real with the user, then run saga advance, which holds this chapter for the user's verdict"
+goal = "Try every new feature for real with the user, then run saga advance"
+# Why: only the user can say the release does what they asked, so the user signs it off.
 check = { kind = "user" }

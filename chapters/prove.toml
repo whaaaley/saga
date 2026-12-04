@@ -2,8 +2,10 @@ name = "Prove"
 
 [[step]]
 goal = "Reproduce each finding in a test, formatted and lint-clean, which fails until it is fixed"
+# Why: a test that fails first proves the finding is real and the fix addresses it.
 check = { kind = "command", run = "scripts/check lint && ! scripts/check test" }
 
 [[step]]
 goal = "Fix each finding until format, lint and tests pass"
+# Why: the finding is fixed only once every check holds, its reproducing test included.
 check = { kind = "command", run = "scripts/check lint && scripts/check test" }

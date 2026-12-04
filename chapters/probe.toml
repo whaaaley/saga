@@ -2,8 +2,10 @@ name = "Probe"
 
 [[step]]
 goal = "Prove each unproven dependency in a scratch crate outside the repository: add it, build it, run its smallest use, and record in .saga/probe.md the version that works, what it needed, and what failed"
-check = { kind = "command", run = "test .saga/probe.md -nt \"$SAGA_STATE\"" }
+# Why: a dependency is proven in isolation before the project relies on it.
+check = { kind = "command", run = "test .saga/probe.md -nt \"$SAGA_STATE\" && grep -q . .saga/probe.md" }
 
 [[step]]
-goal = "Review .saga/probe.md and the scratch crate with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+goal = "Review .saga/probe.md and the scratch crate with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader confirms the probe tried what the project will need.
 check = { kind = "agent" }
