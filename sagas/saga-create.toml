@@ -1,9 +1,13 @@
 name = "Create a saga"
 
 [[step]]
+id = "write"
+needs = []
 label = "Write the saga"
 saga = "saga-create-write"
 
 [[step]]
+id = "sign-off"
+needs = ["write"]
 label = "Sign-off"
 saga = "saga-create-sign-off"
