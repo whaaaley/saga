@@ -1,0 +1,60 @@
+// The band under the list: the active chapter's check, verdict and next step, and any sign-off buttons.
+
+use crate::components::chapter_row::{clipped, mark_glyph, mark_word};
+use crate::components::scroll::Scroll;
+use crate::components::sign_off::{SignOffButtons, band_buttons};
+use crate::{BLUE, COLUMN_GAP, Current, GLYPH_SIZE, GREEN, INSET, LABEL_WIDTH, LINE, MUTED, Mark, NUMBER_WIDTH, RED, TEXT, band};
+use gpui::{FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb};
+
+pub struct BandInput<'a> {
+  pub current: Option<&'a Current>,
+  pub total: usize,
+  pub active: usize,
+  pub mark: Option<Mark>,
+  pub buttons: Option<SignOffButtons>,
+  pub failure: Option<String>,
+}
+
+pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
+  let BandInput {
+    current,
+    total,
+    active,
+    mark,
+    buttons,
+    failure,
+  } = input;
+  let mut listed = band(current, total);
+  if let Some(failure) = failure {
+    listed.push((String::from("dirty"), failure));
+  }
+  let rows = listed.into_iter().enumerate().map(|(index, (label, value))| {
+    let marked = match mark {
+      Some(mark) if label == "check" => Some(mark),
+      _ => None,
+    };
+    let (label_color, value_color) = match label.as_str() {
+      "dirty" => (rgb(RED), rgb(RED)),
+      "state" => (rgb(GREEN), rgb(GREEN)),
+      _ => (rgb(MUTED), rgb(TEXT)),
+    };
+    let shown_number = if index == 0 && current.is_some() { active.to_string() } else { String::new() };
+    div()
+      .w_full()
+      .flex()
+      .gap(px(COLUMN_GAP))
+      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(label)))
+      .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(rgb(BLUE)).child(shown_number))
+      .child(mark_glyph(marked, GLYPH_SIZE))
+      .child(div().flex_1().min_w(px(0.)).text_color(value_color).child(match marked {
+        Some(mark) => format!("{}: {}", mark_word(mark), value),
+        None => value,
+      }))
+  });
+  let rows = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(8.)).children(rows);
+  let mut content = div().w_full().flex().gap(px(COLUMN_GAP)).px(px(INSET)).py(px(16.)).max_h_full().child(rows);
+  if let Some(buttons) = buttons {
+    content = content.child(band_buttons(&buttons));
+  }
+  scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(black().opacity(0.25)).border_t_1().border_color(rgb(LINE))
+}
