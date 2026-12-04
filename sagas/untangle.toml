@@ -1,0 +1,29 @@
+name = "Untangle"
+
+[[chapter]]
+goal = "Snapshot the whole working tree, untracked files included, as one commit on a branch named untangle on top of HEAD, without touching the working tree or the index"
+check = { kind = "command", run = "git rev-parse --verify -q untangle >/dev/null && [ \"$(index=$(mktemp -u) && GIT_INDEX_FILE=$index git add -A && GIT_INDEX_FILE=$index git write-tree; rm -f $index)\" = \"$(git rev-parse untangle^{tree})\" ]" }
+
+[[chapter]]
+goal = "Plan the split into .saga/untangle.md: one commit per feature or fix in the order each builds on the last, a dependency before the code that uses it, each with its subject and the changes it carries"
+check = { kind = "command", run = "test .saga/untangle.md -nt $SAGA_STATE" }
+
+[[chapter]]
+goal = "Review the split plan with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each planned commit one feature or fix that builds on its own"
+check = { kind = "verdict" }
+
+[[chapter]]
+goal = "Replay the plan on a branch named untangle-replay from HEAD in a scratch worktree, one commit per planned entry, each passing format, lint and tests before it is committed, until the branch's tree equals untangle's"
+check = { kind = "command", run = "[ \"$(git rev-parse untangle-replay^{tree})\" = \"$(git rev-parse untangle^{tree})\" ] && [ \"$(git merge-base HEAD untangle-replay)\" = \"$(git rev-parse HEAD)\" ]" }
+
+[[chapter]]
+goal = "Review the replayed commits with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each commit matching its planned entry and building and testing on its own"
+check = { kind = "verdict" }
+
+[[chapter]]
+goal = "Move the checked-out branch to untangle-replay's tip and refresh the index from it, leaving the working tree as it is, so the tree reads clean with the work in its commits"
+check = { kind = "command", run = "[ \"$(git rev-parse HEAD^{tree})\" = \"$(git rev-parse untangle^{tree})\" ] && test -z \"$(git status --porcelain)\"" }
+
+[[chapter]]
+goal = "Remove the scratch worktree and the untangle and untangle-replay branches, whose commits now sit on the checked-out branch"
+check = { kind = "command", run = "! git rev-parse --verify -q untangle >/dev/null && ! git rev-parse --verify -q untangle-replay >/dev/null" }
