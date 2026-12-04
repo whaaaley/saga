@@ -4973,42 +4973,18 @@ mod init {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
   }
 
-  const CHAPTERS: [&str; 27] = [
-    "bugfix",
-    "commit",
-    "contract",
-    "demo",
-    "design",
-    "feature",
-    "plan",
-    "polish",
-    "probe",
-    "prove",
-    "push",
-    "review",
-    "saga-create-sign-off",
-    "saga-create-write",
-    "saga-refactor-edit",
-    "saga-refactor-list",
-    "saga-refactor-sign-off",
-    "screens",
-    "tdd",
-    "try",
-    "tweak",
-    "ui-feature",
-    "ui-tweak",
-    "untangle-land",
-    "untangle-plan",
-    "untangle-replay",
-    "untangle-snapshot",
-  ];
-
-  const SAGAS: [&str; 4] = ["release", "saga-create", "saga-refactor", "untangle"];
-
   // Every library file's path, the chapters in name order and then the sagas in name order.
   fn library_paths() -> Vec<String> {
-    let mut paths: Vec<String> = CHAPTERS.iter().map(|name| format!("chapters/{}.toml", name)).collect();
-    paths.extend(SAGAS.iter().map(|name| format!("sagas/{}.toml", name)));
+    let mut paths = Vec::new();
+    for folder in ["chapters", "sagas"] {
+      let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".toml"))
+        .collect();
+      names.sort();
+      paths.extend(names.into_iter().map(|name| format!("{}/{}", folder, name)));
+    }
     paths
   }
 
@@ -5027,7 +5003,9 @@ mod init {
 
   #[test]
   fn every_library_saga_is_built_from_labeled_chapter_includes_and_starts() {
-    for name in SAGAS {
+    let sagas: Vec<String> = library_paths().iter().filter_map(|path| path.strip_prefix("sagas/")?.strip_suffix(".toml").map(String::from)).collect();
+    for name in &sagas {
+      let name = name.as_str();
       let project = Project::new();
       project.saga(&["init"]);
       let text = project.read(&format!("sagas/{}.toml", name));
