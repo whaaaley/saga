@@ -51,6 +51,9 @@ Held chapters exist so a loop never waits on the user, and stopping to ask stall
 Skip a chapter blocked on the user's decision by running `saga advance` until saga holds it
 The hold sets it aside for the user without anyone passing work that was not done
 
+Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after the active entry, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to the active chapter's own work stays in that chapter's fix loop
+Work done outside a chapter passes no check and no review, so the saga reads complete over changes nobody verified
+
 Leave a chapter's check, its saga file and any saga it includes unchanged to make it pass
 Passed work is fingerprinted, so an edit refuses the whole saga, and a loosened check passes work nobody did
 
