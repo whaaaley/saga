@@ -41,6 +41,17 @@ fn fade_strength(scrolled: f32) -> f32 {
   (scrolled / FADE_DISTANCE).clamp(0., 1.)
 }
 
+// The distance that centers a row `height` tall, whose top sits `top` down the content, in a view
+// `view` tall, as far as the content's `overflow` allows.
+fn centering(top: f32, height: f32, view: f32, overflow: f32) -> f32 {
+  (top + height / 2. - view / 2.).clamp(0., overflow)
+}
+
+// The distance that centers `item`, measured as GPUI lays children out, in `view`.
+fn item_distance(item: Bounds<Pixels>, view: Bounds<Pixels>, overflow: f32) -> f32 {
+  centering(f32::from(item.top() - view.top()), f32::from(item.size.height), f32::from(view.size.height), overflow)
+}
+
 // Fast at first and settling softly, the curve Chromium's smooth scroll approximates.
 fn ease_out(progress: f32) -> f32 {
   let progress = progress.clamp(0., 1.);
@@ -75,14 +86,10 @@ impl Scroll {
     self.handle.bounds_for_item(index)
   }
 
-  // The distance that puts the top of the item at `index` at `share` of the view's height, as far as
-  // the content allows.
-  pub fn placing(&self, index: usize, share: f32) -> Option<f32> {
+  // The distance that centers the item at `index`, as far as the content allows.
+  pub fn placing(&self, index: usize) -> Option<f32> {
     let item = self.item(index)?;
-    let view = self.view();
-    let top = f32::from(item.top() - view.top()) + self.scrolled();
-    let wanted = top - f32::from(view.size.height) * share;
-    Some(wanted.clamp(0., self.overflow()))
+    Some(item_distance(item, self.view(), self.overflow()))
   }
 
   pub fn jump(&self, distance: f32) {
@@ -201,6 +208,40 @@ impl Scroll {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use gpui::size;
+
+  #[test]
+  fn an_item_s_bounds_are_read_as_unscrolled_content_positions() {
+    let view = Bounds::new(point(px(0.), px(50.)), size(px(300.), px(400.)));
+    let item = Bounds::new(point(px(0.), px(1050.)), size(px(300.), px(36.)));
+
+    assert_eq!(item_distance(item, view, 2000.), 818.);
+  }
+
+  #[test]
+  fn a_row_mid_list_sits_at_the_view_s_center() {
+    assert_eq!(centering(1000., 36., 400., 2000.), 818.);
+  }
+
+  #[test]
+  fn a_taller_row_centers_by_its_own_height() {
+    assert_eq!(centering(1000., 84., 400., 2000.), 842.);
+  }
+
+  #[test]
+  fn a_row_near_the_list_s_top_stays_at_the_top() {
+    assert_eq!(centering(100., 36., 400., 2000.), 0.);
+  }
+
+  #[test]
+  fn a_row_near_the_list_s_end_stops_at_the_end() {
+    assert_eq!(centering(1990., 36., 400., 1500.), 1500.);
+  }
+
+  #[test]
+  fn a_list_shorter_than_its_view_never_scrolls() {
+    assert_eq!(centering(300., 36., 400., 0.), 0.);
+  }
 
   #[test]
   fn the_gradient_is_gone_at_the_top() {
