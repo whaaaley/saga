@@ -39,6 +39,9 @@ It is written for the chapter's state, and the flag keeps the command from refus
 Hand a verdict chapter to its reviewer and let the reviewer run `saga verdict`, never recording one yourself unless the user tells you to
 A verdict recorded by the agent it judges passes work no one reviewed
 
+Ask the reviewer to number each finding in a dirty verdict, `1.`, `2.` and on, and to open each with the path and line it concerns, as `src/main.rs:604`
+Numbered findings become subtasks the worker resolves one by one, and a path:line takes the worker straight to the spot
+
 Address a dirty verdict's reason, then ask the reviewer to review again before the next `saga advance`, on a chapter with no fix steps
 The reason is the reviewer's finding, and advancing past it unread only fails again
 

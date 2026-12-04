@@ -95,7 +95,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - The hint block follows the state the output leaves, refusals and failures included:
   - a `command` or `file` chapter or fix step: `hint: saga advance runs this check itself, so the chapter passes only once its check holds: <check>`, `<check>` as the `check:` line words it,, and `don't: edit the saga file or its check to make it pass`;
   - a `by = "user"` chapter with no verdict: `hint: this chapter waits on the user's own verdict, which no reviewer records`, and `don't: record a verdict yourself`;
-  - any other `verdict` chapter with no verdict: `hint: hand the work to your reviewer, naming the chapter and what changed; the reviewer records its verdict with saga verdict and tells you, and the chapter waits until it does`, and `don't: record a verdict yourself`;
+  - any other `verdict` chapter with no verdict: `hint: hand the work to your reviewer, naming the chapter and what changed and asking it to number each finding and open it with the path:line it concerns; the reviewer records its verdict with saga verdict and tells you, and the chapter waits until it does`, and `don't: record a verdict yourself`;
   - a `verdict` chapter with a clean verdict: `hint: the clean verdict passes this chapter on the next saga advance`;
   - a `verdict` chapter with open findings: `hint: each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved hand the work back to your reviewer`, `don't: resolve a finding you have not fixed`, and `don't: record a verdict yourself`;
   - a `verdict` chapter whose findings are all resolved, or a dirty verdict with fix steps done: the no-verdict hint and don't line;
