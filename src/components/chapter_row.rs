@@ -181,6 +181,12 @@ pub fn step_row(step: &Step) -> AnyElement {
   div().pl(px(indent)).pr(px(INSET)).py(px(2.)).flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
+// Every step's row with its fix steps or findings under it, bottom-aligned by a spacer so a short list sits above the band.
+pub fn step_list(chapters: &[ChapterLine]) -> Div {
+  let rows = chapters.iter().flat_map(|chapter| std::iter::once(row(chapter)).chain(chapter.steps.iter().map(step_row)));
+  div().size_full().flex().flex_col().pb_2().child(div().flex_1()).children(rows)
+}
+
 // Only the active chapter's row carries the line highlight, so the eye follows one line across the window.
 fn highlighted(label: &Label) -> bool {
   matches!(label, Label::Active)

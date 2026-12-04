@@ -5,6 +5,7 @@ mod components {
   pub mod dialog;
   pub mod header;
   pub mod message;
+  pub mod saga_view;
   pub mod scroll;
   pub mod shortcuts;
   pub mod sign_off;
@@ -14,12 +15,13 @@ mod components {
 }
 
 use components::band::{BandInput, band_view};
-use components::chapter_row::{mark_glyph, mark_meaning, row, step_row};
+use components::chapter_row::{mark_glyph, mark_meaning, step_list};
 use components::header::header;
-use components::message::{centered, refused};
+use components::message::{centered, refused, refused_with_buttons};
+use components::saga_view::saga_view;
 use components::scroll::{FADE_SHARE, Scroll};
 use components::shortcuts::{Shortcut, shortcuts_dialog};
-use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, band_buttons, sign_off_dialog};
+use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, sign_off_dialog};
 use components::status_bar::status_bar;
 use components::switcher::{SwitcherRow, switcher_dialog};
 use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
@@ -1771,36 +1773,21 @@ impl SagaWindow {
       // Changed work refuses every read, so its Accept sits under the refusal rather than in a band.
       View::Refused(reason) => {
         let Some(buttons) = buttons else { return refused(&reason) };
-        let mut below = div().flex().flex_col().flex_none().items_center().gap_2().pb(px(24.)).child(band_buttons(&buttons));
-        if let Some(failure) = failure {
-          below = below.child(div().text_color(rgb(RED)).child(failure));
-        }
-        return div().flex_1().flex().flex_col().child(refused(&reason)).child(below).into_any_element();
+        return refused_with_buttons(&reason, &buttons, failure);
       }
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
-    let rows = status.chapters.iter().flat_map(|chapter| std::iter::once(row(chapter)).chain(chapter.steps.iter().map(step_row)));
-    let list = div().size_full().flex().flex_col().pb_2().child(div().flex_1()).children(rows);
+    let list = step_list(&status.chapters);
     let area = self.list.area("list", list).flex_1();
-    div()
-      .flex_1()
-      .min_h(px(0.))
-      .flex()
-      .flex_col()
-      .child(header(&status, complete, held))
-      .child(area)
-      .child(band_view(
-        BandInput {
-          current: current.as_deref(),
-          total: status.chapters.len(),
-          active: active_number(&status, complete),
-          mark: active_mark(&status, complete),
-          buttons,
-          failure,
-        },
-        &self.band,
-      ))
-      .into_any_element()
+    let band = BandInput {
+      current: current.as_deref(),
+      total: status.chapters.len(),
+      active: active_number(&status, complete),
+      mark: active_mark(&status, complete),
+      buttons,
+      failure,
+    };
+    saga_view(header(&status, complete, held), area, band_view(band, &self.band))
   }
 }
 

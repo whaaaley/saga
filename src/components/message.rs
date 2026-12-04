@@ -1,5 +1,6 @@
 // A centered icon and message in place of the list, for a saga that is missing, not started or refused.
 
+use crate::components::sign_off::{SignOffButtons, band_buttons};
 use crate::{INSET, MUTED, RED, WARNING_PATH};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px, rgb, svg};
 
@@ -42,4 +43,13 @@ pub fn centered(path: &str, color: u32, message: String) -> AnyElement {
     .child(svg().path(String::from(path)).size(px(32.)).text_color(rgb(color)))
     .child(div().max_w(px(420.)).text_center().text_color(rgb(MUTED)).child(message))
     .into_any_element()
+}
+
+// A refusal the user can accept, such as changed work, with its Accept under the message rather than in a band.
+pub fn refused_with_buttons(reason: &str, buttons: &SignOffButtons, failure: Option<String>) -> AnyElement {
+  let mut below = div().flex().flex_col().flex_none().items_center().gap_2().pb(px(24.)).child(band_buttons(buttons));
+  if let Some(failure) = failure {
+    below = below.child(div().text_color(rgb(RED)).child(failure));
+  }
+  div().flex_1().flex().flex_col().child(refused(reason)).child(below).into_any_element()
 }
