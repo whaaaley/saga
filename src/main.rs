@@ -15,7 +15,7 @@ const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 const INCLUDE_DEPTH: usize = 64;
 // The failing advance that brings a chapter's count to this holds it, so a chapter the agent cannot pass is never looped on.
 const HOLD_AFTER: usize = 5;
-const USAGE: &str = "usage: saga init | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] | review [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | list | drop [--force] [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes [--run <id>]] | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] | review [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | list | drop [--force] [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes [--run <id>]] | window [<project>...]";
 const HELD_NEXT: &str = "next: tell the user these chapters wait on them, then stop";
 const EDITED: &str = "saga status shows the new order and numbers";
 const NO_DODGE: &str = "add or move an entry to get past a failing chapter";
@@ -309,6 +309,9 @@ fn main() {
     ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(String::from(IN_CHECK)),
     ["init"] => init(),
     ["init", ..] => Err(String::from(USAGE)),
+    // Linting reads only the saga file, so it skips the state migration too.
+    ["lint", saga] => lint(saga),
+    ["lint", ..] => Err(String::from(USAGE)),
     _ => match migrate() {
       Ok(()) => run(words),
       Err(message) => Err(message),
@@ -2382,6 +2385,77 @@ fn describe_expect(expect: &Expect) -> String {
     Expect::Pass => String::from("pass"),
     Expect::Fail => String::from("fail"),
   }
+}
+
+// Warns on each check an empty or untouched file would pass, exiting 1 when any does.
+fn lint(name: &str) -> Outcome {
+  let saga = read_saga(&resolve(name))?;
+  let mut warnings: Vec<String> = Vec::new();
+  for (index, chapter) in saga.chapter.iter().enumerate() {
+    let number = index + 1;
+    if let Some(warning) = weakness(&chapter.check) {
+      warnings.push(format!("warning: chapter {}: {}", number, warning));
+    }
+    for (step, fix) in chapter.steps.iter().enumerate() {
+      if let Some(warning) = weakness(&fix.check) {
+        warnings.push(format!("warning: chapter {} step {}: {}", number, step + 1, warning));
+      }
+    }
+  }
+  let code = if warnings.is_empty() { 0 } else { 1 };
+  // A newline in a path would split a warning, which is one line.
+  let mut warnings: Vec<String> = warnings.into_iter().map(|warning| warning.replace('\n', " ")).collect();
+  warnings.extend(hint_lines("saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it", &[]));
+  print_lines(warnings);
+  Ok(code)
+}
+
+// Why a check holds for an empty or untouched file, with a stronger one, or none when it does not.
+fn weakness(check: &Check) -> Option<String> {
+  match check {
+    Check::File { path } => Some(format!("an empty file at {} passes; check what it must hold, such as grep -q '<text>' {}", path, path)),
+    Check::Command { run, expect: Expect::Pass, output } => {
+      if let Some(path) = freshness_path(run) {
+        return Some(format!("touching {} passes; check what was written, such as grep -q '<text>' {} beside the -nt test", path, path));
+      }
+      let counts_anything = output.as_deref().is_none_or(|expected| expected == "0");
+      if counts_anything && counts_lines(run) {
+        return Some(String::from("a count of lines passes on files with nothing in them; count what they must hold, such as grep -c '<text>'"));
+      }
+      None
+    }
+    _ => None,
+  }
+}
+
+// The path a run tests for freshness when that test is the whole run, as `test <path> -nt <other>`.
+fn freshness_path(run: &str) -> Option<String> {
+  let mut words: Vec<&str> = run.split_whitespace().collect();
+  if let Some(last) = words.last_mut() {
+    *last = last.strip_suffix(';').unwrap_or(last);
+  }
+  let words: Vec<&str> = words.iter().map(|word| unquoted(word)).collect();
+  match words.as_slice() {
+    ["test", path, "-nt", _] | ["[", path, "-nt", _, "]"] => Some(String::from(*path)),
+    _ => None,
+  }
+}
+
+fn unquoted(word: &str) -> &str {
+  for quote in ['\'', '"'] {
+    if let Some(inner) = word.strip_prefix(quote).and_then(|rest| rest.strip_suffix(quote)) {
+      return inner;
+    }
+  }
+  word
+}
+
+// Whether a run counts lines, `wc -l` ending the text or followed by anything but a letter, digit or hyphen.
+fn counts_lines(run: &str) -> bool {
+  run.match_indices("wc -l").any(|(at, found)| {
+    let after = run[at + found.len()..].chars().next();
+    after.is_none_or(|next| !next.is_alphanumeric() && next != '-')
+  })
 }
 
 // A name with no slash and no .toml ending means sagas/<name>.toml; anything else is a path.
