@@ -367,6 +367,7 @@ impl SagaWindow {
       rejectable: sign_off.reject.is_some(),
       busy: self.busy.contains_key(&tab),
       on_press,
+      names: signing_off(&sign_off.waiting),
     })
   }
 
