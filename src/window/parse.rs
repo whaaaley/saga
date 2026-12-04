@@ -1014,14 +1014,14 @@ mod tests {
   fn changed_work_a_refusing_saga_holds_is_accepted_and_cannot_be_rejected() {
     let shown = View::Refused(String::from("saga: step 2 changed"));
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key, Some("k")), Some(accepting_changes()));
   }
 
   #[test]
   fn changed_work_outranks_a_complete_saga() {
     let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 command\n"));
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key, Some("k")), Some(accepting_changes()));
   }
 
   #[test]
@@ -1090,14 +1090,14 @@ mod tests {
       stderr: String::from("saga: step 2 is missing"),
     };
 
-    assert_eq!(sign_off("plan", 7, &shown, &refused, &key), None);
+    assert_eq!(sign_off("plan", 7, &shown, &refused, &key, Some("k")), None);
   }
 
   #[test]
   fn a_running_saga_with_nothing_held_or_changed_waits_on_no_one() {
     let shown = view(exited(1, "Saga\n  active  1. Write it\n"), exited(0, CURRENT), exited(1, "Saga 1 command\n"));
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key), None);
+    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key, Some("k")), None);
   }
 
   #[test]

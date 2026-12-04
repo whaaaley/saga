@@ -1,0 +1,66 @@
+use crate::*;
+use hmac::{Hmac, KeyInit, Mac};
+
+const SEAL_PREFIX: &str = "# seal = ";
+const SECRET: &str = ".saga/secret";
+
+// The project's sealing secret, made once as 256 random bits in a private file under `.saga`.
+fn secret() -> Result<Vec<u8>, String> {
+  use std::io::{Read, Write};
+  use std::os::unix::fs::OpenOptionsExt;
+  let path = Path::new(SECRET);
+  if let Ok(text) = fs::read_to_string(path) {
+    return Ok(text.trim().as_bytes().to_vec());
+  }
+  let folder = Path::new(STATE_FOLDER);
+  fs::create_dir_all(folder).map_err(|error| format!("cannot create {}: {}", STATE_FOLDER, error))?;
+  let mut bytes = [0u8; 32];
+  let mut random = fs::File::open("/dev/urandom").map_err(|error| format!("cannot read /dev/urandom: {}", error))?;
+  random.read_exact(&mut bytes).map_err(|error| format!("cannot read /dev/urandom: {}", error))?;
+  let text: String = bytes.iter().map(|byte| format!("{:02x}", byte)).collect();
+  let temporary = folder.join(format!(".secret.{}.tmp", std::process::id()));
+  let mut file = fs::OpenOptions::new()
+    .create_new(true)
+    .write(true)
+    .mode(0o600)
+    .open(&temporary)
+    .map_err(|error| format!("cannot write {}: {}", temporary.display(), error))?;
+  file.write_all(text.as_bytes()).map_err(|error| error.to_string())?;
+  file.sync_all().map_err(|error| error.to_string())?;
+  // Two commands making the secret at once both link their own file, and the one that loses reads the winner's.
+  if fs::hard_link(&temporary, path).is_err() {
+    let _ = fs::remove_file(&temporary);
+    return fs::read_to_string(path).map(|text| text.trim().as_bytes().to_vec()).map_err(|error| format!("cannot read {}: {}", SECRET, error));
+  }
+  let _ = fs::remove_file(&temporary);
+  Ok(text.into_bytes())
+}
+
+fn seal_of(secret: &[u8], body: &str) -> Result<Hmac<sha2::Sha256>, String> {
+  let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret).map_err(|error| error.to_string())?;
+  mac.update(body.as_bytes());
+  Ok(mac)
+}
+
+// A state's text with its seal as the first line.
+pub(crate) fn sealed(body: &str) -> Result<String, String> {
+  let tag: String = seal_of(&secret()?, body)?.finalize().into_bytes().iter().map(|byte| format!("{:02x}", byte)).collect();
+  Ok(format!("{}{}\n{}", SEAL_PREFIX, tag, body))
+}
+
+// A state's body once its seal checks, refusing a state with no seal as written by an older saga and one whose seal
+// fails as changed outside saga.
+pub(crate) fn unseal(name: &str, bytes: &[u8]) -> Result<String, String> {
+  let older = format!("state for {} was written by an older saga: run saga drop --force {} and start it again", name, name);
+  let changed = format!("state for {} was changed outside saga: run saga drop --force {} and start it again", name, name);
+  let Ok(text) = std::str::from_utf8(bytes) else { return Err(changed) };
+  let Some(rest) = text.strip_prefix(SEAL_PREFIX) else { return Err(older) };
+  let Some((tag, body)) = rest.split_once('\n') else { return Err(changed) };
+  let Some(expected) = (0..tag.len()).step_by(2).map(|at| tag.get(at..at + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok())).collect::<Option<Vec<u8>>>() else {
+    return Err(changed);
+  };
+  if seal_of(&secret()?, body)?.verify_slice(&expected).is_err() {
+    return Err(changed);
+  }
+  Ok(body.to_string())
+}

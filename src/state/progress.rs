@@ -120,10 +120,6 @@ pub(crate) fn settle(saga: &Saga, stored: State) -> Result<State, String> {
 // Settles as `settle` does, except that an outcome for the entry `deciding` overlooks edits to other active entries'
 // work, which stay unaccepted in the state for the next command to refuse.
 pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> Result<State, String> {
-  if stored.chapter.is_some() {
-    let converted = numbered_state(saga, &stored)?;
-    return Ok(converted);
-  }
   let list = actives(&stored);
   for active in &list {
     if !saga.entries.iter().any(|found| found.id == active.entry) {

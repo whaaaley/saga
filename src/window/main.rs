@@ -509,6 +509,7 @@ impl Render for SagaWindow {
     if let (Some(focus), Some((_, sign_off)), Some(buttons)) = (self.signing, self.shown_sign_off(), self.sign_off_buttons(false, cx)) {
       let lines = match &sign_off.waiting {
         Waiting::Changed(goals) => goals.clone(),
+        Waiting::Broken => vec![String::from("drop the saga and start it again")],
         Waiting::Held { goal, .. } => vec![goal.clone()],
         Waiting::Complete => self.tabs.tabs.get(self.tabs.shown).map(|tab| vec![tab.saga.clone()]).unwrap_or_default(),
       };

@@ -1,5 +1,10 @@
 use crate::*;
 
+// A runner's shell waits for this line and runs nothing on any other line or at end of file.
+pub(crate) const RELEASE: &[u8] = b"go\n";
+
+pub(crate) const RELEASED_THEN: &str = "IFS= read -r released && [ \"$released\" = go ] || exit 125; {run}";
+
 // The longest a check or a review may run before saga stops it and rejects the attempt.
 pub(crate) const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
@@ -14,13 +19,14 @@ pub(crate) enum Launched {
   File,
 }
 
-// A command check's runner: a shell leading its own process group that waits for one line before it runs the check,
+// A command check's runner: a shell leading its own process group that runs the check only on reading the line `go`,
+// exiting without running it at end of file, as when saga dies before releasing it,
 // with SAGA_CHECK set so the check cannot change a saga, and SAGA_STATE naming the work checkpoint.
 pub(crate) fn launch(check: &Check, checkpoint: &str) -> Result<Launched, String> {
   use std::os::unix::process::CommandExt;
   let Check::Command { run, output, .. } = check else { return Ok(Launched::File) };
   let mut command = Command::new("sh");
-  command.args(["-c", "read _released; exec sh -c \"$1\" < /dev/null", "sh", run]).process_group(0).stdin(Stdio::piped());
+  command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\" < /dev/null").as_str(), "sh", run]).process_group(0).stdin(Stdio::piped());
   command.env("SAGA_CHECK", "1").env("SAGA_STATE", checkpoint);
   if output.is_some() {
     command.stdout(Stdio::piped());
@@ -41,7 +47,7 @@ pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
     };
   };
   if let Some(mut released) = child.stdin.take() {
-    let _ = released.write_all(b"\n");
+    let _ = released.write_all(RELEASE);
   }
   let reader = child.stdout.take().map(|mut printed| {
     std::thread::spawn(move || {

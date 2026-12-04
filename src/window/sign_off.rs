@@ -33,6 +33,7 @@ pub(crate) fn band(current: Option<&Current>, total: usize) -> Vec<(String, Stri
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Waiting {
   Changed(Vec<String>),
+  Broken,
   Held { number: usize, goal: String },
   Complete,
 }
@@ -60,20 +61,28 @@ pub(crate) enum Focus {
 
 // Changed work outranks the rest, since every other command refuses a changed saga, and an edit `saga accept` refuses
 // shows no buttons at all.
-pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Option<SignOff> {
+// Changed work and a broken state take the accept key `saga accept` wrote, and show no buttons without one.
+pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>, accept_key: Option<&str>) -> Option<SignOff> {
   let run = run.to_string();
   let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
   match preview {
+    Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("broken ")) => {
+      // A broken state vouches for no run, so its key alone binds the drop to the state the preview saw.
+      return Some(SignOff {
+        waiting: Waiting::Broken,
+        accept: saga(&["drop", "--force", "--key", accept_key?, name]),
+        reject: None,
+      });
+    }
     Run::Exited { code: 1, stdout, .. } => {
       let changed = stdout
         .lines()
         .filter_map(|line| line.strip_prefix("changed "))
-        .filter_map(|line| line.split_once(". "))
-        .map(|(_, goal)| goal.to_string())
+        .map(|line| line.split_once(". ").map_or(line, |(_, goal)| goal).to_string())
         .collect();
       return Some(SignOff {
         waiting: Waiting::Changed(changed),
-        accept: saga(&["accept", "--saga", name, "--yes", "--run", &run]),
+        accept: saga(&["accept", "--saga", name, "--yes", "--key", accept_key?, "--run", &run]),
         reject: None,
       });
     }
@@ -292,6 +301,7 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>, na
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
+    Waiting::Broken => String::from("BROKEN STATE"),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
   }
@@ -463,7 +473,7 @@ mod tests {
   fn a_held_chapter_in_a_running_saga_is_accepted_or_rejected_with_its_unlock_key() {
     let shown = holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
 
-    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key);
+    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
@@ -477,12 +487,12 @@ mod tests {
   fn a_held_chapter_without_its_key_file_shows_no_buttons() {
     let shown = holding("Saga 2 user\n");
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &no_key), None);
+    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &no_key, Some("k")), None);
   }
 
   #[test]
   fn a_held_chapter_in_a_held_saga_is_accepted_or_rejected_with_its_unlock_key() {
-    let found = sign_off("plan", 7, &held_only("Saga 2 user\n"), &exited(0, NOTHING_CHANGED), &key);
+    let found = sign_off("plan", 7, &held_only("Saga 2 user\n"), &exited(0, NOTHING_CHANGED), &key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
@@ -532,7 +542,7 @@ mod tests {
     let shown = holding("Saga 2 user\nSaga 4 user\n");
     let only_4 = |number: usize| if number == 4 { key(number) } else { None };
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &only_4), Some(held_sign_off(4, "Demo it")));
+    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &only_4, Some("k")), Some(held_sign_off(4, "Demo it")));
   }
 
   #[test]
@@ -555,7 +565,33 @@ mod tests {
   fn changed_work_outranks_a_held_chapter_in_a_saga_still_read_whole() {
     let shown = holding("Saga 2 user\nSaga 4 user\n");
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key, Some("k")), Some(accepting_changes()));
+  }
+
+  #[test]
+  fn changed_work_without_its_accept_key_shows_no_buttons() {
+    let shown = holding("Saga 2 user\n");
+
+    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key, None), None);
+  }
+
+  #[test]
+  fn a_changed_tools_config_is_listed_by_its_file_name() {
+    let shown = holding("Saga 2 user\n");
+
+    let found = sign_off("plan", 7, &shown, &exited(1, "changed tools.config.json\n"), &key, Some("k"));
+
+    assert_eq!(found.map(|sign_off| sign_off.waiting), Some(Waiting::Changed(vec![String::from("tools.config.json")])));
+  }
+
+  #[test]
+  fn a_broken_state_drops_with_its_recovery_key_and_no_run() {
+    let shown = holding("Saga 2 user\n");
+
+    let found = sign_off("plan", 7, &shown, &exited(1, "broken plan: drop and start again\n"), &key, Some("k"));
+
+    let expected: Vec<String> = ["drop", "--force", "--key", "k", "plan"].iter().map(|word| String::from(*word)).collect();
+    assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept)), Some((Waiting::Broken, expected)));
   }
 
   #[test]
@@ -682,7 +718,7 @@ mod tests {
   fn a_complete_saga_is_accepted_by_dropping_it_and_cannot_be_rejected() {
     let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 command\n"));
 
-    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key);
+    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Complete,

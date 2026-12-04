@@ -39,6 +39,8 @@ mod output {
 mod state {
   pub(crate) mod history;
   pub(crate) mod progress;
+  pub(crate) mod runners;
+  pub(crate) mod seal;
   pub(crate) mod store;
   pub(crate) mod types;
 }
@@ -68,10 +70,12 @@ pub(crate) use output::texts::*;
 pub(crate) use output::warn::*;
 pub(crate) use state::history::*;
 pub(crate) use state::progress::*;
+pub(crate) use state::runners::*;
+pub(crate) use state::seal::*;
 pub(crate) use state::store::*;
 pub(crate) use state::types::*;
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | list | drop [--force] [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes [--run <id>]] | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] [--key <k>] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | list | drop [--force] [--key <k>] [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes --key <k> [--run <id>]] | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -85,14 +89,14 @@ fn main() {
   let is_read = matches!(words.as_slice(), ["window", ..] | ["list", ..] | ["status", ..]);
   let outcome = match words.as_slice() {
     ["window", ..] => window(args[1..].to_vec()),
-    // Copying the library needs no started saga, so it skips the state migration every other command runs first.
+    // Copying the library needs no started saga, so it skips the layout check every other command runs first.
     ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(String::from(IN_CHECK)),
     ["init"] => init(),
     ["init", ..] => Err(String::from(USAGE)),
-    // Linting reads only the saga file, so it skips the state migration too.
+    // Linting reads only the saga file, so it skips the layout check too.
     ["lint", saga] => lint(saga),
     ["lint", ..] => Err(String::from(USAGE)),
-    _ => match migrate() {
+    _ => match refuse_old_layout() {
       Ok(()) => run(words),
       Err(message) => Err(message),
     },
@@ -134,8 +138,10 @@ fn run(words: Vec<&str>) -> Outcome {
     return Err(String::from(IN_CHECK));
   }
   match words.as_slice() {
-    ["start", "--force", saga] if bare => start(saga, true),
-    ["start", saga] if bare => start(saga, false),
+    ["start", "--force", saga] if bare => start(saga, true, None),
+    ["start", "--force", "--key", key, saga] if bare => start(saga, true, Some(key)),
+    ["start", "--key", key, saga] if bare => start(saga, false, Some(key)),
+    ["start", saga] if bare => start(saga, false, None),
     ["current"] => current(chosen),
     ["advance"] => advance(chosen, None),
     ["advance", "--step", number] => advance(chosen, Some(number)),
@@ -147,18 +153,23 @@ fn run(words: Vec<&str>) -> Outcome {
     ["status"] => status(chosen, false),
     ["status", "--marks"] => status(chosen, true),
     ["list"] if bare => list(),
-    ["drop", "--force", name] if bare => drop_saga(name, true, None),
-    ["drop", name] if bare => drop_saga(name, false, None),
-    ["drop", "--force", "--run", run, name] if bare => drop_saga(name, true, Some(run)),
-    ["drop", "--run", run, name] if bare => drop_saga(name, false, Some(run)),
+    ["drop", "--force", name] if bare => drop_saga(name, true, None, None),
+    ["drop", name] if bare => drop_saga(name, false, None, None),
+    ["drop", "--force", "--run", run, name] if bare => drop_saga(name, true, Some(run), None),
+    ["drop", "--run", run, name] if bare => drop_saga(name, false, Some(run), None),
+    ["drop", "--force", "--key", key, name] if bare => drop_saga(name, true, None, Some(key)),
+    ["drop", "--key", key, name] if bare => drop_saga(name, false, None, Some(key)),
+    ["drop", "--force", "--key", key, "--run", run, name] if bare => drop_saga(name, true, Some(run), Some(key)),
+    ["drop", "--key", key, "--run", run, name] if bare => drop_saga(name, false, Some(run), Some(key)),
     ["add", side, number, table] => add(chosen, side, number, table),
     ["move", number, side, target] => move_entry(chosen, number, side, target),
     ["label", number, text] => label(chosen, number, text),
     ["resolve", number] => resolve_finding(chosen, None, number),
     ["resolve", "--step", chapter, number] => resolve_finding(chosen, Some(chapter), number),
-    ["accept"] => accept(chosen, false, None),
-    ["accept", "--yes"] => accept(chosen, true, None),
-    ["accept", "--yes", "--run", run] => accept(chosen, true, Some(run)),
+    ["accept", flags @ ..] => match accept_flags(flags) {
+      Some(flags) => accept(chosen, flags),
+      None => Err(String::from(USAGE)),
+    },
     _ => Err(String::from(USAGE)),
   }
 }

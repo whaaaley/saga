@@ -16,11 +16,11 @@ pub(crate) const CHECKPOINTS: &str = ".saga/checkpoints";
 pub(crate) struct State {
   pub(crate) saga: String,
   pub(crate) run: u64,
-  // Only a state from before ids holds the active chapter's number, read once and never written again.
-  #[serde(default, skip_serializing)]
-  pub(crate) chapter: Option<usize>,
   #[serde(default)]
   pub(crate) complete: bool,
+  // The tools config's fingerprint the user last approved, at start or at an Accept.
+  #[serde(default)]
+  pub(crate) config: String,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) entry: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,6 +134,9 @@ pub(crate) struct Attempt {
   pub(crate) work: String,
   // The fingerprint of every entry of the saga when the attempt was issued, so any edit to the work cancels it.
   pub(crate) whole: String,
+  // The tools config's fingerprint the attempt was issued under, so an edit to it while the attempt runs cancels it.
+  #[serde(default)]
+  pub(crate) config: String,
   pub(crate) started: u64,
   pub(crate) supervisor: Identity,
   #[serde(skip_serializing_if = "Option::is_none")]

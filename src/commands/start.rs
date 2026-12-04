@@ -1,6 +1,6 @@
 use crate::*;
 
-pub(crate) fn start(argument: &str, force: bool) -> Outcome {
+pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
   let path = resolve("sagas", argument);
   let name = stem(&path);
   if name.chars().any(|letter| letter.is_whitespace()) {
@@ -14,8 +14,13 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   if replacing && let Ok(old) = read_state(&name) {
     refuse_any(&old)?;
   }
-  if !force && replacing {
-    let old = read_state(&name)?;
+  if replacing {
+    authorize_discard(&name, key)?;
+  }
+  if !force
+    && replacing
+    && let Ok(old) = read_state(&name)
+  {
     if old.saga != path {
       return Err(format!("{} was started from {}; drop it or start with --force", name, old.saga));
     }
@@ -33,7 +38,6 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   let fresh = State {
     saga: path,
     run,
-    chapter: None,
     complete: false,
     entry: None,
     inner: None,
@@ -43,6 +47,7 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     fixing: None,
     attempts: 0,
     checkpoint: None,
+    config: config_fingerprint(),
     passed: Vec::new(),
     held: Vec::new(),
     rounds: Vec::new(),
@@ -60,7 +65,9 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   write_state(&name, &state)?;
   // The old run's keys open nothing now, so its key files go with it.
   if replacing {
+    stop_runners(&name);
     retire_keys(&name);
+    retire_accept_key(&name);
   }
   if replacing {
     record(&name, &[format!("Saga restarted: {}", name)]);
