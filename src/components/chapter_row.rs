@@ -2,8 +2,8 @@
 // findings under it.
 
 use crate::{
-  BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, EYE_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, RED, SPINNER_PATH, Step,
-  StepLabel, TEXT, UNCHECKED_PATH, locked,
+  BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, EYE_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, RED, SPINNER_PATH,
+  Step, StepLabel, TEXT, UNCHECKED_PATH, locked,
 };
 use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::time::Duration;
@@ -21,6 +21,7 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
     Label::Locked => glyph(UNCHECKED_PATH, locked()).into_any_element(),
     Label::Held => glyph(HELD_PATH, rgb(RED).into()).into_any_element(),
     Label::Superseded => glyph(HELD_PATH, locked()).into_any_element(),
+    Label::Blocked => glyph(LOCK_PATH, locked()).into_any_element(),
     Label::Active => glyph(SPINNER_PATH, rgb(BLUE).into())
       .with_animation("spinner", Animation::new(Duration::from_secs(1)).repeat(), |svg, turn| svg.with_transformation(Transformation::rotate(percentage(turn))))
       .into_any_element(),
@@ -34,7 +35,7 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
     Label::Locked => (locked(), locked()),
     Label::Held => (rgb(RED).into(), rgb(RED).into()),
-    Label::Superseded => (locked(), locked()),
+    Label::Superseded | Label::Blocked => (locked(), locked()),
   };
   let mut text = div().flex_1().min_w(px(0.)).text_color(goal).child(chapter.goal.clone());
   if chapter.label == Label::Active {
