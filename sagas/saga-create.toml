@@ -1,0 +1,9 @@
+name = "Create a saga"
+
+[[step]]
+label = "Write the saga"
+saga = "saga-create-write"
+
+[[step]]
+label = "Sign-off"
+saga = "saga-create-sign-off"

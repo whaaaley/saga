@@ -4902,17 +4902,17 @@ mod init {
     "demo",
     "design",
     "feature",
-    "new-saga-sign-off",
-    "new-saga-write",
     "plan",
     "polish",
     "probe",
     "prove",
     "push",
-    "refactor-saga-edit",
-    "refactor-saga-list",
-    "refactor-saga-sign-off",
     "review",
+    "saga-create-sign-off",
+    "saga-create-write",
+    "saga-refactor-edit",
+    "saga-refactor-list",
+    "saga-refactor-sign-off",
     "screens",
     "tdd",
     "try",
@@ -4925,7 +4925,7 @@ mod init {
     "untangle-snapshot",
   ];
 
-  const SAGAS: [&str; 4] = ["new-saga", "refactor-saga", "release", "untangle"];
+  const SAGAS: [&str; 4] = ["release", "saga-create", "saga-refactor", "untangle"];
 
   // Every library file's path, the chapters in name order and then the sagas in name order.
   fn library_paths() -> Vec<String> {

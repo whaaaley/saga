@@ -1,9 +1,0 @@
-name = "New saga"
-
-[[step]]
-label = "Write the saga"
-saga = "new-saga-write"
-
-[[step]]
-label = "Sign-off"
-saga = "new-saga-sign-off"
