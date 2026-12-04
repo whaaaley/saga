@@ -185,6 +185,8 @@ impl Project {
 
   fn command(&self, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_saga"));
+    // A run under saga's own check inherits its markers, which would refuse every write the test makes.
+    command.env_remove("SAGA_CHECK").env_remove("SAGA_STATE");
     command.args(args).current_dir(&self.root).env("XDG_STATE_HOME", self.state_home()).env("XDG_CONFIG_HOME", self.root.join("config-home"));
     command
   }
@@ -4854,7 +4856,7 @@ mod init {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("sagas/{}.toml", name))).unwrap()
   }
 
-  const LIBRARY: [&str; 16] = [
+  const LIBRARY: [&str; 17] = [
     "bugfix",
     "commit",
     "contract",
@@ -4865,6 +4867,7 @@ mod init {
     "polish",
     "probe",
     "prove",
+    "release",
     "review",
     "screens",
     "tdd",
