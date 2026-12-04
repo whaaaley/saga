@@ -254,11 +254,10 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
     for saga in listed(&listing).into_iter().filter(|saga| declares_current_version(project, &saga.name)) {
       let commands = poll_commands(&saga.name);
       let saga_view = view(run(sagas, project, &commands[0]), run(sagas, project, &commands[1]), run(sagas, project, &commands[2]));
-      // Only a saga saga can read is shown; one it refuses is left out rather than drawn as an error.
-      if matches!(saga_view, View::Refused(_)) {
+      let preview = run(sagas, project, &commands[3]);
+      if !shown(&saga_view, &preview) {
         continue;
       }
-      let preview = run(sagas, project, &commands[3]);
       let key = |number: usize| read_key(project, &saga.name, number);
       // A drop request takes the drop key in place of the accept key, since the two never wait at once.
       let accept_key = read_accept_key(project, &saga.name, &preview);

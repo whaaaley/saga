@@ -45,7 +45,7 @@ pub(crate) use components::message::{centered, refused, refused_with_buttons};
 pub(crate) use components::saga_view::saga_view;
 pub(crate) use components::scroll::{FADE_SHARE, Scroll};
 pub(crate) use components::shortcuts::{Shortcut, shortcuts_dialog};
-pub(crate) use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, sign_off_dialog};
+pub(crate) use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, band_buttons, sign_off_dialog};
 pub(crate) use components::status_bar::status_bar;
 pub(crate) use components::switcher::{SwitcherRow, switcher_dialog};
 pub(crate) use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
@@ -378,10 +378,10 @@ impl SagaWindow {
     status_bar(event)
   }
 
-  // The band takes only a sign-off that is not a held step's, which its own row carries, while the dialog takes any.
-  fn sign_off_buttons(&self, band: bool, cx: &mut Context<Self>) -> Option<SignOffButtons> {
+  // A held step's own row carries its buttons, so `unheld_only` leaves it out, while the dialog takes any sign-off.
+  fn sign_off_buttons(&self, unheld_only: bool, cx: &mut Context<Self>) -> Option<SignOffButtons> {
     let (tab, sign_off) = self.shown_sign_off()?;
-    if band && !in_band(&sign_off) {
+    if unheld_only && !unheld(&sign_off) {
       return None;
     }
     let window = cx.entity();
@@ -390,7 +390,6 @@ impl SagaWindow {
       rejectable: sign_off.reject.is_some(),
       busy: self.busy.contains_key(&tab),
       on_press,
-      names: signing_off(&sign_off.waiting),
       title: None,
       labels: button_labels(&sign_off.waiting),
       row: None,
@@ -409,7 +408,6 @@ impl SagaWindow {
         rejectable: sign_off.reject.is_some(),
         busy,
         on_press,
-        names: None,
         title: None,
         labels: button_labels(&sign_off.waiting),
         row: Some(number),
@@ -426,8 +424,9 @@ impl SagaWindow {
       None => (self.empty.clone(), None),
     };
     let mut buttons = self.sign_off_buttons(true, cx);
-    let reason = match self.shown_sign_off() {
-      Some((_, SignOff { waiting: Waiting::Drop(reason), .. })) => Some(reason),
+    let waiting = self.shown_sign_off().map(|(_, sign_off)| sign_off.waiting);
+    let reason = match &waiting {
+      Some(Waiting::Drop(reason)) => Some(reason.clone()),
       _ => None,
     };
     let (status, current, complete, held) = match view {
@@ -440,12 +439,16 @@ impl SagaWindow {
       }
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
+    // Changed work and a complete saga concern the whole saga, so their buttons sit on its header under a line naming it.
+    let signing = match (waiting.as_ref().and_then(header_line), buttons.take_if(|_| reason.is_none())) {
+      (Some(line), Some(taken)) => Some((line, band_buttons(&taken))),
+      _ => None,
+    };
     let mut rows = self.row_buttons(cx);
     // A drop request sits inline on the active step's row, naming the saga it drops and why, never in the band.
     if let (Some(reason), Some(mut taken)) = (&reason, buttons.take_if(|_| reason.is_some())) {
       taken.title = Some(format!("Drop {}: reason \"{}\"", status.name, reason));
       taken.row = Some(active_number(&status, complete));
-      taken.names = None;
       rows.push((active_number(&status, complete), taken));
     }
     let list = step_list(&status.chapters, rows);
@@ -455,11 +458,10 @@ impl SagaWindow {
       total: status.chapters.len(),
       active: active_number(&status, complete),
       mark: active_mark(&status, complete),
-      buttons,
       failure,
       dropping: reason.is_some(),
     };
-    saga_view(header(&status, complete, held, reason.is_some()), area, band_view(band, &self.band))
+    saga_view(header(&status, complete, held, reason.is_some(), signing), area, band_view(band, &self.band))
   }
 }
 

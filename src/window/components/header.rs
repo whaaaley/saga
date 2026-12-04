@@ -55,7 +55,8 @@ pub fn segment_gaps(status: &Status) -> Vec<f32> {
   gaps
 }
 
-pub fn header(status: &Status, complete: bool, held: bool, dropping: bool) -> impl IntoElement {
+// `signing` is a sign-off about the whole saga, its line naming what it decides above its buttons.
+pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, signing: Option<(String, AnyElement)>) -> impl IntoElement {
   let state = if dropping {
     div().text_color(rgb(AMBER)).child("DROP REQUESTED")
   } else if complete {
@@ -71,13 +72,16 @@ pub fn header(status: &Status, complete: bool, held: bool, dropping: bool) -> im
     .gap_1()
     .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(eyebrow(status)))
     .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(status.name.clone()));
-  div()
+  let mut shown = div()
     .flex()
     .flex_col()
     .gap(px(20.))
     .px(px(INSET))
     .pt(px(16.))
     .pb(px(20.))
-    .child(div().flex().justify_between().items_end().child(title).child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)))
-    .child(segments(status, complete))
+    .child(div().flex().justify_between().items_end().child(title).child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)));
+  if let Some((line, buttons)) = signing {
+    shown = shown.child(div().flex().items_center().justify_between().gap_4().child(div().text_color(rgb(AMBER)).child(line)).child(buttons));
+  }
+  shown.child(segments(status, complete))
 }
