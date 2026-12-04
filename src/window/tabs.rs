@@ -237,6 +237,7 @@ pub(crate) struct Project {
   // The last line of the saga's history, with its time in epoch milliseconds.
   pub(crate) event: Option<(u64, String)>,
   pub(crate) sign_off: Option<SignOff>,
+  pub(crate) rows: Vec<(usize, SignOff)>,
   // The first line a failed sign-off button printed, shown until the saga's next poll.
   pub(crate) failure: Option<String>,
 }
@@ -257,7 +258,10 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
       let saga_view = view(run(sagas, project, &commands[0]), run(sagas, project, &commands[1]), run(sagas, project, &commands[2]));
       let preview = run(sagas, project, &commands[3]);
       let key = |number: usize| read_key(project, &saga.name, number);
-      let waiting = sign_off(&saga.name, saga.run, &saga_view, &preview, &key);
+      let waiting = SignOffs {
+        target: sign_off(&saga.name, saga.run, &saga_view, &preview, &key),
+        rows: row_sign_offs(&saga.name, &saga_view, &preview, &key),
+      };
       views.push((saga, previewed(saga_view, &preview), waiting));
     }
     results.push((project.clone(), Ok(views)));
@@ -692,7 +696,7 @@ mod tests {
       held: false,
     };
 
-    let found = notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, None)]))]);
+    let found = notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, SignOffs::default())]))]);
 
     let expected = Seen {
       rounds: vec![(3, 1)],

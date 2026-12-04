@@ -2,7 +2,7 @@
 // dialog, where a ring marks the button Enter runs.
 
 use crate::components::dialog::dialog;
-use crate::{BACKGROUND, BLUE, LINE, MUTED, RED, TEXT};
+use crate::{AMBER, BACKGROUND, BLUE, LINE, MUTED, RED, TEXT};
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
 use std::rc::Rc;
 
@@ -16,14 +16,21 @@ pub struct SignOffButtons {
   pub on_press: Pressed,
   // The band row naming what Accept and Reject act on, when that is not the active step.
   pub names: Option<(usize, String)>,
+  // The held step whose own row carries these buttons, whose Accept takes the waiting color, or none for the band.
+  pub row: Option<usize>,
 }
 
 fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
   let label = if accept { "Accept" } else { "Reject" };
-  let id = (if large { "dialog-button" } else { "band-button" }, usize::from(accept));
+  let id = match (large, buttons.row) {
+    (true, _) => ("dialog-button", usize::from(accept)),
+    (false, Some(number)) => ("row-button", number * 2 + usize::from(accept)),
+    (false, None) => ("band-button", usize::from(accept)),
+  };
+  let accent = if buttons.row.is_some() { AMBER } else { BLUE };
   let mut shown = div().id(id).flex().items_center().justify_center().rounded(px(if large { 8. } else { 6. })).child(label);
   shown = match (accept, large) {
-    (true, _) => shown.bg(rgb(BLUE)).text_color(rgb(BACKGROUND)).font_weight(FontWeight::SEMIBOLD),
+    (true, _) => shown.bg(rgb(accent)).text_color(rgb(BACKGROUND)).font_weight(FontWeight::SEMIBOLD),
     (false, true) => shown.bg(rgb(LINE)).text_color(rgb(TEXT)).font_weight(FontWeight::SEMIBOLD),
     (false, false) => shown.border_1().border_color(rgb(LINE)).text_color(rgb(MUTED)),
   };

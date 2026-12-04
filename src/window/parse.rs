@@ -1028,7 +1028,7 @@ mod tests {
   fn the_list_centers_the_active_row_past_earlier_rows_steps() {
     let chapters = [chapter(Label::Passed, 2), chapter(Label::Active, 1), chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters), 4);
+    assert_eq!(centered_line(&chapters, &[]), 4);
   }
 
   #[test]
@@ -1043,21 +1043,30 @@ mod tests {
   fn an_active_row_outranks_an_earlier_held_one() {
     let chapters = [chapter(Label::Held, 0), chapter(Label::Active, 0), chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters), 2);
+    assert_eq!(centered_line(&chapters, &[]), 2);
+  }
+
+  #[test]
+  fn a_held_row_s_buttons_count_before_the_active_row() {
+    let mut held = chapter(Label::Held, 0);
+    held.number = 2;
+    let chapters = [chapter(Label::Passed, 0), held, chapter(Label::Active, 0)];
+
+    assert_eq!(centered_line(&chapters, &[2]), 4);
   }
 
   #[test]
   fn a_held_saga_centers_its_first_held_row() {
     let chapters = [chapter(Label::Passed, 0), chapter(Label::Held, 0), chapter(Label::Held, 0), chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters), 2);
+    assert_eq!(centered_line(&chapters, &[]), 2);
   }
 
   #[test]
   fn a_complete_saga_centers_its_last_row() {
     let chapters = [chapter(Label::Passed, 3), chapter(Label::Passed, 0)];
 
-    assert_eq!(centered_line(&chapters), 5);
+    assert_eq!(centered_line(&chapters, &[]), 5);
   }
 
   #[test]
