@@ -1,21 +1,26 @@
-use gpui::{
-  Animation, AnimationExt, AnyElement, App, AssetSource, Bounds, Context, FocusHandle, FontFeatures, FontWeight, Hsla, IntoElement, KeyBinding, Render, Rgba, SharedString, Window, WindowBounds, WindowOptions, actions, black, div,
-  ease_in_out, prelude::*, px, relative, rgb, size, svg, white,
-};
+use gpui::{AnyElement, App, AssetSource, Bounds, Context, FocusHandle, FontFeatures, Hsla, IntoElement, KeyBinding, Render, SharedString, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size, white};
 mod components {
+  pub mod band;
   pub mod chapter_row;
   pub mod dialog;
+  pub mod header;
+  pub mod message;
   pub mod scroll;
   pub mod shortcuts;
   pub mod sign_off;
+  pub mod status_bar;
   pub mod switcher;
   pub mod tabs;
 }
 
-use components::chapter_row::{clipped, mark_glyph, mark_meaning, mark_word, row, step_row};
+use components::band::{BandInput, band_view};
+use components::chapter_row::{mark_glyph, mark_meaning, row, step_row};
+use components::header::header;
+use components::message::{centered, refused};
 use components::scroll::{FADE_SHARE, Scroll};
 use components::shortcuts::{Shortcut, shortcuts_dialog};
 use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, band_buttons, sign_off_dialog};
+use components::status_bar::status_bar;
 use components::switcher::{SwitcherRow, switcher_dialog};
 use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
 use serde::{Deserialize, Serialize};
@@ -31,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio, exit};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 actions!(
   saga,
@@ -1241,176 +1246,6 @@ pub(crate) fn locked() -> Hsla {
   white().opacity(0.5)
 }
 
-fn mix(low: u32, high: u32, amount: f32) -> Rgba {
-  let (low, high) = (rgb(low), rgb(high));
-  Rgba {
-    r: low.r + (high.r - low.r) * amount,
-    g: low.g + (high.g - low.g) * amount,
-    b: low.b + (high.b - low.b) * amount,
-    a: 1.,
-  }
-}
-
-fn segments(status: &Status, complete: bool) -> impl IntoElement {
-  let segment = |chapter: &ChapterLine| -> AnyElement {
-    let bar = div().flex_1().h(px(6.)).rounded_full();
-    match (complete, &chapter.label) {
-      (true, _) => bar.bg(rgb(GREEN)).into_any_element(),
-      (false, Label::Passed) => bar.bg(rgb(BLUE)).into_any_element(),
-      (false, Label::Locked) => bar.bg(rgb(LINE)).into_any_element(),
-      (false, Label::Held) => bar.bg(rgb(RED)).into_any_element(),
-      (false, Label::Superseded) => bar.bg(rgb(LINE)).into_any_element(),
-      (false, Label::Active) => bar
-        .with_animation(("pulse", chapter.number), Animation::new(Duration::from_millis(1500)).repeat(), |bar, turn| {
-          let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
-          bar.bg(mix(PULSE_LOW, BLUE, ease_in_out(rise)))
-        })
-        .into_any_element(),
-    }
-  };
-  let gaps = segment_gaps(status);
-  let mut bar = div().flex();
-  for (index, chapter) in status.chapters.iter().enumerate() {
-    if index > 0 {
-      bar = bar.child(div().w(px(gaps[index - 1])));
-    }
-    bar = bar.child(segment(chapter));
-  }
-  bar
-}
-
-// The gap before each segment after the first, wider where a new group starts.
-fn segment_gaps(status: &Status) -> Vec<f32> {
-  let mut gaps = Vec::new();
-  for chapter in status.chapters.iter().skip(1) {
-    if chapter.group.is_some() {
-      gaps.push(GROUP_GAP);
-    } else {
-      gaps.push(SEGMENT_GAP);
-    }
-  }
-  gaps
-}
-
-fn header(status: &Status, complete: bool, held: bool) -> impl IntoElement {
-  let state = if complete {
-    div().text_color(rgb(GREEN)).child("COMPLETE")
-  } else if held {
-    div().text_color(rgb(RED)).child("HELD")
-  } else {
-    div().text_color(rgb(MUTED)).child("IN PROGRESS")
-  };
-  let title = div()
-    .flex()
-    .flex_col()
-    .gap_1()
-    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(eyebrow(status)))
-    .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(status.name.clone()));
-  div()
-    .flex()
-    .flex_col()
-    .gap(px(20.))
-    .px(px(INSET))
-    .pt(px(16.))
-    .pb(px(20.))
-    .child(div().flex().justify_between().items_end().child(title).child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)))
-    .child(segments(status, complete))
-}
-
-struct BandInput<'a> {
-  current: Option<&'a Current>,
-  total: usize,
-  active: usize,
-  mark: Option<Mark>,
-  buttons: Option<SignOffButtons>,
-  failure: Option<String>,
-}
-
-fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
-  let BandInput {
-    current,
-    total,
-    active,
-    mark,
-    buttons,
-    failure,
-  } = input;
-  let mut listed = band(current, total);
-  if let Some(failure) = failure {
-    listed.push((String::from("dirty"), failure));
-  }
-  let rows = listed.into_iter().enumerate().map(|(index, (label, value))| {
-    let marked = match mark {
-      Some(mark) if label == "check" => Some(mark),
-      _ => None,
-    };
-    let (label_color, value_color) = match label.as_str() {
-      "dirty" => (rgb(RED), rgb(RED)),
-      "state" => (rgb(GREEN), rgb(GREEN)),
-      _ => (rgb(MUTED), rgb(TEXT)),
-    };
-    let shown_number = if index == 0 && current.is_some() { active.to_string() } else { String::new() };
-    div()
-      .w_full()
-      .flex()
-      .gap(px(COLUMN_GAP))
-      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(label)))
-      .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(rgb(BLUE)).child(shown_number))
-      .child(mark_glyph(marked, GLYPH_SIZE))
-      .child(div().flex_1().min_w(px(0.)).text_color(value_color).child(match marked {
-        Some(mark) => format!("{}: {}", mark_word(mark), value),
-        None => value,
-      }))
-  });
-  let rows = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(8.)).children(rows);
-  let mut content = div().w_full().flex().gap(px(COLUMN_GAP)).px(px(INSET)).py(px(16.)).max_h_full().child(rows);
-  if let Some(buttons) = buttons {
-    content = content.child(band_buttons(&buttons));
-  }
-  scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(black().opacity(0.25)).border_t_1().border_color(rgb(LINE))
-}
-
-// A refusal's first line is its message, and any lines after it are command output, such as a parse error's pointer,
-// which only reads right left-aligned as printed.
-fn headline(reason: &str) -> (String, Option<String>) {
-  match reason.split_once('\n') {
-    Some((first, rest)) => (first.to_string(), Some(rest.to_string())),
-    None => (reason.to_string(), None),
-  }
-}
-
-fn refused(reason: &str) -> AnyElement {
-  let (message, detail) = headline(reason);
-  let Some(detail) = detail else { return centered(WARNING_PATH, RED, message) };
-  div()
-    .flex_1()
-    .flex()
-    .flex_col()
-    .items_center()
-    .justify_center()
-    .gap_4()
-    .px(px(INSET))
-    .child(svg().path(String::from(WARNING_PATH)).size(px(32.)).text_color(rgb(RED)))
-    .child(div().max_w(px(560.)).text_center().text_color(rgb(MUTED)).child(message))
-    // A proportional face shifts a parse error's pointer off the column it marks, so the detail keeps a monospace one.
-    .child(div().max_w(px(560.)).font_family("monospace").text_color(rgb(MUTED)).child(detail))
-    .into_any_element()
-}
-
-fn centered(path: &str, color: u32, message: String) -> AnyElement {
-  div()
-    .flex_1()
-    .flex()
-    .flex_col()
-    .items_center()
-    .justify_center()
-    .gap_4()
-    .px(px(INSET))
-    .child(svg().path(String::from(path)).size(px(32.)).text_color(rgb(color)))
-    .child(div().max_w(px(420.)).text_center().text_color(rgb(MUTED)).child(message))
-    .into_any_element()
-}
-
 fn shortcuts() -> Vec<Shortcut> {
   let listed = [
     ("Ctrl+H", "Show the tab to the left"),
@@ -1674,30 +1509,13 @@ impl SagaWindow {
     })
   }
 
-  // The text sits 1px low in the box, since centering counts the descenders and the eye centers the capitals.
   fn status_bar(&self) -> AnyElement {
-    let mut bar = div()
-      .flex()
-      .flex_none()
-      .items_center()
-      .gap_2()
-      .h(px(28.))
-      .px_3()
-      .pt(px(1.))
-      .text_size(px(11.))
-      .line_height(px(16.))
-      .border_t_1()
-      .border_color(rgb(LINE));
-    if let Some(Project { event: Some((at, event)), .. }) = self.shown_state() {
-      let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
-      bar = bar
-        .child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(BLUE)))
-        .child(div().flex_1().min_w(px(0.)).truncate().child(event.clone()))
-        .child(div().flex_none().text_color(rgb(MUTED)).child(ago(now.saturating_sub(at) / 1000)));
-    } else {
-      bar = bar.child(div().text_color(rgb(MUTED)).child("No events yet"));
-    }
-    bar.into_any_element()
+    let shown = self.shown_state();
+    let event = match &shown {
+      Some(Project { event: Some(event), .. }) => Some(event),
+      _ => None,
+    };
+    status_bar(event)
   }
 
   fn sign_off_buttons(&self, cx: &mut Context<Self>) -> Option<SignOffButtons> {
@@ -2190,6 +2008,9 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+  use crate::components::header::segment_gaps;
+  use crate::components::message::headline;
+
   fn tab(project: &str, saga: &str) -> super::SagaTab {
     super::SagaTab {
       project: std::path::PathBuf::from(project),
@@ -2205,12 +2026,12 @@ mod tests {
   fn a_refusal_s_first_line_is_its_message_and_the_rest_its_detail() {
     let reason = "saga: bad saga: TOML parse error\n    |\n342 | [[chapter]]";
 
-    assert_eq!(super::headline(reason), (String::from("saga: bad saga: TOML parse error"), Some(String::from("    |\n342 | [[chapter]]"))));
+    assert_eq!(headline(reason), (String::from("saga: bad saga: TOML parse error"), Some(String::from("    |\n342 | [[chapter]]"))));
   }
 
   #[test]
   fn a_one_line_refusal_has_no_detail() {
-    assert_eq!(super::headline("no saga is started"), (String::from("no saga is started"), None));
+    assert_eq!(headline("no saga is started"), (String::from("no saga is started"), None));
   }
 
   #[test]
