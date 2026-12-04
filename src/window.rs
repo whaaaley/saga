@@ -1063,6 +1063,7 @@ const HELD_PATH: &str = "held.svg";
 const GATE_PATH: &str = "gate.svg";
 const FREE_FORM_PATH: &str = "free-form.svg";
 const MARK_SIZE: f32 = 14.;
+const MARK_COLUMN: f32 = 84.;
 const INSET: f32 = 32.;
 const LABEL_WIDTH: f32 = 120.;
 const COLUMN_GAP: f32 = 12.;
@@ -1193,11 +1194,11 @@ fn segment_gaps(status: &Status) -> Vec<f32> {
 
 fn header(status: &Status, complete: bool, held: bool) -> impl IntoElement {
   let state = if complete {
-    div().text_color(rgb(GREEN)).child("complete")
+    div().text_color(rgb(GREEN)).child("COMPLETE")
   } else if held {
-    div().text_color(rgb(RED)).child("held")
+    div().text_color(rgb(RED)).child("HELD")
   } else {
-    div().text_color(rgb(MUTED)).child("in progress")
+    div().text_color(rgb(MUTED)).child("IN PROGRESS")
   };
   let title = div()
     .flex()
@@ -1212,7 +1213,7 @@ fn header(status: &Status, complete: bool, held: bool) -> impl IntoElement {
     .px(px(INSET))
     .pt(px(16.))
     .pb(px(20.))
-    .child(div().flex().justify_between().items_end().child(title).child(state.text_size(px(14.))))
+    .child(div().flex().justify_between().items_end().child(title).child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)))
     .child(segments(status, complete))
 }
 
@@ -1284,54 +1285,42 @@ fn row(chapter: &ChapterLine) -> AnyElement {
     .child(icon(chapter))
     .child(text)
     .child(div().flex_none().text_color(rgb(MUTED)).child(rounds))
-    .child(mark_glyph(chapter.mark, chapter.number));
+    .child(mark_column(chapter.mark));
   let steps = chapter.steps.iter().map(step_row);
   div().flex().flex_col().child(line).children(steps).into_any_element()
 }
 
-// A hover label naming what a chapter's mark means, so the icon reads without the legend.
-struct MarkTip(SharedString);
-
-impl Render for MarkTip {
-  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-    div()
-      .px_2()
-      .py_1()
-      .rounded(px(6.))
-      .bg(rgb(SURFACE))
-      .border_1()
-      .border_color(rgb(LINE))
-      .text_size(px(12.))
-      .text_color(rgb(TEXT))
-      .child(self.0.clone())
-  }
-}
-
-// `place` tells each row's mark apart, since a hover label hangs on an element with its own id.
-fn mark_glyph(mark: Option<Mark>, place: usize) -> AnyElement {
+// `size` is the shape's box, small at a row's end and at the state icons' size in the band.
+fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   let Some(mark) = mark else { return div().flex_none().size(px(ICON_SIZE)).into_any_element() };
   let path = match mark {
     Mark::Gate => GATE_PATH,
     Mark::FreeForm => FREE_FORM_PATH,
   };
-  let tip = SharedString::from(mark_meaning(mark));
-  let glyph = svg().path(String::from(path)).size(px(MARK_SIZE)).text_color(rgb(MUTED));
+  let glyph = svg().path(String::from(path)).size(px(size)).text_color(rgb(MUTED));
+  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
+}
+
+// A row's mark with its word beside it, in a column wide enough for either word so every mark lines up.
+fn mark_column(mark: Option<Mark>) -> AnyElement {
+  let word = mark.map(mark_word).unwrap_or_default();
+  let label = div().text_size(px(12.)).text_color(rgb(MUTED)).child(word);
   div()
-    .id(("mark", place))
     .flex_none()
-    .size(px(ICON_SIZE))
+    .w(px(MARK_COLUMN))
+    .h(px(ICON_SIZE))
     .flex()
     .items_center()
-    .justify_center()
-    .child(glyph)
-    .tooltip(move |_, cx| cx.new(|_| MarkTip(tip.clone())).into())
+    .gap_1()
+    .child(mark_glyph(mark, MARK_SIZE))
+    .child(label)
     .into_any_element()
 }
 
 fn mark_meaning(mark: Mark) -> &'static str {
   match mark {
     Mark::Gate => "Gate: a check saga runs itself passes the chapter",
-    Mark::FreeForm => "Review: the chapter rests on a verdict someone records",
+    Mark::FreeForm => "Free-form: the chapter rests on a verdict someone records",
   }
 }
 
@@ -1406,7 +1395,7 @@ fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .gap(px(COLUMN_GAP))
       .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(label)))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(rgb(BLUE)).child(shown_number))
-      .child(mark_glyph(marked, 0))
+      .child(mark_glyph(marked, GLYPH_SIZE))
       .child(div().flex_1().min_w(px(0.)).text_color(value_color).child(match marked {
         Some(mark) => format!("{}: {}", mark_word(mark), value),
         None => value,
@@ -1488,8 +1477,8 @@ fn shortcuts() -> Vec<Shortcut> {
 
 fn legend() -> Vec<(AnyElement, String)> {
   vec![
-    (mark_glyph(Some(Mark::Gate), 0), String::from(mark_meaning(Mark::Gate))),
-    (mark_glyph(Some(Mark::FreeForm), 1), String::from(mark_meaning(Mark::FreeForm))),
+    (mark_glyph(Some(Mark::Gate), MARK_SIZE), String::from(mark_meaning(Mark::Gate))),
+    (mark_glyph(Some(Mark::FreeForm), MARK_SIZE), String::from(mark_meaning(Mark::FreeForm))),
   ]
 }
 
