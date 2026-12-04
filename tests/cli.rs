@@ -88,7 +88,7 @@ impl Project {
     fs::create_dir_all(root.join("sagas")).unwrap();
     let project = Project { root };
     project.write_reviewer();
-    project.write("config-home/saga/tools.config.json", "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
+    project.write("tools.config.json", "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
     project
   }
 
@@ -7121,12 +7121,7 @@ mod gates {
   mod reviewer {
     use super::*;
 
-    const CONFIG: &str = "config-home/saga/tools.config.json";
-
-    // The config file path as the refusal prints it.
-    fn config_path(project: &Project) -> String {
-      project.root.join(CONFIG).display().to_string()
-    }
+    const CONFIG: &str = "tools.config.json";
 
     #[test]
     fn a_saga_file_naming_a_reviewer_is_invalid() {
@@ -7155,14 +7150,15 @@ mod gates {
     }
 
     #[test]
-    fn the_reviewer_is_read_from_home_when_xdg_config_home_is_unset() {
+    fn the_reviewer_is_read_from_the_project_folder_not_the_user_config() {
       let project = started("reviewed", REVIEWED);
-      project.write("home/.config/saga/tools.config.json", "{ \"saga\": { \"reviewer\": \"cat > /dev/null; echo approve\" } }");
+      project.write("config-home/saga/tools.config.json", "{ \"saga\": { \"reviewer\": \"cat > /dev/null; echo approve\" } }");
+      project.write(CONFIG, "{ \"saga\": { \"reviewer\": \"cat > /dev/null; printf 'reject\\\\n1. a.rs:1: wrong\\\\n'\" } }");
 
-      let output = project.command(&["review"]).env_remove("XDG_CONFIG_HOME").env("HOME", project.root.join("home")).output().unwrap();
+      let run = project.saga(&["review"]);
 
-      assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
-      assert!(status_line(&project, 2).starts_with("  active"), "{}", status_line(&project, 2));
+      assert_eq!(run.code, 1, "{}", run.text);
+      assert!(status_line(&project, 2).starts_with("  locked"), "{}", status_line(&project, 2));
     }
 
     #[test]
@@ -7232,7 +7228,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: no reviewer set: add saga.reviewer to {}\n", config_path(&project))), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: no reviewer set: add saga.reviewer to {}\n", CONFIG)), "{}", run.text);
       assert!(!project.read(".saga/state/reviewed.toml").contains("running"));
     }
 
@@ -7277,7 +7273,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
     }
 
     #[test]
@@ -7288,7 +7284,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
     }
 
     #[test]
@@ -7299,7 +7295,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
     }
 
     #[test]
@@ -7310,7 +7306,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
     }
 
     #[test]
@@ -7321,7 +7317,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
     }
 
     #[test]
@@ -7332,7 +7328,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
     }
 
     #[test]
@@ -7343,7 +7339,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
     }
 
     #[test]
@@ -7366,7 +7362,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
     }
 
     #[test]
@@ -7378,18 +7374,7 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", config_path(&project))), "{}", run.text);
-    }
-
-    #[test]
-    fn with_neither_config_home_nor_home_set_review_exits_2() {
-      let project = started("reviewed", REVIEWED);
-
-      let output = project.command(&["review"]).env_remove("XDG_CONFIG_HOME").env_remove("HOME").output().unwrap();
-
-      let stderr = String::from_utf8_lossy(&output.stderr);
-      assert_eq!(output.status.code(), Some(2));
-      assert!(stderr.starts_with("saga: no reviewer set: set XDG_CONFIG_HOME\n"), "{}", stderr);
+      assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
     }
   }
 }

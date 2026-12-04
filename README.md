@@ -76,11 +76,15 @@ An agent review gate is an `agent` step, `check = { kind = "agent" }`.
 }
 ```
 
-- The tools config is `$XDG_CONFIG_HOME/saga/tools.config.json`, or `$HOME/.config/saga/tools.config.json` when that variable is unset, a JSON object whose `saga` object holds `reviewer`, a command saga runs through `sh -c` in the project folder.
-- saga reads the reviewer from there alone: a saga file holding `reviewer` is invalid as any unknown key is, and no project file or environment variable names one.
+- The tools config is `tools.config.json` in the project folder, the folder saga runs from, beside any other tool's settings there, a JSON object whose `saga` object holds `reviewer`, a command saga runs through `sh -c` in that folder, so the project's file chooses the command `saga review` runs.
+- saga reads the reviewer from there alone: a saga file holding `reviewer` is invalid as any unknown key is, and no user config folder or environment variable names one.
 - The reviewer reads its brief on standard input, the brief's last line reading `unlock id: <id>`, and either runs `saga unlock` with that id or prints its reply on standard output, ending with a line holding only `approve`, or a line holding only `reject` or `escalate` followed by its findings or reason; when it exits with no unlock landed, saga presents the id with the last such answer in its output once that output ends, or `OUTPUT_GRACE`, set in `src/main.rs`, after the exit when a child it left still holds the output open, and with `escalate` and `the reviewer gave no answer` when it printed none.
-- A reviewer such as `codex exec resume <session-id> -` keeps one agent session across reviews, so each review reads the ones before it.
-- `saga review` exits 2 before issuing any id with `no reviewer set: add saga.reviewer to <path>` when the tools config file does not exist, has no `saga` key, its `saga` object has no `reviewer` key, or `reviewer` holds only whitespace; with `cannot read <path>: <reason>` when the file cannot be read for any other reason, is not valid JSON, is not an object, or holds a `saga` that is not an object or a `reviewer` that is not a string; and with `no reviewer set: set XDG_CONFIG_HOME` when neither `XDG_CONFIG_HOME` nor `HOME` is set.
+- Each of these reviewers reads the brief on standard input and prints its reply:
+  - Claude Code: `claude -p`.
+  - Codex, resuming a kept session so each review reads the ones before it: `codex exec resume <session-id> -`.
+  - Gemini CLI, which answers once and exits when its input is piped: `gemini`.
+  - opencode, handed the brief as its message: `opencode run "$(cat)"`.
+- `saga review` exits 2 before issuing any id with `no reviewer set: add saga.reviewer to <path>` when the tools config file does not exist, has no `saga` key, its `saga` object has no `reviewer` key, or `reviewer` holds only whitespace; with `cannot read <path>: <reason>` when the file cannot be read for any other reason, is not valid JSON, is not an object, or holds a `saga` that is not an object or a `reviewer` that is not a string.
 
 A user gate is a `user` step, `check = { kind = "user" }`, and every step saga holds becomes one, whatever held it: the user's Accept or Reject in the window runs the unlock with a key only the window can read.
 
