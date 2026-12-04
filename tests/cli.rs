@@ -5530,6 +5530,22 @@ mod fingerprints {
   }
 
   #[test]
+  fn another_sagas_sealed_state_copied_over_this_one_is_refused() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("sagas/other.toml", RUN);
+    project.saga(&["start", "other"]);
+    let other = project.read(".saga/state/other.toml");
+    project.write(".saga/state/run.toml", &other.replace("sagas/other.toml", "sagas/run.toml"));
+    project.write(".saga/state/run.toml", &other);
+
+    let run = project.saga(&["current", "--saga", "run"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("state for run was changed outside saga"), "{}", run.text);
+  }
+
+  #[test]
   fn a_recovery_key_binds_the_exact_bytes_not_their_text() {
     let project = Project::new();
     passed_step(&project);

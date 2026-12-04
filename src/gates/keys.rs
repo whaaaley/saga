@@ -226,7 +226,7 @@ pub(crate) fn publish_accept_key(name: &str, binding: &str) -> Result<(), String
   file.write_all(id.as_bytes()).map_err(|error| error.to_string())?;
   file.sync_all().map_err(|error| error.to_string())?;
   let record = format!("{}\n{}\n", hash_key(&id), binding);
-  write_file(&accept_record_path(name), &sealed(&record)?)?;
+  write_file(&accept_record_path(name), &sealed(Sealed::Accept, name, &record)?)?;
   fs::rename(&temporary, &path).map_err(|error| format!("cannot write {}: {}", path.display(), error))
 }
 
@@ -235,7 +235,7 @@ pub(crate) fn publish_accept_key(name: &str, binding: &str) -> Result<(), String
 pub(crate) fn take_accept_key(name: &str, key: &str, binding: &str) -> Result<(), String> {
   let opens_nothing = String::from("that accept key opens nothing here: accept in the window");
   let Ok(bytes) = fs::read(accept_record_path(name)) else { return Err(opens_nothing) };
-  let Ok(record) = unseal(name, &bytes) else { return Err(opens_nothing) };
+  let Ok(record) = unseal(Sealed::Accept, name, &bytes) else { return Err(opens_nothing) };
   let mut lines = record.lines();
   let (Some(hash), Some(bound)) = (lines.next(), lines.next()) else { return Err(opens_nothing) };
   if hash_key(key.trim()) != hash {

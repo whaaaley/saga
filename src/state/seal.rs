@@ -36,21 +36,35 @@ fn secret() -> Result<Vec<u8>, String> {
   Ok(text.into_bytes())
 }
 
-fn seal_of(secret: &[u8], body: &str) -> Result<Hmac<sha2::Sha256>, String> {
+// What a sealed file is: its kind and its saga, both under the seal, so no sealed file passes for another.
+#[derive(Clone, Copy)]
+pub(crate) enum Sealed {
+  State,
+  Runners,
+  Accept,
+}
+
+fn seal_of(secret: &[u8], kind: Sealed, name: &str, body: &str) -> Result<Hmac<sha2::Sha256>, String> {
+  let kind = match kind {
+    Sealed::State => "state",
+    Sealed::Runners => "runners",
+    Sealed::Accept => "accept",
+  };
   let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret).map_err(|error| error.to_string())?;
+  mac.update(hash_fields(&[String::from(kind), String::from(name)]).as_bytes());
   mac.update(body.as_bytes());
   Ok(mac)
 }
 
 // A state's text with its seal as the first line.
-pub(crate) fn sealed(body: &str) -> Result<String, String> {
-  let tag: String = seal_of(&secret()?, body)?.finalize().into_bytes().iter().map(|byte| format!("{:02x}", byte)).collect();
+pub(crate) fn sealed(kind: Sealed, name: &str, body: &str) -> Result<String, String> {
+  let tag: String = seal_of(&secret()?, kind, name, body)?.finalize().into_bytes().iter().map(|byte| format!("{:02x}", byte)).collect();
   Ok(format!("{}{}\n{}", SEAL_PREFIX, tag, body))
 }
 
 // A state's body once its seal checks, refusing a state with no seal as written by an older saga and one whose seal
 // fails as changed outside saga.
-pub(crate) fn unseal(name: &str, bytes: &[u8]) -> Result<String, String> {
+pub(crate) fn unseal(kind: Sealed, name: &str, bytes: &[u8]) -> Result<String, String> {
   let older = format!("state for {} was written by an older saga: run saga drop --force {} and start it again", name, name);
   let changed = format!("state for {} was changed outside saga: run saga drop --force {} and start it again", name, name);
   let Ok(text) = std::str::from_utf8(bytes) else { return Err(changed) };
@@ -59,7 +73,7 @@ pub(crate) fn unseal(name: &str, bytes: &[u8]) -> Result<String, String> {
   let Some(expected) = (0..tag.len()).step_by(2).map(|at| tag.get(at..at + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok())).collect::<Option<Vec<u8>>>() else {
     return Err(changed);
   };
-  if seal_of(&secret()?, body)?.verify_slice(&expected).is_err() {
+  if seal_of(&secret()?, kind, name, body)?.verify_slice(&expected).is_err() {
     return Err(changed);
   }
   Ok(body.to_string())
