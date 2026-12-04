@@ -1,13 +1,13 @@
 name = "UI tweak"
 
-[[chapter]]
+[[step]]
 saga = "tweak"
 
-[[chapter]]
+[[step]]
 saga = "screens"
 
-[[chapter]]
+[[step]]
 saga = "demo"
 
-[[chapter]]
+[[step]]
 saga = "commit"

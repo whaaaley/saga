@@ -1,10 +1,10 @@
 name = "Feature"
 
-[[chapter]]
+[[step]]
 saga = "contract"
 
-[[chapter]]
+[[step]]
 saga = "tdd"
 
-[[chapter]]
+[[step]]
 saga = "commit"

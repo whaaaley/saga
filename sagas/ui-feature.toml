@@ -1,19 +1,19 @@
 name = "UI feature"
 
-[[chapter]]
+[[step]]
 saga = "design"
 
-[[chapter]]
+[[step]]
 saga = "contract"
 
-[[chapter]]
+[[step]]
 saga = "tdd"
 
-[[chapter]]
+[[step]]
 saga = "screens"
 
-[[chapter]]
+[[step]]
 saga = "demo"
 
-[[chapter]]
+[[step]]
 saga = "commit"

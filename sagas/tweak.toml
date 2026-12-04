@@ -1,9 +1,9 @@
 name = "Tweak"
 
-[[chapter]]
+[[step]]
 goal = "Make the small change, adding no command, flag or contract, until format, lint and tests pass"
 check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
-[[chapter]]
+[[step]]
 goal = "Review the change with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
 check = { kind = "verdict" }

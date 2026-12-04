@@ -1,10 +1,10 @@
 name = "Design"
 
-[[chapter]]
+[[step]]
 goal = "Draw the change in pen into .saga/design/, one frame per state the user will see"
 check = { kind = "command", run = "test -n \"$(find .saga/design -newer \"$SAGA_STATE\" -type f -print -quit)\"" }
 
-[[chapter]]
+[[step]]
 goal = "Show the user the design, then run saga advance, which holds this chapter for the user's own verdict, with no reviewer standing in"
 check = { kind = "verdict" }
 by = "user"

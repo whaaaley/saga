@@ -1,17 +1,17 @@
 name = "Test-driven"
 
-[[chapter]]
+[[step]]
 goal = "Write tests for the behavior as README.md states it, formatted and lint-clean, which fail until it exists"
 check = { kind = "command", run = "scripts/check lint && ! scripts/check test" }
 
-[[chapter]]
+[[step]]
 goal = "Review the tests with one reviewer, back and forth, until it comes back clean"
 check = { kind = "verdict" }
 
-[[chapter]]
+[[step]]
 goal = "Implement the behavior until format, lint and tests pass"
 check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
-[[chapter]]
+[[step]]
 goal = "Review the implementation with one reviewer, back and forth, until it comes back clean"
 check = { kind = "verdict" }
