@@ -1,21 +1,28 @@
 // A centered icon and message in place of the list, for a saga that is missing, not started or refused.
 
 use crate::components::sign_off::{SignOffButtons, band_buttons};
-use crate::{INSET, MUTED, RED, WARNING_PATH};
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px, rgb, svg};
+use crate::{INSET, MUTED, RED, SURFACE, WARNING_PATH};
+use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, rgb, svg};
 
-// A refusal's first line is its message, and any lines after it are command output, such as a parse error's pointer,
-// which only reads right left-aligned as printed.
-pub fn headline(reason: &str) -> (String, Option<String>) {
-  match reason.split_once('\n') {
-    Some((first, rest)) => (first.to_string(), Some(rest.to_string())),
-    None => (reason.to_string(), None),
-  }
+// A refusal's lines as saga printed them, each kept whole with its leading spaces, so a parse error's pointer stays
+// under the column it marks.
+pub fn printed_lines(reason: &str) -> Vec<String> {
+  reason.trim_end_matches('\n').lines().map(String::from).collect()
 }
 
 pub fn refused(reason: &str) -> AnyElement {
-  let (message, detail) = headline(reason);
-  let Some(detail) = detail else { return centered(WARNING_PATH, RED, message) };
+  let lines = printed_lines(reason).into_iter().map(|line| div().whitespace_nowrap().child(line));
+  let printed = div()
+    .id("refusal")
+    .max_w_full()
+    .overflow_x_scroll()
+    .p_4()
+    .rounded_md()
+    .bg(rgb(SURFACE))
+    .font_family("monospace")
+    .text_size(px(13.))
+    .text_color(rgb(MUTED))
+    .children(lines);
   div()
     .flex_1()
     .flex()
@@ -25,9 +32,7 @@ pub fn refused(reason: &str) -> AnyElement {
     .gap_4()
     .px(px(INSET))
     .child(svg().path(String::from(WARNING_PATH)).size(px(32.)).text_color(rgb(RED)))
-    .child(div().max_w(px(560.)).text_center().text_color(rgb(MUTED)).child(message))
-    // A proportional face shifts a parse error's pointer off the column it marks, so the detail keeps a monospace one.
-    .child(div().max_w(px(560.)).font_family("monospace").text_color(rgb(MUTED)).child(detail))
+    .child(printed)
     .into_any_element()
 }
 
