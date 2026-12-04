@@ -12,13 +12,13 @@ Saga resolves saga names, includes and its state from the working directory, so 
 Start a project's library with `saga init`, then `saga start <saga>`
 `init` copies the library's chapters into `chapters/` and its sagas into `sagas/`, never overwriting a file already there
 
-Add work as one labelled chapter naming it, then the library chapter carrying its method, as `saga add --after 4 '{ label = "Search", goal = "Write search into README.md as the contract", check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" } }'`, its review with `saga add --after 5 '{ goal = "Review the search contract with one reviewer, back and forth, until it comes back clean", check = { kind = "verdict" } }'`, then `saga add --after 6 '{ saga = "tdd" }'`
+Add work as one labelled chapter naming it, then the library chapter carrying its method, as `saga add --after 4 '{ label = "Search", goal = "Write search into README.md as the contract", check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" } }'`, its review with `saga add --after 5 '{ goal = "Review the search contract with one reviewer, back and forth, until it comes back clean", check = { kind = "agent" } }'`, then `saga add --after 6 '{ saga = "tdd" }'`
 A library chapter's goals are generic, so a bare list of to-dos names the work but drops the failing tests and reviewer loops the include brings
 
 Pick the included chapter by the kind of work, from the names in `chapters/`: `feature` or `tdd` after a contract for new behavior, `bugfix` for a reported bug, `tweak` for a small change, `ui-feature` or `ui-tweak` for work the user sees, `plan` for a design decision
 Each one encodes the order and reviews its kind of work needs, so a hand-written sequence skips the step that kind most often gets wrong
 
-Add a review step, `check = { kind = "verdict" }`, after any hand-written step the library does not cover
+Add an agent review step, `check = { kind = "agent" }`, after any hand-written step the library does not cover, and a `check = { kind = "user" }` step where the user must sign off
 Only a reviewer's verdict catches what a check cannot run, so work with no review passes on the agent's word alone
 
 Gate a step on a command that proves its goal, adding `output` where what it prints is the proof, as `check = { kind = "command", run = "grep -c TODO src/main.rs", expect = "fail", output = "0" }`
@@ -42,7 +42,7 @@ Review refuses while a finding is open, and a resolve on an unfixed finding send
 Work and advance each fix a rejected review prints, when the step holds `on_dirty`, until the `next:` line asks for review again
 The steps prove the fix before the reviewer sees it, and review refuses until the last one passes
 
-Let saga hold a step it cannot pass, `by = "user"` or failed too often, and work on from the next step it prints
+Let saga hold a step it cannot pass, a `user` step or one failed too often, and work on from the next step it prints
 Held steps exist so a loop never waits on the user, and stopping to ask stalls every step after it
 
 Skip a check gate blocked on the user's decision by running `saga advance` until saga holds it, and leave a review gate that needs the user to the reviewer, which escalates it with its own key

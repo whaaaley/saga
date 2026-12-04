@@ -6,4 +6,4 @@ check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" }
 
 [[step]]
 goal = "Review README.md with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
-check = { kind = "verdict" }
+check = { kind = "agent" }

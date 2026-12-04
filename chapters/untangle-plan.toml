@@ -6,4 +6,4 @@ check = { kind = "command", run = "test .saga/untangle.md -nt $SAGA_STATE && awk
 
 [[step]]
 goal = "Review the split plan with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each planned commit one feature or fix that builds on its own"
-check = { kind = "verdict" }
+check = { kind = "agent" }

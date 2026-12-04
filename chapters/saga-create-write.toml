@@ -8,4 +8,4 @@ check = { kind = "command", run = "test .saga/saga-create.toml -nt \"$SAGA_STATE
 [[step]]
 goal = "Review the saga file with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each chapter one goal whose gate fails until that goal is met"
 # Why: a second reader catches a chapter whose gate would pass before its goal is met.
-check = { kind = "verdict" }
+check = { kind = "agent" }

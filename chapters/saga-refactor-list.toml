@@ -8,4 +8,4 @@ check = { kind = "command", run = "test .saga/saga-refactor.md -nt \"$SAGA_STATE
 [[step]]
 goal = "Review the list with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
 # Why: a second reader catches a change that loses a chapter's intent before it is made.
-check = { kind = "verdict" }
+check = { kind = "agent" }

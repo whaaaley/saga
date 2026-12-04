@@ -6,4 +6,4 @@ check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
 [[step]]
 goal = "Review the change with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
-check = { kind = "verdict" }
+check = { kind = "agent" }

@@ -6,4 +6,4 @@ check = { kind = "command", run = "[ \"$(git rev-parse untangle-replay^{tree})\"
 
 [[step]]
 goal = "Review the replayed commits with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each commit matching its planned entry and building and testing on its own"
-check = { kind = "verdict" }
+check = { kind = "agent" }

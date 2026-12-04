@@ -238,8 +238,8 @@ fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
     let mut words = line.rsplitn(3, ' ');
     let (Some(mark), Some(number)) = (words.next(), words.next()) else { continue };
     let mark = match mark {
-      "check" => Mark::Check,
-      "review" => Mark::Review,
+      "command" => Mark::Check,
+      "agent" => Mark::Review,
       "user" => Mark::User,
       _ => continue,
     };
@@ -1338,11 +1338,11 @@ const SEARCH_PATH: &str = "search.svg";
 const HELD_PATH: &str = "held.svg";
 const LOCK_PATH: &str = "lock.svg";
 const GATE_PATH: &str = "gate.svg";
-const EYE_PATH: &str = "eye.svg";
+const ROBOT_PATH: &str = "robot.svg";
 const PERSON_PATH: &str = "person.svg";
 const BELL_PATH: &str = "bell.svg";
 const MARK_SIZE: f32 = 14.;
-const MARK_COLUMN: f32 = 96.;
+const MARK_COLUMN: f32 = 136.;
 const INSET: f32 = 32.;
 const LABEL_WIDTH: f32 = 120.;
 const COLUMN_GAP: f32 = 12.;
@@ -1381,8 +1381,8 @@ const LOCK_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" vi
 // A shield, for a chapter whose check saga runs itself.
 const BELL_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M4.5 12.5 V8 C4.5 5.5 6.5 3.5 9 3.5 C11.5 3.5 13.5 5.5 13.5 8 V12.5 L15 14 H3 Z M7.5 15.5 C7.8 16.3 8.4 16.75 9 16.75 C9.6 16.75 10.2 16.3 10.5 15.5" stroke="white" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5"/></svg>"#;
 const GATE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M9 1.75 L15 4 V8.5 C15 12.25 12.5 15 9 16.25 C5.5 15 3 12.25 3 8.5 V4 Z" stroke="white" stroke-linejoin="round" stroke-width="1.5"/></svg>"#;
-// An outlined eye, for a review gate its reviewer opens.
-const EYE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><path d="M1.75 9 C3.5 5.5 6 3.75 9 3.75 C12 3.75 14.5 5.5 16.25 9 C14.5 12.5 12 14.25 9 14.25 C6 14.25 3.5 12.5 1.75 9 Z" stroke="white" stroke-linejoin="round" stroke-width="1.5"/><circle cx="9" cy="9" r="2.25" stroke="white" stroke-width="1.5"/></svg>"#;
+// An outlined robot head, for an agent review gate its reviewer opens.
+const ROBOT_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><rect height="9.5" rx="2.25" stroke="white" stroke-width="1.5" width="12.5" x="2.75" y="5.5"/><path d="M9 5.5 V3" stroke="white" stroke-linecap="round" stroke-width="1.5"/><circle cx="9" cy="2.25" fill="white" r="1"/><circle cx="6.5" cy="10" fill="white" r="1.25"/><circle cx="11.5" cy="10" fill="white" r="1.25"/></svg>"#;
 // An outlined person, for a user gate only the user opens.
 const PERSON_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="5.75" r="3" stroke="white" stroke-width="1.5"/><path d="M3.25 16 C3.5 12.5 6 10.75 9 10.75 C12 10.75 14.5 12.5 14.75 16" stroke="white" stroke-linecap="round" stroke-width="1.5"/></svg>"#;
 const SEARCH_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 32 32" width="32" height="32"><circle cx="14" cy="14" r="9" stroke="white" stroke-width="2"/><path d="M21 21 L28 28" stroke="white" stroke-linecap="round" stroke-width="2.5"/></svg>"#;
@@ -1411,7 +1411,7 @@ impl AssetSource for Assets {
       LOCK_PATH => LOCK_SVG.into(),
       GATE_PATH => GATE_SVG.into(),
       BELL_PATH => BELL_SVG.into(),
-      EYE_PATH => EYE_SVG.into(),
+      ROBOT_PATH => ROBOT_SVG.into(),
       PERSON_PATH => PERSON_SVG.into(),
       _ => return Ok(None),
     };
@@ -2566,7 +2566,7 @@ mod tests {
 
   #[test]
   fn marks_lines_read_each_gate_by_chapter_number() {
-    let marks = parse_marks("my saga 1 check\nmy saga 2 review\nmy saga 3 user\nmy saga 4 other\n");
+    let marks = parse_marks("my saga 1 command\nmy saga 2 agent\nmy saga 3 user\nmy saga 4 other\n");
 
     assert_eq!(marks, vec![(1, Mark::Check), (2, Mark::Review), (3, Mark::User)]);
   }
@@ -2585,7 +2585,7 @@ mod tests {
     };
     let marks = Run::Exited {
       code: 1,
-      stdout: String::from("saga 1 check\nsaga 2 review\n"),
+      stdout: String::from("saga 1 command\nsaga 2 agent\n"),
       stderr: String::new(),
     };
 
@@ -3636,7 +3636,7 @@ run = 42
 
   #[test]
   fn a_held_chapter_in_a_running_saga_is_accepted_or_rejected_with_its_unlock_key() {
-    let shown = holding("Saga 1 check\nSaga 2 user\nSaga 3 check\nSaga 4 user\n");
+    let shown = holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
 
     let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key);
 
@@ -3699,7 +3699,7 @@ run = 42
 
   #[test]
   fn changed_work_outranks_a_complete_saga() {
-    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 check\n"));
+    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 command\n"));
 
     assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key), Some(accepting_changes()));
   }
@@ -4314,7 +4314,7 @@ run = 42
 
   #[test]
   fn a_complete_saga_is_accepted_by_dropping_it_and_cannot_be_rejected() {
-    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 check\n"));
+    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 command\n"));
 
     let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key);
 
@@ -4328,7 +4328,7 @@ run = 42
 
   #[test]
   fn a_running_saga_with_nothing_held_or_changed_waits_on_no_one() {
-    let shown = view(exited(1, "Saga\n  active  1. Write it\n"), exited(0, CURRENT), exited(1, "Saga 1 check\n"));
+    let shown = view(exited(1, "Saga\n  active  1. Write it\n"), exited(0, CURRENT), exited(1, "Saga 1 command\n"));
 
     assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key), None);
   }

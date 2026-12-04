@@ -6,4 +6,4 @@ check = { kind = "command", run = "test -n \"$(find .saga/screens -newer \"$SAGA
 
 [[step]]
 goal = "Compare each screenshot in .saga/screens/ with its design in .saga/design/ with one reviewer, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
-check = { kind = "verdict" }
+check = { kind = "agent" }

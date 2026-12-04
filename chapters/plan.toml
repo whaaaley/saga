@@ -6,4 +6,4 @@ check = { kind = "command", run = "test PLAN.md -nt \"$SAGA_STATE\"" }
 
 [[step]]
 goal = "Review PLAN.md with one reviewer, fixing each finding it returns and marking it with saga resolve, until no concerns are left"
-check = { kind = "verdict" }
+check = { kind = "agent" }

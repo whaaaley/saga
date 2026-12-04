@@ -2,7 +2,7 @@
 // findings under it.
 
 use crate::{
-  BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, EYE_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, RED, SPINNER_PATH,
+  BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, RED, ROBOT_PATH, SPINNER_PATH,
   Step, StepLabel, TEXT, UNCHECKED_PATH, locked,
 };
 use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
@@ -90,7 +90,7 @@ pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   let Some(mark) = mark else { return div().flex_none().size(px(ICON_SIZE)).into_any_element() };
   let path = match mark {
     Mark::Check => GATE_PATH,
-    Mark::Review => EYE_PATH,
+    Mark::Review => ROBOT_PATH,
     Mark::User => PERSON_PATH,
   };
   let glyph = svg().path(String::from(path)).size(px(size)).text_color(rgb(MUTED));
@@ -115,16 +115,16 @@ fn mark_column(mark: Option<Mark>) -> AnyElement {
 
 pub fn mark_meaning(mark: Mark) -> &'static str {
   match mark {
-    Mark::Check => "Check gate: saga runs the check, and only the result it expects opens it",
-    Mark::Review => "Review gate: only the saga's reviewer holds its key",
+    Mark::Check => "Command gate: saga runs the command or file check, and only the result it expects opens it",
+    Mark::Review => "Agent review gate: only the reviewer agent holds its key",
     Mark::User => "User gate: only you hold its key, pressed with Accept or Reject",
   }
 }
 
 pub fn mark_word(mark: Mark) -> &'static str {
   match mark {
-    Mark::Check => "check gate",
-    Mark::Review => "review gate",
+    Mark::Check => "command gate",
+    Mark::Review => "agent review gate",
     Mark::User => "user gate",
   }
 }
