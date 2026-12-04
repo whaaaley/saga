@@ -1,0 +1,38 @@
+#!/bin/sh
+# Writes the window's three sounds into assets/sounds/ from sox sine notes, played one after another with no two at once.
+set -eu
+
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# Frequencies in hertz of the C major notes the sounds use.
+G5=783.99
+C6=1046.50
+E6=1318.51
+G6=1567.98
+C7=2093.00
+
+# One note: a sine at $2 hertz lasting $3 seconds, rising over 5ms and fading over its last $4 seconds, so notes never click.
+note() {
+  sox -n -r 48000 -b 32 -c 1 "$work/$1.wav" synth "$3" sine "$2" fade h 0.005 "$3" "$4" vol 0.15
+}
+
+# Each sound joins its notes end to end, every note but the last fading over 30ms and the last over its whole length.
+note chapter-1 "$C6" 0.096 0.03
+note chapter-2 "$E6" 0.096 0.03
+note chapter-3 "$G6" 0.208 0.208
+sox "$work/chapter-1.wav" "$work/chapter-2.wav" "$work/chapter-3.wav" assets/sounds/chapter.wav
+
+note held-1 "$E6" 0.08 0.03
+note held-2 "$C6" 0.12 0.03
+note held-3 "$E6" 0.08 0.03
+note held-4 "$C6" 0.12 0.12
+sox "$work/held-1.wav" "$work/held-2.wav" "$work/held-3.wav" "$work/held-4.wav" assets/sounds/held.wav
+
+note saga-1 "$G5" 0.08 0.03
+note saga-2 "$C6" 0.2 0.03
+note saga-3 "$E6" 0.08 0.03
+note saga-4 "$G6" 0.08 0.03
+note saga-5 "$C7" 0.36 0.36
+sox "$work/saga-1.wav" "$work/saga-2.wav" "$work/saga-3.wav" "$work/saga-4.wav" "$work/saga-5.wav" assets/sounds/saga.wav
