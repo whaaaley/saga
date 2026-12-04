@@ -85,7 +85,7 @@ actions!(
   ]
 );
 
-const USAGE: &str = "usage: saga-window [<project>...] | --license";
+const USAGE: &str = "usage: saga-window [<project>...]";
 
 pub(crate) fn locked() -> Hsla {
   white().opacity(0.5)
@@ -676,10 +676,6 @@ impl SagaWindow {
 
 fn main() {
   let args: Vec<String> = env::args().skip(1).collect();
-  if args == ["--license"] {
-    print!("{}\n{}", INTER_LICENSE, PHOSPHOR_LICENSE);
-    exit(0);
-  }
   let projects = match projects(&args) {
     Ok(projects) => projects,
     Err(refused) => {
