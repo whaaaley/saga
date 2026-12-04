@@ -1,6 +1,9 @@
 name = "UI feature"
 
 [[step]]
+saga = "decisions"
+
+[[step]]
 saga = "design"
 
 [[step]]

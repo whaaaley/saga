@@ -1,6 +1,9 @@
 name = "Feature"
 
 [[step]]
+saga = "decisions"
+
+[[step]]
 saga = "contract"
 
 [[step]]
