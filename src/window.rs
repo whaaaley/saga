@@ -666,14 +666,15 @@ fn held_count(status: &Status) -> usize {
   status.chapters.iter().filter(|chapter| chapter.label == Label::Held).count()
 }
 
-const SOUNDS: &str = "/usr/share/sounds/freedesktop/stereo";
+fn ding_command() -> Vec<String> {
+  vec![String::from("paplay")]
+}
 
-fn ding_command(ding: Ding) -> Vec<String> {
-  let sound = match ding {
-    Ding::Complete => "complete.oga",
-    Ding::Held => "dialog-warning.oga",
-  };
-  vec![String::from("paplay"), format!("{SOUNDS}/{sound}")]
+fn sound(ding: Ding) -> &'static [u8] {
+  match ding {
+    Ding::Complete => include_bytes!("../assets/sounds/complete.wav"),
+    Ding::Held => include_bytes!("../assets/sounds/held.wav"),
+  }
 }
 
 fn sign_off_title(waiting: &Waiting) -> String {
@@ -1867,11 +1868,20 @@ fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
   found
 }
 
-// A sound plays off the window's thread, and a missing player or file plays nothing.
+// Runs `player` with the ding's sound on its standard input, returning how it exited.
+fn played_through(player: &[String], ding: Ding) -> std::io::Result<std::process::ExitStatus> {
+  let mut child = Command::new(&player[0]).args(&player[1..]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+  // A player that exits without reading fails the write, which is ignored, so the child is reaped either way.
+  if let Some(mut input) = child.stdin.take() {
+    let _ = input.write_all(sound(ding));
+  }
+  child.wait()
+}
+
+// A sound plays off the window's thread, and a missing player plays nothing.
 fn play(ding: Ding) {
-  let command = ding_command(ding);
   std::thread::spawn(move || {
-    let _ = Command::new(&command[0]).args(&command[1..]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = played_through(&ding_command(), ding);
   });
 }
 
@@ -3729,14 +3739,55 @@ run = 42
     assert_eq!(held_count(&parse_status(HOLDING_STATUS)), 2);
   }
 
-  #[test]
-  fn a_completion_plays_the_complete_sound() {
-    assert_eq!(ding_command(Ding::Complete), args(&["paplay", "/usr/share/sounds/freedesktop/stereo/complete.oga"]));
+  fn bundled(name: &str) -> Vec<u8> {
+    let Ok(bytes) = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sounds").join(name)) else {
+      panic!("assets/sounds/{name} is missing")
+    };
+    assert!(!bytes.is_empty(), "assets/sounds/{name} is empty");
+    bytes
   }
 
   #[test]
-  fn a_held_chapter_plays_the_warning_sound() {
-    assert_eq!(ding_command(Ding::Held), args(&["paplay", "/usr/share/sounds/freedesktop/stereo/dialog-warning.oga"]));
+  fn a_completion_plays_the_bundled_complete_sound() {
+    assert_eq!(sound(Ding::Complete), bundled("complete.wav").as_slice());
+  }
+
+  #[test]
+  fn a_held_chapter_plays_the_bundled_held_sound() {
+    assert_eq!(sound(Ding::Held), bundled("held.wav").as_slice());
+  }
+
+  // What `played_through` handed a player that saves its standard input, removing the saved file after.
+  #[test]
+  fn a_player_that_exits_without_reading_is_still_waited_on() {
+    let played = played_through(&args(&["sh", "-c", "exit 3"]), Ding::Complete);
+
+    assert_eq!(played.ok().and_then(|status| status.code()), Some(3));
+  }
+
+  fn heard(ding: Ding) -> Vec<u8> {
+    let heard = env::temp_dir().join(format!("saga-heard-{}-{:?}.wav", std::process::id(), ding));
+    let player = args(&["sh", "-c", &format!("cat > '{}'", heard.display())]);
+    let played = played_through(&player, ding);
+    let got = fs::read(&heard).unwrap_or_default();
+    let _ = fs::remove_file(&heard);
+    assert!(played.is_ok());
+    got
+  }
+
+  #[test]
+  fn a_completion_pipes_the_whole_complete_sound_to_the_player() {
+    assert_eq!(heard(Ding::Complete), bundled("complete.wav"));
+  }
+
+  #[test]
+  fn a_held_chapter_pipes_the_whole_held_sound_to_the_player() {
+    assert_eq!(heard(Ding::Held), bundled("held.wav"));
+  }
+
+  #[test]
+  fn a_sound_plays_through_paplay_reading_standard_input() {
+    assert_eq!(ding_command(), args(&["paplay"]));
   }
 
   fn exited_busy(at: u64) -> Busy {
