@@ -229,6 +229,7 @@ pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
   let text = lines[start + 1..].join("\n").trim().to_string();
   match word(lines[start]).as_deref() {
     Some("approve") => Answer::Approve,
+    Some("reject") if text.is_empty() => Answer::Escalate(String::from("the reviewer rejected without findings")),
     Some("reject") => Answer::Reject(text),
     _ => Answer::Escalate(text),
   }
@@ -312,7 +313,7 @@ pub(crate) fn round_cap() -> Result<usize, String> {
 // The brief's line teaching the verdict line `printed_answer` reads, so the two never drift apart.
 pub(crate) fn verdict_instruction(id: &str) -> String {
   format!(
-    "End your reply with a line holding exactly verdict {}: approve, or verdict {}: reject followed by your numbered findings, or verdict {}: escalate followed by the reason only the user can decide.",
+    "Close your reply with a line holding exactly verdict {}: approve, or verdict {}: reject with your numbered findings on the lines after it, or verdict {}: escalate with the reason only the user can decide on the lines after it.",
     id, id, id
   )
 }
@@ -347,13 +348,28 @@ mod tests {
     for (word, expected) in [("approve", "Approve"), ("reject", "Reject"), ("escalate", "Escalate")] {
       let line = format!("verdict k1: {}", word);
       assert!(taught.contains(&line), "{}", taught);
-      let answer = match printed_answer(&format!("{}\n", line), "k1") {
+      let answer = match printed_answer(&format!("{}\n1. src/a.rs:1: one\n", line), "k1") {
         Answer::Approve => "Approve",
         Answer::Reject(_) => "Reject",
         Answer::Escalate(_) => "Escalate",
       };
       assert_eq!(answer, expected, "{}", line);
     }
+  }
+
+  #[test]
+  fn a_reject_with_its_findings_above_the_verdict_escalates_rather_than_recording_a_blank_finding() {
+    let printed = "1. src/a.rs:1: one\n2. src/b.rs:2: two\nverdict k1: reject\n";
+
+    assert!(matches!(printed_answer(printed, "k1"), Answer::Escalate(reason) if reason == "the reviewer rejected without findings"));
+  }
+
+  #[test]
+  fn the_brief_asks_for_the_findings_after_the_verdict_line() {
+    let taught = verdict_instruction("k1");
+
+    assert!(!taught.starts_with("End your reply with"), "{}", taught);
+    assert!(taught.contains("on the lines after it"), "{}", taught);
   }
 
   #[test]
