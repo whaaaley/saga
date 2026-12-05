@@ -394,7 +394,7 @@ impl SagaWindow {
       labels: button_labels(&sign_off.waiting),
       row: None,
       // Begin takes the waiting color, as a held step's own Accept does.
-      accent: if sign_off.waiting == Waiting::Begin { AMBER } else { BLUE },
+      accent: if matches!(sign_off.waiting, Waiting::Begin | Waiting::Drop(_) | Waiting::DropChapter { .. }) { AMBER } else { BLUE },
     })
   }
 
@@ -456,6 +456,19 @@ impl SagaWindow {
       taken.row = Some(active_number(&status, complete));
       rows.push((active_number(&status, complete), taken));
     }
+    // A chapter's drop sits inline on the chapter's first step, naming the chapter and why.
+    let chapter_drop = match &waiting {
+      Some(Waiting::DropChapter { number, reason }) => status.chapters.iter().find_map(|line| {
+        let (_, label, _) = line.group.as_ref().filter(|group| group.0 == *number)?;
+        Some((*number, line.number, label.clone(), reason.clone()))
+      }),
+      _ => None,
+    };
+    if let (Some((number, row, label, reason)), Some(mut taken)) = (&chapter_drop, buttons.take_if(|_| chapter_drop.is_some())) {
+      taken.title = Some(format!("Drop chapter {} {}: reason \"{}\"", number, label, reason));
+      taken.row = Some(*row);
+      rows.push((*row, taken));
+    }
     let begins = current.as_ref().is_some_and(|current| current.waiting);
     let list = step_list(&status.chapters, rows, begins);
     let area = self.list.area("list", list).flex_1();
@@ -466,6 +479,7 @@ impl SagaWindow {
       mark: active_mark(&status, complete),
       failure,
       dropping: reason.is_some(),
+      dropping_chapter: chapter_drop.as_ref().map(|found| found.0),
     };
     // Begin sits beside the WAITING state itself, with no line above the bar.
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| band_buttons(&taken));
@@ -539,7 +553,7 @@ impl Render for SagaWindow {
     if let (Some(focus), Some((_, sign_off)), Some(buttons)) = (self.signing, self.shown_sign_off(), self.sign_off_buttons(false, cx)) {
       let lines = match &sign_off.waiting {
         Waiting::Changed(goals) => goals.clone(),
-        Waiting::Drop(reason) => vec![reason.clone()],
+        Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
         Waiting::Held { goal, .. } => vec![goal.clone()],
         Waiting::Complete | Waiting::Begin => self.tabs.tabs.get(self.tabs.shown).map(|tab| vec![tab.saga.clone()]).unwrap_or_default(),
       };

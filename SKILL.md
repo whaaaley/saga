@@ -48,6 +48,9 @@ Held steps exist so a loop never waits on the user, and stopping to ask stalls e
 Skip a check gate blocked on the user's decision by running `saga advance` until saga holds it, and leave a review gate that needs the user to the reviewer, which escalates it with its own key
 The hold sets it aside for the user without anyone passing work that was not done, and advance on a review gate counts nothing, so it never holds one
 
+Hold an active `user` step from another entry with `saga advance --step <n>` when the next chapter stays locked behind it, telling the user it now waits on them
+A chapter opens only once no step is active, so an unheld user step opened early, such as a release's sign-off, blocks every chapter after it
+
 Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after the active entry, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to the active chapter's own work stays in that chapter's fix loop
 Work done outside a step passes no check and no review, so the saga reads complete over changes nobody verified
 

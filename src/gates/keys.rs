@@ -284,6 +284,17 @@ pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &st
   publish_binding_key(name, drop_key_file(name), &drop_record_path(name), Sealed::Drop, &bound)
 }
 
+pub(crate) fn publish_chapter_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapter: usize) -> Result<(), String> {
+  let bound = format!("{}\n{}\n{}\n{}", binding, reason, run, chapter);
+  publish_binding_key(name, drop_key_file(name), &drop_record_path(name), Sealed::Drop, &bound)
+}
+
+// The chapter a waiting drop request names, none for a drop of the whole saga.
+pub(crate) fn pending_drop_chapter(name: &str) -> Option<String> {
+  let body = unseal(Sealed::Drop, name, &fs::read(drop_record_path(name)).ok()?).ok()?;
+  body.lines().nth(4).map(String::from)
+}
+
 // The reason of the drop request waiting on the user, read from its sealed record.
 pub(crate) fn pending_drop_reason(name: &str) -> Option<String> {
   let body = unseal(Sealed::Drop, name, &fs::read(drop_record_path(name)).ok()?).ok()?;

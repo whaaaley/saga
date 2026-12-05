@@ -59,6 +59,7 @@ pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
     receipts: Vec::new(),
     others: Vec::new(),
     detached: Vec::new(),
+    dropped: Vec::new(),
     at: 0,
   };
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(|error| error.to_string())?;
@@ -98,7 +99,7 @@ pub(crate) fn begin(name: &str, key: &str, run: &str) -> Outcome {
   take_begin_key(name, key, &begin_binding(name, &saga, &stored, &config))?;
   let begun = State { waiting: false, config, ..stored };
   // A saga opening on a user gate holds it in the one write that begins the run.
-  let (state, held_steps, published) = hold_user_gates(name, &saga, place(&saga, begun, 0, 0));
+  let (state, held_steps, published) = hold_user_gates(name, &saga, open_next(&saga, begun));
   write_state(name, &state)?;
   if !held_steps.is_empty() {
     record(name, &held_events(&held_steps));
@@ -106,7 +107,11 @@ pub(crate) fn begin(name: &str, key: &str, run: &str) -> Outcome {
   for (number, _) in &held_steps {
     println!("held step {}: by user", number);
   }
-  print_chapter(&saga, &state, name)?;
+  if lifecycle(&state) == Lifecycle::Complete {
+    print_saga(&saga, &state, name)?;
+  } else {
+    print_chapter(&saga, &state, name)?;
+  }
   if !published {
     return Err(String::from(NO_KEY_FOLDER));
   }

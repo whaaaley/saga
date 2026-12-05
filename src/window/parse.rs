@@ -7,6 +7,8 @@ pub(crate) enum Label {
   Locked,
   Held,
   Superseded,
+  // A step of a chapter the user dropped, its goal carrying the note `(dropped: <reason>)`.
+  Dropped,
   // An entry waiting on held chapters it needs, its goal carrying the note `needs <m>, <k>`.
   Blocked,
 }
@@ -31,6 +33,7 @@ pub(crate) enum Mark {
   Check,
   Review,
   User,
+  Dropped,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -43,6 +46,8 @@ pub(crate) enum StepLabel {
   Fixed,
   // The heading of one review round's findings, kept under its chapter.
   Round,
+  // The reason under a dropped step.
+  Dropped,
 }
 
 // One fix step `saga status` lists under the active chapter.
@@ -186,6 +191,7 @@ pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
       "command" => Mark::Check,
       "agent" => Mark::Review,
       "user" => Mark::User,
+      "dropped" => Mark::Dropped,
       _ => continue,
     };
     if let Ok(number) = number.parse() {
@@ -253,6 +259,28 @@ pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
   let rest = line.strip_prefix("  ")?;
   if let Some(rest) = rest.strip_prefix("superseded ") {
     return parse_superseded(rest);
+  }
+  if let Some(rest) = rest.strip_prefix("dropped ") {
+    let (number, written) = rest.split_once(". ")?;
+    let (goal, reason) = written.rsplit_once(" (")?;
+    return Some(ChapterLine {
+      label: Label::Dropped,
+      number: number.parse().ok()?,
+      goal: String::from(goal),
+      group: None,
+      rounds: 1,
+      steps: vec![
+        Step {
+          label: StepLabel::Round,
+          goal: String::from("dropped"),
+        },
+        Step {
+          label: StepLabel::Dropped,
+          goal: String::from(reason.strip_suffix(')')?),
+        },
+      ],
+      mark: None,
+    });
   }
   let (label, rest) = rest.split_at_checked(8)?;
   let label = match label.trim_end() {
@@ -453,7 +481,8 @@ pub(crate) fn passed_count(status: &Status) -> usize {
 }
 
 pub(crate) fn eyebrow(status: &Status) -> String {
-  format!("{} OF {} PASSED", passed_count(status), status.chapters.len())
+  let counted = status.chapters.iter().filter(|chapter| chapter.label != Label::Dropped).count();
+  format!("{} OF {} PASSED", passed_count(status), counted)
 }
 
 // The gate the band names: the active chapter's, or the user's while only held chapters are left.
@@ -962,6 +991,15 @@ mod tests {
   #[test]
   fn the_eyebrow_counts_passed_of_total() {
     assert_eq!(eyebrow(&parse_status(AT_3)), "2 OF 3 PASSED");
+  }
+  #[test]
+  fn a_dropped_step_reads_with_its_reason_and_leaves_the_total() {
+    let status = parse_status("Plan\n  passed  1. Write one\n  dropped 2. Write two (no longer wanted)\n  active  3. Write last\n");
+
+    assert_eq!(status.chapters[1].label, Label::Dropped);
+    assert_eq!(status.chapters[1].goal, "Write two");
+    assert_eq!(status.chapters[1].steps[1].goal, "no longer wanted");
+    assert_eq!(eyebrow(&status), "1 OF 2 PASSED");
   }
 
   #[test]

@@ -10042,3 +10042,406 @@ mod beginning {
     }
   }
 }
+
+mod dropping_a_chapter {
+  use super::*;
+
+  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\nid = \"one\"\nlabel = \"One\"\ngoal = \"Write one\"\ncheck = { kind = \"file\", path = \"one\" }\n\n[[step]]\nid = \"two\"\nlabel = \"Two\"\ngoal = \"Write two\"\ncheck = { kind = \"file\", path = \"two\" }\n\n[[step]]\nid = \"three\"\ngoal = \"Write three\"\ncheck = { kind = \"file\", path = \"three\" }\n\n[[step]]\nid = \"last\"\nlabel = \"Last\"\ngoal = \"Write last\"\ncheck = { kind = \"file\", path = \"last\" }\n";
+
+  fn planned(contents: &str) -> Project {
+    let project = Project::new();
+    project.write("sagas/plan.toml", contents);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project
+  }
+
+  fn line(project: &Project, number: usize) -> String {
+    let text = project.saga(&["status", "--saga", "plan"]).text;
+    let wanted = format!(" {}. ", number);
+    String::from(text.lines().find(|line| line.starts_with("  ") && line.contains(&wanted)).unwrap_or(""))
+  }
+
+  fn state(project: &Project) -> String {
+    project.read(".saga/state/plan.toml")
+  }
+
+  // Asks for the drop as the agent does, then presses Drop as the window does, each answering as a working drop does.
+  fn dropped(project: &Project, chapter: &str) -> Run {
+    let asked = project.saga(&["drop", "--chapter", chapter, "--reason", "no longer wanted", "plan"]);
+    assert_eq!(asked.code, 3, "{}", asked.text);
+    let run = project.saga(&["drop", "--chapter", chapter, "--reason", "no longer wanted", "--key", &project.drop_key(), "plan"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    run
+  }
+
+  mod request {
+    use super::*;
+
+    #[test]
+    fn the_agents_request_waits_for_the_user_and_changes_nothing() {
+      let project = planned(PLAN);
+      let before = project.read(".saga/state/plan.toml");
+
+      let run = project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
+
+      assert_eq!(run.code, 3, "{}", run.text);
+      assert!(run.text.starts_with("drop of chapter 2 of plan waits for the user\n"), "{}", run.text);
+      assert_eq!(project.read(".saga/state/plan.toml"), before);
+    }
+
+    #[test]
+    fn the_accept_preview_names_the_chapter_drop() {
+      let project = planned(PLAN);
+      project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
+
+      let run = project.saga(&["accept", "--saga", "plan"]);
+
+      assert_eq!(run.code, 1, "{}", run.text);
+      assert!(run.text.starts_with("chapter drop requested: 2: no longer wanted\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_chapter_status_does_not_print_is_refused() {
+      let project = planned(PLAN);
+
+      let before = state(&project);
+
+      let run = project.saga(&["drop", "--chapter", "9", "--reason", "no longer wanted", "plan"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: plan holds no chapter 9\n"), "{}", run.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn a_chapter_whose_steps_all_passed_is_refused() {
+      let project = planned(PLAN);
+      project.write("one", "");
+      project.saga(&["advance", "--saga", "plan"]);
+
+      let before = state(&project);
+
+      let run = project.saga(&["drop", "--chapter", "1", "--reason", "no longer wanted", "plan"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: chapter 1 of plan is already done\n"), "{}", run.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn a_chapter_another_entry_writes_a_need_on_is_refused() {
+      let project = planned(&PLAN.replace("id = \"last\"\n", "id = \"last\"\nneeds = [\"two\"]\n"));
+
+      let before = state(&project);
+
+      let run = project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: entry last needs two, which chapter 2 holds\n"), "{}", run.text);
+      assert_eq!(state(&project), before);
+    }
+  }
+
+  mod drop {
+    use super::*;
+
+    #[test]
+    fn the_users_drop_marks_every_step_of_the_chapter_dropped_with_its_reason() {
+      let project = planned(PLAN);
+
+      let run = dropped(&project, "2");
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("dropped chapter 2 of plan\n"), "{}", run.text);
+      assert_eq!(line(&project, 2), "  dropped 2. Write two (no longer wanted)");
+      assert_eq!(line(&project, 3), "  dropped 3. Write three (no longer wanted)");
+      assert!(line(&project, 1).starts_with("  active "), "{}", line(&project, 1));
+    }
+
+    #[test]
+    fn dropping_the_active_chapter_moves_on_to_the_next_keeping_step_numbers() {
+      let project = planned(PLAN);
+      project.write("one", "");
+      project.saga(&["advance", "--saga", "plan"]);
+
+      dropped(&project, "2");
+      let current = project.saga(&["current", "--saga", "plan"]);
+
+      assert!(current.text.starts_with("Plan: step 4 of 4\ngoal: Write last\n"), "{}", current.text);
+    }
+
+    #[test]
+    fn a_saga_whose_other_steps_passed_is_complete_once_the_rest_is_dropped() {
+      let project = planned(PLAN);
+      project.write("one", "");
+      project.saga(&["advance", "--saga", "plan"]);
+      dropped(&project, "2");
+      project.write("last", "");
+      project.saga(&["advance", "--saga", "plan"]);
+
+      let status = project.saga(&["status", "--saga", "plan"]);
+
+      assert_eq!(status.code, 0, "{}", status.text);
+    }
+
+    #[test]
+    fn a_held_step_of_the_dropped_chapter_is_no_longer_held_and_its_key_goes() {
+      let project = planned(&PLAN.replace("{ kind = \"file\", path = \"two\" }", "{ kind = \"user\" }"));
+      project.write("one", "");
+      project.saga(&["advance", "--saga", "plan"]);
+      assert!(line(&project, 2).starts_with("  held "), "{}", line(&project, 2));
+      assert!(project.key_files().iter().any(|path| path.ends_with("two-2")), "{:?}", project.key_files());
+
+      dropped(&project, "2");
+
+      assert!(line(&project, 2).starts_with("  dropped "), "{}", line(&project, 2));
+      assert!(project.key_files().iter().all(|path| !path.ends_with("two-2")), "{:?}", project.key_files());
+    }
+
+    #[test]
+    fn marks_print_dropped_and_the_history_records_the_drop() {
+      let project = planned(PLAN);
+
+      dropped(&project, "2");
+
+      assert!(project.saga(&["status", "--saga", "plan", "--marks"]).text.contains("plan 2 dropped\n"));
+      assert!(project.read(".saga/history/plan.log").contains(" Chapter 2 dropped: no longer wanted\n"));
+    }
+
+    #[test]
+    fn a_key_shown_before_the_chapter_changed_is_refused() {
+      let project = planned(PLAN);
+      project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
+      let key = project.drop_key();
+      project.write("sagas/plan.toml", &PLAN.replace("Write three", "Write the third"));
+
+      let run = project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "--key", &key, "plan"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(!line(&project, 2).starts_with("  dropped "), "{}", line(&project, 2));
+    }
+
+    #[test]
+    fn a_key_shown_before_the_tools_config_changed_is_refused() {
+      let project = planned(PLAN);
+      project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
+      let key = project.drop_key();
+      project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"round_cap\": 4 } }");
+      let before = state(&project);
+
+      let run = project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "--key", &key, "plan"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn a_key_for_one_chapter_drops_no_other() {
+      let project = planned(PLAN);
+      project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
+      let before = state(&project);
+
+      let run = project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "--key", &project.drop_key(), "plan"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn a_later_request_makes_the_earlier_key_stale() {
+      let project = planned(PLAN);
+      project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
+      let first = project.drop_key();
+      project.saga(&["drop", "--reason", "whole saga", "plan"]);
+      let before = state(&project);
+
+      let run = project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "--key", &first, "plan"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn a_key_from_a_replaced_run_drops_nothing_in_the_new_one() {
+      let project = planned(PLAN);
+      project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
+      let old = project.drop_key();
+      assert_eq!(project.saga(&["start", "--force", "plan"]).code, 0);
+      let list = project.saga(&["list"]).text;
+      let run = line_with(&list, "plan ").rsplit_once(" run ").map(|(_, id)| id.to_string()).unwrap_or_default();
+      let before = state(&project);
+
+      let dropped = project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "--run", &run, "--key", &old, "plan"]);
+
+      assert_eq!(dropped.code, 2, "{}", dropped.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn a_partly_passed_chapter_drops_its_passed_steps_too() {
+      let project = planned(PLAN);
+      project.write("one", "");
+      project.saga(&["advance", "--saga", "plan"]);
+      project.write("two", "");
+      project.saga(&["advance", "--saga", "plan"]);
+      assert!(line(&project, 2).starts_with("  passed "), "{}", line(&project, 2));
+
+      dropped(&project, "2");
+
+      assert_eq!(line(&project, 2), "  dropped 2. Write two (no longer wanted)");
+    }
+
+    #[test]
+    fn a_need_inside_the_dropped_chapter_does_not_refuse() {
+      let project = planned(&PLAN.replace("id = \"three\"\n", "id = \"three\"\nneeds = [\"two\"]\n"));
+
+      dropped(&project, "2");
+
+      assert_eq!(project.saga(&["current", "--saga", "plan"]).code, 0);
+    }
+
+    #[test]
+    fn an_already_dropped_dependent_does_not_stop_its_need_being_dropped() {
+      let project = planned(&PLAN.replace("id = \"last\"\n", "id = \"last\"\nneeds = [\"two\"]\n"));
+      dropped(&project, "3");
+
+      let run = dropped(&project, "2");
+
+      assert!(run.text.starts_with("dropped chapter 2 of plan\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn keep_leaves_the_chapter_as_it_was() {
+      let project = planned(PLAN);
+      let before = state(&project);
+      project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
+
+      let run = project.saga(&["drop", "--keep", "--key", &project.drop_key(), "plan"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert_eq!(state(&project), before);
+      assert!(line(&project, 2).starts_with("  locked "), "{}", line(&project, 2));
+    }
+
+    #[test]
+    fn a_waiting_run_stays_waiting_after_a_chapter_drop() {
+      let project = Project::new();
+      project.write("sagas/plan.toml", PLAN);
+      Run::from(project.command(&["start", "plan"]).output().unwrap());
+
+      dropped(&project, "2");
+
+      assert!(project.saga(&["list"]).text.starts_with("plan waiting run "));
+    }
+  }
+
+  mod after {
+    use super::*;
+
+    #[test]
+    fn begin_opens_the_first_chapter_not_dropped() {
+      let project = Project::new();
+      project.write("sagas/plan.toml", PLAN);
+      Run::from(project.command(&["start", "plan"]).output().unwrap());
+      dropped(&project, "1");
+
+      let begun = project.begin_saga("plan");
+
+      assert_eq!(begun.code, 0, "{}", begun.text);
+      assert!(line(&project, 2).starts_with("  active "), "{}", line(&project, 2));
+    }
+
+    #[test]
+    fn begin_after_every_chapter_was_dropped_finds_the_saga_complete() {
+      let project = Project::new();
+      project.write("sagas/plan.toml", PLAN);
+      Run::from(project.command(&["start", "plan"]).output().unwrap());
+      dropped(&project, "1");
+      dropped(&project, "2");
+      dropped(&project, "3");
+
+      let begun = project.begin_saga("plan");
+
+      assert_eq!(begun.code, 0, "{}", begun.text);
+      assert!(begun.text.starts_with("complete\n"), "{}", begun.text);
+    }
+
+    #[test]
+    fn an_entry_dropped_without_a_written_id_stays_dropped_after_an_add() {
+      let project = planned(&PLAN.replace("id = \"three\"\n", ""));
+      dropped(&project, "2");
+
+      let run = project.saga(&["add", "--saga", "plan", "--after", "4", r#"{ goal = "Extra", check = { kind = "file", path = "extra" } }"#]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert_eq!(line(&project, 3), "  dropped 3. Write three (no longer wanted)");
+    }
+
+    #[test]
+    fn a_superseded_step_of_a_dropped_chapter_shows_as_dropped() {
+      let shown = "version = 1\nname = \"Plan\"\n\n[[step]]\nid = \"early\"\nlabel = \"Early\"\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\nid = \"later\"\nneeds = []\ngoal = \"Write the fix\"\ncheck = { kind = \"file\", path = \"fix\" }\nresolves = \"early\"\n\n[[step]]\nid = \"mid\"\ngoal = \"Write mid\"\ncheck = { kind = \"file\", path = \"mid\" }\n";
+      let project = planned(shown);
+      project.write("fix", "");
+      project.saga(&["advance", "--saga", "plan"]);
+      assert!(line(&project, 1).starts_with("  superseded "), "{}", line(&project, 1));
+
+      dropped(&project, "1");
+
+      assert_eq!(line(&project, 1), "  dropped 1. Show the user (no longer wanted)");
+    }
+
+    #[test]
+    fn edits_to_worked_steps_of_a_dropped_chapter_need_no_accept() {
+      let project = planned(PLAN);
+      project.write("one", "");
+      project.saga(&["advance", "--saga", "plan"]);
+      project.write("two", "");
+      project.saga(&["advance", "--saga", "plan"]);
+      assert!(line(&project, 2).starts_with("  passed "), "{}", line(&project, 2));
+      dropped(&project, "2");
+      project.write("sagas/plan.toml", &PLAN.replace("Write two", "Write the second"));
+
+      let current = project.saga(&["current", "--saga", "plan"]);
+      let preview = project.saga(&["accept", "--saga", "plan"]);
+
+      assert_eq!(current.code, 0, "{}", current.text);
+      assert!(preview.text.starts_with("nothing to accept\n"), "{}", preview.text);
+    }
+
+    #[test]
+    fn adding_an_entry_that_needs_dropped_work_is_refused() {
+      let project = planned(PLAN);
+      dropped(&project, "2");
+      let file = project.read("sagas/plan.toml");
+
+      let run = project.saga(&["add", "--saga", "plan", "--after", "4", r#"{ id = "extra", needs = ["two"], goal = "Extra", check = { kind = "file", path = "extra" } }"#]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: entry c1 needs two, which was dropped\n"), "{}", run.text);
+      assert_eq!(project.read("sagas/plan.toml"), file);
+    }
+
+    #[test]
+    fn a_need_written_later_on_a_dropped_entry_is_refused() {
+      let project = planned(PLAN);
+      dropped(&project, "2");
+      project.write("sagas/plan.toml", &PLAN.replace("id = \"last\"\n", "id = \"last\"\nneeds = [\"two\"]\n"));
+
+      let run = project.saga(&["current", "--saga", "plan"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: entry last needs two, which was dropped\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn the_entry_after_a_dropped_chapter_needs_the_nearest_entry_kept_before_it() {
+      let project = planned(PLAN);
+      dropped(&project, "2");
+      project.write("one", "");
+
+      project.saga(&["advance", "--saga", "plan"]);
+
+      assert!(line(&project, 4).starts_with("  active "), "{}", line(&project, 4));
+    }
+  }
+}
