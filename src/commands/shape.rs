@@ -7,7 +7,9 @@ pub(crate) fn add(chosen: Option<String>, side: &str, number: &str, table: &str)
     return Err(format!("`{}` is not a TOML inline table, such as '{{ goal = \"...\", check = {{ kind = \"verdict\" }} }}'", table));
   };
   let added = inline.clone().into_table();
-  let code = reshape(chosen, &[number], |saga, _, tables| {
+  // An entry added after another changes none of its steps, so only an insertion before one waits out its running check.
+  let named: &[&str] = if after { &[] } else { &[number] };
+  let code = reshape(chosen, named, |saga, _, tables| {
     let target = entry_of(saga, number)?;
     let position = if after { target + 1 } else { target };
     let mut entry = added.clone();

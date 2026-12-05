@@ -9035,6 +9035,40 @@ mod needs {
     }
 
     #[test]
+    fn adding_an_entry_after_the_one_under_review_goes_on_and_it_opens_once_the_review_passes() {
+      let project = started(&[entry("a", None, REVIEW)]);
+      let saga = env!("CARGO_BIN_EXE_saga");
+      let table = r#"{ id = "z", goal = "Work z", check = { kind = "file", path = "Cargo.toml" } }"#;
+      project.write(".during", &format!("'{}' add --after 1 '{}' > during-add.txt 2>&1; echo $? >> during-add.txt", saga, table));
+
+      project.review("approve");
+
+      let added = project.read("during-add.txt");
+      assert!(added.ends_with("0\n"), "{}", added);
+      assert!(project.saga(&["status"]).text.contains("  active  2. Work z\n"));
+    }
+
+    #[test]
+    fn adding_an_entry_before_the_one_under_review_still_waits_for_it() {
+      let project = started(&[entry("a", None, FILE), entry("b", None, REVIEW)]);
+      project.saga(&["advance"]);
+      let saga = env!("CARGO_BIN_EXE_saga");
+      let table = r#"{ id = "z", goal = "Work z", check = { kind = "file", path = "Cargo.toml" } }"#;
+      let during = [
+        String::from("cat sagas/deps.toml .saga/state/deps.toml > during-before.txt"),
+        format!("'{}' add --before 2 '{}' > during-add.txt 2>&1; echo $? > during-code.txt", saga, table),
+        String::from("cat sagas/deps.toml .saga/state/deps.toml > during-after.txt"),
+      ];
+      project.write(".during", &during.join("; "));
+
+      project.review("approve");
+
+      assert_eq!(project.read("during-code.txt"), "2\n");
+      assert!(project.read("during-add.txt").starts_with("saga: a review of step 2 is running; wait for it to finish\n"));
+      assert_eq!(project.read("during-after.txt"), project.read("during-before.txt"));
+    }
+
+    #[test]
     fn a_user_step_opened_beside_a_review_is_already_held() {
       let project = started(&[entry("a", None, REVIEW), entry("b", Some("[]"), USER)]);
       let saga = env!("CARGO_BIN_EXE_saga");
