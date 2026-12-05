@@ -94,7 +94,13 @@ pub(crate) fn refresh_waiting(names: &[String]) {
 
 // Writes a saga's state by rename, selecting a fresh work checkpoint first whenever the work it stands on changed.
 pub(crate) fn write_state(name: &str, state: &State) -> Result<State, String> {
-  let written = with_checkpoint(name, state.clone())?;
+  let mut written = with_checkpoint(name, state.clone())?;
+  written.decided.retain(|id| read_decision(id).is_some_and(|decision| !decision.done));
+  if let Some(id) = applying()
+    && !written.decided.contains(&id)
+  {
+    written.decided.push(id);
+  }
   let text = toml::to_string(&written).map_err(|error| error.to_string())?;
   write_file(&state_path(name), &sealed(Sealed::State, name, &text)?)?;
   Ok(written)

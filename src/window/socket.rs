@@ -80,34 +80,90 @@ pub(crate) fn with_requested(watched: &[PathBuf], requested: Vec<PathBuf>) -> Ve
   projects
 }
 
-// A held chapter's key, read fresh from the file the CLI publishes it to in the user's unlock folder beside the registry,
-// named `<entry>-<number>` for the chapter's number in the saga.
-pub(crate) fn read_key(project: &Path, name: &str, number: usize) -> Option<String> {
-  let registry = registry_path(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
-  let relative = project.strip_prefix("/").unwrap_or(project);
-  let folder = registry.with_file_name("unlock").join(relative).join(name);
-  let suffix = format!("-{}", number);
-  let found = fs::read_dir(folder).ok()?.flatten().find(|entry| entry.file_name().to_string_lossy().ends_with(&suffix))?;
-  let id = fs::read_to_string(found.path()).ok()?;
-  Some(id.trim().to_string())
+// One request file the window reads: who filed it, what it asks, and the saga it belongs to when saga filed it.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Filed {
+  pub(crate) id: String,
+  pub(crate) tool: String,
+  pub(crate) kind: String,
+  pub(crate) title: String,
+  pub(crate) detail: String,
+  pub(crate) saga: String,
 }
 
-// The accept key `saga accept` writes beside a saga's held keys whenever its work, tools config or state changed.
-pub(crate) fn read_accept_key(project: &Path, name: &str, preview: &Run) -> Option<String> {
+// The user's unlock folder, beside the registry.
+fn unlock_folder() -> Option<PathBuf> {
   let registry = registry_path(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
-  let relative = project.strip_prefix("/").unwrap_or(project);
-  let dropping = matches!(preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ") || line.starts_with("chapter drop requested: ")));
-  let file = if dropping { "drop" } else { "accept" };
-  let id = fs::read_to_string(registry.with_file_name("unlock").join(relative).join(name).join(file)).ok()?;
-  Some(id.trim().to_string())
+  Some(registry.with_file_name("unlock"))
 }
 
-// The begin key a waiting saga's run published, which its Begin takes.
-pub(crate) fn read_begin_key(project: &Path, name: &str) -> Option<String> {
-  let registry = registry_path(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
-  let relative = project.strip_prefix("/").unwrap_or(project);
-  let id = fs::read_to_string(registry.with_file_name("unlock").join(relative).join(name).join("begin")).ok()?;
-  Some(id.trim().to_string())
+// Whether a tool name is a bare command name, so a press runs that command from PATH and never a path a request names.
+pub(crate) fn plain_tool(tool: &str) -> bool {
+  !tool.is_empty() && tool.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-') && !tool.starts_with('-')
+}
+
+// Every request filed for a project by every tool, each read whole beside its key, in id order within each tool.
+pub(crate) fn project_requests(project: &Path) -> Vec<Filed> {
+  let Some(unlock) = unlock_folder() else { return Vec::new() };
+  let Ok(tools) = fs::read_dir(unlock.join(project.strip_prefix("/").unwrap_or(project))) else { return Vec::new() };
+  let mut found = Vec::new();
+  for tool in tools.flatten() {
+    let folder = tool.file_name().to_string_lossy().to_string();
+    if !plain_tool(&folder) {
+      continue;
+    }
+    let Ok(files) = fs::read_dir(tool.path()) else { continue };
+    let mut paths: Vec<PathBuf> = files
+      .flatten()
+      .map(|file| file.path())
+      .filter(|path| path.extension().is_some_and(|extension| extension == "toml") && path.with_extension("key").exists())
+      .collect();
+    paths.sort();
+    for path in paths {
+      let Some(table) = fs::read_to_string(&path).ok().and_then(|text| text.parse::<toml::Table>().ok()) else { continue };
+      let field = |name: &str| table.get(name).and_then(|value| value.as_str()).unwrap_or_default().to_string();
+      let id = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
+      // A request names the tool whose folder holds it and a hex id, or it is no request to press.
+      if field("tool") != folder || id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        continue;
+      }
+      found.push(Filed {
+        id,
+        tool: field("tool"),
+        kind: field("kind"),
+        title: field("title"),
+        detail: field("detail"),
+        saga: field("saga"),
+      });
+    }
+  }
+  found
+}
+
+// The id of saga's request of a kind for one saga, the kinds given in order of preference.
+pub(crate) fn saga_request(requests: &[Filed], name: &str, kinds: &[&str]) -> Option<String> {
+  kinds
+    .iter()
+    .find_map(|kind| requests.iter().find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == *kind).map(|filed| filed.id.clone()))
+}
+
+// The id of saga's sign-off request for a held step, found by the step number its title names.
+pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Option<String> {
+  let named = format!(": step {}. ", number);
+  requests
+    .iter()
+    .find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "sign-off" && filed.title.contains(&named))
+    .map(|filed| filed.id.clone())
+}
+
+// A pressed `decide` with its request's key added, read from the key file only now so no key sits in what a poll shows.
+pub(crate) fn with_key(project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
+  let ["decide", id, ..] = command.iter().map(String::as_str).collect::<Vec<_>>()[..] else { return Some(command) };
+  let folder = unlock_folder()?.join(project.strip_prefix("/").unwrap_or(project)).join(tool);
+  let key = fs::read_to_string(folder.join(format!("{}.key", id))).ok()?;
+  let mut keyed = command.clone();
+  keyed.extend([String::from("--key"), key.trim().to_string()]);
+  Some(keyed)
 }
 
 // The projects to watch: every one given or sent, then each registered one holding a started saga, once.
@@ -319,5 +375,23 @@ mod tests {
     let request = vec![PathBuf::from("/a"), PathBuf::from("/c"), PathBuf::from("/c")];
 
     assert_eq!(with_requested(&watched, request), vec![PathBuf::from("/a"), PathBuf::from("/c")]);
+  }
+}
+
+#[cfg(test)]
+mod request_tests {
+  use super::*;
+
+  #[test]
+  fn a_bare_lowercase_name_is_a_plain_tool() {
+    assert!(plain_tool("parity"));
+  }
+
+  #[test]
+  fn a_path_or_an_option_is_no_plain_tool() {
+    assert!(!plain_tool("/tmp/evil"));
+    assert!(!plain_tool("./evil"));
+    assert!(!plain_tool("-x"));
+    assert!(!plain_tool(""));
   }
 }

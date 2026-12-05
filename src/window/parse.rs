@@ -1087,7 +1087,7 @@ mod tests {
   }
 
   #[test]
-  fn changed_work_a_refusing_saga_holds_is_accepted_and_cannot_be_rejected() {
+  fn changed_work_a_refusing_saga_holds_is_accepted_or_rejected_through_its_request() {
     let shown = View::Refused(String::from("saga: step 2 changed"));
 
     assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key, Some("k")), Some(accepting_changes()));

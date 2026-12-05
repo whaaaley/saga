@@ -70,33 +70,39 @@ pub(crate) enum Focus {
   Accept,
 }
 
+// Each request's pair of presses, as `saga decide` takes them, its key added only when pressed.
+fn decide(id: &str, accept: &str, reject: &str) -> (Vec<String>, Option<Vec<String>>) {
+  let press = |answer: &str| vec![String::from("decide"), String::from(id), String::from(answer)];
+  (press(accept), Some(press(reject)))
+}
+
 // Changed work outranks the rest, since every other command refuses a changed saga, and an edit `saga accept` refuses
 // shows no buttons at all.
-// Changed work takes the accept key `saga accept` wrote and a drop request its drop key, each showing no buttons without it.
-pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>, accept_key: Option<&str>) -> Option<SignOff> {
+// Changed work, a drop and a Begin each take the request saga filed for it, showing no buttons without one.
+pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>, request: Option<&str>) -> Option<SignOff> {
   let run = run.to_string();
   let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
   match preview {
     Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("chapter drop requested: ")) => {
       let asked = stdout.lines().find_map(|line| line.strip_prefix("chapter drop requested: "))?;
       let (number, reason) = asked.split_once(": ")?;
-      let key = accept_key?;
+      let (accept, reject) = decide(request?, "accept", "reject");
       return Some(SignOff {
         waiting: Waiting::DropChapter {
           number: number.parse().ok()?,
           reason: String::from(reason),
         },
-        accept: saga(&["drop", "--chapter", number, "--reason", reason, "--key", key, name]),
-        reject: Some(saga(&["drop", "--keep", "--key", key, name])),
+        accept,
+        reject,
       });
     }
     Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ")) => {
       let reason = stdout.lines().find_map(|line| line.strip_prefix("drop requested: "))?.to_string();
-      let key = accept_key?;
+      let (accept, reject) = decide(request?, "accept", "reject");
       return Some(SignOff {
-        waiting: Waiting::Drop(reason.clone()),
-        accept: saga(&["drop", "--reason", &reason, "--key", key, name]),
-        reject: Some(saga(&["drop", "--keep", "--key", key, name])),
+        waiting: Waiting::Drop(reason),
+        accept,
+        reject,
       });
     }
     Run::Exited { code: 1, stdout, .. } => {
@@ -105,23 +111,21 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
         .filter_map(|line| line.strip_prefix("changed "))
         .map(|line| line.split_once(". ").map_or(line, |(_, goal)| goal).to_string())
         .collect();
+      let (accept, reject) = decide(request?, "accept", "reject");
       return Some(SignOff {
         waiting: Waiting::Changed(changed),
-        accept: saga(&["accept", "--saga", name, "--yes", "--key", accept_key?, "--run", &run]),
-        reject: None,
+        accept,
+        reject,
       });
     }
     Run::Exited { code: 0, .. } => {}
     _ => return None,
   }
   let View::Saga { status, complete, current, .. } = view else { return None };
-  // A waiting saga takes the begin key the window read in place of the accept key, since nothing else waits on it.
+  // A waiting saga takes its begin request, since nothing else waits on it.
   if current.as_ref().is_some_and(|current| current.waiting) {
-    return Some(SignOff {
-      waiting: Waiting::Begin,
-      accept: saga(&["start", "--begin", "--key", accept_key?, "--run", &run, name]),
-      reject: None,
-    });
+    let (accept, reject) = decide(request?, "accept", "reject");
+    return Some(SignOff { waiting: Waiting::Begin, accept, reject });
   }
   if status.chapters.iter().any(|chapter| chapter.label == Label::Held) {
     return held_sign_offs(view, key).into_iter().next().map(|(_, sign_off)| sign_off);
@@ -145,7 +149,7 @@ pub(crate) fn row_sign_offs(_name: &str, view: &View, preview: &Run, key: &dyn F
   held_sign_offs(view, key)
 }
 
-// Each held step's unlock pair, in list order, skipping a step whose key file is missing, which has nothing to press with.
+// Each held step's pair of presses, in list order, skipping a step with no request, which has nothing to press with.
 fn held_sign_offs(view: &View, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
   let View::Saga { status, .. } = view else { return Vec::new() };
   let held = status.chapters.iter().filter(|chapter| chapter.label == Label::Held);
@@ -154,19 +158,12 @@ fn held_sign_offs(view: &View, key: &dyn Fn(usize) -> Option<String>) -> Vec<(us
       let id = key(chapter.number)?;
       let (number, goal) = (chapter.number, chapter.goal.clone());
       let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
-      let sign_off = if failed {
-        SignOff {
-          waiting: Waiting::Failed { number, goal },
-          accept: vec![String::from("unlock"), id.clone(), String::from("send-back")],
-          reject: Some(vec![String::from("unlock"), id, String::from("approve")]),
-        }
-      } else {
-        SignOff {
-          waiting: Waiting::Held { number, goal },
-          accept: vec![String::from("unlock"), id.clone(), String::from("approve")],
-          reject: Some(vec![String::from("unlock"), id, String::from("reject"), String::from("rejected in the window")]),
-        }
+      // A failed check's Accept sends it back to the agent and its Reject retries it, as the dialog words them.
+      let (waiting, (accept, reject)) = match failed {
+        true => (Waiting::Failed { number, goal }, decide(&id, "send-back", "accept")),
+        false => (Waiting::Held { number, goal }, decide(&id, "accept", "reject")),
       };
+      let sign_off = SignOff { waiting, accept, reject };
       Some((chapter.number, sign_off))
     })
     .collect()
@@ -550,19 +547,19 @@ mod tests {
   }
 
   #[test]
-  fn a_waiting_saga_is_begun_with_its_begin_key_and_run() {
+  fn a_waiting_saga_is_begun_or_not_through_its_begin_request() {
     let found = sign_off("plan", 7, &waiting_view(), &exited(0, NOTHING_CHANGED), &key, Some("b"));
 
     let expected = SignOff {
       waiting: Waiting::Begin,
-      accept: ["start", "--begin", "--key", "b", "--run", "7", "plan"].map(String::from).to_vec(),
-      reject: None,
+      accept: args(&["decide", "b", "accept"]),
+      reject: Some(args(&["decide", "b", "reject"])),
     };
     assert_eq!(found, Some(expected));
   }
 
   #[test]
-  fn a_waiting_saga_without_its_begin_key_shows_no_button() {
+  fn a_waiting_saga_without_its_begin_request_shows_no_button() {
     assert_eq!(sign_off("plan", 7, &waiting_view(), &exited(0, NOTHING_CHANGED), &key, None), None);
   }
 
@@ -591,34 +588,34 @@ mod tests {
   }
 
   #[test]
-  fn a_held_chapter_in_a_running_saga_is_accepted_or_rejected_with_its_unlock_key() {
+  fn a_held_chapter_in_a_running_saga_is_accepted_or_rejected_through_its_request() {
     let shown = holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
 
     let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-      accept: args(&["unlock", "key2", "approve"]),
-      reject: Some(args(&["unlock", "key2", "reject", "rejected in the window"])),
+      accept: args(&["decide", "key2", "accept"]),
+      reject: Some(args(&["decide", "key2", "reject"])),
     };
     assert_eq!(found, Some(expected));
   }
 
   #[test]
-  fn a_held_chapter_without_its_key_file_shows_no_buttons() {
+  fn a_held_chapter_without_its_request_shows_no_buttons() {
     let shown = holding("Saga 2 user\n");
 
     assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &no_key, Some("k")), None);
   }
 
   #[test]
-  fn a_held_chapter_in_a_held_saga_is_accepted_or_rejected_with_its_unlock_key() {
+  fn a_held_chapter_in_a_held_saga_is_accepted_or_rejected_through_its_request() {
     let found = sign_off("plan", 7, &held_only("Saga 2 user\n"), &exited(0, NOTHING_CHANGED), &key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-      accept: args(&["unlock", "key2", "approve"]),
-      reject: Some(args(&["unlock", "key2", "reject", "rejected in the window"])),
+      accept: args(&["decide", "key2", "accept"]),
+      reject: Some(args(&["decide", "key2", "reject"])),
     };
     assert_eq!(found, Some(expected));
   }
@@ -632,8 +629,8 @@ mod tests {
 
     let expected = SignOff {
       waiting: Waiting::Failed { number: 2, goal: String::from("Show it") },
-      accept: args(&["unlock", "key2", "send-back"]),
-      reject: Some(args(&["unlock", "key2", "approve"])),
+      accept: args(&["decide", "key2", "send-back"]),
+      reject: Some(args(&["decide", "key2", "accept"])),
     };
     assert_eq!(found, Some(expected));
   }
@@ -642,8 +639,8 @@ mod tests {
     let key = format!("key{}", number);
     SignOff {
       waiting: Waiting::Held { number, goal: String::from(goal) },
-      accept: args(&["unlock", &key, "approve"]),
-      reject: Some(args(&["unlock", &key, "reject", "rejected in the window"])),
+      accept: args(&["decide", &key, "accept"]),
+      reject: Some(args(&["decide", &key, "reject"])),
     }
   }
 
@@ -657,7 +654,7 @@ mod tests {
   }
 
   #[test]
-  fn a_held_step_without_its_key_file_has_no_row_buttons() {
+  fn a_held_step_without_its_request_has_no_row_buttons() {
     let shown = holding("Saga 2 user\nSaga 4 user\n");
     let only_4 = |number: usize| if number == 4 { key(number) } else { None };
 
@@ -726,11 +723,7 @@ mod tests {
 
     let found = sign_off("plan", 7, &shown, &exited(1, "drop requested: done with it\n"), &key, Some("k"));
 
-    let expected = (
-      Waiting::Drop(String::from("done with it")),
-      args(&["drop", "--reason", "done with it", "--key", "k", "plan"]),
-      Some(args(&["drop", "--keep", "--key", "k", "plan"])),
-    );
+    let expected = (Waiting::Drop(String::from("done with it")), args(&["decide", "k", "accept"]), Some(args(&["decide", "k", "reject"])));
     assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
   }
 
@@ -745,8 +738,8 @@ mod tests {
         number: 3,
         reason: String::from("no longer wanted"),
       },
-      args(&["drop", "--chapter", "3", "--reason", "no longer wanted", "--key", "k", "plan"]),
-      Some(args(&["drop", "--keep", "--key", "k", "plan"])),
+      args(&["decide", "k", "accept"]),
+      Some(args(&["decide", "k", "reject"])),
     );
     assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
   }
@@ -757,7 +750,7 @@ mod tests {
 
     let mut busy = Busy::new();
     busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
-    assert_eq!(found, Some((busy, args(&["unlock", "key2", "approve"]))));
+    assert_eq!(found, Some((busy, args(&["decide", "key2", "accept"]))));
   }
 
   #[test]
@@ -766,7 +759,7 @@ mod tests {
       panic!("the reject press ran nothing")
     };
 
-    assert_eq!(command, args(&["unlock", "key2", "reject"]));
+    assert_eq!(command, args(&["decide", "key2", "reject"]));
   }
 
   #[test]

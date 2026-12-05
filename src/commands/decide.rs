@@ -1,0 +1,196 @@
+use crate::*;
+
+const RECOVERING: &str = "SAGA_RECOVERING";
+const DECIDING: &str = ".saga/deciding";
+
+static APPLYING: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+// The window decision this run carries out, which each state or drop write records with its effect.
+pub(crate) fn applying() -> Option<String> {
+  APPLYING.get().cloned()
+}
+
+// Whether the effect of decision `id` already landed, recorded in its saga's state or a drop record.
+fn applied(decision: &Decision) -> bool {
+  let in_state = read_state(&decision.saga).is_ok_and(|state| state.decided.contains(&decision.id));
+  in_state || drop_carries(&decision.id)
+}
+
+fn stale(id: &str) -> String {
+  format!("request {} is stale: the window shows the current one", id)
+}
+
+// Whether a refusal from the act means the request no longer stands, rather than a write that failed and can finish.
+fn refused(message: &str) -> bool {
+  !message.starts_with("cannot ")
+}
+
+// The refusals that mean what the request described has moved on, each a key or binding that no longer opens it.
+fn is_stale(message: &str) -> bool {
+  let moved = [
+    "stale",
+    "changed since Begin was shown",
+    "begin key is not",
+    "already begun",
+    "opens nothing",
+    "no gate waits",
+    "current drop request",
+    "changed since its key",
+  ];
+  moved.iter().any(|text| message.contains(text))
+}
+
+// Whether a sign-off request belongs to a held user step, which only Accept and Reject answer.
+fn holds_user_step(name: &str, slot: &str) -> bool {
+  let Ok(stored) = read_state(name) else { return false };
+  let Ok(saga) = read_saga(&stored.saga) else { return false };
+  stored
+    .held
+    .iter()
+    .find(|held| held_slot(held) == slot)
+    .is_some_and(|held| saga.chapter.get(held_index(&saga, held)).is_some_and(|chapter| chapter.by_user))
+}
+
+// Holds one request's press apart from saga's state lock, which each act takes itself, so two presses of it never both
+// record, and refuses the second at once rather than waiting behind a check the first runs.
+fn decide_lock(id: &str) -> Result<fs::File, String> {
+  if !Path::new(STATE_FOLDER).exists() {
+    return Err(String::from(NO_SAGA));
+  }
+  let path = format!("{}/{}.lock", DECIDING, id);
+  fs::create_dir_all(DECIDING).map_err(|error| format!("cannot create {}: {}", DECIDING, error))?;
+  let opened = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path);
+  let file = opened.map_err(|error| format!("cannot open {}: {}", path, error))?;
+  match file.try_lock() {
+    Ok(()) => Ok(file),
+    Err(fs::TryLockError::WouldBlock) => Err(format!("request {} is already being decided: wait for that press to finish", id)),
+    Err(fs::TryLockError::Error(error)) => Err(format!("cannot lock {}: {}", path, error)),
+  }
+}
+
+// The user's press on request `id`, as the window's buttons run it: checked against the request and its key, written
+// to the decided ledger by the key's hash, acted on once, then its files removed.
+pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
+  if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    return Err(stale(id));
+  }
+  let _decide = decide_lock(id)?;
+  // A press cut off midway is finished as it was made, so a later press of the same request never overwrites it.
+  let decision = match read_decision(id).filter(|decision| !decision.done) {
+    Some(decision) => decision,
+    None => {
+      if std::env::var_os(RECOVERING).is_some() {
+        return Ok(0);
+      }
+      let Some(request) = read_request(id) else { return Err(stale(id)) };
+      if request_id(key) != id {
+        return Err(format!("that key is not request {}'s", id));
+      }
+      let allowed = match answer {
+        "accept" | "reject" => true,
+        "send-back" => request.kind == "sign-off" && !holds_user_step(&request.saga, &request.slot),
+        _ => false,
+      };
+      if !allowed {
+        return Err(String::from(USAGE));
+      }
+      let decision = Decision {
+        id: String::from(id),
+        answer: String::from(answer),
+        hash: hash_key(key.trim()),
+        saga: request.saga,
+        slot: request.slot,
+        kind: request.kind,
+        done: false,
+      };
+      write_decision(&decision)?;
+      decision
+    }
+  };
+  let _ = APPLYING.set(decision.id.clone());
+  // A recovery whose effect already landed finishes the record rather than acting again.
+  let outcome = if applied(&decision) { Ok(0) } else { act(&decision) };
+  let spent = match &outcome {
+    Ok(_) => true,
+    Err(message) => is_stale(message),
+  };
+  // A refusal that leaves the request standing ends the decision, so it never replays, and keeps the request to press.
+  let ended = spent || outcome.as_ref().is_err_and(|message| refused(message));
+  if ended {
+    write_decision(&Decision { done: true, ..decision.clone() })?;
+  }
+  if spent && let Err(problem) = remove_request(id) {
+    warn(problem);
+  }
+  match outcome {
+    Err(message) if is_stale(&message) => Err(stale(&decision.id)),
+    other => other,
+  }
+}
+
+fn act(decision: &Decision) -> Outcome {
+  let name = decision.saga.as_str();
+  let hash = decision.hash.as_str();
+  match (decision.kind.as_str(), decision.answer.as_str()) {
+    ("begin", "accept") => {
+      let run = read_state(name).map(|state| state.run.to_string()).map_err(|_| String::from("stale"))?;
+      begin(name, hash, &run)
+    }
+    ("begin", _) => {
+      let _lock = lock()?;
+      // A Reject answers only the plan the window showed, so a saga edited since reads as stale, as Begin would.
+      let stored = read_state(name).map_err(|_| String::from("stale"))?;
+      let saga = read_saga(&stored.saga)?;
+      take_begin_key(name, hash, &begin_binding(name, &saga, &stored, &config_fingerprint()))?;
+      retire_begin_key(name);
+      println!("not begun {}", name);
+      Ok(0)
+    }
+    ("sign-off", "accept") => unlock_held(hash, Answer::Approve),
+    ("sign-off", "reject") => unlock_held(hash, Answer::Reject(String::from("by the user"))),
+    ("sign-off", _) => unlock_held(hash, Answer::SendBack),
+    ("accept", "accept") => accept_change(name, hash),
+    ("accept", _) => {
+      let _lock = lock()?;
+      // A Reject answers only the change the window showed, so a change that moved on since reads as stale.
+      let binding = match proposal(name)?.0 {
+        Proposal::Clean => return Err(String::from("stale")),
+        Proposal::Changed { binding } | Proposal::Broken { binding } => binding,
+      };
+      take_accept_key(name, hash, &binding)?;
+      retire_accept_key(name);
+      println!("kept the refusal");
+      Ok(0)
+    }
+    (_, answer) => {
+      let chapter = pending_drop_chapter(name).and_then(|chapter| chapter.parse().ok());
+      let flags = DropFlags {
+        name: String::from(name),
+        reason: pending_drop_reason(name),
+        run: None,
+        hash: Some(String::from(hash)),
+        keep: answer != "accept",
+        chapter,
+      };
+      drop_saga(flags)
+    }
+  }
+}
+
+// Finishes each decision the ledger holds unfinished, as a quiet child run, so a press cut off anywhere acts once; the
+// child reads the decision from the ledger, so no key passes through its arguments.
+pub(crate) fn finish_decisions() {
+  if std::env::var_os(RECOVERING).is_some() {
+    return;
+  }
+  for decision in unfinished_decisions() {
+    let Ok(program) = std::env::current_exe() else { return };
+    let _ = Command::new(program)
+      .args(["decide", &decision.id, &decision.answer, "--key", "-"])
+      .env(RECOVERING, "1")
+      .stdin(Stdio::null())
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .status();
+  }
+}

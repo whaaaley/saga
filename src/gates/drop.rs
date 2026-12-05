@@ -7,7 +7,8 @@ pub(crate) struct DropFlags {
   pub(crate) name: String,
   pub(crate) reason: Option<String>,
   pub(crate) run: Option<String>,
-  pub(crate) key: Option<String>,
+  // The hash of the drop request's key, set only by the window's press through `saga decide`.
+  pub(crate) hash: Option<String>,
   pub(crate) keep: bool,
   pub(crate) chapter: Option<usize>,
 }
@@ -18,17 +19,15 @@ pub(crate) fn drop_flags(words: &[&str]) -> Option<DropFlags> {
     name: name.to_string(),
     reason: None,
     run: None,
-    key: None,
+    hash: None,
     keep: false,
     chapter: None,
   };
   let mut rest = flags.iter();
   while let Some(flag) = rest.next() {
     match *flag {
-      "--keep" => found.keep = true,
       "--reason" => found.reason = Some(rest.next()?.to_string()),
       "--run" => found.run = Some(rest.next()?.to_string()),
-      "--key" => found.key = Some(rest.next()?.to_string()),
       "--chapter" => found.chapter = Some(rest.next()?.parse().ok()?),
       _ => return None,
     }
@@ -54,6 +53,9 @@ struct Record {
   ended: String,
   #[serde(default)]
   kept: String,
+  // The window decision this drop carries out, so a recovery finds it done.
+  #[serde(default)]
+  decision: String,
   done: bool,
 }
 
@@ -88,7 +90,7 @@ fn discard(name: &str, reason: &str) -> Result<Discard, String> {
   let free = proposed == "clean" && load(name).is_ok_and(|(_, state)| lifecycle(&state) == Lifecycle::Complete);
   let run = stored.run.to_string();
   let mut fields = vec![String::from("drop"), project, String::from(name), run.clone(), String::from(reason), config_fingerprint(), proposed];
-  fields.extend(stored.passed.iter().map(|record| format!("{} {}", record.id, record.fingerprint)));
+  fields.extend(stored.passed.iter().map(|record| format!("{} {}", record.id, record.pins.join(" "))));
   fields.extend(actives(&stored).iter().map(|active| format!("{} {}", active.entry, active.worked)));
   Ok(Discard {
     run,
@@ -98,18 +100,27 @@ fn discard(name: &str, reason: &str) -> Result<Discard, String> {
   })
 }
 
+// Files a drop request for `name` under its caller's lock, for a discard only the user may approve.
+pub(crate) fn request_drop(name: &str, reason: &str) -> Result<(), String> {
+  let found = discard(name, reason)?;
+  publish_drop_key(name, &found.binding, reason, &found.run)
+}
+
 pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
   let _lock = lock()?;
   let name = flags.name.as_str();
   check_started(name)?;
   if flags.keep {
-    let Some(key) = flags.key else { return Err(String::from(USAGE)) };
+    let Some(key) = flags.hash else { return Err(String::from(USAGE)) };
     take_drop_key(name, &key, None)?;
     if read_state(name).is_ok_and(|stored| pending_drop_run(name).is_some_and(|run| run != stored.run.to_string())) {
       return Err(format!("that drop key is not {}'s current drop request: ask again", name));
     }
     retire_drop_key(name);
-    println!("kept {}", name);
+    match flags.chapter {
+      Some(chapter) => println!("kept chapter {} of {}", chapter, name),
+      None => println!("kept {}", name),
+    }
     print_lines(hint_lines("saga current prints the active step's goal and next step", &[]));
     return Ok(0);
   }
@@ -126,11 +137,11 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
     check_run(name, flags.run.as_deref())?;
   }
   if let Some(chapter) = flags.chapter {
-    return drop_chapter(name, chapter, &reason, flags.key.as_deref());
+    return drop_chapter(name, chapter, &reason, flags.hash.as_deref());
   }
   let found = discard(name, &reason)?;
   // A key given is always checked, so a stale press never drops a saga that has since become free to drop.
-  if let Some(key) = &flags.key {
+  if let Some(key) = &flags.hash {
     take_drop_key(name, key, Some(&found.binding))?;
   } else if !found.free {
     {
@@ -149,6 +160,7 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
     digest: found.digest,
     ended: String::from(if found.free { "completed" } else { "dropped" }),
     kept: hash_fields(&[String::from("kept"), format!("{:?}", SystemTime::now()), std::process::id().to_string()]).chars().take(16).collect(),
+    decision: applying().unwrap_or_default(),
     done: false,
   };
   let op = hash_fields(&[String::from("drop-op"), found.binding]);
@@ -186,15 +198,29 @@ fn remove_saga(name: &str) -> Result<(), String> {
   retire_drop_key(name);
   // Each retire ignores what it cannot remove, so whatever is left keeps the drop pending for the next command.
   let records = [runners_path(name), format!("{}/{}.accept", STATES, name), format!("{}/{}.drop", STATES, name)];
-  let left = records.into_iter().map(PathBuf::from).chain(saga_key_folder(name)).find(|path| path.exists());
-  if let Some(path) = left {
+  if let Some(path) = records.into_iter().map(PathBuf::from).find(|path| path.exists()) {
     return Err(format!("cannot remove {}", path.display()));
+  }
+  if has_requests(name) {
+    return Err(format!("cannot remove the requests of {}", name));
   }
   Ok(())
 }
 
 // Finishes each drop cut off before it was done, only while the state it names is still there or already gone, so a
 // new run of the same name is never touched; a record that fails its seal is ignored.
+// Whether a finished drop record carried out window decision `id`, so an unfinished one still finishes first.
+pub(crate) fn drop_carries(id: &str) -> bool {
+  let Ok(entries) = fs::read_dir(DROPPED) else { return false };
+  entries.flatten().any(|entry| {
+    let path = entry.path();
+    let Some(op) = path.file_stem().and_then(|stem| stem.to_str()).map(String::from) else { return false };
+    let Ok(bytes) = fs::read(&path) else { return false };
+    let Ok(body) = unseal(Sealed::Drop, &op, &bytes) else { return false };
+    toml::from_str::<Record>(&body).is_ok_and(|record| record.done && record.decision == id)
+  })
+}
+
 pub(crate) fn finish_drops() {
   let Ok(entries) = fs::read_dir(DROPPED) else { return };
   for entry in entries.flatten() {
@@ -379,9 +405,7 @@ fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> O
   };
   take_drop_key(name, key, Some(&binding))?;
   for held in state.held.iter().filter(|held| ids.contains(&held.id)) {
-    if let Some(path) = key_file(name, &saga, held) {
-      let _ = fs::remove_file(path);
-    }
+    retire_slot(name, &held_slot(held));
   }
   let kept: Vec<Active> = actives(&state).into_iter().filter(|active| !ids.contains(&active.entry)).collect();
   let mut dropped = state.dropped.clone();

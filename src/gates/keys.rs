@@ -1,6 +1,6 @@
 use crate::*;
 
-pub(crate) const NO_KEY_FOLDER: &str = "no folder for unlock keys: set XDG_STATE_HOME";
+pub(crate) const NO_KEY_FOLDER: &str = NO_REQUEST_FOLDER;
 
 // Sets the active chapter aside for the user under a fresh user key, published before the state that names it, so
 // advance moves past it rather than looping on it; the flag says whether the key reached the user's folder.
@@ -92,8 +92,13 @@ pub(crate) fn with_held_lines(outcome: String, held_steps: &[(usize, String)]) -
 // The one unlock function every gate goes through, under the lock its caller holds: it finds the pending attempt or
 // held chapter whose key hashes to the id's, applies its gate's outcome and leaves a receipt in one state write, or
 // replays the receipt an earlier unlock with that key left.
-pub(crate) fn unlock_key(_guard: &fs::File, id: &str, answer: Answer) -> Result<Unlocked, String> {
-  let hash = hash_key(id);
+pub(crate) fn unlock_key(guard: &fs::File, id: &str, answer: Answer) -> Result<Unlocked, String> {
+  unlock_hashed(guard, &hash_key(id), answer)
+}
+
+// Presents a key by its hash, as a decision the ledger records holds it, never the key itself.
+pub(crate) fn unlock_hashed(_guard: &fs::File, hash: &str, answer: Answer) -> Result<Unlocked, String> {
+  let hash = String::from(hash);
   for name in started()? {
     let Ok(stored) = read_state(&name) else { continue };
     if let Some(attempt) = all_attempts(&stored).into_iter().find(|attempt| attempt.hash == hash) {
@@ -110,9 +115,21 @@ pub(crate) fn unlock_key(_guard: &fs::File, id: &str, answer: Answer) -> Result<
   Err(String::from("no gate waits on that key"))
 }
 
+// `saga unlock` as the reviewer runs it: a held step's key is the user's, answered only through the window's request.
 pub(crate) fn unlock(id: &str, answer: Answer) -> Outcome {
+  let hash = hash_key(id);
+  for name in started()? {
+    if read_state(&name).is_ok_and(|stored| stored.held.iter().any(|held| !held.key.is_empty() && held.key == hash)) {
+      return Err(String::from("a held step takes the window's Accept"));
+    }
+  }
+  unlock_held(&hash, answer)
+}
+
+// Presents a key's hash under the lock and prints what it led to, for a reviewer's key or the window's press on a hold.
+pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Outcome {
   let guard = lock()?;
-  let (name, receipt) = match unlock_key(&guard, id, answer)? {
+  let (name, receipt) = match unlock_hashed(&guard, hash, answer)? {
     Unlocked::Applied { name, receipt } | Unlocked::Replayed { name, receipt } => (name, receipt),
     Unlocked::Retry { name, id, launched, check } => {
       drop(guard);
@@ -142,64 +159,43 @@ pub(crate) fn unlock(id: &str, answer: Answer) -> Outcome {
   Ok(receipt.code)
 }
 
-// The user's unlock folder, or none when neither XDG_STATE_HOME nor HOME is set.
-pub(crate) fn key_folder() -> Option<PathBuf> {
-  registry_path().map(|registry| registry.with_file_name("unlock"))
+// The slot a held chapter's sign-off request files under, named for its entry and its place in it.
+pub(crate) fn held_slot(held: &Held) -> String {
+  format!("held:{}:{}", held.id, held.inner)
 }
 
-// The folder holding this project's keys for one saga, under the user's unlock folder.
-pub(crate) fn saga_key_folder(name: &str) -> Option<PathBuf> {
-  let project = fs::canonicalize(".").ok()?;
-  let relative = project.strip_prefix("/").unwrap_or(&project).to_path_buf();
-  Some(key_folder()?.join(relative).join(name))
-}
-
-// A held chapter's key file, named for its entry and its number in the saga, the number the window shows it by.
-pub(crate) fn key_file(name: &str, saga: &Saga, held: &Held) -> Option<PathBuf> {
-  Some(saga_key_folder(name)?.join(format!("{}-{}", held.id, held_index(saga, held) + 1)))
-}
-
-// Writes a fresh user key for a held chapter to a private file, synced and renamed over the old one, and only then
-// stores its hash in the record, so the state never names a key no file carries.
+// Files a fresh sign-off request for a held chapter and only then stores its key's hash in the record, so the state
+// never names a key no file carries.
 pub(crate) fn publish_key(name: &str, saga: &Saga, held: &mut Held) -> bool {
-  use std::io::Write;
-  use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-  let write = || -> Option<String> {
-    let path = key_file(name, saga, held)?;
-    let folder = path.parent()?;
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).ok()?;
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).ok()?;
-    let id = fresh_id().ok()?;
-    let temporary = folder.join(format!(".{}.{}.tmp", held.id, std::process::id()));
-    // A file left at the temporary path keeps its own mode, so it goes first and the key lands in a new private file.
-    let _ = fs::remove_file(&temporary);
-    let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).ok()?;
-    file.write_all(id.as_bytes()).ok()?;
-    file.sync_all().ok()?;
-    fs::rename(&temporary, &path).ok()?;
-    Some(hash_key(&id))
+  let index = held_index(saga, held);
+  let asking = Asking {
+    kind: "sign-off",
+    title: format!("{}: step {}. {}", name, index + 1, saga.chapter.get(index).map(|chapter| chapter.goal.clone()).unwrap_or_default()),
+    detail: held.reason.clone(),
+    binding: &held.work.clone(),
   };
-  match write() {
-    Some(hash) => {
-      held.key = hash;
+  match file_request(name, &held_slot(held), asking) {
+    Ok(key) => {
+      held.key = hash_key(&key);
       true
     }
-    None => {
+    Err(_) => {
       held.key = String::new();
       false
     }
   }
 }
 
-pub(crate) fn key_matches(name: &str, saga: &Saga, held: &Held) -> bool {
-  let Some(path) = key_file(name, saga, held) else { return false };
-  !held.key.is_empty() && fs::read_to_string(path).is_ok_and(|id| hash_key(id.trim()) == held.key)
+pub(crate) fn key_matches(name: &str, held: &Held) -> bool {
+  !held.key.is_empty() && slot_key(name, &held_slot(held)).is_some_and(|(_, key)| hash_key(&key) == held.key)
 }
 
 // Removes every key file of a saga, as when its run ends.
 pub(crate) fn retire_keys(name: &str) {
-  if let Some(folder) = saga_key_folder(name) {
-    let _ = fs::remove_dir_all(folder);
+  for (id, file) in filed_requests() {
+    if file.saga == name && file.slot.starts_with("held:") {
+      let _ = remove_request(&id);
+    }
   }
 }
 
@@ -217,7 +213,7 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
   let mut changed = false;
   let mut failed = false;
   for record in held.iter_mut() {
-    if retrying.contains(&(record.id.clone(), record.inner)) || key_matches(name, &saga, record) {
+    if retrying.contains(&(record.id.clone(), record.inner)) || key_matches(name, record) {
       continue;
     }
     if record.work.is_empty()
@@ -228,16 +224,13 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
     changed = true;
     failed |= !publish_key(name, &saga, record);
   }
-  let wanted: Vec<PathBuf> = held.iter().filter_map(|record| key_file(name, &saga, record)).collect();
-  if let Some(folder) = saga_key_folder(name)
-    && let Ok(entries) = fs::read_dir(folder)
-  {
-    for entry in entries.flatten() {
-      if !wanted.contains(&entry.path()) && Some(entry.path()) != accept_key_file(name) && Some(entry.path()) != drop_key_file(name) && Some(entry.path()) != begin_key_file(name) {
-        let _ = fs::remove_file(entry.path());
-      }
+  let wanted: Vec<String> = held.iter().map(held_slot).collect();
+  for (id, file) in filed_requests() {
+    if file.saga == name && file.slot.starts_with("held:") && !wanted.contains(&file.slot) {
+      let _ = remove_request(&id);
     }
   }
+  remove_orphan_keys();
   if changed {
     write_state(name, &State { held, ..stored })?;
   }
@@ -266,14 +259,8 @@ pub(crate) enum Proposal {
   Broken { binding: String },
 }
 
-pub(crate) const ACCEPT_TAKES_KEY: &str = "accepting a change takes the window's Accept";
-
 fn accept_record_path(name: &str) -> String {
   format!("{}/{}.accept", STATES, name)
-}
-
-fn accept_key_file(name: &str) -> Option<PathBuf> {
-  Some(saga_key_folder(name)?.join("accept"))
 }
 
 // The binding of a broken state: its exact bytes, so a key shown for one broken file opens no other.
@@ -289,26 +276,40 @@ pub(crate) fn broken_binding(name: &str) -> Result<String, String> {
 // Writes a fresh accept key for `binding` to the user's unlock folder, and its hash and binding, sealed, beside the
 // state, replacing any earlier key, so only the change the window shows can be accepted.
 pub(crate) fn publish_accept_key(name: &str, binding: &str) -> Result<(), String> {
-  publish_binding_key(name, accept_key_file(name), &accept_record_path(name), Sealed::Accept, binding)
+  let asking = Asking {
+    kind: "accept",
+    title: format!("{}: accept changes", name),
+    detail: String::from("work already done changed outside saga"),
+    binding,
+  };
+  publish_binding_key(name, "accept", asking, &accept_record_path(name), Sealed::Accept, binding)
 }
 
 fn drop_record_path(name: &str) -> String {
   format!("{}/{}.drop", STATES, name)
 }
 
-pub(crate) fn drop_key_file(name: &str) -> Option<PathBuf> {
-  Some(saga_key_folder(name)?.join("drop"))
-}
-
 // Writes a fresh drop key for `binding`, replacing any earlier request, so only the drop the window shows runs.
 pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str) -> Result<(), String> {
   let bound = format!("{}\n{}\n{}", binding, reason, run);
-  publish_binding_key(name, drop_key_file(name), &drop_record_path(name), Sealed::Drop, &bound)
+  let asking = Asking {
+    kind: "drop",
+    title: format!("{}: drop", name),
+    detail: String::from(reason),
+    binding,
+  };
+  publish_binding_key(name, "drop", asking, &drop_record_path(name), Sealed::Drop, &bound)
 }
 
 pub(crate) fn publish_chapter_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapter: usize) -> Result<(), String> {
   let bound = format!("{}\n{}\n{}\n{}", binding, reason, run, chapter);
-  publish_binding_key(name, drop_key_file(name), &drop_record_path(name), Sealed::Drop, &bound)
+  let asking = Asking {
+    kind: "drop-chapter",
+    title: format!("{}: drop chapter {}", name, chapter),
+    detail: String::from(reason),
+    binding,
+  };
+  publish_binding_key(name, "drop", asking, &drop_record_path(name), Sealed::Drop, &bound)
 }
 
 // The chapter a waiting drop request names, none for a drop of the whole saga.
@@ -331,13 +332,13 @@ pub(crate) fn pending_drop_run(name: &str) -> Option<String> {
 
 // Checks the drop key `key` against the current request, and against `binding` when the drop is about to run, so a
 // key from a replaced request, another saga or project, or work that moved on drops nothing.
-pub(crate) fn take_drop_key(name: &str, key: &str, binding: Option<&str>) -> Result<(), String> {
+pub(crate) fn take_drop_key(name: &str, given: &str, binding: Option<&str>) -> Result<(), String> {
   let opens_nothing = format!("that drop key is not {}'s current drop request: ask again", name);
   let Ok(bytes) = fs::read(drop_record_path(name)) else { return Err(opens_nothing) };
   let Ok(record) = unseal(Sealed::Drop, name, &bytes) else { return Err(opens_nothing) };
   let mut lines = record.lines();
   let (Some(hash), Some(bound)) = (lines.next(), lines.next()) else { return Err(opens_nothing) };
-  if hash_key(key.trim()) != hash {
+  if given != hash {
     return Err(opens_nothing);
   }
   if binding.is_some_and(|binding| binding != bound) {
@@ -348,60 +349,68 @@ pub(crate) fn take_drop_key(name: &str, key: &str, binding: Option<&str>) -> Res
 
 pub(crate) fn retire_drop_key(name: &str) {
   let _ = fs::remove_file(drop_record_path(name));
-  if let Some(path) = drop_key_file(name) {
-    let _ = fs::remove_file(path);
-  }
+  retire_slot(name, "drop");
 }
 
-fn publish_binding_key(name: &str, file: Option<PathBuf>, record_path: &str, kind: Sealed, binding: &str) -> Result<(), String> {
-  use std::io::Write;
-  use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-  let path = file.ok_or(NO_KEY_FOLDER)?;
-  let folder = path.parent().ok_or(NO_KEY_FOLDER)?;
-  fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|_| String::from(NO_KEY_FOLDER))?;
-  let id = fresh_id()?;
-  let temporary = folder.join(format!(".key.{}.tmp", std::process::id()));
-  let _ = fs::remove_file(&temporary);
-  let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(|_| String::from(NO_KEY_FOLDER))?;
-  file.write_all(id.as_bytes()).map_err(|error| error.to_string())?;
-  file.sync_all().map_err(|error| error.to_string())?;
-  let record = format!("{}\n{}\n", hash_key(&id), binding);
-  write_file(record_path, &sealed(kind, name, &record)?)?;
-  fs::rename(&temporary, &path).map_err(|error| format!("cannot write {}: {}", path.display(), error))
+// Files a fresh request for one of a saga's binding slots and its key's hash and binding, signed, beside the state,
+// replacing any earlier request, so only what the window shows can be decided.
+fn publish_binding_key(name: &str, slot: &str, asking: Asking, record_path: &str, kind: Sealed, binding: &str) -> Result<(), String> {
+  let key = file_request(name, slot, asking)?;
+  let record = format!("{}\n{}\n", hash_key(&key), binding);
+  write_file(record_path, &sealed(kind, name, &record)?)
 }
 
-// Spends the accept key `key` for `binding`: refused when it opens nothing here, and refused as stale when the change
-// moved on since it was shown, writing a fresh key for the change as it now stands.
-pub(crate) fn take_accept_key(name: &str, key: &str, binding: &str) -> Result<(), String> {
+// Checks the accept key whose hash is `given` against `binding`: refused when it opens nothing here, and refused as stale
+// when the change moved on since it was shown, writing a fresh key for the change as it now stands; the caller retires
+// the key once the change is recorded, so a press cut off between the two still finds it.
+pub(crate) fn take_accept_key(name: &str, given: &str, binding: &str) -> Result<(), String> {
   let opens_nothing = String::from("that accept key opens nothing here: accept in the window");
   let Ok(bytes) = fs::read(accept_record_path(name)) else { return Err(opens_nothing) };
   let Ok(record) = unseal(Sealed::Accept, name, &bytes) else { return Err(opens_nothing) };
   let mut lines = record.lines();
   let (Some(hash), Some(bound)) = (lines.next(), lines.next()) else { return Err(opens_nothing) };
-  if hash_key(key.trim()) != hash {
+  if given != hash {
     return Err(opens_nothing);
   }
   if bound != binding {
     publish_accept_key(name, binding)?;
     return Err(String::from("that accept key is stale: the change moved on since the window showed it; accept the new change"));
   }
-  retire_accept_key(name);
   Ok(())
+}
+
+// The binding the standing accept request was filed for, none when no readable record stands.
+fn accept_binding(name: &str) -> Option<String> {
+  let record = unseal(Sealed::Accept, name, &fs::read(accept_record_path(name)).ok()?).ok()?;
+  record.lines().nth(1).map(String::from)
+}
+
+// Files the accept request for a change made outside saga as soon as any command meets it, replacing one filed for
+// an earlier form of the change and removing one whose change was put back.
+pub(crate) fn refresh_accept_request(name: &str) -> Result<(), String> {
+  match proposal(name)?.0 {
+    Proposal::Clean => {
+      if accept_binding(name).is_some() {
+        retire_accept_key(name);
+      }
+      Ok(())
+    }
+    Proposal::Changed { binding } | Proposal::Broken { binding } => {
+      if accept_binding(name).as_deref() == Some(binding.as_str()) {
+        return Ok(());
+      }
+      publish_accept_key(name, &binding)
+    }
+  }
 }
 
 pub(crate) fn retire_accept_key(name: &str) {
   let _ = fs::remove_file(accept_record_path(name));
-  if let Some(path) = accept_key_file(name) {
-    let _ = fs::remove_file(path);
-  }
+  retire_slot(name, "accept");
 }
 
 fn begin_record_path(name: &str) -> String {
   format!("{}/{}.begin", STATES, name)
-}
-
-fn begin_key_file(name: &str) -> Option<PathBuf> {
-  Some(saga_key_folder(name)?.join("begin"))
 }
 
 // What Begin approves for a waiting run: the project, run and saga path, the whole saga as its file stands and the tools
@@ -426,7 +435,7 @@ fn begin_bound(name: &str) -> Option<(String, String, Vec<String>)> {
 pub(crate) fn refresh_begin_key(name: &str, saga: &Saga, state: &State) -> Result<(), String> {
   let binding = begin_binding(name, saga, state, &config_fingerprint());
   let found = begin_bound(name);
-  let published = |hash: &str| begin_key_file(name).and_then(|path| fs::read_to_string(path).ok()).is_some_and(|key| hash_key(key.trim()) == hash);
+  let published = |hash: &str| slot_key(name, "begin").is_some_and(|(_, key)| hash_key(&key) == hash);
   let current = found.as_ref().is_some_and(|(hash, bound, _)| *bound == binding && published(hash));
   if current {
     return Ok(());
@@ -435,17 +444,24 @@ pub(crate) fn refresh_begin_key(name: &str, saga: &Saga, state: &State) -> Resul
     stale.push(hash);
     stale
   });
-  let bound = [binding].into_iter().chain(stale.unwrap_or_default()).collect::<Vec<_>>().join("\n");
-  publish_binding_key(name, begin_key_file(name), &begin_record_path(name), Sealed::Begin, &bound)
+  let bound = [binding.clone()].into_iter().chain(stale.unwrap_or_default()).collect::<Vec<_>>().join("\n");
+  let asking = Asking {
+    kind: "begin",
+    title: format!("{}: begin", name),
+    detail: format!("begins {}", state.saga),
+    binding: &binding,
+  };
+  publish_binding_key(name, "begin", asking, &begin_record_path(name), Sealed::Begin, &bound)
 }
 
 // Spends the begin key `key` for the run as it now stands, refusing a key that opens nothing and one shown before the
 // saga or tools config changed, which gets a fresh key for the plan as it now stands.
-pub(crate) fn take_begin_key(name: &str, key: &str, binding: &str) -> Result<(), String> {
+// Checks the begin key whose hash is `given` against `binding`; the caller retires it once the run is begun.
+pub(crate) fn take_begin_key(name: &str, given: &str, binding: &str) -> Result<(), String> {
   let opens_nothing = format!("that begin key is not {}'s", name);
   let changed = format!("{} changed since Begin was shown: press Begin again", name);
   let Some((hash, bound, stale)) = begin_bound(name) else { return Err(opens_nothing) };
-  let given = hash_key(key.trim());
+  let given = String::from(given);
   if stale.contains(&given) {
     return Err(changed);
   }
@@ -455,13 +471,10 @@ pub(crate) fn take_begin_key(name: &str, key: &str, binding: &str) -> Result<(),
   if bound != binding {
     return Err(changed);
   }
-  retire_begin_key(name);
   Ok(())
 }
 
 pub(crate) fn retire_begin_key(name: &str) {
   let _ = fs::remove_file(begin_record_path(name));
-  if let Some(path) = begin_key_file(name) {
-    let _ = fs::remove_file(path);
-  }
+  retire_slot(name, "begin");
 }

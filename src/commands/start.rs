@@ -1,6 +1,6 @@
 use crate::*;
 
-pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
+pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   let path = resolve("sagas", argument);
   let name = stem(&path);
   if name.chars().any(|letter| letter.is_whitespace()) {
@@ -14,8 +14,10 @@ pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
   if replacing && let Ok(old) = read_state(&name) {
     refuse_any(&old)?;
   }
-  if replacing {
-    authorize_discard(&name, key)?;
+  // A changed or broken state is the user's to discard, so starting again files its drop rather than going around it.
+  if replacing && let Err(refusal) = authorize_discard(&name) {
+    request_drop(&name, "changed outside saga")?;
+    return Err(refusal);
   }
   if !force
     && replacing
@@ -49,6 +51,7 @@ pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
     attempts: 0,
     checkpoint: None,
     config: config_fingerprint(),
+    decided: Vec::new(),
     passed: Vec::new(),
     held: Vec::new(),
     rounds: Vec::new(),
@@ -86,7 +89,7 @@ pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
 }
 
 // The user's Begin: makes a waiting run's first step active, recording the saga as the key was shown it.
-pub(crate) fn begin(name: &str, key: &str, run: &str) -> Outcome {
+pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Outcome {
   let _lock = lock()?;
   check_started(name)?;
   check_run(name, Some(run))?;
@@ -97,11 +100,13 @@ pub(crate) fn begin(name: &str, key: &str, run: &str) -> Outcome {
   let saga = read_saga(&stored.saga)?;
   // One read of the tools config is both what the key is checked against and what the begun run records.
   let config = config_fingerprint();
-  take_begin_key(name, key, &begin_binding(name, &saga, &stored, &config))?;
+  take_begin_key(name, hash, &begin_binding(name, &saga, &stored, &config))?;
   let begun = State { waiting: false, config, ..stored };
   // A saga opening on a user gate holds it in the one write that begins the run.
   let (state, held_steps, published) = hold_user_gates(name, &saga, open_next(&saga, begun));
   write_state(name, &state)?;
+  retire_begin_key(name);
+  println!("begun {}", name);
   if !held_steps.is_empty() {
     record(name, &held_events(&held_steps));
   }

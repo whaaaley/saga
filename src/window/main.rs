@@ -29,6 +29,7 @@ mod components {
   pub mod dialog;
   pub mod header;
   pub mod message;
+  pub mod requests;
   pub mod saga_view;
   pub mod scroll;
   pub mod shortcuts;
@@ -42,6 +43,7 @@ pub(crate) use components::band::{BandInput, band_view};
 pub(crate) use components::chapter_row::{mark_glyph, mark_meaning, step_list};
 pub(crate) use components::header::header;
 pub(crate) use components::message::{centered, refused, refused_with_buttons};
+pub(crate) use components::requests::{RequestRow, requests_strip};
 pub(crate) use components::saga_view::saga_view;
 pub(crate) use components::scroll::{FADE_SHARE, Scroll};
 pub(crate) use components::shortcuts::{Shortcut, shortcuts_dialog};
@@ -160,6 +162,11 @@ struct SagaWindow {
   started_build: Option<u64>,
   // The inode of a build that failed to start, tried again only once another file stands at the path.
   failed_build: Option<u64>,
+  // Each watched project's requests from tools other than saga, read each poll, and the first line a press of one
+  // printed when it failed, kept until the next poll.
+  others: HashMap<PathBuf, Vec<Filed>>,
+  others_pressing: Option<String>,
+  others_failure: Option<String>,
 }
 
 impl SagaWindow {
@@ -242,6 +249,7 @@ impl SagaWindow {
   fn press_with(&mut self, tab: SagaTab, sign_off: SignOff, accept: bool, cx: &mut Context<Self>) {
     let run_id = self.runs.get(&tab).copied().unwrap_or_default();
     let Some((busy, command)) = press(&self.busy, &tab, run_id, &sign_off, accept) else { return };
+    let Some(command) = with_key(&tab.project, "saga", command) else { return };
     self.busy = busy;
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
@@ -398,6 +406,58 @@ impl SagaWindow {
     })
   }
 
+  // Runs the pressed tool's own `decide` from the project's root, as the request contract says, never saga's.
+  fn press_other(&mut self, project: PathBuf, filed: Filed, accept: bool, cx: &mut Context<Self>) {
+    if self.others_pressing.is_some() {
+      return;
+    }
+    if !plain_tool(&filed.tool) {
+      return;
+    }
+    let answer = if accept { "accept" } else { "reject" };
+    let command = vec![String::from("decide"), filed.id.clone(), String::from(answer)];
+    let Some(command) = with_key(&project, &filed.tool, command) else { return };
+    self.others_pressing = Some(filed.id.clone());
+    let tool = vec![PathBuf::from(&filed.tool)];
+    cx.spawn(async move |this, cx| {
+      let result = cx.background_executor().spawn(async move { run(&tool, &project, &command) }).await;
+      let _ = this.update(cx, |window: &mut SagaWindow, cx| {
+        window.others_pressing = None;
+        window.others_failure = button_failure(&result);
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
+  }
+
+  fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    let project = self.tabs.tabs.get(self.tabs.shown).map(|tab| tab.project.clone()).or_else(|| self.watching.first().cloned())?;
+    let filed = self.others.get(&project).filter(|filed| !filed.is_empty())?;
+    let rows = filed.iter().enumerate().map(|(index, request)| {
+      let window = cx.entity();
+      let (project, request) = (project.clone(), request.clone());
+      let pressed = request.clone();
+      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_other(project.clone(), pressed.clone(), accept, cx)));
+      RequestRow {
+        tool: request.tool,
+        title: request.title,
+        detail: request.detail,
+        buttons: SignOffButtons {
+          rejectable: true,
+          busy: self.others_pressing.is_some(),
+          on_press,
+          title: None,
+          labels: ("Reject", "Accept"),
+          // A row number past any step's keeps each request's buttons apart from the list's own.
+          row: Some(usize::MAX / 4 + index),
+          accent: BLUE,
+        },
+      }
+    });
+    Some(requests_strip(rows.collect(), self.others_failure.clone()))
+  }
+
   fn row_buttons(&self, cx: &mut Context<Self>) -> Vec<(usize, SignOffButtons)> {
     let Some(tab) = self.tabs.tabs.get(self.tabs.shown) else { return Vec::new() };
     let Some(state) = self.states.get(tab) else { return Vec::new() };
@@ -536,6 +596,9 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
         .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
         .on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)));
+    }
+    if let Some(strip) = self.other_requests(cx) {
+      shown = shown.child(strip);
     }
     shown = shown.relative().child(self.body(cx)).child(self.status_bar());
     if self.showing_shortcuts {
@@ -804,6 +867,8 @@ fn main() {
             let polling = open.clone();
             let results = cx.background_executor().spawn(async move { poll(&sagas, &polling) }).await;
             let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+              window.others = open.iter().map(|project| (project.clone(), project_requests(project).into_iter().filter(|filed| filed.tool != "saga").collect())).collect();
+              window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
               window.polled(results, open, started, cx);
               // Projects sent during the poll join before any restart, so the new build is given them too; a request
               // arriving after this stays unanswered, and its sender sends it again to the new build.
@@ -848,6 +913,9 @@ fn main() {
           executable: executable.clone(),
           started_build,
           failed_build: None,
+          others: HashMap::new(),
+          others_pressing: None,
+          others_failure: None,
         }
       })
     });

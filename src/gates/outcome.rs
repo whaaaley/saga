@@ -87,7 +87,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     let reason = format!("tools.config.json changed while the {} ran", gate_word(attempt.gate));
     return cancel_because(name, cleared, &attempt, hashes, reason);
   }
-  let unchanged = matches!((&read, standing), (Ok(saga), Some(entry)) if fingerprint(saga, entry, attempt.inner + 1) == attempt.work && entry_whole(saga, &attempt.entry) == attempt.whole);
+  let unchanged = matches!((&read, standing), (Ok(saga), Some(entry)) if fingerprint(saga, entry, attempt.inner + 1) == attempt.work);
   let (Ok(saga), true) = (read, unchanged) else {
     return cancel(name, cleared, &attempt, hashes);
   };
@@ -227,6 +227,8 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
   let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
     return Err(format!("{} no longer holds the held entry {}; restore it", state.saga, held.id));
   };
+  // An edit to any step this pin spans already exits 2 at every command as a passed step's change, so this check
+  // catches only a key pressed from before the user accepted such a change, which re-keyed every held step.
   if fingerprint(&saga, entry, held.inner + 1) != held.work {
     return Err(format!("step {} changed since its key was issued; run saga accept", held_index(&saga, &held) + 1));
   }
@@ -237,9 +239,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
     Answer::SendBack if saga.chapter[index].by_user => return Err(String::from("a held user step takes approve or reject")),
     // Sending a held check back reopens it to the agent with a fresh count, its key retired with the hold.
     Answer::SendBack => {
-      if let Some(path) = key_file(name, &saga, &held) {
-        let _ = fs::remove_file(path);
-      }
+      retire_slot(name, &held_slot(&held));
       let rest = without(&state.held, place);
       let mut list = actives(&state);
       list.push(fresh_active(&saga, entry, held.inner));
@@ -406,6 +406,9 @@ pub(crate) fn maintain() {
   finish_drops();
   let Ok(names) = started() else { return };
   for name in names {
+    if let Err(problem) = refresh_accept_request(&name) {
+      warn(problem);
+    }
     let Ok(stored) = read_state(&name) else { continue };
     match recover(&name, stored) {
       Ok(recovered) => {

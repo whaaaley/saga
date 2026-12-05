@@ -206,13 +206,9 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
   };
   settle(&reshaped_saga, restamped.clone())?;
   write_file(&restamped.saga, &written)?;
-  // A held chapter's key file is named for its entry's id, so it moves with the id the stamp gave it.
+  // A held chapter's request is filed under its entry's id, so it moves with the id the stamp gave it.
   for (old, new) in state.held.iter().zip(&restamped.held) {
-    if let (Some(from), Some(to)) = (key_file(&name, &saga, old), key_file(&name, &reshaped_saga, new))
-      && from != to
-    {
-      let _ = fs::rename(from, to);
-    }
+    move_slot(&name, &held_slot(old), &held_slot(new));
   }
   write_state(&name, &restamped)?;
   Ok(0)
