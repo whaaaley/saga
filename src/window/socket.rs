@@ -149,10 +149,11 @@ pub(crate) fn saga_request(requests: &[Filed], name: &str, kinds: &[&str]) -> Op
 
 // The id of saga's sign-off request for a held step, found by the step number its title names.
 pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Option<String> {
-  let named = format!(": step {}. ", number);
+  // The title opens with the saga and step, so a goal holding ": step <n>. " never names another step's request.
+  let named = format!("{}: step {}. ", name, number);
   requests
     .iter()
-    .find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "sign-off" && filed.title.contains(&named))
+    .find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "sign-off" && filed.title.starts_with(&named))
     .map(|filed| filed.id.clone())
 }
 
