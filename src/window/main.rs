@@ -1,5 +1,6 @@
 use gpui::{AnyElement, App, AssetSource, Bounds, Context, FocusHandle, FontFeatures, Hsla, IntoElement, KeyBinding, Render, SharedString, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size, white};
 
+mod detection;
 #[cfg(test)]
 mod fixtures;
 mod icons;
@@ -51,6 +52,7 @@ pub(crate) use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, ba
 pub(crate) use components::status_bar::status_bar;
 pub(crate) use components::switcher::{SwitcherRow, switcher_dialog};
 pub(crate) use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
+pub(crate) use detection::{Detection, notify, read_decided};
 pub(crate) use serde::{Deserialize, Serialize};
 pub(crate) use std::borrow::Cow;
 pub(crate) use std::collections::{HashMap, HashSet};
@@ -167,6 +169,11 @@ struct SagaWindow {
   others: HashMap<PathBuf, Vec<Filed>>,
   others_pressing: Option<String>,
   others_failure: Option<String>,
+  // The codes this window gave its presses, and each project whose decided records it has noted, held only in memory.
+  detection: Detection,
+  baselined: HashSet<PathBuf>,
+  // Each decided record written since the window watched that no press of the window made, by project.
+  not_from_window: HashMap<PathBuf, Vec<String>>,
 }
 
 impl SagaWindow {
@@ -253,8 +260,9 @@ impl SagaWindow {
     self.busy = busy;
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
+    let input = self.press_code(&tab.saga, accept);
     cx.spawn(async move |this, cx| {
-      let result = cx.background_executor().spawn(async move { run(&sagas, &project, &command) }).await;
+      let result = cx.background_executor().spawn(async move { run_with_input(&sagas, &project, &command, Some(input)) }).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         let (busy, failure) = completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
         window.busy = busy;
@@ -406,6 +414,33 @@ impl SagaWindow {
     })
   }
 
+  // A fresh code for one press, as its decide's standard input, with a notification when the press accepts.
+  fn press_code(&mut self, what: &str, accept: bool) -> String {
+    if accept {
+      notify(&format!("Accepted {}", what));
+    }
+    format!("{}\n", self.detection.issue())
+  }
+
+  // Notes each newly watched project's decided records, then lists and notifies each new record no press here made.
+  fn detect(&mut self, open: &[PathBuf]) {
+    let Some(state_home) = registry_path(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref()).and_then(|registry| registry.parent()?.parent().map(PathBuf::from)) else {
+      return;
+    };
+    for project in open {
+      let records = read_decided(&state_home, project);
+      if self.baselined.insert(project.clone()) {
+        self.detection.baseline(&records);
+        continue;
+      }
+      for record in self.detection.review(&records) {
+        let line = format!("{}: {} {} not from the window", record.tool, record.id, record.answer);
+        notify(&line);
+        self.not_from_window.entry(project.clone()).or_default().push(line);
+      }
+    }
+  }
+
   // Runs the pressed tool's own `decide` from the project's root, as the request contract says, never saga's.
   fn press_other(&mut self, project: PathBuf, filed: Filed, accept: bool, cx: &mut Context<Self>) {
     if self.others_pressing.is_some() {
@@ -419,8 +454,9 @@ impl SagaWindow {
     let Some(command) = with_key(&project, &filed.tool, command) else { return };
     self.others_pressing = Some(filed.id.clone());
     let tool = vec![PathBuf::from(&filed.tool)];
+    let input = self.press_code(&filed.title, accept);
     cx.spawn(async move |this, cx| {
-      let result = cx.background_executor().spawn(async move { run(&tool, &project, &command) }).await;
+      let result = cx.background_executor().spawn(async move { run_with_input(&tool, &project, &command, Some(input)) }).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         window.others_pressing = None;
         window.others_failure = button_failure(&result);
@@ -433,7 +469,11 @@ impl SagaWindow {
 
   fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
     let project = self.tabs.tabs.get(self.tabs.shown).map(|tab| tab.project.clone()).or_else(|| self.watching.first().cloned())?;
-    let filed = self.others.get(&project).filter(|filed| !filed.is_empty())?;
+    let warnings = self.not_from_window.get(&project).cloned().unwrap_or_default();
+    let filed = self.others.get(&project).cloned().unwrap_or_default();
+    if filed.is_empty() && warnings.is_empty() {
+      return None;
+    }
     let rows = filed.iter().enumerate().map(|(index, request)| {
       let window = cx.entity();
       let (project, request) = (project.clone(), request.clone());
@@ -455,7 +495,7 @@ impl SagaWindow {
         },
       }
     });
-    Some(requests_strip(rows.collect(), self.others_failure.clone()))
+    Some(requests_strip(rows.collect(), warnings, self.others_failure.clone()))
   }
 
   fn row_buttons(&self, cx: &mut Context<Self>) -> Vec<(usize, SignOffButtons)> {
@@ -868,6 +908,7 @@ fn main() {
             let results = cx.background_executor().spawn(async move { poll(&sagas, &polling) }).await;
             let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
               window.others = open.iter().map(|project| (project.clone(), project_requests(project).into_iter().filter(|filed| filed.tool != "saga").collect())).collect();
+              window.detect(&open);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
               window.polled(results, open, started, cx);
               // Projects sent during the poll join before any restart, so the new build is given them too; a request
@@ -916,6 +957,9 @@ fn main() {
           others: HashMap::new(),
           others_pressing: None,
           others_failure: None,
+          detection: Detection::default(),
+          baselined: HashSet::new(),
+          not_from_window: HashMap::new(),
         }
       })
     });

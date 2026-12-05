@@ -116,9 +116,27 @@ pub(crate) fn candidates(executable: &Path) -> Vec<PathBuf> {
 }
 
 pub(crate) fn run(sagas: &[PathBuf], project: &Path, args: &[String]) -> Run {
+  run_with_input(sagas, project, args, None)
+}
+
+// Runs a command with `input` written to its standard input, as a press passes its window code, or none at all.
+pub(crate) fn run_with_input(sagas: &[PathBuf], project: &Path, args: &[String], input: Option<String>) -> Run {
   let command = args.join(" ");
   for saga in sagas {
-    let output = match Command::new(saga).args(args).current_dir(project).output() {
+    let started = Command::new(saga)
+      .args(args)
+      .current_dir(project)
+      .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .spawn();
+    let output = match started.and_then(|mut child| {
+      if let (Some(text), Some(mut stdin)) = (&input, child.stdin.take()) {
+        use std::io::Write;
+        let _ = stdin.write_all(text.as_bytes());
+      }
+      child.wait_with_output()
+    }) {
       Ok(output) => output,
       Err(error) if error.kind() == ErrorKind::NotFound => continue,
       Err(error) => return Run::Failed(format!("cannot run {}: {}", saga.display(), error)),
