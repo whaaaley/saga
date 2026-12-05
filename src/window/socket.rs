@@ -194,13 +194,18 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab], 
       };
       if request.tool != "saga" && project == shown {
         others.push(row(("Reject", "Accept")));
-      } else if request.tool == "saga" && request.kind == "drop" && !has_tab(project, &request.saga) {
+      } else if request.tool == "saga" && request.kind == "drop" && !has_tab(project, &request.saga) && started(project, &request.saga) {
         drops.push(row(("Keep", "Drop")));
       }
     }
   }
   others.extend(drops);
   others
+}
+
+// Whether a saga's state is still on disk, since a drop request for a saga already gone has nothing left to drop.
+fn started(project: &Path, saga: &str) -> bool {
+  project.join(".saga/state").join(format!("{}.toml", saga)).exists()
 }
 
 // parity files its requests in its own state folder rather than saga's unlock folder.
@@ -355,16 +360,31 @@ mod tests {
 
   #[test]
   fn the_strip_lists_a_tabless_sagas_drop_from_any_watched_project_with_keep_and_drop() {
-    let requests = vec![(PathBuf::from("/b"), vec![filed("saga", "drop", "old")])];
+    let project = socket_folder("tabless-drop");
+    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+    std::fs::write(project.join(".saga/state/old.toml"), "").unwrap();
+    let requests = vec![(project.clone(), vec![filed("saga", "drop", "old")])];
 
     let rows = strip_rows(&requests, &[tab("/a", "old")], Path::new("/a"));
+    let _ = std::fs::remove_dir_all(&project);
 
     let expected = StripRow {
-      project: PathBuf::from("/b"),
+      project,
       filed: filed("saga", "drop", "old"),
       labels: ("Keep", "Drop"),
     };
     assert_eq!(rows, vec![expected]);
+  }
+
+  #[test]
+  fn the_strip_leaves_out_the_drop_of_a_saga_whose_state_is_gone() {
+    let project = socket_folder("gone-drop");
+    let requests = vec![(project.clone(), vec![filed("saga", "drop", "old")])];
+
+    let rows = strip_rows(&requests, &[], Path::new("/a"));
+    let _ = std::fs::remove_dir_all(&project);
+
+    assert!(rows.is_empty(), "{:?}", rows);
   }
 
   #[test]
