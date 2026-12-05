@@ -8,6 +8,7 @@ pub(crate) fn resolve_finding(chosen: Option<String>, selector: Option<&str>, nu
     return Err(String::from("no saga is in progress"));
   };
   let (saga, loaded) = load(&name)?;
+  refuse_waiting(&name, &loaded)?;
   let state = select(&saga, loaded, selector)?;
   refuse_running(&state)?;
   let wanted: usize = number.parse().map_err(|_| format!("{} is not a finding number", number))?;

@@ -73,7 +73,8 @@ pub(crate) fn proposal(name: &str) -> Result<(Proposal, Option<(Saga, Accepted)>
   let saga = read_saga(&stored.saga)?;
   let config = config_fingerprint();
   // An edit the saga takes without an Accept, as steps appended to a worked-past entry are, leaves nothing to approve.
-  if stored.config == config && settle(&saga, stored.clone()).is_ok() {
+  // An unbegun run has worked nothing, and its Begin approves the saga and tools config as they then stand.
+  if stored.waiting || (stored.config == config && settle(&saga, stored.clone()).is_ok()) {
     return Ok((Proposal::Clean, None));
   }
   let found = accepted(&saga, &stored, config)?;

@@ -2,7 +2,7 @@
 // dialog, where a ring marks the button Enter runs.
 
 use crate::components::dialog::dialog;
-use crate::{AMBER, BACKGROUND, BLUE, LINE, MUTED, RED, TEXT};
+use crate::{BACKGROUND, BLUE, LINE, MUTED, RED, TEXT};
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
 use std::rc::Rc;
 
@@ -18,8 +18,10 @@ pub struct SignOffButtons {
   pub title: Option<String>,
   // The Reject and Accept buttons' words.
   pub labels: (&'static str, &'static str),
-  // The held step whose own row carries these buttons, whose Accept takes the waiting color, or none for the band.
+  // The held step whose own row carries these buttons, or none for the band.
   pub row: Option<usize>,
+  // Accept's fill.
+  pub accent: u32,
 }
 
 fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
@@ -29,10 +31,9 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
     (false, Some(number)) => ("row-button", number * 2 + usize::from(accept)),
     (false, None) => ("band-button", usize::from(accept)),
   };
-  let accent = if buttons.row.is_some() { AMBER } else { BLUE };
   let mut shown = div().id(id).flex().items_center().justify_center().rounded(px(if large { 8. } else { 6. })).child(label);
   shown = match (accept, large) {
-    (true, _) => shown.bg(rgb(accent)).text_color(rgb(BACKGROUND)).font_weight(FontWeight::SEMIBOLD),
+    (true, _) => shown.bg(rgb(buttons.accent)).text_color(rgb(BACKGROUND)).font_weight(FontWeight::SEMIBOLD),
     (false, true) => shown.bg(rgb(LINE)).text_color(rgb(TEXT)).font_weight(FontWeight::SEMIBOLD),
     (false, false) if buttons.title.is_some() => shown.bg(rgb(LINE)).text_color(rgb(TEXT)).font_weight(FontWeight::SEMIBOLD),
     (false, false) => shown.border_1().border_color(rgb(LINE)).text_color(rgb(MUTED)),

@@ -102,6 +102,14 @@ pub(crate) fn read_accept_key(project: &Path, name: &str, preview: &Run) -> Opti
   Some(id.trim().to_string())
 }
 
+// The begin key a waiting saga's run published, which its Begin takes.
+pub(crate) fn read_begin_key(project: &Path, name: &str) -> Option<String> {
+  let registry = registry_path(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
+  let relative = project.strip_prefix("/").unwrap_or(project);
+  let id = fs::read_to_string(registry.with_file_name("unlock").join(relative).join(name).join("begin")).ok()?;
+  Some(id.trim().to_string())
+}
+
 // The projects to watch: every one given or sent, then each registered one holding a started saga, once.
 pub(crate) fn watched(given: &[PathBuf], registered: Vec<PathBuf>) -> Vec<PathBuf> {
   let mut projects = given.to_vec();

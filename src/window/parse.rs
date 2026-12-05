@@ -61,6 +61,9 @@ pub(crate) struct Status {
 #[derive(Debug, PartialEq, Default, Clone)]
 pub(crate) struct Current {
   pub(crate) heading: String,
+  // Whether the saga waits for the user's Begin, its heading then the whole of what `current` says beside its hint.
+  pub(crate) waiting: bool,
+  pub(crate) hint: String,
   pub(crate) goal: String,
   pub(crate) check: String,
   // The gate decided right now, `check` or `review`, from the `running: ` line.
@@ -163,11 +166,13 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
       ..chapter
     })
     .collect();
+  let current = parse_current(&current).map(Box::new);
+  let waiting = current.as_ref().is_some_and(|current| current.waiting);
   View::Saga {
     status: Status { chapters, ..parsed },
-    current: parse_current(&current).map(Box::new),
+    current,
     complete: code == 0,
-    held: code == 3,
+    held: code == 3 && !waiting,
   }
 }
 
@@ -192,9 +197,13 @@ pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
 
 // Each chapter line is two spaces, a label padded to seven characters, a space, `<n>. ` and the goal,
 // and a `chapter <k>: <label>` line labels the chapter right under it.
+// What `current` and `status` put after a saga's name while it waits for the user's Begin.
+pub(crate) const WAITS_TO_BEGIN: &str = ": waits for the user to begin it";
+
 pub(crate) fn parse_status(text: &str) -> Status {
   let mut lines = text.lines();
-  let name = lines.next().unwrap_or_default().to_string();
+  let first = lines.next().unwrap_or_default();
+  let name = first.strip_suffix(WAITS_TO_BEGIN).unwrap_or(first).to_string();
   let mut chapters: Vec<ChapterLine> = Vec::new();
   let mut group = None;
   for line in lines {
@@ -345,6 +354,7 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
   let opening = heading.split_once(": step ").map(|(name, _)| format!("{}: step ", name));
   let mut current = Current {
     step: fix_step(&heading),
+    waiting: heading.ends_with(WAITS_TO_BEGIN),
     heading,
     ..Current::default()
   };
@@ -379,6 +389,8 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
       current.blocked.push(blocked.to_string());
     } else if let Some(next) = line.strip_prefix("next: ") {
       current.next = next.to_string();
+    } else if let Some(hint) = line.strip_prefix("hint: ").filter(|_| current.waiting) {
+      current.hint = hint.to_string();
     }
   }
   Some(current)
@@ -731,6 +743,8 @@ mod tests {
     assert_eq!(
       parse_current(text),
       Some(Current {
+        waiting: false,
+        hint: String::new(),
         heading: "Saga: step 2 of 3".into(),
         goal: "Review it".into(),
         check: "an approving unlock from its opener".into(),
@@ -753,6 +767,8 @@ mod tests {
     assert_eq!(
       parse_current(text),
       Some(Current {
+        waiting: false,
+        hint: String::new(),
         heading: "Saga: step 1 of 3".into(),
         goal: "Write it".into(),
         check: "file a.txt".into(),
@@ -914,6 +930,13 @@ mod tests {
   #[test]
   fn a_day_reads_in_days() {
     assert_eq!(ago(86400), "1d ago");
+  }
+
+  #[test]
+  fn a_waiting_list_line_is_read_as_waiting() {
+    let found = listed("plan waiting run 4\n");
+
+    assert_eq!(found.iter().map(|saga| (saga.name.as_str(), saga.lifecycle)).collect::<Vec<_>>(), vec![("plan", Lifecycle::Waiting)]);
   }
 
   #[test]

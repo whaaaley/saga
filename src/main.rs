@@ -150,6 +150,7 @@ fn run(words: Vec<&str>) -> Outcome {
     ["start", "--force", "--key", key, saga] if bare => start(saga, true, Some(key)),
     ["start", "--key", key, saga] if bare => start(saga, false, Some(key)),
     ["start", saga] if bare => start(saga, false, None),
+    ["start", "--begin", "--key", key, "--run", run, saga] if bare => begin(saga, key, run),
     ["current"] => current(chosen),
     ["advance"] => advance(chosen, None),
     ["advance", "--step", number] => advance(chosen, Some(number)),

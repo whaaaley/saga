@@ -298,6 +298,14 @@ pub(crate) fn gate_word(gate: Gate) -> &'static str {
   }
 }
 
+// Refuses work on a run the user has not begun, since no step of it is active yet.
+pub(crate) fn refuse_waiting(name: &str, state: &State) -> Result<(), String> {
+  if state.waiting {
+    return Err(format!("{} waits for the user to begin it", name));
+  }
+  Ok(())
+}
+
 // Refuses a write to the active chapter a state works on while its check or review runs, naming it.
 pub(crate) fn refuse_running(state: &State) -> Result<(), String> {
   match &state.running {
@@ -376,6 +384,12 @@ pub(crate) fn maintain() {
     let Ok(stored) = read_state(&name) else { continue };
     match recover(&name, stored) {
       Ok(recovered) => {
+        if recovered.waiting
+          && let Ok(saga) = read_saga(&recovered.saga)
+          && let Err(problem) = refresh_begin_key(&name, &saga, &recovered)
+        {
+          warn(problem);
+        }
         if let Err(problem) = repair_keys(&name, recovered) {
           warn(problem);
         }

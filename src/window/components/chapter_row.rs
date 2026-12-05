@@ -188,7 +188,8 @@ pub fn step_row(step: &Step) -> AnyElement {
 }
 
 // Every step's row with its fix steps or findings under it, bottom-aligned by a spacer so a short list sits above the band.
-pub fn step_list(chapters: &[ChapterLine], mut buttons: Vec<(usize, SignOffButtons)>) -> Div {
+// A begun saga's steps settle above the band, where the work moves, and a waiting saga's plan reads from the top.
+pub fn step_list(chapters: &[ChapterLine], mut buttons: Vec<(usize, SignOffButtons)>, from_top: bool) -> Div {
   let indent = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
   let mut rows = Vec::new();
   for chapter in chapters {
@@ -212,7 +213,9 @@ pub fn step_list(chapters: &[ChapterLine], mut buttons: Vec<(usize, SignOffButto
     rows.push(inline.into_any_element());
     rows.extend(chapter.steps.iter().map(step_row));
   }
-  div().size_full().flex().flex_col().pb_2().child(div().flex_1()).children(rows)
+  let list = div().size_full().flex().flex_col().pb_2();
+  let list = if from_top { list } else { list.child(div().flex_1()) };
+  list.children(rows)
 }
 
 // Only the active chapter's row carries the line highlight, so the eye follows one line across the window.

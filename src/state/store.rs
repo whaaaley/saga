@@ -34,7 +34,8 @@ pub(crate) fn started() -> Result<Vec<String>, String> {
 pub(crate) fn running_names() -> Result<Vec<String>, String> {
   let mut names = Vec::new();
   for name in started()? {
-    if !load(&name)?.1.complete {
+    let state = load(&name)?.1;
+    if !state.complete && !state.waiting {
       names.push(name);
     }
   }
@@ -80,6 +81,15 @@ pub(crate) fn lock() -> Result<fs::File, String> {
   file.lock().map_err(|error| format!("cannot lock {}: {}", LOCK_FILE, error))?;
   maintain();
   Ok(file)
+}
+
+// Takes and releases the lock once a started saga waits to begin, so the upkeep it runs republishes that saga's begin
+// key for the plan as it now stands before a read shows it.
+pub(crate) fn refresh_waiting(names: &[String]) {
+  let waits = names.iter().any(|name| read_state(name).is_ok_and(|state| state.waiting));
+  if waits && let Err(problem) = lock() {
+    warn(problem);
+  }
 }
 
 // Writes a saga's state by rename, selecting a fresh work checkpoint first whenever the work it stands on changed.

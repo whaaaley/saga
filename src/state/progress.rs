@@ -94,7 +94,9 @@ pub(crate) fn held_index(saga: &Saga, held: &Held) -> usize {
 }
 
 pub(crate) fn lifecycle(state: &State) -> Lifecycle {
-  if !state.complete {
+  if state.waiting {
+    Lifecycle::Waiting
+  } else if !state.complete {
     Lifecycle::InProgress
   } else if !state.held.is_empty() {
     Lifecycle::Held
@@ -181,6 +183,9 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     }
   }
 
+  if stored.waiting {
+    return Ok(stored);
+  }
   let Some(first) = list.into_iter().next() else {
     // With no entry active, the earliest met one opens, as when a hold an entry waited on passes or an entry is added.
     let state = match next_met(saga, &stored) {

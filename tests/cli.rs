@@ -177,7 +177,7 @@ impl Project {
 
   // The one unlock key saga published for this project's held steps, read as the window reads it.
   fn held_key(&self) -> String {
-    let found: Vec<PathBuf> = self.key_files().into_iter().filter(|path| !path.ends_with("accept")).collect();
+    let found: Vec<PathBuf> = self.key_files().into_iter().filter(|path| !path.ends_with("accept") && !path.ends_with("begin")).collect();
     assert_eq!(found.len(), 1, "{:?}", found);
     fs::read_to_string(&found[0]).unwrap().trim().to_string()
   }
@@ -226,8 +226,57 @@ impl Project {
     self.command(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
   }
 
+  // Runs saga, a plain `start` followed by the user's Begin, so a test of the work after the start reads as before.
   fn saga(&self, args: &[&str]) -> Run {
-    Run::from(self.command(args).output().unwrap())
+    let run = Run::from(self.command(args).output().unwrap());
+    let plain_start = args.first() == Some(&"start") && !args.contains(&"--begin");
+    if !plain_start || run.code != 0 || !run.text.contains(": waits for the user to begin it") {
+      return run;
+    }
+    let given = args.last().copied().unwrap_or_default();
+    let name = Path::new(given).file_stem().and_then(|stem| stem.to_str()).unwrap_or(given);
+    self.begin_saga(name)
+  }
+
+  // Presses Begin, as the window does, on the one saga waiting to begin.
+  fn begin_waiting(&self) -> Run {
+    let list = Run::from(self.command(&["list"]).output().unwrap()).text;
+    let line = line_with(&list, " waiting run ");
+    let (name, _) = line.split_once(" waiting run ").unwrap_or_else(|| panic!("no waiting saga in {:?}", list));
+    self.begin_saga(name)
+  }
+
+  // Presses Begin, as the window does, on the named saga with its own run and key.
+  fn begin_saga(&self, name: &str) -> Run {
+    let list = Run::from(self.command(&["list"]).output().unwrap()).text;
+    let line = line_with(&list, &format!("{} waiting run ", name));
+    let (_, run) = line.split_once(" waiting run ").unwrap_or_else(|| panic!("{} is not waiting in {:?}", name, list));
+    let key = self.begin_key_of(name);
+    Run::from(self.command(&["start", "--begin", "--key", &key, "--run", run, name]).output().unwrap())
+  }
+
+  // Presses Begin on the one waiting saga with the key folder taken away, so the holds it reaches have nowhere to go.
+  fn begin_without_key_folder(&self) -> Run {
+    let list = Run::from(self.command(&["list"]).output().unwrap()).text;
+    let line = line_with(&list, " waiting run ");
+    let (name, run) = line.split_once(" waiting run ").unwrap_or_else(|| panic!("no waiting saga in {:?}", list));
+    let key = self.begin_key();
+    let output = self.command(&["start", "--begin", "--key", &key, "--run", run, name]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
+    Run::from(output)
+  }
+
+  // The begin key the named waiting saga published, read as the window reads it.
+  fn begin_key_of(&self, name: &str) -> String {
+    let found: Vec<PathBuf> = self.key_files().into_iter().filter(|path| path.ends_with(format!("{}/begin", name))).collect();
+    assert_eq!(found.len(), 1, "{:?}", found);
+    fs::read_to_string(&found[0]).unwrap().trim().to_string()
+  }
+
+  // The one begin key a waiting saga published, read as the window reads it.
+  fn begin_key(&self) -> String {
+    let found: Vec<PathBuf> = self.key_files().into_iter().filter(|path| path.ends_with("begin")).collect();
+    assert_eq!(found.len(), 1, "{:?}", found);
+    fs::read_to_string(&found[0]).unwrap().trim().to_string()
   }
 }
 
@@ -4826,12 +4875,12 @@ mod registry {
         project.write("sagas/two.toml", TWO);
         project.saga(&["start", "one"]);
       }
-      let blocker = broken.root.join("blocker");
-      fs::write(&blocker, "a file where a folder should be").unwrap();
       let _ = fs::remove_file(registry(&working));
+      let _ = fs::remove_file(registry(&broken));
+      fs::create_dir_all(registry(&broken)).unwrap();
 
       let expected = working.command(command).output().unwrap();
-      let got = broken.command(command).env("XDG_STATE_HOME", &blocker).output().unwrap();
+      let got = broken.command(command).output().unwrap();
 
       assert_eq!(got.status.code(), expected.status.code(), "{:?}", command);
       // Each run has its own id, so list lines are compared without them.
@@ -4911,26 +4960,27 @@ mod registry {
   }
 
   #[test]
-  fn with_neither_variable_set_start_still_starts() {
+  fn with_neither_variable_set_start_writes_the_waiting_run_and_exits_2_for_its_begin_key() {
     let project = Project::new();
     project.write("sagas/one.toml", ONE);
 
-    let output = project.command(&["start", "one"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
+    let output = Run::from(project.command(&["start", "one"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap());
 
-    assert_eq!(output.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&output.stderr).is_empty());
+    assert_eq!(output.code, 2, "{}", output.text);
+    assert!(output.text.contains("no folder for unlock keys: set XDG_STATE_HOME"), "{}", output.text);
+    assert!(project.saga(&["list"]).text.starts_with("one waiting run "));
   }
 
   #[test]
   fn a_registry_that_cannot_be_written_warns_and_keeps_the_commands_outcome() {
     let project = Project::new();
     project.write("sagas/one.toml", ONE);
-    project.write("state-home", "a file where a folder should be");
+    fs::create_dir_all(registry(&project)).unwrap();
 
     let output = project.command(&["start", "one"]).output().unwrap();
 
     assert_eq!(output.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("One: step 1 of 1"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("One: waits for the user to begin it"));
     assert!(String::from_utf8_lossy(&output.stderr).contains("warning"));
   }
 
@@ -7774,9 +7824,9 @@ mod gates {
     fn a_hold_without_a_key_folder_is_written_and_exits_2() {
       let project = Project::new();
       project.write("sagas/signed.toml", SIGNED);
+      Run::from(project.command(&["start", "signed"]).output().unwrap());
 
-      let output = project.command(&["start", "signed"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
-      let run = Run::from(output);
+      let run = project.begin_without_key_folder();
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.contains("no folder for unlock keys: set XDG_STATE_HOME"), "{}", run.text);
@@ -7857,9 +7907,15 @@ mod gates {
       let project = Project::new();
       project.write("sagas/signed.toml", SIGNED);
 
-      let output = project.command(&["start", "signed"]).env_remove("XDG_STATE_HOME").env("HOME", project.root.join("home")).output().unwrap();
+      let home = |command: &mut Command| -> Run { Run::from(command.env_remove("XDG_STATE_HOME").env("HOME", project.root.join("home")).output().unwrap()) };
+      home(&mut project.command(&["start", "signed"]));
+      let begin = fs::read_to_string(project.root.join("home/.local/state/saga/unlock").join(project.root.canonicalize().unwrap().strip_prefix("/").unwrap()).join("signed/begin")).unwrap();
+      let list = home(&mut project.command(&["list"])).text;
+      let run = line_with(&list, "signed ").rsplit_once(" run ").map(|(_, id)| id.to_string()).unwrap_or_default();
 
-      assert_eq!(output.status.code(), Some(0));
+      let output = home(&mut project.command(&["start", "--begin", "--key", begin.trim(), "--run", &run, "signed"]));
+
+      assert_eq!(output.code, 0, "{}", output.text);
       assert!(project.key_files().is_empty());
       let mut folders = vec![project.root.join("home/.local/state/saga/unlock")];
       let mut keys = Vec::new();
@@ -7882,7 +7938,8 @@ mod gates {
     fn after_a_hold_without_its_key_later_commands_warn_and_work_goes_on() {
       let project = Project::new();
       project.write("sagas/signed.toml", SIGNED);
-      project.command(&["start", "signed"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap();
+      Run::from(project.command(&["start", "signed"]).output().unwrap());
+      project.begin_without_key_folder();
       project.write("done.txt", "");
 
       let later = Run::from(project.command(&["advance"]).env_remove("XDG_STATE_HOME").env_remove("HOME").output().unwrap());
@@ -9692,6 +9749,296 @@ mod needs {
       let lines: Vec<&str> = seen.lines().collect();
       assert_eq!(lines.len(), 2, "{}", seen);
       assert_ne!(lines[0], lines[1]);
+    }
+  }
+}
+
+mod beginning {
+  use super::*;
+
+  const TWO: &str = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write one\"\ncheck = { kind = \"file\", path = \"one\" }\n\n[[step]]\ngoal = \"Write two\"\ncheck = { kind = \"file\", path = \"two\" }\n";
+
+  fn waiting(project: &Project) -> Run {
+    project.write("sagas/two.toml", TWO);
+    Run::from(project.command(&["start", "two"]).output().unwrap())
+  }
+
+  fn state(project: &Project) -> String {
+    project.read(".saga/state/two.toml")
+  }
+
+  fn run_id(project: &Project) -> String {
+    let list = project.saga(&["list"]).text;
+    line_with(&list, "two ").rsplit_once(" run ").map(|(_, id)| id.to_string()).unwrap_or_default()
+  }
+
+  mod waiting_run {
+    use super::*;
+
+    #[test]
+    fn start_leaves_the_run_waiting_for_the_user_with_no_step_active() {
+      let project = Project::new();
+
+      let run = waiting(&project);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("Two: waits for the user to begin it\n"), "{}", run.text);
+      assert!(project.saga(&["list"]).text.starts_with("two waiting run "));
+      let status = project.saga(&["status", "--saga", "two"]);
+      assert_eq!(status.code, 3, "{}", status.text);
+      assert!(!status.text.contains("  active "), "{}", status.text);
+    }
+
+    #[test]
+    fn advance_review_and_resolve_on_a_waiting_run_exit_2_and_run_no_check() {
+      let project = Project::new();
+      project.write("sagas/two.toml", &TWO.replace("{ kind = \"file\", path = \"one\" }", "{ kind = \"command\", run = \"touch ran\" }"));
+      Run::from(project.command(&["start", "two"]).output().unwrap());
+      let before = state(&project);
+
+      let runs = [project.saga(&["advance", "--saga", "two"]), project.saga(&["review", "--saga", "two"]), project.saga(&["resolve", "--saga", "two", "1"])];
+
+      for run in &runs {
+        assert_eq!(run.code, 2, "{}", run.text);
+        assert!(run.text.starts_with("saga: two waits for the user to begin it\n"), "{}", run.text);
+      }
+      assert!(!project.root.join("ran").exists());
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn edits_while_waiting_need_no_accept_and_begin_works_the_edited_saga() {
+      let project = Project::new();
+      waiting(&project);
+      project.write("sagas/two.toml", &TWO.replace("Write one", "Write the first"));
+      let zero = r#"{ goal = "Write zero", check = { kind = "file", path = "zero" } }"#;
+      let added = Run::from(project.command(&["add", "--saga", "two", "--before", "1", zero]).output().unwrap());
+      let labeled = Run::from(project.command(&["label", "--saga", "two", "2", "First"]).output().unwrap());
+      let moved = Run::from(project.command(&["move", "--saga", "two", "3", "--before", "2"]).output().unwrap());
+
+      let current = project.saga(&["current", "--saga", "two"]);
+      let begun = project.begin_waiting();
+
+      assert_eq!(added.code, 0, "{}", added.text);
+      assert_eq!(labeled.code, 0, "{}", labeled.text);
+      assert_eq!(moved.code, 0, "{}", moved.text);
+      assert!(current.text.starts_with("Two: waits for the user to begin it\n"), "{}", current.text);
+      assert_eq!(begun.code, 0, "{}", begun.text);
+      assert!(begun.text.contains("goal: Write zero\n"), "{}", begun.text);
+      let status = project.saga(&["status", "--saga", "two"]).text;
+      assert!(status.contains("  locked  2. Write two\n"), "{}", status);
+      assert!(status.contains("chapter 1: First\n  locked  3. Write the first\n"), "{}", status);
+    }
+  }
+
+  mod bare {
+    use super::*;
+
+    #[test]
+    fn with_only_a_waiting_saga_bare_status_exits_3_and_bare_advance_prints_its_line() {
+      let project = Project::new();
+      waiting(&project);
+
+      let status = project.saga(&["status"]);
+      let advance = project.saga(&["advance"]);
+
+      assert_eq!(status.code, 3, "{}", status.text);
+      assert_eq!(advance.code, 0, "{}", advance.text);
+      assert!(advance.text.starts_with("Two: waits for the user to begin it\n"), "{}", advance.text);
+    }
+
+    #[test]
+    fn beside_a_held_saga_bare_status_exits_3_naming_both() {
+      let project = Project::new();
+      waiting(&project);
+      project.write("sagas/held.toml", "version = 1\nname = \"Held\"\n\n[[step]]\ngoal = \"Ask\"\ncheck = { kind = \"user\" }\n");
+      project.saga(&["start", "held"]);
+
+      let status = project.saga(&["status"]);
+
+      assert_eq!(status.code, 3, "{}", status.text);
+      assert!(status.text.contains("Two: waits for the user to begin it\n"), "{}", status.text);
+      assert!(status.text.contains("Held"), "{}", status.text);
+    }
+
+    #[test]
+    fn beside_a_running_saga_the_bare_commands_act_on_the_running_one() {
+      let project = Project::new();
+      waiting(&project);
+      project.write("sagas/run.toml", "version = 1\nname = \"Run\"\n\n[[step]]\ngoal = \"Write go\"\ncheck = { kind = \"file\", path = \"go\" }\n");
+      project.saga(&["start", "run"]);
+      project.write("go", "");
+
+      let status = project.saga(&["status"]);
+      let current = project.saga(&["current"]);
+      let advance = project.saga(&["advance"]);
+
+      assert_eq!(status.code, 1, "{}", status.text);
+      assert!(current.text.contains("Two: waits for the user to begin it\n"), "{}", current.text);
+      assert_eq!(advance.code, 0, "{}", advance.text);
+      assert!(project.saga(&["list"]).text.contains("run complete run "));
+      assert!(project.saga(&["list"]).text.contains("two waiting run "));
+    }
+  }
+
+  mod begin {
+    use super::*;
+
+    #[test]
+    fn the_users_begin_key_makes_the_first_step_active() {
+      let project = Project::new();
+      waiting(&project);
+
+      let run = project.begin_waiting();
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("Two: step 1 of 2\n"), "{}", run.text);
+      assert!(project.saga(&["list"]).text.starts_with("two in progress run "));
+    }
+
+    #[test]
+    fn a_begin_key_shown_before_an_edit_is_refused() {
+      let project = Project::new();
+      waiting(&project);
+      let key = project.begin_key();
+      let run = run_id(&project);
+      project.write("sagas/two.toml", &TWO.replace("Write two", "Write the second"));
+
+      let begun = project.saga(&["start", "--begin", "--key", &key, "--run", &run, "two"]);
+
+      assert_eq!(begun.code, 2, "{}", begun.text);
+      assert!(begun.text.starts_with("saga: two changed since Begin was shown: press Begin again\n"), "{}", begun.text);
+    }
+
+    #[test]
+    fn the_refreshed_key_begins_the_saga_after_an_edit() {
+      let project = Project::new();
+      waiting(&project);
+      project.write("sagas/two.toml", &TWO.replace("Write two", "Write the second"));
+      project.saga(&["status", "--saga", "two"]);
+
+      let begun = project.begin_waiting();
+
+      assert_eq!(begun.code, 0, "{}", begun.text);
+    }
+
+    #[test]
+    fn a_begin_key_shown_before_a_tools_config_change_is_refused() {
+      let project = Project::new();
+      waiting(&project);
+      let key = project.begin_key();
+      let run = run_id(&project);
+      project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"round_cap\": 4 } }");
+      let before = state(&project);
+
+      let begun = project.saga(&["start", "--begin", "--key", &key, "--run", &run, "two"]);
+
+      assert_eq!(begun.code, 2, "{}", begun.text);
+      assert!(begun.text.starts_with("saga: two changed since Begin was shown: press Begin again\n"), "{}", begun.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn a_begin_naming_a_replaced_run_is_refused() {
+      let project = Project::new();
+      waiting(&project);
+      let old_run = run_id(&project);
+      Run::from(project.command(&["start", "--force", "two"]).output().unwrap());
+      let key = project.begin_key();
+      let before = state(&project);
+
+      let begun = project.saga(&["start", "--begin", "--key", &key, "--run", &old_run, "two"]);
+
+      assert_eq!(begun.code, 2, "{}", begun.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn another_sagas_begin_key_is_refused() {
+      let project = Project::new();
+      waiting(&project);
+      let key = project.begin_key();
+      project.write("sagas/other.toml", &TWO.replace("Two", "Other"));
+      Run::from(project.command(&["start", "other"]).output().unwrap());
+      let list = project.saga(&["list"]).text;
+      let other_run = line_with(&list, "other ").rsplit_once(" run ").map(|(_, id)| id.to_string()).unwrap_or_default();
+
+      let begun = project.saga(&["start", "--begin", "--key", &key, "--run", &other_run, "other"]);
+
+      assert_eq!(begun.code, 2, "{}", begun.text);
+      assert!(begun.text.starts_with("saga: that begin key is not other's\n"), "{}", begun.text);
+    }
+
+    #[test]
+    fn a_begin_key_file_that_no_longer_matches_is_republished_by_the_next_read() {
+      let project = Project::new();
+      waiting(&project);
+      let found: Vec<PathBuf> = project.key_files().into_iter().filter(|path| path.ends_with("begin")).collect();
+      fs::write(&found[0], "not the key").unwrap();
+
+      project.saga(&["status", "--saga", "two"]);
+      let begun = project.begin_waiting();
+
+      assert_eq!(begun.code, 0, "{}", begun.text);
+    }
+
+    #[test]
+    fn a_tools_config_edit_while_waiting_leaves_nothing_to_accept_and_begin_takes_it() {
+      let project = Project::new();
+      waiting(&project);
+      project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"round_cap\": 4 } }");
+
+      let preview = project.saga(&["accept", "--saga", "two"]);
+      let begun = project.begin_waiting();
+      let advanced = project.saga(&["advance", "--saga", "two"]);
+
+      assert!(preview.text.starts_with("nothing to accept\n"), "{}", preview.text);
+      assert_eq!(begun.code, 0, "{}", begun.text);
+      assert_ne!(advanced.code, 2, "{}", advanced.text);
+    }
+
+    #[test]
+    fn a_second_begin_is_refused() {
+      let project = Project::new();
+      waiting(&project);
+      let key = project.begin_key();
+      let run = run_id(&project);
+      let first = project.saga(&["start", "--begin", "--key", &key, "--run", &run, "two"]);
+      assert_eq!(first.code, 0, "{}", first.text);
+      let before = state(&project);
+
+      let again = project.saga(&["start", "--begin", "--key", &key, "--run", &run, "two"]);
+
+      assert_eq!(again.code, 2, "{}", again.text);
+      assert!(again.text.starts_with("saga: two has already begun\n"), "{}", again.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn a_key_that_is_not_the_begin_key_is_refused() {
+      let project = Project::new();
+      waiting(&project);
+      let run = run_id(&project);
+      let before = state(&project);
+
+      let begun = project.saga(&["start", "--begin", "--key", "not the key", "--run", &run, "two"]);
+
+      assert_eq!(begun.code, 2, "{}", begun.text);
+      assert!(begun.text.starts_with("saga: that begin key is not two's\n"), "{}", begun.text);
+      assert_eq!(state(&project), before);
+    }
+
+    #[test]
+    fn begin_holds_each_user_step_it_reaches_at_once() {
+      let project = Project::new();
+      let users = TWO.replace("{ kind = \"file\", path = \"one\" }", "{ kind = \"user\" }").replace("{ kind = \"file\", path = \"two\" }", "{ kind = \"user\" }");
+      project.write("sagas/two.toml", &users);
+      Run::from(project.command(&["start", "two"]).output().unwrap());
+
+      let run = project.begin_waiting();
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("held step 1: by user\nheld step 2: by user\n"), "{}", run.text);
     }
   }
 }
