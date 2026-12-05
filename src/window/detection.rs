@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,9 @@ pub(crate) struct Decided {
 #[derive(Default)]
 pub(crate) struct Detection {
   seen: HashSet<(PathBuf, String, String)>,
-  issued: HashSet<String>,
+  // Each code given to one press, with the tool and request id it was given for, so a code copied into another
+  // record never vouches for it.
+  issued: HashMap<String, (String, String)>,
 }
 
 impl Detection {
@@ -28,14 +30,14 @@ impl Detection {
     self.seen.extend(records.iter().map(|record| (record.project.clone(), record.tool.clone(), record.id.clone())));
   }
 
-  // A fresh code of 32 random hex digits for one press, kept only here.
-  pub(crate) fn issue(&mut self) -> String {
+  // A fresh code of 32 random hex digits for one press of `tool`'s request `id`, kept only here.
+  pub(crate) fn issue(&mut self, tool: &str, id: &str) -> String {
     let mut bytes = [0u8; 16];
     if let Ok(mut random) = fs::File::open("/dev/urandom") {
       let _ = random.read_exact(&mut bytes);
     }
     let code: String = bytes.iter().map(|byte| format!("{:02x}", byte)).collect();
-    self.issued.insert(code.clone());
+    self.issued.insert(code.clone(), (String::from(tool), String::from(id)));
     code
   }
 
@@ -48,7 +50,10 @@ impl Detection {
       if !self.seen.insert(name) {
         continue;
       }
-      if !self.issued.contains(&record.window) {
+      let pressed = (record.tool.clone(), record.id.clone());
+      if self.issued.get(&record.window) == Some(&pressed) {
+        self.issued.remove(&record.window);
+      } else {
         found.push(record.clone());
       }
     }
@@ -73,7 +78,10 @@ pub(crate) fn read_decided(state_home: &Path, project: &Path) -> Vec<Decided> {
     let tool_name = tool.file_name().to_string_lossy().into_owned();
     let Ok(records) = fs::read_dir(tool.path().join(relative).join("decided")) else { continue };
     for record in records.flatten() {
-      let Ok(text) = fs::read_to_string(record.path()) else { continue };
+      // The id is the file's name, which the tool chose, never a field the file's text could set.
+      let path = record.path();
+      let Some(id) = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()) else { continue };
+      let Ok(text) = fs::read_to_string(&path) else { continue };
       let Ok(table) = text.parse::<toml::Table>() else { continue };
       let field = |name: &str| table.get(name).and_then(|value| value.as_str()).unwrap_or_default().to_string();
       let answer = match table.get("accepted").and_then(|value| value.as_bool()) {
@@ -84,7 +92,7 @@ pub(crate) fn read_decided(state_home: &Path, project: &Path) -> Vec<Decided> {
       found.push(Decided {
         project: project.to_path_buf(),
         tool: tool_name.clone(),
-        id: field("id"),
+        id,
         answer,
         window: field("window"),
       });
@@ -122,7 +130,7 @@ mod tests {
   fn issued_codes_are_fresh_hex() {
     let mut detection = Detection::default();
 
-    let (first, second) = (detection.issue(), detection.issue());
+    let (first, second) = (detection.issue("saga", "aa"), detection.issue("saga", "aa"));
 
     assert_eq!(first.len(), 32);
     assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()), "{}", first);
@@ -143,11 +151,22 @@ mod tests {
   fn a_record_with_an_issued_code_is_not_reported() {
     let mut detection = Detection::default();
     detection.baseline(&[]);
-    let code = detection.issue();
+    let code = detection.issue("saga", "aa");
 
     let found = detection.review(&[record("saga", "aa", &code)]);
 
     assert!(found.is_empty(), "{:?}", found);
+  }
+
+  #[test]
+  fn an_issued_code_copied_into_another_requests_record_is_reported() {
+    let mut detection = Detection::default();
+    detection.baseline(&[]);
+    let code = detection.issue("saga", "aa");
+
+    let found = detection.review(&[record("saga", "aa", &code), record("saga", "bb", &code)]);
+
+    assert_eq!(found, vec![record("saga", "bb", &code)]);
   }
 
   #[test]
@@ -164,7 +183,7 @@ mod tests {
   fn a_record_rewritten_by_a_recovery_keeps_the_verdict_its_id_first_got() {
     let mut detection = Detection::default();
     detection.baseline(&[]);
-    let code = detection.issue();
+    let code = detection.issue("saga", "aa");
     detection.review(&[record("saga", "aa", &code)]);
 
     let found = detection.review(&[record("saga", "aa", "")]);
@@ -213,7 +232,7 @@ mod tests {
     let parity = home.join("parity/work/demo/decided");
     fs::create_dir_all(&saga).unwrap();
     fs::create_dir_all(&parity).unwrap();
-    fs::write(saga.join("aa.toml"), "# seal = 00\nid = \"aa\"\nanswer = \"accept\"\nwindow = \"beef\"\n").unwrap();
+    fs::write(saga.join("aa.toml"), "# seal = 00\nid = \"zz\"\nanswer = \"accept\"\nwindow = \"beef\"\n").unwrap();
     fs::write(parity.join("bb.toml"), "id = \"bb\"\naccepted = false\nwindow = \"\"\n").unwrap();
 
     let mut found = read_decided(&home, project);

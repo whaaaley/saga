@@ -260,7 +260,7 @@ impl SagaWindow {
     self.busy = busy;
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
-    let input = self.press_code(&tab.saga, accept);
+    let input = self.press_code("saga", &command[1], &tab.saga, accept);
     cx.spawn(async move |this, cx| {
       let result = cx.background_executor().spawn(async move { run_with_input(&sagas, &project, &command, Some(input)) }).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
@@ -415,11 +415,11 @@ impl SagaWindow {
   }
 
   // A fresh code for one press, as its decide's standard input, with a notification when the press accepts.
-  fn press_code(&mut self, what: &str, accept: bool) -> String {
+  fn press_code(&mut self, tool: &str, id: &str, what: &str, accept: bool) -> String {
     if accept {
       notify(&format!("Accepted {}", what));
     }
-    format!("{}\n", self.detection.issue())
+    format!("{}\n", self.detection.issue(tool, id))
   }
 
   // Notes each newly watched project's decided records, then lists and notifies each new record no press here made.
@@ -454,7 +454,7 @@ impl SagaWindow {
     let Some(command) = with_key(&project, &filed.tool, command) else { return };
     self.others_pressing = Some(filed.id.clone());
     let tool = vec![PathBuf::from(&filed.tool)];
-    let input = self.press_code(&filed.title, accept);
+    let input = self.press_code(&filed.tool, &filed.id, &filed.title, accept);
     cx.spawn(async move |this, cx| {
       let result = cx.background_executor().spawn(async move { run_with_input(&tool, &project, &command, Some(input)) }).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
