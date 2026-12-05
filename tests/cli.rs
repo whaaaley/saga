@@ -11510,3 +11510,251 @@ mod trust {
     }
   }
 }
+
+mod decline {
+  use super::*;
+
+  // Starts the two-review saga with a reviewer that keeps each brief in `.brief`, and rejects its first review with two
+  // findings.
+  fn rejected(project: &Project) {
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"tee .brief | sh scripts/review\", \"round_cap\": 5 } }");
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    let run = project.review("reject\n1. src/a.rs:1: one\n2. src/b.rs:2: two");
+    assert_eq!(run.code, 1, "{}", run.text);
+  }
+
+  #[test]
+  fn a_decline_marks_the_finding_declined_with_its_reason() {
+    let project = Project::new();
+    rejected(&project);
+
+    let run = project.saga(&["decline", "1", "decision 60 settles it"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("declined finding 1\n"), "{}", run.text);
+    let current = project.saga(&["current"]).text;
+    assert!(current.contains("finding: 1. src/a.rs:1: one (declined: decision 60 settles it)"), "{}", current);
+  }
+
+  #[test]
+  fn a_decline_with_a_blank_reason_is_refused() {
+    let project = Project::new();
+    rejected(&project);
+
+    let run = project.saga(&["decline", "1", "  "]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: a decline needs its reason"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_decline_reason_holding_a_newline_is_refused() {
+    let project = Project::new();
+    rejected(&project);
+    let before = project.read(".saga/state/reviews.toml");
+
+    let run = project.saga(&["decline", "1", "settled\n    open    9. extra"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: a decline reason must be one line with no control characters"), "{}", run.text);
+    assert_eq!(project.read(".saga/state/reviews.toml"), before);
+  }
+
+  #[test]
+  fn a_decline_of_a_finding_already_closed_is_refused() {
+    let project = Project::new();
+    rejected(&project);
+    project.saga(&["resolve", "1"]);
+
+    let run = project.saga(&["decline", "1", "settled"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn a_declined_finding_counts_as_closed_so_the_review_runs_again() {
+    let project = Project::new();
+    rejected(&project);
+    project.saga(&["decline", "1", "settled"]);
+    project.saga(&["resolve", "2"]);
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn status_labels_a_declined_finding_with_its_reason() {
+    let project = Project::new();
+    rejected(&project);
+
+    project.saga(&["decline", "1", "settled"]);
+
+    let status = project.saga(&["status"]).text;
+    assert!(status.contains("    declined 1. src/a.rs:1: one · settled"), "{}", status);
+  }
+
+  #[test]
+  fn the_brief_carries_the_settled_decisions() {
+    let project = Project::new();
+    rejected(&project);
+    project.write(".saga/decisions.md", "60. No upgrade paths\n");
+    project.saga(&["resolve", "1"]);
+    project.saga(&["resolve", "2"]);
+
+    project.review("approve");
+
+    let brief = project.read(".brief");
+    assert!(brief.contains("Settled decisions the work follows, which are not findings:\n60. No upgrade paths\n"), "{}", brief);
+  }
+
+  #[test]
+  fn the_brief_carries_the_findings_declined_in_earlier_rounds() {
+    let project = Project::new();
+    rejected(&project);
+    project.saga(&["decline", "1", "settled"]);
+    project.saga(&["resolve", "2"]);
+
+    project.review("approve");
+
+    let brief = project.read(".brief");
+    let heading = "Declined findings, raised again only with a reason the decline does not answer:\n";
+    assert!(brief.contains(&format!("{}1. src/a.rs:1: one (declined: settled)\n", heading)), "{}", brief);
+  }
+
+  #[test]
+  fn an_unreadable_decisions_file_refuses_the_review() {
+    let project = Project::new();
+    rejected(&project);
+    fs::create_dir_all(project.root.join(".saga/decisions.md")).unwrap();
+    project.saga(&["resolve", "1"]);
+    project.saga(&["resolve", "2"]);
+    fs::remove_file(project.root.join(".brief")).unwrap();
+    let before = project.read(".saga/state/reviews.toml");
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: cannot read .saga/decisions.md: "), "{}", run.text);
+    assert!(!project.root.join(".brief").exists(), "the reviewer ran");
+    assert_eq!(project.read(".saga/state/reviews.toml"), before);
+  }
+
+  #[test]
+  fn a_decline_of_a_finding_the_step_does_not_hold_is_refused() {
+    let project = Project::new();
+    rejected(&project);
+    let before = project.read(".saga/state/reviews.toml");
+
+    let run = project.saga(&["decline", "9", "settled"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: the active step holds no finding 9"), "{}", run.text);
+    assert_eq!(project.read(".saga/state/reviews.toml"), before);
+  }
+
+  #[test]
+  fn a_second_decline_of_one_finding_is_refused() {
+    let project = Project::new();
+    rejected(&project);
+    assert_eq!(project.saga(&["decline", "1", "settled"]).code, 0);
+    let before = project.read(".saga/state/reviews.toml");
+
+    let run = project.saga(&["decline", "1", "settled again"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert_eq!(project.read(".saga/state/reviews.toml"), before);
+  }
+
+  #[test]
+  fn a_decline_acts_on_the_saga_it_names_and_leaves_the_other() {
+    let project = Project::new();
+    rejected(&project);
+    project.write("sagas/other.toml", REVIEW_TWICE);
+    assert_eq!(project.saga(&["start", "other"]).code, 0);
+    assert_eq!(project.review_saga("other", "reject\n1. src/o.rs:1: other one").code, 1);
+
+    let run = project.saga(&["decline", "--saga", "other", "1", "settled"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.saga(&["current", "--saga", "other"]).text.contains("finding: 1. src/o.rs:1: other one (declined: settled)"));
+    assert!(project.saga(&["current", "--saga", "reviews"]).text.contains("finding: 1. src/a.rs:1: one (open)"));
+  }
+
+  #[test]
+  fn a_decline_acts_on_the_active_step_it_names() {
+    let project = Project::new();
+    let pair = "version = 1\nname = \"Pair\"\n\n[[step]]\nid = \"a\"\ngoal = \"Review A\"\ncheck = { kind = \"agent\" }\n\n[[step]]\nid = \"b\"\nneeds = []\ngoal = \"Review B\"\ncheck = { kind = \"agent\" }\n";
+    project.write("sagas/pair.toml", pair);
+    assert_eq!(project.saga(&["start", "pair"]).code, 0);
+    project.write(".answer", "reject\n1. src/a.rs:1: in a");
+    assert_eq!(project.saga(&["review", "--step", "1"]).code, 1);
+    project.write(".answer", "reject\n1. src/b.rs:1: in b");
+    assert_eq!(project.saga(&["review", "--step", "2"]).code, 1);
+
+    let run = project.saga(&["decline", "--step", "2", "1", "settled"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let current = project.saga(&["current"]).text;
+    assert!(current.contains("finding: 1. src/b.rs:1: in b (declined: settled)"), "{}", current);
+    assert!(current.contains("finding: 1. src/a.rs:1: in a (open)"), "{}", current);
+  }
+
+  #[test]
+  fn a_decline_naming_a_step_that_is_not_active_is_refused() {
+    let project = Project::new();
+    rejected(&project);
+    let before = project.read(".saga/state/reviews.toml");
+
+    let run = project.saga(&["decline", "--saga", "reviews", "--step", "2", "1", "settled"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: step 2 is not active"), "{}", run.text);
+    assert_eq!(project.read(".saga/state/reviews.toml"), before);
+  }
+
+  #[test]
+  fn a_declined_finding_stays_declined_in_its_kept_round() {
+    let project = Project::new();
+    rejected(&project);
+    assert_eq!(project.saga(&["decline", "1", "settled"]).code, 0);
+    assert_eq!(project.saga(&["resolve", "2"]).code, 0);
+
+    assert_eq!(project.review("reject\n1. src/c.rs:3: three").code, 1);
+
+    let status = project.saga(&["status"]).text;
+    let kept = "    round 1\n    declined 1. src/a.rs:1: one · settled\n    fixed   2. src/b.rs:2: two\n";
+    assert!(status.contains(kept), "{}", status);
+  }
+
+  #[test]
+  fn the_brief_keeps_a_decline_from_an_older_round() {
+    let project = Project::new();
+    rejected(&project);
+    assert_eq!(project.saga(&["decline", "1", "settled"]).code, 0);
+    assert_eq!(project.saga(&["resolve", "2"]).code, 0);
+    assert_eq!(project.review("reject\n1. src/c.rs:3: three").code, 1);
+    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+
+    assert_eq!(project.review("approve").code, 0);
+
+    let brief = project.read(".brief");
+    assert!(brief.contains("1. src/a.rs:1: one (declined: settled)\n"), "{}", brief);
+  }
+
+  #[test]
+  fn the_brief_leaves_out_another_steps_declines() {
+    let project = Project::new();
+    rejected(&project);
+    assert_eq!(project.saga(&["decline", "1", "settled"]).code, 0);
+    assert_eq!(project.saga(&["resolve", "2"]).code, 0);
+    assert_eq!(project.review("approve").code, 0);
+
+    assert_eq!(project.review("approve").code, 0);
+
+    let brief = project.read(".brief");
+    assert!(brief.contains("Review step 2 "), "{}", brief);
+    assert!(!brief.contains("declined"), "{}", brief);
+  }
+}

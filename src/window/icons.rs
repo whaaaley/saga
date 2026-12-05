@@ -22,9 +22,11 @@ pub(crate) const PERSON_PATH: &str = "person.svg";
 
 pub(crate) const BELL_PATH: &str = "bell.svg";
 
+pub(crate) const DECLINED_PATH: &str = "declined.svg";
+
 // Each icon the window draws by its path, read from `assets/icons/`: Phosphor's own files, unchanged, and the spinner.
 // GPUI draws an SVG as a mask in the text color, so only each file's shapes matter, never its colors.
-pub(crate) const ICONS: [(&str, &[u8]); 11] = [
+pub(crate) const ICONS: [(&str, &[u8]); 12] = [
   (SPINNER_PATH, include_bytes!("../../assets/icons/spinner.svg")),
   (CHECKED_PATH, include_bytes!("../../assets/icons/check-circle-fill.svg")),
   (UNCHECKED_PATH, include_bytes!("../../assets/icons/circle.svg")),
@@ -36,6 +38,7 @@ pub(crate) const ICONS: [(&str, &[u8]); 11] = [
   (ROBOT_PATH, include_bytes!("../../assets/icons/robot.svg")),
   (PERSON_PATH, include_bytes!("../../assets/icons/user.svg")),
   (BELL_PATH, include_bytes!("../../assets/icons/bell.svg")),
+  (DECLINED_PATH, include_bytes!("../../assets/icons/prohibit.svg")),
 ];
 
 pub(crate) const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.otf");

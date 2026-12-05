@@ -43,6 +43,7 @@ pub(crate) enum StepLabel {
   // A finding of the review's last rejection, open or resolved.
   Open,
   Fixed,
+  Declined,
   // The heading of one review round's findings, kept under its chapter.
   Round,
   // Why a held step waits: the user's rejection, or the failure that held it.
@@ -380,6 +381,7 @@ pub(crate) fn parse_step_line(line: &str) -> Option<Step> {
     "locked" => StepLabel::Locked,
     "open" => StepLabel::Open,
     "fixed" => StepLabel::Fixed,
+    "declined" => StepLabel::Declined,
     "rejected" => StepLabel::Rejected,
     "failed" => StepLabel::Failed,
     _ => return None,
@@ -538,6 +540,16 @@ mod tests {
 
     let found: Vec<(StepLabel, String)> = chapters[0].steps.iter().map(|step| (step.label.clone(), step.goal.clone())).collect();
     assert_eq!(found, vec![(StepLabel::Fixed, String::from("1. one")), (StepLabel::Open, String::from("2. two"))]);
+  }
+
+  #[test]
+  fn a_declined_finding_line_sits_under_its_chapter_with_its_reason() {
+    let chapters = parse_status("Saga\n  active  1. Review it (round 2)\n    declined 1. one · settled\n    open    2. two\n").chapters;
+
+    let goals: Vec<String> = chapters[0].steps.iter().map(|step| step.goal.clone()).collect();
+    assert_eq!(goals, vec![String::from("1. one · settled"), String::from("2. two")]);
+    assert!(![StepLabel::Open, StepLabel::Fixed].contains(&chapters[0].steps[0].label), "a declined finding reads as open or fixed");
+    assert_eq!(chapters[0].steps[1].label, StepLabel::Open);
   }
 
   #[test]

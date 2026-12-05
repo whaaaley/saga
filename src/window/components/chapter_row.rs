@@ -3,8 +3,8 @@
 
 use crate::components::sign_off::{SignOffButtons, band_buttons};
 use crate::{
-  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, RED,
-  ROBOT_PATH, SPINNER_PATH, Step, StepLabel, TEXT, UNCHECKED_PATH, WARNING_PATH, locked,
+  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, DECLINED_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH,
+  PERSON_PATH, RED, ROBOT_PATH, SPINNER_PATH, Step, StepLabel, TEXT, UNCHECKED_PATH, WARNING_PATH, locked,
 };
 use gpui::{Animation, AnimationExt, AnyElement, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::time::Duration;
@@ -198,7 +198,7 @@ pub fn step_row(step: &Step) -> AnyElement {
     StepLabel::Locked => locked(),
     StepLabel::Open => rgb(TEXT).into(),
     StepLabel::Fixed => rgb(GREEN).into(),
-    StepLabel::Round => rgb(MUTED).into(),
+    StepLabel::Round | StepLabel::Declined => rgb(MUTED).into(),
     StepLabel::Rejected | StepLabel::Asked => rgb(AMBER).into(),
     StepLabel::Failed => rgb(RED).into(),
   };
@@ -216,6 +216,7 @@ pub fn step_row(step: &Step) -> AnyElement {
   let path = match step.label {
     StepLabel::Open => UNCHECKED_PATH,
     StepLabel::Fixed => CHECKED_PATH,
+    StepLabel::Declined => DECLINED_PATH,
     _ => return div().pl(px(indent)).pr(px(INSET)).py(px(2.)).child(goal).into_any_element(),
   };
   // The icon centers on the first line's lowercase letters, which sit below the line's middle by the baseline's drop

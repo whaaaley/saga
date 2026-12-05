@@ -105,7 +105,12 @@ pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> Result<()
   println!("goal: {}", working.goal);
   println!("check: {}", describe_check(&working.check));
   for (index, finding) in state.findings.iter().enumerate() {
-    println!("finding: {}. {} ({})", index + 1, finding.text, if finding.resolved { "resolved" } else { "open" });
+    let label = match &finding.declined {
+      Some(reason) => format!("declined: {}", reason),
+      None if finding.resolved => String::from("resolved"),
+      None => String::from("open"),
+    };
+    println!("finding: {}. {} ({})", index + 1, finding.text, label);
   }
   print_guide(saga, state, name)
 }
@@ -117,7 +122,7 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), 
     Some(index) => &chapter.steps[index],
     None => chapter,
   };
-  let open = state.findings.iter().any(|finding| !finding.resolved);
+  let open = state.findings.iter().any(|finding| !finding.closed());
   let (hint, donts) = match (&working.check, state.fixing, open) {
     (Check::Verdict {}, None, true) => (
       String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga review again"),

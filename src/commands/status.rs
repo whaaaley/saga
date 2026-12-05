@@ -121,7 +121,10 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
 pub(crate) fn print_round(round: usize, findings: &[Finding]) {
   println!("    round {}", round);
   for (number, finding) in findings.iter().enumerate() {
-    println!("    {:<7} {}. {}", if finding.resolved { "fixed" } else { "open" }, number + 1, finding.text);
+    match &finding.declined {
+      Some(reason) => println!("    declined {}. {} · {}", number + 1, finding.text, reason),
+      None => println!("    {:<7} {}. {}", if finding.resolved { "fixed" } else { "open" }, number + 1, finding.text),
+    }
   }
 }
 

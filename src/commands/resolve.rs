@@ -15,8 +15,8 @@ pub(crate) fn resolve_finding(chosen: Option<String>, selector: Option<&str>, nu
   let Some(place) = wanted.checked_sub(1).filter(|place| *place < state.findings.len()) else {
     return Err(format!("the active step holds no finding {}", wanted));
   };
-  if state.findings[place].resolved {
-    return Err(format!("finding {} is already resolved", wanted));
+  if state.findings[place].closed() {
+    return Err(format!("finding {} is already closed", wanted));
   }
   let findings = state
     .findings
@@ -25,6 +25,7 @@ pub(crate) fn resolve_finding(chosen: Option<String>, selector: Option<&str>, nu
     .map(|(index, finding)| Finding {
       resolved: finding.resolved || index == place,
       text: finding.text.clone(),
+      declined: finding.declined.clone(),
     })
     .collect();
   let resolved = State { findings, ..state };

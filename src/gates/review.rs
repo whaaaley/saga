@@ -69,10 +69,11 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   if let Some(index) = state.fixing {
     return Err(format!("step {} is on fix {}; run saga advance until its steps pass", number, index + 1));
   }
-  let open = state.findings.iter().filter(|finding| !finding.resolved).count();
+  let open = state.findings.iter().filter(|finding| !finding.closed()).count();
   if open > 0 {
     return Err(format!("{} findings are open; fix each and run saga resolve <k> before the next review", open));
   }
+  let settled = settled(&state)?;
 
   // One read of the config gives the command, its check against the approved fingerprint and the attempt's fingerprint,
   // so a swap between them cannot launch a command other than the one checked.
@@ -147,7 +148,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     println!("held step {}: by user", number);
   }
 
-  let brief = brief(&saga, number, &id);
+  let brief = brief(&saga, number, &id, &settled);
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(&[RELEASE, brief.as_bytes()].concat());
   }
@@ -321,15 +322,42 @@ pub(crate) fn verdict_instruction(id: &str) -> String {
   )
 }
 
-pub(crate) fn brief(saga: &Saga, number: usize, id: &str) -> String {
+const DECISIONS: &str = ".saga/decisions.md";
+
+// The brief's lines the reviewer takes as settled: the decision log's, then each finding of the active step declined in
+// any round so far.
+fn settled(state: &State) -> Result<Vec<String>, String> {
+  let mut lines = Vec::new();
+  if Path::new(DECISIONS).exists() {
+    let decisions = fs::read_to_string(DECISIONS).map_err(|error| format!("cannot read {}: {}", DECISIONS, error))?;
+    lines.push(String::from("Settled decisions the work follows, which are not findings:"));
+    lines.extend(decisions.lines().map(String::from));
+  }
+  let entry = state.entry.clone().unwrap_or_default();
+  let inner = state.inner.unwrap_or_default();
+  let rounds = state.kept.iter().filter(|kept| kept.id == entry && kept.inner == inner).map(|kept| &kept.findings);
+  let declined: Vec<String> = rounds
+    .chain(std::iter::once(&state.findings))
+    .flat_map(|findings| findings.iter().enumerate())
+    .filter_map(|(index, finding)| finding.declined.as_ref().map(|reason| format!("{}. {} (declined: {})", index + 1, finding.text, reason)))
+    .collect();
+  if !declined.is_empty() {
+    lines.push(String::from("Declined findings, raised again only with a reason the decline does not answer:"));
+    lines.extend(declined);
+  }
+  Ok(lines)
+}
+
+pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) -> String {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
-  let lines = [
+  let mut lines = vec![
     format!("Review step {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
     String::from("Read the work and run what you need, proving each finding against the code."),
     String::from("Number each finding and open it with the path:line it concerns."),
-    verdict_instruction(id),
-    format!("unlock id: {}", id),
   ];
+  lines.extend(settled.iter().cloned());
+  lines.push(verdict_instruction(id));
+  lines.push(format!("unlock id: {}", id));
   format!("{}\n", lines.join("\n"))
 }
 

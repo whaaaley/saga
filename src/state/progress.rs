@@ -13,7 +13,11 @@ pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
     }
   }
   if starts.is_empty() {
-    return vec![Finding { text: lines.join(" "), resolved: false }];
+    return vec![Finding {
+      text: lines.join(" "),
+      resolved: false,
+      declined: None,
+    }];
   }
   // Each finding runs to the next numbered line, its own lines joined, so every finding stays one line.
   let ends = starts.iter().skip(1).copied().chain(std::iter::once(lines.len()));
@@ -27,6 +31,7 @@ pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
       Finding {
         text: joined.strip_prefix(&prefix).unwrap_or(&joined).to_string(),
         resolved: false,
+        declined: None,
       }
     })
     .collect()
