@@ -91,10 +91,10 @@ pub(crate) struct Filed {
   pub(crate) saga: String,
 }
 
-// The user's unlock folder, beside the registry.
-fn unlock_folder() -> Option<PathBuf> {
+// The user's state folder, the one the registry sits in.
+fn state_home() -> Option<PathBuf> {
   let registry = registry_path(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
-  Some(registry.with_file_name("unlock"))
+  registry.parent().and_then(Path::parent).map(Path::to_path_buf)
 }
 
 // Whether a tool name is a bare command name, so a press runs that command from PATH and never a path a request names.
@@ -104,38 +104,52 @@ pub(crate) fn plain_tool(tool: &str) -> bool {
 
 // Every request filed for a project by every tool, each read whole beside its key, in id order within each tool.
 pub(crate) fn project_requests(project: &Path) -> Vec<Filed> {
-  let Some(unlock) = unlock_folder() else { return Vec::new() };
-  let Ok(tools) = fs::read_dir(unlock.join(project.strip_prefix("/").unwrap_or(project))) else { return Vec::new() };
+  let Some(home) = state_home() else { return Vec::new() };
+  requests_under(&home, project)
+}
+
+// The requests under one state folder: each tool's in saga's unlock folder, then parity's in its own.
+pub(crate) fn requests_under(home: &Path, project: &Path) -> Vec<Filed> {
+  let relative = project.strip_prefix("/").unwrap_or(project);
   let mut found = Vec::new();
-  for tool in tools.flatten() {
-    let folder = tool.file_name().to_string_lossy().to_string();
-    if !plain_tool(&folder) {
+  if let Ok(tools) = fs::read_dir(home.join("saga/unlock").join(relative)) {
+    for tool in tools.flatten() {
+      let folder = tool.file_name().to_string_lossy().to_string();
+      if plain_tool(&folder) && folder != PARITY {
+        found.extend(requests_in(&tool.path(), &folder));
+      }
+    }
+  }
+  found.extend(requests_in(&request_folder(home, project, PARITY), PARITY));
+  found
+}
+
+// The requests in one folder that `tool` filed, in id order.
+fn requests_in(folder: &Path, tool: &str) -> Vec<Filed> {
+  let Ok(files) = fs::read_dir(folder) else { return Vec::new() };
+  let mut paths: Vec<PathBuf> = files
+    .flatten()
+    .map(|file| file.path())
+    .filter(|path| path.extension().is_some_and(|extension| extension == "toml") && path.with_extension("key").exists())
+    .collect();
+  paths.sort();
+  let mut found = Vec::new();
+  for path in paths {
+    let Some(table) = fs::read_to_string(&path).ok().and_then(|text| text.parse::<toml::Table>().ok()) else { continue };
+    let field = |name: &str| table.get(name).and_then(|value| value.as_str()).unwrap_or_default().to_string();
+    let id = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
+    // A request names the tool whose folder holds it and a hex id, or it is no request to press.
+    if field("tool") != tool || id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
       continue;
     }
-    let Ok(files) = fs::read_dir(tool.path()) else { continue };
-    let mut paths: Vec<PathBuf> = files
-      .flatten()
-      .map(|file| file.path())
-      .filter(|path| path.extension().is_some_and(|extension| extension == "toml") && path.with_extension("key").exists())
-      .collect();
-    paths.sort();
-    for path in paths {
-      let Some(table) = fs::read_to_string(&path).ok().and_then(|text| text.parse::<toml::Table>().ok()) else { continue };
-      let field = |name: &str| table.get(name).and_then(|value| value.as_str()).unwrap_or_default().to_string();
-      let id = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
-      // A request names the tool whose folder holds it and a hex id, or it is no request to press.
-      if field("tool") != folder || id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        continue;
-      }
-      found.push(Filed {
-        id,
-        tool: field("tool"),
-        kind: field("kind"),
-        title: field("title"),
-        detail: field("detail"),
-        saga: field("saga"),
-      });
-    }
+    found.push(Filed {
+      id,
+      tool: field("tool"),
+      kind: field("kind"),
+      title: field("title"),
+      detail: field("detail"),
+      saga: field("saga"),
+    });
   }
   found
 }
@@ -189,10 +203,22 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab], 
   others
 }
 
+// parity files its requests in its own state folder rather than saga's unlock folder.
+const PARITY: &str = "parity";
+
+// The folder `tool` files a project's requests in.
+pub(crate) fn request_folder(home: &Path, project: &Path, tool: &str) -> PathBuf {
+  let relative = project.strip_prefix("/").unwrap_or(project);
+  if tool == PARITY {
+    return home.join(PARITY).join(relative).join("requests");
+  }
+  home.join("saga/unlock").join(relative).join(tool)
+}
+
 // A pressed `decide` with its request's key added, read from the key file only now so no key sits in what a poll shows.
 pub(crate) fn with_key(project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
   let ["decide", id, ..] = command.iter().map(String::as_str).collect::<Vec<_>>()[..] else { return Some(command) };
-  let folder = unlock_folder()?.join(project.strip_prefix("/").unwrap_or(project)).join(tool);
+  let folder = request_folder(&state_home()?, project, tool);
   let key = fs::read_to_string(folder.join(format!("{}.key", id))).ok()?;
   let mut keyed = command.clone();
   keyed.extend([String::from("--key"), key.trim().to_string()]);
@@ -254,6 +280,49 @@ pub(crate) fn answer(senders: Vec<UnixStream>) {
 mod tests {
   use super::*;
   use crate::fixtures::*;
+
+  #[test]
+  fn parity_requests_are_read_from_paritys_own_folder() {
+    let home = socket_folder("parity-requests");
+    let folder = home.join("parity/work/demo/requests");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
+    std::fs::write(folder.join("ab12.toml"), "tool = \"parity\"\nkind = \"answer-changed\"\ntitle = \"a.ts changed\"\ndetail = \"was x\"\n").unwrap();
+
+    let found = requests_under(&home, Path::new("/work/demo"));
+    let _ = std::fs::remove_dir_all(&home);
+
+    let ids: Vec<(String, String)> = found.iter().map(|filed| (filed.tool.clone(), filed.id.clone())).collect();
+    assert_eq!(ids, vec![(String::from("parity"), String::from("ab12"))]);
+  }
+
+  #[test]
+  fn a_parity_key_is_read_from_paritys_own_folder() {
+    let folder = request_folder(Path::new("/state"), Path::new("/work/demo"), "parity");
+
+    assert_eq!(folder, PathBuf::from("/state/parity/work/demo/requests"));
+  }
+
+  #[test]
+  fn another_tools_key_is_read_from_sagas_unlock_folder() {
+    let folder = request_folder(Path::new("/state"), Path::new("/work/demo"), "saga");
+
+    assert_eq!(folder, PathBuf::from("/state/saga/unlock/work/demo/saga"));
+  }
+
+  #[test]
+  fn a_request_in_paritys_folder_naming_another_tool_is_left_out() {
+    let home = socket_folder("parity-other-tool");
+    let folder = home.join("parity/work/demo/requests");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
+    std::fs::write(folder.join("ab12.toml"), "tool = \"saga\"\nkind = \"drop\"\n").unwrap();
+
+    let found = requests_under(&home, Path::new("/work/demo"));
+    let _ = std::fs::remove_dir_all(&home);
+
+    assert!(found.is_empty(), "{:?}", found);
+  }
 
   fn filed(tool: &str, kind: &str, saga: &str) -> Filed {
     Filed {
