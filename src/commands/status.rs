@@ -48,8 +48,23 @@ pub(crate) fn print_marks(saga: &Saga, name: &str) {
   }
 }
 
+// The steps a run has passed: each step of a worked-past entry and each before an active one's step, held ones excluded.
+pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
+  let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+  let list = actives(state);
+  let mut passed = Vec::new();
+  for entry in &saga.entries {
+    let worked_past = is_worked_past(state, &entry.id);
+    let reached = list.iter().find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
+    let count = if worked_past { entry.count } else { reached };
+    passed.extend((entry.first..entry.first + count).filter(|index| !held.contains(index)));
+  }
+  passed
+}
+
 pub(crate) fn print_status(saga: &Saga, state: &State) {
   let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+  let passed = passed_places(saga, state);
   let waits = waiting(saga, state);
   let list = actives(state);
   let mut labeled = 0;
@@ -59,7 +74,6 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
     println!("{}", saga.name);
   }
   for (place, entry) in saga.entries.iter().enumerate() {
-    let worked_past = is_worked_past(state, &entry.id);
     let active = list.iter().find(|active| active.entry == entry.id);
     let blocked = is_blocked(state, entry, &waits[place]);
     let focused = active.map(|found| focus(saga, state.clone(), &found.entry));
@@ -81,8 +95,7 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
       let inner = index - entry.first;
       let label = match active {
         _ if held.contains(&index) => "held",
-        _ if worked_past => "passed",
-        Some(found) if inner < found.inner => "passed",
+        _ if passed.contains(&index) => "passed",
         Some(found) if inner == found.inner => "active",
         None if blocked => "blocked",
         _ => "locked",

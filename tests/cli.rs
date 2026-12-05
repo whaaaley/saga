@@ -8628,6 +8628,85 @@ mod lint {
     }
   }
 
+  const TWO_FILES: &str = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write the plan\"\ncheck = { kind = \"file\", path = \"PLAN.md\" }\n\n[[step]]\ngoal = \"Write the notes\"\ncheck = { kind = \"file\", path = \"NOTES.md\" }\n";
+
+  #[test]
+  fn a_started_saga_is_linted_only_on_the_steps_its_run_has_not_passed() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    assert_eq!(project.saga(&["start", "two"]).code, 0);
+    project.write("PLAN.md", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let linted = lint(&project, &["two"]);
+
+    assert_eq!(linted.code, 1, "{}", linted.stdout);
+    let notes = "an empty file at NOTES.md passes; check what it must hold, such as grep -q '<text>' NOTES.md";
+    assert_eq!(linted.stdout, format!("warning: step 2: {}\n{}", notes, HINT));
+  }
+
+  #[test]
+  fn a_passed_step_inside_an_include_is_skipped_while_its_sibling_keeps_its_number() {
+    let project = Project::new();
+    let pair = "version = 1\nname = \"Pair\"\n\n[[step]]\ngoal = \"Write the plan\"\ncheck = { kind = \"file\", path = \"PLAN.md\" }\n\n[[step]]\ngoal = \"Write the notes\"\ncheck = { kind = \"file\", path = \"NOTES.md\" }\n";
+    project.write("chapters/pair.toml", pair);
+    project.write("sagas/whole.toml", "version = 1\nname = \"Whole\"\n\n[[step]]\nsaga = \"pair\"\n");
+    assert_eq!(project.saga(&["start", "whole"]).code, 0);
+    project.write("PLAN.md", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let linted = lint(&project, &["whole"]);
+
+    let notes = "an empty file at NOTES.md passes; check what it must hold, such as grep -q '<text>' NOTES.md";
+    assert_eq!(linted.stdout, format!("warning: step 2: {}\n{}", notes, HINT));
+  }
+
+  #[test]
+  fn a_weak_step_appended_to_a_completed_include_is_linted() {
+    let project = Project::new();
+    let plan = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Write the plan\"\ncheck = { kind = \"command\", run = \"exit 0\" }\n";
+    project.write("chapters/plan.toml", plan);
+    project.write("sagas/whole.toml", "version = 1\nname = \"Whole\"\n\n[[step]]\nsaga = \"plan\"\n");
+    assert_eq!(project.saga(&["start", "whole"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("chapters/plan.toml", &format!("{}\n[[step]]\ngoal = \"Write the notes\"\ncheck = {{ kind = \"file\", path = \"NOTES.md\" }}\n", plan));
+
+    let linted = lint(&project, &["whole"]);
+
+    let notes = "an empty file at NOTES.md passes; check what it must hold, such as grep -q '<text>' NOTES.md";
+    assert_eq!(linted.stdout, format!("warning: step 2: {}\n{}", notes, HINT));
+  }
+
+  #[test]
+  fn a_held_step_is_still_linted() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ kind = "file", path = "PLAN.md" }"#));
+    assert_eq!(project.saga(&["start", "one"]).code, 0);
+    for _ in 0..HOLD_AFTER {
+      project.saga(&["advance"]);
+    }
+    assert_eq!(project.saga(&["status"]).code, 3);
+
+    let linted = lint(&project, &["one"]);
+
+    assert_eq!(linted.code, 1, "{}", linted.stdout);
+    assert_eq!(linted.stdout, format!("warning: step 1: {}\n{}", FILE, HINT));
+  }
+
+  #[test]
+  fn a_started_saga_with_every_weak_step_passed_lints_clean() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ kind = "file", path = "PLAN.md" }"#));
+    assert_eq!(project.saga(&["start", "one"]).code, 0);
+    project.write("PLAN.md", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let linted = lint(&project, &["one"]);
+
+    assert_eq!(linted.code, 0, "{}", linted.stdout);
+    assert_eq!(linted.stdout, HINT);
+  }
+
   // Lints a one-step saga holding `check`.
   fn lint_one(check: &str) -> Linted {
     let project = Project::new();
@@ -11606,7 +11685,8 @@ mod decline {
     project.review("approve");
 
     let brief = project.read(".brief");
-    assert!(brief.contains("Settled decisions the work follows, which are not findings:\n60. No upgrade paths\n"), "{}", brief);
+    let decisions = "Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:\n60. No upgrade paths\n";
+    assert!(brief.contains(decisions), "{}", brief);
   }
 
   #[test]
@@ -11619,7 +11699,7 @@ mod decline {
     project.review("approve");
 
     let brief = project.read(".brief");
-    let heading = "Declined findings, raised again only with a reason the decline does not answer:\n";
+    let heading = "Findings the working agent declined with its reason, which you weigh, raising one again when its reason does not hold:\n";
     assert!(brief.contains(&format!("{}1. src/a.rs:1: one (declined: settled)\n", heading)), "{}", brief);
   }
 

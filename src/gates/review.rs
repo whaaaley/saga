@@ -324,13 +324,12 @@ pub(crate) fn verdict_instruction(id: &str) -> String {
 
 const DECISIONS: &str = ".saga/decisions.md";
 
-// The brief's lines the reviewer takes as settled: the decision log's, then each finding of the active step declined in
-// any round so far.
+// The working agent wrote both the decision log and its declines, so the brief offers them as claims the reviewer checks.
 fn settled(state: &State) -> Result<Vec<String>, String> {
   let mut lines = Vec::new();
   if Path::new(DECISIONS).exists() {
     let decisions = fs::read_to_string(DECISIONS).map_err(|error| format!("cannot read {}: {}", DECISIONS, error))?;
-    lines.push(String::from("Settled decisions the work follows, which are not findings:"));
+    lines.push(String::from("Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:"));
     lines.extend(decisions.lines().map(String::from));
   }
   let entry = state.entry.clone().unwrap_or_default();
@@ -342,7 +341,7 @@ fn settled(state: &State) -> Result<Vec<String>, String> {
     .filter_map(|(index, finding)| finding.declined.as_ref().map(|reason| format!("{}. {} (declined: {})", index + 1, finding.text, reason)))
     .collect();
   if !declined.is_empty() {
-    lines.push(String::from("Declined findings, raised again only with a reason the decline does not answer:"));
+    lines.push(String::from("Findings the working agent declined with its reason, which you weigh, raising one again when its reason does not hold:"));
     lines.extend(declined);
   }
   Ok(lines)
