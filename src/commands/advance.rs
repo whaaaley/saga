@@ -18,7 +18,7 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
   refuse_running(&state)?;
   refuse_changed_config(&state)?;
 
-  let open = state.findings.iter().filter(|finding| !finding.resolved).count();
+  let open = state.findings.iter().filter(|finding| !finding.closed()).count();
   if state.fixing.is_none() && open > 0 {
     println!("not yet: {} findings open", open);
     print_guide(&saga, &state, &name)?;

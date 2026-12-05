@@ -193,6 +193,15 @@ pub(crate) struct Receipt {
 pub(crate) struct Finding {
   pub(crate) text: String,
   pub(crate) resolved: bool,
+  // The reason the agent gave for not fixing it, which closes it as a resolve does.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) declined: Option<String>,
+}
+
+impl Finding {
+  pub(crate) fn closed(&self) -> bool {
+    self.resolved || self.declined.is_some()
+  }
 }
 
 // One review round's findings, kept under the chapter its entry and place name.

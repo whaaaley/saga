@@ -10,6 +10,7 @@ mod commands {
   pub(crate) mod advance;
   pub(crate) mod current;
   pub(crate) mod decide;
+  pub(crate) mod decline;
   pub(crate) mod init;
   pub(crate) mod list;
   pub(crate) mod registry;
@@ -55,6 +56,7 @@ pub(crate) use commands::accept::*;
 pub(crate) use commands::advance::*;
 pub(crate) use commands::current::*;
 pub(crate) use commands::decide::*;
+pub(crate) use commands::decline::*;
 pub(crate) use commands::init::*;
 pub(crate) use commands::list::*;
 pub(crate) use commands::registry::*;
@@ -85,7 +87,7 @@ pub(crate) use trust::pin::*;
 pub(crate) use trust::request::*;
 pub(crate) use trust::sign::*;
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | list | drop --reason <text> [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | decline [--saga <name>] [--step <n>] <k> <reason> | list | drop --reason <text> [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -180,6 +182,8 @@ fn run(words: Vec<&str>) -> Outcome {
     ["label", number, text] => label(chosen, number, text),
     ["resolve", number] => resolve_finding(chosen, None, number),
     ["resolve", "--step", chapter, number] => resolve_finding(chosen, Some(chapter), number),
+    ["decline", number, reason] => decline_finding(chosen, None, number, reason),
+    ["decline", "--step", chapter, number, reason] => decline_finding(chosen, Some(chapter), number, reason),
     ["accept"] => accept(chosen),
     _ => Err(String::from(USAGE)),
   }
