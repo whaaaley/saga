@@ -72,6 +72,9 @@ pub(crate) struct State {
   // Entries of chapters the user dropped, each with the reason, never active, passed or met again.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) dropped: Vec<Dropped>,
+  // An entry's next step set aside behind a held user step of the same entry, opened once the user passes that step.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) paused: Vec<Active>,
   // The active chapter's place among the spliced chapters, worked out by `load`.
   #[serde(skip)]
   pub(crate) at: usize,
@@ -122,6 +125,9 @@ pub(crate) struct Held {
   pub(crate) key: String,
   #[serde(default)]
   pub(crate) work: String,
+  // How many failed advances held a check, or 0 for any other hold.
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub(crate) failed: usize,
 }
 
 // A running process, known by its id, its start time and the boot it started in, so a reused id never matches.

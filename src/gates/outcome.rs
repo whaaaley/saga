@@ -5,6 +5,7 @@ pub(crate) enum Answer {
   Approve,
   Reject(String),
   Escalate(String),
+  SendBack,
 }
 
 // What presenting a key did: applied an outcome, replayed one a receipt kept, or consumed a held check's user key and
@@ -190,6 +191,7 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
       let published = publish_key(name, saga, &mut kept.held[place]);
       Ok((kept, format!("not yet: {}", why), Vec::new(), 1, 1, !published))
     }
+    Answer::SendBack => Err(String::from("a check gate takes approve or reject")),
   }
 }
 
@@ -205,8 +207,9 @@ pub(crate) fn pass_active(saga: &Saga, state: State) -> Applied {
 
 pub(crate) fn pass_held(saga: &Saga, state: State, place: usize) -> Applied {
   let index = held_index(saga, &state.held[place]);
+  let record = state.held[place].clone();
   let held = without(&state.held, place);
-  let passed = wake(saga, supersede(saga, index, State { held, ..state }));
+  let passed = wake(saga, resume(saga, supersede(saga, index, State { held, ..state }), &record.id, record.inner));
   let events = passed_events(index + 1, &saga.chapter[index].goal, &passed);
   (passed, format!("passed step {}", index + 1), events, 0, 0, false)
 }
@@ -231,6 +234,28 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
   let number = state.attempts + 1;
   let (state, outcome, events, code, keyless) = match answer {
     Answer::Escalate(_) => return Err(String::from("a held step takes approve or reject")),
+    Answer::SendBack if saga.chapter[index].by_user => return Err(String::from("a held user step takes approve or reject")),
+    // Sending a held check back reopens it to the agent with a fresh count, its key retired with the hold.
+    Answer::SendBack => {
+      if let Some(path) = key_file(name, &saga, &held) {
+        let _ = fs::remove_file(path);
+      }
+      let rest = without(&state.held, place);
+      let mut list = actives(&state);
+      list.push(fresh_active(&saga, entry, held.inner));
+      // A hold counts its entry worked past so later work goes on, so reopening it takes that record back.
+      let passed = state.passed.iter().filter(|record| record.id != held.id).cloned().collect();
+      let reset = State {
+        held: rest,
+        passed,
+        complete: false,
+        ..state
+      };
+      let opened = with_actives(reset, list);
+      let reopened = if opened.entry.is_none() { focus(&saga, opened, &held.id) } else { opened };
+      let event = format!("Step {} sent back to the agent", index + 1);
+      (reopened, format!("sent back step {}", index + 1), vec![event], 0, false)
+    }
     Answer::Approve if !matches!(saga.chapter[index].check, Check::Verdict {}) => {
       let target = Target {
         entry: held.id.clone(),

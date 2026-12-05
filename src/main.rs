@@ -159,6 +159,7 @@ fn run(words: Vec<&str>) -> Outcome {
     ["unlock", id, "approve"] if bare => unlock(id, Answer::Approve),
     ["unlock", id, "reject", text] if bare => unlock(id, Answer::Reject(text.to_string())),
     ["unlock", id, "escalate", text] if bare => unlock(id, Answer::Escalate(text.to_string())),
+    ["unlock", id, "send-back"] if bare => unlock(id, Answer::SendBack),
     ["status"] => status(chosen, false),
     ["status", "--marks"] => status(chosen, true),
     ["list"] if bare => list(),

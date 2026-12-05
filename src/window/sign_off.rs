@@ -43,6 +43,8 @@ pub(crate) enum Waiting {
   Drop(String),
   DropChapter { number: usize, reason: String },
   Held { number: usize, goal: String },
+  // A check held by its failures, which the user retries or sends back to the agent.
+  Failed { number: usize, goal: String },
   Complete,
   Begin,
 }
@@ -150,13 +152,20 @@ fn held_sign_offs(view: &View, key: &dyn Fn(usize) -> Option<String>) -> Vec<(us
   held
     .filter_map(|chapter| {
       let id = key(chapter.number)?;
-      let sign_off = SignOff {
-        waiting: Waiting::Held {
-          number: chapter.number,
-          goal: chapter.goal.clone(),
-        },
-        accept: vec![String::from("unlock"), id.clone(), String::from("approve")],
-        reject: Some(vec![String::from("unlock"), id, String::from("reject"), String::from("rejected in the window")]),
+      let (number, goal) = (chapter.number, chapter.goal.clone());
+      let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
+      let sign_off = if failed {
+        SignOff {
+          waiting: Waiting::Failed { number, goal },
+          accept: vec![String::from("unlock"), id.clone(), String::from("send-back")],
+          reject: Some(vec![String::from("unlock"), id, String::from("approve")]),
+        }
+      } else {
+        SignOff {
+          waiting: Waiting::Held { number, goal },
+          accept: vec![String::from("unlock"), id.clone(), String::from("approve")],
+          reject: Some(vec![String::from("unlock"), id, String::from("reject"), String::from("rejected in the window")]),
+        }
       };
       Some((chapter.number, sign_off))
     })
@@ -165,7 +174,7 @@ fn held_sign_offs(view: &View, key: &dyn Fn(usize) -> Option<String>) -> Vec<(us
 
 // Whether the band carries the buttons for a sign-off, rather than the held step's own row.
 pub(crate) fn unheld(sign_off: &SignOff) -> bool {
-  !matches!(sign_off.waiting, Waiting::Held { .. })
+  !matches!(sign_off.waiting, Waiting::Held { .. } | Waiting::Failed { .. })
 }
 
 pub(crate) fn focus_moved(focus: Focus, sign_off: &SignOff) -> Focus {
@@ -328,6 +337,7 @@ pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
   match waiting {
     Waiting::Drop(_) | Waiting::DropChapter { .. } => ("Keep", "Drop"),
     Waiting::Begin => ("Reject", "Begin"),
+    Waiting::Failed { .. } => ("Retry", "Send back"),
     _ => ("Reject", "Accept"),
   }
 }
@@ -351,6 +361,7 @@ pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
     Waiting::Drop(_) => String::from("DROP REQUESTED"),
     Waiting::DropChapter { number, .. } => format!("DROP CHAPTER {}", number),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
+    Waiting::Failed { number, .. } => format!("FAILED STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
     Waiting::Begin => String::from("WAITING"),
   }
@@ -608,6 +619,21 @@ mod tests {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
       accept: args(&["unlock", "key2", "approve"]),
       reject: Some(args(&["unlock", "key2", "reject", "rejected in the window"])),
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn a_check_held_by_its_failures_is_retried_or_sent_back() {
+    let status = "Saga\n  passed  1. Write it\n  held    2. Show it\n    failed  `exit 1` exited with 1\n  passed  3. Ship it\n";
+    let shown = view(exited(3, status), exited(0, HELD_CURRENT), exited(3, "Saga 2 command\n"));
+
+    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key, Some("k"));
+
+    let expected = SignOff {
+      waiting: Waiting::Failed { number: 2, goal: String::from("Show it") },
+      accept: args(&["unlock", "key2", "send-back"]),
+      reject: Some(args(&["unlock", "key2", "approve"])),
     };
     assert_eq!(found, Some(expected));
   }

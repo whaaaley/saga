@@ -32,12 +32,12 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
     (false, None) => ("band-button", usize::from(accept)),
   };
   let mut shown = div().id(id).flex().items_center().justify_center().rounded(px(if large { 8. } else { 6. })).child(label);
-  shown = match (accept, large) {
-    (true, _) => shown.bg(rgb(buttons.accent)).text_color(rgb(BACKGROUND)).font_weight(FontWeight::SEMIBOLD),
-    (false, true) => shown.bg(rgb(LINE)).text_color(rgb(TEXT)).font_weight(FontWeight::SEMIBOLD),
-    (false, false) if buttons.title.is_some() => shown.bg(rgb(LINE)).text_color(rgb(TEXT)).font_weight(FontWeight::SEMIBOLD),
-    (false, false) => shown.border_1().border_color(rgb(LINE)).text_color(rgb(MUTED)),
+  shown = if accept {
+    shown.bg(rgb(buttons.accent)).text_color(rgb(BACKGROUND))
+  } else {
+    shown.bg(rgb(LINE)).text_color(rgb(TEXT))
   };
+  shown = shown.font_weight(FontWeight::SEMIBOLD);
   shown = if large { shown.w_full().h(px(44.)).text_size(px(15.)) } else { shown.h(px(28.)).px_3().text_size(px(13.)) };
   if buttons.busy {
     return shown.opacity(0.5).into_any_element();

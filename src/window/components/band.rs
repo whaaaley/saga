@@ -1,9 +1,31 @@
 // The band under the list: the active chapter's gate and what it waits on, its findings and next step.
 
-use crate::components::chapter_row::{clipped, mark_glyph, mark_word};
+use crate::components::chapter_row::{clipped, mark_glyph, mark_word, spinner};
 use crate::components::scroll::Scroll;
-use crate::{BLUE, COLUMN_GAP, Current, GLYPH_SIZE, GREEN, INSET, LABEL_WIDTH, LINE, MUTED, Mark, NUMBER_WIDTH, RED, TEXT, band, band_rows};
-use gpui::{FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb};
+use crate::{AMBER, BLUE, COLUMN_GAP, Current, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, MUTED, Mark, NUMBER_WIDTH, RED, TEXT, UNCHECKED_PATH, band, band_rows};
+use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb, svg};
+
+// The band's row names as the user reads them, each row keyed by its short name.
+fn shown_label(label: &str) -> &str {
+  match label {
+    "step" => "active step",
+    "gate" => "step gate",
+    "next" => "next action",
+    other => other,
+  }
+}
+
+// Each row's icon in the list's own terms: a spinner on an active step, the gate's mark on the gate, and the empty
+// circle of a step still to do on the next action.
+fn band_icon(label: &str, index: usize, marked: Option<Mark>) -> AnyElement {
+  let shown = match label {
+    "step" | "also active" => spinner(format!("band-spinner-{}", index)),
+    "held" => svg().path(String::from(HELD_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(AMBER)).into_any_element(),
+    "next" => svg().path(String::from(UNCHECKED_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(MUTED)).into_any_element(),
+    _ => return mark_glyph(marked, GLYPH_SIZE),
+  };
+  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
+}
 
 pub struct BandInput<'a> {
   pub current: Option<&'a Current>,
@@ -48,26 +70,33 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
   if let Some(failure) = failure {
     listed.push((String::from("dirty"), failure));
   }
-  // A saga waiting to begin has no active step, so no row carries a number.
-  let first = current.filter(|current| !current.waiting).map(|_| active);
-  let rows = band_rows(listed, first).into_iter().map(|(label, shown_number, value)| {
+  // Only the active step's row carries its number, and each other active step its own.
+  let first = listed.first().filter(|(label, _)| label == "step").map(|_| active);
+  let rows = band_rows(listed, first).into_iter().enumerate().map(|(index, (label, shown_number, value))| {
+    let (shown_number, value) = match value.split_once(". ") {
+      Some((number, goal)) if label == "also active" || label == "held" => (String::from(number), String::from(goal)),
+      _ => (shown_number, value),
+    };
     let marked = match mark {
       Some(mark) if label == "gate" && !dropping => Some(mark),
       _ => None,
     };
+    let weight = if label == "step" { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
     let (label_color, value_color) = match label.as_str() {
       "dirty" | "finding" => (rgb(RED), rgb(RED)),
       "state" => (rgb(GREEN), rgb(GREEN)),
+      "held" => (rgb(MUTED), rgb(AMBER)),
       _ => (rgb(MUTED), rgb(TEXT)),
     };
+    let number_color = if label == "held" { rgb(AMBER) } else { rgb(BLUE) };
     div()
       .w_full()
       .flex()
       .gap(px(COLUMN_GAP))
-      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(label)))
-      .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(rgb(BLUE)).child(shown_number))
-      .child(mark_glyph(marked, GLYPH_SIZE))
-      .child(div().flex_1().min_w(px(0.)).text_color(value_color).child(match marked {
+      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(String::from(shown_label(&label)))))
+      .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
+      .child(band_icon(&label, index, marked))
+      .child(div().flex_1().min_w(px(0.)).text_color(value_color).font_weight(weight).child(match marked {
         Some(mark) => format!("{}: {}", mark_word(mark), value),
         None => value,
       }))
