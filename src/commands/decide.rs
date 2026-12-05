@@ -51,6 +51,33 @@ fn holds_user_step(name: &str, slot: &str) -> bool {
     .is_some_and(|held| saga.chapter.get(held_index(&saga, held)).is_some_and(|chapter| chapter.by_user))
 }
 
+const WINDOW_CODE: &str = "the window code must be one line of at most 128 hex digits";
+
+// The window's code for this press: the first line of standard input, ended by a newline or the end of input, or empty
+// when standard input is a terminal.
+fn window_code() -> Result<String, String> {
+  use std::io::{IsTerminal, Read};
+  let stdin = std::io::stdin();
+  if stdin.is_terminal() {
+    return Ok(String::new());
+  }
+  let mut line = Vec::new();
+  for byte in stdin.lock().bytes() {
+    let Ok(byte) = byte else { break };
+    if byte == b'\n' {
+      break;
+    }
+    line.push(byte);
+    if line.len() > 128 {
+      return Err(String::from(WINDOW_CODE));
+    }
+  }
+  if !line.iter().all(u8::is_ascii_hexdigit) {
+    return Err(String::from(WINDOW_CODE));
+  }
+  Ok(String::from_utf8_lossy(&line).into_owned())
+}
+
 // Holds one request's press apart from saga's state lock, which each act takes itself, so two presses of it never both
 // record, and refuses the second at once rather than waiting behind a check the first runs.
 fn decide_lock(id: &str) -> Result<fs::File, String> {
@@ -74,12 +101,14 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
   if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
     return Err(stale(id));
   }
+  let recovering = std::env::var_os(RECOVERING).is_some();
+  let window = if recovering { String::new() } else { window_code()? };
   let _decide = decide_lock(id)?;
   // A press cut off midway is finished as it was made, so a later press of the same request never overwrites it.
   let decision = match read_decision(id).filter(|decision| !decision.done) {
     Some(decision) => decision,
     None => {
-      if std::env::var_os(RECOVERING).is_some() {
+      if recovering {
         return Ok(0);
       }
       let Some(request) = read_request(id) else { return Err(stale(id)) };
@@ -101,6 +130,7 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
         saga: request.saga,
         slot: request.slot,
         kind: request.kind,
+        window,
         done: false,
       };
       write_decision(&decision)?;

@@ -218,6 +218,20 @@ impl Project {
     self.saga(&["decide", &request.id, answer, "--key", &request.key])
   }
 
+  // Decides as the window's press does, writing `input` to decide's standard input.
+  fn decide_with_input(&self, request: &Request, answer: &str, input: &[u8]) -> Run {
+    use std::io::Write;
+    let mut child = self
+      .command(&["decide", &request.id, answer, "--key", &request.key])
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .spawn()
+      .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    Run::from(child.wait_with_output().unwrap())
+  }
+
   // Drops as the window's Drop does: the drop writes its request, then Drop decides it.
   fn drop_yes(&self, name: &str) -> Run {
     let request = self.saga(&["drop", "--reason", "done with it", name]);
@@ -265,7 +279,7 @@ impl Project {
 
   // Starts a command without waiting, for a test that acts while it runs.
   fn spawn(&self, args: &[&str]) -> Child {
-    self.command(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+    self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
   }
 
   // Runs saga, a plain `start` followed by the user's Begin, so a test of the work after the start reads as before.
@@ -11027,6 +11041,104 @@ mod trust {
 
   mod request {
     use super::*;
+
+    fn ledger(project: &Project, request: &Request) -> String {
+      fs::read_to_string(state_folder(project).join("decided").join(format!("{}.toml", request.id))).unwrap()
+    }
+
+    #[test]
+    fn a_press_records_the_window_code_from_standard_input() {
+      let project = Project::new();
+      begun(&project);
+      let request = project.held_request();
+
+      let run = project.decide_with_input(&request, "accept", b"0123abcd\n");
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(ledger(&project, &request).contains("window = \"0123abcd\""), "{}", ledger(&project, &request));
+    }
+
+    #[test]
+    fn a_code_ended_by_the_end_of_input_is_recorded() {
+      let project = Project::new();
+      begun(&project);
+      let request = project.held_request();
+
+      let run = project.decide_with_input(&request, "accept", b"beef");
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(ledger(&project, &request).contains("window = \"beef\""), "{}", ledger(&project, &request));
+    }
+
+    #[test]
+    fn an_empty_input_records_an_empty_window() {
+      let project = Project::new();
+      begun(&project);
+      let request = project.held_request();
+
+      let run = project.decide_with_input(&request, "accept", b"");
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(ledger(&project, &request).contains("window = \"\""), "{}", ledger(&project, &request));
+    }
+
+    // Every file a refused press could have written: the saga's state, its request files and the decided ledger.
+    fn written(project: &Project) -> Vec<(PathBuf, Vec<u8>)> {
+      let mut files = Vec::new();
+      let mut folders = vec![project.root.join(".saga/state"), state_folder(project), project.state_home().join("saga/unlock")];
+      while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+          let path = entry.path();
+          if path.is_dir() {
+            folders.push(path);
+          } else {
+            files.push((path.clone(), fs::read(&path).unwrap()));
+          }
+        }
+      }
+      files.sort();
+      files
+    }
+
+    #[test]
+    fn a_code_that_is_not_hex_is_refused_writing_nothing() {
+      let project = Project::new();
+      begun(&project);
+      let request = project.held_request();
+      let before = written(&project);
+
+      let run = project.decide_with_input(&request, "accept", b"not hex\n");
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("the window code must be one line of at most 128 hex digits"), "{}", run.text);
+      assert_eq!(written(&project), before);
+    }
+
+    #[test]
+    fn a_code_longer_than_128_bytes_is_refused_writing_nothing() {
+      let project = Project::new();
+      begun(&project);
+      let request = project.held_request();
+      let before = written(&project);
+
+      let run = project.decide_with_input(&request, "accept", "a".repeat(129).as_bytes());
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("the window code must be one line of at most 128 hex digits"), "{}", run.text);
+      assert_eq!(written(&project), before);
+    }
+
+    #[test]
+    fn a_code_of_128_hex_digits_is_recorded() {
+      let project = Project::new();
+      begun(&project);
+      let request = project.held_request();
+
+      let run = project.decide_with_input(&request, "accept", "a".repeat(128).as_bytes());
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(ledger(&project, &request).contains(&format!("window = \"{}\"", "a".repeat(128))), "{}", ledger(&project, &request));
+    }
 
     #[test]
     fn the_ledger_holds_the_keys_hash_and_never_the_key() {

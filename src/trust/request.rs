@@ -171,6 +171,9 @@ pub(crate) struct Decision {
   pub(crate) saga: String,
   pub(crate) slot: String,
   pub(crate) kind: String,
+  // The code the window gave the press on standard input, or empty for a press made anywhere else.
+  #[serde(default)]
+  pub(crate) window: String,
   pub(crate) done: bool,
 }
 

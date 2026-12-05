@@ -11,7 +11,7 @@ pub struct RequestRow {
   pub buttons: SignOffButtons,
 }
 
-pub fn requests_strip(rows: Vec<RequestRow>, failure: Option<String>) -> AnyElement {
+pub fn requests_strip(rows: Vec<RequestRow>, warnings: Vec<String>, failure: Option<String>) -> AnyElement {
   let mut strip = div().flex().flex_col().flex_none().gap_2().px_3().py_2().border_b_1().border_color(rgb(LINE));
   for row in rows {
     let named = div().flex().flex_col().flex_1().min_w_0().child(format!("{}: {}", row.tool, row.title));
@@ -21,6 +21,9 @@ pub fn requests_strip(rows: Vec<RequestRow>, failure: Option<String>) -> AnyElem
       named.child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(row.detail))
     };
     strip = strip.child(div().flex().items_center().gap_3().child(named).child(band_buttons(&row.buttons)));
+  }
+  for warning in warnings {
+    strip = strip.child(div().text_color(rgb(RED)).child(warning));
   }
   if let Some(failure) = failure {
     strip = strip.child(div().text_color(rgb(RED)).child(failure));

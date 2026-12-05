@@ -164,6 +164,21 @@ Every decision only the user makes is a request: a step's sign-off, an accepted 
 - A request whose binding changes is replaced under a new id and key, so a press on the old one exits 2 as stale; every command reissues a request whose key is missing or does not match under a new id, removes a key with no request, and removes a request its decided ledger already holds.
 - Every key sits in a folder the user's own account can read, and an agent runs as that account, so requests and signatures make tampering evident and recorded in the history log, never impossible.
 
+### Detection
+
+- Each press makes a fresh code of 32 random hex digits, kept only in the window's memory, and writes it and a newline to `decide`'s standard input, never its arguments or environment, which the same account can read through `/proc` while the press runs.
+- `saga decide` reads its first line from standard input when that is not a terminal, ended by a newline or the end of input, and exits 2 with `the window code must be one line of at most 128 hex digits` when the line runs past 128 bytes or holds anything but hex digits, writing nothing; an empty line or a terminal records no code.
+- Each signed decided record, `$XDG_STATE_HOME/saga/<project>/decided/<id>.toml` and parity's `$XDG_STATE_HOME/parity/<project>/decided/<id>.toml`, gains `window`, the code its press was given or empty.
+- The window notes the ids already in every decided folder of the projects it watches as it opens or starts watching a project, and lists each record whose id is new since then and whose `window` is not a code it issued, as `<tool>: <id> <answer> not from the window`, under the requests strip, so a record rewritten by a recovery keeps the verdict its id first got.
+- Each Accept the window presses, and each record it finds not from the window, raises one desktop notification through `notify-send`, and a system without it shows the line alone.
+
+### Prevention
+
+saga and parity write no agent settings, so the user installs these in each agent harness, as Claude Code's `permissions.deny` in its settings:
+
+- `Read` of `~/.local/state/saga/unlock/**/*.key`, or `$XDG_STATE_HOME/saga/unlock/**/*.key` where it is set, which covers every tool's keys, since each files its requests in its own folder there.
+- `Bash(saga decide:*)` and `Bash(parity decide:*)`.
+
 ## Background
 
 saga is a Rust CLI written in the single file `src/main.rs`, with an optional window, `saga-window`, written in `src/window.rs` with its reusable pieces in `src/components/`.
