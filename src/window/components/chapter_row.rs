@@ -40,6 +40,15 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
 }
 
 pub fn row(chapter: &ChapterLine) -> AnyElement {
+  step_line(chapter, None)
+}
+
+// A step's row as the band shows it: the list's own row, its chapter column naming the band's row instead.
+pub fn band_line(chapter: &ChapterLine, label: &str) -> AnyElement {
+  step_line(chapter, Some(label))
+}
+
+fn step_line(chapter: &ChapterLine, band_label: Option<&str>) -> AnyElement {
   let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
   // A rejected step and a drop request name their state in the line under them, so the row itself stays plain.
   let explained = chapter.steps.iter().any(|step| matches!(step.label, StepLabel::Rejected | StepLabel::Asked));
@@ -70,8 +79,9 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     Some((_, _, Label::Dropped)) => DROPPED_OPACITY,
     _ => 1.,
   };
-  let (chapter_number, chapter_label, chapter_color, chapter_weight) = match &chapter.group {
-    Some((number, label, state)) => {
+  let (chapter_number, chapter_label, chapter_color, chapter_weight) = match (band_label, &chapter.group) {
+    (Some(label), _) => (String::new(), String::from(label), rgb(MUTED).into(), FontWeight::NORMAL),
+    (None, Some((number, label, state))) => {
       let (color, weight) = match state {
         Label::Passed => (Hsla::from(rgb(GREEN)), FontWeight::NORMAL),
         Label::Active => (rgb(TEXT).into(), FontWeight::SEMIBOLD),
@@ -82,10 +92,15 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
       };
       (number.to_string(), label.clone(), color, weight)
     }
-    None => (String::new(), String::new(), rgb(MUTED).into(), FontWeight::NORMAL),
+    (None, None) => (String::new(), String::new(), rgb(MUTED).into(), FontWeight::NORMAL),
   };
   // A dropped step fades whole, keeping its number, icon and gate.
   let shown = if chapter.label == Label::Dropped { DROPPED_OPACITY } else { 1. };
+  let mut leading = div().flex_none().w(px(LABEL_WIDTH)).h(px(ICON_SIZE)).flex().items_center().gap(px(COLUMN_GAP)).text_color(chapter_color).opacity(label_shown);
+  // The band names its row where the list numbers its chapter, so only a list row keeps the chapter number's slot.
+  if band_label.is_none() {
+    leading = leading.child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).child(chapter_number));
+  }
   let mut line = div()
     .flex()
     .items_start()
@@ -93,19 +108,7 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     .gap(px(COLUMN_GAP))
     .px(px(INSET))
     .py(px(6.))
-    .child(
-      div()
-        .flex_none()
-        .w(px(LABEL_WIDTH))
-        .h(px(ICON_SIZE))
-        .flex()
-        .items_center()
-        .gap(px(COLUMN_GAP))
-        .text_color(chapter_color)
-        .opacity(label_shown)
-        .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).child(chapter_number))
-        .child(clipped(chapter_label).font_weight(chapter_weight)),
-    )
+    .child(leading.child(clipped(chapter_label).font_weight(chapter_weight)))
     .child(
       div()
         .flex_none()
@@ -123,7 +126,8 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     .child(text.opacity(shown))
     .child(div().flex_none().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(rounds))
     .child(div().flex_none().opacity(shown).child(mark_column(chapter.mark)));
-  if highlighted(&chapter.label) {
+  // The highlight marks a spinning step in the list body alone, never the band's copy of it.
+  if band_label.is_none() && highlighted(&chapter.label) {
     line = line.bg(Hsla::from(rgb(LINE)).opacity(0.5));
   }
   line.into_any_element()

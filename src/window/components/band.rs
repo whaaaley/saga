@@ -1,8 +1,8 @@
 // The band under the list: the active chapter's gate and what it waits on, its findings and next step.
 
-use crate::components::chapter_row::{clipped, mark_glyph, mark_word, spinner};
+use crate::components::chapter_row::{band_line, clipped, mark_glyph, mark_word, spinner};
 use crate::components::scroll::Scroll;
-use crate::{AMBER, BLUE, COLUMN_GAP, Current, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, MUTED, Mark, NUMBER_WIDTH, RED, TEXT, UNCHECKED_PATH, band, band_rows};
+use crate::{AMBER, BLUE, COLUMN_GAP, ChapterLine, Current, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, MUTED, Mark, NUMBER_WIDTH, RED, TEXT, UNCHECKED_PATH, band, band_rows};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb, svg};
 
 // The band's row names as the user reads them, each row keyed by its short name.
@@ -29,6 +29,8 @@ fn band_icon(label: &str, index: usize, marked: Option<Mark>) -> AnyElement {
 
 pub struct BandInput<'a> {
   pub current: Option<&'a Current>,
+  // The list's own lines, so a step the band names draws exactly as the list draws it.
+  pub chapters: &'a [ChapterLine],
   pub total: usize,
   pub active: usize,
   pub mark: Option<Mark>,
@@ -42,6 +44,7 @@ pub struct BandInput<'a> {
 pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
   let BandInput {
     current,
+    chapters,
     total,
     active,
     mark,
@@ -81,6 +84,11 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       Some(mark) if label == "gate" && !dropping => Some(mark),
       _ => None,
     };
+    let is_step = matches!(label.as_str(), "step" | "also active" | "held");
+    let listed_step = chapters.iter().find(|chapter| is_step && chapter.number.to_string() == shown_number);
+    if let Some(chapter) = listed_step {
+      return band_line(chapter, shown_label(&label));
+    }
     let weight = if label == "step" { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
     let (label_color, value_color) = match label.as_str() {
       "dirty" | "finding" => (rgb(RED), rgb(RED)),
@@ -92,7 +100,10 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
     div()
       .w_full()
       .flex()
+      .line_height(px(ICON_SIZE))
       .gap(px(COLUMN_GAP))
+      .px(px(INSET))
+      .py(px(6.))
       .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(String::from(shown_label(&label)))))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
       .child(band_icon(&label, index, marked))
@@ -100,8 +111,9 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
         Some(mark) => format!("{}: {}", mark_word(mark), value),
         None => value,
       }))
+      .into_any_element()
   });
-  let rows = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(8.)).children(rows);
-  let content = div().w_full().flex().gap(px(COLUMN_GAP)).px(px(INSET)).py(px(16.)).max_h_full().child(rows);
+  let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);
+  let content = div().w_full().flex().py(px(10.)).max_h_full().child(rows);
   scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(black().opacity(0.25)).border_t_1().border_color(rgb(LINE))
 }

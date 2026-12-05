@@ -474,6 +474,7 @@ impl SagaWindow {
     let area = self.list.area("list", list).flex_1();
     let band = BandInput {
       current: current.as_deref(),
+      chapters: &status.chapters,
       total: status.chapters.len(),
       active: active_number(&status, complete),
       mark: active_mark(&status, complete),
