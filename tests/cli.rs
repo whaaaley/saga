@@ -10488,3 +10488,290 @@ mod dropping_a_chapter {
     }
   }
 }
+
+mod kept {
+  use super::*;
+
+  const LIBRARY_STEP: &str = "version = 1\nname = \"Step\"\n\n[[step]]\ngoal = \"Write the step file\"\ncheck = { kind = \"file\", path = \"step.txt\" }\n";
+
+  const STEP_THEN_LAST: &str = "version = 1\nname = \"Run\"\n\n[[step]]\nsaga = \"step\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n";
+
+  fn kept_folders(project: &Project) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(project.root.join(".saga/completed")) else { return Vec::new() };
+    let mut found: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
+    found.sort();
+    found
+  }
+
+  // Starts `run` and passes its included step, so its state and history both hold something.
+  fn started(project: &Project) {
+    project.write("chapters/step.toml", LIBRARY_STEP);
+    project.write("sagas/run.toml", STEP_THEN_LAST);
+    project.write("step.txt", "");
+    project.saga(&["start", "run"]);
+    project.saga(&["advance"]);
+    assert!(!project.read(".saga/history/run.log").is_empty());
+  }
+
+  fn run_id(project: &Project) -> String {
+    let listed = project.saga(&["list"]).text;
+    line_with(&listed, "run ").rsplit_once(" run ").unwrap().1.to_string()
+  }
+
+  fn kept_record(folder: &Path) -> toml::Table {
+    fs::read_to_string(folder.join("kept.toml")).unwrap().parse().unwrap()
+  }
+
+  #[test]
+  fn accepting_a_complete_saga_keeps_it_as_completed() {
+    let project = Project::new();
+    started(&project);
+    project.write("last.txt", "");
+    project.saga(&["advance"]);
+    let run = run_id(&project);
+    let state = project.read(".saga/state/run.toml");
+    let history = project.read(".saga/history/run.log");
+
+    let dropped = project.saga(&["drop", "--reason", "complete", "run"]);
+
+    assert_eq!(dropped.code, 0, "{}", dropped.text);
+    let folder = project.root.join(format!(".saga/completed/run-{}", run));
+    let record = kept_record(&folder);
+    assert_eq!(record["saga"].as_str(), Some("run"));
+    assert_eq!(record["run"].as_str(), Some(run.as_str()));
+    assert_eq!(record["ended"].as_str(), Some("completed"));
+    assert_eq!(record["reason"].as_str(), Some("complete"));
+    assert!(record["time"].as_integer().is_some_and(|time| time > 0));
+    assert_eq!(record["missing"].as_array().map(Vec::len), Some(0));
+    assert_eq!(fs::read_to_string(folder.join("state.toml")).unwrap(), state);
+    assert_eq!(fs::read_to_string(folder.join("history.log")).unwrap(), history);
+    assert_eq!(fs::read_to_string(folder.join("saga.toml")).unwrap(), STEP_THEN_LAST);
+    assert_eq!(fs::read_to_string(folder.join("includes/chapters/step.toml")).unwrap(), LIBRARY_STEP);
+  }
+
+  #[test]
+  fn dropping_a_running_saga_keeps_it_as_dropped_with_its_reason() {
+    let project = Project::new();
+    started(&project);
+    let run = run_id(&project);
+    let state = project.read(".saga/state/run.toml");
+    let history = project.read(".saga/history/run.log");
+
+    let dropped = project.drop_yes("run");
+
+    assert_eq!(dropped.code, 0, "{}", dropped.text);
+    let folder = project.root.join(format!(".saga/completed/run-{}", run));
+    let record = kept_record(&folder);
+    assert_eq!(record["ended"].as_str(), Some("dropped"));
+    assert_eq!(record["reason"].as_str(), Some("done with it"));
+    assert_eq!(fs::read_to_string(folder.join("state.toml")).unwrap(), state);
+    assert!(fs::read_to_string(folder.join("history.log")).unwrap().starts_with(&history));
+    assert!(!project.root.join(".saga/state/run.toml").exists());
+  }
+
+  #[test]
+  fn kept_files_are_read_only() {
+    let project = Project::new();
+    started(&project);
+
+    project.drop_yes("run");
+
+    let folder = &kept_folders(&project)[0];
+    for name in ["kept.toml", "state.toml", "history.log", "saga.toml", "includes/chapters/step.toml"] {
+      assert!(fs::metadata(folder.join(name)).unwrap().permissions().readonly(), "{}", name);
+    }
+  }
+
+  #[test]
+  fn a_saga_started_again_runs_beside_its_kept_run() {
+    let project = Project::new();
+    started(&project);
+    project.drop_yes("run");
+    let folder = kept_folders(&project)[0].clone();
+    let kept = fs::read_to_string(folder.join("state.toml")).unwrap();
+
+    let restarted = project.saga(&["start", "run"]);
+
+    assert_eq!(restarted.code, 0, "{}", restarted.text);
+    assert_eq!(without_runs(&project.saga(&["list"]).text), "run in progress\n");
+    assert_eq!(kept_folders(&project), vec![folder.clone()]);
+    assert_eq!(fs::read_to_string(folder.join("state.toml")).unwrap(), kept);
+  }
+
+  #[test]
+  fn a_drop_whose_kept_folder_cannot_be_written_exits_2_and_keeps_the_run() {
+    let project = Project::new();
+    started(&project);
+    project.write(".saga/completed", "");
+
+    let dropped = project.drop_yes("run");
+
+    assert_eq!(dropped.code, 2, "{}", dropped.text);
+    assert!(dropped.text.contains(".saga/completed"), "{}", dropped.text);
+    assert!(project.root.join(".saga/state/run.toml").exists());
+  }
+
+  #[test]
+  fn a_drop_cut_off_after_keeping_finishes_without_touching_the_kept_run() {
+    let project = Project::new();
+    started(&project);
+    let request = project.saga(&["drop", "--reason", "done with it", "run"]);
+    assert_eq!(request.code, 3, "{}", request.text);
+    let key = project.drop_key();
+    assert!(Command::new("chmod").arg("555").arg(project.root.join(".saga/state")).status().unwrap().success());
+    let cut = project.saga(&["drop", "--reason", "done with it", "--key", &key, "run"]);
+    assert!(Command::new("chmod").arg("755").arg(project.root.join(".saga/state")).status().unwrap().success());
+    assert_ne!(cut.code, 0, "{}", cut.text);
+    assert!(project.root.join(".saga/state/run.toml").exists());
+    let folder = kept_folders(&project)[0].clone();
+    let before: Vec<String> = ["kept.toml", "state.toml", "history.log"].iter().map(|name| fs::read_to_string(folder.join(name)).unwrap()).collect();
+
+    project.saga(&["list"]);
+
+    let after: Vec<String> = ["kept.toml", "state.toml", "history.log"].iter().map(|name| fs::read_to_string(folder.join(name)).unwrap()).collect();
+    assert_eq!(kept_folders(&project), vec![folder]);
+    assert_eq!(after, before);
+    assert!(!project.root.join(".saga/state/run.toml").exists());
+  }
+
+  #[test]
+  fn a_partial_kept_folder_is_built_again() {
+    let project = Project::new();
+    started(&project);
+    let run = run_id(&project);
+    project.write(&format!(".saga/completed/.run-{}.partial/stray", run), "half");
+
+    let dropped = project.drop_yes("run");
+
+    assert_eq!(dropped.code, 0, "{}", dropped.text);
+    assert_eq!(kept_folders(&project).len(), 1);
+    let folder = project.root.join(format!(".saga/completed/run-{}", run));
+    assert!(folder.join("kept.toml").exists() && !folder.join("stray").exists());
+  }
+
+  #[test]
+  fn two_broken_runs_with_the_same_bytes_are_kept_apart() {
+    let project = Project::new();
+    started(&project);
+    project.write(".saga/state/run.toml", "broken");
+    project.drop_yes("run");
+    project.saga(&["start", "run"]);
+    project.write(".saga/state/run.toml", "broken");
+
+    project.drop_yes("run");
+
+    let folders = kept_folders(&project);
+    assert_eq!(folders.len(), 2, "{:?}", folders);
+    for folder in &folders {
+      assert!(folder.file_name().unwrap().to_str().unwrap().starts_with("run-unknown-"), "{:?}", folder);
+      assert_eq!(fs::read_to_string(folder.join("state.toml")).unwrap(), "broken");
+    }
+  }
+
+  #[test]
+  fn a_broken_run_names_the_saga_file_it_could_not_keep() {
+    let project = Project::new();
+    started(&project);
+    project.write(".saga/state/run.toml", "broken");
+
+    project.drop_yes("run");
+
+    let record = kept_record(&kept_folders(&project)[0]);
+    assert_eq!(record["missing"].as_array().unwrap(), &vec![toml::Value::from("saga.toml")]);
+  }
+
+  #[test]
+  fn a_run_whose_saga_file_is_gone_names_it_and_keeps_the_rest() {
+    let project = Project::new();
+    started(&project);
+    let state = project.read(".saga/state/run.toml");
+    fs::remove_file(project.root.join("sagas/run.toml")).unwrap();
+
+    let dropped = project.drop_yes("run");
+
+    assert_eq!(dropped.code, 0, "{}", dropped.text);
+    let folder = &kept_folders(&project)[0];
+    assert_eq!(kept_record(folder)["missing"].as_array().unwrap(), &vec![toml::Value::from("saga.toml")]);
+    assert_eq!(fs::read_to_string(folder.join("state.toml")).unwrap(), state);
+  }
+
+  #[test]
+  fn an_include_named_by_its_path_is_kept_byte_for_byte() {
+    let project = Project::new();
+    project.write("chapters/step.toml", LIBRARY_STEP);
+    project.write("sagas/run.toml", &STEP_THEN_LAST.replace("saga = \"step\"", "saga = \"chapters/step.toml\""));
+    project.saga(&["start", "run"]);
+
+    let dropped = project.drop_yes("run");
+
+    assert_eq!(dropped.code, 0, "{}", dropped.text);
+    let folder = &kept_folders(&project)[0];
+    assert_eq!(kept_record(folder)["missing"].as_array().map(Vec::len), Some(0));
+    assert_eq!(fs::read_to_string(folder.join("includes/chapters/step.toml")).unwrap(), LIBRARY_STEP);
+  }
+
+  #[test]
+  fn two_includes_of_one_file_name_in_different_folders_are_both_kept() {
+    let project = Project::new();
+    project.write("chapters/step.toml", LIBRARY_STEP);
+    let root_step = LIBRARY_STEP.replace("Write the step file", "Write the root step file");
+    project.write("step.toml", &root_step);
+    project.write("sagas/run.toml", &STEP_THEN_LAST.replace("saga = \"step\"", "saga = \"step\"\n\n[[step]]\nsaga = \"step.toml\""));
+    project.saga(&["start", "run"]);
+
+    let dropped = project.drop_yes("run");
+
+    assert_eq!(dropped.code, 0, "{}", dropped.text);
+    let folder = &kept_folders(&project)[0];
+    assert_eq!(fs::read_to_string(folder.join("includes/chapters/step.toml")).unwrap(), LIBRARY_STEP);
+    assert_eq!(fs::read_to_string(folder.join("includes/step.toml")).unwrap(), root_step);
+  }
+
+  #[test]
+  fn an_include_through_a_parent_folder_and_one_in_an_at_folder_are_both_kept() {
+    let project = Project::new();
+    let own = project.root.file_name().unwrap().to_str().unwrap().to_string();
+    let parent = LIBRARY_STEP.replace("Write the step file", "Write the parent step");
+    let at = LIBRARY_STEP.replace("Write the step file", "Write the at step");
+    project.write("step.toml", &parent);
+    project.write(&format!("@up/{}/step.toml", own), &at);
+    let saga = format!("version = 1\nname = \"Run\"\n\n[[step]]\nsaga = \"../{own}/step.toml\"\n\n[[step]]\nsaga = \"@up/{own}/step.toml\"\n");
+    project.write("sagas/run.toml", &saga);
+    project.saga(&["start", "run"]);
+
+    let dropped = project.drop_yes("run");
+
+    assert_eq!(dropped.code, 0, "{}", dropped.text);
+    let folder = &kept_folders(&project)[0];
+    assert_eq!(fs::read_to_string(folder.join(format!("includes/@up/{}/step.toml", own))).unwrap(), parent);
+    assert_eq!(fs::read_to_string(folder.join(format!("includes/@@up/{}/step.toml", own))).unwrap(), at);
+  }
+
+  #[test]
+  fn a_history_that_cannot_be_read_stops_the_drop_and_keeps_the_run() {
+    let project = Project::new();
+    started(&project);
+    assert!(Command::new("chmod").arg("000").arg(project.root.join(".saga/history/run.log")).status().unwrap().success());
+
+    let dropped = project.drop_yes("run");
+    assert!(Command::new("chmod").arg("644").arg(project.root.join(".saga/history/run.log")).status().unwrap().success());
+
+    assert_ne!(dropped.code, 0, "{}", dropped.text);
+    assert!(project.root.join(".saga/state/run.toml").exists());
+    assert!(!project.read(".saga/history/run.log").is_empty());
+  }
+
+  #[test]
+  fn a_run_whose_included_chapter_is_gone_names_it_and_keeps_the_rest() {
+    let project = Project::new();
+    started(&project);
+    fs::remove_file(project.root.join("chapters/step.toml")).unwrap();
+
+    let dropped = project.drop_yes("run");
+
+    assert_eq!(dropped.code, 0, "{}", dropped.text);
+    let folder = &kept_folders(&project)[0];
+    assert_eq!(kept_record(folder)["missing"].as_array().unwrap(), &vec![toml::Value::from("chapters/step.toml")]);
+    assert_eq!(fs::read_to_string(folder.join("saga.toml")).unwrap(), STEP_THEN_LAST);
+  }
+}

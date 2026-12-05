@@ -1,6 +1,7 @@
 use crate::*;
 
 const DROPPED: &str = ".saga/dropped";
+const KEPT: &str = ".saga/completed";
 
 pub(crate) struct DropFlags {
   pub(crate) name: String,
@@ -48,6 +49,11 @@ struct Record {
   time: u64,
   // A broken state's byte digest, the only thing that names the state such a drop discards.
   digest: String,
+  // How the run ended, `completed` or `dropped`, and the random id naming a broken run's kept folder.
+  #[serde(default)]
+  ended: String,
+  #[serde(default)]
+  kept: String,
   done: bool,
 }
 
@@ -72,12 +78,14 @@ fn discard(name: &str, reason: &str) -> Result<Discard, String> {
     });
   };
   refuse_any(&stored)?;
-  // A changed saga binds the drop to the change on disk, so a key shown for one edit discards no later one.
-  let proposed = match proposal(name)?.0 {
-    Proposal::Clean => String::from("clean"),
-    Proposal::Changed { binding } | Proposal::Broken { binding } => binding,
+  // A changed saga binds the drop to the change on disk, so a key shown for one edit discards no later one; a saga
+  // file or chapter that can no longer be read binds it to the state's bytes, as a broken state does.
+  let proposed = match proposal(name) {
+    Ok((Proposal::Clean, _)) => String::from("clean"),
+    Ok((Proposal::Changed { binding } | Proposal::Broken { binding }, _)) => binding,
+    Err(_) => broken_binding(name)?,
   };
-  let free = proposed == "clean" && lifecycle(&load(name)?.1) == Lifecycle::Complete;
+  let free = proposed == "clean" && load(name).is_ok_and(|(_, state)| lifecycle(&state) == Lifecycle::Complete);
   let run = stored.run.to_string();
   let mut fields = vec![String::from("drop"), project, String::from(name), run.clone(), String::from(reason), config_fingerprint(), proposed];
   fields.extend(stored.passed.iter().map(|record| format!("{} {}", record.id, record.fingerprint)));
@@ -139,10 +147,13 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
     reason,
     time,
     digest: found.digest,
+    ended: String::from(if found.free { "completed" } else { "dropped" }),
+    kept: hash_fields(&[String::from("kept"), format!("{:?}", SystemTime::now()), std::process::id().to_string()]).chars().take(16).collect(),
     done: false,
   };
   let op = hash_fields(&[String::from("drop-op"), found.binding]);
   write_record(&op, &record)?;
+  keep_run(&record)?;
   remove_saga(name)?;
   record.done = true;
   write_record(&op, &record)?;
@@ -201,7 +212,7 @@ pub(crate) fn finish_drops() {
       Ok(_) if record.run == "unknown" => broken_binding(&record.saga).is_ok_and(|digest| digest == record.digest),
       Ok(_) => read_state(&record.saga).is_ok_and(|stored| stored.run.to_string() == record.run),
     };
-    if same && let Err(problem) = remove_saga(&record.saga) {
+    if same && let Err(problem) = keep_run(&record).and_then(|()| remove_saga(&record.saga)) {
       warn(problem);
       continue;
     }
@@ -210,6 +221,123 @@ pub(crate) fn finish_drops() {
       warn(problem);
     }
   }
+}
+
+// The kept folder's name: the run's id, or a broken run's random id, since its run is unknown.
+fn kept_name(record: &Record) -> String {
+  match record.run.as_str() {
+    "unknown" => format!("{}-unknown-{}", record.saga, record.kept),
+    run => format!("{}-{}", record.saga, run),
+  }
+}
+
+// Copies the run into its kept folder, built aside and renamed into place whole, so a folder in place is a full copy;
+// a run already kept, or one whose state a cut-off drop already removed, is left as it is.
+fn keep_run(record: &Record) -> Result<(), String> {
+  let name = kept_name(record);
+  let finished = PathBuf::from(KEPT).join(&name);
+  let state = fs::read(state_path(&record.saga));
+  if finished.exists() || state.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+    return Ok(());
+  }
+  let partial = PathBuf::from(KEPT).join(format!(".{}.partial", name));
+  let failed = |error: std::io::Error| format!("cannot keep {} in {}: {}", record.saga, partial.display(), error);
+  if partial.exists() {
+    fs::remove_dir_all(&partial).map_err(failed)?;
+  }
+  fs::create_dir_all(&partial).map_err(failed)?;
+  fs::write(partial.join("state.toml"), state.map_err(failed)?).map_err(failed)?;
+  match fs::read(history_path(&record.saga)) {
+    Ok(history) => fs::write(partial.join("history.log"), history).map_err(failed)?,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+    Err(error) => return Err(failed(error)),
+  }
+  let missing = keep_sources(&partial, read_state(&record.saga).ok().map(|stored| stored.saga)).map_err(failed)?;
+  let kept = KeptRecord {
+    saga: record.saga.clone(),
+    run: record.run.clone(),
+    ended: record.ended.clone(),
+    reason: record.reason.clone(),
+    time: record.time,
+    missing,
+  };
+  fs::write(partial.join("kept.toml"), toml::to_string(&kept).map_err(|error| error.to_string())?).map_err(failed)?;
+  read_only_tree(&partial).map_err(failed)?;
+  fs::rename(&partial, &finished).map_err(failed)
+}
+
+#[derive(Serialize)]
+struct KeptRecord {
+  saga: String,
+  run: String,
+  ended: String,
+  reason: String,
+  time: u64,
+  missing: Vec<String>,
+}
+
+// Copies the saga file and every chapter it includes, through nested includes, returning each path it could not read.
+fn keep_sources(folder: &Path, source: Option<String>) -> std::io::Result<Vec<String>> {
+  let Some(source) = source else { return Ok(vec![String::from("saga.toml")]) };
+  let Ok(text) = fs::read_to_string(&source) else { return Ok(vec![String::from("saga.toml")]) };
+  fs::write(folder.join("saga.toml"), &text)?;
+  let mut missing = Vec::new();
+  let mut seen: Vec<String> = Vec::new();
+  let mut waiting = includes(&text);
+  while let Some(chapter) = waiting.pop() {
+    if seen.contains(&chapter) {
+      continue;
+    }
+    seen.push(chapter.clone());
+    let path = resolve("chapters", &chapter);
+    let Ok(body) = fs::read_to_string(&path) else {
+      missing.push(path);
+      continue;
+    };
+    let kept = folder.join("includes").join(kept_path(&path));
+    fs::create_dir_all(kept.parent().unwrap_or(folder))?;
+    fs::write(kept, &body)?;
+    waiting.extend(includes(&body));
+  }
+  missing.sort();
+  Ok(missing)
+}
+
+// Where an included chapter's copy goes under the kept `includes/`: the path the loader read, with a root written `@root` and
+// each `..` written `@up`, and a name of its own starting with `@` given one more, so every distinct path keeps its own
+// copy inside the folder.
+fn kept_path(path: &str) -> PathBuf {
+  let part = |component: std::path::Component| match component {
+    std::path::Component::Normal(name) => {
+      let name = name.to_string_lossy();
+      if name.starts_with('@') { format!("@{}", name) } else { name.into_owned() }
+    }
+    std::path::Component::ParentDir => String::from("@up"),
+    std::path::Component::CurDir => String::from("."),
+    _ => String::from("@root"),
+  };
+  Path::new(path).components().map(part).collect()
+}
+
+// The chapter names a saga or chapter file includes with `saga = "<name>"`.
+fn includes(text: &str) -> Vec<String> {
+  let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
+  let steps = table.get("step").and_then(|steps| steps.as_array()).cloned().unwrap_or_default();
+  steps.iter().filter_map(|step| step.get("saga").and_then(|name| name.as_str()).map(String::from)).collect()
+}
+
+fn read_only_tree(folder: &Path) -> std::io::Result<()> {
+  for entry in fs::read_dir(folder)? {
+    let path = entry?.path();
+    if path.is_dir() {
+      read_only_tree(&path)?;
+      continue;
+    }
+    let mut permissions = fs::metadata(&path)?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions)?;
+  }
+  Ok(())
 }
 
 // The entries of chapter `number`, counted as `saga status` prints its `chapter <n>:` lines.
