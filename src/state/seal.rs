@@ -43,6 +43,7 @@ pub(crate) enum Sealed {
   Runners,
   Accept,
   Drop,
+  Begin,
 }
 
 fn seal_of(secret: &[u8], kind: Sealed, name: &str, body: &str) -> Result<Hmac<sha2::Sha256>, String> {
@@ -51,6 +52,7 @@ fn seal_of(secret: &[u8], kind: Sealed, name: &str, body: &str) -> Result<Hmac<s
     Sealed::Runners => "runners",
     Sealed::Accept => "accept",
     Sealed::Drop => "drop",
+    Sealed::Begin => "begin",
   };
   let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret).map_err(|error| error.to_string())?;
   mac.update(hash_fields(&[String::from(kind), String::from(name)]).as_bytes());

@@ -4,6 +4,13 @@ pub(crate) fn band(current: Option<&Current>, total: usize) -> Vec<(String, Stri
   let Some(current) = current else {
     return vec![(String::from("state"), format!("complete: all {} chapters passed", total))];
   };
+  // A saga waiting to begin has no gate, check or next step yet, only what `current` says and its hint.
+  if current.waiting {
+    return vec![
+      (String::from("begin"), String::from("the saga waits for you to begin it; nothing runs until then")),
+      (String::from("next"), String::from("press Begin once the plan is settled; edits until then need no accept")),
+    ];
+  }
   let mut rows = Vec::new();
   for held in &current.held {
     rows.push((String::from("held"), held.clone()));
@@ -36,6 +43,7 @@ pub(crate) enum Waiting {
   Drop(String),
   Held { number: usize, goal: String },
   Complete,
+  Begin,
 }
 
 // The band's buttons for one saga, each the `saga` arguments its button runs, Reject absent where nothing can be refused.
@@ -90,7 +98,15 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
     Run::Exited { code: 0, .. } => {}
     _ => return None,
   }
-  let View::Saga { status, complete, .. } = view else { return None };
+  let View::Saga { status, complete, current, .. } = view else { return None };
+  // A waiting saga takes the begin key the window read in place of the accept key, since nothing else waits on it.
+  if current.as_ref().is_some_and(|current| current.waiting) {
+    return Some(SignOff {
+      waiting: Waiting::Begin,
+      accept: saga(&["start", "--begin", "--key", accept_key?, "--run", &run, name]),
+      reject: None,
+    });
+  }
   if status.chapters.iter().any(|chapter| chapter.label == Label::Held) {
     return held_sign_offs(view, key).into_iter().next().map(|(_, sign_off)| sign_off);
   }
@@ -281,6 +297,7 @@ pub(crate) fn previewed(view: View, preview: &Run) -> View {
 pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
   match waiting {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
+    Waiting::Begin => None,
     _ => None,
   }
 }
@@ -294,7 +311,11 @@ pub(crate) fn shown(view: &View, preview: &Run) -> bool {
 
 // The Reject and Accept buttons' words: a drop request's keep and drop, every other sign-off's reject and accept.
 pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
-  if matches!(waiting, Waiting::Drop(_)) { ("Keep", "Drop") } else { ("Reject", "Accept") }
+  match waiting {
+    Waiting::Drop(_) => ("Keep", "Drop"),
+    Waiting::Begin => ("Reject", "Begin"),
+    _ => ("Reject", "Accept"),
+  }
 }
 
 // The band's rows as label, number and value, the active step's number on its first row.
@@ -316,6 +337,7 @@ pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
     Waiting::Drop(_) => String::from("DROP REQUESTED"),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
+    Waiting::Begin => String::from("WAITING"),
   }
 }
 
@@ -472,6 +494,56 @@ mod tests {
     let refused = View::Refused(String::from("state for plan is broken"));
 
     assert!(!shown(&refused, &exited(0, "nothing to accept\n")));
+  }
+
+  fn waiting_view() -> View {
+    let status = "Plan: waits for the user to begin it\n  locked  1. Only\n";
+    let current = "Plan: waits for the user to begin it\n\nhint: the user begins it with the window's Begin, which holds the only key\nnext: tell the user\n";
+    view(exited(3, status), exited(0, current), exited(3, "plan 1 command\n"))
+  }
+
+  #[test]
+  fn a_waiting_saga_is_named_without_its_waiting_line_and_is_not_held() {
+    let View::Saga { status, held, .. } = waiting_view() else { panic!("no saga view") };
+
+    assert_eq!(status.name, "Plan");
+    assert!(!held);
+  }
+
+  #[test]
+  fn a_waiting_sagas_band_says_it_waits_for_begin_with_no_gate() {
+    let View::Saga { current, .. } = waiting_view() else { panic!("no saga view") };
+
+    let rows = band(current.as_deref(), 1);
+
+    let expected = vec![
+      (String::from("begin"), String::from("the saga waits for you to begin it; nothing runs until then")),
+      (String::from("next"), String::from("press Begin once the plan is settled; edits until then need no accept")),
+    ];
+    assert_eq!(rows, expected);
+  }
+
+  #[test]
+  fn a_waiting_saga_is_begun_with_its_begin_key_and_run() {
+    let found = sign_off("plan", 7, &waiting_view(), &exited(0, NOTHING_CHANGED), &key, Some("b"));
+
+    let expected = SignOff {
+      waiting: Waiting::Begin,
+      accept: ["start", "--begin", "--key", "b", "--run", "7", "plan"].map(String::from).to_vec(),
+      reject: None,
+    };
+    assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn a_waiting_saga_without_its_begin_key_shows_no_button() {
+    assert_eq!(sign_off("plan", 7, &waiting_view(), &exited(0, NOTHING_CHANGED), &key, None), None);
+  }
+
+  #[test]
+  fn begin_names_its_button_and_header_line() {
+    assert_eq!(button_labels(&Waiting::Begin).1, "Begin");
+    assert_eq!(header_line(&Waiting::Begin), None);
   }
 
   #[test]

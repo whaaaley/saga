@@ -54,6 +54,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     return Err(String::from("no saga is in progress"));
   };
   let (saga, loaded) = load(&name)?;
+  refuse_waiting(&name, &loaded)?;
   let state = select(&saga, loaded, selector)?;
   if state.complete {
     return Err(String::from("the saga has no active step"));

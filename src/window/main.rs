@@ -393,6 +393,8 @@ impl SagaWindow {
       title: None,
       labels: button_labels(&sign_off.waiting),
       row: None,
+      // Begin takes the waiting color, as a held step's own Accept does.
+      accent: if sign_off.waiting == Waiting::Begin { AMBER } else { BLUE },
     })
   }
 
@@ -411,6 +413,7 @@ impl SagaWindow {
         title: None,
         labels: button_labels(&sign_off.waiting),
         row: Some(number),
+        accent: AMBER,
       };
       (number, buttons)
     });
@@ -440,7 +443,9 @@ impl SagaWindow {
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
     // Changed work and a complete saga concern the whole saga, so their buttons sit on its header under a line naming it.
-    let signing = match (waiting.as_ref().and_then(header_line), buttons.take_if(|_| reason.is_none())) {
+    let line = waiting.as_ref().and_then(header_line);
+    let lined = line.is_some();
+    let signing = match (line, buttons.take_if(|_| reason.is_none() && lined)) {
       (Some(line), Some(taken)) => Some((line, band_buttons(&taken))),
       _ => None,
     };
@@ -451,7 +456,8 @@ impl SagaWindow {
       taken.row = Some(active_number(&status, complete));
       rows.push((active_number(&status, complete), taken));
     }
-    let list = step_list(&status.chapters, rows);
+    let begins = current.as_ref().is_some_and(|current| current.waiting);
+    let list = step_list(&status.chapters, rows, begins);
     let area = self.list.area("list", list).flex_1();
     let band = BandInput {
       current: current.as_deref(),
@@ -461,7 +467,9 @@ impl SagaWindow {
       failure,
       dropping: reason.is_some(),
     };
-    saga_view(header(&status, complete, held, reason.is_some(), signing), area, band_view(band, &self.band))
+    // Begin sits beside the WAITING state itself, with no line above the bar.
+    let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| band_buttons(&taken));
+    saga_view(header(&status, complete, held, reason.is_some(), begins, signing, beside), area, band_view(band, &self.band))
   }
 }
 
@@ -533,7 +541,7 @@ impl Render for SagaWindow {
         Waiting::Changed(goals) => goals.clone(),
         Waiting::Drop(reason) => vec![reason.clone()],
         Waiting::Held { goal, .. } => vec![goal.clone()],
-        Waiting::Complete => self.tabs.tabs.get(self.tabs.shown).map(|tab| vec![tab.saga.clone()]).unwrap_or_default(),
+        Waiting::Complete | Waiting::Begin => self.tabs.tabs.get(self.tabs.shown).map(|tab| vec![tab.saga.clone()]).unwrap_or_default(),
       };
       let dialog = SignOffDialog {
         title: sign_off_title(&sign_off.waiting),

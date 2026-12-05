@@ -34,7 +34,8 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
   if let Some(failure) = failure {
     listed.push((String::from("dirty"), failure));
   }
-  let first = if current.is_some() { Some(active) } else { None };
+  // A saga waiting to begin has no active step, so no row carries a number.
+  let first = current.filter(|current| !current.waiting).map(|_| active);
   let rows = band_rows(listed, first).into_iter().map(|(label, shown_number, value)| {
     let marked = match mark {
       Some(mark) if label == "gate" && !dropping => Some(mark),

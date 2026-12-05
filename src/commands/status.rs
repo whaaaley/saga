@@ -11,6 +11,7 @@ pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
   if names.is_empty() {
     return Err(String::from(NO_SAGA));
   }
+  refresh_waiting(&names);
 
   // Work an agent can still do outranks work waiting on the user, which outranks none.
   let mut lifecycles = Vec::new();
@@ -29,7 +30,7 @@ pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
   if lifecycles.contains(&Lifecycle::InProgress) {
     return Ok(1);
   }
-  if lifecycles.contains(&Lifecycle::Held) {
+  if lifecycles.contains(&Lifecycle::Held) || lifecycles.contains(&Lifecycle::Waiting) {
     return Ok(3);
   }
   Ok(0)
@@ -53,7 +54,11 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
   let waits = waiting(saga, state);
   let list = actives(state);
   let mut labeled = 0;
-  println!("{}", saga.name);
+  if state.waiting {
+    println!("{}: waits for the user to begin it", saga.name);
+  } else {
+    println!("{}", saga.name);
+  }
   for (place, entry) in saga.entries.iter().enumerate() {
     let worked_past = is_worked_past(state, &entry.id);
     let active = list.iter().find(|active| active.entry == entry.id);

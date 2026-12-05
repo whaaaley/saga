@@ -39,6 +39,7 @@ pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
     saga: path,
     run,
     complete: false,
+    waiting: true,
     entry: None,
     inner: None,
     worked: None,
@@ -67,21 +68,45 @@ pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
     retire_keys(&name);
     retire_accept_key(&name);
     retire_drop_key(&name);
+    retire_begin_key(&name);
   }
-  // A saga opening on a user gate holds it in the one write that starts the run.
-  let (state, held_steps, published) = hold_user_gates(&name, &saga, place(&saga, fresh, 0, 0));
-  write_state(&name, &state)?;
+  // The begin key goes out before the state naming the run, so a waiting run always has a key the user can press.
+  let keyed = refresh_begin_key(&name, &saga, &fresh);
+  write_state(&name, &fresh)?;
   if replacing {
     record(&name, &[format!("Saga restarted: {}", name)]);
   }
+  print_saga(&saga, &fresh, &name)?;
+  if keyed.is_err() {
+    return Err(String::from(NO_KEY_FOLDER));
+  }
+  Ok(0)
+}
+
+// The user's Begin: makes a waiting run's first step active, recording the saga as the key was shown it.
+pub(crate) fn begin(name: &str, key: &str, run: &str) -> Outcome {
+  let _lock = lock()?;
+  check_started(name)?;
+  check_run(name, Some(run))?;
+  let stored = read_state(name)?;
+  if !stored.waiting {
+    return Err(format!("{} has already begun", name));
+  }
+  let saga = read_saga(&stored.saga)?;
+  // One read of the tools config is both what the key is checked against and what the begun run records.
+  let config = config_fingerprint();
+  take_begin_key(name, key, &begin_binding(name, &saga, &stored, &config))?;
+  let begun = State { waiting: false, config, ..stored };
+  // A saga opening on a user gate holds it in the one write that begins the run.
+  let (state, held_steps, published) = hold_user_gates(name, &saga, place(&saga, begun, 0, 0));
+  write_state(name, &state)?;
   if !held_steps.is_empty() {
-    record(&name, &held_events(&held_steps));
+    record(name, &held_events(&held_steps));
   }
   for (number, _) in &held_steps {
     println!("held step {}: by user", number);
   }
-
-  print_chapter(&saga, &state, &name)?;
+  print_chapter(&saga, &state, name)?;
   if !published {
     return Err(String::from(NO_KEY_FOLDER));
   }

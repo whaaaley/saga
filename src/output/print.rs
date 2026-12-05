@@ -3,6 +3,10 @@ use crate::*;
 // Prints a saga's active chapter, its held chapters once only they are left, or `complete`.
 pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
   match lifecycle(state) {
+    Lifecycle::Waiting => {
+      println!("{}: waits for the user to begin it", saga.name);
+      print_waiting_guide(name)?;
+    }
     Lifecycle::InProgress => {
       for (index, active) in in_file_order(saga, actives(state)).into_iter().enumerate() {
         if index > 0 {
@@ -31,6 +35,12 @@ pub(crate) fn print_held(saga: &Saga, state: &State, name: &str) -> Result<(), S
   print_held_guide(name)
 }
 
+pub(crate) fn print_waiting_guide(name: &str) -> Result<(), String> {
+  print_named(hint_lines("the user begins it with the window's Begin, which holds the only key", &[]), name)?;
+  println!("next: tell the user the saga waits for them to begin it, then stop");
+  Ok(())
+}
+
 pub(crate) fn print_held_guide(name: &str) -> Result<(), String> {
   let hint = "held steps wait on the user's sign-off, given with the window's buttons, which hold the only key";
   print_named(hint_lines(hint, &[]), name)?;
@@ -41,6 +51,7 @@ pub(crate) fn print_held_guide(name: &str) -> Result<(), String> {
 // The hint block for where a command leaves a saga.
 pub(crate) fn print_after(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
   match lifecycle(state) {
+    Lifecycle::Waiting => print_waiting_guide(name),
     Lifecycle::InProgress => print_guide(saga, state, name),
     Lifecycle::Held => print_held_guide(name),
     Lifecycle::Complete => {

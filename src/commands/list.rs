@@ -13,6 +13,7 @@ pub(crate) fn list() -> Outcome {
       },
     };
     let label = match lifecycle(&state) {
+      Lifecycle::Waiting => "waiting",
       Lifecycle::InProgress => "in progress",
       Lifecycle::Held => "held",
       Lifecycle::Complete => "complete",

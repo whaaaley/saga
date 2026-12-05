@@ -55,23 +55,32 @@ pub fn segment_gaps(status: &Status) -> Vec<f32> {
   gaps
 }
 
-// `signing` is a sign-off about the whole saga, its line naming what it decides above its buttons.
-pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, signing: Option<(String, AnyElement)>) -> impl IntoElement {
-  let state = if dropping {
-    div().text_color(rgb(AMBER)).child("DROP REQUESTED")
+// The header's state word and its color, a pending drop outranking every other state since its buttons decide the run.
+pub fn header_state(complete: bool, held: bool, dropping: bool, waiting: bool) -> (&'static str, u32) {
+  if dropping {
+    ("DROP REQUESTED", AMBER)
+  } else if waiting {
+    ("WAITING", MUTED)
   } else if complete {
-    div().text_color(rgb(GREEN)).child("COMPLETE")
+    ("COMPLETE", GREEN)
   } else if held {
-    div().text_color(rgb(RED)).child("HELD")
+    ("HELD", RED)
   } else {
-    div().text_color(rgb(MUTED)).child("IN PROGRESS")
-  };
+    ("IN PROGRESS", MUTED)
+  }
+}
+
+// `signing` is a sign-off about the whole saga, its line naming what it decides above its buttons.
+pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiting: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
+  let (word, color) = header_state(complete, held, dropping, waiting);
+  let state = div().text_color(rgb(color)).child(word);
   let title = div()
     .flex()
     .flex_col()
     .gap_1()
     .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(eyebrow(status)))
     .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(status.name.clone()));
+  let side = div().flex().items_center().gap_4().child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)).children(beside);
   let mut shown = div()
     .flex()
     .flex_col()
@@ -79,9 +88,24 @@ pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, signi
     .px(px(INSET))
     .pt(px(16.))
     .pb(px(20.))
-    .child(div().flex().justify_between().items_end().child(title).child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)));
+    .child(div().flex().justify_between().items_end().child(title).child(side));
   if let Some((line, buttons)) = signing {
     shown = shown.child(div().flex().items_center().justify_between().gap_4().child(div().text_color(rgb(AMBER)).child(line)).child(buttons));
   }
   shown.child(segments(status, complete))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_drop_requested_of_a_waiting_saga_names_the_drop() {
+    assert_eq!(header_state(false, false, true, true).0, "DROP REQUESTED");
+  }
+
+  #[test]
+  fn a_waiting_saga_with_no_drop_says_waiting() {
+    assert_eq!(header_state(false, false, false, true).0, "WAITING");
+  }
 }

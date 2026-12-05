@@ -211,7 +211,7 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
     && let Ok(entries) = fs::read_dir(folder)
   {
     for entry in entries.flatten() {
-      if !wanted.contains(&entry.path()) && Some(entry.path()) != accept_key_file(name) && Some(entry.path()) != drop_key_file(name) {
+      if !wanted.contains(&entry.path()) && Some(entry.path()) != accept_key_file(name) && Some(entry.path()) != drop_key_file(name) && Some(entry.path()) != begin_key_file(name) {
         let _ = fs::remove_file(entry.path());
       }
     }
@@ -359,6 +359,76 @@ pub(crate) fn take_accept_key(name: &str, key: &str, binding: &str) -> Result<()
 pub(crate) fn retire_accept_key(name: &str) {
   let _ = fs::remove_file(accept_record_path(name));
   if let Some(path) = accept_key_file(name) {
+    let _ = fs::remove_file(path);
+  }
+}
+
+fn begin_record_path(name: &str) -> String {
+  format!("{}/{}.begin", STATES, name)
+}
+
+fn begin_key_file(name: &str) -> Option<PathBuf> {
+  Some(saga_key_folder(name)?.join("begin"))
+}
+
+// What Begin approves for a waiting run: the project, run and saga path, the whole saga as its file stands and the tools
+// config, so a key shown for one version of the plan begins no other.
+pub(crate) fn begin_binding(name: &str, saga: &Saga, state: &State, config: &str) -> String {
+  let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
+  let mut fields = vec![String::from("begin"), project, String::from(name), state.run.to_string(), state.saga.clone(), String::from(config)];
+  fields.extend(saga.entries.iter().enumerate().map(|(entry, found)| format!("{} {}", found.id, fingerprint(saga, entry, found.count))));
+  hash_fields(&fields)
+}
+
+// The published begin key's hash and binding, then the hashes of the keys it replaced, or none when no key stands.
+fn begin_bound(name: &str) -> Option<(String, String, Vec<String>)> {
+  let record = unseal(Sealed::Begin, name, &fs::read(begin_record_path(name)).ok()?).ok()?;
+  let mut lines = record.lines();
+  let (hash, bound) = (lines.next()?.to_string(), lines.next()?.to_string());
+  Some((hash, bound, lines.map(String::from).collect()))
+}
+
+// Publishes a begin key for the run as it now stands, unless the standing key already names it, remembering the
+// replaced key so a press of it is told the plan changed rather than that the key is foreign.
+pub(crate) fn refresh_begin_key(name: &str, saga: &Saga, state: &State) -> Result<(), String> {
+  let binding = begin_binding(name, saga, state, &config_fingerprint());
+  let found = begin_bound(name);
+  let published = |hash: &str| begin_key_file(name).and_then(|path| fs::read_to_string(path).ok()).is_some_and(|key| hash_key(key.trim()) == hash);
+  let current = found.as_ref().is_some_and(|(hash, bound, _)| *bound == binding && published(hash));
+  if current {
+    return Ok(());
+  }
+  let stale = found.map(|(hash, _, mut stale)| {
+    stale.push(hash);
+    stale
+  });
+  let bound = [binding].into_iter().chain(stale.unwrap_or_default()).collect::<Vec<_>>().join("\n");
+  publish_binding_key(name, begin_key_file(name), &begin_record_path(name), Sealed::Begin, &bound)
+}
+
+// Spends the begin key `key` for the run as it now stands, refusing a key that opens nothing and one shown before the
+// saga or tools config changed, which gets a fresh key for the plan as it now stands.
+pub(crate) fn take_begin_key(name: &str, key: &str, binding: &str) -> Result<(), String> {
+  let opens_nothing = format!("that begin key is not {}'s", name);
+  let changed = format!("{} changed since Begin was shown: press Begin again", name);
+  let Some((hash, bound, stale)) = begin_bound(name) else { return Err(opens_nothing) };
+  let given = hash_key(key.trim());
+  if stale.contains(&given) {
+    return Err(changed);
+  }
+  if given != hash {
+    return Err(opens_nothing);
+  }
+  if bound != binding {
+    return Err(changed);
+  }
+  retire_begin_key(name);
+  Ok(())
+}
+
+pub(crate) fn retire_begin_key(name: &str) {
+  let _ = fs::remove_file(begin_record_path(name));
+  if let Some(path) = begin_key_file(name) {
     let _ = fs::remove_file(path);
   }
 }

@@ -9,6 +9,7 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
     return Ok(0);
   };
   let (saga, loaded) = load(&name)?;
+  refuse_waiting(&name, &loaded)?;
   let state = select(&saga, loaded, selector)?;
   if state.complete {
     print_saga(&saga, &state, &name)?;

@@ -18,6 +18,9 @@ pub(crate) struct State {
   pub(crate) run: u64,
   #[serde(default)]
   pub(crate) complete: bool,
+  // A run `start` wrote that the user has not begun, so no step is active and no work is fingerprinted yet.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) waiting: bool,
   // The tools config's fingerprint the user last approved, at start or at an Accept.
   #[serde(default)]
   pub(crate) config: String,
@@ -202,6 +205,7 @@ pub(crate) struct Rounds {
 // Where a saga stands: an active chapter left, only held chapters left, or neither.
 #[derive(PartialEq)]
 pub(crate) enum Lifecycle {
+  Waiting,
   InProgress,
   Held,
   Complete,

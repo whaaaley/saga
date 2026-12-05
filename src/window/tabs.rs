@@ -26,6 +26,7 @@ pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
 // Where a listed saga stands, as `saga list` prints it.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum Lifecycle {
+  Waiting,
   InProgress,
   Held,
   Complete,
@@ -40,13 +41,13 @@ pub(crate) struct Listed {
   pub(crate) run: u64,
 }
 
-// Each line is the saga's name, a space, `in progress`, `held` or `complete`, a space, and `run <id>`.
+// Each line is the saga's name, a space, `waiting`, `in progress`, `held` or `complete`, a space, and `run <id>`.
 pub(crate) fn listed(text: &str) -> Vec<Listed> {
   let mut found = Vec::new();
   for line in text.lines() {
     let Some((head, run)) = line.rsplit_once(" run ") else { continue };
     let Ok(run) = run.parse() else { continue };
-    let states = [(" in progress", Lifecycle::InProgress), (" complete", Lifecycle::Complete), (" held", Lifecycle::Held)];
+    let states = [(" waiting", Lifecycle::Waiting), (" in progress", Lifecycle::InProgress), (" complete", Lifecycle::Complete), (" held", Lifecycle::Held)];
     for (suffix, lifecycle) in states {
       if let Some(name) = head.strip_suffix(suffix) {
         found.push(Listed { name: String::from(name), lifecycle, run });
@@ -174,9 +175,9 @@ pub(crate) fn moved(tabs: &SagaTabs, step: isize) -> SagaTabs {
   next
 }
 
-// The sagas the switcher lists: the in-progress ones, by project folder name, then saga name, then full path.
+// The sagas the switcher lists: the ones waiting to begin or in progress, by project folder name, then saga name, then full path.
 pub(crate) fn switcher_rows(listing: &[(SagaTab, Lifecycle)]) -> Vec<SagaTab> {
-  let mut rows: Vec<SagaTab> = listing.iter().filter(|(_, lifecycle)| *lifecycle == Lifecycle::InProgress).map(|(tab, _)| tab.clone()).collect();
+  let mut rows: Vec<SagaTab> = listing.iter().filter(|(_, lifecycle)| matches!(lifecycle, Lifecycle::Waiting | Lifecycle::InProgress)).map(|(tab, _)| tab.clone()).collect();
   rows.sort_by_cached_key(|row| (tab_name(&row.project), row.saga.clone(), row.project.clone()));
   rows
 }
@@ -260,7 +261,9 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
       }
       let key = |number: usize| read_key(project, &saga.name, number);
       // A drop request takes the drop key in place of the accept key, since the two never wait at once.
-      let accept_key = read_accept_key(project, &saga.name, &preview);
+      let dropping = matches!(&preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ")));
+      let begins = !dropping && matches!(&saga_view, View::Saga { current: Some(current), .. } if current.waiting);
+      let accept_key = if begins { read_begin_key(project, &saga.name) } else { read_accept_key(project, &saga.name, &preview) };
       let waiting = SignOffs {
         target: sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),
         rows: row_sign_offs(&saga.name, &saga_view, &preview, &key),
