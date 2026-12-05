@@ -43,6 +43,9 @@ pub(crate) struct State {
   // The current work checkpoint's file under .saga/checkpoints, which a check reads as SAGA_STATE.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) checkpoint: Option<String>,
+  // The window decisions whose effect this write carries, until their ledger records finish, so a recovery finds them.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) decided: Vec<String>,
   #[serde(default)]
   pub(crate) passed: Vec<Passed>,
   #[serde(default)]
@@ -110,8 +113,8 @@ pub(crate) struct Active {
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(crate) struct Passed {
   pub(crate) id: String,
-  pub(crate) fingerprint: String,
-  pub(crate) chapters: usize,
+  // Each passed step's own pin, in the entry's order, so an edit names the one step it touched.
+  pub(crate) pins: Vec<String>,
 }
 
 // A chapter set aside for the user: its entry, its place in that entry, why, the hash of the user key that opens it,

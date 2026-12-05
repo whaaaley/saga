@@ -153,15 +153,19 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     let Some(entry) = saga.entries.iter().position(|found| found.id == passed.id) else {
       return Err(format!("{} no longer holds the passed entry {}; restore it in {}", stored.saga, passed.id, stored.saga));
     };
-    if fingerprint(saga, entry, saga.entries[entry].count) == passed.fingerprint {
+    let count = saga.entries[entry].count;
+    let now = step_pins(saga, entry, count.min(passed.pins.len()));
+    if now == passed.pins && count == passed.pins.len() {
       continue;
     }
-    let appended = saga.entries[entry].count > passed.chapters && fingerprint(saga, entry, passed.chapters) == passed.fingerprint;
+    let appended = count > passed.pins.len() && now == passed.pins;
     if !appended && deciding.is_some_and(|id| id != passed.id) {
       continue;
     }
     if !appended {
-      return Err(format!("the passed entry {} changed in {}; restore it", passed.id, stored.saga));
+      let changed = (0..passed.pins.len()).find(|&inner| now.get(inner) != passed.pins.get(inner)).unwrap_or(now.len());
+      let number = saga.entries[entry].first + changed + 1;
+      return Err(format!("step {} of the passed entry {} changed in {}; restore it", number, passed.id, stored.saga));
     }
     return reopen(saga, &stored, position, entry, deciding);
   }
@@ -244,7 +248,7 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
       list.push(active);
     }
   }
-  let reopened = fresh_active(saga, entry, passed.chapters);
+  let reopened = fresh_active(saga, entry, passed.pins.len());
   // The reopened entry takes the displaced one's place, or else stands beside the active ones.
   let primary_gone = stored.entry.as_ref().is_some_and(is_displaced) || stored.entry.is_none();
   if primary_gone {
@@ -296,8 +300,7 @@ pub(crate) fn finish(state: State) -> State {
 pub(crate) fn passed_entry(saga: &Saga, entry: usize) -> Passed {
   Passed {
     id: saga.entries[entry].id.clone(),
-    fingerprint: fingerprint(saga, entry, saga.entries[entry].count),
-    chapters: saga.entries[entry].count,
+    pins: step_pins(saga, entry, saga.entries[entry].count),
   }
 }
 

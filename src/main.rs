@@ -9,6 +9,7 @@ mod commands {
   pub(crate) mod accept;
   pub(crate) mod advance;
   pub(crate) mod current;
+  pub(crate) mod decide;
   pub(crate) mod init;
   pub(crate) mod list;
   pub(crate) mod registry;
@@ -19,11 +20,15 @@ mod commands {
   pub(crate) mod window;
 }
 mod format {
-  pub(crate) mod fingerprint;
   pub(crate) mod include;
   pub(crate) mod lint;
   pub(crate) mod saga;
   pub(crate) mod version;
+}
+mod trust {
+  pub(crate) mod pin;
+  pub(crate) mod request;
+  pub(crate) mod sign;
 }
 mod gates {
   pub(crate) mod check;
@@ -42,7 +47,6 @@ mod state {
   pub(crate) mod history;
   pub(crate) mod progress;
   pub(crate) mod runners;
-  pub(crate) mod seal;
   pub(crate) mod store;
   pub(crate) mod types;
 }
@@ -50,6 +54,7 @@ mod state {
 pub(crate) use commands::accept::*;
 pub(crate) use commands::advance::*;
 pub(crate) use commands::current::*;
+pub(crate) use commands::decide::*;
 pub(crate) use commands::init::*;
 pub(crate) use commands::list::*;
 pub(crate) use commands::registry::*;
@@ -58,7 +63,6 @@ pub(crate) use commands::shape::*;
 pub(crate) use commands::start::*;
 pub(crate) use commands::status::*;
 pub(crate) use commands::window::*;
-pub(crate) use format::fingerprint::*;
 pub(crate) use format::include::*;
 pub(crate) use format::lint::*;
 pub(crate) use format::saga::*;
@@ -75,11 +79,13 @@ pub(crate) use output::warn::*;
 pub(crate) use state::history::*;
 pub(crate) use state::progress::*;
 pub(crate) use state::runners::*;
-pub(crate) use state::seal::*;
 pub(crate) use state::store::*;
 pub(crate) use state::types::*;
+pub(crate) use trust::pin::*;
+pub(crate) use trust::request::*;
+pub(crate) use trust::sign::*;
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] [--key <k>] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | list | drop --reason <text> [--key <k>] [--run <id>] <name> | drop --keep --key <k> <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] [--yes --key <k> [--run <id>]] | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | list | drop --reason <text> [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -141,16 +147,18 @@ fn run(words: Vec<&str>) -> Outcome {
   if is_write && std::env::var_os("SAGA_CHECK").is_some() {
     return Err(String::from(IN_CHECK));
   }
-  // A drop cut off midway finishes before anything reads the saga it was removing.
-  if !is_write && std::env::var_os("SAGA_CHECK").is_none() && Path::new(".saga/dropped").exists() {
+  // A press cut off midway finishes before any command reads the saga it acted on.
+  if !matches!(words.as_slice(), ["decide", ..]) && std::env::var_os("SAGA_CHECK").is_none() {
+    finish_decisions();
+  }
+  // A read runs the same upkeep as a write, so a cut-off drop finishes and every request is repaired before it shows.
+  if !is_write && std::env::var_os("SAGA_CHECK").is_none() && Path::new(STATE_FOLDER).exists() {
     let _ = lock();
   }
   match words.as_slice() {
-    ["start", "--force", saga] if bare => start(saga, true, None),
-    ["start", "--force", "--key", key, saga] if bare => start(saga, true, Some(key)),
-    ["start", "--key", key, saga] if bare => start(saga, false, Some(key)),
-    ["start", saga] if bare => start(saga, false, None),
-    ["start", "--begin", "--key", key, "--run", run, saga] if bare => begin(saga, key, run),
+    ["start", "--force", saga] if bare => start(saga, true),
+    ["start", saga] if bare => start(saga, false),
+    ["decide", id, answer, "--key", key] if bare => decide(id, answer, key),
     ["current"] => current(chosen),
     ["advance"] => advance(chosen, None),
     ["advance", "--step", number] => advance(chosen, Some(number)),
@@ -172,10 +180,7 @@ fn run(words: Vec<&str>) -> Outcome {
     ["label", number, text] => label(chosen, number, text),
     ["resolve", number] => resolve_finding(chosen, None, number),
     ["resolve", "--step", chapter, number] => resolve_finding(chosen, Some(chapter), number),
-    ["accept", flags @ ..] => match accept_flags(flags) {
-      Some(flags) => accept(chosen, flags),
-      None => Err(String::from(USAGE)),
-    },
+    ["accept"] => accept(chosen),
     _ => Err(String::from(USAGE)),
   }
 }

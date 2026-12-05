@@ -1,30 +1,5 @@
 use crate::*;
 
-// The flags `accept` takes after its command word and any `--saga`, in any order.
-pub(crate) struct AcceptFlags {
-  pub(crate) yes: bool,
-  pub(crate) key: Option<String>,
-  pub(crate) run: Option<String>,
-}
-
-pub(crate) fn accept_flags(words: &[&str]) -> Option<AcceptFlags> {
-  let mut flags = AcceptFlags { yes: false, key: None, run: None };
-  let mut rest = words.iter();
-  while let Some(word) = rest.next() {
-    match *word {
-      "--yes" if !flags.yes => flags.yes = true,
-      "--key" if flags.key.is_none() => flags.key = Some(rest.next()?.to_string()),
-      "--run" if flags.run.is_none() => flags.run = Some(rest.next()?.to_string()),
-      _ => return None,
-    }
-  }
-  // A key or a run only says which change or run a `--yes` records.
-  if !flags.yes && (flags.key.is_some() || flags.run.is_some()) {
-    return None;
-  }
-  Some(flags)
-}
-
 // The state an Accept records for a saga whose work changed, the entries that changed, and whether the tools config
 // changed, or the refusal an edit no Accept can record exits with.
 pub(crate) struct Accepted {
@@ -41,7 +16,7 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> Result<Ac
       return Err(format!("{} no longer holds the passed entry {}; restore it", stored.saga, record.id));
     };
     let now = passed_entry(saga, entry);
-    if now.fingerprint != record.fingerprint {
+    if now.pins != record.pins {
       changed.push(entry);
     }
     passed.push(now);
@@ -79,26 +54,21 @@ pub(crate) fn proposal(name: &str) -> Result<(Proposal, Option<(Saga, Accepted)>
   }
   let found = accepted(&saga, &stored, config)?;
   let mut fields = vec![String::from("accept"), String::from(name), stored.run.to_string(), found.state.config.clone()];
-  fields.extend(found.state.passed.iter().map(|record| format!("{} {}", record.id, record.fingerprint)));
+  fields.extend(found.state.passed.iter().map(|record| format!("{} {}", record.id, record.pins.join(" "))));
   fields.extend(actives(&found.state).iter().map(|active| format!("{} {}", active.entry, active.worked)));
   Ok((Proposal::Changed { binding: hash_fields(&fields) }, Some((saga, found))))
 }
 
-// Refuses a drop or a restart of `name` that would discard a change the user has not accepted, unless `key` is the
-// window's key for exactly that change.
-pub(crate) fn authorize_discard(name: &str, key: Option<&str>) -> Result<(), String> {
-  let binding = match proposal(name)?.0 {
-    Proposal::Clean => return Ok(()),
-    Proposal::Changed { binding } | Proposal::Broken { binding } => binding,
-  };
-  let Some(key) = key else {
-    return Err(format!("{} changed since the user last accepted it: discarding it takes the window's Accept", name));
-  };
-  take_accept_key(name, key, &binding)
+// Refuses a restart of `name` that would discard a change the user has not accepted.
+pub(crate) fn authorize_discard(name: &str) -> Result<(), String> {
+  match proposal(name)?.0 {
+    Proposal::Clean => Ok(()),
+    Proposal::Changed { .. } | Proposal::Broken { .. } => Err(format!("{} changed outside saga: the user drops it in the window first", name)),
+  }
 }
 
-pub(crate) fn accept(chosen: Option<String>, flags: AcceptFlags) -> Outcome {
-  let _lock = lock()?;
+// The preview: lists what changed and files the accept request the window shows, writing no state.
+pub(crate) fn accept(chosen: Option<String>) -> Outcome {
   let name = match chosen {
     Some(name) => {
       check_started(&name)?;
@@ -110,13 +80,23 @@ pub(crate) fn accept(chosen: Option<String>, flags: AcceptFlags) -> Outcome {
       several => return Err(format!("several sagas are started: {}; name one with --saga", several.join(", "))),
     },
   };
-  if flags.yes && flags.key.is_none() {
-    return Err(String::from(ACCEPT_TAKES_KEY));
-  }
+  accept_with(&name, None)
+}
+
+// The window's Accept on `name`'s accept request, recording the change the request showed.
+pub(crate) fn accept_change(name: &str, hash: &str) -> Outcome {
+  check_started(name)?;
+  accept_with(name, Some(hash))
+}
+
+fn accept_with(name: &str, key: Option<&str>) -> Outcome {
+  let _lock = lock()?;
+  let name = String::from(name);
+  let yes = key.is_some();
   let (proposed, snapshot) = proposal(&name)?;
   let binding = match proposed {
     Proposal::Clean => {
-      check_run(&name, flags.run.as_deref())?;
+      check_run(&name, None)?;
       if let Some(reason) = pending_drop_reason(&name) {
         match pending_drop_chapter(&name) {
           Some(chapter) => println!("chapter drop requested: {}: {}", chapter, reason),
@@ -130,7 +110,7 @@ pub(crate) fn accept(chosen: Option<String>, flags: AcceptFlags) -> Outcome {
       return Ok(0);
     }
     Proposal::Broken { binding } => {
-      if flags.yes {
+      if yes {
         return Err(format!("state for {} is broken: the window's Accept drops it", name));
       }
       publish_accept_key(&name, &binding)?;
@@ -140,13 +120,13 @@ pub(crate) fn accept(chosen: Option<String>, flags: AcceptFlags) -> Outcome {
     }
     Proposal::Changed { binding } => binding,
   };
-  check_run(&name, flags.run.as_deref())?;
+  check_run(&name, None)?;
   let Some((saga, found)) = snapshot else { return Err(String::from("nothing to accept")) };
   refuse_any(&found.state)?;
 
-  let word = if flags.yes { "accepted" } else { "changed" };
+  let word = if yes { "accepted" } else { "changed" };
   let mut keyless = false;
-  match &flags.key {
+  match key {
     Some(key) => {
       take_accept_key(&name, key, &binding)?;
       // A held chapter whose own work changed gets a fresh key, so a press from an old window cannot pass the new work.
@@ -160,6 +140,7 @@ pub(crate) fn accept(chosen: Option<String>, flags: AcceptFlags) -> Outcome {
         }
       }
       write_state(&name, &rekeyed)?;
+      retire_accept_key(&name);
     }
     None => publish_accept_key(&name, &binding)?,
   }
@@ -174,5 +155,5 @@ pub(crate) fn accept(chosen: Option<String>, flags: AcceptFlags) -> Outcome {
   if keyless {
     return Err(String::from(NO_KEY_FOLDER));
   }
-  Ok(if flags.yes { 0 } else { 1 })
+  Ok(if yes { 0 } else { 1 })
 }

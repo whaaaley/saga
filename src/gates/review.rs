@@ -267,7 +267,8 @@ pub(crate) fn config_fingerprint() -> String {
 
 pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>) -> String {
   let fields = match tools_config_of(path, read) {
-    Ok(Some(tools)) => vec![String::from("saga"), serde_json::Value::Object(tools).to_string()],
+    // Only the reviewer decides a pass, so `round_cap` and every other key stay free to edit.
+    Ok(Some(tools)) => vec![String::from("saga"), tools.get("agent_review").map(|reviewer| reviewer.to_string()).unwrap_or_default()],
     Ok(None) => vec![String::from("none")],
     Err(problem) => vec![String::from("unreadable"), problem],
   };

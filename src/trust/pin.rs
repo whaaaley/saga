@@ -25,6 +25,34 @@ pub(crate) fn fingerprint(saga: &Saga, entry: usize, count: usize) -> String {
   hash_fields(&fields)
 }
 
+// One pin per step of an entry's first `count` steps, each over that step's own fields alone, the first also over the
+// entry's `resolves`, so a passed step's pin changes only when that step does.
+pub(crate) fn step_pins(saga: &Saga, entry: usize, count: usize) -> Vec<String> {
+  let first = saga.entries[entry].first;
+  (0..count)
+    .map(|inner| {
+      let mut fields = Vec::new();
+      if inner == 0
+        && let Some(target) = &saga.entries[entry].resolves
+      {
+        fields.push(format!("resolves {}", target));
+      }
+      let chapter = &saga.chapter[first + inner];
+      fields.push(chapter.goal.clone());
+      fields.extend(check_fields(&chapter.check));
+      if chapter.by_user {
+        fields.push(String::from("by user"));
+      }
+      fields.push(format!("fix steps {}", chapter.steps.len()));
+      for step in &chapter.steps {
+        fields.push(step.goal.clone());
+        fields.extend(check_fields(&step.check));
+      }
+      hash_fields(&fields)
+    })
+    .collect()
+}
+
 pub(crate) fn hash_fields(fields: &[String]) -> String {
   use sha2::Digest;
   let mut hasher = sha2::Sha256::new();
