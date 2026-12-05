@@ -470,7 +470,9 @@ impl SagaWindow {
   fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
     let project = self.tabs.tabs.get(self.tabs.shown).map(|tab| tab.project.clone()).or_else(|| self.watching.first().cloned())?;
     let warnings = self.not_from_window.get(&project).cloned().unwrap_or_default();
-    let requests: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(folder, filed)| (folder.clone(), filed.clone())).collect();
+    let mut requests: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(folder, filed)| (folder.clone(), filed.clone())).collect();
+    // A map iterates in no fixed order, so the rows are sorted by project or they reshuffle on every poll.
+    requests.sort_by(|a, b| a.0.cmp(&b.0));
     let known: Vec<SagaTab> = self.tabs.tabs.iter().chain(&self.tabs.closed).cloned().collect();
     let strip = strip_rows(&requests, &known, &project);
     if strip.is_empty() && warnings.is_empty() {
