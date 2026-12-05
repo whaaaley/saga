@@ -166,6 +166,13 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return reopen(saga, &stored, position, entry, deciding);
   }
 
+  for (place, entry) in saga.entries.iter().enumerate() {
+    let refused = entry.written && !is_dropped(&stored, &entry.id) && entry.needs.iter().any(|need| is_dropped(&stored, need));
+    if let Some(problem) = unmet(saga, &stored, place).filter(|_| refused) {
+      return Err(problem);
+    }
+  }
+
   for entry in &saga.entries {
     let open = is_worked_past(&stored, &entry.id) || is_active(&stored, &entry.id);
     if let Some(problem) = unmet(saga, &stored, saga.entries.iter().position(|found| found.id == entry.id).unwrap_or_default()).filter(|_| open) {
@@ -383,6 +390,16 @@ pub(crate) fn is_worked_past(state: &State, id: &str) -> bool {
   state.passed.iter().any(|passed| passed.id == id)
 }
 
+pub(crate) fn is_dropped(state: &State, id: &str) -> bool {
+  state.dropped.iter().any(|dropped| dropped.id == id)
+}
+
+// The need an entry's implicit need on `need` stands for: the nearest entry before it the user did not drop.
+fn kept_need(saga: &Saga, state: &State, need: &str) -> Option<String> {
+  let place = saga.entries.iter().position(|found| found.id == need)?;
+  saga.entries[..=place].iter().rev().map(|found| found.id.clone()).find(|id| !is_dropped(state, id))
+}
+
 pub(crate) fn is_active(state: &State, id: &str) -> bool {
   actives(state).iter().any(|active| active.entry == id)
 }
@@ -391,10 +408,16 @@ pub(crate) fn is_active(state: &State, id: &str) -> bool {
 // entry is worked past holding nothing for the user, the entry before it once that entry is worked past.
 pub(crate) fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> {
   let found = &saga.entries[entry];
-  for need in &found.needs {
-    let why = if !is_worked_past(state, need) {
+  for written in &found.needs {
+    if found.written && is_dropped(state, written) {
+      return Some(format!("entry {} needs {}, which was dropped", found.id, written));
+    }
+    let Some(need) = (if found.written { Some(written.clone()) } else { kept_need(saga, state, written) }) else {
+      continue;
+    };
+    let why = if !is_worked_past(state, &need) {
       "is not done yet"
-    } else if found.written && state.held.iter().any(|held| &held.id == need) {
+    } else if found.written && state.held.iter().any(|held| held.id == need) {
       "holds a step waiting on the user"
     } else {
       continue;
@@ -430,7 +453,7 @@ pub(crate) fn waiting(saga: &Saga, state: &State) -> Vec<Vec<usize>> {
 pub(crate) fn next_met(saga: &Saga, state: &State) -> Option<usize> {
   (0..saga.entries.len()).find(|&entry| {
     let id = &saga.entries[entry].id;
-    !is_worked_past(state, id) && !is_active(state, id) && unmet(saga, state, entry).is_none()
+    !is_worked_past(state, id) && !is_active(state, id) && !is_dropped(state, id) && unmet(saga, state, entry).is_none()
   })
 }
 

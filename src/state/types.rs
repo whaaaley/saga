@@ -69,9 +69,18 @@ pub(crate) struct State {
   // kept until its opener answers so its waiter gets a cancellation.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) detached: Vec<Attempt>,
+  // Entries of chapters the user dropped, each with the reason, never active, passed or met again.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) dropped: Vec<Dropped>,
   // The active chapter's place among the spliced chapters, worked out by `load`.
   #[serde(skip)]
   pub(crate) at: usize,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Dropped {
+  pub(crate) id: String,
+  pub(crate) reason: String,
 }
 
 // An active entry besides the one a command works on, holding what the state's own active fields hold for that one.

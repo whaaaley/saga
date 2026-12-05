@@ -96,7 +96,7 @@ pub(crate) fn read_key(project: &Path, name: &str, number: usize) -> Option<Stri
 pub(crate) fn read_accept_key(project: &Path, name: &str, preview: &Run) -> Option<String> {
   let registry = registry_path(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
   let relative = project.strip_prefix("/").unwrap_or(project);
-  let dropping = matches!(preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ")));
+  let dropping = matches!(preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ") || line.starts_with("chapter drop requested: ")));
   let file = if dropping { "drop" } else { "accept" };
   let id = fs::read_to_string(registry.with_file_name("unlock").join(relative).join(name).join(file)).ok()?;
   Some(id.trim().to_string())

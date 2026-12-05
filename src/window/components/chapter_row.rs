@@ -22,6 +22,7 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
     Label::Locked => glyph(UNCHECKED_PATH, locked()).into_any_element(),
     Label::Held => glyph(HELD_PATH, rgb(AMBER).into()).into_any_element(),
     Label::Superseded => glyph(HELD_PATH, locked()).into_any_element(),
+    Label::Dropped => glyph(HELD_PATH, locked()).into_any_element(),
     Label::Blocked => glyph(LOCK_PATH, locked()).into_any_element(),
     Label::Active => glyph(SPINNER_PATH, rgb(BLUE).into())
       .with_animation("spinner", Animation::new(Duration::from_secs(1)).repeat(), |svg, turn| svg.with_transformation(Transformation::rotate(percentage(turn))))
@@ -36,7 +37,7 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
     Label::Locked => (locked(), locked()),
     Label::Held => (rgb(AMBER).into(), rgb(AMBER).into()),
-    Label::Superseded | Label::Blocked => (locked(), locked()),
+    Label::Superseded | Label::Blocked | Label::Dropped => (locked(), locked()),
   };
   let mut text = div().flex_1().min_w(px(0.)).text_color(goal).child(chapter.goal.clone());
   if chapter.label == Label::Active {
@@ -110,7 +111,7 @@ pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   let path = match mark {
     Mark::Check => GATE_PATH,
     Mark::Review => ROBOT_PATH,
-    Mark::User => PERSON_PATH,
+    Mark::User | Mark::Dropped => PERSON_PATH,
   };
   let glyph = svg().path(String::from(path)).size(px(size)).text_color(rgb(MUTED));
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
@@ -144,6 +145,7 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
     Mark::Check => "Command gate: saga runs the command or file check, and only the result it expects opens it",
     Mark::Review => "Agent review gate: only the reviewer agent holds its key",
     Mark::User => "User gate: only you hold its key, pressed with Accept or Reject",
+    Mark::Dropped => "Dropped: you dropped this chapter, so its steps no longer count",
   }
 }
 
@@ -152,6 +154,7 @@ pub fn mark_word(mark: Mark) -> &'static str {
     Mark::Check => "command gate",
     Mark::Review => "agent review gate",
     Mark::User => "user gate",
+    Mark::Dropped => "dropped",
   }
 }
 
@@ -167,6 +170,7 @@ pub fn step_row(step: &Step) -> AnyElement {
     StepLabel::Open => rgb(TEXT).into(),
     StepLabel::Fixed => rgb(GREEN).into(),
     StepLabel::Round => rgb(MUTED).into(),
+    StepLabel::Dropped => locked(),
   };
   let mut goal = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(step.goal.clone());
   if step.label == StepLabel::Active {
@@ -177,6 +181,7 @@ pub fn step_row(step: &Step) -> AnyElement {
   let path = match step.label {
     StepLabel::Open => UNCHECKED_PATH,
     StepLabel::Fixed => CHECKED_PATH,
+    StepLabel::Dropped => HELD_PATH,
     _ => return div().pl(px(indent)).pr(px(INSET)).py(px(2.)).child(goal).into_any_element(),
   };
   // The icon centers on the first line's lowercase letters, which sit below the line's middle by the baseline's drop

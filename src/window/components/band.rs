@@ -13,6 +13,8 @@ pub struct BandInput<'a> {
   pub failure: Option<String>,
   // A drop request waiting on the user, whose gate and next lines replace the active step's.
   pub dropping: bool,
+  // A chapter's drop waiting on the user, whose gate and next lines replace the active step's.
+  pub dropping_chapter: Option<usize>,
 }
 
 pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
@@ -23,6 +25,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
     mark,
     failure,
     dropping,
+    dropping_chapter,
   } = input;
   let mut listed = band(current, total);
   if dropping {
@@ -30,6 +33,17 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       (String::from("gate"), String::from("drop requested; the drop key waits for your press")),
       (String::from("next"), String::from("press Drop to discard the run, or Keep to carry on")),
     ];
+  }
+  if let Some(number) = dropping_chapter {
+    listed = vec![
+      (String::from("gate"), format!("drop of chapter {}; the drop key waits for your press", number)),
+      (String::from("next"), format!("press Drop to drop chapter {}, or Keep to carry on", number)),
+    ];
+  }
+  let dropping = dropping || dropping_chapter.is_some();
+  // The active step's goal leads the band, carrying its number, so the band names what the gate and next lines are about.
+  if let Some(current) = current.filter(|current| !current.waiting && current.held.is_empty()) {
+    listed.insert(0, (String::from("step"), current.goal.clone()));
   }
   if let Some(failure) = failure {
     listed.push((String::from("dirty"), failure));

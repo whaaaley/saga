@@ -261,7 +261,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
       }
       let key = |number: usize| read_key(project, &saga.name, number);
       // A drop request takes the drop key in place of the accept key, since the two never wait at once.
-      let dropping = matches!(&preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ")));
+      let dropping = matches!(&preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ") || line.starts_with("chapter drop requested: ")));
       let begins = !dropping && matches!(&saga_view, View::Saga { current: Some(current), .. } if current.waiting);
       let accept_key = if begins { read_begin_key(project, &saga.name) } else { read_accept_key(project, &saga.name, &preview) };
       let waiting = SignOffs {

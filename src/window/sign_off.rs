@@ -41,6 +41,7 @@ pub(crate) fn band(current: Option<&Current>, total: usize) -> Vec<(String, Stri
 pub(crate) enum Waiting {
   Changed(Vec<String>),
   Drop(String),
+  DropChapter { number: usize, reason: String },
   Held { number: usize, goal: String },
   Complete,
   Begin,
@@ -74,6 +75,19 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   let run = run.to_string();
   let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
   match preview {
+    Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("chapter drop requested: ")) => {
+      let asked = stdout.lines().find_map(|line| line.strip_prefix("chapter drop requested: "))?;
+      let (number, reason) = asked.split_once(": ")?;
+      let key = accept_key?;
+      return Some(SignOff {
+        waiting: Waiting::DropChapter {
+          number: number.parse().ok()?,
+          reason: String::from(reason),
+        },
+        accept: saga(&["drop", "--chapter", number, "--reason", reason, "--key", key, name]),
+        reject: Some(saga(&["drop", "--keep", "--key", key, name])),
+      });
+    }
     Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ")) => {
       let reason = stdout.lines().find_map(|line| line.strip_prefix("drop requested: "))?.to_string();
       let key = accept_key?;
@@ -312,7 +326,7 @@ pub(crate) fn shown(view: &View, preview: &Run) -> bool {
 // The Reject and Accept buttons' words: a drop request's keep and drop, every other sign-off's reject and accept.
 pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
   match waiting {
-    Waiting::Drop(_) => ("Keep", "Drop"),
+    Waiting::Drop(_) | Waiting::DropChapter { .. } => ("Keep", "Drop"),
     Waiting::Begin => ("Reject", "Begin"),
     _ => ("Reject", "Accept"),
   }
@@ -335,6 +349,7 @@ pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
     Waiting::Drop(_) => String::from("DROP REQUESTED"),
+    Waiting::DropChapter { number, .. } => format!("DROP CHAPTER {}", number),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
     Waiting::Begin => String::from("WAITING"),
@@ -688,6 +703,23 @@ mod tests {
     let expected = (
       Waiting::Drop(String::from("done with it")),
       args(&["drop", "--reason", "done with it", "--key", "k", "plan"]),
+      Some(args(&["drop", "--keep", "--key", "k", "plan"])),
+    );
+    assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
+  }
+
+  #[test]
+  fn a_chapter_drop_request_drops_that_chapter_with_its_key_or_keeps_it() {
+    let shown = holding("Saga 2 user\n");
+
+    let found = sign_off("plan", 7, &shown, &exited(1, "chapter drop requested: 3: no longer wanted\n"), &key, Some("k"));
+
+    let expected = (
+      Waiting::DropChapter {
+        number: 3,
+        reason: String::from("no longer wanted"),
+      },
+      args(&["drop", "--chapter", "3", "--reason", "no longer wanted", "--key", "k", "plan"]),
       Some(args(&["drop", "--keep", "--key", "k", "plan"])),
     );
     assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));

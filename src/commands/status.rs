@@ -39,8 +39,10 @@ pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
 // One line per chapter naming its gate, a held chapter's being the user's, whose key alone opens it.
 pub(crate) fn print_marks(saga: &Saga, state: &State, name: &str) {
   let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+  let dropped: Vec<usize> = saga.entries.iter().filter(|entry| is_dropped(state, &entry.id)).flat_map(|entry| entry.first..entry.first + entry.count).collect();
   for (index, chapter) in saga.chapter.iter().enumerate() {
     let mark = match &chapter.check {
+      _ if dropped.contains(&index) => "dropped",
       _ if held.contains(&index) || chapter.by_user => "user",
       Check::Verdict {} => "agent",
       Check::Command { .. } | Check::File { .. } => "command",
@@ -69,6 +71,10 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
       println!("chapter {}: {}", labeled, group);
     }
     for (index, chapter) in saga.chapter.iter().enumerate().skip(entry.first).take(entry.count) {
+      if let Some(dropped) = state.dropped.iter().find(|dropped| dropped.id == entry.id) {
+        println!("  dropped {}. {} ({})", index + 1, chapter.goal, dropped.reason);
+        continue;
+      }
       let replaced = state.superseded.iter().find(|record| index_of(saga, &record.id, record.inner) == Some(index));
       if let Some(record) = replaced {
         let by = saga.entries.iter().find(|found| found.id == record.by).map_or(0, |found| found.first + found.count);

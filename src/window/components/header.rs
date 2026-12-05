@@ -22,7 +22,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       (false, Label::Passed) => bar.bg(rgb(BLUE)).into_any_element(),
       (false, Label::Locked) => bar.bg(rgb(LINE)).into_any_element(),
       (false, Label::Held) => bar.bg(rgb(AMBER)).into_any_element(),
-      (false, Label::Superseded | Label::Blocked) => bar.bg(rgb(LINE)).into_any_element(),
+      (false, Label::Superseded | Label::Blocked | Label::Dropped) => bar.bg(rgb(LINE)).into_any_element(),
       (false, Label::Active) => bar
         .with_animation(("pulse", chapter.number), Animation::new(Duration::from_millis(1500)).repeat(), |bar, turn| {
           let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
@@ -34,6 +34,9 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
   let gaps = segment_gaps(status);
   let mut bar = div().flex();
   for (index, chapter) in status.chapters.iter().enumerate() {
+    if chapter.label == Label::Dropped {
+      continue;
+    }
     if index > 0 {
       bar = bar.child(div().w(px(gaps[index - 1])));
     }

@@ -118,7 +118,10 @@ pub(crate) fn accept(chosen: Option<String>, flags: AcceptFlags) -> Outcome {
     Proposal::Clean => {
       check_run(&name, flags.run.as_deref())?;
       if let Some(reason) = pending_drop_reason(&name) {
-        println!("drop requested: {}", reason);
+        match pending_drop_chapter(&name) {
+          Some(chapter) => println!("chapter drop requested: {}: {}", chapter, reason),
+          None => println!("drop requested: {}", reason),
+        }
         print_lines(hint_lines(ACCEPT_HINT, &[]));
         return Ok(1);
       }

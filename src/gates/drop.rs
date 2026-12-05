@@ -8,6 +8,7 @@ pub(crate) struct DropFlags {
   pub(crate) run: Option<String>,
   pub(crate) key: Option<String>,
   pub(crate) keep: bool,
+  pub(crate) chapter: Option<usize>,
 }
 
 pub(crate) fn drop_flags(words: &[&str]) -> Option<DropFlags> {
@@ -18,6 +19,7 @@ pub(crate) fn drop_flags(words: &[&str]) -> Option<DropFlags> {
     run: None,
     key: None,
     keep: false,
+    chapter: None,
   };
   let mut rest = flags.iter();
   while let Some(flag) = rest.next() {
@@ -26,6 +28,7 @@ pub(crate) fn drop_flags(words: &[&str]) -> Option<DropFlags> {
       "--reason" => found.reason = Some(rest.next()?.to_string()),
       "--run" => found.run = Some(rest.next()?.to_string()),
       "--key" => found.key = Some(rest.next()?.to_string()),
+      "--chapter" => found.chapter = Some(rest.next()?.parse().ok()?),
       _ => return None,
     }
   }
@@ -113,6 +116,9 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
   }
   if read_state(name).is_ok() {
     check_run(name, flags.run.as_deref())?;
+  }
+  if let Some(chapter) = flags.chapter {
+    return drop_chapter(name, chapter, &reason, flags.key.as_deref());
   }
   let found = discard(name, &reason)?;
   // A key given is always checked, so a stale press never drops a saga that has since become free to drop.
@@ -204,4 +210,85 @@ pub(crate) fn finish_drops() {
       warn(problem);
     }
   }
+}
+
+// The entries of chapter `number`, counted as `saga status` prints its `chapter <n>:` lines.
+fn chapter_entries(saga: &Saga, number: usize) -> Option<Vec<usize>> {
+  let starts: Vec<usize> = saga.entries.iter().enumerate().filter(|(_, entry)| entry.group.is_some()).map(|(place, _)| place).collect();
+  let first = *starts.get(number.checked_sub(1)?)?;
+  let end = starts.get(number).copied().unwrap_or(saga.entries.len());
+  Some((first..end).collect())
+}
+
+fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> Outcome {
+  let (saga, state) = load(name)?;
+  refuse_any(&state)?;
+  let Some(places) = chapter_entries(&saga, number) else {
+    return Err(format!("{} holds no chapter {}", name, number));
+  };
+  let ids: Vec<String> = places.iter().map(|&place| saga.entries[place].id.clone()).collect();
+  let done = ids.iter().all(|id| is_worked_past(&state, id) && !state.held.iter().any(|held| &held.id == id));
+  if done {
+    return Err(format!("chapter {} of {} is already done", number, name));
+  }
+  for (place, entry) in saga.entries.iter().enumerate() {
+    if places.contains(&place) || !entry.written || is_dropped(&state, &entry.id) {
+      continue;
+    }
+    if let Some(need) = entry.needs.iter().find(|need| ids.contains(need)) {
+      return Err(format!("entry {} needs {}, which chapter {} holds", entry.id, need, number));
+    }
+  }
+  let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
+  let mut fields = vec![String::from("drop-chapter"), project, String::from(name), state.run.to_string(), number.to_string(), String::from(reason), config_fingerprint()];
+  fields.extend(places.iter().map(|&place| format!("{} {}", saga.entries[place].id, fingerprint(&saga, place, saga.entries[place].count))));
+  let binding = hash_fields(&fields);
+  let Some(key) = key else {
+    publish_chapter_drop_key(name, &binding, reason, &state.run.to_string(), number)?;
+    println!("drop of chapter {} of {} waits for the user", number, name);
+    print_lines(hint_lines("the user drops it with the window's Drop or keeps it with Keep", &[]));
+    return Ok(3);
+  };
+  take_drop_key(name, key, Some(&binding))?;
+  for held in state.held.iter().filter(|held| ids.contains(&held.id)) {
+    if let Some(path) = key_file(name, &saga, held) {
+      let _ = fs::remove_file(path);
+    }
+  }
+  let kept: Vec<Active> = actives(&state).into_iter().filter(|active| !ids.contains(&active.entry)).collect();
+  let mut dropped = state.dropped.clone();
+  dropped.extend(ids.iter().map(|id| Dropped {
+    id: id.clone(),
+    reason: String::from(reason),
+  }));
+  let trimmed = State {
+    passed: state.passed.iter().filter(|passed| !ids.contains(&passed.id)).cloned().collect(),
+    held: state.held.iter().filter(|held| !ids.contains(&held.id)).cloned().collect(),
+    rounds: state.rounds.iter().filter(|round| !ids.contains(&round.id)).cloned().collect(),
+    kept: state.kept.iter().filter(|round| !ids.contains(&round.id)).cloned().collect(),
+    dropped,
+    ..state
+  };
+  let waiting = trimmed.waiting;
+  let mut next = with_actives(trimmed, kept);
+  let mut events = vec![format!("Chapter {} dropped: {}", number, reason)];
+  let mut published = true;
+  if !waiting {
+    next.complete = false;
+    let (held, held_steps, keyed) = hold_user_gates(name, &saga, wake(&saga, next));
+    published = keyed;
+    events.extend(held_events(&held_steps));
+    next = if actives(&held).is_empty() && next_met(&saga, &held).is_none() { finish(held) } else { held };
+  } else {
+    next.complete = false;
+  }
+  write_state(name, &next)?;
+  retire_drop_key(name);
+  record(name, &events);
+  println!("dropped chapter {} of {}", number, name);
+  print_lines(hint_lines("saga current prints the active step's goal and next step", &[]));
+  if !published {
+    return Err(String::from(NO_KEY_FOLDER));
+  }
+  Ok(0)
 }
