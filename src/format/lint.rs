@@ -1,10 +1,17 @@
 use crate::*;
 
-// Warns on each check an empty or untouched file would pass, exiting 1 when any does.
+// Warns on each check an empty or untouched file would pass, exiting 1 when any does, leaving out the steps a run of
+// the saga passed, since a passed step can no longer be edited.
 pub(crate) fn lint(name: &str) -> Outcome {
-  let saga = read_saga(&resolve("sagas", name))?;
+  let path = resolve("sagas", name);
+  let saga = read_saga(&path)?;
+  // The state is settled against the file as every command reads it, so a step appended since is not yet passed.
+  let passed = match load(&stem(&path)) {
+    Ok((_, state)) if state.saga == path => passed_places(&saga, &state),
+    _ => Vec::new(),
+  };
   let mut warnings: Vec<String> = Vec::new();
-  for (index, chapter) in saga.chapter.iter().enumerate() {
+  for (index, chapter) in saga.chapter.iter().enumerate().filter(|(index, _)| !passed.contains(index)) {
     let number = index + 1;
     if let Some(warning) = weakness(&chapter.check) {
       warnings.push(format!("warning: step {}: {}", number, warning));
