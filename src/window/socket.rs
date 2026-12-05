@@ -157,6 +157,38 @@ pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Opt
     .map(|filed| filed.id.clone())
 }
 
+// One row of the requests strip: the request, the project it was filed in, and its buttons' labels, Reject's first.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct StripRow {
+  pub(crate) project: PathBuf,
+  pub(crate) filed: Filed,
+  pub(crate) labels: (&'static str, &'static str),
+}
+
+// The strip's rows: every other tool's request in the shown project, then saga's drop request of each saga with no tab in
+// any watched project, which has nowhere else to be pressed.
+pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab], shown: &Path) -> Vec<StripRow> {
+  let has_tab = |project: &Path, saga: &str| known.iter().any(|tab| tab.project == project && tab.saga == saga);
+  let mut others = Vec::new();
+  let mut drops = Vec::new();
+  for (project, filed) in requests {
+    for request in filed {
+      let row = |labels| StripRow {
+        project: project.clone(),
+        filed: request.clone(),
+        labels,
+      };
+      if request.tool != "saga" && project == shown {
+        others.push(row(("Reject", "Accept")));
+      } else if request.tool == "saga" && request.kind == "drop" && !has_tab(project, &request.saga) {
+        drops.push(row(("Keep", "Drop")));
+      }
+    }
+  }
+  others.extend(drops);
+  others
+}
+
 // A pressed `decide` with its request's key added, read from the key file only now so no key sits in what a poll shows.
 pub(crate) fn with_key(project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
   let ["decide", id, ..] = command.iter().map(String::as_str).collect::<Vec<_>>()[..] else { return Some(command) };
@@ -222,6 +254,68 @@ pub(crate) fn answer(senders: Vec<UnixStream>) {
 mod tests {
   use super::*;
   use crate::fixtures::*;
+
+  fn filed(tool: &str, kind: &str, saga: &str) -> Filed {
+    Filed {
+      id: format!("{}{}", tool, saga),
+      tool: String::from(tool),
+      kind: String::from(kind),
+      title: format!("{}: {}", saga, kind),
+      detail: String::new(),
+      saga: String::from(saga),
+    }
+  }
+
+  fn tab(project: &str, saga: &str) -> SagaTab {
+    SagaTab {
+      project: PathBuf::from(project),
+      saga: String::from(saga),
+    }
+  }
+
+  #[test]
+  fn the_strip_lists_another_tools_request_only_in_the_shown_project() {
+    let requests = vec![(PathBuf::from("/a"), vec![filed("parity", "answer-changed", "")]), (PathBuf::from("/b"), vec![filed("parity", "answer-changed", "")])];
+
+    let rows = strip_rows(&requests, &[], Path::new("/a"));
+
+    let projects: Vec<PathBuf> = rows.iter().map(|row| row.project.clone()).collect();
+    assert_eq!(projects, vec![PathBuf::from("/a")]);
+    assert_eq!(rows[0].labels, ("Reject", "Accept"));
+  }
+
+  #[test]
+  fn the_strip_lists_a_tabless_sagas_drop_from_any_watched_project_with_keep_and_drop() {
+    let requests = vec![(PathBuf::from("/b"), vec![filed("saga", "drop", "old")])];
+
+    let rows = strip_rows(&requests, &[tab("/a", "old")], Path::new("/a"));
+
+    let expected = StripRow {
+      project: PathBuf::from("/b"),
+      filed: filed("saga", "drop", "old"),
+      labels: ("Keep", "Drop"),
+    };
+    assert_eq!(rows, vec![expected]);
+  }
+
+  #[test]
+  fn the_strip_leaves_out_the_drop_of_a_saga_with_a_tab_open_or_closed() {
+    let requests = vec![(PathBuf::from("/a"), vec![filed("saga", "drop", "open"), filed("saga", "drop", "shut")])];
+
+    let rows = strip_rows(&requests, &[tab("/a", "open"), tab("/a", "shut")], Path::new("/a"));
+
+    assert!(rows.is_empty(), "{:?}", rows);
+  }
+
+  #[test]
+  fn the_strip_leaves_out_a_tabless_sagas_other_requests() {
+    let kinds = ["sign-off", "accept", "begin", "drop-chapter"];
+    let requests = vec![(PathBuf::from("/a"), kinds.iter().map(|kind| filed("saga", kind, "old")).collect())];
+
+    let rows = strip_rows(&requests, &[], Path::new("/a"));
+
+    assert!(rows.is_empty(), "{:?}", rows);
+  }
 
   #[test]
   fn only_a_saga_file_declaring_the_current_version_is_shown() {

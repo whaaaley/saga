@@ -470,25 +470,28 @@ impl SagaWindow {
   fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
     let project = self.tabs.tabs.get(self.tabs.shown).map(|tab| tab.project.clone()).or_else(|| self.watching.first().cloned())?;
     let warnings = self.not_from_window.get(&project).cloned().unwrap_or_default();
-    let filed = self.others.get(&project).cloned().unwrap_or_default();
-    if filed.is_empty() && warnings.is_empty() {
+    let requests: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(folder, filed)| (folder.clone(), filed.clone())).collect();
+    let known: Vec<SagaTab> = self.tabs.tabs.iter().chain(&self.tabs.closed).cloned().collect();
+    let strip = strip_rows(&requests, &known, &project);
+    if strip.is_empty() && warnings.is_empty() {
       return None;
     }
-    let rows = filed.iter().enumerate().map(|(index, request)| {
+    let rows = strip.into_iter().enumerate().map(|(index, row)| {
       let window = cx.entity();
-      let (project, request) = (project.clone(), request.clone());
-      let pressed = request.clone();
-      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_other(project.clone(), pressed.clone(), accept, cx)));
+      let pressed = row.filed.clone();
+      let tool = if row.filed.tool == "saga" { format!("saga · {}", tab_name(&row.project)) } else { row.filed.tool.clone() };
+      let folder = row.project.clone();
+      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_other(folder.clone(), pressed.clone(), accept, cx)));
       RequestRow {
-        tool: request.tool,
-        title: request.title,
-        detail: request.detail,
+        tool,
+        title: row.filed.title,
+        detail: row.filed.detail,
         buttons: SignOffButtons {
           rejectable: true,
           busy: self.others_pressing.is_some(),
           on_press,
           title: None,
-          labels: ("Reject", "Accept"),
+          labels: row.labels,
           // A row number past any step's keeps each request's buttons apart from the list's own.
           row: Some(usize::MAX / 4 + index),
           accent: BLUE,
@@ -907,7 +910,7 @@ fn main() {
             let polling = open.clone();
             let results = cx.background_executor().spawn(async move { poll(&sagas, &polling) }).await;
             let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
-              window.others = open.iter().map(|project| (project.clone(), project_requests(project).into_iter().filter(|filed| filed.tool != "saga").collect())).collect();
+              window.others = open.iter().map(|project| (project.clone(), project_requests(project))).collect();
               window.detect(&open);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
               window.polled(results, open, started, cx);
