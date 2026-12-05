@@ -535,7 +535,7 @@ impl SagaWindow {
     let (status, current, complete, held) = match view {
       View::NotFound => return centered(SEARCH_PATH, MUTED, "saga not found".into()),
       View::NoSaga => return centered(SEARCH_PATH, MUTED, "no saga is started".into()),
-      // Changed work refuses every read, so its Accept sits under the refusal rather than in a band.
+      // Changed work that refuses every read shows its Accept under the refusal rather than in a band.
       View::Refused(reason) => {
         let Some(buttons) = buttons else { return refused(&reason) };
         return refused_with_buttons(&reason, &buttons, failure);

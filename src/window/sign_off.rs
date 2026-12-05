@@ -317,6 +317,8 @@ pub(crate) fn previewed(view: View, preview: &Run) -> View {
 pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
   match waiting {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
+    // A change that leaves reads standing, as the reviewer command's, shows the saga, so its Accept sits on the header.
+    Waiting::Changed(changed) => Some(format!("{} changed outside saga: Accept takes the change", changed.join(", "))),
     Waiting::Begin => None,
     _ => None,
   }
@@ -501,8 +503,10 @@ mod tests {
   }
 
   #[test]
-  fn changed_work_puts_no_line_on_the_header() {
-    assert_eq!(header_line(&Waiting::Changed(vec![String::from("tools.config.json")])), None);
+  fn changed_work_names_what_its_header_accept_takes() {
+    let line = header_line(&Waiting::Changed(vec![String::from("tools.config.json")]));
+
+    assert_eq!(line, Some(String::from("tools.config.json changed outside saga: Accept takes the change")));
   }
 
   #[test]
