@@ -266,6 +266,7 @@ fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> O
     held: state.held.iter().filter(|held| !ids.contains(&held.id)).cloned().collect(),
     rounds: state.rounds.iter().filter(|round| !ids.contains(&round.id)).cloned().collect(),
     kept: state.kept.iter().filter(|round| !ids.contains(&round.id)).cloned().collect(),
+    paused: state.paused.iter().filter(|paused| !ids.contains(&paused.entry)).cloned().collect(),
     dropped,
     ..state
   };

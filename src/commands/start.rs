@@ -60,6 +60,7 @@ pub(crate) fn start(argument: &str, force: bool, key: Option<&str>) -> Outcome {
     others: Vec::new(),
     detached: Vec::new(),
     dropped: Vec::new(),
+    paused: Vec::new(),
     at: 0,
   };
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(|error| error.to_string())?;

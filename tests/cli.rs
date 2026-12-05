@@ -3188,20 +3188,18 @@ by = "user"
     }
 
     #[test]
-    fn a_held_child_of_an_include_stays_held_while_the_next_child_and_later_entries_are_worked() {
+    fn a_held_sign_off_keeps_the_rest_of_its_chapter_locked_until_the_user_passes_it() {
       let project = Project::new();
       project.write("chapters/pair.toml", PAIR);
       project.write("sagas/wrapper.toml", PAIR_THEN_LAST);
       assert!(project.saga(&["start", "wrapper"]).text.starts_with("held step 1: by user\n"));
-      assert!(status_line(&project, "wrapper", 2).starts_with("  active "));
-      project.write("done.txt", "");
+      assert!(status_line(&project, "wrapper", 2).starts_with("  locked "), "{}", status_line(&project, "wrapper", 2));
 
-      let run = project.saga(&["advance"]);
+      let run = project.saga(&["unlock", &project.held_key(), "approve"]);
 
-      assert_eq!(run.code, 0);
-      assert!(run.text.contains("goal: Write the last file"));
-      assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
-      assert!(status_line(&project, "wrapper", 2).starts_with("  passed "));
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(status_line(&project, "wrapper", 1).starts_with("  passed "));
+      assert!(status_line(&project, "wrapper", 2).starts_with("  active "), "{}\n{}", project.saga(&["status"]).text, project.read(".saga/state/wrapper.toml"));
     }
   }
 
@@ -3262,6 +3260,32 @@ by = "user"
       assert_eq!(run.code, 0);
       assert!(run.text.starts_with("held step 1: `exit 1` exited with "), "{}", run.text);
       assert!(run.text.contains("goal: Review it"));
+    }
+
+    #[test]
+    fn sending_a_held_check_back_reopens_it_to_the_agent_with_a_fresh_count() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", "version = 1\nname = \"Stuck\"\n\n[[step]]\ngoal = \"Pass the command\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n");
+      project.saga(&["start", "stuck"]);
+      hold_by_failing(&project);
+
+      let run = project.saga(&["unlock", &project.held_key(), "send-back"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(status_line(&project, "stuck", 1).starts_with("  active"), "{}", status_line(&project, "stuck", 1));
+      assert_eq!(project.saga(&["advance"]).code, 1);
+    }
+
+    #[test]
+    fn status_names_the_failure_under_a_check_held_by_its_failures() {
+      let project = Project::new();
+      project.write("sagas/stuck.toml", "version = 1\nname = \"Stuck\"\n\n[[step]]\ngoal = \"Pass the command\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n");
+      project.saga(&["start", "stuck"]);
+
+      hold_by_failing(&project);
+
+      let line = format!("\n    failed  {} times · `exit 1` exited with ", HOLD_AFTER);
+      assert!(project.saga(&["status"]).text.contains(&line), "{}", project.saga(&["status"]).text);
     }
 
     #[test]
@@ -3586,7 +3610,7 @@ by = "user"
       project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n");
       project.saga(&["start", "wrapper"]);
       project.saga(&["advance"]);
-      assert!(status_line(&project, "wrapper", 2).starts_with("  active "));
+      assert!(status_line(&project, "wrapper", 2).starts_with("  locked "));
 
       let run = project.saga(&["unlock", &project.held_key(), "approve"]);
 
@@ -3666,36 +3690,35 @@ check = { kind = "file", path = "last.txt" }
       project.saga(&["start", "wrapper"]);
       project.saga(&["advance"]);
 
-      let run = project.saga(&["label", "3", "last"]);
+      let run = project.saga(&["label", "--saga", "wrapper", "3", "last"]);
 
-      assert_eq!(run.code, 0);
+      assert_eq!(run.code, 0, "{}", run.text);
       assert!(project.read("sagas/wrapper.toml").contains("id = \"c1\""));
       assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
-      assert!(status_line(&project, "wrapper", 2).starts_with("  active "));
+      assert!(status_line(&project, "wrapper", 2).starts_with("  locked "));
       assert_eq!(project.saga(&["unlock", &project.held_key(), "approve"]).code, 0);
     }
 
     #[test]
     fn appending_to_a_passed_include_keeps_its_holds_and_drops_the_displaced_entrys() {
       let project = Project::new();
-      project.write("chapters/pair.toml", PAIR);
-      project.write("chapters/other.toml", &PAIR.replace("done.txt", "other.txt"));
+      let signed_last = "version = 1\nname = \"Pair\"\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
+      project.write("chapters/pair.toml", signed_last);
+      project.write("chapters/other.toml", &signed_last.replace("done.txt", "other.txt"));
       project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n\n[[step]]\nsaga = \"other\"\n");
       project.write("done.txt", "");
       project.saga(&["start", "wrapper"]);
       project.saga(&["advance"]);
-      project.saga(&["advance"]);
-      project.saga(&["advance"]);
-      assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
-      assert!(status_line(&project, "wrapper", 3).starts_with("  held   "));
-      assert!(status_line(&project, "wrapper", 4).starts_with("  active "));
-      project.write("chapters/pair.toml", &format!("{}\n[[step]]\ngoal = \"Write the extra file\"\ncheck = {{ kind = \"file\", path = \"extra.txt\" }}\n", PAIR));
+      assert!(status_line(&project, "wrapper", 2).starts_with("  held   "));
+      assert!(status_line(&project, "wrapper", 3).starts_with("  active "));
+      let grown = format!("{}\n[[step]]\ngoal = \"Write the extra file\"\ncheck = {{ kind = \"file\", path = \"extra.txt\" }}\n", signed_last);
+      project.write("chapters/pair.toml", &grown);
 
       let run = project.saga(&["current"]);
 
-      assert!(run.text.contains("goal: Write the extra file"), "{}", run.text);
-      assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
-      assert!(status_line(&project, "wrapper", 3).starts_with("  active "));
+      assert!(run.text.starts_with("Wrapper: held\n"), "{}", run.text);
+      assert!(status_line(&project, "wrapper", 2).starts_with("  held   "));
+      assert!(status_line(&project, "wrapper", 3).starts_with("  locked "), "{}", project.saga(&["status"]).text);
       assert!(status_line(&project, "wrapper", 4).starts_with("  locked "));
     }
   }
@@ -6526,9 +6549,8 @@ mod resolves {
     assert!(run.text.contains("held    1. Show the user"), "{}", run.text);
   }
 
-  // Two steps only the user passes, then an unrelated one, then a two-step include resolving the first two.
-  const TWO_HELD_THEN_INCLUDE: &str =
-    "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\nsaga = \"shows\"\n\n[[step]]\nid = \"other\"\ngoal = \"Ask the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\nid = \"later\"\nsaga = \"fixer\"\nresolves = \"early\"\n";
+  // Two steps only the user passes, then two entries needing nothing: a user step and an include resolving the first two.
+  const TWO_HELD_THEN_INCLUDE: &str = "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\nsaga = \"shows\"\n\n[[step]]\nid = \"other\"\nneeds = []\ngoal = \"Ask the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\nid = \"later\"\nneeds = []\nsaga = \"fixer\"\nresolves = \"early\"\n";
 
   const SHOWS: &str = "version = 1\nname = \"Shows\"\n\n[[step]]\ngoal = \"Show the user one\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Show the user two\"\ncheck = { kind = \"user\" }\n";
 
@@ -6554,7 +6576,7 @@ mod resolves {
 
     let run = project.saga(&["status"]);
 
-    assert!(run.text.contains("held    1. Show the user one") && run.text.contains("held    2. Show the user two"), "{}", run.text);
+    assert!(run.text.contains("held    1. Show the user one") && run.text.contains("locked  2. Show the user two"), "{}", run.text);
   }
 
   #[test]
@@ -7811,6 +7833,27 @@ mod gates {
     }
 
     #[test]
+    fn a_held_user_step_cannot_be_sent_back() {
+      let project = started("signed", SIGNED);
+      project.saga(&["advance"]);
+
+      let run = project.saga(&["unlock", &project.held_key(), "send-back"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(status_line(&project, 1).starts_with("  held"), "{}", status_line(&project, 1));
+    }
+
+    #[test]
+    fn status_names_the_users_rejection_under_the_held_step() {
+      let project = started("signed", SIGNED);
+      project.saga(&["advance"]);
+
+      project.saga(&["unlock", &project.held_key(), "reject", "not yet"]);
+
+      assert!(project.saga(&["status"]).text.contains("\n    rejected not yet\n"));
+    }
+
+    #[test]
     fn advance_step_is_no_way_past_a_hold() {
       let project = started("signed", SIGNED);
       project.saga(&["advance"]);
@@ -8161,7 +8204,7 @@ mod gates {
     }
 
     #[test]
-    fn a_held_check_is_marked_as_a_user_gate() {
+    fn a_held_check_keeps_its_own_gate() {
       let project = started("all", ALL);
       for _ in 0..HOLD_AFTER {
         project.saga(&["advance"]);
@@ -8169,7 +8212,7 @@ mod gates {
 
       let run = project.saga(&["status", "--marks"]);
 
-      assert!(run.text.starts_with("all 1 user\n"), "{}", run.text);
+      assert!(run.text.starts_with("all 1 command\n"), "{}", run.text);
     }
   }
 
@@ -9366,7 +9409,7 @@ mod needs {
       project.saga(&["advance"]);
       let after = project.saga(&["status"]);
 
-      assert!(mid.text.contains("  active  2. Then\n"), "{}", mid.text);
+      assert!(mid.text.contains("  locked  2. Then\n"), "{}", mid.text);
       assert!(after.text.contains("  blocked 3. Work b (needs 1)\n"), "{}", after.text);
     }
 
@@ -9563,20 +9606,20 @@ mod needs {
       assert!(finished.success());
     }
     #[test]
-    fn approving_a_hold_after_a_reopen_displaced_an_earlier_hold_passes_the_right_step() {
+    fn approving_a_hold_after_a_reopen_passes_the_right_step() {
       let project = Project::new();
       project.write("Cargo.toml", "");
       let step = |goal: &str, check: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, check);
       project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}", step("Work a", FILE)));
       project.write("grown.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a", FILE), step("More a", FILE)));
-      project.write("chapters/b.toml", &format!("version = 1\nname = \"B\"\n\n{}\n{}", step("Ask b", USER), step("Review b", REVIEW)));
+      project.write("chapters/b.toml", &format!("version = 1\nname = \"B\"\n\n{}", step("Review b", REVIEW)));
       let outer = format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n[[step]]\nid = \"b\"\nsaga = \"b\"\n\n{}", entry("c", Some("[]"), USER));
       project.write("sagas/deps.toml", &outer);
       project.saga(&["start", "deps"]);
       project.saga(&["advance"]);
       project.saga(&["advance"]);
       let during = format!(
-        "'{0}' advance --step 4 > /dev/null 2>&1; cp grown.toml chapters/a.toml; '{0}' accept > /dev/null 2>&1; key=$(cat $(find state-home -name 'c-*')); '{0}' unlock \"$key\" approve > c.txt 2>&1; echo $? > c-code.txt",
+        "'{0}' advance --step 3 > /dev/null 2>&1; cp grown.toml chapters/a.toml; '{0}' accept > /dev/null 2>&1; key=$(cat $(find state-home -name 'c-*')); '{0}' unlock \"$key\" approve > c.txt 2>&1; echo $? > c-code.txt",
         SAGA
       );
       project.write(".during", &during);
@@ -9584,7 +9627,7 @@ mod needs {
       project.review("approve");
 
       assert_eq!(project.read("c-code.txt").trim(), "0", "{}", project.read("c.txt"));
-      assert!(project.saga(&["status"]).text.contains("  passed  5. Work c\n"));
+      assert!(project.saga(&["status"]).text.contains("  passed  4. Work c\n"));
     }
 
     #[test]
@@ -10199,12 +10242,12 @@ mod dropping_a_chapter {
     }
 
     #[test]
-    fn marks_print_dropped_and_the_history_records_the_drop() {
+    fn marks_keep_each_dropped_steps_gate_and_the_history_records_the_drop() {
       let project = planned(PLAN);
 
       dropped(&project, "2");
 
-      assert!(project.saga(&["status", "--saga", "plan", "--marks"]).text.contains("plan 2 dropped\n"));
+      assert!(project.saga(&["status", "--saga", "plan", "--marks"]).text.contains("plan 2 command\n"));
       assert!(project.read(".saga/history/plan.log").contains(" Chapter 2 dropped: no longer wanted\n"));
     }
 

@@ -209,6 +209,11 @@ mod tests {
     let folder = socket_folder("stale");
     let path = folder.join("saga-window.sock");
     drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    // A process another test forks can hold the dropped listener until it execs, so the socket is stale only once it refuses.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::os::unix::net::UnixStream::connect(&path).is_ok() && std::time::Instant::now() < deadline {
+      std::thread::sleep(Duration::from_millis(10));
+    }
 
     let listened = listen(&path);
     let connected = std::os::unix::net::UnixStream::connect(&path);

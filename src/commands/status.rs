@@ -18,7 +18,7 @@ pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
   for (index, name) in names.iter().enumerate() {
     let (saga, state) = load(name)?;
     if marks {
-      print_marks(&saga, &state, name);
+      print_marks(&saga, name);
     } else {
       if index > 0 {
         println!();
@@ -36,14 +36,11 @@ pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
   Ok(0)
 }
 
-// One line per chapter naming its gate, a held chapter's being the user's, whose key alone opens it.
-pub(crate) fn print_marks(saga: &Saga, state: &State, name: &str) {
-  let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
-  let dropped: Vec<usize> = saga.entries.iter().filter(|entry| is_dropped(state, &entry.id)).flat_map(|entry| entry.first..entry.first + entry.count).collect();
+// One line per chapter naming its own gate, held or not.
+pub(crate) fn print_marks(saga: &Saga, name: &str) {
   for (index, chapter) in saga.chapter.iter().enumerate() {
     let mark = match &chapter.check {
-      _ if dropped.contains(&index) => "dropped",
-      _ if held.contains(&index) || chapter.by_user => "user",
+      _ if chapter.by_user => "user",
       Check::Verdict {} => "agent",
       Check::Command { .. } | Check::File { .. } => "command",
     };
@@ -97,6 +94,16 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
       println!("  {:<7} {}. {}{}{}{}", label, index + 1, chapter.goal, rounds, resolves, needs);
       if label == "active" {
         print_steps(chapter, shown);
+      }
+      // A held step the user rejected, or a check held by its failures, names why under it; a review's last round
+      // already lists what held it.
+      let reviewed = matches!(chapter.check, Check::Verdict {}) && !chapter.by_user;
+      let why = state.held.iter().find(|held| index_of(saga, &held.id, held.inner) == Some(index) && held.reason != "by user" && !reviewed);
+      if let Some(held) = why.filter(|_| label == "held") {
+        match held.failed {
+          0 => println!("    {:<7} {}", if chapter.by_user { "rejected" } else { "failed" }, held.reason),
+          count => println!("    failed  {} times · {}", count, held.reason),
+        }
       }
       for round in state.kept.iter().filter(|round| index_of(saga, &round.id, round.inner) == Some(index)) {
         print_round(round.round, &round.findings);

@@ -413,7 +413,7 @@ impl SagaWindow {
         title: None,
         labels: button_labels(&sign_off.waiting),
         row: Some(number),
-        accent: AMBER,
+        accent: if matches!(sign_off.waiting, Waiting::Failed { .. }) { RED } else { AMBER },
       };
       (number, buttons)
     });
@@ -452,20 +452,20 @@ impl SagaWindow {
     let mut rows = self.row_buttons(cx);
     // A drop request sits inline on the active step's row, naming the saga it drops and why, never in the band.
     if let (Some(reason), Some(mut taken)) = (&reason, buttons.take_if(|_| reason.is_some())) {
-      taken.title = Some(format!("Drop {}: reason \"{}\"", status.name, reason));
+      taken.title = Some(format!("drop {} asked · {}", status.name, reason));
       taken.row = Some(active_number(&status, complete));
       rows.push((active_number(&status, complete), taken));
     }
     // A chapter's drop sits inline on the chapter's first step, naming the chapter and why.
     let chapter_drop = match &waiting {
       Some(Waiting::DropChapter { number, reason }) => status.chapters.iter().find_map(|line| {
-        let (_, label, _) = line.group.as_ref().filter(|group| group.0 == *number)?;
-        Some((*number, line.number, label.clone(), reason.clone()))
+        line.group.as_ref().filter(|group| group.0 == *number)?;
+        Some((*number, line.number, reason.clone()))
       }),
       _ => None,
     };
-    if let (Some((number, row, label, reason)), Some(mut taken)) = (&chapter_drop, buttons.take_if(|_| chapter_drop.is_some())) {
-      taken.title = Some(format!("Drop chapter {} {}: reason \"{}\"", number, label, reason));
+    if let (Some((number, row, reason)), Some(mut taken)) = (&chapter_drop, buttons.take_if(|_| chapter_drop.is_some())) {
+      taken.title = Some(format!("drop chapter {} asked · {}", number, reason));
       taken.row = Some(*row);
       rows.push((*row, taken));
     }
@@ -554,7 +554,7 @@ impl Render for SagaWindow {
       let lines = match &sign_off.waiting {
         Waiting::Changed(goals) => goals.clone(),
         Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
-        Waiting::Held { goal, .. } => vec![goal.clone()],
+        Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
         Waiting::Complete | Waiting::Begin => self.tabs.tabs.get(self.tabs.shown).map(|tab| vec![tab.saga.clone()]).unwrap_or_default(),
       };
       let dialog = SignOffDialog {

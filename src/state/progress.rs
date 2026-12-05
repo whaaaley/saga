@@ -129,12 +129,12 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     }
   }
 
-  // A held chapter stands in an entry worked past, or in an active entry before its active chapter.
+  // A held chapter stands in an entry worked past, or in an active or paused entry before its next chapter.
   for held in &stored.held {
     let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
       return Err(format!("{} no longer holds the held entry {}; restore it", stored.saga, held.id));
     };
-    let before_active = list.iter().any(|active| active.entry == held.id && held.inner < active.inner);
+    let before_active = list.iter().chain(stored.paused.iter()).any(|active| active.entry == held.id && held.inner < active.inner);
     if !(is_worked_past(&stored, &held.id) || before_active) || held.inner >= saga.entries[entry].count {
       return Err(format!("the held step {} of entry {} no longer stands in worked-past work in {}; restore it", held.inner + 1, held.id, stored.saga));
     }
@@ -173,6 +173,16 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     }
   }
 
+  // An entry opened before its chapter's hold stopped it goes back to waiting, untouched, as the hold now requires.
+  let stopped = |active: &Active| {
+    let place = saga.entries.iter().position(|found| found.id == active.entry).unwrap_or_default();
+    active.inner == 0 && active.fixing.is_none() && active.running.is_none() && unmet(saga, &stored, place).is_some_and(|why| why.ends_with("holds a sign-off of the same chapter"))
+  };
+  if list.iter().any(stopped) && !stored.waiting {
+    let kept: Vec<Active> = list.iter().filter(|active| !stopped(active)).cloned().collect();
+    return settle_for(saga, open_next(saga, with_actives(stored, kept)), deciding);
+  }
+
   for entry in &saga.entries {
     let open = is_worked_past(&stored, &entry.id) || is_active(&stored, &entry.id);
     if let Some(problem) = unmet(saga, &stored, saga.entries.iter().position(|found| found.id == entry.id).unwrap_or_default()).filter(|_| open) {
@@ -192,6 +202,14 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
 
   if stored.waiting {
     return Ok(stored);
+  }
+  // A step that opened past a held user step of its own entry waits behind it, so the chapter stops for the sign-off.
+  let behind = |active: &Active| {
+    let held_before = |held: &Held| held.id == active.entry && held.inner + 1 == active.inner;
+    active.fixing.is_none() && stored.held.iter().filter(|held| held_before(held)).any(|held| saga.chapter[held_index(saga, held)].by_user)
+  };
+  if let Some(waiting) = list.iter().find(|active| behind(active)).cloned() {
+    return settle_for(saga, pause(saga, stored, waiting), deciding);
   }
   let Some(first) = list.into_iter().next() else {
     // With no entry active, the earliest met one opens, as when a hold an entry waited on passes or an entry is added.
@@ -239,6 +257,7 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
     held: stored.held.iter().filter(|held| !is_displaced(&held.id)).cloned().collect(),
     rounds: stored.rounds.iter().filter(|record| !is_displaced(&record.id)).cloned().collect(),
     kept: stored.kept.iter().filter(|round| !is_displaced(&round.id)).cloned().collect(),
+    paused: stored.paused.iter().filter(|active| !is_displaced(&active.entry)).cloned().collect(),
     detached,
     entry: None,
     others: Vec::new(),
@@ -390,6 +409,36 @@ pub(crate) fn is_worked_past(state: &State, id: &str) -> bool {
   state.passed.iter().any(|passed| passed.id == id)
 }
 
+pub(crate) fn is_paused(state: &State, id: &str) -> bool {
+  state.paused.iter().any(|paused| paused.entry == id)
+}
+
+// Sets an active entry's next step aside behind its held user step, so the chapter waits on the user's sign-off.
+pub(crate) fn pause(saga: &Saga, state: State, active: Active) -> State {
+  let rest: Vec<Active> = actives(&state).into_iter().filter(|other| other.entry != active.entry).collect();
+  let mut paused = state.paused.clone();
+  paused.push(active);
+  open_next(saga, with_actives(State { paused, ..state }, rest))
+}
+
+// Opens the step set aside behind the held step `id` passed at `inner`, if one waits on it, as the step worked on when
+// no other is.
+pub(crate) fn resume(saga: &Saga, state: State, id: &str, inner: usize) -> State {
+  let Some(place) = state.paused.iter().position(|paused| paused.entry == id && paused.inner == inner + 1) else {
+    return state;
+  };
+  let mut paused = state.paused.clone();
+  let opened = paused.remove(place);
+  let mut list = actives(&state);
+  list.push(opened);
+  let resumed = with_actives(State { paused, ..state }, list);
+  if resumed.entry.is_none() {
+    return focus(saga, resumed, id);
+  }
+  let worked = primary(&resumed);
+  with_primary(saga, resumed, worked)
+}
+
 pub(crate) fn is_dropped(state: &State, id: &str) -> bool {
   state.dropped.iter().any(|dropped| dropped.id == id)
 }
@@ -419,12 +468,21 @@ pub(crate) fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> 
       "is not done yet"
     } else if found.written && state.held.iter().any(|held| held.id == need) {
       "holds a step waiting on the user"
+    } else if state.held.iter().any(|held| held.id == need && saga.chapter[held_index(saga, held)].by_user) && same_chapter(saga, entry, &need) {
+      "holds a sign-off of the same chapter"
     } else {
       continue;
     };
     return Some(format!("entry {} needs {}, which {}", found.id, need, why));
   }
   None
+}
+
+// Whether entry `entry` and the entry `id` sit under the same chapter label, the first entry carrying it.
+fn same_chapter(saga: &Saga, entry: usize, id: &str) -> bool {
+  let label = |place: usize| saga.entries[..=place].iter().rposition(|found| found.group.is_some());
+  let Some(other) = saga.entries.iter().position(|found| found.id == id) else { return false };
+  label(entry).is_some() && label(entry) == label(other)
 }
 
 // Each entry's held chapters it waits on, by a written need or through a need itself waiting, in chapter order.
@@ -453,7 +511,7 @@ pub(crate) fn waiting(saga: &Saga, state: &State) -> Vec<Vec<usize>> {
 pub(crate) fn next_met(saga: &Saga, state: &State) -> Option<usize> {
   (0..saga.entries.len()).find(|&entry| {
     let id = &saga.entries[entry].id;
-    !is_worked_past(state, id) && !is_active(state, id) && !is_dropped(state, id) && unmet(saga, state, entry).is_none()
+    !is_worked_past(state, id) && !is_active(state, id) && !is_dropped(state, id) && !is_paused(state, id) && unmet(saga, state, entry).is_none()
   })
 }
 
@@ -543,6 +601,15 @@ pub(crate) fn supersede(saga: &Saga, index: usize, state: State) -> State {
     inner: held.inner,
     by: by.clone(),
   });
-  let superseded = state.superseded.iter().cloned().chain(replaced).collect();
-  State { held, superseded, ..state }
+  // Steps waiting behind the target's held sign-off are resolved with it, so the target counts as worked past.
+  let (waited, paused): (Vec<Active>, Vec<Active>) = state.paused.iter().cloned().partition(|paused| paused.entry == target);
+  let mut superseded: Vec<Superseded> = state.superseded.iter().cloned().chain(replaced).collect();
+  let mut passed = state.passed.clone();
+  if let (Some(first), Some(place)) = (waited.first(), saga.entries.iter().position(|found| found.id == target)) {
+    superseded.extend((first.inner..saga.entries[place].count).map(|inner| Superseded { id: target.clone(), inner, by: by.clone() }));
+    if !is_worked_past(&state, &target) {
+      passed.push(passed_entry(saga, place));
+    }
+  }
+  State { held, superseded, paused, passed, ..state }
 }

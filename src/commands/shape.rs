@@ -189,6 +189,15 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     kept,
     superseded,
     others,
+    paused: state
+      .paused
+      .iter()
+      .cloned()
+      .map(|active| Active {
+        entry: renamed(active.entry.clone()),
+        ..active
+      })
+      .collect(),
     dropped: state.dropped.iter().cloned().map(|dropped| Dropped { id: renamed(dropped.id.clone()), ..dropped }).collect(),
     running: state.running.clone().map(restamp_attempt),
     detached: state.detached.iter().cloned().map(restamp_attempt).collect(),

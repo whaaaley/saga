@@ -33,7 +33,6 @@ pub(crate) enum Mark {
   Check,
   Review,
   User,
-  Dropped,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -46,8 +45,11 @@ pub(crate) enum StepLabel {
   Fixed,
   // The heading of one review round's findings, kept under its chapter.
   Round,
-  // The reason under a dropped step.
-  Dropped,
+  // Why a held step waits: the user's rejection, or the failure that held it.
+  Rejected,
+  Failed,
+  // The drop a held sign-off asks the user to decide, named under its buttons.
+  Asked,
 }
 
 // One fix step `saga status` lists under the active chapter.
@@ -191,7 +193,6 @@ pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
       "command" => Mark::Check,
       "agent" => Mark::Review,
       "user" => Mark::User,
-      "dropped" => Mark::Dropped,
       _ => continue,
     };
     if let Ok(number) = number.parse() {
@@ -235,10 +236,13 @@ pub(crate) fn parse_status(text: &str) -> Status {
   Status { name, chapters }
 }
 
-// A chapter is held once any step in it is held, passed once all are, active while one is, and locked otherwise.
+// A chapter is dropped once all its steps are, held once any step in it is held, passed once all are, active while one is, and locked otherwise.
 pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Label {
   if labels.clone().any(|label| label == Label::Held) {
     return Label::Held;
+  }
+  if labels.clone().all(|label| label == Label::Dropped) {
+    return Label::Dropped;
   }
   if labels.clone().all(|label| label == Label::Passed) {
     return Label::Passed;
@@ -262,23 +266,14 @@ pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
   }
   if let Some(rest) = rest.strip_prefix("dropped ") {
     let (number, written) = rest.split_once(". ")?;
-    let (goal, reason) = written.rsplit_once(" (")?;
+    let (goal, _) = written.rsplit_once(" (")?;
     return Some(ChapterLine {
       label: Label::Dropped,
       number: number.parse().ok()?,
       goal: String::from(goal),
       group: None,
       rounds: 1,
-      steps: vec![
-        Step {
-          label: StepLabel::Round,
-          goal: String::from("dropped"),
-        },
-        Step {
-          label: StepLabel::Dropped,
-          goal: String::from(reason.strip_suffix(')')?),
-        },
-      ],
+      steps: Vec::new(),
       mark: None,
     });
   }
@@ -367,9 +362,14 @@ pub(crate) fn parse_step_line(line: &str) -> Option<Step> {
     "locked" => StepLabel::Locked,
     "open" => StepLabel::Open,
     "fixed" => StepLabel::Fixed,
+    "rejected" => StepLabel::Rejected,
+    "failed" => StepLabel::Failed,
     _ => return None,
   };
-  Some(Step { label, goal: String::from(goal) })
+  Some(Step {
+    label,
+    goal: String::from(goal.trim_start()),
+  })
 }
 
 pub(crate) fn parse_current(text: &str) -> Option<Current> {
@@ -723,6 +723,21 @@ mod tests {
   }
 
   #[test]
+  fn a_held_steps_rejection_and_failure_read_as_their_reasons() {
+    let status = parse_status("Plan\n  held    1. Try it\n    rejected not yet\n  held    2. Pass it\n    failed  3 times · `exit 1` exited with 1\n");
+
+    assert_eq!(status.chapters[0].steps[0].label, StepLabel::Rejected);
+    assert_eq!(status.chapters[0].steps[0].goal, "not yet");
+    assert_eq!(status.chapters[1].steps[0].label, StepLabel::Failed);
+    assert_eq!(status.chapters[1].steps[0].goal, "3 times · `exit 1` exited with 1");
+  }
+
+  #[test]
+  fn a_chapter_whose_steps_all_dropped_is_dropped() {
+    assert_eq!(chapter_state([Label::Dropped, Label::Dropped].into_iter()), Label::Dropped);
+  }
+
+  #[test]
   fn a_chapter_with_a_held_step_is_held() {
     assert_eq!(chapter_state([Label::Passed, Label::Held, Label::Locked].into_iter()), Label::Held);
   }
@@ -993,12 +1008,12 @@ mod tests {
     assert_eq!(eyebrow(&parse_status(AT_3)), "2 OF 3 PASSED");
   }
   #[test]
-  fn a_dropped_step_reads_with_its_reason_and_leaves_the_total() {
+  fn a_dropped_step_reads_as_its_goal_alone_and_leaves_the_total() {
     let status = parse_status("Plan\n  passed  1. Write one\n  dropped 2. Write two (no longer wanted)\n  active  3. Write last\n");
 
     assert_eq!(status.chapters[1].label, Label::Dropped);
     assert_eq!(status.chapters[1].goal, "Write two");
-    assert_eq!(status.chapters[1].steps[1].goal, "no longer wanted");
+    assert!(status.chapters[1].steps.is_empty());
     assert_eq!(eyebrow(&status), "1 OF 2 PASSED");
   }
 

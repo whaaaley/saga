@@ -3,10 +3,10 @@
 
 use crate::components::sign_off::{SignOffButtons, band_buttons};
 use crate::{
-  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, ROBOT_PATH,
-  SPINNER_PATH, Step, StepLabel, TEXT, UNCHECKED_PATH, locked,
+  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH, PERSON_PATH, RED,
+  ROBOT_PATH, SPINNER_PATH, Step, StepLabel, TEXT, UNCHECKED_PATH, WARNING_PATH, locked,
 };
-use gpui::{Animation, AnimationExt, AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
+use gpui::{Animation, AnimationExt, AnyElement, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::time::Duration;
 
 // Text cut to its column with an ellipsis: the text needs a width of its own to truncate, since a flex item grows to its
@@ -15,29 +15,43 @@ pub fn clipped(text: impl Into<SharedString>) -> Div {
   div().w_full().min_w(px(0.)).truncate().child(text.into())
 }
 
+// The active step's turning circle, named so each one on screen animates apart.
+pub fn spinner(name: impl Into<SharedString>) -> AnyElement {
+  let turning = Animation::new(Duration::from_secs(1)).repeat();
+  let shape = svg().path(String::from(SPINNER_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(BLUE));
+  let turn = |svg: gpui::Svg, turn: f32| svg.with_transformation(Transformation::rotate(percentage(turn)));
+  shape.with_animation(ElementId::Name(name.into()), turning, turn).into_any_element()
+}
+
 fn icon(chapter: &ChapterLine) -> AnyElement {
   let glyph = |path: &str, color: Hsla| svg().path(String::from(path)).size(px(GLYPH_SIZE)).text_color(color);
   let shown = match chapter.label {
     Label::Passed => glyph(CHECKED_PATH, rgb(GREEN).into()).into_any_element(),
     Label::Locked => glyph(UNCHECKED_PATH, locked()).into_any_element(),
+    Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Failed) => glyph(WARNING_PATH, rgb(RED).into()).into_any_element(),
+    Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Asked) => glyph(UNCHECKED_PATH, rgb(AMBER).into()).into_any_element(),
     Label::Held => glyph(HELD_PATH, rgb(AMBER).into()).into_any_element(),
     Label::Superseded => glyph(HELD_PATH, locked()).into_any_element(),
-    Label::Dropped => glyph(HELD_PATH, locked()).into_any_element(),
+    Label::Dropped => glyph(HELD_PATH, rgb(TEXT).into()).into_any_element(),
     Label::Blocked => glyph(LOCK_PATH, locked()).into_any_element(),
-    Label::Active => glyph(SPINNER_PATH, rgb(BLUE).into())
-      .with_animation("spinner", Animation::new(Duration::from_secs(1)).repeat(), |svg, turn| svg.with_transformation(Transformation::rotate(percentage(turn))))
-      .into_any_element(),
+    Label::Active => spinner("spinner"),
   };
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
 }
 
 pub fn row(chapter: &ChapterLine) -> AnyElement {
+  let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
+  // A rejected step and a drop request name their state in the line under them, so the row itself stays plain.
+  let explained = chapter.steps.iter().any(|step| matches!(step.label, StepLabel::Rejected | StepLabel::Asked));
   let (number, goal) = match chapter.label {
     Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
     Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
     Label::Locked => (locked(), locked()),
+    Label::Held if failed => (rgb(RED).into(), rgb(RED).into()),
+    Label::Held if explained => (rgb(TEXT).into(), rgb(TEXT).into()),
     Label::Held => (rgb(AMBER).into(), rgb(AMBER).into()),
-    Label::Superseded | Label::Blocked | Label::Dropped => (locked(), locked()),
+    Label::Superseded | Label::Blocked => (locked(), locked()),
+    Label::Dropped => (rgb(TEXT).into(), rgb(TEXT).into()),
   };
   let mut text = div().flex_1().min_w(px(0.)).text_color(goal).child(chapter.goal.clone());
   if chapter.label == Label::Active {
@@ -52,11 +66,17 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
   };
   // Every column's text takes the icon's height as its line height and the row aligns to the top, so each first line
   // sits centered in the same band, its baseline shared across columns.
+  let label_shown = match &chapter.group {
+    Some((_, _, Label::Dropped)) => DROPPED_OPACITY,
+    _ => 1.,
+  };
   let (chapter_number, chapter_label, chapter_color, chapter_weight) = match &chapter.group {
     Some((number, label, state)) => {
       let (color, weight) = match state {
         Label::Passed => (Hsla::from(rgb(GREEN)), FontWeight::NORMAL),
         Label::Active => (rgb(TEXT).into(), FontWeight::SEMIBOLD),
+        Label::Held if failed => (rgb(RED).into(), FontWeight::NORMAL),
+        Label::Held if explained => (rgb(MUTED).into(), FontWeight::NORMAL),
         Label::Held => (rgb(AMBER).into(), FontWeight::NORMAL),
         _ => (rgb(MUTED).into(), FontWeight::NORMAL),
       };
@@ -64,6 +84,8 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
     }
     None => (String::new(), String::new(), rgb(MUTED).into(), FontWeight::NORMAL),
   };
+  // A dropped step fades whole, keeping its number, icon and gate.
+  let shown = if chapter.label == Label::Dropped { DROPPED_OPACITY } else { 1. };
   let mut line = div()
     .flex()
     .items_start()
@@ -80,6 +102,7 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
         .items_center()
         .gap(px(COLUMN_GAP))
         .text_color(chapter_color)
+        .opacity(label_shown)
         .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).child(chapter_number))
         .child(clipped(chapter_label).font_weight(chapter_weight)),
     )
@@ -93,12 +116,13 @@ pub fn row(chapter: &ChapterLine) -> AnyElement {
         .justify_end()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(number)
+        .opacity(shown)
         .child(chapter.number.to_string()),
     )
-    .child(icon(chapter))
-    .child(text)
+    .child(div().flex_none().opacity(shown).child(icon(chapter)))
+    .child(text.opacity(shown))
     .child(div().flex_none().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(rounds))
-    .child(mark_column(chapter.mark));
+    .child(div().flex_none().opacity(shown).child(mark_column(chapter.mark)));
   if highlighted(&chapter.label) {
     line = line.bg(Hsla::from(rgb(LINE)).opacity(0.5));
   }
@@ -111,11 +135,14 @@ pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   let path = match mark {
     Mark::Check => GATE_PATH,
     Mark::Review => ROBOT_PATH,
-    Mark::User | Mark::Dropped => PERSON_PATH,
+    Mark::User => PERSON_PATH,
   };
   let glyph = svg().path(String::from(path)).size(px(size)).text_color(rgb(MUTED));
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
 }
+
+// How far a dropped step fades, faint enough to read as set aside yet legible.
+const DROPPED_OPACITY: f32 = 0.4;
 
 // The size of a row's round count and gate word.
 const SMALL_TEXT: f32 = 12.;
@@ -145,7 +172,6 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
     Mark::Check => "Command gate: saga runs the command or file check, and only the result it expects opens it",
     Mark::Review => "Agent review gate: only the reviewer agent holds its key",
     Mark::User => "User gate: only you hold its key, pressed with Accept or Reject",
-    Mark::Dropped => "Dropped: you dropped this chapter, so its steps no longer count",
   }
 }
 
@@ -154,7 +180,6 @@ pub fn mark_word(mark: Mark) -> &'static str {
     Mark::Check => "command gate",
     Mark::Review => "agent review gate",
     Mark::User => "user gate",
-    Mark::Dropped => "dropped",
   }
 }
 
@@ -170,9 +195,15 @@ pub fn step_row(step: &Step) -> AnyElement {
     StepLabel::Open => rgb(TEXT).into(),
     StepLabel::Fixed => rgb(GREEN).into(),
     StepLabel::Round => rgb(MUTED).into(),
-    StepLabel::Dropped => locked(),
+    StepLabel::Rejected | StepLabel::Asked => rgb(AMBER).into(),
+    StepLabel::Failed => rgb(RED).into(),
   };
-  let mut goal = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(step.goal.clone());
+  let shown = match step.label {
+    StepLabel::Rejected => format!("rejected · {}", step.goal),
+    StepLabel::Failed => format!("failed {}", step.goal),
+    _ => step.goal.clone(),
+  };
+  let mut goal = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(shown);
   if step.label == StepLabel::Active {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
@@ -181,7 +212,6 @@ pub fn step_row(step: &Step) -> AnyElement {
   let path = match step.label {
     StepLabel::Open => UNCHECKED_PATH,
     StepLabel::Fixed => CHECKED_PATH,
-    StepLabel::Dropped => HELD_PATH,
     _ => return div().pl(px(indent)).pr(px(INSET)).py(px(2.)).child(goal).into_any_element(),
   };
   // The icon centers on the first line's lowercase letters, which sit below the line's middle by the baseline's drop
@@ -205,13 +235,16 @@ pub fn step_list(chapters: &[ChapterLine], mut buttons: Vec<(usize, SignOffButto
     };
     let (_, held) = buttons.remove(index);
     let inline = div().pl(px(indent)).pr(px(INSET)).pt(px(4.)).pb(px(8.)).child(band_buttons(&held));
-    // A titled sign-off, as a drop request, takes the row's place as a held user gate naming what it decides.
+    // A titled sign-off, as a drop request, keeps the step's own goal and gate, naming what it decides under its buttons.
     if let Some(title) = &held.title {
+      let asked = Step {
+        label: StepLabel::Asked,
+        goal: title.clone(),
+      };
       let mut shown = chapter.clone();
       shown.label = Label::Held;
-      shown.goal = title.clone();
-      shown.mark = Some(Mark::User);
-      rows.push(div().bg(Hsla::from(rgb(LINE)).opacity(0.5)).child(row(&shown)).child(inline).into_any_element());
+      shown.steps = vec![asked.clone()];
+      rows.push(div().child(row(&shown)).child(inline).child(step_row(&asked)).pb(px(6.)).into_any_element());
       continue;
     }
     rows.push(row(chapter));
@@ -223,7 +256,7 @@ pub fn step_list(chapters: &[ChapterLine], mut buttons: Vec<(usize, SignOffButto
   list.children(rows)
 }
 
-// Only the active chapter's row carries the line highlight, so the eye follows one line across the window.
+// Every spinning row, each active step, carries the line highlight, and no other row does.
 fn highlighted(label: &Label) -> bool {
   matches!(label, Label::Active)
 }

@@ -8,7 +8,14 @@ pub(crate) fn hold(name: &str, saga: &Saga, state: State, reason: String) -> (St
   let id = state.entry.clone().unwrap_or_default();
   let inner = state.inner.unwrap_or_default();
   let work = saga.entries.iter().position(|entry| entry.id == id).map(|entry| fingerprint(saga, entry, inner + 1)).unwrap_or_default();
-  let mut held = Held { id, inner, reason, key: String::new(), work };
+  let mut held = Held {
+    id,
+    inner,
+    reason,
+    key: String::new(),
+    work,
+    failed: 0,
+  };
   let published = publish_key(name, saga, &mut held);
   let all = state.held.iter().cloned().chain(std::iter::once(held)).collect();
   (State { held: all, ..state }, published)
@@ -25,7 +32,20 @@ pub(crate) fn hold_user_gates(name: &str, saga: &Saga, state: State) -> (State, 
     held_steps.push((state.at + 1, saga.chapter[state.at].goal.clone()));
     let (held, keyed) = hold(name, saga, record_rounds(keep_findings(state)), String::from("by user"));
     published &= keyed;
-    state = step(saga, held);
+    let entry = saga.entries.iter().position(|found| Some(&found.id) == held.entry.as_ref()).unwrap_or_default();
+    let inner = held.inner.unwrap_or_default();
+    state = if inner + 1 < saga.entries[entry].count {
+      let cleared = State {
+        failures: 0,
+        rejected: 0,
+        fixing: None,
+        findings: Vec::new(),
+        ..held
+      };
+      pause(saga, cleared, fresh_active(saga, entry, inner + 1))
+    } else {
+      step(saga, held)
+    };
   }
   // A step opened beside a running review is held the same way, its entry's next step or the next met entry opening
   // in its place.
@@ -41,12 +61,14 @@ pub(crate) fn hold_user_gates(name: &str, saga: &Saga, state: State) -> (State, 
       reason: String::from("by user"),
       key: String::new(),
       work: other.worked.clone(),
+      failed: 0,
     };
     published &= publish_key(name, saga, &mut held);
     state.held.push(held);
     let entry = saga.entries.iter().position(|found| found.id == other.entry).unwrap_or_default();
     if other.inner + 1 < saga.entries[entry].count {
-      state.others.push(fresh_active(saga, entry, other.inner + 1));
+      state.paused.push(fresh_active(saga, entry, other.inner + 1));
+      state = open_beside(saga, state);
     } else {
       // A held entry counts as worked past, as `step` records it, so the next opening never picks it again.
       state.passed.push(passed_entry(saga, entry));

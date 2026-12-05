@@ -118,7 +118,12 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
     }
     (Answer::Approve, None) => Ok(pass_active(saga, state)),
     (Answer::Reject(why), _) if state.failures + 1 >= cap => {
-      let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
+      let failed = state.failures + 1;
+      let (holding, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
+      // The hold just made is the last record, and it alone carries the count of failed advances that held it.
+      let newest = holding.held.len();
+      let counted = holding.held.iter().enumerate().map(|(place, record)| if place + 1 == newest { Held { failed, ..record.clone() } } else { record.clone() });
+      let held = State { held: counted.collect(), ..holding };
       let events = vec![format!("Step {} held: {}", number, chapter.goal)];
       Ok((step(saga, held), format!("held step {}: {}", number, why), events, 0, 0, !published))
     }
@@ -126,7 +131,7 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
       let failures = state.failures + 1;
       Ok((State { failures, ..state }, format!("not yet: {}", why), Vec::new(), 0, 1, false))
     }
-    (Answer::Escalate(_), _) => Err(String::from("a check gate takes approve or reject")),
+    (Answer::Escalate(_) | Answer::SendBack, _) => Err(String::from("a check gate takes approve or reject")),
   }
 }
 

@@ -42,6 +42,7 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
       let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), reason.clone());
       Ok((step(saga, held), format!("held step {}: {}", number, reason), vec![held_event], 0, 0, !published))
     }
+    Answer::SendBack => Err(String::from("a review gate takes approve, reject or escalate")),
   }
 }
 
@@ -353,6 +354,7 @@ mod tests {
         Answer::Approve => "Approve",
         Answer::Reject(_) => "Reject",
         Answer::Escalate(_) => "Escalate",
+        Answer::SendBack => "SendBack",
       };
       assert_eq!(answer, expected, "{}", line);
     }
