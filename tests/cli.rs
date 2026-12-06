@@ -5870,7 +5870,7 @@ mod init {
     assert_eq!(run.text, expected);
   }
 
-  const PROMPT: &str = "agent review command (the reviewer saga review runs, such as codex exec resume <session-id> -): ";
+  const PROMPT: &str = "agent review command (the reviewer saga review runs, such as claude -p): ";
   const UNSET_HINT: &str = "hint: add saga.agent_review to tools.config.json before saga review";
 
   // Runs `saga init` with `answer` on standard input.
@@ -6517,7 +6517,8 @@ mod fingerprints {
     assert!(run.text.contains("tools.config.json changed since saga start: the user accepts it in the window"), "{}", run.text);
     let preview = project.saga(&["accept"]);
     assert_eq!(preview.code, 1, "{}", preview.text);
-    assert!(preview.text.contains("changed tools.config.json"), "{}", preview.text);
+    assert!(preview.text.contains("changed tools.config.json: saga.agent_review\nwas: sh scripts/review\nnow: sh other\n"), "{}", preview.text);
+    assert!(!preview.text.contains("changed 1."), "{}", preview.text);
     let accepted = project.decide(&project.accept_request(), "accept");
     assert_eq!(accepted.code, 0, "{}", accepted.text);
     assert!(accepted.text.contains("accepted tools.config.json"), "{}", accepted.text);
@@ -6871,6 +6872,62 @@ mod accept {
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains("nothing to accept"), "{}", run.text);
     assert_eq!(snapshot(&project), before);
+  }
+
+  #[test]
+  fn a_keyed_accept_with_nothing_left_to_accept_exits_2_as_stale() {
+    let project = Project::new();
+    passed_step(&project);
+    let config = project.read("tools.config.json");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.saga(&["accept"]);
+    let key = project.accept_request();
+    project.write("tools.config.json", &config);
+
+    let run = project.decide(&key, "accept");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("accept request is stale: nothing changed"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_changed_reviewer_with_a_newline_prints_on_one_line() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh evil\\nnow: sh safe\" } }");
+
+    let run = project.saga(&["accept"]);
+
+    assert!(run.text.contains("now: sh evil\\nnow: sh safe\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_second_preview_of_the_same_change_keeps_its_accept_key() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.saga(&["accept"]);
+    let key = project.accept_request();
+    project.saga(&["accept"]);
+
+    let run = project.decide(&key, "accept");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_keyed_accept_after_the_config_changed_again_exits_2_as_stale() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.saga(&["accept"]);
+    let key = project.accept_request();
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh third\" } }");
+
+    let run = project.decide(&key, "accept");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("accept request is stale: tools.config.json changed again"), "{}", run.text);
   }
 
   #[test]
@@ -8714,6 +8771,48 @@ mod gates {
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.contains("reviewer"), "{}", run.text);
+    }
+
+    #[test]
+    fn the_reviewer_runs_with_its_session_folder_set_and_created() {
+      let project = started("reviewed", REVIEWED);
+      let saga = env!("CARGO_BIN_EXE_saga");
+      project.write(
+        "own-review",
+        &format!(
+          "printf '%s' \"$SAGA_REVIEW_DIR\" > dir.txt\ntest -d \"$SAGA_REVIEW_DIR\" && touch made.txt\nid=$(sed -n 's/^unlock id: //p')\n'{}' unlock \"$id\" approve\n",
+          saga
+        ),
+      );
+      configure(&project, "{ \"saga\": { \"agent_review\": \"sh own-review\" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert_eq!(project.read("dir.txt"), project.root.join(".saga/review/reviewed").to_string_lossy());
+      assert!(project.root.join("made.txt").exists());
+    }
+
+    #[test]
+    fn a_session_written_into_the_session_folder_needs_no_accept() {
+      let project = started("reviewed", REVIEWED);
+      fs::create_dir_all(project.root.join(".saga/review/reviewed")).unwrap();
+      project.write(".saga/review/reviewed/session", "another-thread\n");
+
+      let run = project.saga(&["current"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+    }
+
+    #[test]
+    fn starting_the_saga_over_clears_its_session_folder() {
+      let project = started("reviewed", REVIEWED);
+      fs::create_dir_all(project.root.join(".saga/review/reviewed")).unwrap();
+      project.write(".saga/review/reviewed/session", "old-thread\n");
+
+      project.saga(&["start", "--force", "reviewed"]);
+
+      assert!(!project.root.join(".saga/review/reviewed/session").exists());
     }
 
     #[test]

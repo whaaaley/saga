@@ -74,3 +74,86 @@ fn the_replay_check_fails_a_commit_the_projects_check_fails() {
   assert!(!passed);
   let _ = fs::remove_dir_all(&root);
 }
+
+// A folder holding stub `codex` and `saga` commands and a session folder, for running the library's `scripts/review`.
+// The stub codex logs each call to `calls.txt`, refuses to resume while `expired` exists, and otherwise starts thread
+// `t-1` and approves; the stub saga logs its arguments to `unlocked.txt`.
+fn reviewing(name: &str) -> PathBuf {
+  let root = std::env::temp_dir().join(format!("saga-review-{}-{}", name, std::process::id()));
+  let _ = fs::remove_dir_all(&root);
+  fs::create_dir_all(root.join("session")).unwrap();
+  let codex = [
+    "#!/bin/sh",
+    "echo \"$*\" >> \"$STUBS/calls.txt\"",
+    "case \"$*\" in *resume*) test -e \"$STUBS/expired\" && exit 1 ;; esac",
+    "out=''",
+    "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done",
+    "cat > /dev/null",
+    "printf 'approve\\n' > \"$out\"",
+    "echo '{\"type\":\"thread.started\",\"thread_id\":\"t-1\"}'",
+  ];
+  executable(&root.join("bin/codex"), &codex.join("\n"));
+  executable(&root.join("bin/saga"), "#!/bin/sh\necho \"$*\" >> \"$STUBS/unlocked.txt\"\n");
+  root
+}
+
+fn review_in(root: &Path) {
+  let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/review");
+  let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
+  let mut child = Command::new("sh")
+    .arg(script)
+    .current_dir(root)
+    .env("PATH", path)
+    .env("STUBS", root)
+    .env("SAGA_REVIEW_DIR", root.join("session"))
+    .env_remove("SAGA_REVIEWER")
+    .stdin(std::process::Stdio::piped())
+    .spawn()
+    .unwrap();
+  use std::io::Write;
+  child.stdin.take().unwrap().write_all(b"Review the work\nunlock id: abc\n").unwrap();
+  assert!(child.wait().unwrap().success());
+}
+
+fn calls(root: &Path) -> String {
+  fs::read_to_string(root.join("calls.txt")).unwrap()
+}
+
+#[test]
+fn the_first_review_starts_a_session_and_keeps_its_id() {
+  let root = reviewing("first");
+
+  review_in(&root);
+
+  assert!(!calls(&root).contains("resume"), "{}", calls(&root));
+  assert_eq!(fs::read_to_string(root.join("session/session")).unwrap().trim(), "t-1");
+  assert_eq!(fs::read_to_string(root.join("unlocked.txt")).unwrap(), "unlock abc approve\n");
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_later_review_resumes_the_kept_session() {
+  let root = reviewing("later");
+  fs::write(root.join("session/session"), "t-1\n").unwrap();
+
+  review_in(&root);
+
+  assert!(calls(&root).contains("resume t-1"), "{}", calls(&root));
+  assert_eq!(calls(&root).lines().count(), 1, "{}", calls(&root));
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_expired_session_starts_a_fresh_one() {
+  let root = reviewing("expired");
+  fs::write(root.join("session/session"), "old\n").unwrap();
+  fs::write(root.join("expired"), "").unwrap();
+
+  review_in(&root);
+
+  let lines: Vec<String> = calls(&root).lines().map(String::from).collect();
+  assert!(lines[0].contains("resume old"), "{:?}", lines);
+  assert!(!lines[1].contains("resume"), "{:?}", lines);
+  assert_eq!(fs::read_to_string(root.join("session/session")).unwrap().trim(), "t-1");
+  let _ = fs::remove_dir_all(&root);
+}

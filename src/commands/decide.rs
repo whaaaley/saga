@@ -152,8 +152,9 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
   if spent && let Err(problem) = remove_request(id) {
     warn(problem);
   }
+  // An accept's refusal names what moved on, so the window's toast says why the press did nothing.
   match outcome {
-    Err(message) if is_stale(&message) => Err(stale(&decision.id)),
+    Err(message) if is_stale(&message) && !message.starts_with("accept request is stale") => Err(stale(&decision.id)),
     other => other,
   }
 }

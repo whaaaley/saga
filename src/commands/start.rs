@@ -42,6 +42,7 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     run,
     waiting: true,
     config: config_fingerprint(),
+    reviewer: reviewer_command(),
     ..State::default()
   };
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(|error| error.to_string())?;
@@ -53,6 +54,8 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     retire_drop_key(&name);
     retire_begin_key(&name);
   }
+  // A new run starts its reviewer on a fresh session.
+  let _ = fs::remove_dir_all(Path::new(".saga/review").join(&name));
   // A new run supersedes any kept run's restore request, which could no longer restore over it.
   retire_restore_key(&name);
   // The begin key goes out before the state naming the run, so a waiting run always has a key the user can press.
@@ -81,7 +84,12 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Outcome {
   // One read of the tools config is both what the key is checked against and what the begun run records.
   let config = config_fingerprint();
   take_begin_key(name, hash, &begin_binding(name, &saga, &stored, &config))?;
-  let begun = State { waiting: false, config, ..stored };
+  let begun = State {
+    waiting: false,
+    config,
+    reviewer: reviewer_command(),
+    ..stored
+  };
   // A saga opening on a user gate holds it in the one write that begins the run.
   let (state, held_steps, published) = hold_user_gates(name, &saga, open_next(&saga, begun));
   if !held_steps.is_empty() {

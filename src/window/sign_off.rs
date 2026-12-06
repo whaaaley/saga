@@ -32,6 +32,8 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize) -> Vec<(Strin
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Waiting {
   Changed(Vec<String>),
+  // A changed reviewer command alone, its old and new command.
+  ChangedConfig { was: String, now: String },
   Drop(String),
   DropChapter { number: usize, reason: String },
   Held { number: usize, goal: String },
@@ -77,6 +79,8 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   match preview {
     Run::Exited { code: 1, stdout, .. } => {
       let asked = |prefix: &str| stdout.lines().find_map(|line| line.strip_prefix(prefix));
+      // A reviewer change beside changed steps lists both, so the dialog never hides work its Accept approves.
+      let changed_steps = stdout.lines().any(|line| line.starts_with("changed ") && !line.starts_with("changed tools.config.json"));
       let waiting = if let Some(asked) = asked("chapter drop requested: ") {
         let (number, reason) = asked.split_once(": ")?;
         Waiting::DropChapter {
@@ -85,6 +89,11 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
         }
       } else if let Some(reason) = asked("drop requested: ") {
         Waiting::Drop(String::from(reason))
+      } else if let (Some(was), Some(now), false) = (asked("was: "), asked("now: "), changed_steps) {
+        Waiting::ChangedConfig {
+          was: String::from(was),
+          now: String::from(now),
+        }
       } else {
         let changed = stdout.lines().filter_map(|line| line.strip_prefix("changed "));
         Waiting::Changed(changed.map(|line| line.split_once(". ").map_or(line, |(_, goal)| goal).to_string()).collect())
@@ -297,6 +306,7 @@ pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
     // A change that leaves reads standing, as the reviewer command's, shows the saga, so its Accept sits on the header.
     Waiting::Changed(changed) => Some(format!("{} changed outside saga: Accept takes the change", changed.join(", "))),
+    Waiting::ChangedConfig { .. } => Some(String::from("tools.config.json changed outside saga: Accept takes the change")),
     _ => None,
   }
 }
@@ -336,6 +346,7 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) ->
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
+    Waiting::ChangedConfig { .. } => String::from("CHANGED CONFIG"),
     Waiting::Drop(_) => String::from("DROP SAGA"),
     Waiting::DropChapter { number, .. } => format!("DROP CHAPTER {}", number),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
@@ -382,7 +393,7 @@ pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
 // Begin or Complete.
 pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
   let header = sign_offs.target.as_ref();
-  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
+  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::ChangedConfig { .. } | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
     return Some(DialogTarget::Header);
   }
   if let Some((number, _)) = sign_offs.rows.first() {
@@ -897,12 +908,28 @@ mod tests {
   }
 
   #[test]
-  fn a_changed_tools_config_is_listed_by_its_file_name() {
+  fn a_changed_reviewer_beside_changed_steps_lists_both() {
     let shown = holding("Saga 2 user\n");
+    let preview = "changed 1. Plan\nchanged tools.config.json: saga.agent_review\nwas: a\nnow: b\n";
 
-    let found = sign_off("plan", 7, &shown, &exited(1, "changed tools.config.json\n"), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &exited(1, preview), &key, Some("k"));
 
-    assert_eq!(found.map(|sign_off| sign_off.waiting), Some(Waiting::Changed(vec![String::from("tools.config.json")])));
+    let expected = Waiting::Changed(vec![String::from("Plan"), String::from("tools.config.json: saga.agent_review")]);
+    assert_eq!(found.map(|sign_off| sign_off.waiting), Some(expected));
+  }
+
+  #[test]
+  fn a_changed_reviewer_shows_its_old_and_new_command() {
+    let shown = holding("Saga 2 user\n");
+    let preview = "changed tools.config.json: saga.agent_review\nwas: codex exec resume 4f1c -\nnow: scripts/review\n";
+
+    let found = sign_off("plan", 7, &shown, &exited(1, preview), &key, Some("k"));
+
+    let expected = Waiting::ChangedConfig {
+      was: String::from("codex exec resume 4f1c -"),
+      now: String::from("scripts/review"),
+    };
+    assert_eq!(found.map(|sign_off| sign_off.waiting), Some(expected));
   }
 
   #[test]
@@ -1091,6 +1118,11 @@ mod tests {
   fn the_sign_off_dialog_names_what_waits() {
     assert_eq!(sign_off_title(&Waiting::Held { number: 17, goal: String::from("Push") }), "HELD STEP 17");
     assert_eq!(sign_off_title(&Waiting::Changed(vec![String::from("Push")])), "CHANGED STEPS");
+    let config = Waiting::ChangedConfig {
+      was: String::from("a"),
+      now: String::from("b"),
+    };
+    assert_eq!(sign_off_title(&config), "CHANGED CONFIG");
     assert_eq!(sign_off_title(&Waiting::Complete), "COMPLETE");
   }
 }

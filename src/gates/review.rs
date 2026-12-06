@@ -86,8 +86,11 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     return Err(String::from(CONFIG_CHANGED));
   }
   let id = fresh_id()?;
+  // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
+  let session = review_folder(&name)?;
   let mut command = Command::new("sh");
   command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", &reviewer]).process_group(0);
+  command.env("SAGA_REVIEW_DIR", session);
   let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
   let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", reviewer, error))?;
   // The output gathers as it arrives, so a child that escaped the reviewer's group and holds its output open never
@@ -253,6 +256,15 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Re
 
 // The fingerprint of the tools config's `saga` object, or of the file's bytes when it cannot be read as one, so any
 // edit to what decides a gate changes it.
+// The agent review command the tools config names, empty when it names none or cannot be read.
+pub(crate) fn reviewer_command() -> String {
+  let path = Path::new("tools.config.json");
+  match tools_config_of(path, &fs::read_to_string(path)) {
+    Ok(Some(tools)) => tools.get("agent_review").and_then(|reviewer| reviewer.as_str()).unwrap_or_default().to_string(),
+    _ => String::new(),
+  }
+}
+
 pub(crate) fn config_fingerprint() -> String {
   let path = Path::new("tools.config.json");
   fingerprint_of_config(path, &fs::read_to_string(path))
@@ -357,6 +369,13 @@ fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
   stop_group(child.id());
   let _ = child.wait();
   forget_runner(guard, name, child.id());
+}
+
+// The saga's reviewer session folder, created when missing, as an absolute path the reviewer reads wherever it runs.
+pub(crate) fn review_folder(name: &str) -> Result<PathBuf, String> {
+  let folder = std::env::current_dir().map_err(|error| error.to_string())?.join(".saga/review").join(name);
+  fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
+  Ok(folder)
 }
 
 #[cfg(test)]
