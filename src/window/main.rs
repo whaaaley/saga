@@ -530,7 +530,7 @@ impl SagaWindow {
     let rows = strip.into_iter().enumerate().map(|(index, row)| {
       let window = cx.entity();
       let pressed = row.filed.clone();
-      let tool = if row.filed.tool == "saga" { format!("saga · {}", tab_name(&row.project)) } else { row.filed.tool.clone() };
+      let tool = if row.filed.tool == "saga" { format!("saga, {}", tab_name(&row.project)) } else { row.filed.tool.clone() };
       let folder = row.project.clone();
       let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_other(folder.clone(), pressed.clone(), accept, cx)));
       RequestRow {
@@ -606,7 +606,7 @@ impl SagaWindow {
     let mut rows = self.row_buttons(cx);
     // A drop request sits inline on the active step's row, naming the saga it drops and why, never in the band.
     if let (Some(reason), Some(mut taken)) = (&reason, buttons.take_if(|_| reason.is_some())) {
-      taken.title = Some(format!("drop {} asked · {}", status.name, reason));
+      taken.title = Some(format!("drop {} asked: {}", status.name, reason));
       taken.row = Some(active_number(&status, complete));
       rows.push((active_number(&status, complete), taken));
     }
@@ -619,7 +619,7 @@ impl SagaWindow {
       _ => None,
     };
     if let (Some((number, row, reason)), Some(mut taken)) = (&chapter_drop, buttons.take_if(|_| chapter_drop.is_some())) {
-      taken.title = Some(format!("drop chapter {} asked · {}", number, reason));
+      taken.title = Some(format!("drop chapter {} asked: {}", number, reason));
       taken.row = Some(*row);
       rows.push((*row, taken));
     }

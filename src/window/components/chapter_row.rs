@@ -203,7 +203,7 @@ pub fn step_row(step: &Step) -> AnyElement {
     StepLabel::Failed => rgb(RED).into(),
   };
   let shown = match step.label {
-    StepLabel::Rejected => format!("rejected · {}", step.goal),
+    StepLabel::Rejected => format!("rejected: {}", step.goal),
     StepLabel::Failed => format!("failed {}", step.goal),
     _ => step.goal.clone(),
   };

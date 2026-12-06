@@ -565,10 +565,10 @@ mod tests {
 
   #[test]
   fn a_declined_finding_line_sits_under_its_chapter_with_its_reason() {
-    let chapters = parse_status("Saga\n  active  1. Review it (round 2)\n    declined 1. one · settled\n    open    2. two\n").chapters;
+    let chapters = parse_status("Saga\n  active  1. Review it (round 2)\n    declined 1. one: settled\n    open    2. two\n").chapters;
 
     let goals: Vec<String> = chapters[0].steps.iter().map(|step| step.goal.clone()).collect();
-    assert_eq!(goals, vec![String::from("1. one · settled"), String::from("2. two")]);
+    assert_eq!(goals, vec![String::from("1. one: settled"), String::from("2. two")]);
     assert!(![StepLabel::Open, StepLabel::Fixed].contains(&chapters[0].steps[0].label), "a declined finding reads as open or fixed");
     assert_eq!(chapters[0].steps[1].label, StepLabel::Open);
   }
@@ -775,12 +775,12 @@ mod tests {
 
   #[test]
   fn a_held_steps_rejection_and_failure_read_as_their_reasons() {
-    let status = parse_status("Plan\n  held    1. Try it\n    rejected not yet\n  held    2. Pass it\n    failed  3 times · `exit 1` exited with 1\n");
+    let status = parse_status("Plan\n  held    1. Try it\n    rejected not yet\n  held    2. Pass it\n    failed  3 times: `exit 1` exited with 1\n");
 
     assert_eq!(status.chapters[0].steps[0].label, StepLabel::Rejected);
     assert_eq!(status.chapters[0].steps[0].goal, "not yet");
     assert_eq!(status.chapters[1].steps[0].label, StepLabel::Failed);
-    assert_eq!(status.chapters[1].steps[0].goal, "3 times · `exit 1` exited with 1");
+    assert_eq!(status.chapters[1].steps[0].goal, "3 times: `exit 1` exited with 1");
   }
 
   #[test]
