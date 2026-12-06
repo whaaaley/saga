@@ -412,10 +412,6 @@ pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
   header.map(|_| DialogTarget::Header)
 }
 
-pub(crate) fn opened_focus(clicked: Option<bool>) -> Focus {
-  if clicked == Some(false) { Focus::Reject } else { Focus::Accept }
-}
-
 pub(crate) fn dialog_press(focus: Focus, clicked: Option<bool>) -> bool {
   clicked.unwrap_or(focus == Focus::Accept)
 }
@@ -479,13 +475,6 @@ mod tests {
 
     assert_eq!(keyboard_target(&begin), Some(DialogTarget::Header));
     assert_eq!(keyboard_target(&SignOffs::default()), None);
-  }
-
-  #[test]
-  fn ctrl_enter_focuses_the_right_button_and_a_click_focuses_the_one_clicked() {
-    assert_eq!(opened_focus(None), Focus::Accept);
-    assert_eq!(opened_focus(Some(false)), Focus::Reject);
-    assert_eq!(opened_focus(Some(true)), Focus::Accept);
   }
 
   #[test]
