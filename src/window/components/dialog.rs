@@ -3,9 +3,12 @@
 use crate::{BACKGROUND, LINE};
 use gpui::{AnyElement, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, black, div, px, rgb};
 
-pub fn dialog(id: impl Into<ElementId>, content: Vec<AnyElement>) -> AnyElement {
-  let card = div().flex().flex_col().gap_4().w(px(420.)).p_6().rounded(px(8.)).bg(rgb(BACKGROUND)).border_1().border_color(rgb(LINE));
+pub const DIALOG_WIDTH: f32 = 420.;
+
+// `width` lets a dialog of two columns, such as the shortcuts list, take the room its descriptions need, never past the window.
+pub fn dialog(id: impl Into<ElementId>, width: f32, content: Vec<AnyElement>) -> AnyElement {
+  let card = div().flex().flex_col().gap_4().w(px(width)).max_w_full().p_6().rounded(px(8.)).bg(rgb(BACKGROUND)).border_1().border_color(rgb(LINE));
   // Occluding stops clicks and scrolls over the dimmed window reaching the controls under it.
-  let backdrop = div().id(id).occlude().absolute().top_0().left_0().size_full().flex().items_center().justify_center();
+  let backdrop = div().id(id).occlude().absolute().top_0().left_0().size_full().p_4().flex().items_center().justify_center();
   backdrop.bg(black().opacity(0.5)).child(card.children(content)).into_any_element()
 }
