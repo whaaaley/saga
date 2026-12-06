@@ -638,7 +638,7 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 - `src/output/`: What commands print: the step, its hints and warnings.
 - `src/window/`: The window, built with the `window` feature, with its reusable pieces in `src/window/components/`.
 - `assets/`: The window's bundled files: the Inter font in `fonts/`, the sounds in `sounds/`, and the icons in `icons/`, Phosphor's own files copied unchanged beside the spinner.
-- `scripts/`: `check`, the project's format, lint and test gate, and `sounds`, which writes the window's sounds into `assets/sounds/` with sox.
+- `scripts/`: `check`, the project's format, lint and test gate, whose test phase runs the suite once without the window feature, so the CLI never needs the window to build or pass, and again with it, and `sounds`, which writes the window's sounds into `assets/sounds/` with sox.
 - `tests/cli.rs`: The CLI tests, each running the built binary in its own temporary project.
 - `tests/window.rs`: The window tests that need no display, and `saga window`'s.
 - `rustfmt.toml`: The format settings, 240-column lines and two-space indents.
