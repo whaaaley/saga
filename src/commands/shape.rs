@@ -12,8 +12,11 @@ pub(crate) fn add(chosen: Option<String>, side: &str, number: &str, table: &str)
   let code = reshape(chosen, named, |saga, _, tables| {
     let target = entry_of(saga, number)?;
     let position = if after { target + 1 } else { target };
+    // An id the entry carries is kept, so a later entry's needs can name it, and saga refuses one another entry holds.
     let mut entry = added.clone();
-    entry.insert("id", toml_edit::value(unused_id(&tables)));
+    if !entry.contains_key("id") {
+      entry.insert("id", toml_edit::value(unused_id(&tables)));
+    }
     let mut reshaped = tables;
     reshaped.insert(position, entry);
     Ok(reshaped)
