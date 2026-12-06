@@ -5184,6 +5184,35 @@ mod history {
   }
 
   #[test]
+  fn drop_naming_the_saga_with_the_saga_flag_and_the_run_before_a_restart_exits_2_changing_nothing() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    complete_two(&project);
+    let old = run_id(&project, "two");
+    complete_two(&project);
+    let state = project.read(".saga/state/two.toml");
+
+    let run = project.saga(&["drop", "--saga", "two", "--reason", "done with it", "--run", &old]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains(&format!("two was restarted since run {}; it acts on no other run", old)), "{}", run.text);
+    assert_eq!(project.read(".saga/state/two.toml"), state);
+    assert!(project.requests().iter().all(|request| !request.toml.contains("kind = \"drop")), "{:?}", project.requests());
+  }
+
+  #[test]
+  fn drop_naming_the_saga_with_the_saga_flag_and_the_current_run_drops_it() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    complete_two(&project);
+
+    let run = project.saga(&["drop", "--saga", "two", "--reason", "done with it", "--run", &run_id(&project, "two")]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!project.root.join(".saga/state/two.toml").exists());
+  }
+
+  #[test]
   fn drop_naming_the_current_run_drops_it() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILES);
@@ -10257,6 +10286,41 @@ mod dropping_a_chapter {
 
   mod request {
     use super::*;
+
+    #[test]
+    fn a_request_naming_the_saga_with_the_saga_flag_waits_for_the_user() {
+      let project = planned(PLAN);
+
+      let run = project.saga(&["drop", "--saga", "plan", "--chapter", "2", "--reason", "no longer wanted"]);
+
+      assert_eq!(run.code, 3, "{}", run.text);
+      assert!(run.text.starts_with("drop of chapter 2 of plan waits for the user\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_whole_saga_request_naming_the_saga_with_the_saga_flag_asks_to_drop_that_saga_alone() {
+      let project = planned(PLAN);
+      project.write("sagas/other.toml", PLAN);
+      assert_eq!(project.saga(&["start", "other"]).code, 0);
+      let (plan, other) = (state(&project), project.read(".saga/state/other.toml"));
+
+      let run = project.saga(&["drop", "--saga", "plan", "--reason", "no longer wanted"]);
+
+      assert_eq!(run.code, 3, "{}", run.text);
+      assert!(run.text.starts_with("drop of plan waits for the user\n"), "{}", run.text);
+      assert!(project.drop_request().toml.contains("title = \"plan: drop\""), "{:?}", project.requests());
+      assert_eq!((state(&project), project.read(".saga/state/other.toml")), (plan, other));
+    }
+
+    #[test]
+    fn the_usage_line_names_the_chapter_flag_of_drop() {
+      let project = Project::new();
+
+      let run = project.saga(&["drop"]);
+
+      let usage = run.text.split(" | ").find(|command| command.starts_with("drop ")).unwrap_or_default();
+      assert!(usage.contains("--chapter <n>"), "{}", run.text);
+    }
 
     #[test]
     fn the_agents_request_waits_for_the_user_and_changes_nothing() {

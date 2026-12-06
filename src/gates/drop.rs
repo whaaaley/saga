@@ -13,10 +13,17 @@ pub(crate) struct DropFlags {
   pub(crate) chapter: Option<usize>,
 }
 
-pub(crate) fn drop_flags(words: &[&str]) -> Option<DropFlags> {
-  let (name, flags) = words.split_last()?;
+// The drop's flags, its saga named by `--saga` when `chosen` holds it, or else by the last word.
+pub(crate) fn drop_flags(chosen: Option<String>, words: &[&str]) -> Option<DropFlags> {
+  let (name, flags) = match chosen {
+    Some(chosen) => (chosen, words),
+    None => {
+      let (name, flags) = words.split_last()?;
+      (name.to_string(), flags)
+    }
+  };
   let mut found = DropFlags {
-    name: name.to_string(),
+    name: name.clone(),
     reason: None,
     run: None,
     hash: None,
