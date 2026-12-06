@@ -60,6 +60,12 @@ A chapter opens only once no step is active, so an unheld user step opened early
 Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after the active entry, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to the active chapter's own work stays in that chapter's fix loop
 Work done outside a step passes no check and no review, so the saga reads complete over changes nobody verified
 
+Change a running saga's file only through `saga add`, `saga move` and `saga label`, never by hand
+A hand edit that removes or moves an active, passed or held entry leaves the state naming work the file lacks, so every command refuses the saga and its tab leaves the window
+
+Stop and tell the user when `add` or `move` refuses a change at the active entry, asking for a chapter drop with `saga drop --chapter <n> --reason <text> <name>` where the active chapter should go, which the user settles with the window's Drop or Keep
+Only the user moves past an active entry, since the window has a Drop for a chapter but no way to move one, and a refusal routed around ends work nobody checked
+
 Leave docs, tests and code uncommitted through a piece of work's chapters, committing them together as one commit at its commit chapter
 One commit per feature or fix reads and reverts as a unit, where a docs, test or feat commit alone records a step nobody can use apart from the others
 
