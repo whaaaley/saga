@@ -14,6 +14,11 @@ pub(crate) enum ListRow {
   Detail(Step),
 }
 
+// The item holding step `number`'s own buttons, which sit below its row as an item of their own.
+pub(crate) fn buttons_item(rows: &[ListRow], number: usize) -> Option<usize> {
+  rows.iter().position(|row| *row == ListRow::Buttons(number))
+}
+
 // How far past its view the list lays rows out, so a glide or notch meets rows already measured.
 const OVERDRAW: f32 = 400.;
 
@@ -146,6 +151,14 @@ mod tests {
 
     let expected = vec![ListRow::Step(first.clone()), ListRow::Detail(first.steps[0].clone()), ListRow::Detail(first.steps[1].clone()), ListRow::Step(second)];
     assert_eq!(rows, expected);
+  }
+
+  #[test]
+  fn a_held_step_s_buttons_are_found_as_their_own_item_after_its_row() {
+    let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Held, 1)], &[(2, None)]);
+
+    assert_eq!(buttons_item(&rows, 2), Some(2));
+    assert_eq!(buttons_item(&rows, 1), None);
   }
 
   #[test]

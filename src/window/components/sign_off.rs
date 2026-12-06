@@ -2,7 +2,7 @@
 // dialog, where a ring marks the button Enter runs.
 
 use crate::components::dialog::{DIALOG_WIDTH, dialog};
-use crate::{BACKGROUND, BLUE, LINE, MUTED, RED, TEXT};
+use crate::{BACKGROUND, LINE, MUTED, RED, TEXT};
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
 use std::rc::Rc;
 
@@ -20,8 +20,10 @@ pub struct SignOffButtons {
   pub labels: (&'static str, &'static str),
   // The held step whose own row carries these buttons, or none for the band.
   pub row: Option<usize>,
-  // Accept's fill.
+  // Accept's fill, which the Tab ring around either button takes too.
   pub accent: u32,
+  // Which of the pair Tab ringed, its accept or its reject, none while neither is.
+  pub ringed: Option<bool>,
 }
 
 fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
@@ -43,7 +45,22 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
     return shown.opacity(0.5).into_any_element();
   }
   let pressed = buttons.on_press.clone();
-  shown.cursor_pointer().on_click(move |_, window, cx| pressed(accept, window, cx)).into_any_element()
+  let shown = shown.cursor_pointer().on_click(move |_, window, cx| pressed(accept, window, cx));
+  if large || buttons.ringed != Some(accept) {
+    return shown.into_any_element();
+  }
+  // The ring sits outside the button's box, so ringing a button moves nothing beside it.
+  let out = -(RING_GAP + RING_WIDTH);
+  let ring = div()
+    .absolute()
+    .top(px(out))
+    .bottom(px(out))
+    .left(px(out))
+    .right(px(out))
+    .rounded(px(6. + RING_GAP + RING_WIDTH))
+    .border(px(RING_WIDTH))
+    .border_color(rgb(buttons.accent));
+  div().relative().child(shown).child(ring).into_any_element()
 }
 
 pub fn band_buttons(buttons: &SignOffButtons) -> AnyElement {
@@ -70,8 +87,8 @@ const RING_WIDTH: f32 = 2.;
 
 // The focused button sits in a ring a few pixels out, and the other in a clear one, so moving focus shifts nothing; the
 // ring's corner is the button's plus the gap and border, so both curves stay concentric.
-fn ringed(focused: bool, shown: AnyElement) -> AnyElement {
-  let ring = if focused { rgb(BLUE).into() } else { transparent_black() };
+fn ringed(focused: bool, accent: u32, shown: AnyElement) -> AnyElement {
+  let ring = if focused { rgb(accent).into() } else { transparent_black() };
   let radius = DIALOG_RADIUS + RING_GAP + RING_WIDTH;
   div().flex_1().p(px(RING_GAP)).rounded(px(radius)).border(px(RING_WIDTH)).border_color(ring).child(shown).into_any_element()
 }
@@ -82,9 +99,9 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let waiting = div().flex().flex_col().gap(px(6.)).child(title).children(lines);
   let mut row = div().flex().gap_2();
   if shown.buttons.rejectable {
-    row = row.child(ringed(!shown.accept_focused, button(false, true, &shown.buttons)));
+    row = row.child(ringed(!shown.accept_focused, shown.buttons.accent, button(false, true, &shown.buttons)));
   }
-  row = row.child(ringed(shown.accept_focused, button(true, true, &shown.buttons)));
+  row = row.child(ringed(shown.accept_focused, shown.buttons.accent, button(true, true, &shown.buttons)));
   let hint = div().flex().justify_center().text_size(px(12.)).text_color(rgb(MUTED)).child(shown.hint);
   dialog("sign-off", DIALOG_WIDTH, vec![waiting.into_any_element(), row.into_any_element(), hint.into_any_element()])
 }
