@@ -64,6 +64,8 @@ pub(crate) struct Step {
 pub(crate) struct Status {
   pub(crate) name: String,
   pub(crate) chapters: Vec<ChapterLine>,
+  // The chapter numbers `status` heads with `milestone`, in order.
+  pub(crate) milestones: Vec<usize>,
 }
 
 #[derive(Debug, PartialEq, Default, Clone)]
@@ -220,8 +222,12 @@ pub(crate) fn parse_status(text: &str) -> Status {
   let name = first.strip_suffix(WAITS_TO_BEGIN).unwrap_or(first).to_string();
   let mut chapters: Vec<ChapterLine> = Vec::new();
   let mut group = None;
+  let mut milestones = Vec::new();
   for line in lines {
     if let Some(label) = chapter_heading(line) {
+      if line.starts_with("milestone ") {
+        milestones.push(label.0);
+      }
       group = Some(label);
     } else if let Some(step) = parse_step_line(line) {
       if let Some(chapter) = chapters.last_mut() {
@@ -240,7 +246,7 @@ pub(crate) fn parse_status(text: &str) -> Status {
       group.2 = state;
     }
   }
-  Status { name, chapters }
+  Status { name, chapters, milestones }
 }
 
 // A chapter is dropped once all its steps are, held once any step in it is held, passed once all are, active while one is, and locked otherwise.
@@ -262,7 +268,8 @@ pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Labe
 
 // The number and label of a `chapter <k>: <label>` heading.
 pub(crate) fn chapter_heading(line: &str) -> Option<(usize, String)> {
-  let (number, label) = line.strip_prefix("chapter ")?.split_once(": ")?;
+  let rest = line.strip_prefix("chapter ").or_else(|| line.strip_prefix("milestone "))?;
+  let (number, label) = rest.split_once(": ")?;
   Some((number.parse().ok()?, String::from(label)))
 }
 
@@ -573,6 +580,14 @@ mod tests {
   #[test]
   fn status_reads_the_name_from_the_first_line() {
     assert_eq!(parse_status(STATUS).name, "GPUI window");
+  }
+
+  #[test]
+  fn a_milestone_heading_starts_a_chapter_and_names_it_a_milestone() {
+    let status = parse_status("Plan\nchapter 1: Build\n  passed  1. Build it\nmilestone 2: Release\n  active  2. Ship it\n");
+
+    assert_eq!(status.chapters[1].group, Some((2, String::from("Release"), Label::Active)));
+    assert_eq!(status.milestones, vec![2]);
   }
 
   #[test]

@@ -39,7 +39,7 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
   let (name, spliced) = splice(path, text, Vec::new())?;
   let mut chapter = Vec::new();
   let mut entries = Vec::new();
-  for (index, (id, group, resolves, written, chapters)) in spliced.into_iter().enumerate() {
+  for (index, (id, group, milestone, resolves, written, chapters)) in spliced.into_iter().enumerate() {
     let id = match id {
       Some(written) if written.starts_with('@') => return Err(format!("the id {} in {} starts with @, which saga keeps for positions", written, path)),
       Some(written) => written,
@@ -73,6 +73,7 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
       first: chapter.len(),
       count: chapters.len(),
       group,
+      milestone,
       resolves,
       needs,
       written: written.is_some(),
@@ -82,8 +83,9 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
   Ok(Saga { name, chapter, entries })
 }
 
-// One top-level entry as spliced: its written id, the label of the group it starts, and its chapters.
-pub(crate) type Spliced = (Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Vec<Chapter>);
+// One top-level entry as spliced: its written id, the label of the group it starts, whether that group is a milestone,
+// and its chapters.
+pub(crate) type Spliced = (Option<String>, Option<String>, bool, Option<String>, Option<Vec<String>>, Vec<Chapter>);
 
 // Status prints each name, label and goal on one line the window parses, so a control character could forge a row.
 fn printable(what: &str, text: &str, path: &str) -> Result<(), String> {
@@ -111,6 +113,9 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
       if !plain {
         return Err(format!("the id {:?} of {} in {} must hold only letters, digits, underscores and hyphens", id, at, path));
       }
+    }
+    if entry.milestone && entry.label.is_none() {
+      return Err(format!("{} of {}: a milestone needs a label", at, path));
     }
     for text in [&entry.label, &entry.goal].into_iter().flatten() {
       printable(&at, text, path)?;
@@ -150,7 +155,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
           return Err(format!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
         }
         let chapters = spliced_chapters(&included, inside.clone())?;
-        entries.push((entry.id, entry.label, entry.resolves, entry.needs, chapters));
+        entries.push((entry.id, entry.label, entry.milestone, entry.resolves, entry.needs, chapters));
       }
       (None, Some(goal), Some(check)) => {
         let is_agent = matches!(check, Check::Verdict {}) && !by_user;
@@ -171,7 +176,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
           next_review: entry.texts.next_review.or(file.texts.next_review.clone()),
           next_dirty: entry.texts.next_dirty.or(file.texts.next_dirty.clone()),
         };
-        entries.push((entry.id, entry.label, entry.resolves, entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
+        entries.push((entry.id, entry.label, entry.milestone, entry.resolves, entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
       }
       _ => return Err(format!("step {} of {} must hold either saga, or goal and check", number, path)),
     }
@@ -186,7 +191,7 @@ pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<V
   tried(&included_path);
   let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
   let (_, included_entries) = splice(&included_path, &included_text, inside)?;
-  Ok(included_entries.into_iter().flat_map(|(_, _, _, _, chapters)| chapters).collect())
+  Ok(included_entries.into_iter().flat_map(|(_, _, _, _, _, chapters)| chapters).collect())
 }
 
 // A gate's fix steps, each a command or file check, so no step waits on a reviewer or the user.

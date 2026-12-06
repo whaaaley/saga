@@ -2410,6 +2410,45 @@ mod chapters {
 
   const WRAPS_TWO: &str = "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n\n[[step]]\ngoal = \"Write the closing file\"\ncheck = { kind = \"file\", path = \"closing.txt\" }\n";
 
+  const RELEASING: &str = "version = 1\nname = \"Releasing\"\n\n[[step]]\nlabel = \"Build\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\nlabel = \"Release\"\nmilestone = true\ngoal = \"Ship it\"\ncheck = { kind = \"file\", path = \"shipped.txt\" }\n";
+
+  #[test]
+  fn a_milestone_heads_its_chapter_as_a_milestone_in_status() {
+    let project = Project::new();
+    project.write("sagas/releasing.toml", RELEASING);
+    project.saga(&["start", "releasing"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(line_above(&run.text, "2. Ship it"), "milestone 2: Release");
+  }
+
+  #[test]
+  fn a_milestone_without_a_label_exits_2() {
+    let project = Project::new();
+    project.write("sagas/releasing.toml", &RELEASING.replace("label = \"Release\"\n", ""));
+
+    let run = project.saga(&["start", "releasing"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("a milestone needs a label"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_passing_milestone_records_a_milestone_passed_line() {
+    let project = Project::new();
+    project.write("sagas/releasing.toml", RELEASING);
+    project.write("done.txt", "");
+    project.write("shipped.txt", "");
+    project.saga(&["start", "releasing"]);
+    project.saga(&["advance"]);
+
+    project.saga(&["advance"]);
+
+    let recorded = history::events(&project, "releasing");
+    assert!(recorded.contains(&String::from("Milestone 2 passed: Release")), "{:?}", recorded);
+  }
+
   #[test]
   fn a_labeled_step_heads_its_chapter_in_status() {
     let project = Project::new();
@@ -5313,7 +5352,7 @@ mod history {
 
   // The history's events, each line's run, number and time checked and taken off: numbers counting up from 1 within each
   // run, the last line's run the one saga list names, and the time as epoch milliseconds.
-  fn events(project: &Project, name: &str) -> Vec<String> {
+  pub(super) fn events(project: &Project, name: &str) -> Vec<String> {
     let Ok(text) = fs::read_to_string(project.root.join(format!(".saga/history/{}.log", name))) else { return Vec::new() };
     let current = run_id(project, name);
     let mut last: (String, u64) = (String::new(), 0);

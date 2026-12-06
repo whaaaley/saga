@@ -114,7 +114,8 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
     let focused = active.map(|found| focus(saga, state.clone(), &found.entry));
     if let Some(group) = &entry.group {
       labeled += 1;
-      println!("chapter {}: {}", labeled, group);
+      let kind = if entry.milestone { "milestone" } else { "chapter" };
+      println!("{} {}: {}", kind, labeled, group);
     }
     for (index, chapter) in saga.chapter.iter().enumerate().skip(entry.first).take(entry.count) {
       if let Some(dropped) = state.dropped.iter().find(|dropped| dropped.id == entry.id) {

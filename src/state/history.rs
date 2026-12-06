@@ -112,7 +112,8 @@ pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<Str
     let held = after.held.iter().any(|held| held.id == entry.id);
     if !held && after.passed.iter().any(|passed| passed.id == entry.id) {
       let number = saga.entries[..=place].iter().filter(|found| found.group.is_some()).count();
-      events.push(format!("Chapter {} passed: {}", number, label));
+      let kind = if entry.milestone { "Milestone" } else { "Chapter" };
+      events.push(format!("{} {} passed: {}", kind, number, label));
     }
   }
   if lifecycle(after) == Lifecycle::Complete {
