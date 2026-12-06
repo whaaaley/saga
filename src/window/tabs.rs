@@ -135,18 +135,18 @@ pub(crate) fn tab_name(project: &Path) -> String {
   real.file_name().map_or_else(|| real.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
-// Shows the tab `step` places from the shown one, staying put at either end.
+// Shows the tab `step` places from the shown one, wrapping from either end to the other as tmux does.
 pub(crate) fn stepped(tabs: &SagaTabs, step: isize) -> SagaTabs {
   let mut next = tabs.clone();
-  let target = tabs.shown as isize + step;
-  if target < 0 || target >= tabs.tabs.len() as isize {
+  let count = tabs.tabs.len() as isize;
+  if count == 0 {
     return next;
   }
-  next.shown = target as usize;
+  next.shown = (tabs.shown as isize + step).rem_euclid(count) as usize;
   next
 }
 
-// Moves the shown tab `step` places, keeping it shown, staying put at either end.
+// Moves the shown tab `step` places, keeping it shown, swapping across the ends as tmux's swap-window does.
 pub(crate) fn moved(tabs: &SagaTabs, step: isize) -> SagaTabs {
   let mut next = stepped(tabs, step);
   if next.shown != tabs.shown {
@@ -606,13 +606,13 @@ mod tests {
   }
 
   #[test]
-  fn stepping_past_the_last_tab_stays_put() {
-    assert_eq!(stepped(&tabs(&["a", "b"], 1), 1), tabs(&["a", "b"], 1));
+  fn stepping_past_the_last_tab_shows_the_first() {
+    assert_eq!(stepped(&tabs(&["a", "b", "c"], 2), 1), tabs(&["a", "b", "c"], 0));
   }
 
   #[test]
-  fn stepping_before_the_first_tab_stays_put() {
-    assert_eq!(stepped(&tabs(&["a", "b"], 0), -1), tabs(&["a", "b"], 0));
+  fn stepping_before_the_first_tab_shows_the_last() {
+    assert_eq!(stepped(&tabs(&["a", "b", "c"], 0), -1), tabs(&["a", "b", "c"], 2));
   }
 
   #[test]
@@ -626,13 +626,13 @@ mod tests {
   }
 
   #[test]
-  fn moving_the_last_tab_right_stays_put() {
-    assert_eq!(moved(&tabs(&["a", "b"], 1), 1), tabs(&["a", "b"], 1));
+  fn moving_the_last_tab_right_swaps_it_with_the_first() {
+    assert_eq!(moved(&tabs(&["a", "b", "c"], 2), 1), tabs(&["c", "b", "a"], 0));
   }
 
   #[test]
-  fn moving_the_first_tab_left_stays_put() {
-    assert_eq!(moved(&tabs(&["a", "b"], 0), -1), tabs(&["a", "b"], 0));
+  fn moving_the_first_tab_left_swaps_it_with_the_last() {
+    assert_eq!(moved(&tabs(&["a", "b", "c"], 0), -1), tabs(&["c", "b", "a"], 2));
   }
 
   #[test]
