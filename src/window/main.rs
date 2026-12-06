@@ -241,13 +241,13 @@ impl SagaWindow {
         rows,
       };
       if let Some(target) = keyboard_target(&sign_offs) {
-        self.open_dialog(target, None, cx);
+        self.open_dialog(target, cx);
       }
     }
   }
 
-  // A click on a sign-off button, or Ctrl+Enter with no click, opens the dialog for its target.
-  fn open_dialog(&mut self, target: DialogTarget, clicked: Option<bool>, cx: &mut Context<Self>) {
+  // Ctrl+Enter opens the dialog for its target, focused on its affirmative button.
+  fn open_dialog(&mut self, target: DialogTarget, cx: &mut Context<Self>) {
     let busy = match &target {
       DialogTarget::Request { .. } => self.others_pressing.is_some(),
       _ => self.dialog_sign_off(&target).is_some_and(|(tab, _)| self.busy.contains_key(&tab)),
@@ -260,7 +260,7 @@ impl SagaWindow {
       tab,
       accept: sign_off.accept,
     });
-    self.signing = Some((target, opened_focus(clicked), opened));
+    self.signing = Some((target, Focus::Accept, opened));
     self.showing_shortcuts = false;
     cx.notify();
   }
@@ -340,6 +340,26 @@ impl SagaWindow {
       return;
     }
     self.press_with(tab, sign_off, accept, cx);
+    cx.notify();
+  }
+
+  // A header button's click is the sign-off itself, as a row's is, so it runs at once; Ctrl+Enter keeps the dialog.
+  fn press_header(&mut self, accept: bool, cx: &mut Context<Self>) {
+    let Some((tab, sign_off)) = self.shown_sign_off() else { return };
+    if self.busy.contains_key(&tab) {
+      return;
+    }
+    self.press_with(tab, sign_off, accept, cx);
+    cx.notify();
+  }
+
+  fn press_request(&mut self, target: &DialogTarget, accept: bool, cx: &mut Context<Self>) {
+    if self.others_pressing.is_some() {
+      return;
+    }
+    if let Some((project, filed)) = requested(&self.others, target).map(|(project, filed)| (project.clone(), filed.clone())) {
+      self.press_other(project, filed, accept, cx);
+    }
     cx.notify();
   }
 
@@ -579,7 +599,7 @@ impl SagaWindow {
       return None;
     }
     let window = cx.entity();
-    let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.open_dialog(DialogTarget::Header, Some(accept), cx)));
+    let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_header(accept, cx)));
     Some(SignOffButtons {
       rejectable: sign_off.reject.is_some(),
       busy: self.busy.contains_key(&tab),
@@ -674,7 +694,7 @@ impl SagaWindow {
         tool: pressed.tool.clone(),
         id: pressed.id.clone(),
       };
-      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.open_dialog(target.clone(), Some(accept), cx)));
+      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_request(&target, accept, cx)));
       RequestRow {
         tool,
         title: row.filed.title,
