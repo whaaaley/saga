@@ -25,6 +25,12 @@ SIZES = {
   'terminal-window.svg': 14,
   'robot.svg': 14,
   'user.svg': 14,
+  'prohibit.svg': 14,
+  'warning.svg': 18,
+  'hand.svg': 18,
+  'check-circle.svg': 18,
+  'flag-checkered.svg': 18,
+  'x.svg': 14,
 }
 
 STEPS = [0, 0.125, 0.25, 0.375, 0.5, -0.375, -0.25, -0.125]
