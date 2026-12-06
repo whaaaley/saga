@@ -83,3 +83,9 @@ The key is the user's sign-off, so presenting it yourself passes work nobody sig
 
 Keep working while `saga status` exits 1, and stop at 0, when every saga is complete
 Exit 1 means an active step remains, so stopping there leaves the saga unfinished
+
+Expect a completed run, once the user accepts it, to move to `.saga/completed/<name>-<run>/` and its tab to leave the window, running it again with `saga start <name>` and the user's Begin
+The run is kept, not lost, so restarting it is a fresh run rather than a repair
+
+Run `saga status` in a project whose tab does not appear after `saga window` there, reading why it holds no started saga at the current version
+`saga window` exits silently both when it hands the project to a window already open and when nothing qualified, so only the missing tab tells them apart, and status names the refused saga and its reason
