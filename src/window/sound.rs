@@ -30,6 +30,8 @@ pub(crate) struct Seen {
   pub(crate) rounds: Vec<(usize, usize)>,
   // Each active step's number with the findings still open in its latest round.
   pub(crate) open: Vec<(usize, usize)>,
+  // The last chapter whose steps have all passed, as its number and label, or empty before any has.
+  pub(crate) last_done: String,
 }
 
 // One saga run, so a restart under the same name is a different run with its own memory and bell.
@@ -147,6 +149,7 @@ pub(crate) fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
           chapters: chapters_done(status),
           rounds: active_rounds(status),
           open: open_findings(status),
+          last_done: last_done(status),
         }),
         _ => None,
       };
