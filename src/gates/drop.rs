@@ -373,6 +373,19 @@ fn chapter_entries(saga: &Saga, number: usize) -> Option<Vec<usize>> {
   Some((first..end).collect())
 }
 
+// The number `saga status` prints for the chapter holding entry `id`, none once no entry carries it.
+pub(crate) fn chapter_number(saga: &Saga, id: &str) -> Option<usize> {
+  let place = saga.entries.iter().position(|entry| entry.id == id)?;
+  Some(saga.entries[..=place].iter().filter(|entry| entry.group.is_some()).count())
+}
+
+// The number of the chapter a waiting chapter drop of `name` names, as the saga file now orders it.
+pub(crate) fn pending_drop_number(name: &str) -> Option<Result<usize, String>> {
+  let id = pending_drop_chapter(name)?;
+  let found = load(name).ok().and_then(|(saga, _)| chapter_number(&saga, &id));
+  Some(found.ok_or(format!("the chapter drop request of {} is stale: its chapter is gone from the saga", name)))
+}
+
 fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> Outcome {
   let (saga, state) = load(name)?;
   refuse_any(&state)?;
@@ -393,11 +406,13 @@ fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> O
     }
   }
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
-  let mut fields = vec![String::from("drop-chapter"), project, String::from(name), state.run.to_string(), number.to_string(), String::from(reason), config_fingerprint()];
-  fields.extend(places.iter().map(|&place| format!("{} {}", saga.entries[place].id, fingerprint(&saga, place, saga.entries[place].count))));
+  // The chapter's work binds the drop, never its number, which an add or move before it changes.
+  let mut fields = vec![String::from("drop-chapter"), project, String::from(name), state.run.to_string(), String::from(reason), config_fingerprint()];
+  // Each entry's work binds it rather than its id, which a reshape stamps on an entry written without one.
+  fields.extend(places.iter().map(|&place| fingerprint(&saga, place, saga.entries[place].count)));
   let binding = hash_fields(&fields);
   let Some(key) = key else {
-    publish_drop_key(name, &binding, reason, &state.run.to_string(), Some(number))?;
+    publish_drop_key(name, &binding, reason, &state.run.to_string(), Some((number, &ids[0])))?;
     println!("drop of chapter {} of {} waits for the user", number, name);
     print_lines(hint_lines("the user drops it with the window's Drop or keeps it with Keep", &[]));
     return Ok(3);

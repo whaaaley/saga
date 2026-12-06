@@ -10621,6 +10621,44 @@ mod dropping_a_chapter {
   }
 
   #[test]
+  fn a_chapter_drop_request_stands_through_an_add_and_still_drops_its_chapter() {
+    let project = planned(PLAN);
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
+
+    let added = project.saga(&["add", "--saga", "plan", "--before", "4", r#"{ label = "Inserted", goal = "Write inserted", check = { kind = "file", path = "inserted" } }"#]);
+    let run = project.decide(&project.drop_request(), "accept");
+
+    assert_eq!(added.code, 0, "{}", added.text);
+    assert_eq!(run.code, 0, "{}", run.text);
+    let status = project.saga(&["status", "--saga", "plan"]).text;
+    assert!(status.contains("dropped 5. Write last"), "{}", status);
+    assert!(status.contains("locked  4. Write inserted"), "{}", status);
+  }
+
+  #[test]
+  fn a_chapter_drop_request_on_an_entry_with_no_id_stands_through_an_add() {
+    let project = planned(&PLAN.replace("id = \"last\"\n", ""));
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
+
+    project.saga(&["add", "--saga", "plan", "--before", "4", r#"{ label = "Inserted", goal = "Write inserted", check = { kind = "file", path = "inserted" } }"#]);
+    let run = project.decide(&project.drop_request(), "accept");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.saga(&["status", "--saga", "plan"]).text.contains("dropped 5. Write last"));
+  }
+
+  #[test]
+  fn a_chapter_drop_request_stands_through_a_move() {
+    let project = planned(PLAN);
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
+
+    let moved = project.saga(&["move", "--saga", "plan", "4", "--before", "3"]);
+
+    assert_eq!(moved.code, 0, "{}", moved.text);
+    project.drop_request();
+  }
+
+  #[test]
   fn keep_on_a_chapter_drop_request_leaves_the_chapter() {
     let project = planned(PLAN);
     project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);

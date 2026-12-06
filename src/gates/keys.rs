@@ -258,10 +258,10 @@ fn drop_record_path(name: &str) -> String {
 }
 
 // Writes a fresh drop key for `binding`, of the whole saga or of one chapter, replacing any earlier request, so only
-// the drop the window shows runs.
-pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapter: Option<usize>) -> Result<(), String> {
+// the drop the window shows runs; a chapter is recorded by its first entry's id, so a reorder never retargets it.
+pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapter: Option<(usize, &str)>) -> Result<(), String> {
   let (bound, kind, title) = match chapter {
-    Some(chapter) => (format!("{}\n{}\n{}\n{}", binding, reason, run, chapter), "drop-chapter", format!("{}: drop chapter {}", name, chapter)),
+    Some((number, id)) => (format!("{}\n{}\n{}\n{}", binding, reason, run, id), "drop-chapter", format!("{}: drop chapter {}", name, number)),
     None => (format!("{}\n{}\n{}", binding, reason, run), "drop", format!("{}: drop", name)),
   };
   let asking = Asking {
@@ -279,7 +279,18 @@ fn pending_drop_line(name: &str, line: usize) -> Option<String> {
   body.lines().nth(line).map(String::from)
 }
 
-// The chapter a waiting drop request names, none for a drop of the whole saga.
+// Moves a waiting chapter drop to the id a reshape stamped on its chapter's entry, so the request still names it.
+pub(crate) fn restamp_drop_chapter(name: &str, stamped: &[(String, String)]) -> Result<(), String> {
+  let Some(id) = pending_drop_chapter(name) else { return Ok(()) };
+  let Some((_, stamp)) = stamped.iter().find(|(position, _)| *position == id) else { return Ok(()) };
+  let path = drop_record_path(name);
+  let body = unseal(Sealed::Drop, name, &fs::read(&path).map_err(|error| format!("cannot read {}: {}", path, error))?)?;
+  let mut lines: Vec<String> = body.lines().map(String::from).collect();
+  lines[4] = stamp.clone();
+  write_file(&path, &sealed(Sealed::Drop, name, &format!("{}\n", lines.join("\n")))?)
+}
+
+// The first entry id of the chapter a waiting drop request names, none for a drop of the whole saga.
 pub(crate) fn pending_drop_chapter(name: &str) -> Option<String> {
   pending_drop_line(name, 4)
 }

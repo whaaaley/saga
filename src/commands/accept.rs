@@ -97,7 +97,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
   let binding = match proposed {
     Proposal::Clean => {
       if let Some(reason) = pending_drop_reason(&name) {
-        match pending_drop_chapter(&name) {
+        match pending_drop_number(&name).transpose()? {
           Some(chapter) => println!("chapter drop requested: {}: {}", chapter, reason),
           None => println!("drop requested: {}", reason),
         }
