@@ -437,7 +437,10 @@ pub(crate) fn pause(saga: &Saga, state: State, active: Active) -> State {
   let rest: Vec<Active> = actives(&state).into_iter().filter(|other| other.entry != active.entry).collect();
   let mut paused = state.paused.clone();
   paused.push(active);
-  open_next(saga, with_actives(State { paused, ..state }, rest))
+  let kept = with_actives(State { paused, ..state }, rest);
+  // Another entry still active becomes the one worked on, since `open_next` takes its primary as finished and drops it.
+  let Some(worked) = primary(&kept) else { return open_next(saga, kept) };
+  with_primary(saga, cleared(kept), Some(worked))
 }
 
 // Opens the step set aside behind the held step `id` passed at `inner`, if one waits on it, as the step worked on when
