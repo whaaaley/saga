@@ -211,6 +211,10 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     move_slot(&name, &held_slot(old), &held_slot(new));
   }
   write_state(&name, &restamped)?;
+  // A held step's request title names its number, which the edit may have moved.
+  if let Err(problem) = repair_keys(&name, restamped) {
+    warn(problem);
+  }
   Ok(0)
 }
 

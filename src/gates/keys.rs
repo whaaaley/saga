@@ -159,10 +159,9 @@ pub(crate) fn held_slot(held: &Held) -> String {
 // Files a fresh sign-off request for a held chapter and only then stores its key's hash in the record, so the state
 // never names a key no file carries.
 pub(crate) fn publish_key(name: &str, saga: &Saga, held: &mut Held) -> bool {
-  let index = held_index(saga, held);
   let asking = Asking {
     kind: "sign-off",
-    title: format!("{}: step {}. {}", name, index + 1, saga.chapter.get(index).map(|chapter| chapter.goal.clone()).unwrap_or_default()),
+    title: held_title(name, saga, held),
     detail: held.reason.clone(),
     binding: &held.work.clone(),
   };
@@ -176,6 +175,17 @@ pub(crate) fn publish_key(name: &str, saga: &Saga, held: &mut Held) -> bool {
       false
     }
   }
+}
+
+// The window finds a held step's request by the number its title names, so the title follows the step's current number.
+fn held_title(name: &str, saga: &Saga, held: &Held) -> String {
+  let index = held_index(saga, held);
+  format!("{}: step {}. {}", name, index + 1, saga.chapter.get(index).map(|chapter| chapter.goal.clone()).unwrap_or_default())
+}
+
+fn titled(name: &str, saga: &Saga, held: &Held) -> bool {
+  let title = held_title(name, saga, held);
+  filed_requests().iter().any(|(_, file)| file.saga == name && file.slot == held_slot(held) && file.title == title)
 }
 
 pub(crate) fn key_matches(name: &str, held: &Held) -> bool {
@@ -210,7 +220,7 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
   let mut changed = false;
   let mut failed = false;
   for record in held.iter_mut() {
-    if retrying.contains(&(record.id.clone(), record.inner)) || key_matches(name, record) {
+    if retrying.contains(&(record.id.clone(), record.inner)) || (key_matches(name, record) && titled(name, &saga, record)) {
       continue;
     }
     if record.work.is_empty()

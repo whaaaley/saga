@@ -2544,6 +2544,28 @@ mod reorganize {
   }
 
   #[test]
+  fn add_before_a_held_step_renames_its_sign_off_request_to_its_new_number() {
+    let project = Project::new();
+    project.write("first.txt", "");
+    project.write(
+      "chapters/signed.toml",
+      "version = 1\nname = \"Signed\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Then this\"\ncheck = { kind = \"file\", path = \"first.txt\" }\n",
+    );
+    project.write(
+      "sagas/held.toml",
+      "version = 1\nname = \"Held\"\n\n[[step]]\ngoal = \"First\"\ncheck = { kind = \"file\", path = \"first.txt\" }\n\n[[step]]\nsaga = \"signed\"\n",
+    );
+    project.saga(&["start", "held"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.request("sign-off", "held: step 2. Sign it");
+
+    let run = project.saga(&["add", "--saga", "held", "--before", "2", r#"{ goal = "Inserted", check = { kind = "file", path = "first.txt" } }"#]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    project.request("sign-off", "held: step 3. Sign it");
+  }
+
+  #[test]
   fn add_gives_every_top_level_entry_an_id_and_keeps_comments() {
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
