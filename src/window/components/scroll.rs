@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 // Chromium settles a wheel notch in about 150ms.
 const WHEEL_TIME: Duration = Duration::from_millis(150);
 const FOLLOW_TIME: Duration = Duration::from_millis(300);
+// How many times as far a notch glides with Alt held, as in VS Code and Zed.
+pub const FAST_SCROLL: f32 = 5.;
 // The share of the view's height, from its top, that the gradient covers.
 pub const FADE_SHARE: f32 = 0.25;
 // How far the content scrolls before the gradient shows in full, so it fades out over the last of the way back to the top.
@@ -49,6 +51,11 @@ pub struct Scroll {
 // The gradient's strength at a scroll distance: none at the top, rising evenly to full at the fade distance.
 fn fade_strength(scrolled: f32) -> f32 {
   (scrolled / FADE_DISTANCE).clamp(0., 1.)
+}
+
+// The distance one notch glides, `FAST_SCROLL` times as far with Alt held.
+fn notch(delta: f32, alt: bool) -> f32 {
+  if alt { delta * FAST_SCROLL } else { delta }
 }
 
 // Fast at first and settling softly, the curve Chromium's smooth scroll approximates.
@@ -121,14 +128,14 @@ impl Scroll {
     let Track::Div(handle) = &self.track else { return div() };
     let wheel = self.wheel();
     let content = content.id(ElementId::Name(id.to_string().into())).overflow_y_scroll().track_scroll(handle);
-    self.overlaid(content.on_scroll(move |event: &ScrollEvent, window, cx| wheel(event.delta.precise(), window, cx)))
+    self.overlaid(content.on_scroll(move |event: &ScrollEvent, window, cx| wheel(event.delta.precise(), event.modifiers.alt, window, cx)))
   }
 
   // Wraps `list` as `area` wraps a `div`, its wheel notches gliding the same way.
   pub fn list_area(&self, list: List) -> Div {
     let wheel = self.wheel();
     let list = list.size_full();
-    self.overlaid(div().size_full().on_scroll(move |event: &ScrollEvent, window, cx| wheel(event.delta.precise(), window, cx)).child(list))
+    self.overlaid(div().size_full().on_scroll(move |event: &ScrollEvent, window, cx| wheel(event.delta.precise(), event.modifiers.alt, window, cx)).child(list))
   }
 
   fn overlaid(&self, content: impl gpui::IntoElement) -> Div {
@@ -198,11 +205,11 @@ impl Scroll {
 
   // GPUI's own scroll listener runs first and has already moved the whole notch, so this puts the
   // content back where the last frame showed it, before anything draws, and glides by that much.
-  fn wheel(&self) -> impl Fn(bool, &mut Window, &mut App) + 'static {
+  fn wheel(&self) -> impl Fn(bool, bool, &mut Window, &mut App) + 'static {
     // Each render builds a new listener, so this is the distance the last frame showed.
     self.shown.set(Some(self.scrolled()));
     let scroll = self.clone();
-    move |precise, window, _| {
+    move |precise, alt, window, _| {
       // A trackpad scrolls by itself, so it ends any glide that would carry on over it.
       if precise {
         scroll.glide.set(None);
@@ -214,7 +221,7 @@ impl Scroll {
         Some(shown) => shown,
         None => jumped,
       };
-      let delta = jumped - shown;
+      let delta = notch(jumped - shown, alt);
       if delta == 0. {
         return;
       }
@@ -237,6 +244,16 @@ impl Scroll {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_notch_with_alt_held_glides_fast_scroll_times_as_far() {
+    assert_eq!(notch(40., true), 40. * FAST_SCROLL);
+  }
+
+  #[test]
+  fn a_notch_without_alt_glides_its_own_distance() {
+    assert_eq!(notch(40., false), 40.);
+  }
 
   #[test]
   fn the_gradient_is_gone_at_the_top() {
