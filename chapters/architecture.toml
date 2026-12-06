@@ -1,0 +1,43 @@
+version = 1
+name = "Architecture"
+
+[[step]]
+label = "Draw the architecture"
+goal = "Add an Architecture section to PLAN.md drawing the code as it is today: a module map of the CLI and the window naming each domain and what it owns, and a sequence diagram for each state flow, start and begin, advance through a check gate, review through the reviewer's unlock, a user sign-off in the window, and a saga or chapter drop, each drawn with the sequence-diagram skill"
+# Why: a diagram of the code as it stands shows where a flow's logic is spread before anyone decides where it should live.
+check = { kind = "command", run = "test PLAN.md -nt \"$SAGA_STATE\" && grep -q '^## Architecture' PLAN.md" }
+
+[[step]]
+goal = "Review the diagrams with the reviewer agent against the code, so each box and arrow names real code and no flow is missing, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a diagram that disagrees with the code misleads every critique built on it.
+check = { kind = "agent" }
+
+[[step]]
+label = "Critique the architecture"
+goal = "Critique the diagrams and redraw them as the architecture should be: one owner per concern, such as a progression domain holding every rule that moves a run forward, each move from today's shape listed with the decision it records and what it rejected"
+# Why: the target is settled on paper, where moving a box costs nothing, before any code moves.
+check = { kind = "command", run = "test PLAN.md -nt \"$SAGA_STATE\" && grep -q '^## Architecture' PLAN.md" }
+
+[[step]]
+goal = "Review the target architecture with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches a move that splits one concern or breaks a flow the old shape kept whole.
+check = { kind = "agent" }
+
+[[step]]
+goal = "The user signs off the target architecture diagrams"
+# Why: the architecture is the user's call, and the code moves only toward a shape they accepted.
+check = { kind = "user" }
+
+[[step]]
+label = "Align the code"
+goal = "Move the code to the target architecture, changing no behavior, until format, lint and tests pass with every test unchanged"
+# Why: a move that also changes behavior cannot be reviewed as a move.
+check = { kind = "command", run = "scripts/check lint && scripts/check test" }
+
+[[step]]
+goal = "Review the moved code with the reviewer agent against the target diagrams, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader checks each flow now runs through the owner the diagram gives it.
+check = { kind = "agent" }
+
+[[step]]
+saga = "commit"
