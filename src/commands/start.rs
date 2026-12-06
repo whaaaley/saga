@@ -55,10 +55,10 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   }
   // The begin key goes out before the state naming the run, so a waiting run always has a key the user can press.
   let keyed = refresh_begin_key(&name, &saga, &fresh);
-  write_state(&name, &fresh)?;
   if replacing {
-    record(&name, &[format!("Saga restarted: {}", name)]);
+    record(&[format!("Saga restarted: {}", name)]);
   }
+  write_state(&name, &fresh)?;
   print_saga(&saga, &fresh, &name)?;
   if keyed.is_err() {
     return Err(String::from(NO_KEY_FOLDER));
@@ -82,10 +82,13 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Outcome {
   let begun = State { waiting: false, config, ..stored };
   // A saga opening on a user gate holds it in the one write that begins the run.
   let (state, held_steps, published) = hold_user_gates(name, &saga, open_next(&saga, begun));
+  if !held_steps.is_empty() {
+    record(&held_events(&held_steps));
+  }
   write_state(name, &state)?;
   retire_begin_key(name);
   println!("begun {}", name);
-  report_holds(name, &held_steps);
+  report_holds(&held_steps);
   if lifecycle(&state) == Lifecycle::Complete {
     print_saga(&saga, &state, name)?;
   } else {

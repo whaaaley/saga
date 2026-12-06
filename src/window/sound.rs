@@ -1,35 +1,13 @@
 use crate::*;
 
-// Only the latest round counts, since an earlier round's findings are kept as they were left.
-pub(crate) fn open_findings(status: &Status) -> Vec<(usize, usize)> {
-  let latest = |line: &ChapterLine| {
-    let start = line.steps.iter().rposition(|step| step.label == StepLabel::Round).unwrap_or(0);
-    line.steps[start..].iter().filter(|step| step.label == StepLabel::Open).count()
-  };
-  status.chapters.iter().filter(|line| line.label == Label::Active).map(|line| (line.number, latest(line))).collect()
-}
-
-// Whether a step active in both polls had open findings and now has none.
-pub(crate) fn findings_cleared(before: &[(usize, usize)], now: &[(usize, usize)]) -> bool {
-  now.iter().any(|(number, open)| *open == 0 && before.iter().any(|(was, earlier)| was == number && *earlier > 0))
-}
-
-// Whether a step active in both polls is on a later review round now.
-pub(crate) fn rounds_rose(before: &[(usize, usize)], now: &[(usize, usize)]) -> bool {
-  now.iter().any(|(number, round)| before.iter().any(|(was, earlier)| was == number && round > earlier))
-}
-
 // What a poll last read whole of one saga run.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Seen {
   pub(crate) lifecycle: Lifecycle,
   pub(crate) passed: usize,
   pub(crate) held: usize,
-  // Chapters whose steps have all passed, and each active step's number with its review round.
+  // Chapters whose steps have all passed.
   pub(crate) chapters: usize,
-  pub(crate) rounds: Vec<(usize, usize)>,
-  // Each active step's number with the findings still open in its latest round.
-  pub(crate) open: Vec<(usize, usize)>,
   // The last chapter whose steps have all passed, as its number and label, or empty before any has.
   pub(crate) last_done: String,
 }
@@ -45,6 +23,8 @@ pub(crate) struct RunKey {
 pub(crate) struct Notices {
   pub(crate) seen: HashMap<RunKey, Seen>,
   pub(crate) bells: HashSet<RunKey>,
+  // The number of the last event heard of each run.
+  pub(crate) cursors: HashMap<RunKey, u64>,
 }
 
 // Listed weakest first, since a poll plays only its strongest cue, so two sounds never overlap.
@@ -60,9 +40,10 @@ pub(crate) enum Ding {
 // read that failed or exited 2.
 pub(crate) type ProjectPoll = (PathBuf, Option<Vec<(RunKey, Option<Seen>)>>);
 
-pub(crate) fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&SagaTab>) -> (Notices, Vec<Ding>) {
+// The memory a poll leaves: each run read whole, and a bell for each run it read complete after remembering it unfinished,
+// unless its tab is shown.
+pub(crate) fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&SagaTab>) -> Notices {
   let mut found = notices.clone();
-  let mut dings = Vec::new();
   for (project, runs) in polls {
     let Some(runs) = runs else { continue };
     let listed: HashSet<&RunKey> = runs.iter().map(|(key, _)| key).collect();
@@ -70,26 +51,87 @@ pub(crate) fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&S
     found.bells.retain(|key| key.tab.project != *project || listed.contains(key));
     for (key, read) in runs {
       let Some(now) = read else { continue };
-      if let Some(before) = found.seen.get(key) {
-        if before.lifecycle != Lifecycle::Complete && now.lifecycle == Lifecycle::Complete {
-          dings.push(Ding::Saga);
-          if shown != Some(&key.tab) {
-            found.bells.insert(key.clone());
-          }
-        } else if now.lifecycle == Lifecycle::Complete {
-        } else if now.chapters > before.chapters {
-          dings.push(Ding::Chapter);
-        } else if now.passed > before.passed || rounds_rose(&before.rounds, &now.rounds) || findings_cleared(&before.open, &now.open) {
-          dings.push(Ding::Step);
-        }
-        if now.held > before.held {
-          dings.push(Ding::Held);
-        }
+      let finished = found.seen.get(key).is_some_and(|before| before.lifecycle != Lifecycle::Complete && now.lifecycle == Lifecycle::Complete);
+      if finished && shown != Some(&key.tab) {
+        found.bells.insert(key.clone());
       }
       found.seen.insert(key.clone(), now.clone());
     }
   }
-  (found, dings.into_iter().max().into_iter().collect())
+  found
+}
+
+// One run and its events read this poll, or `None` for a read that failed, exited 2 or was malformed.
+pub(crate) type EventsRead = (RunKey, Option<Vec<(u64, String)>>);
+
+// One project's events poll: `None` when its `saga list` failed, else each listed run's events read.
+pub(crate) type HeardPoll = (PathBuf, Option<Vec<EventsRead>>);
+
+// One run's events from `saga status --events-after`, each `<seq> <event>`, or `None` when any line is not that shape.
+pub(crate) fn parsed_events(text: &str) -> Option<Vec<(u64, String)>> {
+  text.lines().map(|line| line.split_once(' ').and_then(|(seq, event)| Some((seq.parse().ok()?, String::from(event))))).collect()
+}
+
+// The events an `--events-after` read gave, which exits as `saga status` does, 0, 1 or 3 by the run's lifecycle, or `None`
+// for one that failed or refused.
+pub(crate) fn events_read(read: Run) -> Option<Vec<(u64, String)>> {
+  match read {
+    Run::Exited { code: 0 | 1 | 3, stdout, .. } => parsed_events(&stdout),
+    _ => None,
+  }
+}
+
+// The sound one event makes, if any.
+pub(crate) fn event_ding(event: &str) -> Option<Ding> {
+  if event == "Saga complete" {
+    return Some(Ding::Saga);
+  }
+  let step = event.strip_prefix("Step ").and_then(|rest| rest.split_once(' ')).map(|(_, rest)| rest);
+  if step.is_some_and(|rest| rest.starts_with("held: ")) {
+    return Some(Ding::Held);
+  }
+  if event.starts_with("Chapter ") && event.contains(" passed: ") {
+    return Some(Ding::Chapter);
+  }
+  let stepped = step.is_some_and(|rest| rest.starts_with("passed: "));
+  if stepped || event.starts_with("Review rejected on step ") || event.starts_with("Findings cleared on step ") {
+    return Some(Ding::Step);
+  }
+  None
+}
+
+// Each listed run's events read this poll, `None` for a read that failed, exited 2 or was malformed: a run first seen
+// starts its cursor at its last event and plays nothing, a known run plays the strongest of its new events, and a failed
+// read keeps the cursor, so the next good read hears what was missed. One sound at most comes from the whole poll.
+pub(crate) fn listened(notices: &Notices, polls: &[HeardPoll]) -> (Notices, Option<Ding>) {
+  let mut found = notices.clone();
+  let mut ding = None;
+  for (project, reads) in polls {
+    // A failed `saga list` confirms nothing gone, so only a listing read whole forgets a run it no longer lists.
+    let Some(reads) = reads else { continue };
+    found.cursors.retain(|key, _| key.tab.project != *project || reads.iter().any(|(read, _)| read == key));
+    let (heard, sounded) = listened_project(&found, reads);
+    found = heard;
+    ding = ding.max(sounded);
+  }
+  (found, ding)
+}
+
+// One listed project's runs and their events, as `listened` reads them.
+fn listened_project(notices: &Notices, reads: &[EventsRead]) -> (Notices, Option<Ding>) {
+  let mut found = notices.clone();
+  let mut ding = None;
+  for (key, read) in reads {
+    let Some(events) = read else { continue };
+    let last = events.iter().map(|(seq, _)| *seq).max().unwrap_or_default();
+    if let Some(cursor) = found.cursors.get(key) {
+      let heard = events.iter().filter(|(seq, _)| seq > cursor).filter_map(|(_, event)| event_ding(event)).max();
+      ding = ding.max(heard);
+    }
+    let cursor = found.cursors.get(key).copied().unwrap_or_default().max(last);
+    found.cursors.insert(key.clone(), cursor);
+  }
+  (found, ding)
 }
 
 pub(crate) fn acknowledged(notices: &Notices, shown: &SagaTab) -> Notices {
@@ -141,8 +183,6 @@ pub(crate) fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
         passed: passed_count(status),
         held: held_count(status),
         chapters: chapters_done(status),
-        rounds: active_rounds(status),
-        open: open_findings(status),
         last_done: last_done(status),
       }),
       _ => None,
@@ -177,55 +217,141 @@ mod tests {
 
   #[test]
   fn a_run_first_seen_complete_plays_nothing_and_shows_no_bell() {
-    let (found, dings) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), None);
-
-    assert_eq!(dings, Vec::new());
+    let found = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), None);
     assert!(!rings(&found, &pressed_tab()));
   }
 
   #[test]
   fn a_run_completing_on_its_shown_tab_dings_without_a_bell() {
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 0))]), None);
+    let known = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 0))]), None);
 
-    let (found, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), Some(&pressed_tab()));
-
-    assert_eq!(dings, vec![Ding::Saga]);
+    let found = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), Some(&pressed_tab()));
     assert!(!rings(&found, &pressed_tab()));
   }
 
+  // A poll of each run's project listed whole, holding those runs' events reads.
+  fn heard_in(reads: &[EventsRead]) -> Vec<HeardPoll> {
+    let mut polls: Vec<HeardPoll> = Vec::new();
+    for read in reads {
+      match polls.iter_mut().find(|(project, _)| *project == read.0.tab.project) {
+        Some((_, Some(listed))) => listed.push(read.clone()),
+        _ => polls.push((read.0.tab.project.clone(), Some(vec![read.clone()]))),
+      }
+    }
+    polls
+  }
+
+  fn events(lines: &[(u64, &str)]) -> Option<Vec<(u64, String)>> {
+    Some(lines.iter().map(|(seq, event)| (*seq, String::from(*event))).collect())
+  }
+
   #[test]
-  fn a_chapter_passing_as_a_step_is_held_in_one_poll_plays_the_held_sound_alone() {
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 2, 0))]), None);
-    let held = Seen {
-      chapters: 1,
-      ..seen(Lifecycle::Held, 3, 1).unwrap_or_else(|| unreachable!())
+  fn events_read_as_their_numbers_and_text() {
+    assert_eq!(parsed_events("2 Step 2 passed: Write it\n3 Saga complete\n"), events(&[(2, "Step 2 passed: Write it"), (3, "Saga complete")]));
+  }
+
+  #[test]
+  fn an_events_read_of_a_run_in_progress_or_held_gives_its_events() {
+    let read = |code: i32| {
+      events_read(Run::Exited {
+        code,
+        stdout: String::from("1 Step 1 passed: Write\n"),
+        stderr: String::new(),
+      })
     };
 
-    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), Some(held))]), None);
-
-    assert_eq!(dings, vec![Ding::Held]);
+    assert_eq!([read(1), read(3), read(2)], [events(&[(1, "Step 1 passed: Write")]), events(&[(1, "Step 1 passed: Write")]), None]);
   }
 
   #[test]
-  fn one_saga_completing_as_another_passes_a_step_in_one_poll_plays_the_saga_sound_alone() {
+  fn an_events_read_with_a_line_lacking_its_number_is_malformed() {
+    assert_eq!(parsed_events("Step 2 passed: Write it\n"), None);
+  }
+
+  #[test]
+  fn each_event_kind_makes_its_sound() {
+    let kinds = [
+      "Saga complete",
+      "Step 3 held: Sign it",
+      "Chapter 2 passed: Build",
+      "Step 3 passed: Write",
+      "Review rejected on step 3: 1. one",
+      "Findings cleared on step 3",
+      "Saga restarted: plan",
+    ];
+    let dings: Vec<Option<Ding>> = kinds.iter().map(|event| event_ding(event)).collect();
+    assert_eq!(dings, vec![Some(Ding::Saga), Some(Ding::Held), Some(Ding::Chapter), Some(Ding::Step), Some(Ding::Step), Some(Ding::Step), None]);
+  }
+
+  #[test]
+  fn a_run_first_heard_starts_at_its_last_event_and_plays_nothing() {
+    let (found, ding) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write"), (2, "Saga complete")]))]));
+
+    assert_eq!((found.cursors.get(&plan_run(7)).copied(), ding), (Some(2), None));
+  }
+
+  #[test]
+  fn a_known_run_plays_the_strongest_of_its_new_events_and_moves_its_cursor() {
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+
+    let (found, ding) = listened(&known, &heard_in(&[(plan_run(7), events(&[(2, "Step 2 passed: Test"), (3, "Step 3 held: Sign")]))]));
+
+    assert_eq!((found.cursors.get(&plan_run(7)).copied(), ding), (Some(3), Some(Ding::Held)));
+  }
+
+  #[test]
+  fn a_failed_events_read_keeps_the_cursor_so_the_next_read_hears_what_was_missed() {
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (kept, silent) = listened(&known, &heard_in(&[(plan_run(7), None)]));
+
+    let (_, ding) = listened(&kept, &heard_in(&[(plan_run(7), events(&[(2, "Saga complete")]))]));
+
+    assert_eq!((kept.cursors, silent, ding), (known.cursors, None, Some(Ding::Saga)));
+  }
+
+  #[test]
+  fn a_failed_listing_keeps_its_runs_cursors() {
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+
+    let (kept, _) = listened(&known, &[(pressed_tab().project, None)]);
+
+    assert_eq!(kept.cursors, known.cursors);
+  }
+
+  #[test]
+  fn a_run_gone_from_a_listing_read_whole_is_forgotten() {
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+
+    let (found, _) = listened(&known, &[(pressed_tab().project, Some(Vec::new()))]);
+
+    assert!(found.cursors.is_empty());
+  }
+
+  #[test]
+  fn a_failed_first_read_leaves_the_run_unseen() {
+    let (found, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), None)]));
+
+    assert!(!found.cursors.contains_key(&plan_run(7)));
+  }
+
+  #[test]
+  fn a_restarted_run_is_a_first_sighting_and_its_old_cursor_goes() {
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+
+    let (found, ding) = listened(&known, &heard_in(&[(plan_run(8), events(&[(1, "Saga restarted: plan"), (2, "Saga complete")]))]));
+
+    assert_eq!((found.cursors.get(&plan_run(8)).copied(), found.cursors.contains_key(&plan_run(7)), ding), (Some(2), false, None));
+  }
+
+  #[test]
+  fn two_runs_sounding_in_one_poll_play_the_strongest_once() {
     let other = RunKey { tab: tab("/a", "other"), run: 3 };
-    let before = listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 1, 0)), (other.clone(), seen(Lifecycle::InProgress, 1, 0))]);
-    let (known, _) = noticed(&Notices::default(), &before, None);
+    let first = [(plan_run(7), events(&[(1, "Step 1 passed: Write")])), (other.clone(), events(&[(1, "Step 1 passed: Write")]))];
+    let (known, _) = listened(&Notices::default(), &heard_in(&first));
 
-    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 2, 0)), (other, seen(Lifecycle::InProgress, 2, 0))]), None);
+    let (_, ding) = listened(&known, &heard_in(&[(plan_run(7), events(&[(2, "Chapter 1 passed: Build")])), (other, events(&[(2, "Step 2 passed: Test")]))]));
 
-    assert_eq!(dings, vec![Ding::Saga]);
-  }
-
-  #[test]
-  fn two_sagas_in_two_projects_completing_in_one_poll_play_the_saga_sound_once() {
-    let other = RunKey { tab: tab("/b", "other"), run: 3 };
-    let poll = |plan: Option<Seen>, theirs: Option<Seen>| vec![(PathBuf::from("/a"), Some(vec![(plan_run(7), plan)])), (PathBuf::from("/b"), Some(vec![(other.clone(), theirs)]))];
-    let (known, _) = noticed(&Notices::default(), &poll(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 1, 0)), None);
-
-    let (_, dings) = noticed(&known, &poll(seen(Lifecycle::Complete, 2, 0), seen(Lifecycle::Complete, 2, 0)), None);
-
-    assert_eq!(dings, vec![Ding::Saga]);
+    assert_eq!(ding, Some(Ding::Chapter));
   }
 
   #[test]
@@ -239,164 +365,33 @@ mod tests {
   }
 
   #[test]
-  fn a_restarted_run_already_complete_is_a_first_sighting() {
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 0))]), None);
-
-    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(8), seen(Lifecycle::Complete, 0, 0))]), None);
-
-    assert_eq!(dings, Vec::new());
-  }
-
-  #[test]
   fn a_failed_list_keeps_what_its_project_s_runs_remembered() {
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 0, 2))]), None);
+    let known = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 0, 2))]), None);
 
-    let (found, _) = noticed(&known, &[(PathBuf::from("/a"), None)], None);
+    let found = noticed(&known, &[(PathBuf::from("/a"), None)], None);
 
     assert_eq!(found, known);
   }
 
   #[test]
   fn a_failed_read_keeps_what_its_run_remembered() {
-    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 0, 2))]), None);
+    let known = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 0, 2))]), None);
 
-    let (found, dings) = noticed(&known, &listing_of(vec![(plan_run(7), None)]), None);
+    let found = noticed(&known, &listing_of(vec![(plan_run(7), None)]), None);
 
-    assert_eq!((found, dings), (known, Vec::new()));
+    assert_eq!(found, known);
   }
 
   #[test]
   fn showing_one_tab_leaves_another_tab_s_bell() {
     let other = RunKey { tab: tab("/a", "other"), run: 3 };
     let both = listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 0)), (other.clone(), seen(Lifecycle::InProgress, 0, 0))]);
-    let (known, _) = noticed(&Notices::default(), &both, None);
-    let (ringing, _) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0)), (other, seen(Lifecycle::Complete, 0, 0))]), None);
+    let known = noticed(&Notices::default(), &both, None);
+    let ringing = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0)), (other, seen(Lifecycle::Complete, 0, 0))]), None);
 
     let found = acknowledged(&ringing, &pressed_tab());
 
     assert!(rings(&found, &tab("/a", "other")));
-  }
-
-  #[test]
-  fn a_step_passing_inside_a_chapter_between_two_polls_dings_step() {
-    let (known, _) = noticed(&Notices::default(), &poll_of("Saga\n  passed  1. Write it\n  active  2. Show it\n  locked  3. Ship it\n"), None);
-
-    let (_, dings) = noticed(&known, &poll_of("Saga\n  passed  1. Write it\n  passed  2. Show it\n  active  3. Ship it\n"), None);
-
-    assert_eq!(dings, vec![Ding::Step]);
-  }
-
-  #[test]
-  fn resolving_a_rounds_last_open_finding_dings_step() {
-    let (known, _) = noticed(&Notices::default(), &poll_of(ROUND_ONE_FIXED), None);
-
-    let (_, dings) = noticed(&known, &poll_of(ROUND_FIXED), None);
-
-    assert_eq!(dings, vec![Ding::Step]);
-  }
-
-  #[test]
-  fn resolving_a_finding_while_others_stay_open_plays_nothing() {
-    let (known, _) = noticed(&Notices::default(), &poll_of(ROUND_OPEN), None);
-
-    let (_, dings) = noticed(&known, &poll_of(ROUND_ONE_FIXED), None);
-
-    assert_eq!(dings, Vec::new());
-  }
-
-  #[test]
-  fn an_earlier_rounds_open_finding_does_not_hold_back_the_ding() {
-    let before = "Saga\n  active  1. Review it  round 2\n    round 1\n    open    1. a.rs:1: kept\n    round 2\n    open    1. a.rs:2: live\n";
-    let after = "Saga\n  active  1. Review it  round 2\n    round 1\n    open    1. a.rs:1: kept\n    round 2\n    fixed   1. a.rs:2: live\n";
-    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
-
-    let (_, dings) = noticed(&known, &poll_of(after), None);
-
-    assert_eq!(dings, vec![Ding::Step]);
-  }
-
-  #[test]
-  fn one_of_two_active_steps_clearing_its_findings_dings_while_the_other_has_some() {
-    let before = "Saga\n  active  1. Review one\n    round 1\n    open    1. a.rs:1: first\n  active  2. Review two\n    round 1\n    open    1. b.rs:1: second\n";
-    let after = "Saga\n  active  1. Review one\n    round 1\n    fixed   1. a.rs:1: first\n  active  2. Review two\n    round 1\n    open    1. b.rs:1: second\n";
-    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
-
-    let (_, dings) = noticed(&known, &poll_of(after), None);
-
-    assert_eq!(dings, vec![Ding::Step]);
-  }
-
-  #[test]
-  fn the_last_step_of_a_chapter_passing_dings_chapter_alone() {
-    let before = "Saga\nchapter 1: first\n  passed  1. Write it\n  active  2. Show it\nchapter 2: second\n  locked  3. Ship it\n";
-    let after = "Saga\nchapter 1: first\n  passed  1. Write it\n  passed  2. Show it\nchapter 2: second\n  active  3. Ship it\n";
-    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
-
-    let (_, dings) = noticed(&known, &poll_of(after), None);
-
-    assert_eq!(dings, vec![Ding::Chapter]);
-  }
-
-  #[test]
-  fn the_unlabeled_steps_before_a_label_finishing_ding_chapter() {
-    let before = "Saga\n  active  1. Write it\nchapter 1: later\n  locked  2. Ship it\n";
-    let after = "Saga\n  passed  1. Write it\nchapter 1: later\n  active  2. Ship it\n";
-    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
-
-    let (_, dings) = noticed(&known, &poll_of(after), None);
-
-    assert_eq!(dings, vec![Ding::Chapter]);
-  }
-
-  #[test]
-  fn the_last_step_finishing_its_chapter_and_the_saga_dings_saga_alone() {
-    let before = "Saga\nchapter 1: first\n  passed  1. Write it\nchapter 2: second\n  active  2. Ship it\n";
-    let after = "Saga\nchapter 1: first\n  passed  1. Write it\nchapter 2: second\n  passed  2. Ship it\n";
-    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
-
-    let (_, dings) = noticed(&known, &poll_reading(after, true), None);
-
-    assert_eq!(dings, vec![Ding::Saga]);
-  }
-
-  #[test]
-  fn a_round_ending_on_the_second_of_two_active_steps_dings_step() {
-    let before = "Saga\n  active  1. Review this (round 2)\n  active  2. Review that (round 2)\n";
-    let after = "Saga\n  active  1. Review this (round 2)\n  active  2. Review that (round 3)\n";
-    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
-
-    let (_, dings) = noticed(&known, &poll_of(after), None);
-
-    assert_eq!(dings, vec![Ding::Step]);
-  }
-
-  #[test]
-  fn a_held_step_superseded_finishes_no_chapter() {
-    let before = "Saga\nchapter 1: first\n  passed  1. Write it\n  held    2. Show it\nchapter 2: second\n  active  3. Fix it\n  locked  4. Ship it\n";
-    let after = "Saga\nchapter 1: first\n  passed  1. Write it\n  superseded 2. Show it (by 3)\nchapter 2: second\n  passed  3. Fix it\n  locked  4. Ship it\n";
-    let (known, _) = noticed(&Notices::default(), &poll_of(before), None);
-
-    let (_, dings) = noticed(&known, &poll_of(after), None);
-
-    assert_eq!(dings, vec![Ding::Step]);
-  }
-
-  #[test]
-  fn a_review_round_ending_on_the_active_step_dings_step() {
-    let (known, _) = noticed(&Notices::default(), &poll_of("Saga\n  passed  1. Write it\n  active  2. Review it (round 2)\n"), None);
-
-    let (_, dings) = noticed(&known, &poll_of("Saga\n  passed  1. Write it\n  active  2. Review it (round 3)\n"), None);
-
-    assert_eq!(dings, vec![Ding::Step]);
-  }
-
-  #[test]
-  fn a_round_count_reset_by_another_step_becoming_active_plays_nothing_for_the_round() {
-    let (known, _) = noticed(&Notices::default(), &poll_of("Saga\n  active  1. Review it (round 2)\n  locked  2. Review that\n"), None);
-
-    let (_, dings) = noticed(&known, &poll_of("Saga\n  held    1. Review it (2 rounds)\n  active  2. Review that (round 3)\n"), None);
-
-    assert_eq!(dings, vec![Ding::Held]);
   }
 
   #[test]

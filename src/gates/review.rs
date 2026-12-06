@@ -139,8 +139,11 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     ..state
   };
   let (opened, held_steps, published) = hold_user_gates(&name, &saga, open_beside(&saga, issued));
+  if !held_steps.is_empty() {
+    record(&held_events(&held_steps));
+  }
   write_state(&name, &opened)?;
-  report_holds(&name, &held_steps);
+  report_holds(&held_steps);
   drop(guard);
 
   let brief = brief(&saga, number, &id, &settled);

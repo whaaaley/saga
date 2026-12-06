@@ -5159,17 +5159,189 @@ mod history {
   const FILE_THEN_FILE: &str = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Write more\"\ncheck = { kind = \"file\", path = \"more.txt\" }\n";
   const BY_USER: &str = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n";
 
-  // The history's events, each line's time checked as epoch milliseconds and taken off.
+  // The history's events, each line's run, number and time checked and taken off: numbers counting up from 1 within each
+  // run, the last line's run the one saga list names, and the time as epoch milliseconds.
   fn events(project: &Project, name: &str) -> Vec<String> {
     let Ok(text) = fs::read_to_string(project.root.join(format!(".saga/history/{}.log", name))) else { return Vec::new() };
+    let current = run_id(project, name);
+    let mut last: (String, u64) = (String::new(), 0);
     text
       .lines()
       .map(|line| {
-        let (time, event) = line.split_once(' ').unwrap();
+        let mut fields = line.splitn(4, ' ');
+        let (run, seq, time, event) = (fields.next().unwrap(), fields.next().unwrap(), fields.next().unwrap(), fields.next().unwrap());
+        let seq: u64 = seq.parse().unwrap();
+        let expected = if last.0 == run { last.1 + 1 } else { 1 };
+        assert_eq!(seq, expected, "{:?}", line);
+        last = (String::from(run), seq);
         assert!(time.parse::<u64>().unwrap() > 1_700_000_000_000, "{:?}", line);
         String::from(event)
       })
+      .collect::<Vec<String>>()
+      .into_iter()
+      .inspect(|_| assert_eq!(last.0, current, "{}", text))
       .collect()
+  }
+
+  const CHAPTERED: &str = "version = 1\nname = \"Chaptered\"\n\n[[step]]\nlabel = \"Only\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+
+  #[test]
+  fn a_step_finishing_its_chapter_and_the_saga_records_step_then_chapter_then_saga() {
+    let project = Project::new();
+    project.write("sagas/chaptered.toml", CHAPTERED);
+    project.write("done.txt", "");
+    project.saga(&["start", "chaptered"]);
+
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    assert_eq!(events(&project, "chaptered"), vec!["Step 1 passed: Write it", "Chapter 1 passed: Only", "Saga complete"]);
+  }
+
+  #[test]
+  fn resolving_the_last_open_finding_records_findings_cleared() {
+    let project = Project::new();
+    project.write("sagas/review.toml", REVIEW);
+    project.saga(&["start", "review"]);
+    assert_eq!(project.review("reject\n1. one\n2. two").code, 1);
+    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+    assert!(!events(&project, "review").iter().any(|event| event.starts_with("Findings cleared")));
+
+    assert_eq!(project.saga(&["resolve", "2"]).code, 0);
+
+    assert_eq!(events(&project, "review").last().map(String::as_str), Some("Findings cleared on step 1"));
+  }
+
+  #[test]
+  fn a_restarted_run_numbers_its_events_from_1() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    complete_two(&project);
+    let old = run_id(&project, "two");
+    complete_two(&project);
+    let run = run_id(&project, "two");
+
+    let read = project.saga(&["status", "--saga", "two", "--events-after", &format!("{}:0", run)]);
+
+    assert_ne!(run, old);
+    assert_eq!(read.text, "1 Saga restarted: two\n2 Step 1 passed: Write the first\n3 Step 2 passed: Write the second\n4 Saga complete\n");
+  }
+
+  #[test]
+  fn declining_the_last_open_finding_records_findings_cleared_once() {
+    let project = Project::new();
+    project.write("sagas/review.toml", REVIEW);
+    project.saga(&["start", "review"]);
+    assert_eq!(project.review("reject\n1. one\n2. two").code, 1);
+    assert_eq!(project.saga(&["decline", "1", "settled by decision 7"]).code, 0);
+    assert!(!events(&project, "review").iter().any(|event| event.starts_with("Findings cleared")));
+
+    assert_eq!(project.saga(&["decline", "2", "settled by decision 7"]).code, 0);
+
+    assert_eq!(events(&project, "review").iter().filter(|event| *event == "Findings cleared on step 1").count(), 1);
+  }
+
+  #[test]
+  fn events_after_a_number_print_the_runs_later_events() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    complete_two(&project);
+    let run = run_id(&project, "two");
+
+    let read = project.saga(&["status", "--saga", "two", "--events-after", &format!("{}:1", run)]);
+
+    assert_eq!(read.code, 0, "{}", read.text);
+    assert_eq!(read.text, "2 Step 2 passed: Write the second\n3 Saga complete\n");
+  }
+
+  #[test]
+  fn events_after_naming_an_earlier_run_exits_2_printing_no_event() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    complete_two(&project);
+    let old = run_id(&project, "two");
+    complete_two(&project);
+
+    let read = project.saga(&["status", "--saga", "two", "--events-after", &format!("{}:0", old)]);
+
+    assert_eq!(read.code, 2, "{}", read.text);
+    assert!(read.text.starts_with(&format!("saga: two was restarted since run {}; it acts on no other run", old)), "{}", read.text);
+  }
+
+  #[test]
+  fn an_event_whose_append_failed_is_appended_once_by_the_next_command() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+    project.write(".saga/history", "");
+
+    let failed = project.saga(&["advance"]);
+    assert_eq!(failed.code, 0, "{}", failed.text);
+    assert!(project.saga(&["current"]).text.starts_with("Two: step 2 of 2\n"));
+    fs::remove_file(project.root.join(".saga/history")).unwrap();
+    project.saga(&["accept", "--saga", "two"]);
+    project.saga(&["accept", "--saga", "two"]);
+
+    assert!(failed.text.contains("warning: cannot write"), "{}", failed.text);
+    let history = project.read(".saga/history/two.log");
+    let (run, rest) = history.trim_end().split_once(' ').unwrap();
+    let (seq, rest) = rest.split_once(' ').unwrap();
+    assert_eq!((run, seq, rest.split_once(' ').unwrap().1), (run_id(&project, "two").as_str(), "1", "Step 1 passed: Write the first"));
+  }
+
+  #[test]
+  fn a_history_that_cannot_be_read_keeps_its_lines_and_the_event_for_the_next_command() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    let log = project.root.join(".saga/history/two.log");
+    let before = fs::read(&log).unwrap();
+    assert!(Command::new("chmod").arg("200").arg(&log).status().unwrap().success());
+
+    let advanced = project.saga(&["advance"]);
+    assert!(Command::new("chmod").arg("644").arg(&log).status().unwrap().success());
+    project.saga(&["current"]);
+
+    assert_eq!(advanced.code, 0, "{}", advanced.text);
+    assert!(fs::read(&log).unwrap().starts_with(&before));
+    assert_eq!(events(&project, "two"), vec!["Step 1 passed: Write the first", "Step 2 passed: Write the second", "Saga complete"]);
+  }
+
+  #[test]
+  fn a_history_line_cut_off_inside_a_character_is_dropped_before_the_next_append() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    let mut cut = fs::read(project.root.join(".saga/history/two.log")).unwrap();
+    cut.extend(format!("{} 2 17 Step 2 passed: caf", run_id(&project, "two")).bytes());
+    cut.push(0xc3);
+    fs::write(project.root.join(".saga/history/two.log"), cut).unwrap();
+
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    assert_eq!(events(&project, "two"), vec!["Step 1 passed: Write the first", "Step 2 passed: Write the second", "Saga complete"]);
+  }
+
+  #[test]
+  fn a_history_line_cut_off_partway_is_dropped_before_the_next_append() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILES);
+    project.write("first.txt", "");
+    project.write("second.txt", "");
+    project.saga(&["start", "two"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    let whole = project.read(".saga/history/two.log");
+    project.write(".saga/history/two.log", &format!("{}{} 2 17", whole, run_id(&project, "two")));
+
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    assert_eq!(events(&project, "two"), vec!["Step 1 passed: Write the first", "Step 2 passed: Write the second", "Saga complete"]);
   }
 
   fn run_id(project: &Project, name: &str) -> String {
@@ -5307,7 +5479,7 @@ mod history {
 
   fn times(project: &Project, name: &str) -> Vec<u64> {
     let text = fs::read_to_string(project.root.join(format!(".saga/history/{}.log", name))).unwrap();
-    text.lines().map(|line| line.split_once(' ').unwrap().0.parse().unwrap()).collect()
+    text.lines().map(|line| line.split(' ').nth(2).unwrap().parse().unwrap()).collect()
   }
 
   #[test]

@@ -110,8 +110,6 @@ mod tests {
       passed: 0,
       held,
       chapters,
-      rounds: Vec::new(),
-      open: Vec::new(),
       last_done: String::from(last_done),
     }
   }
@@ -236,7 +234,7 @@ mod tests {
   #[test]
   fn a_change_after_a_failed_poll_is_judged_against_the_last_successful_poll() {
     let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
-    let (kept, _) = noticed(&was, &[(PathBuf::from("/work/demo"), None)], None);
+    let kept = noticed(&was, &[(PathBuf::from("/work/demo"), None)], None);
 
     let toasts = activity_toasts(&kept, &poll("demo", 1, seen(Lifecycle::Held, 1, 0, "")), None);
 

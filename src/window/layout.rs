@@ -122,11 +122,12 @@ pub(crate) fn still_closed(closed: &[(SagaTab, u64)], found: &[(PathBuf, Vec<Lis
   closed.iter().filter(kept).cloned().collect()
 }
 
-// The last event a history holds, with its time in epoch milliseconds.
+// The last event a history holds, with its time in epoch milliseconds, from its `<run> <seq> <epoch ms> <event>` lines.
 pub(crate) fn last_event(history: &str) -> Option<(u64, String)> {
   let line = history.lines().rev().find(|line| !line.is_empty())?;
-  let (time, event) = line.split_once(' ')?;
-  Some((time.parse().ok()?, String::from(event)))
+  let mut fields = line.splitn(4, ' ');
+  let time = fields.nth(2)?.parse().ok()?;
+  Some((time, String::from(fields.next()?)))
 }
 
 #[cfg(test)]
@@ -136,7 +137,7 @@ mod tests {
 
   #[test]
   fn the_last_event_is_the_historys_last_line_with_its_time() {
-    let history = "100 Chapter 1 passed: Write it\n200 Saga complete\n";
+    let history = "7 1 100 Chapter 1 passed: Write it\n7 2 200 Saga complete\n";
 
     assert_eq!(last_event(history), Some((200, String::from("Saga complete"))));
   }
@@ -261,7 +262,7 @@ mod tests {
 
   #[test]
   fn a_history_read_gives_its_last_event() {
-    assert_eq!(next_event(None, Ok(String::from("5 Saga complete\n"))), Some((5, String::from("Saga complete"))));
+    assert_eq!(next_event(None, Ok(String::from("7 1 5 Saga complete\n"))), Some((5, String::from("Saga complete"))));
   }
 
   #[test]
