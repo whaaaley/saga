@@ -45,9 +45,14 @@ mod output {
   pub(crate) mod texts;
   pub(crate) mod warn;
 }
+mod progression {
+  pub(crate) mod dropping;
+  pub(crate) mod holding;
+  pub(crate) mod passing;
+  pub(crate) mod progress;
+}
 mod state {
   pub(crate) mod history;
-  pub(crate) mod progress;
   pub(crate) mod runners;
   pub(crate) mod store;
   pub(crate) mod types;
@@ -80,8 +85,11 @@ pub(crate) use gates::review::*;
 pub(crate) use output::print::*;
 pub(crate) use output::texts::*;
 pub(crate) use output::warn::*;
+pub(crate) use progression::dropping::*;
+pub(crate) use progression::holding::*;
+pub(crate) use progression::passing::*;
+pub(crate) use progression::progress::*;
 pub(crate) use state::history::*;
-pub(crate) use state::progress::*;
 pub(crate) use state::runners::*;
 pub(crate) use state::store::*;
 pub(crate) use state::types::*;

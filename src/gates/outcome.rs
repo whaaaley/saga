@@ -195,25 +195,6 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
   }
 }
 
-// Passes the active chapter, unlocking the next one and superseding what its entry resolves.
-pub(crate) fn pass_active(saga: &Saga, state: State) -> Applied {
-  let number = state.at + 1;
-  let worked = record_rounds(keep_findings(state));
-  let index = worked.at;
-  let passed = wake(saga, supersede(saga, index, step(saga, worked)));
-  let events = passed_events(number, &saga.chapter[index].goal, &passed);
-  (passed, format!("passed step {}", number), events, 0, 0, false)
-}
-
-pub(crate) fn pass_held(saga: &Saga, state: State, place: usize) -> Applied {
-  let index = held_index(saga, &state.held[place]);
-  let record = state.held[place].clone();
-  let held = without(&state.held, place);
-  let passed = wake(saga, resume(saga, supersede(saga, index, State { held, ..state }), &record.id, record.inner));
-  let events = passed_events(index + 1, &saga.chapter[index].goal, &passed);
-  (passed, format!("passed step {}", index + 1), events, 0, 0, false)
-}
-
 // A user key presented for a held chapter: approve passes it, or for a held check starts a fresh check attempt in the
 // same write that consumes the key, and reject keeps the hold with the user's reason under a fresh key.
 pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer) -> Result<Unlocked, String> {

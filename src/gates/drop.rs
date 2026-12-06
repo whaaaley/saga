@@ -406,32 +406,11 @@ fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> O
   for held in state.held.iter().filter(|held| ids.contains(&held.id)) {
     retire_slot(name, &held_slot(held));
   }
-  let kept: Vec<Active> = actives(&state).into_iter().filter(|active| !ids.contains(&active.entry)).collect();
-  let mut dropped = state.dropped.clone();
-  dropped.extend(ids.iter().map(|id| Dropped {
-    id: id.clone(),
-    reason: String::from(reason),
-  }));
-  let trimmed = State {
-    passed: state.passed.iter().filter(|passed| !ids.contains(&passed.id)).cloned().collect(),
-    held: state.held.iter().filter(|held| !ids.contains(&held.id)).cloned().collect(),
-    rounds: state.rounds.iter().filter(|round| !ids.contains(&round.id)).cloned().collect(),
-    kept: state.kept.iter().filter(|round| !ids.contains(&round.id)).cloned().collect(),
-    paused: state.paused.iter().filter(|paused| !ids.contains(&paused.entry)).cloned().collect(),
-    dropped,
-    ..state
-  };
-  let waiting = trimmed.waiting;
-  let mut next = with_actives(trimmed, kept);
+  let before = state.held.iter().filter(|held| !ids.contains(&held.id)).count();
+  let (dropped, held_steps) = drop_entries(&saga, state, &ids, reason);
+  let (next, published) = publish_new_holds(name, &saga, dropped, before);
   let mut events = vec![format!("Chapter {} dropped: {}", number, reason)];
-  let mut published = true;
-  next.complete = false;
-  if !waiting {
-    let (held, held_steps, keyed) = hold_user_gates(name, &saga, wake(&saga, next));
-    published = keyed;
-    events.extend(held_events(&held_steps));
-    next = if actives(&held).is_empty() && next_met(&saga, &held).is_none() { finish(held) } else { held };
-  }
+  events.extend(held_events(&held_steps));
   write_state(name, &next)?;
   retire_drop_key(name);
   record(name, &events);
