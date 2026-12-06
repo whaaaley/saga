@@ -279,6 +279,50 @@ fn pending_drop_line(name: &str, line: usize) -> Option<String> {
   body.lines().nth(line).map(String::from)
 }
 
+fn restore_record_path(name: &str) -> String {
+  format!("{}/{}.restore", STATES, name)
+}
+
+// Writes a fresh restore key for `binding`, replacing any earlier restore request of the saga.
+pub(crate) fn publish_restore_key(name: &str, binding: &str, run: &str, folder: &str) -> Result<(), String> {
+  let asking = Asking {
+    kind: "restore",
+    title: format!("restore {} run {}", name, run),
+    detail: String::from("bring back the kept run with its passed steps"),
+    binding,
+  };
+  publish_binding_key(name, "restore", asking, &restore_record_path(name), Sealed::Drop, &format!("{}\n{}\n{}", binding, run, folder))
+}
+
+// The run and kept folder a waiting restore request names.
+pub(crate) fn pending_restore(name: &str) -> Option<(String, String)> {
+  let body = unseal(Sealed::Drop, name, &fs::read(restore_record_path(name)).ok()?).ok()?;
+  let mut lines = body.lines().skip(2);
+  Some((lines.next()?.to_string(), lines.next()?.to_string()))
+}
+
+// Checks the restore key whose hash is `given` against the request and `binding`, so a replaced or moved-on request
+// restores nothing.
+pub(crate) fn take_restore_key(name: &str, given: &str, binding: &str) -> Result<(), String> {
+  let opens_nothing = format!("that restore key is not {}'s current restore request: ask again", name);
+  let Ok(bytes) = fs::read(restore_record_path(name)) else { return Err(opens_nothing) };
+  let Ok(record) = unseal(Sealed::Drop, name, &bytes) else { return Err(opens_nothing) };
+  let mut lines = record.lines();
+  let (Some(hash), Some(bound)) = (lines.next(), lines.next()) else { return Err(opens_nothing) };
+  if given != hash {
+    return Err(opens_nothing);
+  }
+  if bound != binding {
+    return Err(format!("that restore key is stale: {} changed since the restore was asked", name));
+  }
+  Ok(())
+}
+
+pub(crate) fn retire_restore_key(name: &str) {
+  let _ = fs::remove_file(restore_record_path(name));
+  retire_slot(name, "restore");
+}
+
 // Moves a waiting chapter drop to the id a reshape stamped on its chapter's entry, so the request still names it.
 pub(crate) fn restamp_drop_chapter(name: &str, stamped: &[(String, String)]) -> Result<(), String> {
   let Some(id) = pending_drop_chapter(name) else { return Ok(()) };

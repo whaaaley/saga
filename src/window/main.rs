@@ -270,7 +270,11 @@ impl SagaWindow {
     match target {
       DialogTarget::Request { .. } => {
         let (_, filed) = requested(&self.others, target)?;
-        let labels = if filed.kind == "drop" { ("Keep", "Drop") } else { ("Reject", "Accept") };
+        let labels = match filed.kind.as_str() {
+          "drop" => ("Keep", "Drop"),
+          "restore" => ("Leave", "Restore"),
+          _ => ("Reject", "Accept"),
+        };
         Some((request_title(&filed.tool), vec![filed.title.clone()], labels, true))
       }
       _ => {

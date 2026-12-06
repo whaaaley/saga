@@ -38,6 +38,7 @@ mod gates {
   pub(crate) mod keys;
   pub(crate) mod outcome;
   pub(crate) mod process;
+  pub(crate) mod restore;
   pub(crate) mod review;
 }
 mod output {
@@ -81,6 +82,7 @@ pub(crate) use gates::drop::*;
 pub(crate) use gates::keys::*;
 pub(crate) use gates::outcome::*;
 pub(crate) use gates::process::*;
+pub(crate) use gates::restore::*;
 pub(crate) use gates::review::*;
 pub(crate) use output::print::*;
 pub(crate) use output::texts::*;
@@ -97,7 +99,7 @@ pub(crate) use trust::pin::*;
 pub(crate) use trust::request::*;
 pub(crate) use trust::sign::*;
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | decline [--saga <name>] [--step <n>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | decline [--saga <name>] [--step <n>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -182,6 +184,8 @@ fn run(words: Vec<&str>) -> Outcome {
     ["status", "--events-after", cursor] => events(chosen, cursor),
     ["status", "--inputs"] => inputs(chosen),
     ["list"] if bare => list(),
+    ["restore", name] => request_restore(name, None),
+    ["restore", "--run", run, name] => request_restore(name, Some(run)),
     ["drop", flags @ ..] => drop_flags(chosen, flags).map_or_else(|| Err(String::from(USAGE)), drop_saga),
     ["add", side, number, table] => add(chosen, side, number, table),
     ["move", number, side, target] => move_entry(chosen, number, side, target),

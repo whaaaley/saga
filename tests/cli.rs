@@ -11398,6 +11398,156 @@ mod kept {
     assert_eq!(kept_record(folder)["missing"].as_array().unwrap(), &vec![toml::Value::from("chapters/step.toml")]);
     assert_eq!(fs::read_to_string(folder.join("saga.toml")).unwrap(), STEP_THEN_LAST);
   }
+
+  mod restore {
+    use super::*;
+
+    // Starts `run`, passes its first step and drops it with the user's press, returning the dropped run's id.
+    fn dropped_run(project: &Project) -> String {
+      started(project);
+      let run = run_id(project);
+      assert_eq!(project.drop_yes("run").code, 0);
+      run
+    }
+
+    fn restored(project: &Project) -> Run {
+      assert_eq!(project.saga(&["restore", "run"]).code, 3);
+      project.decide(&project.request("restore", ""), "accept")
+    }
+
+    #[test]
+    fn restore_asks_the_user_and_waits() {
+      let project = Project::new();
+      let run = dropped_run(&project);
+
+      let asked = project.saga(&["restore", "run"]);
+
+      assert_eq!(asked.code, 3, "{}", asked.text);
+      assert!(asked.text.starts_with(&format!("restore of run run {} waits for the user\n", run)), "{}", asked.text);
+      project.request("restore", "");
+      assert!(!project.root.join(".saga/state/run.toml").exists());
+    }
+
+    #[test]
+    fn restore_on_the_users_press_brings_the_run_back_with_its_passed_steps() {
+      let project = Project::new();
+      let run = dropped_run(&project);
+
+      let pressed = restored(&project);
+
+      assert_eq!(pressed.code, 0, "{}", pressed.text);
+      assert!(pressed.text.starts_with(&format!("restored run run {}\n", run)), "{}", pressed.text);
+      assert_eq!(run_id(&project), run);
+      assert!(project.saga(&["status", "--saga", "run"]).text.contains("passed  1. Write the step file"));
+      assert!(!project.read(".saga/history/run.log").is_empty());
+      assert!(project.root.join(format!(".saga/completed/run-{}/kept.toml", run)).exists());
+    }
+
+    #[test]
+    fn leave_restores_nothing() {
+      let project = Project::new();
+      dropped_run(&project);
+      assert_eq!(project.saga(&["restore", "run"]).code, 3);
+
+      let left = project.decide(&project.request("restore", ""), "reject");
+
+      assert_eq!(left.code, 0, "{}", left.text);
+      assert!(!project.root.join(".saga/state/run.toml").exists());
+    }
+
+    #[test]
+    fn restore_of_a_saga_with_no_kept_run_exits_2() {
+      let project = Project::new();
+
+      let run = project.saga(&["restore", "run"]);
+
+      assert_eq!(run.code, 2);
+      assert!(run.text.starts_with("saga: run has no kept run\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn restore_of_a_run_id_never_kept_exits_2() {
+      let project = Project::new();
+      dropped_run(&project);
+
+      let run = project.saga(&["restore", "--run", "999", "run"]);
+
+      assert_eq!(run.code, 2);
+      assert!(run.text.starts_with("saga: run has no kept run 999\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn restore_while_a_run_is_started_exits_2() {
+      let project = Project::new();
+      dropped_run(&project);
+      project.saga(&["start", "run"]);
+
+      let run = project.saga(&["restore", "run"]);
+
+      assert_eq!(run.code, 2);
+      assert!(run.text.starts_with("saga: run is started; drop or finish it before restoring a run\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_press_after_a_run_started_since_the_request_is_stale() {
+      let project = Project::new();
+      dropped_run(&project);
+      assert_eq!(project.saga(&["restore", "run"]).code, 3);
+      let request = project.request("restore", "");
+      project.saga(&["start", "run"]);
+
+      let pressed = project.decide(&request, "accept");
+
+      assert_eq!(pressed.code, 2, "{}", pressed.text);
+    }
+
+    #[test]
+    fn a_new_run_retires_a_restore_request_and_drops_cleanly() {
+      let project = Project::new();
+      dropped_run(&project);
+      assert_eq!(project.saga(&["restore", "run"]).code, 3);
+      project.saga(&["start", "run"]);
+
+      let dropped = project.drop_yes("run");
+
+      assert_eq!(dropped.code, 0, "{}", dropped.text);
+      assert!(project.requests().iter().all(|request| !request.toml.contains("kind = \"restore\"")));
+    }
+
+    #[test]
+    fn a_restore_records_its_press_in_the_restored_state() {
+      let project = Project::new();
+      dropped_run(&project);
+      assert_eq!(project.saga(&["restore", "run"]).code, 3);
+      let request = project.request("restore", "");
+
+      assert_eq!(project.decide(&request, "accept").code, 0);
+
+      assert!(project.read(".saga/state/run.toml").contains(&request.id));
+    }
+
+    #[test]
+    fn a_restored_run_dropped_again_is_kept_beside_its_earlier_copy() {
+      let project = Project::new();
+      let run = dropped_run(&project);
+      let first = project.root.join(format!(".saga/completed/run-{}", run));
+      let first_state = fs::read_to_string(first.join("state.toml")).unwrap();
+      assert_eq!(restored(&project).code, 0);
+      project.write("last.txt", "");
+      assert_eq!(project.saga(&["advance"]).code, 0);
+      let state = project.read(".saga/state/run.toml");
+      let history = project.read(".saga/history/run.log");
+
+      assert_eq!(project.drop_yes("run").code, 0);
+
+      let again = project.root.join(format!(".saga/completed/run-{}-2", run));
+      assert_eq!(fs::read_to_string(again.join("state.toml")).unwrap(), state);
+      assert_eq!(fs::read_to_string(again.join("history.log")).unwrap(), history);
+      assert_eq!(fs::read_to_string(first.join("state.toml")).unwrap(), first_state);
+      assert_eq!(restored(&project).code, 0);
+      assert!(project.saga(&["status", "--saga", "run"]).text.contains("passed  2. Write the last file"));
+    }
+  }
 }
 
 mod trust {

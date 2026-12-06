@@ -191,6 +191,9 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab], 
         others.push(row(("Reject", "Accept")));
       } else if request.tool == "saga" && request.kind == "drop" && !has_tab(project, &request.saga) && started(project, &request.saga) {
         drops.push(row(("Keep", "Drop")));
+      } else if request.tool == "saga" && request.kind == "restore" && !started(project, &request.saga) {
+        // A run not started has no tab to carry its restore, so the strip does.
+        drops.push(row(("Leave", "Restore")));
       }
     }
   }
@@ -363,6 +366,31 @@ mod tests {
       labels: ("Keep", "Drop"),
     };
     assert_eq!(rows, vec![expected]);
+  }
+
+  #[test]
+  fn the_strip_lists_a_restore_of_a_saga_not_started_with_leave_and_restore() {
+    let project = socket_folder("restore");
+    let requests = vec![(project.clone(), vec![filed("saga", "restore", "old")])];
+
+    let rows = strip_rows(&requests, &[tab("/a", "old")], Path::new("/a"));
+    let _ = std::fs::remove_dir_all(&project);
+
+    let labels: Vec<(&str, &str)> = rows.iter().map(|row| row.labels).collect();
+    assert_eq!(labels, vec![("Leave", "Restore")]);
+  }
+
+  #[test]
+  fn the_strip_leaves_out_the_restore_of_a_started_saga() {
+    let project = socket_folder("restore-started");
+    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+    std::fs::write(project.join(".saga/state/old.toml"), "").unwrap();
+    let requests = vec![(project.clone(), vec![filed("saga", "restore", "old")])];
+
+    let rows = strip_rows(&requests, &[], Path::new("/a"));
+    let _ = std::fs::remove_dir_all(&project);
+
+    assert!(rows.is_empty(), "{:?}", rows);
   }
 
   #[test]

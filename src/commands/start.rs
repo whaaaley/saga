@@ -53,6 +53,8 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     retire_drop_key(&name);
     retire_begin_key(&name);
   }
+  // A new run supersedes any kept run's restore request, which could no longer restore over it.
+  retire_restore_key(&name);
   // The begin key goes out before the state naming the run, so a waiting run always has a key the user can press.
   let keyed = refresh_begin_key(&name, &saga, &fresh);
   if replacing {

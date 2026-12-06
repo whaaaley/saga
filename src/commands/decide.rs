@@ -192,6 +192,7 @@ fn act(decision: &Decision) -> Outcome {
       println!("kept the refusal");
       Ok(0)
     }
+    ("restore", answer) => decide_restore(name, hash, answer == "accept"),
     (_, answer) => {
       let chapter = pending_drop_number(name).transpose()?;
       let flags = DropFlags {

@@ -60,6 +60,9 @@ struct Record {
   ended: String,
   #[serde(default)]
   kept: String,
+  // The kept folder's name, chosen once before copying, so a restored run dropped again keeps beside its earlier copy.
+  #[serde(default)]
+  folder: String,
   // The window decision this drop carries out, so a recovery finds it done.
   #[serde(default)]
   decision: String,
@@ -166,8 +169,10 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
     ended: String::from(if found.free { "completed" } else { "dropped" }),
     kept: hash_fields(&[String::from("kept"), format!("{:?}", SystemTime::now()), std::process::id().to_string()]).chars().take(16).collect(),
     decision: applying().unwrap_or_default(),
+    folder: String::new(),
     done: false,
   };
+  record.folder = free_folder(&kept_name(&record));
   let op = hash_fields(&[String::from("drop-op"), found.binding]);
   write_record(&op, &record)?;
   keep_run(&record)?;
@@ -198,6 +203,7 @@ fn remove_saga(name: &str) -> Result<(), String> {
   retire_keys(name);
   retire_accept_key(name);
   retire_drop_key(name);
+  retire_restore_key(name);
   // Each retire ignores what it cannot remove, so whatever is left keeps the drop pending for the next command.
   let records = [runners_path(name), format!("{}/{}.accept", STATES, name), format!("{}/{}.drop", STATES, name)];
   if let Some(path) = records.into_iter().map(PathBuf::from).find(|path| path.exists()) {
@@ -249,7 +255,16 @@ pub(crate) fn finish_drops() {
 }
 
 // The kept folder's name: the run's id, or a broken run's random id, since its run is unknown.
+// `base`, or `base-<n>` with the first free number from 2 once a restored run's earlier copy holds `base`.
+fn free_folder(base: &str) -> String {
+  let taken = |name: &String| PathBuf::from(KEPT).join(name).exists();
+  std::iter::once(String::from(base)).chain((2..).map(|number| format!("{}-{}", base, number))).find(|name| !taken(name)).unwrap_or_default()
+}
+
 fn kept_name(record: &Record) -> String {
+  if !record.folder.is_empty() {
+    return record.folder.clone();
+  }
   match record.run.as_str() {
     "unknown" => format!("{}-unknown-{}", record.saga, record.kept),
     run => format!("{}-{}", record.saga, run),
