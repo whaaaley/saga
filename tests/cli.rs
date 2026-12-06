@@ -5847,6 +5847,58 @@ mod init {
   }
 
   #[test]
+  fn init_adds_the_agent_review_and_keeps_every_other_byte_of_the_tools_config() {
+    let project = Project::new();
+    project.write("tools.config.json", "{\n  \"other\": { \"list\": [1, 2, 3] },\n  \"saga\": { \"round_cap\": 7 }\n}\n");
+
+    init_answering(&project, "codex exec -\n");
+
+    let expected = "{\n  \"other\": { \"list\": [1, 2, 3] },\n  \"saga\": { \"round_cap\": 7, \"agent_review\": \"codex exec -\" }\n}\n";
+    assert_eq!(project.read("tools.config.json"), expected);
+  }
+
+  #[test]
+  fn init_adds_a_saga_object_to_a_tools_config_without_one_keeping_every_other_byte() {
+    let project = Project::new();
+    project.write("tools.config.json", "{\n  \"other\": [1, 2]\n}\n");
+
+    init_answering(&project, "codex exec -\n");
+
+    let expected = "{\n  \"other\": [1, 2],\n  \"saga\": { \"agent_review\": \"codex exec -\" }\n}\n";
+    assert_eq!(project.read("tools.config.json"), expected);
+  }
+
+  #[test]
+  fn init_adds_the_agent_review_after_a_key_sharing_the_opening_brace_line() {
+    let project = Project::new();
+    project.write("tools.config.json", "{ \"other\": 1\n}\n");
+
+    init_answering(&project, "codex exec -\n");
+
+    assert_eq!(project.read("tools.config.json"), "{ \"other\": 1,\n\"saga\": { \"agent_review\": \"codex exec -\" }\n}\n");
+  }
+
+  #[test]
+  fn init_keeps_the_space_inside_an_empty_saga_object() {
+    let project = Project::new();
+    project.write("tools.config.json", "{\"saga\": {\n    \n  }}\n");
+
+    init_answering(&project, "codex exec -\n");
+
+    assert_eq!(project.read("tools.config.json"), "{\"saga\": { \"agent_review\": \"codex exec -\"\n    \n  }}\n");
+  }
+
+  #[test]
+  fn init_keeps_the_space_inside_an_empty_root_object() {
+    let project = Project::new();
+    project.write("tools.config.json", "{\n}\n");
+
+    init_answering(&project, "codex exec -\n");
+
+    assert_eq!(project.read("tools.config.json"), "{ \"saga\": { \"agent_review\": \"codex exec -\" }\n}\n");
+  }
+
+  #[test]
   fn an_empty_answer_writes_nothing_and_prints_the_hint() {
     let project = Project::new();
     fs::remove_file(project.root.join("tools.config.json")).unwrap();
