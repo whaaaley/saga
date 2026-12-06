@@ -36,7 +36,15 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> Result<Ac
     active.worked = now;
   }
   let config_changed = stored.config != config;
-  let state = with_actives(State { passed, config, ..stored.clone() }, list);
+  let state = with_actives(
+    State {
+      passed,
+      config,
+      reviewer: reviewer_command(),
+      ..stored.clone()
+    },
+    list,
+  );
   settle(saga, state.clone())?;
   Ok(Accepted { state, changed, config: config_changed })
 }
@@ -104,6 +112,9 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
         print_lines(hint_lines(ACCEPT_HINT, &[]));
         return Ok(1);
       }
+      if yes {
+        return Err(String::from("accept request is stale: nothing changed"));
+      }
       println!("nothing to accept");
       print_lines(hint_lines(ACCEPT_HINT, &[]));
       return Ok(0);
@@ -121,6 +132,8 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
   };
   let Some((saga, found)) = snapshot else { return Err(String::from("nothing to accept")) };
   refuse_any(&found.state)?;
+  let stored_reviewer = read_state(&name).map(|state| state.reviewer).unwrap_or_default();
+  let reviewer = found.state.reviewer.clone();
 
   let word = if yes { "accepted" } else { "changed" };
   let mut keyless = false;
@@ -146,8 +159,16 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
     let first = saga.entries[entry].first;
     println!("{} {}. {}", word, first + 1, saga.chapter[first].goal);
   }
-  if found.config {
-    println!("{} tools.config.json", word);
+  if found.config && yes {
+    println!("accepted tools.config.json");
+  }
+  if found.config && !yes {
+    println!("changed tools.config.json: saga.agent_review");
+    // A run started before saga recorded the reviewer command has none to show.
+    let was = if stored_reviewer.is_empty() { "not recorded when this run began" } else { &stored_reviewer };
+    // Escaped, so a newline in a command cannot split its line and hide the rest of it from the dialog.
+    println!("was: {}", was.escape_debug());
+    println!("now: {}", reviewer.escape_debug());
   }
   print_lines(hint_lines(ACCEPT_HINT, &[]));
   if keyless {

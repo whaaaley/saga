@@ -24,6 +24,9 @@ pub(crate) struct State {
   // The tools config's fingerprint the user last approved, at start or at an Accept.
   #[serde(default)]
   pub(crate) config: String,
+  // The agent review command that fingerprint approved, so a changed one can show what it replaces.
+  #[serde(default)]
+  pub(crate) reviewer: String,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) entry: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]

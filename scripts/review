@@ -16,9 +16,25 @@ id=$(printf '%s\n' "$input" | sed -n 's/^unlock id: //p')
   echo "End your reply with your answer: a line holding only approve when nothing is wrong, a line holding only reject followed by your numbered findings, or a line holding only escalate followed by the reason only the user can decide."
 } >"$brief"
 
+# Codex keeps one session per saga run in SAGA_REVIEW_DIR, resumed on each later review, and a session that cannot
+# resume, as an expired one, is replaced by a fresh one.
+session="${SAGA_REVIEW_DIR:-.}/session"
+fresh() {
+  codex exec -c sandbox_mode='"read-only"' --skip-git-repo-check --json -o "$last" - <"$brief" 2>/dev/null |
+    sed -n 's/.*"type":"thread.started","thread_id":"\([^"]*\)".*/\1/p' >"$session.new"
+  if [ -s "$session.new" ]; then mv "$session.new" "$session"; else rm -f "$session.new"; fi
+}
+resumed() {
+  test -s "$session" || return 1
+  id=$(head -n 1 "$session")
+  # Only a plain thread id resumes, so a session file can never pass codex a flag.
+  case "$id" in '' | -* | *[!A-Za-z0-9-]*) return 1 ;; esac
+  codex exec resume "$id" -c sandbox_mode='"read-only"' --skip-git-repo-check -o "$last" - <"$brief" >/dev/null 2>&1
+}
+
 # SAGA_REVIEWER is any command reading the brief on standard input and printing its reply, such as `claude -p`.
 case "${SAGA_REVIEWER:-codex}" in
-  codex) codex exec --sandbox read-only --skip-git-repo-check --ephemeral -o "$last" - <"$brief" >/dev/null 2>&1 ;;
+  codex) resumed || fresh ;;
   *) sh -c "$SAGA_REVIEWER" <"$brief" >"$last" ;;
 esac
 

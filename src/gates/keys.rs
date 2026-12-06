@@ -243,14 +243,23 @@ pub(crate) fn broken_binding(name: &str) -> Result<String, String> {
 
 // Writes a fresh accept key for `binding` to the user's unlock folder, and its hash and binding, sealed, beside the
 // state, replacing any earlier key, so only the change the window shows can be accepted.
+// The record keeps the tools config's fingerprint after the binding, so a stale press can say what moved on, and
+// what moved on since the request it replaces, so a press of that one says why it no longer opens.
 pub(crate) fn publish_accept_key(name: &str, binding: &str) -> Result<(), String> {
+  // A request already standing for this change keeps its key, so a window's open dialog stays on it.
+  if accept_binding(name).as_deref() == Some(binding) {
+    return Ok(());
+  }
   let asking = Asking {
     kind: "accept",
     title: format!("{}: accept changes", name),
     detail: String::from("work already done changed outside saga"),
     binding,
   };
-  publish_binding_key(name, "accept", asking, &accept_record_path(name), Sealed::Accept, binding)
+  let config = config_fingerprint();
+  let moved = accept_record(name).map(|(_, old_config)| if old_config == config { "the saga files" } else { "tools.config.json" });
+  let bound = format!("{}\n{}\n{}", binding, config, moved.unwrap_or_default());
+  publish_binding_key(name, "accept", asking, &accept_record_path(name), Sealed::Accept, &bound)
 }
 
 fn drop_record_path(name: &str) -> String {
@@ -386,20 +395,32 @@ pub(crate) fn take_accept_key(name: &str, given: &str, binding: &str) -> Result<
   let Ok(record) = unseal(Sealed::Accept, name, &bytes) else { return Err(opens_nothing) };
   let mut lines = record.lines();
   let (Some(hash), Some(bound)) = (lines.next(), lines.next()) else { return Err(opens_nothing) };
+  let config = lines.next();
+  let replaced = lines.next().filter(|moved| !moved.is_empty());
   if given != hash {
-    return Err(opens_nothing);
+    return match replaced {
+      Some(moved) => Err(format!("accept request is stale: {} changed again", moved)),
+      None => Err(opens_nothing),
+    };
   }
   if bound != binding {
+    let moved = if config == Some(config_fingerprint().as_str()) { "the saga files" } else { "tools.config.json" };
     publish_accept_key(name, binding)?;
-    return Err(String::from("that accept key is stale: the change moved on since the window showed it; accept the new change"));
+    return Err(format!("accept request is stale: {} changed again", moved));
   }
   Ok(())
 }
 
 // The binding the standing accept request was filed for, none when no readable record stands.
 fn accept_binding(name: &str) -> Option<String> {
+  accept_record(name).map(|(binding, _)| binding)
+}
+
+// The standing accept request's binding and the tools config fingerprint it was filed under.
+fn accept_record(name: &str) -> Option<(String, String)> {
   let record = unseal(Sealed::Accept, name, &fs::read(accept_record_path(name)).ok()?).ok()?;
-  record.lines().nth(1).map(String::from)
+  let mut lines = record.lines().skip(1);
+  Some((String::from(lines.next()?), lines.next().unwrap_or_default().to_string()))
 }
 
 // Files the accept request for a change made outside saga as soon as any command meets it, replacing one filed for
@@ -412,12 +433,7 @@ pub(crate) fn refresh_accept_request(name: &str) -> Result<(), String> {
       }
       Ok(())
     }
-    Proposal::Changed { binding } | Proposal::Broken { binding } => {
-      if accept_binding(name).as_deref() == Some(binding.as_str()) {
-        return Ok(());
-      }
-      publish_accept_key(name, &binding)
-    }
+    Proposal::Changed { binding } | Proposal::Broken { binding } => publish_accept_key(name, &binding),
   }
 }
 

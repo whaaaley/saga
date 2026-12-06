@@ -281,6 +281,7 @@ impl SagaWindow {
         let (tab, sign_off) = self.dialog_sign_off(target)?;
         let lines = match &sign_off.waiting {
           Waiting::Changed(goals) => goals.clone(),
+          Waiting::ChangedConfig { was, now } => vec![format!("agent_review was: {}", was), format!("agent_review now: {}", now)],
           Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
           Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
           Waiting::Complete | Waiting::Begin => vec![tab.saga.clone()],

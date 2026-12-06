@@ -4,7 +4,7 @@ use std::io::Write;
 // The library `saga init` copies, each folder's files in name order, as this repository holds them.
 include!(concat!(env!("OUT_DIR"), "/library.rs"));
 
-const AGENT_REVIEW_PROMPT: &str = "agent review command (the reviewer saga review runs, such as codex exec resume <session-id> -): ";
+const AGENT_REVIEW_PROMPT: &str = "agent review command (the reviewer saga review runs, such as claude -p): ";
 
 // Moves an old `reviewer` key to `agent_review`, then asks for the command when none is set, writing the tools config
 // only when either changed it.
