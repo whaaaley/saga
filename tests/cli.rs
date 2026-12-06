@@ -9071,6 +9071,64 @@ mod gates {
     }
 
     #[test]
+    fn a_reviewer_printing_no_verdict_is_asked_once_more_and_its_resent_verdict_applies() {
+      let project = started("reviewed", REVIEWED);
+      let script = "if [ -e brief.txt ]; then cat > followup.txt; id=$(sed -n 's/^unlock id: //p' followup.txt); echo \"verdict $id: approve\"; else cat > brief.txt; echo thinking; fi\n";
+      project.write("scripts/forgetful", script);
+      configure(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/forgetful\" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("passed step 1"), "{}", run.text);
+      let id = |text: String| text.lines().find_map(|line| line.strip_prefix("unlock id: ").map(String::from));
+      assert_eq!(id(project.read("followup.txt")), id(project.read("brief.txt")));
+      assert!(project.read("followup.txt").contains(": approve"), "{}", project.read("followup.txt"));
+    }
+
+    #[test]
+    fn a_resent_verdict_applies_while_a_child_the_follow_up_left_holds_its_output_open() {
+      let project = started("reviewed", REVIEWED);
+      let script = "if [ -e brief.txt ]; then id=$(sed -n 's/^unlock id: //p'); echo \"verdict $id: approve\"; sleep 30 & else cat > brief.txt; echo thinking; fi\n";
+      project.write("scripts/lingering", script);
+      configure(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/lingering\" } }");
+      let begun = std::time::Instant::now();
+
+      let run = project.saga(&["review"]);
+
+      assert!(run.text.starts_with("passed step 1"), "{}", run.text);
+      assert!(begun.elapsed() < std::time::Duration::from_secs(20), "{:?}", begun.elapsed());
+    }
+
+    #[test]
+    fn a_follow_up_reviewer_is_stopped_by_recovery_once_its_waiter_died() {
+      let project = started("reviewed", REVIEWED);
+      let script = "if [ -e brief.txt ]; then cat > /dev/null; echo $$ > following; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; else cat > brief.txt; echo thinking; fi\n";
+      project.write("scripts/slow", script);
+      configure(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/slow\" } }");
+      let mut reviewing = project.spawn(&["review"]);
+      assert!(wait_until(|| fs::read_to_string(project.root.join("following")).is_ok_and(|pid| !pid.trim().is_empty())));
+      let following = project.read("following").trim().to_string();
+
+      reviewing.kill().unwrap();
+      reviewing.wait().unwrap();
+      project.saga(&["label", "1", "Recovered"]);
+
+      assert!(wait_until(|| !Command::new("kill").args(["-0", &following]).status().unwrap().success()));
+    }
+
+    #[test]
+    fn a_reviewer_printing_no_verdict_twice_is_run_twice_then_escalates() {
+      let project = started("reviewed", REVIEWED);
+      configure(&project, "{ \"saga\": { \"agent_review\": \"cat > /dev/null; echo run >> runs.txt; echo thinking\" } }");
+
+      let run = project.saga(&["review"]);
+
+      assert!(run.text.contains("held step 1: the reviewer gave no answer"), "{}", run.text);
+      assert_eq!(project.read("runs.txt").lines().count(), 2);
+    }
+
+    #[test]
     fn a_reviewer_printing_no_answer_escalates_for_the_user() {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{ \"saga\": { \"agent_review\": \"cat > /dev/null; echo thinking\" } }");

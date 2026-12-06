@@ -49,8 +49,7 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
 }
 
 pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
-  use std::io::{Read, Write};
-  use std::os::unix::process::CommandExt;
+  use std::io::Write;
   let guard = lock()?;
   let Some(name) = pick(chosen)? else {
     refuse_selector(selector)?;
@@ -90,33 +89,11 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   let id = fresh_id()?;
   // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
   let session = review_folder(&name)?;
-  let mut command = Command::new("sh");
-  command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", &reviewer]).process_group(0);
-  command.env("SAGA_REVIEW_DIR", session);
-  let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
-  let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", reviewer, error))?;
-  // The output gathers as it arrives, so a child that escaped the reviewer's group and holds its output open never
-  // keeps the printed answer from applying.
-  let gathered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-  let (ended, at_end) = std::sync::mpsc::channel::<()>();
-  if let Some(mut output) = child.stdout.take() {
-    let into = std::sync::Arc::clone(&gathered);
-    std::thread::spawn(move || {
-      let mut chunk = [0u8; 4096];
-      while let Ok(count) = output.read(&mut chunk) {
-        if count == 0 {
-          break;
-        }
-        if let Ok(mut held) = into.lock() {
-          held.extend_from_slice(&chunk[..count]);
-        }
-      }
-      let _ = ended.send(());
-    });
-  }
+  let (mut child, mut gathered, mut at_end) = launch(&reviewer, &session)?;
   let mut exited_at: Option<u64> = None;
   let mut output_ended = false;
   let mut answered = false;
+  let mut followed = false;
   let state = with_checkpoint(&name, state)?;
   let attempt_number = state.attempts + 1;
   let attempt = Attempt {
@@ -178,8 +155,40 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     if !answered && exited_at.is_some() && drained {
       answered = true;
       let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
+      let answer = printed_answer(&output, &id);
+      // A reply with no verdict line goes back once to the same reviewer, whose resumed thread still holds the review,
+      // run and drained as the first run was.
+      if !followed && matches!(&answer, Answer::Escalate(reason) if reason == NO_ANSWER) {
+        followed = true;
+        answered = false;
+        (child, gathered, at_end) = launch(&reviewer, &session)?;
+        // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
+        // supervisor dies stops the live run rather than the reaped one.
+        let guard = lock()?;
+        let now = read_state(&name).ok().filter(|now| now.run == run);
+        let Some(renamed) = now.and_then(|now| with_runner(now, &hash_key(&id), identity(child.id()))) else {
+          // The run or its attempt moved on meanwhile, so the follow-up never starts on work it was not briefed on.
+          stop_group(child.id());
+          let _ = child.wait();
+          answered = true;
+          exited_at = Some(now_millis());
+          continue;
+        };
+        write_state(&name, &renamed)?;
+        if let Some(runner) = identity(child.id()) {
+          record_runner(&name, &runner)?;
+        }
+        drop(guard);
+        let follow_up = [String::from("Your reply had no verdict line saga could read, so resend your review."), verdict_instruction(&id), format!("unlock id: {}", id)];
+        if let Some(mut released) = child.stdin.take() {
+          let _ = released.write_all(&[RELEASE, format!("{}\n", follow_up.join("\n")).as_bytes()].concat());
+        }
+        exited_at = None;
+        output_ended = false;
+        continue;
+      }
       let guard = lock()?;
-      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, printed_answer(&output, &id)) {
+      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, answer) {
         break receipt;
       }
       continue;
@@ -224,7 +233,7 @@ pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
   let prefix = format!("verdict {}: ", id);
   let word = |line: &str| line.trim().strip_prefix(prefix.as_str()).filter(|word| matches!(*word, "approve" | "reject" | "escalate")).map(String::from);
   let Some(start) = lines.iter().rposition(|line| word(line).is_some()) else {
-    return Answer::Escalate(String::from("the reviewer gave no answer"));
+    return Answer::Escalate(String::from(NO_ANSWER));
   };
   let text = lines[start + 1..].join("\n").trim().to_string();
   match word(lines[start]).as_deref() {
@@ -364,6 +373,40 @@ pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) ->
   lines.push(verdict_instruction(id));
   lines.push(format!("unlock id: {}", id));
   format!("{}\n", lines.join("\n"))
+}
+
+const NO_ANSWER: &str = "the reviewer gave no answer";
+
+type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>);
+
+// Starts the reviewer in its own group, held until its input is released, its output gathering as it arrives, so a
+// child that escaped the group and holds the output open never keeps the printed answer from applying.
+fn launch(reviewer: &str, session: &Path) -> Result<Launched, String> {
+  use std::io::Read;
+  use std::os::unix::process::CommandExt;
+  let mut command = Command::new("sh");
+  command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", reviewer]).process_group(0);
+  command.env("SAGA_REVIEW_DIR", session);
+  let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+  let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", reviewer, error))?;
+  let gathered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+  let (ended, at_end) = std::sync::mpsc::channel::<()>();
+  if let Some(mut output) = child.stdout.take() {
+    let into = std::sync::Arc::clone(&gathered);
+    std::thread::spawn(move || {
+      let mut chunk = [0u8; 4096];
+      while let Ok(count) = output.read(&mut chunk) {
+        if count == 0 {
+          break;
+        }
+        if let Ok(mut held) = into.lock() {
+          held.extend_from_slice(&chunk[..count]);
+        }
+      }
+      let _ = ended.send(());
+    });
+  }
+  Ok((child, gathered, at_end))
 }
 
 // Stops a reviewer's group and reaps it, then forgets its runner under the lock `guard` holds.

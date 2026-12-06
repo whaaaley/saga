@@ -72,6 +72,16 @@ pub(crate) fn all_attempts(state: &State) -> Vec<Attempt> {
   carried.chain(state.detached.iter().cloned()).collect()
 }
 
+// The state with the attempt `hash` names run by `runner`, wherever the attempt sits, or none once no attempt holds it.
+pub(crate) fn with_runner(state: State, hash: &str, runner: Option<Identity>) -> Option<State> {
+  let mut list = actives(&state);
+  let mut detached = state.detached.clone();
+  let carried = list.iter_mut().filter_map(|active| active.running.as_mut());
+  let found = carried.chain(detached.iter_mut()).find(|attempt| attempt.hash == hash)?;
+  found.runner = runner;
+  Some(with_actives(State { detached, ..state }, list))
+}
+
 pub(crate) fn without_attempt(state: State, hash: &str) -> State {
   let mut list = actives(&state);
   for active in list.iter_mut() {
