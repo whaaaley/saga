@@ -12,7 +12,7 @@ pub(crate) const LOCK_FILE: &str = ".saga/lock";
 pub(crate) const CHECKPOINTS: &str = ".saga/checkpoints";
 
 // Plain values come before `passed` and `verdict`, since TOML writes every value of a table before its subtables.
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Default)]
 pub(crate) struct State {
   pub(crate) saga: String,
   pub(crate) run: u64,
@@ -119,7 +119,7 @@ pub(crate) struct Passed {
 
 // A chapter set aside for the user: its entry, its place in that entry, why, the hash of the user key that opens it,
 // and the work fingerprint that key is bound to.
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Default)]
 pub(crate) struct Held {
   pub(crate) id: String,
   pub(crate) inner: usize,

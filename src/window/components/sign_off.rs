@@ -70,10 +70,8 @@ fn ringed(focused: bool, shown: AnyElement) -> AnyElement {
 
 pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let title = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
-  let mut waiting = div().flex().flex_col().gap(px(6.)).child(title);
-  for line in shown.lines {
-    waiting = waiting.child(div().text_color(rgb(TEXT)).child(line));
-  }
+  let lines = shown.lines.into_iter().map(|line| div().text_color(rgb(TEXT)).child(line));
+  let waiting = div().flex().flex_col().gap(px(6.)).child(title).children(lines);
   let mut row = div().flex().gap_2();
   if shown.buttons.rejectable {
     row = row.child(ringed(!shown.accept_focused, button(false, true, &shown.buttons)));

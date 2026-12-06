@@ -8,10 +8,7 @@ pub(crate) fn resolve(folder: &str, name: &str) -> String {
 
 // A saga's name is its file's stem, as `plan` for `sagas/plan.toml`.
 pub(crate) fn stem(path: &str) -> String {
-  match Path::new(path).file_stem() {
-    Some(found) => found.to_string_lossy().into_owned(),
-    None => String::from(path),
-  }
+  Path::new(path).file_stem().map_or_else(|| String::from(path), |found| found.to_string_lossy().into_owned())
 }
 
 pub(crate) fn read_saga(path: &str) -> Result<Saga, String> {
@@ -134,7 +131,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
         if entry.on_dirty.is_some() || holds_text {
           return Err(format!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
         }
-        let (_, chapters) = spliced_chapters(&included, inside.clone())?;
+        let chapters = spliced_chapters(&included, inside.clone())?;
         entries.push((entry.id, entry.label, entry.resolves, entry.needs, chapters));
       }
       (None, Some(goal), Some(check)) => {
@@ -166,17 +163,16 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
 }
 
 // Every chapter of an included saga, spliced.
-pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<(String, Vec<Chapter>), String> {
+pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
   let included_path = resolve("chapters", included);
   let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
-  let (name, included_entries) = splice(&included_path, &included_text, inside)?;
-  let chapters = included_entries.into_iter().flat_map(|(_, _, _, _, chapters)| chapters).collect();
-  Ok((name, chapters))
+  let (_, included_entries) = splice(&included_path, &included_text, inside)?;
+  Ok(included_entries.into_iter().flat_map(|(_, _, _, _, chapters)| chapters).collect())
 }
 
 // A gate's fix steps, each a command or file check, so no step waits on a reviewer or the user.
 pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
-  let (_, steps) = spliced_chapters(gate, inside)?;
+  let steps = spliced_chapters(gate, inside)?;
   for step in &steps {
     if matches!(step.check, Check::Verdict {}) {
       return Err(format!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, resolve("chapters", gate)));

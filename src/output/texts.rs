@@ -18,45 +18,33 @@ pub(crate) const IN_CHECK: &str = "a check cannot change a saga";
 
 // Names the chapter in every `saga advance`, `saga review` and `saga resolve` a text gives that names none yet.
 pub(crate) fn with_chapter(text: &str, number: usize) -> String {
-  let flag = format!(" --step {}", number);
-  let mut named = String::from(text);
-  for command in ["saga advance", "saga review", "saga resolve"] {
-    let pieces: Vec<&str> = named.split(command).collect();
-    let mut joined = String::from(pieces[0]);
-    for piece in &pieces[1..] {
-      joined.push_str(command);
-      // A written `--saga <name>` keeps its place first, so the flag goes after it.
-      let (named_saga, rest) = match piece.strip_prefix(" --saga ") {
-        Some(after) => {
-          let end = after.find(' ').unwrap_or(after.len());
-          piece.split_at(" --saga ".len() + end)
-        }
-        None => ("", *piece),
-      };
-      joined.push_str(named_saga);
-      if !rest.starts_with(" --step ") {
-        joined.push_str(&flag);
-      }
-      joined.push_str(rest);
-    }
-    named = joined;
-  }
-  named
+  with_flag(text, &["saga advance", "saga review", "saga resolve"], " --step ", &number.to_string())
 }
 
 // Names the saga in every `saga advance`, `saga review`, `saga resolve` and `saga accept` a text gives that names none yet.
 pub(crate) fn with_saga(text: &str, name: &str) -> String {
-  let flag = format!(" --saga {}", shell_quoted(name));
+  with_flag(text, &["saga advance", "saga review", "saga resolve", "saga accept"], " --saga ", &shell_quoted(name))
+}
+
+// Puts `flag value` after each of `commands` in a text that does not give that flag there, after a written
+// `--saga <name>`, which keeps its place first.
+fn with_flag(text: &str, commands: &[&str], flag: &str, value: &str) -> String {
   let mut named = String::from(text);
-  for command in ["saga advance", "saga review", "saga resolve", "saga accept"] {
+  for command in commands {
     let pieces: Vec<&str> = named.split(command).collect();
     let mut joined = String::from(pieces[0]);
     for piece in &pieces[1..] {
       joined.push_str(command);
-      if !piece.starts_with(" --saga ") {
-        joined.push_str(&flag);
+      let (named_saga, rest) = match piece.strip_prefix(" --saga ") {
+        Some(after) if flag != " --saga " => piece.split_at(" --saga ".len() + after.find(' ').unwrap_or(after.len())),
+        _ => ("", *piece),
+      };
+      joined.push_str(named_saga);
+      if !rest.starts_with(flag) {
+        joined.push_str(flag);
+        joined.push_str(value);
       }
-      joined.push_str(piece);
+      joined.push_str(rest);
     }
     named = joined;
   }

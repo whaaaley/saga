@@ -191,12 +191,10 @@ pub(crate) fn ends_like_rounds(text: &str) -> bool {
 pub(crate) fn print_steps(chapter: &Chapter, state: &State) {
   let Some(running) = state.fixing else { return };
   for (index, step) in chapter.steps.iter().enumerate() {
-    let label = if index < running {
-      "done"
-    } else if index == running {
-      "active"
-    } else {
-      "locked"
+    let label = match index.cmp(&running) {
+      std::cmp::Ordering::Less => "done",
+      std::cmp::Ordering::Equal => "active",
+      std::cmp::Ordering::Greater => "locked",
     };
     println!("    {:<7} {}", label, step.goal);
   }

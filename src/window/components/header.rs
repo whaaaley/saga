@@ -19,9 +19,8 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
     match (complete, &chapter.label) {
       (true, _) => bar.bg(rgb(GREEN)).into_any_element(),
       (false, Label::Passed) => bar.bg(rgb(BLUE)).into_any_element(),
-      (false, Label::Locked) => bar.bg(rgb(LINE)).into_any_element(),
       (false, Label::Held) => bar.bg(rgb(AMBER)).into_any_element(),
-      (false, Label::Superseded | Label::Blocked | Label::Dropped) => bar.bg(rgb(LINE)).into_any_element(),
+      (false, Label::Locked | Label::Superseded | Label::Blocked | Label::Dropped) => bar.bg(rgb(LINE)).into_any_element(),
       (false, Label::Active) => {
         let turn = crate::pulse_turn(crate::animation_step());
         let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
@@ -45,15 +44,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
 
 // The gap before each segment after the first, wider where a new group starts.
 pub fn segment_gaps(status: &Status) -> Vec<f32> {
-  let mut gaps = Vec::new();
-  for chapter in status.chapters.iter().skip(1) {
-    if chapter.group.is_some() {
-      gaps.push(GROUP_GAP);
-    } else {
-      gaps.push(SEGMENT_GAP);
-    }
-  }
-  gaps
+  status.chapters.iter().skip(1).map(|chapter| if chapter.group.is_some() { GROUP_GAP } else { SEGMENT_GAP }).collect()
 }
 
 // The header's state word and its color, a pending drop outranking every other state since its buttons decide the run.

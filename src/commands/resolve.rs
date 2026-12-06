@@ -1,8 +1,8 @@
 use crate::*;
 
-// Marks one of the active chapter's findings resolved, the worker's own record of fixing it.
-pub(crate) fn resolve_finding(chosen: Option<String>, selector: Option<&str>, number: &str) -> Outcome {
-  let _lock = lock()?;
+// The active step's open finding `number`, under the state lock the returned guard holds, for a resolve or a decline.
+pub(crate) fn open_finding(chosen: Option<String>, selector: Option<&str>, number: &str) -> Result<(fs::File, String, Saga, State, usize), String> {
+  let guard = lock()?;
   let Some(name) = pick(chosen)? else {
     refuse_selector(selector)?;
     return Err(String::from("no saga is in progress"));
@@ -18,19 +18,17 @@ pub(crate) fn resolve_finding(chosen: Option<String>, selector: Option<&str>, nu
   if state.findings[place].closed() {
     return Err(format!("finding {} is already closed", wanted));
   }
-  let findings = state
-    .findings
-    .iter()
-    .enumerate()
-    .map(|(index, finding)| Finding {
-      resolved: finding.resolved || index == place,
-      text: finding.text.clone(),
-      declined: finding.declined.clone(),
-    })
-    .collect();
+  Ok((guard, name, saga, state, place))
+}
+
+// Marks one of the active chapter's findings resolved, the worker's own record of fixing it.
+pub(crate) fn resolve_finding(chosen: Option<String>, selector: Option<&str>, number: &str) -> Outcome {
+  let (_guard, name, saga, state, place) = open_finding(chosen, selector, number)?;
+  let mut findings = state.findings.clone();
+  findings[place].resolved = true;
   let resolved = State { findings, ..state };
   write_state(&name, &resolved)?;
-  println!("resolved finding {}", wanted);
+  println!("resolved finding {}", place + 1);
   print_guide(&saga, &resolved, &name)?;
   Ok(0)
 }

@@ -57,16 +57,8 @@ fn read_request_file(path: &Path) -> Option<RequestFile> {
 pub(crate) fn filed_requests() -> Vec<(String, RequestFile)> {
   let Some(folder) = request_folder() else { return Vec::new() };
   let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
-  let mut found = Vec::new();
-  for entry in entries.flatten() {
-    let path = entry.path();
-    if path.extension().is_some_and(|extension| extension == "toml")
-      && let Some(file) = read_request_file(&path)
-    {
-      found.push((stem(&path.to_string_lossy()), file));
-    }
-  }
-  found
+  let filed = |path: PathBuf| Some((stem(&path.to_string_lossy()), path.extension().is_some_and(|extension| extension == "toml").then(|| read_request_file(&path))??));
+  entries.flatten().filter_map(|entry| filed(entry.path())).collect()
 }
 
 pub(crate) fn read_request(id: &str) -> Option<RequestFile> {
@@ -86,14 +78,8 @@ pub(crate) fn slot_key(name: &str, slot: &str) -> Option<(String, String)> {
 // Removes a request's two files, the request first so the window never shows one without its key.
 pub(crate) fn remove_request(id: &str) -> Result<(), String> {
   let folder = request_folder().ok_or(NO_REQUEST_FOLDER)?;
-  for extension in ["toml", "key"] {
-    let path = folder.join(format!("{}.{}", id, extension));
-    match fs::remove_file(&path) {
-      Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(format!("cannot remove {}: {}", path.display(), error)),
-      _ => {}
-    }
-  }
-  Ok(())
+  remove_present(&folder.join(format!("{}.toml", id)))?;
+  remove_present(&folder.join(format!("{}.key", id)))
 }
 
 pub(crate) fn retire_slot(name: &str, slot: &str) {

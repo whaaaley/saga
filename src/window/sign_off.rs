@@ -1,6 +1,6 @@
 use crate::*;
 
-pub(crate) fn band(current: Option<&Current>, total: usize) -> Vec<(String, String)> {
+pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize) -> Vec<(String, String)> {
   let Some(current) = current else {
     return vec![(String::from("state"), format!("complete: all {} chapters passed", total))];
   };
@@ -11,13 +11,9 @@ pub(crate) fn band(current: Option<&Current>, total: usize) -> Vec<(String, Stri
       (String::from("next"), String::from("press Begin once the plan is settled; edits until then need no accept")),
     ];
   }
-  let mut rows = Vec::new();
-  for held in &current.held {
-    rows.push((String::from("held"), held.clone()));
-  }
-  for blocked in &current.blocked {
-    rows.push((String::from("blocked"), blocked.clone()));
-  }
+  let labelled = |label: &'static str, lines: &'a [String]| lines.iter().map(move |line| (String::from(label), line.clone()));
+  let mut rows: Vec<(String, String)> = labelled("held", &current.held).collect();
+  rows.extend(labelled("blocked", &current.blocked));
   // The gate row says what the gate waits on: the user's sign-off, a running review or check, or the check itself.
   let waiting = match current.running.as_deref() {
     _ if !current.held.is_empty() => String::from("held for your sign-off, accept or reject"),
@@ -26,13 +22,9 @@ pub(crate) fn band(current: Option<&Current>, total: usize) -> Vec<(String, Stri
     None => current.check.clone(),
   };
   rows.push((String::from("gate"), waiting));
-  for finding in &current.open {
-    rows.push((String::from("finding"), finding.clone()));
-  }
+  rows.extend(labelled("finding", &current.open));
   rows.push((String::from("next"), current.next.clone()));
-  for other in &current.others {
-    rows.push((String::from("also active"), other.clone()));
-  }
+  rows.extend(labelled("also active", &current.others));
   rows
 }
 
@@ -83,40 +75,22 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   let run = run.to_string();
   let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
   match preview {
-    Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("chapter drop requested: ")) => {
-      let asked = stdout.lines().find_map(|line| line.strip_prefix("chapter drop requested: "))?;
-      let (number, reason) = asked.split_once(": ")?;
-      let (accept, reject) = decide(request?, "accept", "reject");
-      return Some(SignOff {
-        waiting: Waiting::DropChapter {
+    Run::Exited { code: 1, stdout, .. } => {
+      let asked = |prefix: &str| stdout.lines().find_map(|line| line.strip_prefix(prefix));
+      let waiting = if let Some(asked) = asked("chapter drop requested: ") {
+        let (number, reason) = asked.split_once(": ")?;
+        Waiting::DropChapter {
           number: number.parse().ok()?,
           reason: String::from(reason),
-        },
-        accept,
-        reject,
-      });
-    }
-    Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ")) => {
-      let reason = stdout.lines().find_map(|line| line.strip_prefix("drop requested: "))?.to_string();
+        }
+      } else if let Some(reason) = asked("drop requested: ") {
+        Waiting::Drop(String::from(reason))
+      } else {
+        let changed = stdout.lines().filter_map(|line| line.strip_prefix("changed "));
+        Waiting::Changed(changed.map(|line| line.split_once(". ").map_or(line, |(_, goal)| goal).to_string()).collect())
+      };
       let (accept, reject) = decide(request?, "accept", "reject");
-      return Some(SignOff {
-        waiting: Waiting::Drop(reason),
-        accept,
-        reject,
-      });
-    }
-    Run::Exited { code: 1, stdout, .. } => {
-      let changed = stdout
-        .lines()
-        .filter_map(|line| line.strip_prefix("changed "))
-        .map(|line| line.split_once(". ").map_or(line, |(_, goal)| goal).to_string())
-        .collect();
-      let (accept, reject) = decide(request?, "accept", "reject");
-      return Some(SignOff {
-        waiting: Waiting::Changed(changed),
-        accept,
-        reject,
-      });
+      return Some(SignOff { waiting, accept, reject });
     }
     Run::Exited { code: 0, .. } => {}
     _ => return None,
@@ -142,7 +116,7 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
 
 // The Reject and Accept each held step's own row carries, by step number, for every held step whose key is there.
 // Changed work leaves no row buttons, since every unlock refuses a changed saga.
-pub(crate) fn row_sign_offs(_name: &str, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
+pub(crate) fn row_sign_offs(view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
   if !matches!(preview, Run::Exited { code: 0, .. }) {
     return Vec::new();
   }
@@ -327,7 +301,6 @@ pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
     // A change that leaves reads standing, as the reviewer command's, shows the saga, so its Accept sits on the header.
     Waiting::Changed(changed) => Some(format!("{} changed outside saga: Accept takes the change", changed.join(", "))),
-    Waiting::Begin => None,
     _ => None,
   }
 }
@@ -357,15 +330,11 @@ pub(crate) fn pressed_label(waiting: &Waiting, accept: bool) -> &'static str {
 
 // The band's rows as label, number and value, the active step's number on its first row.
 pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) -> Vec<(String, String, String)> {
-  let mut rows = Vec::new();
-  for (index, (label, value)) in listed.into_iter().enumerate() {
-    let number = match active {
-      Some(active) if index == 0 => active.to_string(),
-      _ => String::new(),
-    };
-    rows.push((label, number, value));
-  }
-  rows
+  let numbered = |(index, (label, value)): (usize, (String, String))| {
+    let number = active.filter(|_| index == 0).map(|active| active.to_string()).unwrap_or_default();
+    (label, number, value)
+  };
+  listed.into_iter().enumerate().map(numbered).collect()
 }
 
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
@@ -683,7 +652,7 @@ mod tests {
   fn every_held_step_carries_its_own_sign_off_on_its_row() {
     let shown = holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
 
-    let rows = row_sign_offs("plan", &shown, &exited(0, NOTHING_CHANGED), &key);
+    let rows = row_sign_offs(&shown, &exited(0, NOTHING_CHANGED), &key);
 
     assert_eq!(rows, vec![(2, held_sign_off(2, "Show it")), (4, held_sign_off(4, "Demo it"))]);
   }
@@ -693,7 +662,7 @@ mod tests {
     let shown = holding("Saga 2 user\nSaga 4 user\n");
     let only_4 = |number: usize| if number == 4 { key(number) } else { None };
 
-    let rows = row_sign_offs("plan", &shown, &exited(0, NOTHING_CHANGED), &only_4);
+    let rows = row_sign_offs(&shown, &exited(0, NOTHING_CHANGED), &only_4);
 
     assert_eq!(rows, vec![(4, held_sign_off(4, "Demo it"))]);
   }
@@ -702,7 +671,7 @@ mod tests {
   fn changed_work_leaves_no_row_buttons() {
     let shown = holding("Saga 2 user\n");
 
-    assert_eq!(row_sign_offs("plan", &shown, &exited(1, CHANGED_PREVIEW), &key), Vec::new());
+    assert_eq!(row_sign_offs(&shown, &exited(1, CHANGED_PREVIEW), &key), Vec::new());
   }
 
   #[test]

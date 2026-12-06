@@ -64,11 +64,6 @@ pub(crate) fn answered(mut stream: UnixStream, bytes: &[u8]) -> bool {
   written.is_ok() && timed.is_ok() && stream.read(&mut answer).is_ok_and(|count| count == 1)
 }
 
-// The projects one request names, each ended by a NUL byte.
-pub(crate) fn requested(bytes: &[u8]) -> Vec<PathBuf> {
-  bytes.split(|byte| *byte == 0).filter(|path| !path.is_empty()).map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path))).collect()
-}
-
 // The watched projects after a request: every watched one in its place, then each requested one not yet watched, once.
 pub(crate) fn with_requested(watched: &[PathBuf], requested: Vec<PathBuf>) -> Vec<PathBuf> {
   let mut projects = watched.to_vec();
@@ -92,8 +87,8 @@ pub(crate) struct Filed {
 }
 
 // The user's state folder, the one the registry sits in.
-fn state_home() -> Option<PathBuf> {
-  let registry = registry_path(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
+pub(crate) fn state_home() -> Option<PathBuf> {
+  let registry = registry_under(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
   registry.parent().and_then(Path::parent).map(Path::to_path_buf)
 }
 
@@ -232,13 +227,7 @@ pub(crate) fn with_key(project: &Path, tool: &str, command: Vec<String>) -> Opti
 
 // The projects to watch: every one given or sent, then each registered one holding a started saga, once.
 pub(crate) fn watched(given: &[PathBuf], registered: Vec<PathBuf>) -> Vec<PathBuf> {
-  let mut projects = given.to_vec();
-  for project in registered {
-    if !projects.contains(&project) && holds_started_saga(&project) {
-      projects.push(project);
-    }
-  }
-  projects
+  with_requested(given, registered.into_iter().filter(|project| !given.contains(project) && holds_started_saga(project)).collect())
 }
 
 // Whether any saga started in a project declares the current version, so a project holding only sagas written for
@@ -268,7 +257,7 @@ pub(crate) fn receive(listener: UnixListener, requests: mpsc::Sender<(Vec<PathBu
     if stream.read_to_end(&mut bytes).is_err() {
       continue;
     }
-    if requests.send((requested(&bytes), stream)).is_err() {
+    if requests.send((listed_projects(&bytes), stream)).is_err() {
       return;
     }
   }
@@ -543,7 +532,7 @@ mod tests {
 
   #[test]
   fn a_request_names_each_project_ended_by_nul() {
-    assert_eq!(requested(b"/a\0/b\nc\0"), vec![PathBuf::from("/a"), PathBuf::from("/b\nc")]);
+    assert_eq!(listed_projects(b"/a\0/b\nc\0"), vec![PathBuf::from("/a"), PathBuf::from("/b\nc")]);
   }
 
   #[test]

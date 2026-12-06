@@ -103,7 +103,7 @@ fn discard(name: &str, reason: &str) -> Result<Discard, String> {
 // Files a drop request for `name` under its caller's lock, for a discard only the user may approve.
 pub(crate) fn request_drop(name: &str, reason: &str) -> Result<(), String> {
   let found = discard(name, reason)?;
-  publish_drop_key(name, &found.binding, reason, &found.run)
+  publish_drop_key(name, &found.binding, reason, &found.run, None)
 }
 
 pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
@@ -144,12 +144,10 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
   if let Some(key) = &flags.hash {
     take_drop_key(name, key, Some(&found.binding))?;
   } else if !found.free {
-    {
-      publish_drop_key(name, &found.binding, &reason, &found.run)?;
-      println!("drop of {} waits for the user", name);
-      print_lines(hint_lines("the user drops it with the window's Drop or keeps it with Keep", &[]));
-      return Ok(3);
-    }
+    publish_drop_key(name, &found.binding, &reason, &found.run, None)?;
+    println!("drop of {} waits for the user", name);
+    print_lines(hint_lines("the user drops it with the window's Drop or keeps it with Keep", &[]));
+    return Ok(3);
   }
   let time = SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs()).unwrap_or(0);
   let mut record = Record {
@@ -188,10 +186,7 @@ fn write_record(op: &str, record: &Record) -> Result<(), String> {
 fn remove_saga(name: &str) -> Result<(), String> {
   stop_runners(name);
   for path in [state_path(name), history_path(name)] {
-    match fs::remove_file(&path) {
-      Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(format!("cannot remove {}: {}", path, error)),
-      _ => {}
-    }
+    remove_present(Path::new(&path))?;
   }
   retire_keys(name);
   retire_accept_key(name);
@@ -207,28 +202,25 @@ fn remove_saga(name: &str) -> Result<(), String> {
   Ok(())
 }
 
-// Finishes each drop cut off before it was done, only while the state it names is still there or already gone, so a
-// new run of the same name is never touched; a record that fails its seal is ignored.
-// Whether a finished drop record carried out window decision `id`, so an unfinished one still finishes first.
-pub(crate) fn drop_carries(id: &str) -> bool {
-  let Ok(entries) = fs::read_dir(DROPPED) else { return false };
-  entries.flatten().any(|entry| {
-    let path = entry.path();
-    let Some(op) = path.file_stem().and_then(|stem| stem.to_str()).map(String::from) else { return false };
-    let Ok(bytes) = fs::read(&path) else { return false };
-    let Ok(body) = unseal(Sealed::Drop, &op, &bytes) else { return false };
-    toml::from_str::<Record>(&body).is_ok_and(|record| record.done && record.decision == id)
-  })
+// Each drop record that passes its seal, read as the caller asks for it, with the operation id its file is named for.
+fn drop_records() -> impl Iterator<Item = (String, Record)> {
+  let read = |path: PathBuf| {
+    let op = path.file_stem()?.to_str()?.to_string();
+    let body = unseal(Sealed::Drop, &op, &fs::read(&path).ok()?).ok()?;
+    Some((op, toml::from_str::<Record>(&body).ok()?))
+  };
+  fs::read_dir(DROPPED).into_iter().flatten().flatten().filter_map(move |entry| read(entry.path()))
 }
 
+// Whether a finished drop record carried out window decision `id`, so an unfinished one still finishes first.
+pub(crate) fn drop_carries(id: &str) -> bool {
+  drop_records().any(|(_, record)| record.done && record.decision == id)
+}
+
+// Finishes each drop cut off before it was done, only while the state it names is still there or already gone, so a
+// new run of the same name is never touched; a record that fails its seal is ignored.
 pub(crate) fn finish_drops() {
-  let Ok(entries) = fs::read_dir(DROPPED) else { return };
-  for entry in entries.flatten() {
-    let path = entry.path();
-    let Some(op) = path.file_stem().and_then(|stem| stem.to_str()).map(String::from) else { continue };
-    let Ok(bytes) = fs::read(&path) else { continue };
-    let Ok(body) = unseal(Sealed::Drop, &op, &bytes) else { continue };
-    let Ok(mut record) = toml::from_str::<Record>(&body) else { continue };
+  for (op, mut record) in drop_records() {
     if record.done {
       continue;
     }
@@ -398,7 +390,7 @@ fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> O
   fields.extend(places.iter().map(|&place| format!("{} {}", saga.entries[place].id, fingerprint(&saga, place, saga.entries[place].count))));
   let binding = hash_fields(&fields);
   let Some(key) = key else {
-    publish_chapter_drop_key(name, &binding, reason, &state.run.to_string(), number)?;
+    publish_drop_key(name, &binding, reason, &state.run.to_string(), Some(number))?;
     println!("drop of chapter {} of {} waits for the user", number, name);
     print_lines(hint_lines("the user drops it with the window's Drop or keeps it with Keep", &[]));
     return Ok(3);
@@ -426,14 +418,12 @@ fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> O
   let mut next = with_actives(trimmed, kept);
   let mut events = vec![format!("Chapter {} dropped: {}", number, reason)];
   let mut published = true;
+  next.complete = false;
   if !waiting {
-    next.complete = false;
     let (held, held_steps, keyed) = hold_user_gates(name, &saga, wake(&saga, next));
     published = keyed;
     events.extend(held_events(&held_steps));
     next = if actives(&held).is_empty() && next_met(&saga, &held).is_none() { finish(held) } else { held };
-  } else {
-    next.complete = false;
   }
   write_state(name, &next)?;
   retire_drop_key(name);

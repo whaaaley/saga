@@ -1,13 +1,5 @@
 use crate::*;
 
-// The registry of every project a saga was started in, under the user's state folder, or none without one.
-pub(crate) fn registry_path(state_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-  match state_home.filter(|folder| !folder.is_empty()) {
-    Some(folder) => Some(Path::new(folder).join("saga/projects")),
-    None => home.filter(|folder| !folder.is_empty()).map(|home| Path::new(home).join(".local/state/saga/projects")),
-  }
-}
-
 pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
   if args.is_empty() {
     return Ok(vec![PathBuf::from(".")]);
@@ -92,12 +84,7 @@ pub(crate) fn reconciled(tabs: &SagaTabs, found: Vec<(PathBuf, Vec<Listed>)>) ->
     polled.push(project);
   }
 
-  let mut kept = Vec::new();
-  for tab in tabs.tabs.clone() {
-    if !polled.contains(&tab.project) || listed_tabs.contains(&tab) {
-      kept.push(tab);
-    }
-  }
+  let mut kept: Vec<SagaTab> = tabs.tabs.iter().filter(|tab| !polled.contains(&tab.project) || listed_tabs.contains(tab)).cloned().collect();
   for tab in listed_tabs {
     if !kept.contains(&tab) && !tabs.closed.contains(&tab) {
       kept.push(tab);
@@ -129,22 +116,18 @@ pub(crate) fn unwatched(tabs: &SagaTabs, open: &[PathBuf]) -> Vec<(PathBuf, Vec<
 
 // A project whose `saga list` failed shows that failure on each of its tabs, so stale progress never stays up.
 pub(crate) fn failed_views(tabs: &SagaTabs, project: &Path, problem: &View) -> Vec<(SagaTab, View)> {
-  let mut views = Vec::new();
-  for tab in tabs.tabs.clone() {
-    if tab.project == project {
-      views.push((tab, problem.clone()));
-    }
-  }
-  views
+  tabs.tabs.iter().filter(|tab| tab.project == project).map(|tab| (tab.clone(), problem.clone())).collect()
 }
 
 // The saga commands one poll runs for one listed saga.
 pub(crate) fn poll_commands(saga: &str) -> Vec<Vec<String>> {
-  let status = vec![String::from("status"), String::from("--saga"), String::from(saga)];
-  let current = vec![String::from("current"), String::from("--saga"), String::from(saga)];
-  let marks = vec![String::from("status"), String::from("--saga"), String::from(saga), String::from("--marks")];
-  let accept = vec![String::from("accept"), String::from("--saga"), String::from(saga)];
-  vec![status, current, marks, accept]
+  let command = |words: &[&str]| words.iter().map(|word| String::from(*word)).collect();
+  vec![
+    command(&["status", "--saga", saga]),
+    command(&["current", "--saga", saga]),
+    command(&["status", "--saga", saga, "--marks"]),
+    command(&["accept", "--saga", saga]),
+  ]
 }
 
 pub(crate) fn tab_name(project: &Path) -> String {
@@ -165,13 +148,10 @@ pub(crate) fn stepped(tabs: &SagaTabs, step: isize) -> SagaTabs {
 
 // Moves the shown tab `step` places, keeping it shown, staying put at either end.
 pub(crate) fn moved(tabs: &SagaTabs, step: isize) -> SagaTabs {
-  let mut next = tabs.clone();
-  let target = tabs.shown as isize + step;
-  if target < 0 || target >= tabs.tabs.len() as isize {
-    return next;
+  let mut next = stepped(tabs, step);
+  if next.shown != tabs.shown {
+    next.tabs.swap(tabs.shown, next.shown);
   }
-  next.tabs.swap(tabs.shown, target as usize);
-  next.shown = target as usize;
   next
 }
 
@@ -248,7 +228,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
   for project in projects {
     // A project holding nothing valid lists no sagas, so a tab it showed before closes rather than staying stale.
     let listing = match holds_current_saga(project).then(|| output(run(sagas, project, &[String::from("list")]))) {
-      Some(Output::Printed(_, text)) => text,
+      Some(Ok((_, text))) => text,
       _ => String::new(),
     };
     let mut views = Vec::new();
@@ -268,7 +248,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> Vec<Polled> {
       let accept_key = saga_request(&requests, &saga.name, kinds);
       let waiting = SignOffs {
         target: sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),
-        rows: row_sign_offs(&saga.name, &saga_view, &preview, &key),
+        rows: row_sign_offs(&saga_view, &preview, &key),
       };
       views.push((saga, previewed(saga_view, &preview), waiting));
     }
@@ -330,6 +310,19 @@ mod tests {
     let rows = vec![tab("/a", "x"), tab("/a", "y")];
 
     assert_eq!(super::first_selected(&rows, Some(&tab("/a", "done"))), 0);
+  }
+
+  #[test]
+  fn moving_the_shown_tab_with_no_tabs_leaves_none() {
+    let empty = super::SagaTabs {
+      tabs: Vec::new(),
+      closed: Vec::new(),
+      shown: 0,
+    };
+
+    let moves = [super::moved(&empty, 1), super::moved(&empty, -1)];
+
+    assert!(moves.iter().all(|moved| moved.tabs.is_empty() && moved.shown == 0));
   }
 
   #[test]
@@ -460,19 +453,19 @@ mod tests {
     let state = std::ffi::OsString::from("/state");
     let home = std::ffi::OsString::from("/home/user");
 
-    assert_eq!(registry_path(Some(&state), Some(&home)), Some(PathBuf::from("/state/saga/projects")));
+    assert_eq!(registry_under(Some(&state), Some(&home)), Some(PathBuf::from("/state/saga/projects")));
   }
 
   #[test]
   fn with_no_state_folder_the_registry_lives_under_home() {
     let home = std::ffi::OsString::from("/home/user");
 
-    assert_eq!(registry_path(None, Some(&home)), Some(PathBuf::from("/home/user/.local/state/saga/projects")));
+    assert_eq!(registry_under(None, Some(&home)), Some(PathBuf::from("/home/user/.local/state/saga/projects")));
   }
 
   #[test]
   fn with_neither_folder_there_is_no_registry() {
-    assert_eq!(registry_path(None, None), None);
+    assert_eq!(registry_under(None, None), None);
   }
 
   #[test]

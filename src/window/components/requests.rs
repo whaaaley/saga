@@ -27,11 +27,5 @@ pub fn requests_strip(rows: Vec<RequestRow>, warnings: Vec<String>, failure: Opt
     };
     strip = strip.child(div().flex().items_start().gap_3().child(named).child(band_buttons(&row.buttons)));
   }
-  for warning in warnings {
-    strip = strip.child(div().text_color(rgb(RED)).child(warning));
-  }
-  if let Some(failure) = failure {
-    strip = strip.child(div().text_color(rgb(RED)).child(failure));
-  }
-  strip.into_any_element()
+  strip.children(warnings.into_iter().chain(failure).map(|line| div().text_color(rgb(RED)).child(line))).into_any_element()
 }

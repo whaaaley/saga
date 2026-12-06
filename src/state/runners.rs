@@ -20,10 +20,7 @@ fn read_runners(name: &str) -> Runners {
 
 fn write_runners(name: &str, runners: &Runners) -> Result<(), String> {
   if runners.runner.is_empty() {
-    return match fs::remove_file(runners_path(name)) {
-      Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!("cannot remove {}: {}", runners_path(name), error)),
-      _ => Ok(()),
-    };
+    return remove_present(Path::new(&runners_path(name)));
   }
   let text = toml::to_string(runners).map_err(|error| error.to_string())?;
   write_file(&runners_path(name), &sealed(Sealed::Runners, name, &text)?)

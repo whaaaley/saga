@@ -8,7 +8,7 @@ pub(crate) const NO_STATE_FOLDER: &str = "no state folder for saga's secret: set
 // The project's signing secret, made once as 256 random bits in a private file in saga's state folder outside the
 // project, so an agent's edits inside the project never reach it.
 fn secret() -> Result<Vec<u8>, String> {
-  use std::io::{Read, Write};
+  use std::io::Write;
   use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
   let folder = project_state_folder().ok_or(NO_STATE_FOLDER)?;
   let path = folder.join("secret");
@@ -20,10 +20,7 @@ fn secret() -> Result<Vec<u8>, String> {
     .mode(0o700)
     .create(&folder)
     .map_err(|error| format!("{}: cannot create {}: {}", NO_STATE_FOLDER, folder.display(), error))?;
-  let mut bytes = [0u8; 32];
-  let mut random = fs::File::open("/dev/urandom").map_err(|error| format!("cannot read /dev/urandom: {}", error))?;
-  random.read_exact(&mut bytes).map_err(|error| format!("cannot read /dev/urandom: {}", error))?;
-  let text: String = bytes.iter().map(|byte| format!("{:02x}", byte)).collect();
+  let text = random_hex::<32>()?;
   let temporary = folder.join(format!(".secret.{}.tmp", std::process::id()));
   let mut file = fs::OpenOptions::new()
     .create_new(true)

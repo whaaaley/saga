@@ -8,6 +8,8 @@ mod icons;
 mod layout;
 mod list_rows;
 mod parse;
+#[path = "../format/projects.rs"]
+mod projects;
 mod sign_off;
 mod socket;
 mod sound;
@@ -21,6 +23,7 @@ pub(crate) use animation::*;
 pub(crate) use icons::*;
 pub(crate) use layout::*;
 pub(crate) use parse::*;
+pub(crate) use projects::*;
 pub(crate) use sign_off::*;
 pub(crate) use socket::*;
 pub(crate) use sound::*;
@@ -117,15 +120,13 @@ fn shortcuts() -> Vec<Shortcut> {
     ("Ctrl+?", "Show these shortcuts"),
     ("Esc", "Close this dialog"),
   ];
-  let mut found = Vec::new();
-  for (keys, action) in listed {
-    let shortcut = Shortcut {
+  listed
+    .into_iter()
+    .map(|(keys, action)| Shortcut {
       keys: String::from(keys),
       action: String::from(action),
-    };
-    found.push(shortcut);
-  }
-  found
+    })
+    .collect()
 }
 
 fn legend() -> Vec<(AnyElement, String)> {
@@ -495,9 +496,7 @@ impl SagaWindow {
 
   // Notes each newly watched project's decided records, then lists and notifies each new record no press here made.
   fn detect(&mut self, open: &[PathBuf]) {
-    let Some(state_home) = registry_path(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref()).and_then(|registry| registry.parent()?.parent().map(PathBuf::from)) else {
-      return;
-    };
+    let Some(state_home) = state_home() else { return };
     for project in open {
       let records = read_decided(&state_home, project);
       if self.baselined.insert(project.clone()) {
@@ -1008,8 +1007,8 @@ fn main() {
             };
             let Ok((given, started)) = this.update(cx, added) else { break };
             answer(senders);
-            let registry = registry_path(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
-            let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| requested(&bytes)).unwrap_or_default();
+            let registry = registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
+            let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| listed_projects(&bytes)).unwrap_or_default();
             let open = watched(&given, registered);
             let sagas = polled_sagas.clone();
             let polling = open.clone();

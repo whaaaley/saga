@@ -8,19 +8,8 @@ pub(crate) fn fingerprint(saga: &Saga, entry: usize, count: usize) -> String {
     fields.push(format!("resolves {}", target));
   }
   for chapter in saga.chapter.iter().skip(saga.entries[entry].first).take(count) {
-    fields.push(chapter.goal.clone());
-    fields.extend(check_fields(&chapter.check));
-    if chapter.by_user {
-      fields.push(String::from("by user"));
-    }
     // The count closes the steps, so a chapter moved into or out of a gate never hashes like its neighbor.
-    if !chapter.steps.is_empty() {
-      fields.push(format!("fix steps {}", chapter.steps.len()));
-    }
-    for step in &chapter.steps {
-      fields.push(step.goal.clone());
-      fields.extend(check_fields(&step.check));
-    }
+    chapter_fields(chapter, &mut fields, !chapter.steps.is_empty());
   }
   hash_fields(&fields)
 }
@@ -37,20 +26,26 @@ pub(crate) fn step_pins(saga: &Saga, entry: usize, count: usize) -> Vec<String> 
       {
         fields.push(format!("resolves {}", target));
       }
-      let chapter = &saga.chapter[first + inner];
-      fields.push(chapter.goal.clone());
-      fields.extend(check_fields(&chapter.check));
-      if chapter.by_user {
-        fields.push(String::from("by user"));
-      }
-      fields.push(format!("fix steps {}", chapter.steps.len()));
-      for step in &chapter.steps {
-        fields.push(step.goal.clone());
-        fields.extend(check_fields(&step.check));
-      }
+      chapter_fields(&saga.chapter[first + inner], &mut fields, true);
       hash_fields(&fields)
     })
     .collect()
+}
+
+// A chapter's goal, check, user mark and fix steps, the count of fix steps written when `counted`.
+fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>, counted: bool) {
+  fields.push(chapter.goal.clone());
+  fields.extend(check_fields(&chapter.check));
+  if chapter.by_user {
+    fields.push(String::from("by user"));
+  }
+  if counted {
+    fields.push(format!("fix steps {}", chapter.steps.len()));
+  }
+  for step in &chapter.steps {
+    fields.push(step.goal.clone());
+    fields.extend(check_fields(&step.check));
+  }
 }
 
 pub(crate) fn hash_fields(fields: &[String]) -> String {
