@@ -112,6 +112,11 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
         print_lines(hint_lines(ACCEPT_HINT, &[]));
         return Ok(1);
       }
+      if let Some((number, reason)) = pending_park(&name) {
+        println!("park requested: {}: {}", number, reason);
+        print_lines(hint_lines(ACCEPT_HINT, &[]));
+        return Ok(1);
+      }
       if yes {
         return Err(String::from("accept request is stale: nothing changed"));
       }

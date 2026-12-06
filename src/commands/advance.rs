@@ -1,6 +1,9 @@
 use crate::*;
 
 pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome {
+  if let Some(hash) = parked_key(chosen.clone(), selector)? {
+    return unlock_held(&hash, Answer::Approve);
+  }
   let guard = lock()?;
   let Some(name) = pick(chosen)? else {
     drop(guard);
