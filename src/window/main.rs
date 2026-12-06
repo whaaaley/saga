@@ -165,8 +165,8 @@ struct SagaWindow {
   listing: Vec<(SagaTab, Lifecycle)>,
   // The switcher's selected row while it is open.
   switcher: Option<usize>,
-  // The sign-off dialog's focused button while it is open.
-  signing: Option<Focus>,
+  // The sign-off dialog's target and focused button while it is open.
+  signing: Option<(DialogTarget, Focus, Option<Opened>)>,
   busy: Busy,
   polls_started: u64,
   // The saga executables to try, which the sign-off buttons run as the poll does.
@@ -189,6 +189,9 @@ struct SagaWindow {
   not_from_window: HashMap<PathBuf, Vec<String>>,
   toasts: Toasts,
 }
+
+// A sign-off dialog's title, lines, two labels and whether it can be refused.
+type DialogView = (String, Vec<String>, (&'static str, &'static str), bool);
 
 impl SagaWindow {
   fn toggle_switcher(&mut self, cx: &mut Context<Self>) {
@@ -231,40 +234,123 @@ impl SagaWindow {
   fn open_sign_off(&mut self, cx: &mut Context<Self>) {
     let shown = self.shown_sign_off();
     let busy = shown.as_ref().is_some_and(|(tab, _)| self.busy.contains_key(tab));
-    if opens_sign_off(shown.as_ref().map(|(_, sign_off)| sign_off), busy) {
-      self.signing = Some(Focus::Accept);
-      self.showing_shortcuts = false;
-      cx.notify();
+    if !busy {
+      let rows = self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.states.get(tab)).map(|state| state.rows.clone()).unwrap_or_default();
+      let sign_offs = SignOffs {
+        target: shown.map(|(_, sign_off)| sign_off),
+        rows,
+      };
+      if let Some(target) = keyboard_target(&sign_offs) {
+        self.open_dialog(target, None, cx);
+      }
+    }
+  }
+
+  // A click on a sign-off button, or Ctrl+Enter with no click, opens the dialog for its target.
+  fn open_dialog(&mut self, target: DialogTarget, clicked: Option<bool>, cx: &mut Context<Self>) {
+    let busy = match &target {
+      DialogTarget::Request { .. } => self.others_pressing.is_some(),
+      _ => self.dialog_sign_off(&target).is_some_and(|(tab, _)| self.busy.contains_key(&tab)),
+    };
+    if !dialog_opens(self.dialog_view(&target).is_some(), busy) {
+      return;
+    }
+    let opened = self.dialog_sign_off(&target).map(|(tab, sign_off)| Opened {
+      run: self.runs.get(&tab).copied().unwrap_or_default(),
+      tab,
+      accept: sign_off.accept,
+    });
+    self.signing = Some((target, opened_focus(clicked), opened));
+    self.showing_shortcuts = false;
+    cx.notify();
+  }
+
+  // What a dialog target shows: its title, its lines, its two labels and whether it can be refused.
+  fn dialog_view(&self, target: &DialogTarget) -> Option<DialogView> {
+    match target {
+      DialogTarget::Request { .. } => {
+        let (_, filed) = requested(&self.others, target)?;
+        let labels = if filed.kind == "drop" { ("Keep", "Drop") } else { ("Reject", "Accept") };
+        Some((request_title(&filed.tool), vec![filed.title.clone()], labels, true))
+      }
+      _ => {
+        let (tab, sign_off) = self.dialog_sign_off(target)?;
+        let lines = match &sign_off.waiting {
+          Waiting::Changed(goals) => goals.clone(),
+          Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
+          Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
+          Waiting::Complete | Waiting::Begin => vec![tab.saga.clone()],
+        };
+        Some((sign_off_title(&sign_off.waiting), lines, button_labels(&sign_off.waiting), sign_off.reject.is_some()))
+      }
+    }
+  }
+
+  // The shown saga's sign-off a header or row target names.
+  fn dialog_sign_off(&self, target: &DialogTarget) -> Option<(SagaTab, SignOff)> {
+    match target {
+      DialogTarget::Header => self.shown_sign_off(),
+      DialogTarget::Row(number) => {
+        let tab = self.tabs.tabs.get(self.tabs.shown)?.clone();
+        let (_, sign_off) = self.states.get(&tab)?.rows.iter().find(|(held, _)| held == number)?.clone();
+        Some((tab, sign_off))
+      }
+      DialogTarget::Request { .. } => None,
     }
   }
 
   fn move_sign_off_focus(&mut self, cx: &mut Context<Self>) {
-    let (Some(focus), Some((_, sign_off))) = (self.signing, self.shown_sign_off()) else { return };
-    self.signing = Some(focus_moved(focus, &sign_off));
+    let Some((target, focus, opened)) = self.signing.clone() else { return };
+    let Some((_, _, _, rejectable)) = self.dialog_view(&target) else { return };
+    self.signing = Some((target, focus_moved(focus, rejectable), opened));
     cx.notify();
   }
 
   // Enter runs the focused sign-off button while that dialog is open, and picks the switcher's row otherwise.
   fn confirm(&mut self, cx: &mut Context<Self>) {
-    match self.signing.take() {
-      Some(focus) => self.press_sign_off(focus == Focus::Accept, cx),
+    match self.signing.clone() {
+      Some((_, focus, _)) => self.press_dialog(dialog_press(focus, None), cx),
       None => self.pick_switched(cx),
     }
   }
 
-  // The command runs off the window's thread, bound to the saga and run it was pressed on whatever is shown meanwhile.
-  fn press_sign_off(&mut self, accept: bool, cx: &mut Context<Self>) {
-    self.signing = None;
-    let Some((tab, sign_off)) = self.shown_sign_off() else { return };
-    self.press_with(tab, sign_off, accept, cx);
+  // A dialog whose target is gone, or no longer the run it was opened on, closes on the read that shows it.
+  fn close_stale_dialog(&mut self) {
+    let Some((target, _, opened)) = self.signing.clone() else { return };
+    let stands = match (&target, self.dialog_sign_off(&target), opened) {
+      (DialogTarget::Request { .. }, _, _) => self.dialog_view(&target).is_some(),
+      (_, Some((tab, sign_off)), Some(opened)) => still_bound(&opened, &tab, self.runs.get(&tab).copied().unwrap_or_default(), &sign_off),
+      _ => false,
+    };
+    if !stands {
+      self.signing = None;
+    }
   }
 
-  // A held step's own row presses the sign-off this poll gave that step.
-  fn press_row(&mut self, number: usize, accept: bool, cx: &mut Context<Self>) {
-    let Some(tab) = self.tabs.tabs.get(self.tabs.shown).cloned() else { return };
-    let Some(state) = self.states.get(&tab) else { return };
-    let Some((_, sign_off)) = state.rows.iter().find(|(held, _)| *held == number).cloned() else { return };
-    self.press_with(tab, sign_off, accept, cx);
+  // A click on one of the dialog's own buttons presses that button, whichever is focused.
+  fn click_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
+    let Some((_, focus, _)) = self.signing.clone() else { return };
+    self.press_dialog(dialog_press(focus, Some(accept)), cx);
+  }
+
+  // The command runs off the window's thread, bound to the saga and run it was pressed on whatever is shown meanwhile.
+  fn press_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
+    let Some((target, _, opened)) = self.signing.take() else { return };
+    if let DialogTarget::Request { .. } = &target {
+      if let Some((project, filed)) = requested(&self.others, &target).map(|(project, filed)| (project.clone(), filed.clone())) {
+        self.press_other(project, filed, accept, cx);
+      }
+      cx.notify();
+      return;
+    }
+    // A dialog whose saga, run or request changed since it opened closes without pressing the replacement.
+    if let (Some((tab, sign_off)), Some(opened)) = (self.dialog_sign_off(&target), opened) {
+      let run = self.runs.get(&tab).copied().unwrap_or_default();
+      if still_bound(&opened, &tab, run, &sign_off) {
+        self.press_with(tab, sign_off, accept, cx);
+      }
+    }
+    cx.notify();
   }
 
   fn press_with(&mut self, tab: SagaTab, sign_off: SignOff, accept: bool, cx: &mut Context<Self>) {
@@ -478,7 +564,7 @@ impl SagaWindow {
       return None;
     }
     let window = cx.entity();
-    let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_sign_off(accept, cx)));
+    let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.open_dialog(DialogTarget::Header, Some(accept), cx)));
     Some(SignOffButtons {
       rejectable: sign_off.reject.is_some(),
       busy: self.busy.contains_key(&tab),
@@ -564,8 +650,12 @@ impl SagaWindow {
       let window = cx.entity();
       let pressed = row.filed.clone();
       let tool = if row.filed.tool == "saga" { format!("saga, {}", tab_name(&row.project)) } else { row.filed.tool.clone() };
-      let folder = row.project.clone();
-      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_other(folder.clone(), pressed.clone(), accept, cx)));
+      let target = DialogTarget::Request {
+        project: row.project.clone(),
+        tool: pressed.tool.clone(),
+        id: pressed.id.clone(),
+      };
+      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.open_dialog(target.clone(), Some(accept), cx)));
       RequestRow {
         tool,
         title: row.filed.title,
@@ -592,7 +682,7 @@ impl SagaWindow {
     let rows = state.rows.iter().map(|(number, sign_off)| {
       let window = cx.entity();
       let number = *number;
-      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_row(number, accept, cx)));
+      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.open_dialog(DialogTarget::Row(number), Some(accept), cx)));
       let buttons = SignOffButtons {
         rejectable: sign_off.reject.is_some(),
         busy,
@@ -751,18 +841,27 @@ impl Render for SagaWindow {
         .collect();
       shown = shown.child(switcher_dialog(rows, selected));
     }
-    if let (Some(focus), Some((_, sign_off)), Some(buttons)) = (self.signing, self.shown_sign_off(), self.sign_off_buttons(false, cx)) {
-      let lines = match &sign_off.waiting {
-        Waiting::Changed(goals) => goals.clone(),
-        Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
-        Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
-        Waiting::Complete | Waiting::Begin => self.tabs.tabs.get(self.tabs.shown).map(|tab| vec![tab.saga.clone()]).unwrap_or_default(),
+    if let Some((target, focus, _)) = self.signing.clone()
+      && let Some((title, lines, labels, rejectable)) = self.dialog_view(&target)
+    {
+      let window = cx.entity();
+      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.click_dialog(accept, cx)));
+      let buttons = SignOffButtons {
+        rejectable,
+        busy: false,
+        on_press,
+        title: None,
+        labels,
+        row: None,
+        // The dialog's affirmative button is blue whatever the site's color, as the design draws every card.
+        accent: BLUE,
       };
       let dialog = SignOffDialog {
-        title: sign_off_title(&sign_off.waiting),
+        title,
         lines,
         accept_focused: focus == Focus::Accept,
         buttons,
+        hint: dialog_hint(labels, focus),
       };
       shown = shown.child(sign_off_dialog(dialog));
     }
@@ -1072,6 +1171,7 @@ fn main() {
               window.detect(&open);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
               window.polled(results, open, started, cx);
+              window.close_stale_dialog();
               // Projects sent during the poll join before any restart, so the new build is given them too; a request
               // arriving after this stays unanswered, and its sender sends it again to the new build.
               let (late, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();

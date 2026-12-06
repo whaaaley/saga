@@ -204,7 +204,7 @@ fn started(project: &Path, saga: &str) -> bool {
 }
 
 // parity files its requests in its own state folder rather than saga's unlock folder.
-const PARITY: &str = "parity";
+pub(crate) const PARITY: &str = "parity";
 
 // The folder `tool` files a project's requests in.
 pub(crate) fn request_folder(home: &Path, project: &Path, tool: &str) -> PathBuf {

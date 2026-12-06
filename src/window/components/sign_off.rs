@@ -31,7 +31,7 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
     (false, Some(number)) => ("row-button", number * 2 + usize::from(accept)),
     (false, None) => ("band-button", usize::from(accept)),
   };
-  let mut shown = div().id(id).flex().items_center().justify_center().rounded(px(if large { 8. } else { 6. })).child(label);
+  let mut shown = div().id(id).flex().items_center().justify_center().rounded(px(if large { DIALOG_RADIUS } else { 6. })).child(label);
   shown = if accept {
     shown.bg(rgb(buttons.accent)).text_color(rgb(BACKGROUND))
   } else {
@@ -60,12 +60,20 @@ pub struct SignOffDialog {
   // Whether Enter runs Accept rather than Reject.
   pub accept_focused: bool,
   pub buttons: SignOffButtons,
+  pub hint: String,
 }
 
-// The focused button sits in a ring a few pixels out, and the other in a clear one, so moving focus shifts nothing.
+// The dialog button's corner, which the ring around it rounds out from.
+const DIALOG_RADIUS: f32 = 8.;
+const RING_GAP: f32 = 3.;
+const RING_WIDTH: f32 = 2.;
+
+// The focused button sits in a ring a few pixels out, and the other in a clear one, so moving focus shifts nothing; the
+// ring's corner is the button's plus the gap and border, so both curves stay concentric.
 fn ringed(focused: bool, shown: AnyElement) -> AnyElement {
   let ring = if focused { rgb(BLUE).into() } else { transparent_black() };
-  div().flex_1().p(px(3.)).rounded(px(11.)).border_2().border_color(ring).child(shown).into_any_element()
+  let radius = DIALOG_RADIUS + RING_GAP + RING_WIDTH;
+  div().flex_1().p(px(RING_GAP)).rounded(px(radius)).border(px(RING_WIDTH)).border_color(ring).child(shown).into_any_element()
 }
 
 pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
@@ -77,6 +85,6 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
     row = row.child(ringed(!shown.accept_focused, button(false, true, &shown.buttons)));
   }
   row = row.child(ringed(shown.accept_focused, button(true, true, &shown.buttons)));
-  let hint = div().flex().justify_center().text_size(px(12.)).text_color(rgb(MUTED)).child("Tab and Shift+Tab choose, Enter signs off, Esc closes");
+  let hint = div().flex().justify_center().text_size(px(12.)).text_color(rgb(MUTED)).child(shown.hint);
   dialog("sign-off", vec![waiting.into_any_element(), row.into_any_element(), hint.into_any_element()])
 }

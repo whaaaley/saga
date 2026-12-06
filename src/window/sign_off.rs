@@ -148,16 +148,12 @@ pub(crate) fn unheld(sign_off: &SignOff) -> bool {
   !matches!(sign_off.waiting, Waiting::Held { .. } | Waiting::Failed { .. })
 }
 
-pub(crate) fn focus_moved(focus: Focus, sign_off: &SignOff) -> Focus {
-  match (focus, &sign_off.reject) {
-    (_, None) => Focus::Accept,
-    (Focus::Accept, Some(_)) => Focus::Reject,
-    (Focus::Reject, Some(_)) => Focus::Accept,
+pub(crate) fn focus_moved(focus: Focus, rejectable: bool) -> Focus {
+  match (focus, rejectable) {
+    (_, false) => Focus::Accept,
+    (Focus::Accept, true) => Focus::Reject,
+    (Focus::Reject, true) => Focus::Accept,
   }
-}
-
-pub(crate) fn opens_sign_off(sign_off: Option<&SignOff>, busy: bool) -> bool {
-  sign_off.is_some() && !busy
 }
 
 pub(crate) fn button_failure(run: &Run) -> Option<String> {
@@ -340,7 +336,7 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) ->
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
-    Waiting::Drop(_) => String::from("DROP REQUESTED"),
+    Waiting::Drop(_) => String::from("DROP SAGA"),
     Waiting::DropChapter { number, .. } => format!("DROP CHAPTER {}", number),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
     Waiting::Failed { number, .. } => format!("FAILED STEP {}", number),
@@ -349,10 +345,198 @@ pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   }
 }
 
+// What a sign-off dialog acts on: the header's sign-off, a held or failed step's row by number, or a strip request by
+// its project, tool and id, since ids are unique only within one tool's requests in one project.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) enum DialogTarget {
+  Header,
+  Row(usize),
+  Request { project: PathBuf, tool: String, id: String },
+}
+
+// The strip request a target names, out of each project's filed requests.
+pub(crate) fn requested<'a>(requests: &'a HashMap<PathBuf, Vec<Filed>>, target: &DialogTarget) -> Option<(&'a PathBuf, &'a Filed)> {
+  let DialogTarget::Request { project, tool, id } = target else { return None };
+  let (folder, filed) = requests.get_key_value(project)?;
+  let found = filed.iter().find(|filed| &filed.tool == tool && &filed.id == id)?;
+  Some((folder, found))
+}
+
+// What an open dialog was opened on, so Enter acts only while the same saga, run and request still stand there.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Opened {
+  pub(crate) tab: SagaTab,
+  pub(crate) run: u64,
+  pub(crate) accept: Vec<String>,
+}
+
+pub(crate) fn still_bound(opened: &Opened, tab: &SagaTab, run: u64, sign_off: &SignOff) -> bool {
+  &opened.tab == tab && opened.run == run && opened.accept == sign_off.accept
+}
+
+pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
+  found && !busy
+}
+
+// Ctrl+Enter's target: changed work or a drop on the header first, then the first held or failed row, then the header's
+// Begin or Complete.
+pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
+  let header = sign_offs.target.as_ref();
+  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
+    return Some(DialogTarget::Header);
+  }
+  if let Some((number, _)) = sign_offs.rows.first() {
+    return Some(DialogTarget::Row(*number));
+  }
+  header.map(|_| DialogTarget::Header)
+}
+
+pub(crate) fn opened_focus(clicked: Option<bool>) -> Focus {
+  if clicked == Some(false) { Focus::Reject } else { Focus::Accept }
+}
+
+pub(crate) fn dialog_press(focus: Focus, clicked: Option<bool>) -> bool {
+  clicked.unwrap_or(focus == Focus::Accept)
+}
+
+pub(crate) fn dialog_hint(labels: (&str, &str), focus: Focus) -> String {
+  let focused = if focus == Focus::Accept { labels.1 } else { labels.0 };
+  format!("Tab and Shift+Tab choose, Enter presses {}, Esc closes", focused)
+}
+
+pub(crate) fn request_title(tool: &str) -> String {
+  format!("REQUEST FROM {}", tool.to_uppercase())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::fixtures::*;
+
+  fn pair(waiting: Waiting) -> SignOff {
+    SignOff {
+      waiting,
+      accept: vec![String::from("accept")],
+      reject: Some(vec![String::from("reject")]),
+    }
+  }
+
+  #[test]
+  fn ctrl_enter_takes_changed_work_before_any_held_row() {
+    let changed = SignOffs {
+      target: Some(pair(Waiting::Changed(vec![String::from("Plan")]))),
+      rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
+    };
+
+    assert_eq!(keyboard_target(&changed), Some(DialogTarget::Header));
+  }
+
+  #[test]
+  fn ctrl_enter_takes_a_drop_before_any_held_row() {
+    let drop = SignOffs {
+      target: Some(pair(Waiting::DropChapter { number: 3, reason: String::from("r") })),
+      rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
+    };
+
+    assert_eq!(keyboard_target(&drop), Some(DialogTarget::Header));
+  }
+
+  #[test]
+  fn ctrl_enter_takes_the_first_held_or_failed_row_before_begin_or_complete() {
+    let rows = vec![(7, pair(Waiting::Failed { number: 7, goal: String::from("g") })), (9, pair(Waiting::Held { number: 9, goal: String::from("h") }))];
+    let held = SignOffs { target: Some(pair(Waiting::Complete)), rows };
+
+    assert_eq!(keyboard_target(&held), Some(DialogTarget::Row(7)));
+  }
+
+  #[test]
+  fn ctrl_enter_takes_the_header_with_no_row_to_sign() {
+    let begin = SignOffs {
+      target: Some(pair(Waiting::Begin)),
+      rows: Vec::new(),
+    };
+
+    assert_eq!(keyboard_target(&begin), Some(DialogTarget::Header));
+    assert_eq!(keyboard_target(&SignOffs::default()), None);
+  }
+
+  #[test]
+  fn ctrl_enter_focuses_the_right_button_and_a_click_focuses_the_one_clicked() {
+    assert_eq!(opened_focus(None), Focus::Accept);
+    assert_eq!(opened_focus(Some(false)), Focus::Reject);
+    assert_eq!(opened_focus(Some(true)), Focus::Accept);
+  }
+
+  #[test]
+  fn enter_presses_the_focused_button_and_a_click_presses_the_clicked_one() {
+    assert!(dialog_press(Focus::Accept, None));
+    assert!(!dialog_press(Focus::Reject, None));
+    assert!(!dialog_press(Focus::Accept, Some(false)));
+    assert!(dialog_press(Focus::Reject, Some(true)));
+  }
+
+  #[test]
+  fn the_hint_names_the_focused_label() {
+    let failed = Waiting::Failed { number: 2, goal: String::from("g") };
+
+    assert_eq!(dialog_hint(button_labels(&failed), Focus::Accept), "Tab and Shift+Tab choose, Enter presses Send back, Esc closes");
+    assert_eq!(dialog_hint(button_labels(&Waiting::Begin), Focus::Reject), "Tab and Shift+Tab choose, Enter presses Reject, Esc closes");
+  }
+
+  #[test]
+  fn an_open_dialog_acts_only_on_the_saga_run_and_request_it_was_opened_on() {
+    let sign_off = pair(Waiting::Held { number: 4, goal: String::from("g") });
+    let opened = Opened {
+      tab: tab("/p", "plan"),
+      run: 7,
+      accept: sign_off.accept.clone(),
+    };
+    let replaced = SignOff {
+      accept: vec![String::from("other request")],
+      ..sign_off.clone()
+    };
+
+    assert!(still_bound(&opened, &tab("/p", "plan"), 7, &sign_off));
+    assert!(!still_bound(&opened, &tab("/p", "other"), 7, &sign_off));
+    assert!(!still_bound(&opened, &tab("/q", "plan"), 7, &sign_off));
+    assert!(!still_bound(&opened, &tab("/p", "plan"), 8, &sign_off));
+    assert!(!still_bound(&opened, &tab("/p", "plan"), 7, &replaced));
+  }
+
+  #[test]
+  fn a_dialog_opens_only_on_a_target_that_stands_and_takes_presses() {
+    assert!(dialog_opens(true, false));
+    assert!(!dialog_opens(true, true));
+    assert!(!dialog_opens(false, false));
+  }
+
+  #[test]
+  fn a_strip_dialog_finds_its_request_by_project_tool_and_id_together() {
+    let filed = |tool: &str, title: &str| Filed {
+      id: String::from("r1"),
+      tool: String::from(tool),
+      kind: String::from("accept"),
+      title: String::from(title),
+      detail: String::new(),
+      saga: String::new(),
+    };
+    let requests = HashMap::from([(PathBuf::from("/a"), vec![filed("parity", "a parity"), filed("crush", "a crush")]), (PathBuf::from("/b"), vec![filed("parity", "b parity")])]);
+    let target = |project: &str, tool: &str| DialogTarget::Request {
+      project: PathBuf::from(project),
+      tool: String::from(tool),
+      id: String::from("r1"),
+    };
+
+    assert_eq!(requested(&requests, &target("/a", "crush")).map(|(_, filed)| filed.title.as_str()), Some("a crush"));
+    assert_eq!(requested(&requests, &target("/b", "parity")).map(|(_, filed)| filed.title.as_str()), Some("b parity"));
+    assert_eq!(requested(&requests, &target("/b", "crush")), None);
+  }
+
+  #[test]
+  fn a_saga_drop_is_titled_drop_saga_and_a_request_by_its_tool() {
+    assert_eq!(sign_off_title(&Waiting::Drop(String::from("why"))), "DROP SAGA");
+    assert_eq!(request_title("parity"), "REQUEST FROM PARITY");
+  }
 
   #[test]
   fn a_new_regular_file_at_the_path_restarts_the_window_onto_it() {
@@ -884,26 +1068,13 @@ mod tests {
 
   #[test]
   fn tab_moves_the_focus_to_the_other_button_and_wraps() {
-    let shown = review_sign_off();
-
-    assert_eq!(focus_moved(Focus::Accept, &shown), Focus::Reject);
-    assert_eq!(focus_moved(Focus::Reject, &shown), Focus::Accept);
+    assert_eq!(focus_moved(Focus::Accept, true), Focus::Reject);
+    assert_eq!(focus_moved(Focus::Reject, true), Focus::Accept);
   }
 
   #[test]
   fn the_focus_stays_on_accept_when_no_reject_is_shown() {
-    let shown = SignOff { reject: None, ..review_sign_off() };
-
-    assert_eq!(focus_moved(Focus::Accept, &shown), Focus::Accept);
-  }
-
-  #[test]
-  fn ctrl_enter_opens_the_sign_off_dialog_only_while_accept_shows_and_no_command_runs() {
-    let shown = review_sign_off();
-
-    assert!(opens_sign_off(Some(&shown), false));
-    assert!(!opens_sign_off(Some(&shown), true));
-    assert!(!opens_sign_off(None, false));
+    assert_eq!(focus_moved(Focus::Accept, false), Focus::Accept);
   }
 
   #[test]
