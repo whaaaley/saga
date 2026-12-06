@@ -1,0 +1,115 @@
+// How far each looping animation has come at one step of the window's shared timer.
+
+// How many steps a second the spinners and the pulse move on the window's shared timer.
+pub(crate) const ANIMATION_STEPS: u64 = 12;
+
+pub(crate) const ANIMATION_STEP: std::time::Duration = std::time::Duration::from_nanos(1_000_000_000 / ANIMATION_STEPS);
+
+// One pulse of the active chapter's segment, a second and a half of steps.
+pub(crate) const PULSE_STEPS: u64 = ANIMATION_STEPS * 3 / 2;
+
+// The timer step a moment falls on, counted from when the window started, so a redraw between ticks keeps the phase.
+pub(crate) fn step_at(started: std::time::Instant, now: std::time::Instant) -> u64 {
+  (now.duration_since(started).as_nanos() / ANIMATION_STEP.as_nanos()) as u64
+}
+
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+// Moves the shared step to the moment `now`, run only by the window's timer, so a redraw between ticks keeps the phase.
+pub(crate) fn tick(now: std::time::Instant) {
+  SHOWN.store(step_at(*STARTED.get_or_init(|| now), now), std::sync::atomic::Ordering::Relaxed);
+}
+
+// The step the last tick stored, so every spinner and the pulse drawn in one frame agree.
+pub(crate) fn animation_step() -> u64 {
+  SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+// A spinner's share of a full turn at timer step `step`, a twelfth more each step.
+pub(crate) fn spinner_turn(step: u64) -> f32 {
+  (step % 12) as f32 / 12.
+}
+
+// The active chapter's pulse's share of its cycle at timer step `step`, one cycle every `PULSE_STEPS` steps.
+pub(crate) fn pulse_turn(step: u64) -> f32 {
+  (step % PULSE_STEPS) as f32 / PULSE_STEPS as f32
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_spinner_turns_a_twelfth_each_step_and_starts_again_after_a_full_turn() {
+    let turns: Vec<f32> = (0..25).map(spinner_turn).collect();
+
+    let expected: Vec<f32> = (0..25).map(|step| (step % 12) as f32 / 12.).collect();
+    assert_eq!(turns, expected);
+  }
+
+  #[test]
+  fn a_pulse_moves_evenly_through_its_cycle_and_starts_again() {
+    let turns: Vec<f32> = (0..PULSE_STEPS * 2 + 1).map(pulse_turn).collect();
+
+    let expected: Vec<f32> = (0..PULSE_STEPS * 2 + 1).map(|step| (step % PULSE_STEPS) as f32 / PULSE_STEPS as f32).collect();
+    assert_eq!(turns, expected);
+  }
+
+  #[test]
+  fn twelve_steps_take_a_second_to_within_a_microsecond() {
+    let second = ANIMATION_STEP * ANIMATION_STEPS as u32;
+
+    assert!(second.abs_diff(std::time::Duration::from_secs(1)) < std::time::Duration::from_micros(1), "{:?}", second);
+  }
+
+  #[test]
+  fn a_redraw_before_the_next_tick_keeps_the_step() {
+    let started = std::time::Instant::now();
+
+    let step = step_at(started, started + ANIMATION_STEP * 3 - std::time::Duration::from_millis(1));
+
+    assert_eq!(step, 2);
+  }
+
+  #[test]
+  fn the_step_advances_once_at_each_tick() {
+    let started = std::time::Instant::now();
+
+    let step = step_at(started, started + ANIMATION_STEP * 3);
+
+    assert_eq!(step, 3);
+  }
+
+  #[test]
+  fn a_read_between_ticks_keeps_the_step_the_last_tick_stored() {
+    let now = std::time::Instant::now();
+    tick(now);
+    tick(now + ANIMATION_STEP * 5);
+
+    let step = animation_step();
+
+    assert_eq!(step, animation_step());
+    assert!(step >= 5, "{}", step);
+  }
+
+  #[test]
+  fn no_window_component_animates_on_every_frame() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window");
+    let mut found = Vec::new();
+    let mut folders = vec![folder];
+    while let Some(next) = folders.pop() {
+      for entry in std::fs::read_dir(next).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+          folders.push(path);
+        } else if std::fs::read_to_string(&path).unwrap_or_default().contains(&["with_", "animation("].concat()) {
+          found.push(path);
+        }
+      }
+    }
+
+    assert!(found.is_empty(), "{:?}", found);
+  }
+}

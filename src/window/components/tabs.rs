@@ -2,11 +2,8 @@
 // tab filled with its name white, the others' names muted, a hovered tab lit with an X that closes it.
 
 use crate::{BELL_PATH, BLUE, CHECKED_PATH, HOVERED, LINE, MUTED, RED, SPINNER_PATH, SURFACE, TEXT, WARNING_PATH};
-use gpui::{
-  Animation, AnimationExt, AnyElement, App, HighlightStyle, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg, transparent_black,
-};
+use gpui::{AnyElement, App, HighlightStyle, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg, transparent_black};
 use std::rc::Rc;
-use std::time::Duration;
 
 pub enum TabState {
   Running,
@@ -29,14 +26,13 @@ const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
 // A tab shrinks no narrower than its icon, X, gaps and padding, so its controls never overlap the next tab.
 const TAB_MIN: f32 = TAB_ICON + CLOSE_SIZE + TAB_GAPS;
 
-pub fn state_icon(state: &TabState, index: usize) -> AnyElement {
-  let turning = Animation::new(Duration::from_secs(1)).repeat();
+pub fn state_icon(state: &TabState) -> AnyElement {
   match state {
     TabState::Running => svg()
       .path(SPINNER_PATH)
       .size(px(TAB_ICON))
       .text_color(rgb(BLUE))
-      .with_animation(("tab-spinner", index), turning, |svg, turn| svg.with_transformation(Transformation::rotate(percentage(turn))))
+      .with_transformation(Transformation::rotate(percentage(crate::spinner_turn(crate::animation_step()))))
       .into_any_element(),
     TabState::Complete => svg().path(CHECKED_PATH).size(px(TAB_ICON)).text_color(rgb(BLUE)).into_any_element(),
     TabState::Bell => svg().path(BELL_PATH).size(px(TAB_ICON)).text_color(rgb(BLUE)).into_any_element(),
@@ -109,7 +105,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       .pr_1()
       .h(px(32.))
       .rounded(px(6.))
-      .child(div().flex_none().child(state_icon(&tab.state, index)))
+      .child(div().flex_none().child(state_icon(&tab.state)))
       .child(name)
       .child(close)
       .on_click(move |_, window, cx| show_picked(index, window, cx));
