@@ -1155,7 +1155,7 @@ mod tests {
   fn the_list_centers_the_active_row_past_earlier_rows_steps() {
     let chapters = [chapter(Label::Passed, 2), chapter(Label::Active, 1), chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters, &[]), 4);
+    assert_eq!(centered_line(&chapters, &[]), 3);
   }
 
   #[test]
@@ -1170,7 +1170,7 @@ mod tests {
   fn an_active_row_outranks_an_earlier_held_one() {
     let chapters = [chapter(Label::Held, 0), chapter(Label::Active, 0), chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters, &[]), 2);
+    assert_eq!(centered_line(&chapters, &[]), 1);
   }
 
   #[test]
@@ -1179,21 +1179,32 @@ mod tests {
     held.number = 2;
     let chapters = [chapter(Label::Passed, 0), held, chapter(Label::Active, 0)];
 
-    assert_eq!(centered_line(&chapters, &[2]), 4);
+    assert_eq!(centered_line(&chapters, &[(2, None)]), 3);
+  }
+
+  #[test]
+  fn a_drop_request_s_title_replacing_earlier_findings_counts_as_one_row() {
+    let mut asked = chapter(Label::Passed, 3);
+    asked.number = 1;
+    let mut active = chapter(Label::Active, 0);
+    active.number = 2;
+    let chapters = [asked, active];
+
+    assert_eq!(centered_line(&chapters, &[(1, Some(String::from("drop chapter 1 asked: stale")))]), 3);
   }
 
   #[test]
   fn a_held_saga_centers_its_first_held_row() {
     let chapters = [chapter(Label::Passed, 0), chapter(Label::Held, 0), chapter(Label::Held, 0), chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters, &[]), 2);
+    assert_eq!(centered_line(&chapters, &[]), 1);
   }
 
   #[test]
   fn a_complete_saga_centers_its_last_row() {
     let chapters = [chapter(Label::Passed, 3), chapter(Label::Passed, 0)];
 
-    assert_eq!(centered_line(&chapters, &[]), 5);
+    assert_eq!(centered_line(&chapters, &[]), 4);
   }
 
   #[test]

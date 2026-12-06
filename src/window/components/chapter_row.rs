@@ -3,10 +3,11 @@
 
 use crate::components::sign_off::{SignOffButtons, band_buttons};
 use crate::{
-  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, DECLINED_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH,
+  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, DECLINED_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, ListRow, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH,
   PERSON_PATH, RED, ROBOT_PATH, SPINNER_PATH, Step, StepLabel, TEXT, UNCHECKED_PATH, WARNING_PATH, locked,
 };
 use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
+use std::collections::HashMap;
 
 // Text cut to its column with an ellipsis: the text needs a width of its own to truncate, since a flex item grows to its
 // text and is only clipped.
@@ -224,38 +225,23 @@ pub fn step_row(step: &Step) -> AnyElement {
   div().pl(px(indent)).pr(px(INSET)).py(px(2.)).flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
-// Every step's row with its fix steps or findings under it, bottom-aligned by a spacer so a short list sits above the band.
-// A begun saga's steps settle above the band, where the work moves, and a waiting saga's plan reads from the top.
-pub fn step_list(chapters: &[ChapterLine], mut buttons: Vec<(usize, SignOffButtons)>, from_top: bool) -> Div {
-  let indent = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
-  let mut rows = Vec::new();
-  for chapter in chapters {
-    let Some(index) = buttons.iter().position(|(number, _)| *number == chapter.number) else {
-      rows.push(row(chapter));
-      rows.extend(chapter.steps.iter().map(step_row));
-      continue;
-    };
-    let (_, held) = buttons.remove(index);
-    let inline = div().pl(px(indent)).pr(px(INSET)).pt(px(4.)).pb(px(8.)).child(band_buttons(&held));
-    // A titled sign-off, as a drop request, keeps the step's own goal and gate, naming what it decides under its buttons.
-    if let Some(title) = &held.title {
-      let asked = Step {
-        label: StepLabel::Asked,
-        goal: title.clone(),
-      };
-      let mut shown = chapter.clone();
-      shown.label = Label::Held;
-      shown.steps = vec![asked.clone()];
-      rows.push(div().child(row(&shown)).child(inline).child(step_row(&asked)).pb(px(6.)).into_any_element());
-      continue;
+// One item of the list: a step's own row, the sign-off buttons under it, or one line under it.
+pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>) -> AnyElement {
+  // The list lays each item out at its own content width, so the item fills the list's width for its goal to truncate
+  // and its highlight to reach both edges.
+  let drawn = match row {
+    ListRow::Step(chapter) => self::row(chapter),
+    ListRow::Detail(step) => step_row(step),
+    ListRow::Buttons(number) => {
+      let indent = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
+      let inline = div().pl(px(indent)).pr(px(INSET)).pt(px(4.)).pb(px(8.));
+      match buttons.get(number) {
+        Some(held) => inline.child(band_buttons(held)).into_any_element(),
+        None => inline.into_any_element(),
+      }
     }
-    rows.push(row(chapter));
-    rows.push(inline.into_any_element());
-    rows.extend(chapter.steps.iter().map(step_row));
-  }
-  let list = div().size_full().flex().flex_col().pb_2();
-  let list = if from_top { list } else { list.child(div().flex_1()) };
-  list.children(rows)
+  };
+  div().w_full().child(drawn).into_any_element()
 }
 
 // Every spinning row, each active step, carries the line highlight, and no other row does.

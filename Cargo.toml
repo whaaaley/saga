@@ -25,3 +25,6 @@ path = "src/main.rs"
 name = "saga-window"
 path = "src/window/main.rs"
 required-features = ["window"]
+
+[dev-dependencies]
+gpui = { version = "=0.3.12", package = "gpui-pre", features = ["test-support"] }

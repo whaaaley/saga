@@ -6,6 +6,7 @@ mod detection;
 mod fixtures;
 mod icons;
 mod layout;
+mod list_rows;
 mod parse;
 mod sign_off;
 mod socket;
@@ -46,7 +47,7 @@ mod components {
 }
 
 pub(crate) use components::band::{BandInput, band_view};
-pub(crate) use components::chapter_row::{mark_glyph, mark_meaning, step_list};
+pub(crate) use components::chapter_row::{list_row, mark_glyph, mark_meaning};
 pub(crate) use components::header::header;
 pub(crate) use components::message::{centered, refused, refused_with_buttons};
 pub(crate) use components::requests::{RequestRow, requests_strip};
@@ -59,6 +60,7 @@ pub(crate) use components::switcher::{SwitcherRow, switcher_dialog};
 pub(crate) use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
 pub(crate) use components::toasts::{Dismissed, ToastCard, toast_stack};
 pub(crate) use detection::{Detection, read_decided};
+pub(crate) use list_rows::{LazyList, ListRow, Placing, list_rows, placing, rows_list};
 pub(crate) use serde::{Deserialize, Serialize};
 pub(crate) use std::borrow::Cow;
 pub(crate) use std::collections::{HashMap, HashSet};
@@ -148,7 +150,9 @@ struct SagaWindow {
   states: HashMap<SagaTab, Project>,
   // What to show with no tab: no saga started, or a project whose `saga list` failed.
   empty: View,
-  list: Scroll,
+  lazy: std::cell::RefCell<LazyList>,
+  // Whether placement has revealed its target and waits a frame for the list to measure it.
+  revealing: bool,
   band: Scroll,
   place: Option<bool>,
   height: f32,
@@ -331,9 +335,14 @@ impl SagaWindow {
     cx.notify();
   }
 
+  fn list(&self) -> Scroll {
+    self.lazy.borrow().scroll.clone()
+  }
+
   fn page(&mut self, direction: f32, window: &mut Window) {
-    let height = f32::from(self.list.view().size.height);
-    self.list.glide(paged(self.list.scrolled(), height, self.list.overflow(), direction), window);
+    let list = self.list();
+    let height = f32::from(list.view().size.height);
+    list.glide(paged(list.scrolled(), height, list.overflow(), direction), window);
   }
 
   fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -383,20 +392,34 @@ impl SagaWindow {
     self.states.get(&tab).cloned()
   }
 
-  fn place_list(&self, smooth: bool, window: &mut Window) {
-    let Some(Project {
-      view: Some(View::Saga { status, .. }), rows, ..
-    }) = self.shown_state()
-    else {
+  fn place_list(&mut self, smooth: bool, window: &mut Window, cx: &mut Context<Self>) {
+    let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else {
       return;
     };
-    let with_buttons: Vec<usize> = rows.iter().map(|(number, _)| *number).collect();
-    let Some(distance) = self.list.placing(centered_line(&status.chapters, &with_buttons)) else { return };
-    if smooth {
-      self.list.glide(distance, window);
-    } else {
-      self.list.jump(distance);
-      window.refresh();
+    let Some(index) = centered_index(&status.chapters) else { return };
+    let target = row_of(&self.lazy.borrow().rows, index);
+    let list = self.list();
+    let view = list.view();
+    let measured = list.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
+    match placing(target, measured, f32::from(view.size.height)) {
+      // A row still unmeasured after one reveal, as in a view with no height, is left where it is.
+      Placing::Reveal(_) if self.revealing => self.revealing = false,
+      Placing::Reveal(index) => {
+        self.lazy.borrow().state.scroll_to(gpui::ListOffset { item_ix: index, offset_in_item: px(0.) });
+        self.revealing = true;
+        self.place = Some(false);
+        cx.notify();
+      }
+      Placing::Shift(shift) => {
+        self.revealing = false;
+        let distance = (list.scrolled() + shift).clamp(0., list.overflow());
+        if smooth {
+          list.glide(distance, window);
+        } else {
+          list.jump(distance);
+          window.refresh();
+        }
+      }
     }
   }
 
@@ -633,8 +656,13 @@ impl SagaWindow {
       rows.push((*row, taken));
     }
     let begins = current.as_ref().is_some_and(|current| current.waiting);
-    let list = step_list(&status.chapters, rows, begins);
-    let area = self.list.area("list", list).flex_1();
+    let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
+    let mut lazy = self.lazy.borrow_mut();
+    lazy.sync(list_rows(&status.chapters, &titled), begins);
+    let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
+    let list = rows_list(&lazy.state, lazy.rows.clone(), move |row| list_row(row, &row_buttons)).pb_2();
+    let area = lazy.scroll.list_area(list).flex_1();
+    drop(lazy);
     let band = BandInput {
       current: current.as_deref(),
       chapters: &status.chapters,
@@ -658,13 +686,13 @@ impl Render for SagaWindow {
       self.notices = acknowledged(&self.notices, shown);
     }
     // A resized list places the active row again at once, as the view it was placed in is gone.
-    let height = f32::from(self.list.view().size.height);
+    let height = f32::from(self.list().view().size.height);
     if height != self.height {
       self.height = height;
       self.place = Some(false);
     }
     if let Some(smooth) = self.place.take() {
-      cx.on_next_frame(window, move |this, window, _| this.place_list(smooth, window));
+      cx.on_next_frame(window, move |this, window, cx| this.place_list(smooth, window, cx));
     }
     let mut shown = div()
       .size_full()
@@ -741,15 +769,24 @@ impl Render for SagaWindow {
   }
 }
 
-// The list child holding the row to center: the active chapter's, else the first held one's, else
-// the last chapter's; the list's first child is its spacer, and each row's steps follow it as children of their own.
-// A held step with buttons draws them as one more list child under its row, so the count passes over them too.
-fn centered_line(chapters: &[ChapterLine], with_buttons: &[usize]) -> usize {
+// The list item holding the row to center: the active step's own row, else the first held one's, else the last step's,
+// read from the items the list draws, so buttons and a request's title count as drawn.
+fn centered_line(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> usize {
+  let Some(index) = centered_index(chapters) else { return 0 };
+  row_of(&list_rows(chapters, buttons), index)
+}
+
+// Where among the steps the row to center sits.
+fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
   let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
   let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
-  let target = active.or(held).unwrap_or(chapters.len().saturating_sub(1));
-  let buttons = |chapter: &ChapterLine| usize::from(with_buttons.contains(&chapter.number));
-  1 + chapters[..target].iter().map(|chapter| 1 + buttons(chapter) + chapter.steps.len()).sum::<usize>()
+  active.or(held).or(chapters.len().checked_sub(1))
+}
+
+// The item holding the `index`th step's own row.
+fn row_of(rows: &[ListRow], index: usize) -> usize {
+  let mut steps = rows.iter().enumerate().filter(|(_, row)| matches!(row, ListRow::Step(_)));
+  steps.nth(index).map_or(0, |(item, _)| item)
 }
 
 // Whether a poll moves the list: at once for a first draw, a restart or a saga back from an error,
@@ -1024,7 +1061,8 @@ fn main() {
           },
           states: HashMap::new(),
           empty: View::NoSaga,
-          list: Scroll::new(Some(rgb(BACKGROUND)), rgb(LINE)),
+          lazy: std::cell::RefCell::new(LazyList::new(false)),
+          revealing: false,
           band: Scroll::new(None, rgb(LINE)),
           place: None,
           height: 0.,
