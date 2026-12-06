@@ -27,16 +27,14 @@ const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
 const TAB_MIN: f32 = TAB_ICON + CLOSE_SIZE + TAB_GAPS;
 
 pub fn state_icon(state: &TabState) -> AnyElement {
+  let glyph = |path: &'static str, color: u32| svg().path(path).size(px(TAB_ICON)).text_color(rgb(color));
   match state {
-    TabState::Running => svg()
-      .path(SPINNER_PATH)
-      .size(px(TAB_ICON))
-      .text_color(rgb(BLUE))
+    TabState::Running => glyph(SPINNER_PATH, BLUE)
       .with_transformation(Transformation::rotate(percentage(crate::spinner_turn(crate::animation_step()))))
       .into_any_element(),
-    TabState::Complete => svg().path(CHECKED_PATH).size(px(TAB_ICON)).text_color(rgb(BLUE)).into_any_element(),
-    TabState::Bell => svg().path(BELL_PATH).size(px(TAB_ICON)).text_color(rgb(BLUE)).into_any_element(),
-    TabState::Problem => svg().path(WARNING_PATH).size(px(TAB_ICON)).text_color(rgb(RED)).into_any_element(),
+    TabState::Complete => glyph(CHECKED_PATH, BLUE).into_any_element(),
+    TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),
+    TabState::Problem => glyph(WARNING_PATH, RED).into_any_element(),
   }
 }
 

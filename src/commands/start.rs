@@ -40,31 +40,9 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   let fresh = State {
     saga: path,
     run,
-    complete: false,
     waiting: true,
-    entry: None,
-    inner: None,
-    worked: None,
-    failures: 0,
-    rejected: 0,
-    fixing: None,
-    attempts: 0,
-    checkpoint: None,
     config: config_fingerprint(),
-    decided: Vec::new(),
-    passed: Vec::new(),
-    held: Vec::new(),
-    rounds: Vec::new(),
-    superseded: Vec::new(),
-    findings: Vec::new(),
-    kept: Vec::new(),
-    running: None,
-    receipts: Vec::new(),
-    others: Vec::new(),
-    detached: Vec::new(),
-    dropped: Vec::new(),
-    paused: Vec::new(),
-    at: 0,
+    ..State::default()
   };
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(|error| error.to_string())?;
   // The old run's keys open nothing now, so its key files go before the new run's holds publish theirs.
@@ -107,12 +85,7 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Outcome {
   write_state(name, &state)?;
   retire_begin_key(name);
   println!("begun {}", name);
-  if !held_steps.is_empty() {
-    record(name, &held_events(&held_steps));
-  }
-  for (number, _) in &held_steps {
-    println!("held step {}: by user", number);
-  }
+  report_holds(name, &held_steps);
   if lifecycle(&state) == Lifecycle::Complete {
     print_saga(&saga, &state, name)?;
   } else {

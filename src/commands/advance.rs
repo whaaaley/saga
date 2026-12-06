@@ -29,10 +29,7 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
   if state.fixing.is_none() && chapter.by_user {
     let (held, held_steps, published) = hold_user_gates(&name, &saga, state);
     let written = write_state(&name, &held)?;
-    record(&name, &held_events(&held_steps));
-    for (number, _) in &held_steps {
-      println!("held step {}: by user", number);
-    }
+    report_holds(&name, &held_steps);
     print_saga(&saga, &written, &name)?;
     return if published { Ok(0) } else { Err(String::from(NO_KEY_FOLDER)) };
   }
@@ -58,10 +55,7 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
   let advanced = target.entry.clone();
   let (id, launched, _) = issue(&name, state, Gate::Check, target, &working.check, None)?;
   drop(guard);
-  let pid = match &launched {
-    Launched::Command { child } => Some(child.id()),
-    Launched::File => None,
-  };
+  let pid = launched.pid();
   let answer = run_runner(launched, &working.check);
 
   let guard = lock()?;

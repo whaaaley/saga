@@ -14,6 +14,14 @@ pub(crate) fn check_started(name: &str) -> Result<(), String> {
   Err(format!("no saga named {} is started", name))
 }
 
+// Removes a file, a file already gone counting as removed.
+pub(crate) fn remove_present(path: &Path) -> Result<(), String> {
+  match fs::remove_file(path) {
+    Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!("cannot remove {}: {}", path.display(), error)),
+    _ => Ok(()),
+  }
+}
+
 // Every started saga's name, sorted, read from the state files.
 pub(crate) fn started() -> Result<Vec<String>, String> {
   let entries = match fs::read_dir(STATES) {
@@ -34,7 +42,7 @@ pub(crate) fn started() -> Result<Vec<String>, String> {
 pub(crate) fn running_names() -> Result<Vec<String>, String> {
   let mut names = Vec::new();
   for name in started()? {
-    let state = load(&name)?.1;
+    let (_, state) = load(&name)?;
     if !state.complete && !state.waiting {
       names.push(name);
     }

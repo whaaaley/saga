@@ -155,32 +155,20 @@ pub(crate) fn run_with_input(sagas: &[PathBuf], project: &Path, args: &[String],
 }
 
 // A command's exit code and output, or the view to show in place of every other line.
-pub(crate) enum Output {
-  Printed(i32, String),
-  Shown(View),
-}
-
-pub(crate) fn output(run: Run) -> Output {
+pub(crate) fn output(run: Run) -> Result<(i32, String), View> {
   match run {
-    Run::NotFound => Output::Shown(View::NotFound),
-    Run::Failed(reason) => Output::Shown(View::Refused(reason)),
-    Run::Exited { code: 2, stderr, .. } => Output::Shown(View::Refused(stderr.trim().to_string())),
-    Run::Exited { code, stdout, .. } => Output::Printed(code, stdout),
+    Run::NotFound => Err(View::NotFound),
+    Run::Failed(reason) => Err(View::Refused(reason)),
+    Run::Exited { code: 2, stderr, .. } => Err(View::Refused(stderr.trim().to_string())),
+    Run::Exited { code, stdout, .. } => Ok((code, stdout)),
   }
 }
 
 pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
-  let (code, status) = match output(status) {
-    Output::Printed(code, text) => (code, text),
-    Output::Shown(view) => return view,
-  };
-  let current = match output(current) {
-    Output::Printed(_, text) => text,
-    Output::Shown(view) => return view,
-  };
-  let marks = match output(marks) {
-    Output::Printed(_, text) => text,
-    Output::Shown(view) => return view,
+  let printed = || Ok((output(status)?, output(current)?.1, output(marks)?.1));
+  let ((code, status), current, marks) = match printed() {
+    Ok(printed) => printed,
+    Err(view) => return view,
   };
   let parsed = parse_status(&status);
   let marked = parse_marks(&marks);
@@ -286,15 +274,7 @@ pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
   if let Some(rest) = rest.strip_prefix("dropped ") {
     let (number, written) = rest.split_once(". ")?;
     let (goal, _) = written.rsplit_once(" (")?;
-    return Some(ChapterLine {
-      label: Label::Dropped,
-      number: number.parse().ok()?,
-      goal: String::from(goal),
-      group: None,
-      rounds: 1,
-      steps: Vec::new(),
-      mark: None,
-    });
+    return chapter_line(Label::Dropped, number, String::from(goal), 1);
   }
   let (label, rest) = rest.split_at_checked(8)?;
   let label = match label.trim_end() {
@@ -310,6 +290,11 @@ pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
     return parse_blocked(number, written);
   }
   let (goal, rounds) = split_rounds(written);
+  chapter_line(label, number, goal, rounds)
+}
+
+// A listed line with no group, fix steps or mark yet, none when its number is not one.
+pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usize) -> Option<ChapterLine> {
   Some(ChapterLine {
     label,
     number: number.parse().ok()?,
@@ -326,30 +311,14 @@ pub(crate) fn parse_superseded(rest: &str) -> Option<ChapterLine> {
   let (number, written) = rest.split_once(". ")?;
   let (goal, by) = written.rsplit_once(" (by ")?;
   let by = by.strip_suffix(')')?;
-  Some(ChapterLine {
-    label: Label::Superseded,
-    number: number.parse().ok()?,
-    goal: format!("{}  replaced by {}", goal, by),
-    group: None,
-    rounds: 1,
-    steps: Vec::new(),
-    mark: None,
-  })
+  chapter_line(Label::Superseded, number, format!("{}  replaced by {}", goal, by), 1)
 }
 
 // A blocked line ends ` (needs <m>, <k>)`, which the window shows as the note `needs <m>, <k>`.
 pub(crate) fn parse_blocked(number: &str, written: &str) -> Option<ChapterLine> {
   let (goal, needs) = written.rsplit_once(" (needs ")?;
   let needs = needs.strip_suffix(')')?;
-  Some(ChapterLine {
-    label: Label::Blocked,
-    number: number.parse().ok()?,
-    goal: format!("{}  needs {}", goal, needs),
-    group: None,
-    rounds: 1,
-    steps: Vec::new(),
-    mark: None,
-  })
+  chapter_line(Label::Blocked, number, format!("{}  needs {}", goal, needs), 1)
 }
 
 // Takes a ` (round <k>)` or ` (<k> rounds)` suffix off a goal, giving the goal and its rounds.

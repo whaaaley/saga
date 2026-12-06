@@ -96,7 +96,6 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
   let (proposed, snapshot) = proposal(&name)?;
   let binding = match proposed {
     Proposal::Clean => {
-      check_run(&name, None)?;
       if let Some(reason) = pending_drop_reason(&name) {
         match pending_drop_chapter(&name) {
           Some(chapter) => println!("chapter drop requested: {}: {}", chapter, reason),
@@ -120,7 +119,6 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
     }
     Proposal::Changed { binding } => binding,
   };
-  check_run(&name, None)?;
   let Some((saga, found)) = snapshot else { return Err(String::from("nothing to accept")) };
   refuse_any(&found.state)?;
 

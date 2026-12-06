@@ -19,6 +19,15 @@ pub(crate) enum Launched {
   File,
 }
 
+impl Launched {
+  pub(crate) fn pid(&self) -> Option<u32> {
+    match self {
+      Launched::Command { child } => Some(child.id()),
+      Launched::File => None,
+    }
+  }
+}
+
 // A command check's runner: a shell leading its own process group that runs the check only on reading the line `go`,
 // exiting without running it at end of file, as when saga dies before releasing it,
 // with SAGA_CHECK set so the check cannot change a saga, and SAGA_STATE naming the work checkpoint.
@@ -119,11 +128,11 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
     (Answer::Approve, None) => Ok(pass_active(saga, state)),
     (Answer::Reject(why), _) if state.failures + 1 >= cap => {
       let failed = state.failures + 1;
-      let (holding, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
+      let (mut held, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
       // The hold just made is the last record, and it alone carries the count of failed advances that held it.
-      let newest = holding.held.len();
-      let counted = holding.held.iter().enumerate().map(|(place, record)| if place + 1 == newest { Held { failed, ..record.clone() } } else { record.clone() });
-      let held = State { held: counted.collect(), ..holding };
+      if let Some(newest) = held.held.last_mut() {
+        newest.failed = failed;
+      }
       let events = vec![format!("Step {} held: {}", number, chapter.goal)];
       Ok((step(saga, held), format!("held step {}: {}", number, why), events, 0, 0, !published))
     }
@@ -135,8 +144,6 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
   }
 }
 
-// Records new fingerprints for passed or active work the saga files changed under, the user's command for a
-// deliberate edit, listing the changed entries first and writing only with --yes.
 // A command the window queued for one run refuses once the saga was restarted, so it never acts on the new run.
 pub(crate) fn check_run(name: &str, run: Option<&str>) -> Result<(), String> {
   let Some(run) = run else { return Ok(()) };

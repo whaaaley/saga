@@ -8,14 +8,7 @@ pub(crate) fn hold(name: &str, saga: &Saga, state: State, reason: String) -> (St
   let id = state.entry.clone().unwrap_or_default();
   let inner = state.inner.unwrap_or_default();
   let work = saga.entries.iter().position(|entry| entry.id == id).map(|entry| fingerprint(saga, entry, inner + 1)).unwrap_or_default();
-  let mut held = Held {
-    id,
-    inner,
-    reason,
-    key: String::new(),
-    work,
-    failed: 0,
-  };
+  let mut held = Held { id, inner, reason, work, ..Held::default() };
   let published = publish_key(name, saga, &mut held);
   let all = state.held.iter().cloned().chain(std::iter::once(held)).collect();
   (State { held: all, ..state }, published)
@@ -35,14 +28,7 @@ pub(crate) fn hold_user_gates(name: &str, saga: &Saga, state: State) -> (State, 
     let entry = saga.entries.iter().position(|found| Some(&found.id) == held.entry.as_ref()).unwrap_or_default();
     let inner = held.inner.unwrap_or_default();
     state = if inner + 1 < saga.entries[entry].count {
-      let cleared = State {
-        failures: 0,
-        rejected: 0,
-        fixing: None,
-        findings: Vec::new(),
-        ..held
-      };
-      pause(saga, cleared, fresh_active(saga, entry, inner + 1))
+      pause(saga, cleared(held), fresh_active(saga, entry, inner + 1))
     } else {
       step(saga, held)
     };
@@ -59,27 +45,36 @@ pub(crate) fn hold_user_gates(name: &str, saga: &Saga, state: State) -> (State, 
       id: other.entry.clone(),
       inner: other.inner,
       reason: String::from("by user"),
-      key: String::new(),
       work: other.worked.clone(),
-      failed: 0,
+      ..Held::default()
     };
     published &= publish_key(name, saga, &mut held);
     state.held.push(held);
     let entry = saga.entries.iter().position(|found| found.id == other.entry).unwrap_or_default();
     if other.inner + 1 < saga.entries[entry].count {
       state.paused.push(fresh_active(saga, entry, other.inner + 1));
-      state = open_beside(saga, state);
     } else {
       // A held entry counts as worked past, as `step` records it, so the next opening never picks it again.
       state.passed.push(passed_entry(saga, entry));
-      state = open_beside(saga, state);
     }
+    state = open_beside(saga, state);
   }
   (state, held_steps, published)
 }
 
 pub(crate) fn held_events(held_steps: &[(usize, String)]) -> Vec<String> {
   held_steps.iter().map(|(number, goal)| format!("Step {} held: {}", number, goal)).collect()
+}
+
+// Records each user gate a command held in the history and prints a `held step <n>: by user` line for it.
+pub(crate) fn report_holds(name: &str, held_steps: &[(usize, String)]) {
+  if held_steps.is_empty() {
+    return;
+  }
+  record(name, &held_events(held_steps));
+  for (number, _) in held_steps {
+    println!("held step {}: by user", number);
+  }
 }
 
 // The outcome with a `held step <n>: by user` line for each user gate it held, so the command that reached them says so.
@@ -133,10 +128,7 @@ pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Outcome {
     Unlocked::Applied { name, receipt } | Unlocked::Replayed { name, receipt } => (name, receipt),
     Unlocked::Retry { name, id, launched, check } => {
       drop(guard);
-      let pid = match &launched {
-        Launched::Command { child } => Some(child.id()),
-        Launched::File => None,
-      };
+      let pid = launched.pid();
       let answer = run_runner(launched, &check);
       let guard = lock()?;
       if let Some(pid) = pid {
@@ -192,8 +184,13 @@ pub(crate) fn key_matches(name: &str, held: &Held) -> bool {
 
 // Removes every key file of a saga, as when its run ends.
 pub(crate) fn retire_keys(name: &str) {
+  retire_held_slots(name, &[]);
+}
+
+// Removes each held chapter's key file of a saga whose slot `kept` does not name.
+fn retire_held_slots(name: &str, kept: &[String]) {
   for (id, file) in filed_requests() {
-    if file.saga == name && file.slot.starts_with("held:") {
+    if file.saga == name && file.slot.starts_with("held:") && !kept.contains(&file.slot) {
       let _ = remove_request(&id);
     }
   }
@@ -224,12 +221,7 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
     changed = true;
     failed |= !publish_key(name, &saga, record);
   }
-  let wanted: Vec<String> = held.iter().map(held_slot).collect();
-  for (id, file) in filed_requests() {
-    if file.saga == name && file.slot.starts_with("held:") && !wanted.contains(&file.slot) {
-      let _ = remove_request(&id);
-    }
-  }
+  retire_held_slots(name, &held.iter().map(held_slot).collect::<Vec<_>>());
   remove_orphan_keys();
   if changed {
     write_state(name, &State { held, ..stored })?;
@@ -239,10 +231,15 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
 
 // A fresh one-time id: 128 random bits from the kernel, as hex.
 pub(crate) fn fresh_id() -> Result<String, String> {
+  random_hex::<16>()
+}
+
+// `N` random bytes from /dev/urandom as hex digits.
+pub(crate) fn random_hex<const N: usize>() -> Result<String, String> {
   use std::io::Read;
-  let mut bytes = [0u8; 16];
-  let mut random = fs::File::open("/dev/urandom").map_err(|error| format!("cannot read /dev/urandom: {}", error))?;
-  random.read_exact(&mut bytes).map_err(|error| format!("cannot read /dev/urandom: {}", error))?;
+  let mut bytes = [0u8; N];
+  let failed = |error: std::io::Error| format!("cannot read /dev/urandom: {}", error);
+  fs::File::open("/dev/urandom").and_then(|mut random| random.read_exact(&mut bytes)).map_err(failed)?;
   Ok(bytes.iter().map(|byte| format!("{:02x}", byte)).collect())
 }
 
@@ -289,45 +286,39 @@ fn drop_record_path(name: &str) -> String {
   format!("{}/{}.drop", STATES, name)
 }
 
-// Writes a fresh drop key for `binding`, replacing any earlier request, so only the drop the window shows runs.
-pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str) -> Result<(), String> {
-  let bound = format!("{}\n{}\n{}", binding, reason, run);
+// Writes a fresh drop key for `binding`, of the whole saga or of one chapter, replacing any earlier request, so only
+// the drop the window shows runs.
+pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapter: Option<usize>) -> Result<(), String> {
+  let (bound, kind, title) = match chapter {
+    Some(chapter) => (format!("{}\n{}\n{}\n{}", binding, reason, run, chapter), "drop-chapter", format!("{}: drop chapter {}", name, chapter)),
+    None => (format!("{}\n{}\n{}", binding, reason, run), "drop", format!("{}: drop", name)),
+  };
   let asking = Asking {
-    kind: "drop",
-    title: format!("{}: drop", name),
+    kind,
+    title,
     detail: String::from(reason),
     binding,
   };
   publish_binding_key(name, "drop", asking, &drop_record_path(name), Sealed::Drop, &bound)
 }
 
-pub(crate) fn publish_chapter_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapter: usize) -> Result<(), String> {
-  let bound = format!("{}\n{}\n{}\n{}", binding, reason, run, chapter);
-  let asking = Asking {
-    kind: "drop-chapter",
-    title: format!("{}: drop chapter {}", name, chapter),
-    detail: String::from(reason),
-    binding,
-  };
-  publish_binding_key(name, "drop", asking, &drop_record_path(name), Sealed::Drop, &bound)
+// Line `line` of the sealed record of the drop request waiting on the user.
+fn pending_drop_line(name: &str, line: usize) -> Option<String> {
+  let body = unseal(Sealed::Drop, name, &fs::read(drop_record_path(name)).ok()?).ok()?;
+  body.lines().nth(line).map(String::from)
 }
 
 // The chapter a waiting drop request names, none for a drop of the whole saga.
 pub(crate) fn pending_drop_chapter(name: &str) -> Option<String> {
-  let body = unseal(Sealed::Drop, name, &fs::read(drop_record_path(name)).ok()?).ok()?;
-  body.lines().nth(4).map(String::from)
+  pending_drop_line(name, 4)
 }
 
-// The reason of the drop request waiting on the user, read from its sealed record.
 pub(crate) fn pending_drop_reason(name: &str) -> Option<String> {
-  let body = unseal(Sealed::Drop, name, &fs::read(drop_record_path(name)).ok()?).ok()?;
-  body.lines().nth(2).map(String::from)
+  pending_drop_line(name, 2)
 }
 
-// The run the waiting drop request was asked for.
 pub(crate) fn pending_drop_run(name: &str) -> Option<String> {
-  let body = unseal(Sealed::Drop, name, &fs::read(drop_record_path(name)).ok()?).ok()?;
-  body.lines().nth(3).map(String::from)
+  pending_drop_line(name, 3)
 }
 
 // Checks the drop key `key` against the current request, and against `binding` when the drop is about to run, so a

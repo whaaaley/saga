@@ -2,15 +2,7 @@ use crate::*;
 
 // The per-user list of every project a saga was started in, or none with neither folder set.
 pub(crate) fn registry_path() -> Option<PathBuf> {
-  let state_home = std::env::var_os("XDG_STATE_HOME").filter(|folder| !folder.is_empty());
-  match state_home {
-    Some(folder) => Some(PathBuf::from(folder).join("saga/projects")),
-    None => std::env::var_os("HOME").filter(|folder| !folder.is_empty()).map(|home| PathBuf::from(home).join(".local/state/saga/projects")),
-  }
-}
-
-pub(crate) fn listed_projects(bytes: &[u8]) -> Vec<PathBuf> {
-  bytes.split(|byte| *byte == 0).filter(|path| !path.is_empty()).map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path))).collect()
+  registry_under(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())
 }
 
 // Adds this project to the registry when it is not listed, dropping listed projects whose state folder is gone, and

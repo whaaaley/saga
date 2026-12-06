@@ -309,17 +309,22 @@ pub(crate) fn passed_entry(saga: &Saga, entry: usize) -> Passed {
   }
 }
 
-// Unlocks the chapter after the active one, clearing the failure count, the round and any fix step, so none carries over.
-pub(crate) fn step(saga: &Saga, state: State) -> State {
-  let entry = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref()).unwrap_or_default();
-  let inner = state.inner.unwrap_or_default() + 1;
-  let cleared = State {
+// The state with no failures, rejections, fix step or findings carried over from the chapter it leaves.
+pub(crate) fn cleared(state: State) -> State {
+  State {
     failures: 0,
     rejected: 0,
     fixing: None,
     findings: Vec::new(),
     ..state
-  };
+  }
+}
+
+// Unlocks the chapter after the active one, clearing the failure count, the round and any fix step, so none carries over.
+pub(crate) fn step(saga: &Saga, state: State) -> State {
+  let entry = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref()).unwrap_or_default();
+  let inner = state.inner.unwrap_or_default() + 1;
+  let cleared = cleared(state);
   if inner < saga.entries[entry].count {
     return place(saga, cleared, entry, inner);
   }
@@ -531,14 +536,7 @@ pub(crate) fn open_next(saga: &Saga, state: State) -> State {
     let promoted = others.remove(0);
     return with_primary(saga, State { others, ..state }, Some(promoted));
   }
-  let cleared = State {
-    fixing: None,
-    failures: 0,
-    rejected: 0,
-    findings: Vec::new(),
-    running: None,
-    ..state
-  };
+  let cleared = State { running: None, ..cleared(state) };
   match next_met(saga, &cleared) {
     Some(entry) => place(saga, cleared, entry, 0),
     None => finish(cleared),

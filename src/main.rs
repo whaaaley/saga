@@ -23,6 +23,7 @@ mod commands {
 mod format {
   pub(crate) mod include;
   pub(crate) mod lint;
+  pub(crate) mod projects;
   pub(crate) mod saga;
   pub(crate) mod version;
 }
@@ -67,6 +68,7 @@ pub(crate) use commands::status::*;
 pub(crate) use commands::window::*;
 pub(crate) use format::include::*;
 pub(crate) use format::lint::*;
+pub(crate) use format::projects::*;
 pub(crate) use format::saga::*;
 pub(crate) use format::version::*;
 pub(crate) use gates::check::*;
@@ -108,10 +110,7 @@ fn main() {
     // Linting reads only the saga file, so it skips the layout check too.
     ["lint", saga] => lint(saga),
     ["lint", ..] => Err(String::from(USAGE)),
-    _ => match refuse_old_layout() {
-      Ok(()) => run(words),
-      Err(message) => Err(message),
-    },
+    _ => refuse_old_layout().and_then(|()| run(words)),
   };
 
   let code = match outcome {
@@ -173,10 +172,7 @@ fn run(words: Vec<&str>) -> Outcome {
     ["status"] => status(chosen, false),
     ["status", "--marks"] => status(chosen, true),
     ["list"] if bare => list(),
-    ["drop", flags @ ..] if bare => match drop_flags(flags) {
-      Some(flags) => drop_saga(flags),
-      None => Err(String::from(USAGE)),
-    },
+    ["drop", flags @ ..] if bare => drop_flags(flags).map_or_else(|| Err(String::from(USAGE)), drop_saga),
     ["add", side, number, table] => add(chosen, side, number, table),
     ["move", number, side, target] => move_entry(chosen, number, side, target),
     ["label", number, text] => label(chosen, number, text),

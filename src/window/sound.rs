@@ -123,41 +123,33 @@ pub(crate) type Polled = (PathBuf, Result<Vec<(Listed, View, SignOffs)>, View>);
 
 // What each project's poll read whole, for the bell and the sounds.
 pub(crate) fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
-  let mut found = Vec::new();
-  for (project, result) in results {
-    let Ok(sagas) = result else {
-      found.push((project.clone(), None));
-      continue;
+  let seen_run = |project: &PathBuf, (saga, view, _): &(Listed, View, SignOffs)| {
+    let tab = SagaTab {
+      project: project.clone(),
+      saga: saga.name.clone(),
     };
-    let mut runs = Vec::new();
-    for (saga, view, _) in sagas {
-      let tab = SagaTab {
-        project: project.clone(),
-        saga: saga.name.clone(),
-      };
-      let read = match view {
-        // The lifecycle comes from the status read with the chapters, since `saga list` ran earlier and an append can
-        // reopen a complete saga between the two.
-        View::Saga { status, complete, held, .. } => Some(Seen {
-          lifecycle: match (complete, held) {
-            (true, _) => Lifecycle::Complete,
-            (false, true) => Lifecycle::Held,
-            (false, false) => Lifecycle::InProgress,
-          },
-          passed: passed_count(status),
-          held: held_count(status),
-          chapters: chapters_done(status),
-          rounds: active_rounds(status),
-          open: open_findings(status),
-          last_done: last_done(status),
-        }),
-        _ => None,
-      };
-      runs.push((RunKey { tab, run: saga.run }, read));
-    }
-    found.push((project.clone(), Some(runs)));
-  }
-  found
+    let read = match view {
+      // The lifecycle comes from the status read with the chapters, since `saga list` ran earlier and an append can
+      // reopen a complete saga between the two.
+      View::Saga { status, complete, held, .. } => Some(Seen {
+        lifecycle: match (complete, held) {
+          (true, _) => Lifecycle::Complete,
+          (false, true) => Lifecycle::Held,
+          (false, false) => Lifecycle::InProgress,
+        },
+        passed: passed_count(status),
+        held: held_count(status),
+        chapters: chapters_done(status),
+        rounds: active_rounds(status),
+        open: open_findings(status),
+        last_done: last_done(status),
+      }),
+      _ => None,
+    };
+    (RunKey { tab, run: saga.run }, read)
+  };
+  let project_poll = |(project, result): &Polled| (project.clone(), result.as_ref().ok().map(|sagas| sagas.iter().map(|listed| seen_run(project, listed)).collect()));
+  results.iter().map(project_poll).collect()
 }
 
 // Runs `player` with the ding's sound on its standard input, returning how it exited.

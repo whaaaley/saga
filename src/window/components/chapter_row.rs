@@ -9,6 +9,8 @@ use crate::{
 use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 
+const DETAIL_INDENT: f32 = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
+
 // Text cut to its column with an ellipsis: the text needs a width of its own to truncate, since a flex item grows to its
 // text and is only clipped.
 pub fn clipped(text: impl Into<SharedString>) -> Div {
@@ -209,20 +211,20 @@ pub fn step_row(step: &Step) -> AnyElement {
   if step.label == StepLabel::Active {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
-  let indent = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
+  let inset = div().pl(px(DETAIL_INDENT)).pr(px(INSET)).py(px(2.));
   // A finding carries its own state icon, so a review with findings reads as issues being resolved.
   let path = match step.label {
     StepLabel::Open => UNCHECKED_PATH,
     StepLabel::Fixed => CHECKED_PATH,
     StepLabel::Declined => DECLINED_PATH,
-    _ => return div().pl(px(indent)).pr(px(INSET)).py(px(2.)).child(goal).into_any_element(),
+    _ => return inset.child(goal).into_any_element(),
   };
   // The icon centers on the first line's lowercase letters, which sit below the line's middle by the baseline's drop
   // less half the x-height.
   let x_middle = STEP_LINE / 2. + 13. * (0.363 - 0.546 / 2.);
   let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px((x_middle - MARK_SIZE / 2.).round())).text_color(color);
   // The goal shrinks below its text's width, so a long finding wraps rather than running past the window.
-  div().pl(px(indent)).pr(px(INSET)).py(px(2.)).flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
+  inset.flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
 // One item of the list: a step's own row, the sign-off buttons under it, or one line under it.
@@ -233,8 +235,7 @@ pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>) -> AnyE
     ListRow::Step(chapter) => self::row(chapter),
     ListRow::Detail(step) => step_row(step),
     ListRow::Buttons(number) => {
-      let indent = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
-      let inline = div().pl(px(indent)).pr(px(INSET)).pt(px(4.)).pb(px(8.));
+      let inline = div().pl(px(DETAIL_INDENT)).pr(px(INSET)).pt(px(4.)).pb(px(8.));
       match buttons.get(number) {
         Some(held) => inline.child(band_buttons(held)).into_any_element(),
         None => inline.into_any_element(),

@@ -140,13 +140,8 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   };
   let (opened, held_steps, published) = hold_user_gates(&name, &saga, open_beside(&saga, issued));
   write_state(&name, &opened)?;
-  if !held_steps.is_empty() {
-    record(&name, &held_events(&held_steps));
-  }
+  report_holds(&name, &held_steps);
   drop(guard);
-  for (number, _) in &held_steps {
-    println!("held step {}: by user", number);
-  }
 
   let brief = brief(&saga, number, &id, &settled);
   if let Some(mut released) = child.stdin.take() {
@@ -164,11 +159,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     }
     // The exited reviewer stays unreaped until its group is stopped, so its id cannot pass to another process first.
     if exited {
-      stop_group(child.id());
-      let _ = child.wait();
-      let guard = lock()?;
-      forget_runner(&guard, &name, child.id());
-      drop(guard);
+      reap(&lock()?, &name, &mut child);
       exited_at = Some(now_millis());
     }
 
@@ -188,9 +179,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     if past_deadline(started, now_millis(), REVIEW_TIMEOUT) {
       let guard = lock()?;
       if exited_at.is_none() {
-        stop_group(child.id());
-        let _ = child.wait();
-        forget_runner(&guard, &name, child.id());
+        reap(&guard, &name, &mut child);
       }
       if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, Answer::Reject(String::from("review timed out"))) {
         break receipt;
@@ -358,6 +347,13 @@ pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) ->
   lines.push(verdict_instruction(id));
   lines.push(format!("unlock id: {}", id));
   format!("{}\n", lines.join("\n"))
+}
+
+// Stops a reviewer's group and reaps it, then forgets its runner under the lock `guard` holds.
+fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
+  stop_group(child.id());
+  let _ = child.wait();
+  forget_runner(guard, name, child.id());
 }
 
 #[cfg(test)]

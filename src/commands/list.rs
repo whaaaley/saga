@@ -5,13 +5,7 @@ pub(crate) fn list() -> Outcome {
   for name in started()?.into_iter().filter(|name| declares_current_version(&project, name)) {
     // A saga whose work changed outside saga lists by its stored state, and one whose state cannot be read is left out,
     // so no one saga stops the listing of the rest.
-    let state = match load(&name) {
-      Ok((_, state)) => state,
-      Err(_) => match read_state(&name) {
-        Ok(state) => state,
-        Err(_) => continue,
-      },
-    };
+    let Ok(state) = load(&name).map(|(_, state)| state).or_else(|_| read_state(&name)) else { continue };
     let label = match lifecycle(&state) {
       Lifecycle::Waiting => "waiting",
       Lifecycle::InProgress => "in progress",
