@@ -21,18 +21,35 @@ pub(crate) enum Heard {
 
 // Every change a project's reads depend on: its own folders, its requests and decided folders under the state home, and
 // each input its sagas read.
+// Every tool's request folder is watched, and the folder holding them all, so a tool filing its first request wakes the
+// read that then watches its folder too.
 pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -> Vec<Wanted> {
   let relative = project.strip_prefix("/").unwrap_or(project);
   let folder = |path: PathBuf| Wanted { folder: path, name: None };
+  let unlock = home.join("saga/unlock").join(relative);
+  let mut tools: Vec<String> = fs::read_dir(&unlock)
+    .map(|entries| {
+      entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|tool| plain_tool(tool) && tool != "saga" && tool != PARITY)
+        .collect()
+    })
+    .unwrap_or_default();
+  tools.sort();
   let mut found = vec![
     folder(project.join(".saga")),
     folder(project.join(".saga/state")),
     folder(project.join(".saga/history")),
+    folder(unlock.clone()),
     folder(request_folder(home, project, "saga")),
     folder(request_folder(home, project, "parity")),
     folder(home.join("saga").join(relative).join("decided")),
     folder(home.join("parity").join(relative).join("decided")),
   ];
+  for tool in tools {
+    found.push(folder(unlock.join(tool)));
+  }
   for input in inputs {
     let (Some(parent), Some(name)) = (input.parent(), input.file_name()) else { continue };
     found.push(Wanted {
@@ -301,6 +318,7 @@ mod tests {
       wanted("/work/demo/.saga", None),
       wanted("/work/demo/.saga/state", None),
       wanted("/work/demo/.saga/history", None),
+      wanted("/home/state/saga/unlock/work/demo", None),
       wanted("/home/state/saga/unlock/work/demo/saga", None),
       wanted("/home/state/parity/work/demo/requests", None),
       wanted("/home/state/saga/work/demo/decided", None),
@@ -308,6 +326,20 @@ mod tests {
       wanted("/work/demo/sagas", Some("plan.toml")),
     ];
     assert_eq!(found, expected);
+  }
+
+  #[test]
+  fn a_project_watches_every_other_tools_request_folder_it_finds() {
+    let scratch = Scratch::new("tools");
+    let unlock = scratch.0.join("saga/unlock/work/demo");
+    for tool in ["crush", "saga", "Not A Tool"] {
+      fs::create_dir_all(unlock.join(tool)).unwrap();
+    }
+
+    let found = project_watches(&scratch.0, Path::new("/work/demo"), &[]);
+
+    let tools: Vec<&Wanted> = found.iter().filter(|want| want.folder.starts_with(&unlock) && want.folder != unlock).collect();
+    assert_eq!(tools, vec![&Wanted { folder: unlock.join("saga"), name: None }, &Wanted { folder: unlock.join("crush"), name: None }]);
   }
 
   // A fresh folder under the system temp folder, removed when dropped.
