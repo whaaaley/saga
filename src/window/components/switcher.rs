@@ -22,7 +22,7 @@ pub fn switcher_dialog(rows: Vec<SwitcherRow>, selected: usize) -> AnyElement {
       line = line.bg(rgb(LINE));
     }
     let name = div().text_color(rgb(if index == selected { TEXT } else { MUTED })).child(row.name);
-    list = list.child(line.child(state_icon(&TabState::Running, index)).child(name).child(div().text_color(rgb(MUTED)).child(row.folder)));
+    list = list.child(line.child(state_icon(&TabState::Running)).child(name).child(div().text_color(rgb(MUTED)).child(row.folder)));
   }
   let title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Sagas in progress");
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Up and Down choose, Enter shows, Esc closes");

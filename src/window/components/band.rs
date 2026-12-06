@@ -17,9 +17,9 @@ fn shown_label(label: &str) -> &str {
 
 // Each row's icon in the list's own terms: a spinner on an active step, the gate's mark on the gate, and the empty
 // circle of a step still to do on the next action.
-fn band_icon(label: &str, index: usize, marked: Option<Mark>) -> AnyElement {
+fn band_icon(label: &str, marked: Option<Mark>) -> AnyElement {
   let shown = match label {
-    "step" | "also active" => spinner(format!("band-spinner-{}", index)),
+    "step" | "also active" => spinner(),
     "held" => svg().path(String::from(HELD_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(AMBER)).into_any_element(),
     "next" => svg().path(String::from(UNCHECKED_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(MUTED)).into_any_element(),
     _ => return mark_glyph(marked, GLYPH_SIZE),
@@ -75,7 +75,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
   }
   // Only the active step's row carries its number, and each other active step its own.
   let first = listed.first().filter(|(label, _)| label == "step").map(|_| active);
-  let rows = band_rows(listed, first).into_iter().enumerate().map(|(index, (label, shown_number, value))| {
+  let rows = band_rows(listed, first).into_iter().map(|(label, shown_number, value)| {
     let (shown_number, value) = match value.split_once(". ") {
       Some((number, goal)) if label == "also active" || label == "held" => (String::from(number), String::from(goal)),
       _ => (shown_number, value),
@@ -106,7 +106,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .py(px(6.))
       .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(String::from(shown_label(&label)))))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
-      .child(band_icon(&label, index, marked))
+      .child(band_icon(&label, marked))
       .child(div().flex_1().min_w(px(0.)).text_color(value_color).font_weight(weight).child(match marked {
         Some(mark) => format!("{}: {}", mark_word(mark), value),
         None => value,

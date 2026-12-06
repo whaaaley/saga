@@ -6,8 +6,7 @@ use crate::{
   AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, DECLINED_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH,
   PERSON_PATH, RED, ROBOT_PATH, SPINNER_PATH, Step, StepLabel, TEXT, UNCHECKED_PATH, WARNING_PATH, locked,
 };
-use gpui::{Animation, AnimationExt, AnyElement, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
-use std::time::Duration;
+use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 
 // Text cut to its column with an ellipsis: the text needs a width of its own to truncate, since a flex item grows to its
 // text and is only clipped.
@@ -15,12 +14,10 @@ pub fn clipped(text: impl Into<SharedString>) -> Div {
   div().w_full().min_w(px(0.)).truncate().child(text.into())
 }
 
-// The active step's turning circle, named so each one on screen animates apart.
-pub fn spinner(name: impl Into<SharedString>) -> AnyElement {
-  let turning = Animation::new(Duration::from_secs(1)).repeat();
-  let shape = svg().path(String::from(SPINNER_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(BLUE));
-  let turn = |svg: gpui::Svg, turn: f32| svg.with_transformation(Transformation::rotate(percentage(turn)));
-  shape.with_animation(ElementId::Name(name.into()), turning, turn).into_any_element()
+// The active step's turning circle, at the shared timer's step.
+pub fn spinner() -> AnyElement {
+  let turn = Transformation::rotate(percentage(crate::spinner_turn(crate::animation_step())));
+  svg().path(String::from(SPINNER_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(BLUE)).with_transformation(turn).into_any_element()
 }
 
 fn icon(chapter: &ChapterLine) -> AnyElement {
@@ -34,7 +31,7 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
     Label::Superseded => glyph(HELD_PATH, locked()).into_any_element(),
     Label::Dropped => glyph(HELD_PATH, rgb(TEXT).into()).into_any_element(),
     Label::Blocked => glyph(LOCK_PATH, locked()).into_any_element(),
-    Label::Active => spinner("spinner"),
+    Label::Active => spinner(),
   };
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
 }

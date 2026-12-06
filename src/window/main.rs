@@ -1,5 +1,6 @@
 use gpui::{AnyElement, App, AssetSource, Bounds, Context, FocusHandle, FontFeatures, Hsla, IntoElement, KeyBinding, Render, SharedString, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size, white};
 
+mod animation;
 mod detection;
 #[cfg(test)]
 mod fixtures;
@@ -15,6 +16,7 @@ mod toasts;
 #[path = "../format/version.rs"]
 mod version;
 
+pub(crate) use animation::*;
 pub(crate) use icons::*;
 pub(crate) use layout::*;
 pub(crate) use parse::*;
@@ -396,6 +398,13 @@ impl SagaWindow {
       self.list.jump(distance);
       window.refresh();
     }
+  }
+
+  // Whether a tab or the open switcher shows a spinner, the only time the shared timer needs a frame.
+  fn animates(&self) -> bool {
+    let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tab_state(&project.view)), None | Some(TabState::Running));
+    let switching = self.switcher.is_some() && !switcher_rows(&self.listing).is_empty();
+    switching || self.tabs.tabs.iter().any(running)
   }
 
   fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -984,6 +993,21 @@ fn main() {
               break;
             }
             cx.background_executor().timer(Duration::from_secs(1)).await;
+          }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+          loop {
+            cx.background_executor().timer(ANIMATION_STEP).await;
+            let stepped = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+              if window.animates() {
+                tick(std::time::Instant::now());
+                cx.notify();
+              }
+            };
+            if this.update(cx, stepped).is_err() {
+              break;
+            }
           }
         })
         .detach();

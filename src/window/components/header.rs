@@ -1,8 +1,7 @@
 // The saga's header: its passed count, name and state above a bar of one segment per chapter.
 
 use crate::{AMBER, BLUE, ChapterLine, GREEN, GROUP_GAP, INSET, LINE, Label, MUTED, PULSE_LOW, RED, SEGMENT_GAP, Status, eyebrow};
-use gpui::{Animation, AnimationExt, AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, ease_in_out, px, rgb};
-use std::time::Duration;
+use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, ease_in_out, px, rgb};
 
 fn mix(low: u32, high: u32, amount: f32) -> Rgba {
   let (low, high) = (rgb(low), rgb(high));
@@ -23,12 +22,11 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       (false, Label::Locked) => bar.bg(rgb(LINE)).into_any_element(),
       (false, Label::Held) => bar.bg(rgb(AMBER)).into_any_element(),
       (false, Label::Superseded | Label::Blocked | Label::Dropped) => bar.bg(rgb(LINE)).into_any_element(),
-      (false, Label::Active) => bar
-        .with_animation(("pulse", chapter.number), Animation::new(Duration::from_millis(1500)).repeat(), |bar, turn| {
-          let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
-          bar.bg(mix(PULSE_LOW, BLUE, ease_in_out(rise)))
-        })
-        .into_any_element(),
+      (false, Label::Active) => {
+        let turn = crate::pulse_turn(crate::animation_step());
+        let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
+        bar.bg(mix(PULSE_LOW, BLUE, ease_in_out(rise))).into_any_element()
+      }
     }
   };
   let gaps = segment_gaps(status);
