@@ -2606,6 +2606,45 @@ mod reorganize {
   }
 
   #[test]
+  fn a_passed_entry_moved_after_unfinished_work_is_refused_naming_how_to_move_it_back() {
+    let project = Project::new();
+    let ordered = "version = 1\nname = \"Order\"\n\n[[step]]\nid = \"a\"\ngoal = \"First\"\ncheck = { kind = \"command\", run = \"exit 0\" }\n\n[[step]]\nid = \"b\"\ngoal = \"Second\"\ncheck = { kind = \"command\", run = \"exit 0\" }\n\n[[step]]\nid = \"c\"\ngoal = \"Third\"\ncheck = { kind = \"command\", run = \"exit 0\" }\n";
+    project.write("sagas/order.toml", ordered);
+    project.saga(&["start", "order"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    let (head, rest) = ordered.split_once("[[step]]\nid = \"b\"").unwrap();
+    let (second, third) = rest.split_once("[[step]]\nid = \"c\"").unwrap();
+    project.write("sagas/order.toml", &format!("{}[[step]]\nid = \"c\"{}[[step]]\nid = \"b\"{}", head, third.trim_end().to_owned() + "\n\n", second.trim_end()));
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    let expected = "saga: entry b passed but sagas/order.toml now puts it after c, which is not done; put b back before c in the file\n";
+    assert!(run.text.starts_with(expected), "{}", run.text);
+  }
+
+  #[test]
+  fn a_passed_entry_moved_after_unfinished_work_and_a_dropped_entry_names_the_unfinished_one() {
+    let project = Project::new();
+    let step = |id: &str, label: &str| format!("[[step]]\nid = \"{}\"\n{}goal = \"Do {}\"\ncheck = {{ kind = \"command\", run = \"exit 0\" }}\n\n", id, label, id);
+    let head = "version = 1\nname = \"Order\"\n\n";
+    let file = |ids: &[(&str, &str)]| format!("{}{}", head, ids.iter().map(|(id, label)| step(id, label)).collect::<String>());
+    project.write("sagas/order.toml", &file(&[("a", "label = \"A\"\n"), ("b", ""), ("c", "label = \"C\"\n"), ("d", "label = \"D\"\n")]));
+    project.saga(&["start", "order"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "order"]).code, 3);
+    assert_eq!(project.decide(&project.drop_request(), "accept").code, 0);
+    project.write("sagas/order.toml", &file(&[("a", "label = \"A\"\n"), ("c", "label = \"C\"\n"), ("d", "label = \"D\"\n"), ("b", "")]));
+
+    let run = project.saga(&["status"]);
+
+    let expected = "saga: entry b passed but sagas/order.toml now puts it after c, which is not done; put b back before c in the file\n";
+    assert!(run.text.starts_with(expected), "{}", run.text);
+  }
+
+  #[test]
   fn add_before_the_active_entry_exits_2_and_writes_nothing() {
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
