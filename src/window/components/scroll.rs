@@ -3,7 +3,9 @@
 // target instead, and a notch during a glide extends that glide's target. Trackpad and touch
 // deltas, which arrive many to a gesture, pass through to GPUI unchanged.
 
-use gpui::{App, Bounds, Div, ElementId, InteractiveElement, ParentElement, Pixels, Rgba, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, linear_color_stop, linear_gradient, point, px, relative};
+use gpui::{
+  App, Bounds, Div, ElementId, InteractiveElement, List, ListState, ParentElement, Pixels, Rgba, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, linear_color_stop, linear_gradient, point, px, relative,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -25,11 +27,19 @@ struct Glide {
   duration: Duration,
 }
 
+// What scrolls: a `div`'s scroll handle, every child laid out, or a list's state, which lays out only the rows near
+// its view.
+#[derive(Clone)]
+enum Track {
+  Div(ScrollHandle),
+  List(ListState),
+}
+
 // Every distance here is how far the content is scrolled down from its top, never GPUI's negative offset.
 // The cells are shared with the wheel listener and each glide frame, which GPUI keeps past the render.
 #[derive(Clone)]
 pub struct Scroll {
-  handle: ScrollHandle,
+  track: Track,
   glide: Rc<Cell<Option<Glide>>>,
   shown: Rc<Cell<Option<f32>>>,
   fade: Option<Rgba>,
@@ -41,17 +51,6 @@ fn fade_strength(scrolled: f32) -> f32 {
   (scrolled / FADE_DISTANCE).clamp(0., 1.)
 }
 
-// The distance that centers a row `height` tall, whose top sits `top` down the content, in a view
-// `view` tall, as far as the content's `overflow` allows.
-fn centering(top: f32, height: f32, view: f32, overflow: f32) -> f32 {
-  (top + height / 2. - view / 2.).clamp(0., overflow)
-}
-
-// The distance that centers `item`, measured as GPUI lays children out, in `view`.
-fn item_distance(item: Bounds<Pixels>, view: Bounds<Pixels>, overflow: f32) -> f32 {
-  centering(f32::from(item.top() - view.top()), f32::from(item.size.height), f32::from(view.size.height), overflow)
-}
-
 // Fast at first and settling softly, the curve Chromium's smooth scroll approximates.
 fn ease_out(progress: f32) -> f32 {
   let progress = progress.clamp(0., 1.);
@@ -61,8 +60,17 @@ fn ease_out(progress: f32) -> f32 {
 impl Scroll {
   // `fade` is the background a gradient fades the top to while content sits above the view.
   pub fn new(fade: Option<Rgba>, thumb: Rgba) -> Scroll {
+    Scroll::tracking(Track::Div(ScrollHandle::new()), fade, thumb)
+  }
+
+  // A scroll over `state`'s list, drawn with `list_area`.
+  pub fn over_list(state: ListState, fade: Option<Rgba>, thumb: Rgba) -> Scroll {
+    Scroll::tracking(Track::List(state), fade, thumb)
+  }
+
+  fn tracking(track: Track, fade: Option<Rgba>, thumb: Rgba) -> Scroll {
     Scroll {
-      handle: ScrollHandle::new(),
+      track,
       glide: Rc::new(Cell::new(None)),
       shown: Rc::new(Cell::new(None)),
       fade,
@@ -71,25 +79,31 @@ impl Scroll {
   }
 
   pub fn scrolled(&self) -> f32 {
-    -f32::from(self.handle.offset().y)
+    match &self.track {
+      Track::Div(handle) => -f32::from(handle.offset().y),
+      Track::List(state) => -f32::from(state.scroll_px_offset_for_scrollbar().y),
+    }
   }
 
   pub fn overflow(&self) -> f32 {
-    f32::from(self.handle.max_offset().y)
+    match &self.track {
+      Track::Div(handle) => f32::from(handle.max_offset().y),
+      Track::List(state) => f32::from(state.max_offset_for_scrollbar().y),
+    }
   }
 
   pub fn view(&self) -> Bounds<Pixels> {
-    self.handle.bounds()
+    match &self.track {
+      Track::Div(handle) => handle.bounds(),
+      Track::List(state) => state.viewport_bounds(),
+    }
   }
 
   pub fn item(&self, index: usize) -> Option<Bounds<Pixels>> {
-    self.handle.bounds_for_item(index)
-  }
-
-  // The distance that centers the item at `index`, as far as the content allows.
-  pub fn placing(&self, index: usize) -> Option<f32> {
-    let item = self.item(index)?;
-    Some(item_distance(item, self.view(), self.overflow()))
+    match &self.track {
+      Track::Div(handle) => handle.bounds_for_item(index),
+      Track::List(state) => state.bounds_for_item(index),
+    }
   }
 
   pub fn jump(&self, distance: f32) {
@@ -104,8 +118,21 @@ impl Scroll {
   // Wraps `content`, already sized by the caller, as the scrolling element, with the scrollbar and
   // the gradient over it; the caller sizes the returned container too.
   pub fn area(&self, id: &str, content: Div) -> Div {
-    let list = content.id(ElementId::Name(id.to_string().into())).overflow_y_scroll().track_scroll(&self.handle).on_scroll(self.wheel());
-    let mut area = div().relative().min_h(px(0.)).child(list);
+    let Track::Div(handle) = &self.track else { return div() };
+    let wheel = self.wheel();
+    let content = content.id(ElementId::Name(id.to_string().into())).overflow_y_scroll().track_scroll(handle);
+    self.overlaid(content.on_scroll(move |event: &ScrollEvent, window, cx| wheel(event.delta.precise(), window, cx)))
+  }
+
+  // Wraps `list` as `area` wraps a `div`, its wheel notches gliding the same way.
+  pub fn list_area(&self, list: List) -> Div {
+    let wheel = self.wheel();
+    let list = list.size_full();
+    self.overlaid(div().size_full().on_scroll(move |event: &ScrollEvent, window, cx| wheel(event.delta.precise(), window, cx)).child(list))
+  }
+
+  fn overlaid(&self, content: impl gpui::IntoElement) -> Div {
+    let mut area = div().relative().min_h(px(0.)).child(content);
     let scrolled = self.scrolled();
     match self.fade {
       Some(background) if fade_strength(scrolled) > 0. => {
@@ -134,8 +161,10 @@ impl Scroll {
   }
 
   fn set(&self, distance: f32) {
-    let x = self.handle.offset().x;
-    self.handle.set_offset(point(x, px(-distance)));
+    match &self.track {
+      Track::Div(handle) => handle.set_offset(point(handle.offset().x, px(-distance))),
+      Track::List(state) => state.set_offset_from_scrollbar(point(px(0.), px(-distance))),
+    }
   }
 
   fn start(&self, distance: f32, duration: Duration, window: &mut Window) {
@@ -169,13 +198,13 @@ impl Scroll {
 
   // GPUI's own scroll listener runs first and has already moved the whole notch, so this puts the
   // content back where the last frame showed it, before anything draws, and glides by that much.
-  fn wheel(&self) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
+  fn wheel(&self) -> impl Fn(bool, &mut Window, &mut App) + 'static {
     // Each render builds a new listener, so this is the distance the last frame showed.
     self.shown.set(Some(self.scrolled()));
     let scroll = self.clone();
-    move |event, window, _| {
+    move |precise, window, _| {
       // A trackpad scrolls by itself, so it ends any glide that would carry on over it.
-      if event.delta.precise() {
+      if precise {
         scroll.glide.set(None);
         scroll.shown.set(Some(scroll.scrolled()));
         return;
@@ -208,40 +237,6 @@ impl Scroll {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use gpui::size;
-
-  #[test]
-  fn an_item_s_bounds_are_read_as_unscrolled_content_positions() {
-    let view = Bounds::new(point(px(0.), px(50.)), size(px(300.), px(400.)));
-    let item = Bounds::new(point(px(0.), px(1050.)), size(px(300.), px(36.)));
-
-    assert_eq!(item_distance(item, view, 2000.), 818.);
-  }
-
-  #[test]
-  fn a_row_mid_list_sits_at_the_view_s_center() {
-    assert_eq!(centering(1000., 36., 400., 2000.), 818.);
-  }
-
-  #[test]
-  fn a_taller_row_centers_by_its_own_height() {
-    assert_eq!(centering(1000., 84., 400., 2000.), 842.);
-  }
-
-  #[test]
-  fn a_row_near_the_list_s_top_stays_at_the_top() {
-    assert_eq!(centering(100., 36., 400., 2000.), 0.);
-  }
-
-  #[test]
-  fn a_row_near_the_list_s_end_stops_at_the_end() {
-    assert_eq!(centering(1990., 36., 400., 1500.), 1500.);
-  }
-
-  #[test]
-  fn a_list_shorter_than_its_view_never_scrolls() {
-    assert_eq!(centering(300., 36., 400., 0.), 0.);
-  }
 
   #[test]
   fn the_gradient_is_gone_at_the_top() {

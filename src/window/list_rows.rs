@@ -1,0 +1,282 @@
+// The chapter list as the items the lazily laid out list draws, and the pure decisions about them.
+
+use crate::{BACKGROUND, ChapterLine, LINE, Label, Scroll, Step, StepLabel};
+use gpui::{AnyElement, App, List, ListAlignment, ListState, Window, list, px, rgb};
+use std::ops::Range;
+use std::rc::Rc;
+
+// One item of the list: a step's own row, its sign-off buttons, or one line under it, a fix, a finding or the request
+// its buttons decide.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) enum ListRow {
+  Step(ChapterLine),
+  Buttons(usize),
+  Detail(Step),
+}
+
+// How far past its view the list lays rows out, so a glide or notch meets rows already measured.
+const OVERDRAW: f32 = 400.;
+
+// The height a row not yet laid out is taken to have, one line's row, until it is measured.
+const ROW_ESTIMATE: f32 = 36.;
+
+// The list the window shows: its rows as last drawn, the state laying them out, and the scroll over it. A saga waiting
+// to begin reads from the top and a begun one settles its rows above the band, so each keeps a state of its own.
+pub(crate) struct LazyList {
+  pub(crate) from_top: bool,
+  pub(crate) state: ListState,
+  pub(crate) scroll: Scroll,
+  pub(crate) rows: Rc<Vec<ListRow>>,
+}
+
+impl LazyList {
+  pub(crate) fn new(from_top: bool) -> LazyList {
+    let alignment = if from_top { ListAlignment::Top } else { ListAlignment::Bottom };
+    let state = ListState::new(0, alignment, px(OVERDRAW));
+    let scroll = Scroll::over_list(state.clone(), Some(rgb(BACKGROUND)), rgb(LINE));
+    LazyList {
+      from_top,
+      state,
+      scroll,
+      rows: Rc::new(Vec::new()),
+    }
+  }
+
+  // Takes a poll's rows, laying out again only the range that changed, so unchanged rows keep their measured heights.
+  pub(crate) fn sync(&mut self, rows: Vec<ListRow>, from_top: bool) {
+    if from_top != self.from_top {
+      *self = LazyList::new(from_top);
+    }
+    let (range, count) = changed_range(&self.rows, &rows);
+    self.state.splice(range, count);
+    // Spliced rows arrive with no height, and the list forgets every height when its width changes, its first layout
+    // included, so each sync gives every row without one the estimate, measured rows keeping theirs as their hint.
+    let _ = self.state.clone().with_uniform_item_height(px(ROW_ESTIMATE));
+    self.rows = Rc::new(rows);
+  }
+}
+
+// `buttons` names each step with sign-off buttons and the request title they carry, as a drop request's.
+pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> Vec<ListRow> {
+  let mut rows = Vec::new();
+  for chapter in chapters {
+    let Some((number, title)) = buttons.iter().find(|(number, _)| *number == chapter.number) else {
+      rows.push(ListRow::Step(chapter.clone()));
+      rows.extend(chapter.steps.iter().cloned().map(ListRow::Detail));
+      continue;
+    };
+    // A titled request, as a drop's, draws its step as held, naming what it decides under its buttons.
+    if let Some(title) = title {
+      let asked = Step {
+        label: StepLabel::Asked,
+        goal: title.clone(),
+      };
+      let mut shown = chapter.clone();
+      shown.label = Label::Held;
+      shown.steps = vec![asked.clone()];
+      rows.extend([ListRow::Step(shown), ListRow::Buttons(*number), ListRow::Detail(asked)]);
+      continue;
+    }
+    rows.extend([ListRow::Step(chapter.clone()), ListRow::Buttons(*number)]);
+    rows.extend(chapter.steps.iter().cloned().map(ListRow::Detail));
+  }
+  rows
+}
+
+// The next move in placing item `target`: reveal it so the list lays it out, or, once measured at `top` below the
+// view's top and `height` tall, the shift that centers it in a view `view` tall.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Placing {
+  Reveal(usize),
+  Shift(f32),
+}
+
+pub(crate) fn placing(target: usize, measured: Option<(f32, f32)>, view: f32) -> Placing {
+  match measured {
+    Some((top, height)) => Placing::Shift(centering_shift(top, height, view)),
+    None => Placing::Reveal(target),
+  }
+}
+
+// How far to scroll down so a row whose top sits `top` below the view's top, `height` tall, centers in a view `view` tall.
+pub(crate) fn centering_shift(top: f32, height: f32, view: f32) -> f32 {
+  top + height / 2. - view / 2.
+}
+
+// The range of `old` a poll replaced and how many items replace it, the rows both share at either end kept, so their
+// measured heights stay.
+pub(crate) fn changed_range(old: &[ListRow], new: &[ListRow]) -> (Range<usize>, usize) {
+  let kept = old.iter().zip(new).take_while(|(was, now)| was == now).count();
+  let shorter = old.len().min(new.len()) - kept;
+  let tail = old.iter().rev().zip(new.iter().rev()).take(shorter).take_while(|(was, now)| was == now).count();
+  (kept..old.len() - tail, new.len() - kept - tail)
+}
+
+// The list element over `rows`, drawing each row with `draw` only when the list lays it out.
+pub(crate) fn rows_list(state: &ListState, rows: Rc<Vec<ListRow>>, draw: impl Fn(&ListRow) -> AnyElement + 'static) -> List {
+  list(state.clone(), move |index, _: &mut Window, _: &mut App| draw(&rows[index]))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn chapter(number: usize, label: Label, findings: usize) -> ChapterLine {
+    let finding = |index: usize| Step {
+      label: StepLabel::Open,
+      goal: format!("finding {}", index),
+    };
+    ChapterLine {
+      label,
+      number,
+      goal: format!("step {}", number),
+      group: None,
+      rounds: 1,
+      steps: (1..=findings).map(finding).collect(),
+      mark: None,
+    }
+  }
+
+  #[test]
+  fn each_step_s_row_is_its_own_item_with_its_findings_as_items_after_it() {
+    let first = chapter(1, Label::Active, 2);
+    let second = chapter(2, Label::Locked, 0);
+
+    let rows = list_rows(&[first.clone(), second.clone()], &[]);
+
+    let expected = vec![ListRow::Step(first.clone()), ListRow::Detail(first.steps[0].clone()), ListRow::Detail(first.steps[1].clone()), ListRow::Step(second)];
+    assert_eq!(rows, expected);
+  }
+
+  #[test]
+  fn a_held_step_s_buttons_follow_its_row_before_its_findings() {
+    let held = chapter(1, Label::Held, 1);
+
+    let rows = list_rows(std::slice::from_ref(&held), &[(1, None)]);
+
+    assert_eq!(rows, vec![ListRow::Step(held.clone()), ListRow::Buttons(1), ListRow::Detail(held.steps[0].clone())]);
+  }
+
+  #[test]
+  fn a_titled_request_keeps_its_step_s_own_row_then_its_buttons_then_its_title() {
+    let held = chapter(1, Label::Active, 1);
+
+    let rows = list_rows(std::slice::from_ref(&held), &[(1, Some(String::from("drop plan asked: stale")))]);
+
+    let asked = Step {
+      label: StepLabel::Asked,
+      goal: String::from("drop plan asked: stale"),
+    };
+    let mut shown = held.clone();
+    shown.label = Label::Held;
+    shown.steps = vec![asked.clone()];
+    assert_eq!(rows, vec![ListRow::Step(shown), ListRow::Buttons(1), ListRow::Detail(asked)]);
+  }
+
+  #[test]
+  fn an_unmeasured_target_is_revealed_first() {
+    assert_eq!(placing(40, None, 400.), Placing::Reveal(40));
+  }
+
+  #[test]
+  fn a_measured_target_is_shifted_to_the_center() {
+    assert_eq!(placing(40, Some((364., 36.)), 400.), Placing::Shift(182.));
+  }
+
+  #[test]
+  fn a_row_below_the_center_scrolls_down_by_its_distance_from_it() {
+    assert_eq!(centering_shift(300., 36., 400.), 118.);
+  }
+
+  #[test]
+  fn a_row_the_list_backfilled_near_its_end_scrolls_by_where_it_sits() {
+    assert_eq!(centering_shift(364., 36., 400.), 182.);
+  }
+
+  #[test]
+  fn a_row_above_the_center_scrolls_up() {
+    assert_eq!(centering_shift(0., 36., 400.), -182.);
+  }
+
+  #[test]
+  fn a_poll_changing_one_row_replaces_only_that_row() {
+    let old = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 0), chapter(3, Label::Locked, 0)], &[]);
+    let new = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 1), chapter(3, Label::Locked, 0)], &[]);
+
+    assert_eq!(changed_range(&old, &new), (1..2, 2));
+  }
+
+  #[test]
+  fn an_unchanged_poll_replaces_nothing() {
+    let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 0)], &[]);
+
+    assert_eq!(changed_range(&rows, &rows), (2..2, 0));
+  }
+
+  #[test]
+  fn a_poll_appending_rows_replaces_none_of_the_old_ones() {
+    let old = list_rows(&[chapter(1, Label::Active, 0)], &[]);
+    let new = list_rows(&[chapter(1, Label::Active, 0), chapter(2, Label::Locked, 0)], &[]);
+
+    assert_eq!(changed_range(&old, &new), (1..1, 1));
+  }
+
+  #[gpui::test]
+  fn the_list_draws_only_rows_near_its_view_and_draws_new_ones_once_scrolled_to(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext, Context, IntoElement, Render, Styled, div, point, px, size};
+    use std::cell::RefCell;
+    let cx = cx.add_empty_window();
+    let rows: Vec<ListRow> = (1..=200).map(|number| ListRow::Step(chapter(number, Label::Locked, 0))).collect();
+    let state = ListState::new(rows.len(), gpui::ListAlignment::Top, px(20.));
+    let drawn = Rc::new(RefCell::new(Vec::new()));
+    struct Shown(ListState, Rc<Vec<ListRow>>, Rc<RefCell<Vec<usize>>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let drawn = self.2.clone();
+        let draw = move |row: &ListRow| {
+          if let ListRow::Step(line) = row {
+            drawn.borrow_mut().push(line.number);
+          }
+          div().h(px(20.)).into_any_element()
+        };
+        rows_list(&self.0, self.1.clone(), draw).size_full()
+      }
+    }
+    let rows = Rc::new(rows);
+    let view = (state.clone(), rows.clone(), drawn.clone());
+    cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), move |_, cx| cx.new(|_| Shown(view.0, view.1, view.2)).into_any_element());
+
+    let first: Vec<usize> = drawn.borrow_mut().drain(..).collect();
+    state.scroll_to(gpui::ListOffset { item_ix: 150, offset_in_item: px(0.) });
+    let view = (state.clone(), rows.clone(), drawn.clone());
+    cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), move |_, cx| cx.new(|_| Shown(view.0, view.1, view.2)).into_any_element());
+    let scrolled: Vec<usize> = drawn.borrow().clone();
+
+    assert!(!first.is_empty() && first.len() < 20, "{:?}", first);
+    assert!(scrolled.contains(&151) && !scrolled.contains(&1), "{:?}", scrolled);
+  }
+
+  #[gpui::test]
+  fn rows_not_yet_laid_out_count_toward_the_scroll_at_their_estimate(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext, Context, IntoElement, Render, Styled, div, point, px, size};
+    let cx = cx.add_empty_window();
+    let rows: Vec<ListRow> = (1..=200).map(|number| ListRow::Step(chapter(number, Label::Locked, 0))).collect();
+    let mut lazy = LazyList::new(true);
+    lazy.sync(rows.clone(), true);
+    struct Shown(ListState, Rc<Vec<ListRow>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        rows_list(&self.0, self.1.clone(), |_| div().h(px(ROW_ESTIMATE)).into_any_element()).size_full()
+      }
+    }
+    let view = (lazy.state.clone(), lazy.rows.clone());
+    cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), move |_, cx| cx.new(|_| Shown(view.0, view.1)).into_any_element());
+    lazy.sync(rows, true);
+    let view = (lazy.state.clone(), lazy.rows.clone());
+    cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), move |_, cx| cx.new(|_| Shown(view.0, view.1)).into_any_element());
+
+    let overflow = lazy.scroll.overflow();
+
+    assert_eq!(overflow, 200. * ROW_ESTIMATE - 100.);
+  }
+}
