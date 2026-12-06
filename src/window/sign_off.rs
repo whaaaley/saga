@@ -198,6 +198,14 @@ pub(crate) fn button_failure(run: &Run) -> Option<String> {
   }
 }
 
+// A failed press of another tool's request, naming that tool when it could not be run at all.
+pub(crate) fn tool_failure(run: &Run, tool: &str) -> Option<String> {
+  match run {
+    Run::NotFound => Some(format!("{} not found on the window's PATH", tool)),
+    _ => button_failure(run),
+  }
+}
+
 // The file standing at the window's executable path: its inode, and whether it is a regular file.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) struct Standing {
@@ -571,6 +579,11 @@ mod tests {
   #[test]
   fn a_waiting_saga_without_its_begin_request_shows_no_button() {
     assert_eq!(sign_off("plan", 7, &waiting_view(), &exited(0, NOTHING_CHANGED), &key, None), None);
+  }
+
+  #[test]
+  fn a_tool_the_window_cannot_run_is_named_in_its_failure() {
+    assert_eq!(tool_failure(&Run::NotFound, "parity"), Some(String::from("parity not found on the window's PATH")));
   }
 
   #[test]

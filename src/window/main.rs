@@ -505,7 +505,7 @@ impl SagaWindow {
       let result = cx.background_executor().spawn(async move { run_with_input(&tool, &project, &command, Some(input)) }).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         window.others_pressing = None;
-        window.others_failure = button_failure(&result);
+        window.others_failure = tool_failure(&result, &tool_name);
         if let Some(failure) = &window.others_failure {
           window.toasts.push(failed_toast(label, &tool_name, &failed_in, failure), std::time::Instant::now());
         }
