@@ -47,12 +47,13 @@ pub(crate) struct Notices {
   pub(crate) bells: HashSet<RunKey>,
 }
 
-#[derive(Debug, PartialEq, Clone, Copy)]
+// Listed weakest first, since a poll plays only its strongest cue, so two sounds never overlap.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
 pub(crate) enum Ding {
   Step,
   Chapter,
-  Saga,
   Held,
+  Saga,
 }
 
 // One project's poll: `None` when its `saga list` failed, else each listed run and what was read of it, `None` for a
@@ -88,7 +89,7 @@ pub(crate) fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&S
       found.seen.insert(key.clone(), now.clone());
     }
   }
-  (found, dings)
+  (found, dings.into_iter().max().into_iter().collect())
 }
 
 pub(crate) fn acknowledged(notices: &Notices, shown: &SagaTab) -> Notices {
@@ -190,6 +191,41 @@ mod tests {
 
     assert_eq!(dings, vec![Ding::Saga]);
     assert!(!rings(&found, &pressed_tab()));
+  }
+
+  #[test]
+  fn a_chapter_passing_as_a_step_is_held_in_one_poll_plays_the_held_sound_alone() {
+    let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 2, 0))]), None);
+    let held = Seen {
+      chapters: 1,
+      ..seen(Lifecycle::Held, 3, 1).unwrap_or_else(|| unreachable!())
+    };
+
+    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), Some(held))]), None);
+
+    assert_eq!(dings, vec![Ding::Held]);
+  }
+
+  #[test]
+  fn one_saga_completing_as_another_passes_a_step_in_one_poll_plays_the_saga_sound_alone() {
+    let other = RunKey { tab: tab("/a", "other"), run: 3 };
+    let before = listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 1, 0)), (other.clone(), seen(Lifecycle::InProgress, 1, 0))]);
+    let (known, _) = noticed(&Notices::default(), &before, None);
+
+    let (_, dings) = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 2, 0)), (other, seen(Lifecycle::InProgress, 2, 0))]), None);
+
+    assert_eq!(dings, vec![Ding::Saga]);
+  }
+
+  #[test]
+  fn two_sagas_in_two_projects_completing_in_one_poll_play_the_saga_sound_once() {
+    let other = RunKey { tab: tab("/b", "other"), run: 3 };
+    let poll = |plan: Option<Seen>, theirs: Option<Seen>| vec![(PathBuf::from("/a"), Some(vec![(plan_run(7), plan)])), (PathBuf::from("/b"), Some(vec![(other.clone(), theirs)]))];
+    let (known, _) = noticed(&Notices::default(), &poll(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 1, 0)), None);
+
+    let (_, dings) = noticed(&known, &poll(seen(Lifecycle::Complete, 2, 0), seen(Lifecycle::Complete, 2, 0)), None);
+
+    assert_eq!(dings, vec![Ding::Saga]);
   }
 
   #[test]
