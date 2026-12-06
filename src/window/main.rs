@@ -4,6 +4,8 @@ mod animation;
 mod detection;
 #[cfg(test)]
 mod fixtures;
+mod focus;
+mod go_to;
 mod icons;
 mod layout;
 mod list_rows;
@@ -40,6 +42,7 @@ mod components {
   pub mod dialog;
   pub mod header;
   pub mod message;
+  pub mod pill;
   pub mod requests;
   pub mod saga_view;
   pub mod scroll;
@@ -55,6 +58,7 @@ pub(crate) use components::band::{BandInput, band_view};
 pub(crate) use components::chapter_row::{list_row, mark_glyph, mark_meaning};
 pub(crate) use components::header::header;
 pub(crate) use components::message::{centered, refused, refused_with_buttons};
+pub(crate) use components::pill::{Clicked, go_to_pill};
 pub(crate) use components::requests::{RequestRow, requests_strip};
 pub(crate) use components::saga_view::saga_view;
 pub(crate) use components::scroll::{FADE_SHARE, Scroll};
@@ -65,7 +69,9 @@ pub(crate) use components::switcher::{SwitcherRow, switcher_dialog};
 pub(crate) use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
 pub(crate) use components::toasts::{Dismissed, ToastCard, toast_stack};
 pub(crate) use detection::{Detection, read_decided};
-pub(crate) use list_rows::{LazyList, ListRow, Placing, list_rows, placing, rows_list};
+pub(crate) use focus::{Ringed, drawn_pairs, focus_order, ring_kept, ring_moved};
+pub(crate) use go_to::{Toward, pill_label, pill_toward};
+pub(crate) use list_rows::{LazyList, ListRow, Placing, buttons_item, list_rows, placing, rows_list};
 pub(crate) use serde::{Deserialize, Serialize};
 pub(crate) use std::borrow::Cow;
 pub(crate) use std::collections::{HashMap, HashSet};
@@ -98,7 +104,9 @@ actions!(
     ShowShortcuts,
     CloseShortcuts,
     OpenSignOff,
-    SignOffFocus
+    SignOffFocus,
+    SignOffFocusBack,
+    GoToActive
   ]
 );
 
@@ -117,6 +125,7 @@ fn shortcuts() -> Vec<Shortcut> {
     ("Ctrl+W", "Close the shown tab"),
     ("Ctrl+P", "Show a saga in progress"),
     ("Ctrl+Enter", "Sign off what waits on you"),
+    ("Ctrl+G", "Go to the active step"),
     ("Space", "Scroll the list down a page"),
     ("Shift+Space", "Scroll the list up a page"),
     ("Ctrl+?", "Show these shortcuts"),
@@ -167,6 +176,10 @@ struct SagaWindow {
   switcher: Option<usize>,
   // The sign-off dialog's target and focused button while it is open.
   signing: Option<(DialogTarget, Focus, Option<Opened>)>,
+  // The button Tab ringed while no dialog is open, cleared by a click.
+  ring: Option<Ringed>,
+  // Which way the pill points, as the last laid-out frame showed it, none while the centered row shows.
+  pill: Option<Toward>,
   busy: Busy,
   polls_started: u64,
   // The saga executables to try, which the sign-off buttons run as the poll does.
@@ -304,17 +317,100 @@ impl SagaWindow {
     }
   }
 
-  fn move_sign_off_focus(&mut self, cx: &mut Context<Self>) {
-    let Some((target, focus, opened)) = self.signing.clone() else { return };
+  fn move_sign_off_focus(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+    let Some((target, focus, opened)) = self.signing.clone() else {
+      if self.switcher.is_none() {
+        self.ring = ring_moved(&focus_order(&self.focus_pairs()), self.ring.as_ref(), back);
+        if let Some((DialogTarget::Row(number), _)) = &self.ring {
+          self.reveal_step(*number, window);
+        }
+        cx.notify();
+      }
+      return;
+    };
     let Some((_, _, _, rejectable)) = self.dialog_view(&target) else { return };
     self.signing = Some((target, focus_moved(focus, rejectable), opened));
     cx.notify();
+  }
+
+  // Every sign-off pair the window draws, top to bottom: the requests strip's, then the header's, then each held row's.
+  fn focus_pairs(&self) -> Vec<(DialogTarget, bool)> {
+    let strip: Vec<DialogTarget> = self.shown_strip().iter().map(strip_target).collect();
+    let header = self.shown_sign_off().filter(|(_, sign_off)| unheld(sign_off)).map(|(_, sign_off)| sign_off.reject.is_some());
+    let state = self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.states.get(tab));
+    let rows: Vec<(usize, bool)> = state.map(|state| state.rows.iter().map(|(number, sign_off)| (*number, sign_off.reject.is_some())).collect()).unwrap_or_default();
+    drawn_pairs(&strip, header, &rows)
+  }
+
+  // Glides the list so step `number`'s buttons, the item the ring sits in, are in the view, leaving it be while any of
+  // them shows.
+  fn reveal_step(&mut self, number: usize, window: &mut Window) {
+    let Some(target) = buttons_item(&self.lazy.borrow().rows, number) else { return };
+    let list = self.list();
+    let view = list.view();
+    let measured = list.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
+    let first = self.lazy.borrow().state.logical_scroll_top().item_ix;
+    if pill_toward(target, measured, f32::from(view.size.height), first).is_none() {
+      return;
+    }
+    match placing(target, measured, f32::from(view.size.height)) {
+      Placing::Reveal(index) => self.lazy.borrow().state.scroll_to(gpui::ListOffset { item_ix: index, offset_in_item: px(0.) }),
+      Placing::Shift(shift) => list.glide((list.scrolled() + shift).clamp(0., list.overflow()), window),
+    }
+  }
+
+  // The pill leading back to the row the list centers, while that row is out of a laid-out view; a saga waiting to
+  // begin reads from the top and centers nothing, so it shows none.
+  fn go_to(&self, chapters: &[ChapterLine], lazy: &LazyList, cx: &mut Context<Self>) -> Option<AnyElement> {
+    if lazy.from_top {
+      return None;
+    }
+    let label = pill_label(chapters)?;
+    let toward = self.pill?;
+    let window = cx.entity();
+    let clicked: Clicked = Rc::new(move |_, shown, cx| window.update(cx, |this, cx| this.place_list(true, shown, cx)));
+    Some(go_to_pill(label, toward, clicked))
+  }
+
+  // Where the centered row lies, read once a frame is laid out, since a row's bounds are known only after its paint;
+  // a change draws the window again.
+  fn read_pill(&mut self, cx: &mut Context<Self>) {
+    let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else { return };
+    let lazy = self.lazy.borrow();
+    let view = lazy.scroll.view();
+    let height = f32::from(view.size.height);
+    let target = centered_index(&status.chapters).map(|index| row_of(&lazy.rows, index));
+    let toward = target.filter(|_| height > 0.).and_then(|target| {
+      let measured = lazy.scroll.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
+      pill_toward(target, measured, height, lazy.state.logical_scroll_top().item_ix)
+    });
+    drop(lazy);
+    if toward != self.pill {
+      self.pill = toward;
+      cx.notify();
+    }
+  }
+
+  // Which button of `target`'s pair the ring is on, if either.
+  fn ring_on(&self, target: &DialogTarget) -> Option<bool> {
+    self.ring.as_ref().filter(|(ringed, _)| ringed == target).map(|(_, accept)| *accept)
+  }
+
+  // Enter on the ringed button presses it, as its click does.
+  fn press_ringed(&mut self, cx: &mut Context<Self>) {
+    let Some((target, accept)) = self.ring.clone() else { return };
+    match &target {
+      DialogTarget::Header => self.press_header(accept, cx),
+      DialogTarget::Row(number) => self.press_row(*number, accept, cx),
+      DialogTarget::Request { .. } => self.press_request(&target, accept, cx),
+    }
   }
 
   // Enter runs the focused sign-off button while that dialog is open, and picks the switcher's row otherwise.
   fn confirm(&mut self, cx: &mut Context<Self>) {
     match self.signing.clone() {
       Some((_, focus, _)) => self.press_dialog(dialog_press(focus, None), cx),
+      None if self.switcher.is_none() && self.ring.is_some() => self.press_ringed(cx),
       None => self.pick_switched(cx),
     }
   }
@@ -607,6 +703,7 @@ impl SagaWindow {
       title: None,
       labels: button_labels(&sign_off.waiting),
       row: None,
+      ringed: self.ring_on(&DialogTarget::Header),
       // Begin takes the waiting color, as a held step's own Accept does.
       accent: if matches!(sign_off.waiting, Waiting::Begin | Waiting::Drop(_) | Waiting::DropChapter { .. } | Waiting::Park { .. }) {
         AMBER
@@ -674,26 +771,32 @@ impl SagaWindow {
     cx.notify();
   }
 
-  fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-    let project = self.tabs.tabs.get(self.tabs.shown).map(|tab| tab.project.clone()).or_else(|| self.watching.first().cloned())?;
-    let warnings = self.not_from_window.get(&project).cloned().unwrap_or_default();
+  // The project the strip serves: the shown tab's, else the first watched.
+  fn strip_project(&self) -> Option<PathBuf> {
+    self.tabs.tabs.get(self.tabs.shown).map(|tab| tab.project.clone()).or_else(|| self.watching.first().cloned())
+  }
+
+  fn shown_strip(&self) -> Vec<StripRow> {
+    let Some(project) = self.strip_project() else { return Vec::new() };
     let mut requests: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(folder, filed)| (folder.clone(), filed.clone())).collect();
     // A map iterates in no fixed order, so the rows are sorted by project or they reshuffle on every poll.
     requests.sort_by(|a, b| a.0.cmp(&b.0));
     let known: Vec<SagaTab> = self.tabs.tabs.iter().chain(&self.tabs.closed).cloned().collect();
-    let strip = strip_rows(&requests, &known, &project);
+    strip_rows(&requests, &known, &project)
+  }
+
+  fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    let project = self.strip_project()?;
+    let warnings = self.not_from_window.get(&project).cloned().unwrap_or_default();
+    let strip = self.shown_strip();
     if strip.is_empty() && warnings.is_empty() {
       return None;
     }
     let rows = strip.into_iter().enumerate().map(|(index, row)| {
       let window = cx.entity();
-      let pressed = row.filed.clone();
       let tool = if row.filed.tool == "saga" { format!("saga, {}", tab_name(&row.project)) } else { row.filed.tool.clone() };
-      let target = DialogTarget::Request {
-        project: row.project.clone(),
-        tool: pressed.tool.clone(),
-        id: pressed.id.clone(),
-      };
+      let target = strip_target(&row);
+      let ringed = self.ring_on(&target);
       let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_request(&target, accept, cx)));
       RequestRow {
         tool,
@@ -708,6 +811,7 @@ impl SagaWindow {
           // A row number past any step's keeps each request's buttons apart from the list's own.
           row: Some(usize::MAX / 4 + index),
           accent: BLUE,
+          ringed,
         },
       }
     });
@@ -730,6 +834,7 @@ impl SagaWindow {
         labels: button_labels(&sign_off.waiting),
         row: Some(number),
         accent: if matches!(sign_off.waiting, Waiting::Failed { .. }) { RED } else { AMBER },
+        ringed: self.ring_on(&DialogTarget::Row(number)),
       };
       (number, buttons)
     });
@@ -801,7 +906,10 @@ impl SagaWindow {
     lazy.sync(list_rows(&status.chapters, &titled), begins);
     let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
     let list = rows_list(&lazy.state, lazy.rows.clone(), move |row| list_row(row, &row_buttons)).pb_2();
-    let area = lazy.scroll.list_area(list).flex_1();
+    let mut area = lazy.scroll.list_area(list).flex_1();
+    if let Some(pill) = self.go_to(&status.chapters, &lazy, cx) {
+      area = area.child(pill);
+    }
     drop(lazy);
     let band = BandInput {
       current: current.as_deref(),
@@ -831,6 +939,9 @@ impl Render for SagaWindow {
       self.height = height;
       self.place = Some(false);
     }
+    // A read that took the ringed button away takes the ring with it.
+    self.ring = ring_kept(&focus_order(&self.focus_pairs()), self.ring.as_ref());
+    cx.on_next_frame(window, |this, _, cx| this.read_pill(cx));
     if let Some(smooth) = self.place.take() {
       cx.on_next_frame(window, move |this, window, cx| this.place_list(smooth, window, cx));
     }
@@ -849,11 +960,20 @@ impl Render for SagaWindow {
     }
     shown = shown
       .track_focus(&self.focus)
+      .on_mouse_down(
+        gpui::MouseButton::Left,
+        cx.listener(|this, _, _, cx| {
+          if this.ring.take().is_some() {
+            cx.notify();
+          }
+        }),
+      )
       .on_action(cx.listener(|this, _: &ToggleSwitcher, _, cx| this.toggle_switcher(cx)))
       .on_action(cx.listener(|this, _: &SwitcherUp, _, cx| this.move_selection(-1, cx)))
       .on_action(cx.listener(|this, _: &SwitcherDown, _, cx| this.move_selection(1, cx)))
       .on_action(cx.listener(|this, _: &SwitcherPick, _, cx| this.confirm(cx)))
-      .on_action(cx.listener(|this, _: &SignOffFocus, _, cx| this.move_sign_off_focus(cx)))
+      .on_action(cx.listener(|this, _: &SignOffFocus, window, cx| this.move_sign_off_focus(false, window, cx)))
+      .on_action(cx.listener(|this, _: &SignOffFocusBack, window, cx| this.move_sign_off_focus(true, window, cx)))
       .on_action(cx.listener(|this, _: &CloseShortcuts, _, cx| this.close_dialogs(cx)));
     // While the switcher or the sign-off dialog is open its own keys are the only ones that act.
     if self.switcher.is_none() && self.signing.is_none() {
@@ -866,7 +986,8 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &PageDown, window, _| this.page(1., window)))
         .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
         .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
-        .on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)));
+        .on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)))
+        .on_action(cx.listener(|this, _: &GoToActive, window, cx| this.place_list(true, window, cx)));
     }
     if let Some(strip) = self.other_requests(cx) {
       shown = shown.child(strip);
@@ -904,6 +1025,7 @@ impl Render for SagaWindow {
         row: None,
         // The dialog's affirmative button is blue whatever the site's color, as the design draws every card.
         accent: BLUE,
+        ringed: None,
       };
       let dialog = SignOffDialog {
         title,
@@ -915,6 +1037,15 @@ impl Render for SagaWindow {
       shown = shown.child(sign_off_dialog(dialog));
     }
     shown
+  }
+}
+
+// The request a strip row's pair decides.
+fn strip_target(row: &StripRow) -> DialogTarget {
+  DialogTarget::Request {
+    project: row.project.clone(),
+    tool: row.filed.tool.clone(),
+    id: row.filed.id.clone(),
   }
 }
 
@@ -1146,7 +1277,8 @@ fn main() {
       KeyBinding::new("escape", CloseShortcuts, None),
       KeyBinding::new("ctrl-enter", OpenSignOff, None),
       KeyBinding::new("tab", SignOffFocus, None),
-      KeyBinding::new("shift-tab", SignOffFocus, None),
+      KeyBinding::new("shift-tab", SignOffFocusBack, None),
+      KeyBinding::new("ctrl-g", GoToActive, None),
     ]);
     let options = WindowOptions {
       window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(720.), px(760.)), cx))),
@@ -1275,6 +1407,8 @@ fn main() {
           listing: Vec::new(),
           switcher: None,
           signing: None,
+          ring: None,
+          pill: None,
           busy: Busy::new(),
           polls_started: 0,
           notices: Notices::default(),
