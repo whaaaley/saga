@@ -57,6 +57,12 @@ The hold sets it aside for the user without anyone passing work that was not don
 Hold an active `user` step from another entry with `saga advance --step <n>` when the next chapter stays locked behind it, telling the user it now waits on them
 A chapter opens only once no step is active, so an unheld user step opened early, such as a release's sign-off, blocks every chapter after it
 
+Run a project as one long-lived backbone saga grown with `saga add` as work comes up, pulling in fixed reusable sagas and chapters, such as a daily saga, as its entries
+One backbone keeps every piece of work in one ordered, checked history, where a saga started per task scatters it across runs nobody sees together
+
+Refine a reusable chapter between runs, never while a running saga has already passed it
+Passed work is fingerprinted, so editing a chapter a run passed refuses that saga until the user accepts the change
+
 Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after the active entry, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to the active chapter's own work stays in that chapter's fix loop
 Work done outside a step passes no check and no review, so the saga reads complete over changes nobody verified
 
