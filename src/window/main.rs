@@ -333,6 +333,16 @@ impl SagaWindow {
   }
 
   // A click on one of the dialog's own buttons presses that button, whichever is focused.
+  // A row's own button is the sign-off, so its click runs at once rather than opening the dialog.
+  fn press_row(&mut self, number: usize, accept: bool, cx: &mut Context<Self>) {
+    let Some((tab, sign_off)) = self.dialog_sign_off(&DialogTarget::Row(number)) else { return };
+    if self.busy.contains_key(&tab) {
+      return;
+    }
+    self.press_with(tab, sign_off, accept, cx);
+    cx.notify();
+  }
+
   fn click_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
     let Some((_, focus, _)) = self.signing.clone() else { return };
     self.press_dialog(dialog_press(focus, Some(accept)), cx);
@@ -687,7 +697,7 @@ impl SagaWindow {
     let rows = state.rows.iter().map(|(number, sign_off)| {
       let window = cx.entity();
       let number = *number;
-      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.open_dialog(DialogTarget::Row(number), Some(accept), cx)));
+      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_row(number, accept, cx)));
       let buttons = SignOffButtons {
         rejectable: sign_off.reject.is_some(),
         busy,
