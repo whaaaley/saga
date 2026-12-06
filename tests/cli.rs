@@ -2579,6 +2579,33 @@ mod reorganize {
   }
 
   #[test]
+  fn add_keeps_the_id_an_added_entry_carries_so_a_later_needs_can_name_it() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    project.saga(&["add", "--after", "3", r#"{ id = "replay", goal = "Replay", check = { kind = "agent" } }"#]);
+
+    let run = project.saga(&["add", "--after", "4", r#"{ goal = "Land", needs = ["replay"], check = { kind = "agent" } }"#]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.read("sagas/three.toml").contains("id = \"replay\""));
+  }
+
+  #[test]
+  fn add_with_an_id_another_entry_holds_exits_2_and_writes_nothing() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE_PASSING);
+    project.saga(&["start", "three"]);
+    project.saga(&["add", "--after", "3", r#"{ id = "replay", goal = "Replay", check = { kind = "agent" } }"#]);
+    let file = project.read("sagas/three.toml");
+
+    let run = project.saga(&["add", "--after", "4", r#"{ id = "replay", goal = "Again", check = { kind = "agent" } }"#]);
+
+    assert_eq!(run.code, 2);
+    assert_eq!(project.read("sagas/three.toml"), file);
+  }
+
+  #[test]
   fn add_before_the_active_entry_exits_2_and_writes_nothing() {
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
@@ -10980,7 +11007,7 @@ mod dropping_a_chapter {
       let run = project.saga(&["add", "--saga", "plan", "--after", "4", r#"{ id = "extra", needs = ["two"], goal = "Extra", check = { kind = "file", path = "extra" } }"#]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with("saga: entry c1 needs two, which was dropped\n"), "{}", run.text);
+      assert!(run.text.starts_with("saga: entry extra needs two, which was dropped\n"), "{}", run.text);
       assert_eq!(project.read("sagas/plan.toml"), file);
     }
 
