@@ -193,7 +193,7 @@ fn act(decision: &Decision) -> Outcome {
       Ok(0)
     }
     (_, answer) => {
-      let chapter = pending_drop_chapter(name).and_then(|chapter| chapter.parse().ok());
+      let chapter = pending_drop_number(name).transpose()?;
       let flags = DropFlags {
         name: String::from(name),
         reason: pending_drop_reason(name),
