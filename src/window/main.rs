@@ -18,6 +18,7 @@ mod tabs;
 mod toasts;
 #[path = "../format/version.rs"]
 mod version;
+mod watch;
 
 pub(crate) use animation::*;
 pub(crate) use icons::*;
@@ -31,6 +32,7 @@ pub(crate) use style::*;
 pub(crate) use tabs::*;
 pub(crate) use toasts::*;
 pub(crate) use version::*;
+pub(crate) use watch::*;
 
 mod components {
   pub mod band;
@@ -806,6 +808,17 @@ fn placement(before: &Option<View>, after: &View) -> Option<bool> {
   None
 }
 
+// The next batch of changed projects, or `None` once the watcher is gone, after a second, so the loop reads every project
+// as it did before the window watched files.
+async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Vec<PathBuf>>>>, cx: &mut gpui::AsyncApp) -> Option<Vec<PathBuf>> {
+  let receiver = batches.clone();
+  let batch = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| found.recv().ok()) }).await;
+  if batch.is_none() {
+    cx.background_executor().timer(Duration::from_secs(1)).await;
+  }
+  batch
+}
+
 impl SagaWindow {
   fn polled(&mut self, (results, heard): (Vec<Polled>, Vec<HeardPoll>), open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
     let mut found = unwatched(&self.tabs, &open);
@@ -997,7 +1010,18 @@ fn main() {
         window.focus(&focus, cx);
         let polled_sagas = sagas.clone();
         // The commands run off the window's thread, so a slow saga never freezes it.
+        // The watcher thread reports which projects changed, so the loop runs saga commands only for those.
+        let (watch_sets, set_receiver) = std::sync::mpsc::channel::<(PathBuf, Vec<Wanted>)>();
+        for folder in window_folders() {
+          let _ = watch_sets.send((folder.clone(), vec![Wanted { folder, name: None }]));
+        }
+        let batches = start_watcher(set_receiver);
         cx.spawn(async move |this, cx| {
+          let mut cache: HashMap<PathBuf, (Polled, HeardPoll)> = HashMap::new();
+          let mut inputs: Inputs = HashMap::new();
+          let mut changed: HashSet<PathBuf> = HashSet::new();
+          let mut woken = true;
+          let mut discovering: HashSet<PathBuf> = HashSet::new();
           loop {
             let (asked, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
             let added = |window: &mut SagaWindow, _: &mut Context<SagaWindow>| {
@@ -1009,10 +1033,40 @@ fn main() {
             answer(senders);
             let registry = registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
             let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| listed_projects(&bytes)).unwrap_or_default();
+            // A registered project with no started saga is not read, but its folders are watched for a saga starting there.
+            if let Some(home) = state_home() {
+              for project in &registered {
+                if discovering.insert(project.clone()) {
+                  let _ = watch_sets.send((project.clone(), project_watches(&home, project, &[])));
+                }
+              }
+            }
             let open = watched(&given, registered);
+            cache.retain(|project, _| open.contains(project));
+            let reading: Vec<PathBuf> = open.iter().filter(|project| changed.contains(*project) || !cache.contains_key(*project)).cloned().collect();
+            changed.clear();
+            // A wake that changed no project still reads the registry and the build, which the loop has just done.
+            if reading.is_empty() && !woken {
+              let batch = next_batch(&batches, cx).await;
+              woken = batch.as_ref().is_none_or(|found| !found.is_empty());
+              changed.extend(batch.unwrap_or_else(|| open.clone()));
+              continue;
+            }
             let sagas = polled_sagas.clone();
-            let polling = open.clone();
-            let results = cx.background_executor().spawn(async move { poll(&sagas, &polling) }).await;
+            let known = inputs.clone();
+            let (fresh, found) = cx.background_executor().spawn(async move { poll_with_inputs(&sagas, &reading, known) }).await;
+            inputs = found;
+            if let Some(home) = state_home() {
+              for ((project, _), _) in &fresh {
+                let listed: Vec<PathBuf> = inputs.iter().filter(|((owner, _), _)| owner == project).flat_map(|(_, paths)| paths.clone()).collect();
+                let _ = watch_sets.send((project.clone(), project_watches(&home, project, &listed)));
+              }
+            }
+            for (polled, heard) in fresh {
+              cache.insert(polled.0.clone(), (polled, heard));
+            }
+            let results: (Vec<Polled>, Vec<HeardPoll>) = open.iter().filter_map(|project| cache.get(project).cloned()).unzip();
+            let everything = open.clone();
             let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
               window.others = open.iter().map(|project| (project.clone(), project_requests(project))).collect();
               window.detect(&open);
@@ -1028,7 +1082,9 @@ fn main() {
             if this.update(cx, settled).is_err() {
               break;
             }
-            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let batch = next_batch(&batches, cx).await;
+            woken = batch.as_ref().is_none_or(|found| !found.is_empty());
+            changed.extend(batch.unwrap_or(everything));
           }
         })
         .detach();

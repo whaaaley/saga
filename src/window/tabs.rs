@@ -25,7 +25,7 @@ pub(crate) enum Lifecycle {
 }
 
 // One saga `saga list` printed: its name and where it stands.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Listed {
   pub(crate) name: String,
   pub(crate) lifecycle: Lifecycle,
@@ -273,6 +273,43 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec
   (results, heard)
 }
 
+// Each saga's inputs, by project and saga name, as its last `--inputs` read left them.
+pub(crate) type Inputs = HashMap<(PathBuf, String), Vec<PathBuf>>;
+
+// One project's inputs after its listed sagas' `--inputs` reads, each `(name, code, stdout)`: a list read with exit 0
+// replaces the saga's last, one read with exit 2 joins it, and a saga no longer listed drops its inputs.
+pub(crate) fn updated_inputs(inputs: Inputs, project: &Path, listed: &[String], reads: &[(String, i32, String)]) -> Inputs {
+  let mut found = inputs;
+  found.retain(|(owner, name), _| owner != project || listed.contains(name));
+  for (name, code, stdout) in reads {
+    let paths: Vec<PathBuf> = stdout.lines().filter(|line| line.starts_with('/')).map(PathBuf::from).collect();
+    let key = (project.to_path_buf(), name.clone());
+    let old = found.get(&key).cloned().unwrap_or_default();
+    found.insert(key, inputs_after(&old, &paths, *code));
+  }
+  found
+}
+
+// Each project's poll beside its events, with every saga `saga list` names having its inputs read again, even one whose
+// view could not be drawn, so a saga broken by a missing include keeps watching for that include.
+pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: Inputs) -> (Vec<(Polled, HeardPoll)>, Inputs) {
+  let (results, heard) = poll(sagas, projects);
+  let mut found = inputs;
+  for (project, runs) in &heard {
+    let Some(runs) = runs else { continue };
+    let listed: Vec<String> = runs.iter().map(|(key, _)| key.tab.saga.clone()).collect();
+    let mut reads = Vec::new();
+    for name in &listed {
+      let command = [String::from("status"), String::from("--saga"), name.clone(), String::from("--inputs")];
+      if let Run::Exited { code: code @ (0 | 2), stdout, .. } = run(sagas, project, &command) {
+        reads.push((name.clone(), code, stdout));
+      }
+    }
+    found = updated_inputs(found, project, &listed, &reads);
+  }
+  (results.into_iter().zip(heard).collect(), found)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -290,6 +327,20 @@ mod tests {
 
     assert_eq!(polled.len(), 1);
     assert!(matches!(&polled[0].1, Ok(views) if views.is_empty()));
+  }
+
+  #[test]
+  fn a_failed_inputs_read_keeps_the_earlier_inputs_and_an_unlisted_saga_drops_its() {
+    let project = PathBuf::from("/p");
+    let mut inputs = Inputs::new();
+    inputs.insert((project.clone(), String::from("plan")), vec![PathBuf::from("/p/sagas/plan.toml")]);
+    inputs.insert((project.clone(), String::from("gone")), vec![PathBuf::from("/p/sagas/gone.toml")]);
+    let reads = [(String::from("plan"), 2, String::from("/p/sagas/plan.toml\n/far/later.toml\nsaga: cannot read /far/later.toml\n"))];
+
+    let found = updated_inputs(inputs, &project, &[String::from("plan")], &reads);
+
+    let plan = vec![PathBuf::from("/p/sagas/plan.toml"), PathBuf::from("/far/later.toml")];
+    assert_eq!(found, Inputs::from([((project, String::from("plan")), plan)]));
   }
 
   #[test]

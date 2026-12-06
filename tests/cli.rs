@@ -5150,6 +5150,92 @@ mod registry {
   }
 }
 
+mod inputs {
+  use super::*;
+
+  const OUTER: &str = "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"part\"\n\n[[step]]\nsaga = \"rest\"\n";
+  const PART: &str = "version = 1\nname = \"Part\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n";
+
+  fn real(project: &Project, path: &str) -> String {
+    project.root.canonicalize().unwrap().join(path).display().to_string()
+  }
+
+  #[test]
+  fn inputs_list_the_saga_then_its_includes_in_splice_order_then_the_tools_config() {
+    let project = Project::new();
+    project.write("sagas/outer.toml", OUTER);
+    project.write("chapters/part.toml", PART);
+    project.write("chapters/rest.toml", PART);
+    project.saga(&["start", "outer"]);
+
+    let read = project.saga(&["status", "--saga", "outer", "--inputs"]);
+
+    assert_eq!(read.code, 0, "{}", read.text);
+    let expected = ["sagas/outer.toml", "chapters/part.toml", "chapters/rest.toml", "tools.config.json"].map(|path| real(&project, path) + "\n").concat();
+    assert_eq!(read.text, expected);
+  }
+
+  #[test]
+  fn inputs_list_nested_external_and_on_dirty_includes() {
+    let project = Project::new();
+    let outside = Project::new();
+    let external = outside.root.canonicalize().unwrap().join("far.toml");
+    outside.write("far.toml", PART);
+    let outer = format!(
+      "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"nest\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = {{ kind = \"agent\" }}\non_dirty = \"fix\"\n\n[[step]]\nsaga = \"{}\"\n",
+      external.display()
+    );
+    project.write("sagas/outer.toml", &outer);
+    project.write("chapters/nest.toml", "version = 1\nname = \"Nest\"\n\n[[step]]\nsaga = \"part\"\n");
+    project.write("chapters/part.toml", PART);
+    project.write("chapters/fix.toml", PART);
+    project.saga(&["start", "outer"]);
+
+    let read = project.saga(&["status", "--saga", "outer", "--inputs"]);
+
+    assert_eq!(read.code, 0, "{}", read.text);
+    let local = ["sagas/outer.toml", "chapters/nest.toml", "chapters/part.toml", "chapters/fix.toml"].map(|path| real(&project, path) + "\n").concat();
+    assert_eq!(read.text, format!("{}{}\n{}\n", local, external.display(), real(&project, "tools.config.json")));
+  }
+
+  #[test]
+  fn a_missing_external_include_is_listed_and_listed_whole_once_created() {
+    let project = Project::new();
+    let outside = Project::new();
+    let external = outside.root.canonicalize().unwrap().join("later/far.toml");
+    project.write("sagas/outer.toml", OUTER);
+    project.write("chapters/part.toml", PART);
+    project.write("chapters/rest.toml", PART);
+    project.saga(&["start", "outer"]);
+    project.write("chapters/rest.toml", &format!("version = 1\nname = \"Rest\"\n\n[[step]]\nsaga = \"{}\"\n", external.display()));
+
+    let missing = project.saga(&["status", "--saga", "outer", "--inputs"]);
+    outside.write("later/far.toml", PART);
+    let found = project.saga(&["status", "--saga", "outer", "--inputs"]);
+
+    assert_eq!(missing.code, 2, "{}", missing.text);
+    assert!(missing.text.contains(&format!("{}\n", external.display())), "{}", missing.text);
+    assert_eq!(found.code, 0, "{}", found.text);
+    assert!(found.text.contains(&format!("{}\n", external.display())), "{}", found.text);
+  }
+
+  #[test]
+  fn a_missing_include_is_listed_before_inputs_exits_2() {
+    let project = Project::new();
+    project.write("sagas/outer.toml", OUTER);
+    project.write("chapters/part.toml", PART);
+    project.write("chapters/rest.toml", PART);
+    project.saga(&["start", "outer"]);
+    fs::remove_file(project.root.join("chapters/rest.toml")).unwrap();
+
+    let read = project.saga(&["status", "--saga", "outer", "--inputs"]);
+
+    assert_eq!(read.code, 2, "{}", read.text);
+    let listed = ["sagas/outer.toml", "chapters/part.toml", "chapters/rest.toml"].map(|path| real(&project, path) + "\n").concat();
+    assert!(read.text.starts_with(&format!("{}saga: ", listed)), "{}", read.text);
+  }
+}
+
 mod history {
   use super::*;
 
