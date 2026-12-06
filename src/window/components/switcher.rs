@@ -1,7 +1,7 @@
 // A dialog over a dimmed window listing the in-progress sagas, each its state icon, its name and its project's folder,
 // with the selected row lit.
 
-use crate::components::dialog::dialog;
+use crate::components::dialog::{DIALOG_WIDTH, dialog};
 use crate::components::tabs::{TabState, state_icon};
 use crate::{LINE, MUTED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
@@ -26,5 +26,5 @@ pub fn switcher_dialog(rows: Vec<SwitcherRow>, selected: usize) -> AnyElement {
   }
   let title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Sagas in progress");
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Up and Down choose, Enter shows, Esc closes");
-  dialog("switcher", vec![title.into_any_element(), list.into_any_element(), hint.into_any_element()])
+  dialog("switcher", DIALOG_WIDTH, vec![title.into_any_element(), list.into_any_element(), hint.into_any_element()])
 }
