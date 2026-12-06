@@ -2,64 +2,29 @@ use crate::*;
 
 pub(crate) const NO_KEY_FOLDER: &str = NO_REQUEST_FOLDER;
 
-// Sets the active chapter aside for the user under a fresh user key, published before the state that names it, so
-// advance moves past it rather than looping on it; the flag says whether the key reached the user's folder.
+// Holds the active step as progression decides, filing its sign-off request before the state that names it is written;
+// the flag says whether the key reached the user's folder.
 pub(crate) fn hold(name: &str, saga: &Saga, state: State, reason: String) -> (State, bool) {
-  let id = state.entry.clone().unwrap_or_default();
-  let inner = state.inner.unwrap_or_default();
-  let work = saga.entries.iter().position(|entry| entry.id == id).map(|entry| fingerprint(saga, entry, inner + 1)).unwrap_or_default();
-  let mut held = Held { id, inner, reason, work, ..Held::default() };
-  let published = publish_key(name, saga, &mut held);
-  let all = state.held.iter().cloned().chain(std::iter::once(held)).collect();
-  (State { held: all, ..state }, published)
+  let before = state.held.len();
+  publish_new_holds(name, saga, set_aside(saga, state, reason), before)
 }
 
-// Holds every user gate the state has made active, in the same write, so its Accept and Reject show the moment it is
-// reached and the agent only shows the user the work; it returns each held step's number and goal, and whether every
-// key was published.
+// Holds every user step progression reaches, filing each one's sign-off request.
 pub(crate) fn hold_user_gates(name: &str, saga: &Saga, state: State) -> (State, Vec<(usize, String)>, bool) {
-  let mut state = state;
-  let mut held_steps = Vec::new();
-  let mut published = true;
-  while !state.complete && state.fixing.is_none() && state.entry.is_some() && saga.chapter.get(state.at).is_some_and(|chapter| chapter.by_user) {
-    held_steps.push((state.at + 1, saga.chapter[state.at].goal.clone()));
-    let (held, keyed) = hold(name, saga, record_rounds(keep_findings(state)), String::from("by user"));
-    published &= keyed;
-    let entry = saga.entries.iter().position(|found| Some(&found.id) == held.entry.as_ref()).unwrap_or_default();
-    let inner = held.inner.unwrap_or_default();
-    state = if inner + 1 < saga.entries[entry].count {
-      pause(saga, cleared(held), fresh_active(saga, entry, inner + 1))
-    } else {
-      step(saga, held)
-    };
-  }
-  // A step opened beside a running review is held the same way, its entry's next step or the next met entry opening
-  // in its place.
-  let by_user = |other: &Active| other.fixing.is_none() && index_of(saga, &other.entry, other.inner).is_some_and(|index| saga.chapter[index].by_user);
-  let waiting = |state: &State| state.others.iter().position(by_user);
-  while let Some(place) = waiting(&state) {
-    let other = state.others.remove(place);
-    let index = index_of(saga, &other.entry, other.inner).unwrap_or_default();
-    held_steps.push((index + 1, saga.chapter[index].goal.clone()));
-    let mut held = Held {
-      id: other.entry.clone(),
-      inner: other.inner,
-      reason: String::from("by user"),
-      work: other.worked.clone(),
-      ..Held::default()
-    };
-    published &= publish_key(name, saga, &mut held);
-    state.held.push(held);
-    let entry = saga.entries.iter().position(|found| found.id == other.entry).unwrap_or_default();
-    if other.inner + 1 < saga.entries[entry].count {
-      state.paused.push(fresh_active(saga, entry, other.inner + 1));
-    } else {
-      // A held entry counts as worked past, as `step` records it, so the next opening never picks it again.
-      state.passed.push(passed_entry(saga, entry));
-    }
-    state = open_beside(saga, state);
-  }
+  let before = state.held.len();
+  let (state, held_steps) = set_aside_user_steps(saga, state);
+  let (state, published) = publish_new_holds(name, saga, state, before);
   (state, held_steps, published)
+}
+
+// Files a request for each hold progression appended after the first `before`, which it leaves with no key.
+pub(crate) fn publish_new_holds(name: &str, saga: &Saga, state: State, before: usize) -> (State, bool) {
+  let mut state = state;
+  let mut published = true;
+  for held in state.held.iter_mut().skip(before) {
+    published &= publish_key(name, saga, held);
+  }
+  (state, published)
 }
 
 pub(crate) fn held_events(held_steps: &[(usize, String)]) -> Vec<String> {

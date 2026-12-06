@@ -1,0 +1,56 @@
+use crate::*;
+
+// Sets the active chapter aside for the user, so advance moves past it rather than looping on it; the hold is appended
+// last with no key, for the caller to file its request before writing the state.
+pub(crate) fn set_aside(saga: &Saga, state: State, reason: String) -> State {
+  let id = state.entry.clone().unwrap_or_default();
+  let inner = state.inner.unwrap_or_default();
+  let work = saga.entries.iter().position(|entry| entry.id == id).map(|entry| fingerprint(saga, entry, inner + 1)).unwrap_or_default();
+  let held = Held { id, inner, reason, work, ..Held::default() };
+  let all = state.held.iter().cloned().chain(std::iter::once(held)).collect();
+  State { held: all, ..state }
+}
+
+// Sets aside every user gate the state has made active, so its Accept and Reject show the moment it is reached and the
+// agent only shows the user the work; it returns each held step's number and goal, each new hold appended with no key.
+pub(crate) fn set_aside_user_steps(saga: &Saga, state: State) -> (State, Vec<(usize, String)>) {
+  let mut state = state;
+  let mut held_steps = Vec::new();
+  while !state.complete && state.fixing.is_none() && state.entry.is_some() && saga.chapter.get(state.at).is_some_and(|chapter| chapter.by_user) {
+    held_steps.push((state.at + 1, saga.chapter[state.at].goal.clone()));
+    let held = set_aside(saga, record_rounds(keep_findings(state)), String::from("by user"));
+    let entry = saga.entries.iter().position(|found| Some(&found.id) == held.entry.as_ref()).unwrap_or_default();
+    let inner = held.inner.unwrap_or_default();
+    state = if inner + 1 < saga.entries[entry].count {
+      pause(saga, cleared(held), fresh_active(saga, entry, inner + 1))
+    } else {
+      step(saga, held)
+    };
+  }
+  // A step opened beside a running review is held the same way, its entry's next step or the next met entry opening
+  // in its place.
+  let by_user = |other: &Active| other.fixing.is_none() && index_of(saga, &other.entry, other.inner).is_some_and(|index| saga.chapter[index].by_user);
+  let waiting = |state: &State| state.others.iter().position(by_user);
+  while let Some(place) = waiting(&state) {
+    let other = state.others.remove(place);
+    let index = index_of(saga, &other.entry, other.inner).unwrap_or_default();
+    held_steps.push((index + 1, saga.chapter[index].goal.clone()));
+    let held = Held {
+      id: other.entry.clone(),
+      inner: other.inner,
+      reason: String::from("by user"),
+      work: other.worked.clone(),
+      ..Held::default()
+    };
+    state.held.push(held);
+    let entry = saga.entries.iter().position(|found| found.id == other.entry).unwrap_or_default();
+    if other.inner + 1 < saga.entries[entry].count {
+      state.paused.push(fresh_active(saga, entry, other.inner + 1));
+    } else {
+      // A held entry counts as worked past, as `step` records it, so the next opening never picks it again.
+      state.passed.push(passed_entry(saga, entry));
+    }
+    state = open_beside(saga, state);
+  }
+  (state, held_steps)
+}
