@@ -3390,6 +3390,30 @@ by = "user"
     }
 
     #[test]
+    fn a_resumed_entry_keeps_its_place_while_another_entry_holds_and_passes() {
+      let project = Project::new();
+      let gated = |tag: &str| {
+        format!(
+          "version = 1\nname = \"{tag}\"\n\n[[step]]\ngoal = \"Write {tag}1\"\ncheck = {{ kind = \"file\", path = \"{tag}1\" }}\n\n[[step]]\ngoal = \"Show {tag}\"\ncheck = {{ kind = \"user\" }}\n\n[[step]]\ngoal = \"Write {tag}3\"\ncheck = {{ kind = \"file\", path = \"{tag}3\" }}\n"
+        )
+      };
+      project.write("chapters/one.toml", &gated("one"));
+      project.write("chapters/two.toml", &gated("two"));
+      project.write("sagas/both.toml", "version = 1\nname = \"Both\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\nsaga = \"two\"\n");
+      project.saga(&["start", "both"]);
+      project.write("one1", "");
+      project.saga(&["advance", "--saga", "both", "--step", "1"]);
+      project.decide(&project.held_request_of("both", "Show one"), "accept");
+      project.write("two1", "");
+      project.saga(&["advance", "--saga", "both", "--step", "4"]);
+
+      project.decide(&project.held_request_of("both", "Show two"), "accept");
+
+      assert!(status_line(&project, "both", 1).starts_with("  passed "), "{}", project.saga(&["status", "--saga", "both"]).text);
+      assert!(status_line(&project, "both", 3).starts_with("  active "), "{}", project.saga(&["status", "--saga", "both"]).text);
+    }
+
+    #[test]
     fn passing_a_hold_opens_the_entry_it_unblocks_beside_the_active_one() {
       let project = Project::new();
       let gated = "version = 1\nname = \"Gated\"\n\n[[step]]\nid = \"gate\"\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write side\"\ncheck = { kind = \"file\", path = \"side\" }\n\n[[step]]\nneeds = [\"gate\"]\ngoal = \"Write dep\"\ncheck = { kind = \"file\", path = \"dep\" }\n";
