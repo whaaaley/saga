@@ -8,6 +8,8 @@ case "${1:-}" in
     cargo clippy --all-targets --all-features -- -D warnings
     ;;
   test)
+    # The CLI builds and passes on its own, so the window is never needed to compile or test it.
+    cargo test
     cargo test --all-features
     ;;
   *)
