@@ -3,8 +3,10 @@ name = "Untangle replay"
 
 [[step]]
 goal = "Replay the plan on a branch named untangle-replay from HEAD in a scratch worktree, one commit per planned entry, each passing format, lint and tests before it is committed, until the branch's tree equals untangle's"
-# Why: each replayed commit must pass every check on its own, and together equal the snapshot.
-check = { kind = "command", run = "[ \"$(git rev-parse untangle-replay^{tree})\" = \"$(git rev-parse untangle^{tree})\" ] && [ \"$(git merge-base HEAD untangle-replay)\" = \"$(git rev-parse HEAD)\" ] && [ \"$(git rev-list --count HEAD..untangle-replay)\" = \"$(grep -c '^## [0-9]*\\. ' .saga/untangle.md)\" ] && scratch=$(mktemp -d) && git worktree add -q --detach \"$scratch\" HEAD && for commit in $(git rev-list --reverse HEAD..untangle-replay); do git -C \"$scratch\" checkout -q \"$commit\" && (cd \"$scratch\" && scripts/check lint && scripts/check test) || { git worktree remove --force \"$scratch\"; exit 1; }; done && git worktree remove --force \"$scratch\"" }
+# Why: each replayed commit must pass every check on its own, and together equal the snapshot; a fresh worktree has no
+# submodules, installed packages or untracked scripts, so each commit gets its submodules and the main tree's
+# scripts/prepare, then the main tree's scripts/check.
+check = { kind = "command", run = '''[ "$(git rev-parse untangle-replay^{tree})" = "$(git rev-parse untangle^{tree})" ] && [ "$(git merge-base HEAD untangle-replay)" = "$(git rev-parse HEAD)" ] && [ "$(git rev-list --count HEAD..untangle-replay)" = "$(grep -c '^## [0-9]*\. ' .saga/untangle.md)" ] && root=$(pwd) && scratch=$(mktemp -d) && git worktree add -q --detach "$scratch" HEAD && for commit in $(git rev-list --reverse HEAD..untangle-replay); do (cd "$scratch" && git checkout -q "$commit" && git submodule update -q --init --recursive && { [ ! -x "$root/scripts/prepare" ] || "$root/scripts/prepare"; } && "$root/scripts/check" lint && "$root/scripts/check" test) || { git worktree remove --force "$scratch"; exit 1; }; done && git worktree remove --force "$scratch"''' }
 
 [[step]]
 goal = "Review the replayed commits with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each commit matching its planned entry and building and testing on its own"
