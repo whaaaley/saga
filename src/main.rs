@@ -18,6 +18,7 @@ mod commands {
   pub(crate) mod shape;
   pub(crate) mod start;
   pub(crate) mod status;
+  pub(crate) mod wait;
   pub(crate) mod window;
 }
 mod format {
@@ -72,6 +73,7 @@ pub(crate) use commands::resolve::*;
 pub(crate) use commands::shape::*;
 pub(crate) use commands::start::*;
 pub(crate) use commands::status::*;
+pub(crate) use commands::wait::*;
 pub(crate) use commands::window::*;
 pub(crate) use format::include::*;
 pub(crate) use format::lint::*;
@@ -101,7 +103,7 @@ pub(crate) use trust::pin::*;
 pub(crate) use trust::request::*;
 pub(crate) use trust::sign::*;
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | decline [--saga <name>] [--step <n>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | park [--saga <name>] --reason <text> | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | decline [--saga <name>] [--step <n>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | park [--saga <name>] --reason <text> | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -186,6 +188,7 @@ fn run(words: Vec<&str>) -> Outcome {
     ["status", "--events-after", cursor] => events(chosen, cursor),
     ["status", "--inputs"] => inputs(chosen),
     ["list"] if bare => list(),
+    ["wait"] if bare => wait(),
     ["park", "--reason", reason] => request_park(chosen, reason),
     ["restore", name] => request_restore(name, None),
     ["restore", "--run", run, name] => request_restore(name, Some(run)),

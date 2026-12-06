@@ -427,6 +427,14 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - `saga lint` with no argument or more than one exits 2 with the usage.
 - Other forms that count files or test freshness, such as `test "$(ls out | wc -l)" -gt 0` beside other words, are warned on only when they hold `wc -l`; any other is left to review.
 
+### `saga wait`
+
+- `saga wait` waits for the user's next press in the window for the project it runs in, so a Claude Code hook can wake the agent that stopped on a hold.
+- It exits 0 at once, printing nothing, when no request of the project waits on the user, so it is silent while the agent works.
+- Otherwise it watches the project's decided ledger, prints `waiting for the user's press` on standard output once it watches, and, once a decision the user made after it started has finished, prints `the user pressed <answer> on the <kind> request of <saga>` and `hint: saga current --saga <saga> shows what to do next` on standard error, and exits 2; decisions already in the ledger when it started never wake it.
+- It exits 0 after `WAIT_TIMEOUT`, a constant in `src/commands/wait.rs`, with no press, so a forgotten hold leaves no process behind.
+- It takes no arguments; any argument exits 2 with the usage.
+
 ### `saga window`
 
 - `saga window [<project>...]` opens the window described below.
@@ -533,7 +541,7 @@ To have an agent see a saga through:
 
 ## Claude Code hooks
 
-Two hooks in the project's `.claude/settings.json` keep a Claude Code agent on its saga, each silent unless a saga is in progress, so both fall silent once only held steps, which wait on the user, are left:
+Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on its saga: the first two are silent unless a saga is in progress, so both fall silent once only held steps, which wait on the user, are left, and the third wakes the agent when the user presses:
 
 ```json
 {
@@ -542,7 +550,10 @@ Two hooks in the project's `.claude/settings.json` keep a Claude Code agent on i
       "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || saga current" }]
     }],
     "Stop": [{
-      "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }" }]
+      "hooks": [
+        { "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }" },
+        { "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga wait > /dev/null" }
+      ]
     }]
   }
 }
@@ -550,6 +561,7 @@ Two hooks in the project's `.claude/settings.json` keep a Claude Code agent on i
 
 - `SessionStart` runs on startup, resume, and after compaction, and puts the active step and its `next:` line back into the agent's context.
 - `Stop` refuses to let the agent stop while `saga status` exits 1, handing it the active step and its `next:` line as the reason, so the agent keeps working until no saga is in progress or the user interrupts it, and a step the agent cannot pass is held rather than looped on.
+- The second `Stop` command runs in the background with `asyncRewake`: when the agent stops while a request waits on the user, `saga wait` blocks until the user presses, then exits 2, which Claude Code turns into a message that wakes the same session with what the user decided; it never needs to know which session works which saga, since it runs in the session that stopped; its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
 - On an agent review gate the `Stop` hook keeps the agent working, through any fixes after a rejected review and then asking for review again, until its reviewer approves or the step is held after the round cap failed advances, and a user gate is held at once, so the hook never waits on the user.
 
 ## What it does
