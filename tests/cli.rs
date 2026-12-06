@@ -3344,7 +3344,7 @@ by = "user"
 
       hold_by_failing(&project);
 
-      let line = format!("\n    failed  {} times · `exit 1` exited with ", HOLD_AFTER);
+      let line = format!("\n    failed  {} times: `exit 1` exited with ", HOLD_AFTER);
       assert!(project.saga(&["status"]).text.contains(&line), "{}", project.saga(&["status"]).text);
     }
 
@@ -11671,7 +11671,7 @@ mod decline {
     project.saga(&["decline", "1", "settled"]);
 
     let status = project.saga(&["status"]).text;
-    assert!(status.contains("    declined 1. src/a.rs:1: one · settled"), "{}", status);
+    assert!(status.contains("    declined 1. src/a.rs:1: one: settled"), "{}", status);
   }
 
   #[test]
@@ -11804,7 +11804,7 @@ mod decline {
     assert_eq!(project.review("reject\n1. src/c.rs:3: three").code, 1);
 
     let status = project.saga(&["status"]).text;
-    let kept = "    round 1\n    declined 1. src/a.rs:1: one · settled\n    fixed   2. src/b.rs:2: two\n";
+    let kept = "    round 1\n    declined 1. src/a.rs:1: one: settled\n    fixed   2. src/b.rs:2: two\n";
     assert!(status.contains(kept), "{}", status);
   }
 

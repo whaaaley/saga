@@ -115,7 +115,7 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
       if let Some(held) = why.filter(|_| label == "held") {
         match held.failed {
           0 => println!("    {:<7} {}", if chapter.by_user { "rejected" } else { "failed" }, held.reason),
-          count => println!("    failed  {} times · {}", count, held.reason),
+          count => println!("    failed  {} times: {}", count, held.reason),
         }
       }
       for round in state.kept.iter().filter(|round| index_of(saga, &round.id, round.inner) == Some(index)) {
@@ -135,7 +135,7 @@ pub(crate) fn print_round(round: usize, findings: &[Finding]) {
   println!("    round {}", round);
   for (number, finding) in findings.iter().enumerate() {
     match &finding.declined {
-      Some(reason) => println!("    declined {}. {} · {}", number + 1, finding.text, reason),
+      Some(reason) => println!("    declined {}. {}: {}", number + 1, finding.text, reason),
       None => println!("    {:<7} {}. {}", if finding.resolved { "fixed" } else { "open" }, number + 1, finding.text),
     }
   }
