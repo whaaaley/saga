@@ -192,11 +192,17 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return settle_for(saga, open_next(saga, with_actives(stored, kept)), deciding);
   }
 
-  for entry in &saga.entries {
+  for (place, entry) in saga.entries.iter().enumerate() {
     let open = is_worked_past(&stored, &entry.id) || is_active(&stored, &entry.id);
-    if let Some(problem) = unmet(saga, &stored, saga.entries.iter().position(|found| found.id == entry.id).unwrap_or_default()).filter(|_| open) {
-      return Err(problem);
+    let Some(problem) = unmet(saga, &stored, place).filter(|_| open) else { continue };
+    // An implicit need is only the file's order, so a passed entry put after unfinished work is a reorder to undo.
+    let reordered = !entry.written && is_worked_past(&stored, &entry.id);
+    let unfinished = entry.needs.iter().filter_map(|need| kept_need(saga, &stored, need)).find(|need| !is_worked_past(&stored, need));
+    if let Some(after) = unfinished.filter(|_| reordered) {
+      let moved = &entry.id;
+      return Err(format!("entry {moved} passed but {} now puts it after {after}, which is not done; put {moved} back before {after} in the file", stored.saga));
     }
+    return Err(problem);
   }
 
   for active in list.iter().filter(|active| deciding.is_none_or(|id| id == active.entry)) {
