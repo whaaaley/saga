@@ -176,8 +176,10 @@ struct SagaWindow {
   switcher: Option<usize>,
   // The sign-off dialog's target and focused button while it is open.
   signing: Option<(DialogTarget, Focus, Option<Opened>)>,
-  // The button Tab ringed while no dialog is open, cleared by a click.
+  // The button Tab ringed while no dialog is open, cleared by a click, and the saga, run and sign-off it was ringed on,
+  // as the dialog binds them, none for a request.
   ring: Option<Ringed>,
+  ring_bound: Option<Opened>,
   // Which way the pill points, as the last laid-out frame showed it, none while the centered row shows.
   pill: Option<Toward>,
   busy: Busy,
@@ -321,6 +323,7 @@ impl SagaWindow {
     let Some((target, focus, opened)) = self.signing.clone() else {
       if self.switcher.is_none() {
         self.ring = ring_moved(&focus_order(&self.focus_pairs()), self.ring.as_ref(), back);
+        self.ring_bound = self.ring.as_ref().and_then(|(target, _)| self.bound(target));
         if let Some((DialogTarget::Row(number), _)) = &self.ring {
           self.reveal_step(*number, window);
         }
@@ -396,8 +399,33 @@ impl SagaWindow {
     self.ring.as_ref().filter(|(ringed, _)| ringed == target).map(|(_, accept)| *accept)
   }
 
+  // The saga, run and sign-off a header or row target stands for now, none for a request, whose id already names it.
+  fn bound(&self, target: &DialogTarget) -> Option<Opened> {
+    self.dialog_sign_off(target).map(|(tab, sign_off)| Opened {
+      run: self.runs.get(&tab).copied().unwrap_or_default(),
+      tab,
+      accept: sign_off.accept,
+    })
+  }
+
+  // Whether the ring still stands on the sign-off it was placed on, so a tab switch or a new decision at its place
+  // takes it away rather than handing Enter a press the user never ringed.
+  fn ring_stands(&self) -> bool {
+    let Some((target, _)) = &self.ring else { return false };
+    match (target, &self.ring_bound, self.dialog_sign_off(target)) {
+      (DialogTarget::Request { .. }, _, _) => true,
+      (_, Some(opened), Some((tab, sign_off))) => still_bound(opened, &tab, self.runs.get(&tab).copied().unwrap_or_default(), &sign_off),
+      _ => false,
+    }
+  }
+
   // Enter on the ringed button presses it, as its click does.
   fn press_ringed(&mut self, cx: &mut Context<Self>) {
+    if !self.ring_stands() {
+      self.ring = None;
+      cx.notify();
+      return;
+    }
     let Some((target, accept)) = self.ring.clone() else { return };
     match &target {
       DialogTarget::Header => self.press_header(accept, cx),
@@ -940,7 +968,7 @@ impl Render for SagaWindow {
       self.place = Some(false);
     }
     // A read that took the ringed button away takes the ring with it.
-    self.ring = ring_kept(&focus_order(&self.focus_pairs()), self.ring.as_ref());
+    self.ring = ring_kept(&focus_order(&self.focus_pairs()), self.ring.as_ref()).filter(|_| self.ring_stands());
     cx.on_next_frame(window, |this, _, cx| this.read_pill(cx));
     if let Some(smooth) = self.place.take() {
       cx.on_next_frame(window, move |this, window, cx| this.place_list(smooth, window, cx));
@@ -1408,6 +1436,7 @@ fn main() {
           switcher: None,
           signing: None,
           ring: None,
+          ring_bound: None,
           pill: None,
           busy: Busy::new(),
           polls_started: 0,
