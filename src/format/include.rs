@@ -11,7 +11,25 @@ pub(crate) fn stem(path: &str) -> String {
   Path::new(path).file_stem().map_or_else(|| String::from(path), |found| found.to_string_lossy().into_owned())
 }
 
+// Every saga file this command tried to read, in the order it tried them, so `--inputs` can list what a saga depends on.
+static TRIED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn tried(path: &str) {
+  if let Ok(mut paths) = TRIED.lock()
+    && !paths.iter().any(|found| found == path)
+  {
+    paths.push(String::from(path));
+  }
+}
+
+// The saga files read since the last call, the started one first and then each include in splice order; upkeep reads
+// other sagas before a command runs, so a caller takes once before its own read and keeps what the second take returns.
+pub(crate) fn tried_inputs() -> Vec<String> {
+  TRIED.lock().map(|mut paths| std::mem::take(&mut *paths)).unwrap_or_default()
+}
+
 pub(crate) fn read_saga(path: &str) -> Result<Saga, String> {
+  tried(path);
   let text = fs::read_to_string(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
   saga_from(path, &text)
 }
@@ -165,6 +183,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
 // Every chapter of an included saga, spliced.
 pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
   let included_path = resolve("chapters", included);
+  tried(&included_path);
   let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
   let (_, included_entries) = splice(&included_path, &included_text, inside)?;
   Ok(included_entries.into_iter().flat_map(|(_, _, _, _, chapters)| chapters).collect())

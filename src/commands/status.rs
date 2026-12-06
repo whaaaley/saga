@@ -62,6 +62,23 @@ pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
   passed
 }
 
+// Prints each file the named saga reads as an absolute path, the saga file, its includes in splice order, then the tools
+// config, listing even an include that fails before refusing, so a watcher can wait for it to appear.
+pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
+  let Some(name) = chosen else { return Err(String::from(USAGE)) };
+  check_started(&name)?;
+  let state = read_state(&name)?;
+  tried_inputs();
+  let read = read_saga(&state.saga);
+  let here = std::env::current_dir().and_then(fs::canonicalize).map_err(|error| format!("cannot read the working folder: {}", error))?;
+  for path in tried_inputs() {
+    println!("{}", fs::canonicalize(&path).unwrap_or_else(|_| here.join(&path)).display());
+  }
+  read?;
+  println!("{}", here.join("tools.config.json").display());
+  Ok(0)
+}
+
 // Prints each event of the named saga's run after the `<run>:<seq>` cursor, refusing a run the saga has moved past.
 pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
   let Some(name) = chosen else { return Err(String::from(USAGE)) };
