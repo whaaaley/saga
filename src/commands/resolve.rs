@@ -27,6 +27,9 @@ pub(crate) fn resolve_finding(chosen: Option<String>, selector: Option<&str>, nu
   let mut findings = state.findings.clone();
   findings[place].resolved = true;
   let resolved = State { findings, ..state };
+  if resolved.findings.iter().all(Finding::closed) {
+    record(&[format!("Findings cleared on step {}", resolved.at + 1)]);
+  }
   write_state(&name, &resolved)?;
   println!("resolved finding {}", place + 1);
   print_guide(&saga, &resolved, &name)?;

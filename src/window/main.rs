@@ -807,7 +807,7 @@ fn placement(before: &Option<View>, after: &View) -> Option<bool> {
 }
 
 impl SagaWindow {
-  fn polled(&mut self, results: Vec<Polled>, open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
+  fn polled(&mut self, (results, heard): (Vec<Polled>, Vec<HeardPoll>), open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
     let mut found = unwatched(&self.tabs, &open);
     self.watching = open;
     let notice_polls = notice_polls(&results);
@@ -872,9 +872,9 @@ impl SagaWindow {
     for toast in activity_toasts(&self.notices, &notice_polls, shown.as_ref()) {
       self.toasts.push(toast, std::time::Instant::now());
     }
-    let (notices, dings) = noticed(&self.notices, &notice_polls, shown.as_ref());
-    self.notices = notices;
-    for ding in dings {
+    let (listening, ding) = listened(&noticed(&self.notices, &notice_polls, shown.as_ref()), &heard);
+    self.notices = listening;
+    if let Some(ding) = ding {
       play(ding);
     }
 

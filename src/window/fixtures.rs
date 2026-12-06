@@ -169,8 +169,6 @@ pub(crate) fn seen(lifecycle: Lifecycle, passed: usize, held: usize) -> Option<S
     passed,
     held,
     chapters: 0,
-    rounds: Vec::new(),
-    open: Vec::new(),
     last_done: String::new(),
   })
 }
@@ -180,63 +178,10 @@ pub(crate) fn listing_of(runs: Vec<(RunKey, Option<Seen>)>) -> Vec<ProjectPoll> 
 }
 
 // The notices after a first poll reading `first` and a second reading `second`, with no tab shown.
-pub(crate) fn two_polls(first: Option<Seen>, second: Option<Seen>) -> (Notices, Vec<Ding>) {
-  let (known, _) = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), first)]), None);
+pub(crate) fn two_polls(first: Option<Seen>, second: Option<Seen>) -> Notices {
+  let known = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), first)]), None);
   noticed(&known, &listing_of(vec![(plan_run(7), second)]), None)
 }
-
-// One poll of the plan saga reading `status` as in progress.
-pub(crate) fn poll_of(status: &str) -> Vec<ProjectPoll> {
-  poll_reading(status, false)
-}
-
-// A poll whose status reads `status`, the saga complete when `complete` holds.
-pub(crate) fn poll_reading(status: &str, complete: bool) -> Vec<ProjectPoll> {
-  let listed = Listed {
-    name: String::from("plan"),
-    lifecycle: Lifecycle::InProgress,
-    run: 7,
-  };
-  let view = View::Saga {
-    status: parse_status(status),
-    current: None,
-    complete,
-    held: false,
-  };
-  notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, view, SignOffs::default())]))])
-}
-
-// Step 59's real status reads while its round 3 findings were resolved one at a time.
-pub(crate) const ROUND_OPEN: &str = r#"Tweaks
-  active  59. Reproduce and fix: the user heard no step ding when a review round ended, then heard one once the next step began; find from the window's real polls which read saw which state, prove the cause in a failing test, then fix it (round 4)
-    round 1
-    fixed   1. .saga/refactor-saga-run.toml:109: The requested investigation and fix are not present to review. The working tree is clean, the latest commit changes only round-text sizing, and the sound tests already existed before this step. Provide the real poll sequence showing the delayed transition, a regression that fails on the diagnosed behavior, and the corresponding fix before requesting approval.
-    round 2
-    fixed   1. .saga/refactor-saga-run.toml:109: The previous finding remains unresolved: no poll evidence, new regression or sound fix is present. The working tree is still clean and HEAD remains the round-text sizing commit. Complete the investigation and provide the failing-first test and fix before requesting another review.
-    round 3
-    open    1. src/window.rs:4049: The regression uses invented status strings rather than the requested real poll evidence. It tests resolving findings, which is distinct from a review ending; its active step also lacks the round-2 suffix expected after the first rejection. Capture which actual reads preceded and followed the missed sound, then reproduce that sequence before concluding this new trigger fixes the reported delay.
-    open    2. src/window.rs:502: `open_findings` counts every open finding under every active step, including immutable kept rounds. An old kept open finding can prevent the count reaching zero forever; with two active reviews, resolving one review’s last finding also produces no sound while the other has findings. Track live findings per step and round, and test both boundaries instead of using a saga-wide zero transition.
-"#;
-pub(crate) const ROUND_ONE_FIXED: &str = r#"Tweaks
-  active  59. Reproduce and fix: the user heard no step ding when a review round ended, then heard one once the next step began; find from the window's real polls which read saw which state, prove the cause in a failing test, then fix it (round 4)
-    round 1
-    fixed   1. .saga/refactor-saga-run.toml:109: The requested investigation and fix are not present to review. The working tree is clean, the latest commit changes only round-text sizing, and the sound tests already existed before this step. Provide the real poll sequence showing the delayed transition, a regression that fails on the diagnosed behavior, and the corresponding fix before requesting approval.
-    round 2
-    fixed   1. .saga/refactor-saga-run.toml:109: The previous finding remains unresolved: no poll evidence, new regression or sound fix is present. The working tree is still clean and HEAD remains the round-text sizing commit. Complete the investigation and provide the failing-first test and fix before requesting another review.
-    round 3
-    open    1. src/window.rs:4049: The regression uses invented status strings rather than the requested real poll evidence. It tests resolving findings, which is distinct from a review ending; its active step also lacks the round-2 suffix expected after the first rejection. Capture which actual reads preceded and followed the missed sound, then reproduce that sequence before concluding this new trigger fixes the reported delay.
-    fixed   2. src/window.rs:502: `open_findings` counts every open finding under every active step, including immutable kept rounds. An old kept open finding can prevent the count reaching zero forever; with two active reviews, resolving one review’s last finding also produces no sound while the other has findings. Track live findings per step and round, and test both boundaries instead of using a saga-wide zero transition.
-"#;
-pub(crate) const ROUND_FIXED: &str = r#"Tweaks
-  active  59. Reproduce and fix: the user heard no step ding when a review round ended, then heard one once the next step began; find from the window's real polls which read saw which state, prove the cause in a failing test, then fix it (round 4)
-    round 1
-    fixed   1. .saga/refactor-saga-run.toml:109: The requested investigation and fix are not present to review. The working tree is clean, the latest commit changes only round-text sizing, and the sound tests already existed before this step. Provide the real poll sequence showing the delayed transition, a regression that fails on the diagnosed behavior, and the corresponding fix before requesting approval.
-    round 2
-    fixed   1. .saga/refactor-saga-run.toml:109: The previous finding remains unresolved: no poll evidence, new regression or sound fix is present. The working tree is still clean and HEAD remains the round-text sizing commit. Complete the investigation and provide the failing-first test and fix before requesting another review.
-    round 3
-    fixed   1. src/window.rs:4049: The regression uses invented status strings rather than the requested real poll evidence. It tests resolving findings, which is distinct from a review ending; its active step also lacks the round-2 suffix expected after the first rejection. Capture which actual reads preceded and followed the missed sound, then reproduce that sequence before concluding this new trigger fixes the reported delay.
-    fixed   2. src/window.rs:502: `open_findings` counts every open finding under every active step, including immutable kept rounds. An old kept open finding can prevent the count reaching zero forever; with two active reviews, resolving one review’s last finding also produces no sound while the other has findings. Track live findings per step and round, and test both boundaries instead of using a saga-wide zero transition.
-"#;
 
 pub(crate) fn bundled(name: &str) -> Vec<u8> {
   let Ok(bytes) = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sounds").join(name)) else {

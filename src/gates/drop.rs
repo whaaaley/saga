@@ -411,9 +411,9 @@ fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> O
   let (next, published) = publish_new_holds(name, &saga, dropped, before);
   let mut events = vec![format!("Chapter {} dropped: {}", number, reason)];
   events.extend(held_events(&held_steps));
+  record(&events);
   write_state(name, &next)?;
   retire_drop_key(name);
-  record(name, &events);
   println!("dropped chapter {} of {}", number, name);
   print_lines(hint_lines("saga current prints the active step's goal and next step", &[]));
   if !published {

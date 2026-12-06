@@ -14,6 +14,9 @@ pub(crate) fn decline_finding(chosen: Option<String>, selector: Option<&str>, nu
   let mut findings = state.findings.clone();
   findings[place].declined = Some(String::from(reason));
   let declined = State { findings, ..state };
+  if declined.findings.iter().all(Finding::closed) {
+    record(&[format!("Findings cleared on step {}", declined.at + 1)]);
+  }
   write_state(&name, &declined)?;
   println!("declined finding {}", place + 1);
   print_guide(&saga, &declined, &name)?;

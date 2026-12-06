@@ -179,6 +179,7 @@ fn run(words: Vec<&str>) -> Outcome {
     ["unlock", id, "send-back"] if bare => unlock(id, Answer::SendBack),
     ["status"] => status(chosen, false),
     ["status", "--marks"] => status(chosen, true),
+    ["status", "--events-after", cursor] => events(chosen, cursor),
     ["list"] if bare => list(),
     ["drop", flags @ ..] => drop_flags(chosen, flags).map_or_else(|| Err(String::from(USAGE)), drop_saga),
     ["add", side, number, table] => add(chosen, side, number, table),

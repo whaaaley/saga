@@ -62,6 +62,24 @@ pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
   passed
 }
 
+// Prints each event of the named saga's run after the `<run>:<seq>` cursor, refusing a run the saga has moved past.
+pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
+  let Some(name) = chosen else { return Err(String::from(USAGE)) };
+  check_started(&name)?;
+  let parsed = cursor.split_once(':').and_then(|(run, seq)| Some((run.parse::<u64>().ok()?, seq.parse::<usize>().ok()?)));
+  let Some((run, after)) = parsed else {
+    return Err(format!("{} is not a <run>:<seq> cursor", cursor));
+  };
+  let state = read_state(&name)?;
+  if state.run != run {
+    return Err(format!("{} was restarted since run {}; it acts on no other run", name, run));
+  }
+  for (seq, event) in events_after(&name, &state, after)? {
+    println!("{} {}", seq, event);
+  }
+  Ok(0)
+}
+
 pub(crate) fn print_status(saga: &Saga, state: &State) {
   let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
   let passed = passed_places(saga, state);

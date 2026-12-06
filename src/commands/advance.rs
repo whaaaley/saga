@@ -28,8 +28,11 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
   let chapter = &saga.chapter[state.at];
   if state.fixing.is_none() && chapter.by_user {
     let (held, held_steps, published) = hold_user_gates(&name, &saga, state);
+    if !held_steps.is_empty() {
+      record(&held_events(&held_steps));
+    }
     let written = write_state(&name, &held)?;
-    report_holds(&name, &held_steps);
+    report_holds(&held_steps);
     print_saga(&saga, &written, &name)?;
     return if published { Ok(0) } else { Err(String::from(NO_KEY_FOLDER)) };
   }

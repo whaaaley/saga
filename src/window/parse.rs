@@ -482,10 +482,6 @@ pub(crate) fn chapters_done(status: &Status) -> usize {
   done + usize::from(!status.chapters.is_empty() && !open)
 }
 
-pub(crate) fn active_rounds(status: &Status) -> Vec<(usize, usize)> {
-  status.chapters.iter().filter(|line| line.label == Label::Active).map(|line| (line.number, line.rounds)).collect()
-}
-
 pub(crate) fn passed_count(status: &Status) -> usize {
   status.chapters.iter().filter(|chapter| chapter.label == Label::Passed).count()
 }

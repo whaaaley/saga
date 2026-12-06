@@ -31,12 +31,8 @@ pub(crate) fn held_events(held_steps: &[(usize, String)]) -> Vec<String> {
   held_steps.iter().map(|(number, goal)| format!("Step {} held: {}", number, goal)).collect()
 }
 
-// Records each user gate a command held in the history and prints a `held step <n>: by user` line for it.
-pub(crate) fn report_holds(name: &str, held_steps: &[(usize, String)]) {
-  if held_steps.is_empty() {
-    return;
-  }
-  record(name, &held_events(held_steps));
+// Prints a `held step <n>: by user` line for each user gate a command held.
+pub(crate) fn report_holds(held_steps: &[(usize, String)]) {
   for (number, _) in held_steps {
     println!("held step {}: by user", number);
   }

@@ -129,8 +129,8 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     keyless,
   };
   let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
+  record(&events);
   write_state(name, &State { receipts, ..state })?;
-  record(name, &events);
   Ok(receipt)
 }
 
@@ -281,8 +281,8 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
     keyless,
   };
   let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
+  record(&events);
   write_state(name, &State { attempts: number, receipts, ..state })?;
-  record(name, &events);
   Ok(Unlocked::Applied { name: String::from(name), receipt })
 }
 
@@ -391,6 +391,8 @@ pub(crate) fn maintain() {
       warn(problem);
     }
     let Ok(stored) = read_state(&name) else { continue };
+    // The command that caused these events already warned that it could not append them.
+    let _ = append_events(&name, &stored);
     match recover(&name, stored) {
       Ok(recovered) => {
         if recovered.waiting

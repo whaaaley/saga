@@ -46,6 +46,9 @@ pub(crate) struct State {
   // The window decisions whose effect this write carries, until their ledger records finish, so a recovery finds them.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) decided: Vec<String>,
+  // The number of the run's last event, so the next event takes the one after it.
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub(crate) seq: usize,
   #[serde(default)]
   pub(crate) passed: Vec<Passed>,
   #[serde(default)]
@@ -78,6 +81,9 @@ pub(crate) struct State {
   // An entry's next step set aside behind a held user step of the same entry, opened once the user passes that step.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) paused: Vec<Active>,
+  // Events written with this state and not yet in the history, so a command cut off before appending them loses none.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) events: Vec<Event>,
   // The active chapter's place among the spliced chapters, worked out by `load`.
   #[serde(skip)]
   pub(crate) at: usize,
@@ -187,6 +193,12 @@ pub(crate) struct Receipt {
   // Whether a hold it made has no published key, so its command exits 2 naming the missing folder.
   #[serde(default)]
   pub(crate) keyless: bool,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Event {
+  pub(crate) seq: usize,
+  pub(crate) text: String,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
