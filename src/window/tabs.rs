@@ -651,8 +651,8 @@ mod tests {
   }
 
   #[test]
-  fn a_step_passing_as_another_is_held_plays_both() {
-    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 2, 1)).1, vec![Ding::Step, Ding::Held]);
+  fn a_step_passing_as_another_is_held_plays_the_held_sound_alone() {
+    assert_eq!(two_polls(seen(Lifecycle::InProgress, 1, 0), seen(Lifecycle::InProgress, 2, 1)).1, vec![Ding::Held]);
   }
 
   #[test]
