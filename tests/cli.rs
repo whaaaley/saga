@@ -3241,9 +3241,12 @@ mod held {
   #[test]
   fn an_edit_to_one_failure_held_step_refuses_its_held_siblings_request_until_the_user_accepts_it() {
     let project = Project::new();
-    let chapter = "version = 1\nname = \"Both\"\n\n[[step]]\ngoal = \"Pass the first\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n\n[[step]]\ngoal = \"Pass the second\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n";
+    // Each failing step is its own entry, since a hold sets the rest of its own entry aside.
+    let chapter = "version = 1\nname = \"Both\"\n\n[[step]]\ngoal = \"Pass the first\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n";
     project.write("chapters/both.toml", chapter);
-    project.write("sagas/stuck.toml", "version = 1\nname = \"Stuck\"\n\n[[step]]\nsaga = \"both\"\n");
+    let second = "version = 1\nname = \"Second\"\n\n[[step]]\ngoal = \"Pass the second\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n";
+    project.write("chapters/second.toml", second);
+    project.write("sagas/stuck.toml", "version = 1\nname = \"Stuck\"\n\n[[step]]\nsaga = \"both\"\n\n[[step]]\nsaga = \"second\"\n");
     project.saga(&["start", "stuck"]);
     hold_by_failing(&project);
     hold_by_failing(&project);
@@ -3375,6 +3378,32 @@ by = "user"
     }
 
     #[test]
+    fn a_held_sign_off_lets_the_next_entry_by_file_order_go_on() {
+      let project = Project::new();
+      project.write("chapters/pair.toml", PAIR);
+      project.write("sagas/wrapper.toml", PAIR_THEN_LAST);
+
+      project.saga(&["start", "wrapper"]);
+
+      assert!(status_line(&project, "wrapper", 2).starts_with("  locked "), "{}", status_line(&project, "wrapper", 2));
+      assert!(status_line(&project, "wrapper", 3).starts_with("  active "), "{}", status_line(&project, "wrapper", 3));
+    }
+
+    #[test]
+    fn passing_a_hold_opens_the_entry_it_unblocks_beside_the_active_one() {
+      let project = Project::new();
+      let gated = "version = 1\nname = \"Gated\"\n\n[[step]]\nid = \"gate\"\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write side\"\ncheck = { kind = \"file\", path = \"side\" }\n\n[[step]]\nneeds = [\"gate\"]\ngoal = \"Write dep\"\ncheck = { kind = \"file\", path = \"dep\" }\n";
+      project.write("sagas/gated.toml", gated);
+      project.saga(&["start", "gated"]);
+      assert!(status_line(&project, "gated", 2).starts_with("  active "), "{}", status_line(&project, "gated", 2));
+
+      project.decide(&project.held_request(), "accept");
+
+      assert!(status_line(&project, "gated", 2).starts_with("  active "), "{}", status_line(&project, "gated", 2));
+      assert!(status_line(&project, "gated", 3).starts_with("  active "), "{}", status_line(&project, "gated", 3));
+    }
+
+    #[test]
     fn a_held_sign_off_keeps_the_rest_of_its_chapter_locked_until_the_user_passes_it() {
       let project = Project::new();
       project.write("chapters/pair.toml", PAIR);
@@ -3447,6 +3476,26 @@ by = "user"
       assert_eq!(run.code, 0);
       assert!(run.text.starts_with("held step 1: `exit 1` exited with "), "{}", run.text);
       assert!(run.text.contains("goal: Review it"));
+    }
+
+    #[test]
+    fn a_failure_hold_keeps_the_rest_of_its_entry_locked_while_the_next_entry_goes_on() {
+      let project = Project::new();
+      project.write(
+        "chapters/stuckpair.toml",
+        "version = 1\nname = \"Stuck pair\"\n\n[[step]]\ngoal = \"Pass the command\"\ncheck = { kind = \"command\", run = \"exit 1\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n",
+      );
+      project.write(
+        "sagas/stuck.toml",
+        "version = 1\nname = \"Stuck\"\n\n[[step]]\nsaga = \"stuckpair\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { kind = \"file\", path = \"last.txt\" }\n",
+      );
+      project.saga(&["start", "stuck"]);
+
+      hold_by_failing(&project);
+
+      assert!(status_line(&project, "stuck", 1).starts_with("  held   "), "{}", status_line(&project, "stuck", 1));
+      assert!(status_line(&project, "stuck", 2).starts_with("  locked "), "{}", status_line(&project, "stuck", 2));
+      assert!(status_line(&project, "stuck", 3).starts_with("  active "), "{}", status_line(&project, "stuck", 3));
     }
 
     #[test]
