@@ -170,7 +170,12 @@ Every decision only the user makes is a request: a step's sign-off, an accepted 
 - `saga decide` reads its first line from standard input when that is not a terminal, ended by a newline or the end of input, and exits 2 with `the window code must be one line of at most 128 hex digits` when the line runs past 128 bytes or holds anything but hex digits, writing nothing; an empty line or a terminal records no code.
 - Each signed decided record, `$XDG_STATE_HOME/saga/<project>/decided/<id>.toml` and parity's `$XDG_STATE_HOME/parity/<project>/decided/<id>.toml`, gains `window`, the code its press was given or empty.
 - The window notes the ids already in every decided folder of the projects it watches as it opens or starts watching a project, taking each record's id from its file name rather than its text, and lists each record whose id is new since then and whose `window` is not the code it issued for that same tool and request, a code vouching for one record only, as `<tool>: <id> <answer> not from the window`, under the requests strip, so a record rewritten by a recovery keeps the verdict its id first got.
-- Each Accept the window presses, and each record it finds not from the window, raises one desktop notification through `notify-send`, and a system without it shows the line alone.
+- Each record the window finds not from the window also shows as a toast at the window's top right, under the saga's header and progress bar, titled `Decided outside the window` with `<tool>, <project>: <answer> on <id> was written without a window press`, stacked newest at the top, staying until its close button is pressed; the window raises no desktop notification.
+- A failed press shows a red toast titled `<label> failed` with `<tool>, <project>: <error>`, kept until its close button is pressed.
+- A saga on any tab but the shown one raises a toast when a step waits for the user (`Step waiting for you`), when a chapter is done (`Chapter done`) and when the saga completes (`Saga complete`), each naming the saga and project, and a step passing raises none.
+- The window judges these toasts against what it saw at its own last successful poll of that saga: the first poll of a saga, after the window opens or a new run starts, only notes what it finds and raises nothing, and a poll that fails keeps the last one seen.
+- Several chapters done between two polls raise one `Chapter done` toast naming the last; a saga that completes in that poll raises `Saga complete` alone.
+- `Chapter done` and `Saga complete` fade 6 seconds after they show, held in `TOAST_FADE` in `src/window/toasts.rs`, while the other toasts stay until closed.
 
 ### Prevention
 

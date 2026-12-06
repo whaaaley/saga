@@ -341,6 +341,12 @@ pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
   }
 }
 
+// The word on the button a press used, its accept or its reject side.
+pub(crate) fn pressed_label(waiting: &Waiting, accept: bool) -> &'static str {
+  let (reject, accepted) = button_labels(waiting);
+  if accept { accepted } else { reject }
+}
+
 // The band's rows as label, number and value, the active step's number on its first row.
 pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) -> Vec<(String, String, String)> {
   let mut rows = Vec::new();
@@ -565,6 +571,18 @@ mod tests {
   #[test]
   fn a_waiting_saga_without_its_begin_request_shows_no_button() {
     assert_eq!(sign_off("plan", 7, &waiting_view(), &exited(0, NOTHING_CHANGED), &key, None), None);
+  }
+
+  #[test]
+  fn a_pressed_drop_is_named_drop() {
+    assert_eq!(pressed_label(&Waiting::Drop(String::from("old")), true), "Drop");
+  }
+
+  #[test]
+  fn a_pressed_send_back_is_named_send_back() {
+    let failed = Waiting::Failed { goal: String::from("Write it"), number: 3 };
+
+    assert_eq!(pressed_label(&failed, true), "Send back");
   }
 
   #[test]

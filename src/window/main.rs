@@ -11,6 +11,7 @@ mod socket;
 mod sound;
 mod style;
 mod tabs;
+mod toasts;
 #[path = "../format/version.rs"]
 mod version;
 
@@ -22,6 +23,7 @@ pub(crate) use socket::*;
 pub(crate) use sound::*;
 pub(crate) use style::*;
 pub(crate) use tabs::*;
+pub(crate) use toasts::*;
 pub(crate) use version::*;
 
 mod components {
@@ -38,6 +40,7 @@ mod components {
   pub mod status_bar;
   pub mod switcher;
   pub mod tabs;
+  pub mod toasts;
 }
 
 pub(crate) use components::band::{BandInput, band_view};
@@ -52,7 +55,8 @@ pub(crate) use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, ba
 pub(crate) use components::status_bar::status_bar;
 pub(crate) use components::switcher::{SwitcherRow, switcher_dialog};
 pub(crate) use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
-pub(crate) use detection::{Detection, notify, read_decided};
+pub(crate) use components::toasts::{Dismissed, ToastCard, toast_stack};
+pub(crate) use detection::{Detection, read_decided};
 pub(crate) use serde::{Deserialize, Serialize};
 pub(crate) use std::borrow::Cow;
 pub(crate) use std::collections::{HashMap, HashSet};
@@ -174,6 +178,7 @@ struct SagaWindow {
   baselined: HashSet<PathBuf>,
   // Each decided record written since the window watched that no press of the window made, by project.
   not_from_window: HashMap<PathBuf, Vec<String>>,
+  toasts: Toasts,
 }
 
 impl SagaWindow {
@@ -260,12 +265,16 @@ impl SagaWindow {
     self.busy = busy;
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
-    let input = self.press_code("saga", &command[1], &tab.saga, accept);
+    let input = self.press_code("saga", &command[1]);
+    let waiting = sign_off.waiting.clone();
     cx.spawn(async move |this, cx| {
       let result = cx.background_executor().spawn(async move { run_with_input(&sagas, &project, &command, Some(input)) }).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         let (busy, failure) = completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
         window.busy = busy;
+        if let Some(failure) = &failure {
+          window.toasts.push(failed_toast(pressed_label(&waiting, accept), "saga", &tab.project, failure), std::time::Instant::now());
+        }
         if let (Some(failure), Some(state)) = (failure, window.states.get_mut(&tab)) {
           state.failure = Some(failure);
         }
@@ -274,6 +283,39 @@ impl SagaWindow {
     })
     .detach();
     cx.notify();
+  }
+
+  // The toasts over the saga's top right, under its header, each closed by its own button.
+  fn toast_stack(&self, cx: &mut Context<Self>) -> AnyElement {
+    let cards = self
+      .toasts
+      .showing
+      .iter()
+      .map(|(id, toast, _)| {
+        let (icon, color) = match toast.kind {
+          ToastKind::Outside => (TOAST_WARNING_PATH, AMBER),
+          ToastKind::Failed => (TOAST_FAILED_PATH, RED),
+          ToastKind::Waiting => (TOAST_WAITING_PATH, AMBER),
+          ToastKind::ChapterDone => (TOAST_CHAPTER_PATH, GREEN),
+          ToastKind::SagaComplete => (TOAST_SAGA_PATH, GREEN),
+        };
+        ToastCard {
+          id: *id,
+          icon,
+          color,
+          title: toast.title.clone(),
+          body: toast.body.clone(),
+        }
+      })
+      .collect();
+    let window = cx.entity();
+    let on_dismiss: Dismissed = Rc::new(move |id, _, cx| {
+      window.update(cx, |this, cx| {
+        this.toasts.dismiss(id);
+        cx.notify();
+      })
+    });
+    toast_stack(cards, TOAST_TOP, on_dismiss)
   }
 
   fn show_shortcuts(&mut self, showing: bool, cx: &mut Context<Self>) {
@@ -414,11 +456,8 @@ impl SagaWindow {
     })
   }
 
-  // A fresh code for one press, as its decide's standard input, with a notification when the press accepts.
-  fn press_code(&mut self, tool: &str, id: &str, what: &str, accept: bool) -> String {
-    if accept {
-      notify(&format!("Accepted {}", what));
-    }
+  // A fresh code for one press, as its decide's standard input.
+  fn press_code(&mut self, tool: &str, id: &str) -> String {
     format!("{}\n", self.detection.issue(tool, id))
   }
 
@@ -435,7 +474,7 @@ impl SagaWindow {
       }
       for record in self.detection.review(&records) {
         let line = format!("{}: {} {} not from the window", record.tool, record.id, record.answer);
-        notify(&line);
+        self.toasts.push(outside_toast(&record), std::time::Instant::now());
         self.not_from_window.entry(project.clone()).or_default().push(line);
       }
     }
@@ -454,12 +493,22 @@ impl SagaWindow {
     let Some(command) = with_key(&project, &filed.tool, command) else { return };
     self.others_pressing = Some(filed.id.clone());
     let tool = vec![PathBuf::from(&filed.tool)];
-    let input = self.press_code(&filed.tool, &filed.id, &filed.title, accept);
+    let input = self.press_code(&filed.tool, &filed.id);
+    let label = match (filed.kind.as_str(), accept) {
+      ("drop", true) => "Drop",
+      ("drop", false) => "Keep",
+      (_, true) => "Accept",
+      (_, false) => "Reject",
+    };
+    let (tool_name, failed_in) = (filed.tool.clone(), project.clone());
     cx.spawn(async move |this, cx| {
       let result = cx.background_executor().spawn(async move { run_with_input(&tool, &project, &command, Some(input)) }).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         window.others_pressing = None;
         window.others_failure = button_failure(&result);
+        if let Some(failure) = &window.others_failure {
+          window.toasts.push(failed_toast(label, &tool_name, &failed_in, failure), std::time::Instant::now());
+        }
         cx.notify();
       });
     })
@@ -645,7 +694,12 @@ impl Render for SagaWindow {
     if let Some(strip) = self.other_requests(cx) {
       shown = shown.child(strip);
     }
-    shown = shown.relative().child(self.body(cx)).child(self.status_bar());
+    self.toasts.expire(std::time::Instant::now());
+    let mut body = div().relative().flex_1().min_h_0().flex().flex_col().child(self.body(cx));
+    if !self.toasts.showing.is_empty() {
+      body = body.child(self.toast_stack(cx));
+    }
+    shown = shown.relative().child(body).child(self.status_bar());
     if self.showing_shortcuts {
       shown = shown.child(shortcuts_dialog(shortcuts(), legend()));
     }
@@ -769,6 +823,9 @@ impl SagaWindow {
     let shown = self.tabs.tabs.get(self.tabs.shown).cloned();
     if shown != was_shown {
       self.place = Some(false);
+    }
+    for toast in activity_toasts(&self.notices, &notice_polls, shown.as_ref()) {
+      self.toasts.push(toast, std::time::Instant::now());
     }
     let (notices, dings) = noticed(&self.notices, &notice_polls, shown.as_ref());
     self.notices = notices;
@@ -965,6 +1022,7 @@ fn main() {
           detection: Detection::default(),
           baselined: HashSet::new(),
           not_from_window: HashMap::new(),
+          toasts: Toasts::default(),
         }
       })
     });

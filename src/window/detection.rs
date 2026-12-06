@@ -61,14 +61,6 @@ impl Detection {
   }
 }
 
-// One desktop notification through notify-send, waited on apart from the window, and nothing where it is missing.
-pub(crate) fn notify(text: &str) {
-  let text = text.to_string();
-  std::thread::spawn(move || {
-    let _ = std::process::Command::new("notify-send").args(["saga", &text]).stdin(std::process::Stdio::null()).status();
-  });
-}
-
 // Every decided record each tool keeps for a project under the state home, as `<tool>/<project>/decided/<id>.toml`.
 pub(crate) fn read_decided(state_home: &Path, project: &Path) -> Vec<Decided> {
   let relative = project.strip_prefix("/").unwrap_or(project);

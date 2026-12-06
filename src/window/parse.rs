@@ -479,6 +479,27 @@ pub(crate) fn ago(seconds: u64) -> String {
 }
 
 // Chapters whose steps have all passed, the steps before the first label counting as one.
+// The last chapter whose steps have all passed, as `<number> <label>`, or empty before any has.
+pub(crate) fn last_done(status: &Status) -> String {
+  let mut last = String::new();
+  let mut current = String::new();
+  let mut open = false;
+  for line in &status.chapters {
+    if let Some((number, label, _)) = &line.group {
+      if !current.is_empty() && !open {
+        last = current;
+      }
+      current = format!("{} {}", number, label);
+      open = false;
+    }
+    open = open || line.label != Label::Passed;
+  }
+  if !current.is_empty() && !open {
+    last = current;
+  }
+  last
+}
+
 pub(crate) fn chapters_done(status: &Status) -> usize {
   let mut done = 0;
   let mut open = false;

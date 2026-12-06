@@ -171,6 +171,7 @@ pub(crate) fn seen(lifecycle: Lifecycle, passed: usize, held: usize) -> Option<S
     chapters: 0,
     rounds: Vec::new(),
     open: Vec::new(),
+    last_done: String::new(),
   })
 }
 
