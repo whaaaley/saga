@@ -380,6 +380,11 @@ pub(crate) fn retire_drop_key(name: &str) {
 
 // Files a fresh request for one of a saga's binding slots and its key's hash and binding, signed, beside the state,
 // replacing any earlier request, so only what the window shows can be decided.
+// Files a request whose record keeps `record` after the key's hash, sealed as the drop and restore records are.
+pub(crate) fn publish_record_key(name: &str, slot: &str, asking: Asking, record_path: &str, record: &str) -> Result<(), String> {
+  publish_binding_key(name, slot, asking, record_path, Sealed::Drop, record)
+}
+
 fn publish_binding_key(name: &str, slot: &str, asking: Asking, record_path: &str, kind: Sealed, binding: &str) -> Result<(), String> {
   let key = file_request(name, slot, asking)?;
   let record = format!("{}\n{}\n", hash_key(&key), binding);

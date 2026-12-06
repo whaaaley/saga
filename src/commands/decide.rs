@@ -194,6 +194,7 @@ fn act(decision: &Decision) -> Outcome {
       Ok(0)
     }
     ("restore", answer) => decide_restore(name, hash, answer == "accept"),
+    ("park", answer) => decide_park(name, hash, answer == "accept"),
     (_, answer) => {
       let chapter = pending_drop_number(name).transpose()?;
       let flags = DropFlags {

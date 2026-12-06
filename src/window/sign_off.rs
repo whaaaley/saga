@@ -36,6 +36,8 @@ pub(crate) enum Waiting {
   ChangedConfig { was: String, now: String },
   Drop(String),
   DropChapter { number: usize, reason: String },
+  // A step the agent asks to park while it waits on a long run.
+  Park { number: usize, reason: String },
   Held { number: usize, goal: String },
   // A check held by its failures, which the user retries or sends back to the agent.
   Failed { number: usize, goal: String },
@@ -84,6 +86,12 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
       let waiting = if let Some(asked) = asked("chapter drop requested: ") {
         let (number, reason) = asked.split_once(": ")?;
         Waiting::DropChapter {
+          number: number.parse().ok()?,
+          reason: String::from(reason),
+        }
+      } else if let Some(asked) = asked("park requested: ") {
+        let (number, reason) = asked.split_once(": ")?;
+        Waiting::Park {
           number: number.parse().ok()?,
           reason: String::from(reason),
         }
@@ -322,6 +330,7 @@ pub(crate) fn shown(view: &View, preview: &Run) -> bool {
 pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
   match waiting {
     Waiting::Drop(_) | Waiting::DropChapter { .. } => ("Keep", "Drop"),
+    Waiting::Park { .. } => ("Keep", "Park"),
     Waiting::Begin => ("Reject", "Begin"),
     Waiting::Failed { .. } => ("Retry", "Send back"),
     _ => ("Reject", "Accept"),
@@ -349,6 +358,7 @@ pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
     Waiting::ChangedConfig { .. } => String::from("CHANGED CONFIG"),
     Waiting::Drop(_) => String::from("DROP SAGA"),
     Waiting::DropChapter { number, .. } => format!("DROP CHAPTER {}", number),
+    Waiting::Park { number, .. } => format!("PARK STEP {}", number),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
     Waiting::Failed { number, .. } => format!("FAILED STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
@@ -393,7 +403,7 @@ pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
 // Begin or Complete.
 pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
   let header = sign_offs.target.as_ref();
-  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::ChangedConfig { .. } | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
+  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::ChangedConfig { .. } | Waiting::Drop(_) | Waiting::DropChapter { .. } | Waiting::Park { .. })) {
     return Some(DialogTarget::Header);
   }
   if let Some((number, _)) = sign_offs.rows.first() {
@@ -939,6 +949,20 @@ mod tests {
     let found = sign_off("plan", 7, &shown, &exited(1, "drop requested: done with it\n"), &key, Some("k"));
 
     let expected = (Waiting::Drop(String::from("done with it")), args(&["decide", "k", "accept"]), Some(args(&["decide", "k", "reject"])));
+    assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
+  }
+
+  #[test]
+  fn a_park_request_parks_its_step_with_its_key_or_keeps_it() {
+    let shown = holding("Saga 2 user\n");
+
+    let found = sign_off("plan", 7, &shown, &exited(1, "park requested: 4: tests running\n"), &key, Some("k"));
+
+    let waiting = Waiting::Park {
+      number: 4,
+      reason: String::from("tests running"),
+    };
+    let expected = (waiting, args(&["decide", "k", "accept"]), Some(args(&["decide", "k", "reject"])));
     assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
   }
 

@@ -11212,6 +11212,224 @@ mod dropping_a_chapter {
   }
 }
 
+mod parking_a_step {
+  use super::*;
+
+  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\nid = \"one\"\nlabel = \"One\"\ngoal = \"Write one\"\ncheck = { kind = \"file\", path = \"one\" }\n\n[[step]]\nid = \"two\"\nlabel = \"Two\"\ngoal = \"Write two\"\ncheck = { kind = \"file\", path = \"two\" }\n";
+
+  fn planned() -> Project {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLAN);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project
+  }
+
+  fn park_request(project: &Project) -> Request {
+    project.request("park", "")
+  }
+
+  fn asked(project: &Project) -> Run {
+    project.saga(&["park", "--saga", "plan", "--reason", "tests running"])
+  }
+
+  #[test]
+  fn park_asks_the_user_and_exits_3() {
+    let project = planned();
+
+    let run = asked(&project);
+
+    assert_eq!(run.code, 3, "{}", run.text);
+    assert!(run.text.starts_with("park of step 1 of plan waits for the user\n"), "{}", run.text);
+    park_request(&project);
+  }
+
+  #[test]
+  fn a_waiting_park_shows_in_the_accept_preview() {
+    let project = planned();
+    asked(&project);
+
+    let run = project.saga(&["accept", "--saga", "plan"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.starts_with("park requested: 1: tests running\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn park_on_the_request_holds_the_step_and_moves_on() {
+    let project = planned();
+    asked(&project);
+
+    let run = project.decide(&park_request(&project), "accept");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("parked step 1 of plan"), "{}", run.text);
+    let status = project.saga(&["status", "--saga", "plan"]).text;
+    assert!(status.contains("held    1. Write one"), "{}", status);
+    assert!(status.contains("parked: tests running"), "{}", status);
+    assert!(status.contains("active  2. Write two"), "{}", status);
+  }
+
+  #[test]
+  fn keep_on_the_request_leaves_the_step_active() {
+    let project = planned();
+    asked(&project);
+
+    let run = project.decide(&park_request(&project), "reject");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.saga(&["status", "--saga", "plan"]).text.contains("active  1. Write one"));
+  }
+
+  #[test]
+  fn a_parked_step_passes_on_its_own_check_with_no_sign_off() {
+    let project = planned();
+    asked(&project);
+    project.decide(&park_request(&project), "accept");
+    project.write("one", "");
+
+    let run = project.saga(&["advance", "--saga", "plan", "--step", "1"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.saga(&["status", "--saga", "plan"]).text.contains("passed  1. Write one"));
+  }
+
+  #[test]
+  fn a_park_request_for_a_step_no_longer_active_is_stale() {
+    let project = planned();
+    asked(&project);
+    let request = park_request(&project);
+    project.write("one", "");
+    project.saga(&["advance", "--saga", "plan"]);
+
+    let run = project.decide(&request, "accept");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("is stale"), "{}", run.text);
+  }
+
+  const ENTRIES: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\nid = \"work\"\nlabel = \"Work\"\nsaga = \"pair\"\n\n[[step]]\nid = \"side\"\nlabel = \"Side\"\ngoal = \"Write side\"\ncheck = { kind = \"file\", path = \"side\" }\n\n[[step]]\nid = \"dep\"\nneeds = [\"work\"]\nlabel = \"Dep\"\ngoal = \"Write dep\"\ncheck = { kind = \"file\", path = \"dep\" }\n";
+
+  const PAIR: &str = "version = 1\nname = \"Pair\"\n\n[[step]]\ngoal = \"Write a\"\ncheck = { kind = \"file\", path = \"a\" }\n\n[[step]]\ngoal = \"Write b\"\ncheck = { kind = \"file\", path = \"b\" }\n";
+
+  #[test]
+  fn a_parked_entry_waits_its_rest_and_its_dependents_until_the_step_passes() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", ENTRIES);
+    project.write("chapters/pair.toml", PAIR);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    asked(&project);
+    project.decide(&park_request(&project), "accept");
+    let parked = project.saga(&["status", "--saga", "plan"]).text;
+    project.write("side", "");
+    project.saga(&["advance", "--saga", "plan"]);
+    let worked = project.saga(&["status", "--saga", "plan"]).text;
+    project.write("a", "");
+
+    let run = project.saga(&["advance", "--saga", "plan", "--step", "1"]);
+
+    assert!(parked.contains("active  3. Write side"), "{}", parked);
+    assert!(!parked.contains("active  2. Write b"), "{}", parked);
+    assert!(worked.contains("blocked 4. Write dep"), "{}", worked);
+    assert_eq!(run.code, 0, "{}", run.text);
+    let resumed = project.saga(&["status", "--saga", "plan"]).text;
+    assert!(resumed.contains("active  2. Write b"), "{}", resumed);
+  }
+
+  #[test]
+  fn a_failed_retry_of_a_parked_step_keeps_it_parked() {
+    let project = planned();
+    asked(&project);
+    project.decide(&park_request(&project), "accept");
+
+    let run = project.saga(&["advance", "--saga", "plan", "--step", "1"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    let status = project.saga(&["status", "--saga", "plan"]).text;
+    assert!(status.contains("held    1. Write one"), "{}", status);
+    assert!(status.contains("parked: tests running"), "{}", status);
+    assert!(status.contains("active  2. Write two"), "{}", status);
+  }
+
+  #[test]
+  fn a_restart_retires_a_waiting_park_request() {
+    let project = planned();
+    asked(&project);
+
+    let run = project.saga(&["start", "--force", "plan"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!project.requests().iter().any(|request| request.toml.contains("kind = \"park\"")), "{:?}", project.requests());
+  }
+
+  #[test]
+  fn a_drop_retires_a_waiting_park_request() {
+    let project = planned();
+    asked(&project);
+
+    project.saga(&["drop", "--reason", "done with it", "plan"]);
+    project.decide(&project.drop_request(), "accept");
+
+    assert!(!project.requests().iter().any(|request| request.toml.contains("kind = \"park\"")), "{:?}", project.requests());
+  }
+
+  #[test]
+  fn a_review_step_cannot_be_parked() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n");
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+
+    let run = asked(&project);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("step 1 of plan is a review or sign-off, so it has no long run to park"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_parked_entry_with_no_id_still_lets_file_order_work_pass_after_an_add() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", &ENTRIES.replace("id = \"work\"\n", "").replace("needs = [\"work\"]\n", ""));
+    project.write("chapters/pair.toml", PAIR);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    asked(&project);
+    project.decide(&park_request(&project), "accept");
+
+    let run = project.saga(&["add", "--saga", "plan", "--after", "4", r#"{ label = "More", goal = "Write more", check = { kind = "file", path = "more" } }"#]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.saga(&["status", "--saga", "plan"]).text.contains("active  3. Write side"));
+  }
+
+  #[test]
+  fn a_failure_hold_whose_reason_reads_parked_is_not_the_agents_to_retry() {
+    let project = Project::new();
+    let failing = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Fail\"\ncheck = { kind = \"command\", run = \"echo 'parked: x'; exit 1\" }\n";
+    project.write("sagas/plan.toml", failing);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    for _ in 0..5 {
+      project.saga(&["advance", "--saga", "plan"]);
+    }
+
+    let run = project.saga(&["advance", "--saga", "plan", "--step", "1"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("step 1 is not active"), "{}", run.text);
+  }
+
+  #[test]
+  fn park_with_no_active_step_exits_2() {
+    let project = planned();
+    project.write("one", "");
+    project.write("two", "");
+    project.saga(&["advance", "--saga", "plan"]);
+    project.saga(&["advance", "--saga", "plan"]);
+
+    let run = asked(&project);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("plan has no active step"), "{}", run.text);
+  }
+}
+
 mod kept {
   use super::*;
 

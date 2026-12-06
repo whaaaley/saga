@@ -203,6 +203,7 @@ fn remove_saga(name: &str) -> Result<(), String> {
   retire_keys(name);
   retire_accept_key(name);
   retire_drop_key(name);
+  retire_park_key(name);
   retire_restore_key(name);
   // Each retire ignores what it cannot remove, so whatever is left keeps the drop pending for the next command.
   let records = [runners_path(name), format!("{}/{}.accept", STATES, name), format!("{}/{}.drop", STATES, name)];

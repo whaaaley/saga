@@ -483,7 +483,8 @@ pub(crate) fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> 
     let Some(need) = (if found.written { Some(written.clone()) } else { kept_need(saga, state, written) }) else {
       continue;
     };
-    let why = if !is_worked_past(state, &need) {
+    let parked = !found.written && state.parked.contains(&need);
+    let why = if !is_worked_past(state, &need) && !parked {
       "is not done yet"
     } else if found.written && state.held.iter().any(|held| held.id == need) {
       "holds a step waiting on the user"

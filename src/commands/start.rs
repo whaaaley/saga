@@ -52,6 +52,7 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     retire_keys(&name);
     retire_accept_key(&name);
     retire_drop_key(&name);
+    retire_park_key(&name);
     retire_begin_key(&name);
   }
   // A new run starts its reviewer on a fresh session.

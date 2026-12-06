@@ -84,6 +84,9 @@ pub(crate) struct State {
   // An entry's next step set aside behind a held user step of the same entry, opened once the user passes that step.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) paused: Vec<Active>,
+  // Entries the user parked, which work needing them only by file order passes as if they were worked past.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) parked: Vec<String>,
   // Events written with this state and not yet in the history, so a command cut off before appending them loses none.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) events: Vec<Event>,
@@ -140,6 +143,9 @@ pub(crate) struct Held {
   // How many failed advances held a check, or 0 for any other hold.
   #[serde(default, skip_serializing_if = "is_zero")]
   pub(crate) failed: usize,
+  // Set only by the user's Park, so a check's failure text can never make a hold the agent may retry itself.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) parked: bool,
 }
 
 // A running process, known by its id, its start time and the boot it started in, so a reused id never matches.

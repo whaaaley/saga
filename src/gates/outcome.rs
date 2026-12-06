@@ -187,7 +187,10 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
     Answer::Approve => Ok(pass_held(saga, state, place)),
     Answer::Reject(why) | Answer::Escalate(why) => {
       let mut kept = state;
-      kept.held[place].reason = why.clone();
+      // A parked step keeps its reason, so the agent can retry it again once the long run finishes.
+      if !kept.held[place].parked {
+        kept.held[place].reason = why.clone();
+      }
       let published = publish_key(name, saga, &mut kept.held[place]);
       Ok((kept, format!("not yet: {}", why), Vec::new(), 1, 1, !published))
     }
