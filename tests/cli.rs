@@ -11251,6 +11251,84 @@ mod dropping_a_chapter {
   }
 }
 
+mod waiting_for_a_press {
+  use super::*;
+
+  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Write one\"\ncheck = { kind = \"file\", path = \"one\" }\n";
+
+  #[test]
+  fn wait_with_nothing_waiting_on_the_user_exits_0_at_once() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLAN);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+
+    let run = project.saga(&["wait"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, "");
+  }
+
+  const SIGNED: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { kind = \"user\" }\n";
+
+  // Reads `wait`'s ready line, then answers once it exits or after a bound, so a broken wait never stalls the suite.
+  fn ready(child: &mut Child) {
+    use std::io::BufRead;
+    let stdout = child.stdout.take().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+      let mut line = String::new();
+      let _ = std::io::BufReader::new(stdout).read_line(&mut line);
+      let _ = send.send(line);
+    });
+    let Ok(line) = receive.recv_timeout(std::time::Duration::from_secs(10)) else {
+      child.kill().unwrap();
+      child.wait().unwrap();
+      panic!("saga wait printed no ready line");
+    };
+    assert_eq!(line, "waiting for the user's press\n");
+  }
+
+  fn finished(mut child: Child) -> Run {
+    for _ in 0..200 {
+      if child.try_wait().unwrap().is_some() {
+        return Run::from(child.wait_with_output().unwrap());
+      }
+      std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    panic!("saga wait did not exit after the press");
+  }
+
+  #[test]
+  fn wait_wakes_on_a_new_press_and_not_on_an_earlier_decision() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    let sign_off = project.request("sign-off", "");
+    let mut child = project.spawn(&["wait"]);
+    ready(&mut child);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(child.try_wait().unwrap().is_none(), "wait woke on the earlier begin decision");
+
+    project.decide(&sign_off, "accept");
+
+    let run = finished(child);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("the user pressed accept on the sign-off request of plan"), "{}", run.text);
+    assert!(run.text.contains("hint: saga current --saga plan shows what to do next"), "{}", run.text);
+  }
+
+  #[test]
+  fn wait_with_an_argument_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&["wait", "now"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+}
+
 mod parking_a_step {
   use super::*;
 
