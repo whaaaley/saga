@@ -84,15 +84,7 @@ pub(crate) fn decide_park(name: &str, hash: &str, park: bool) -> Outcome {
   if let Some(newest) = held.held.last_mut() {
     newest.parked = true;
   }
-  // The rest of a parked entry waits behind it, since the steps after a long run need its result.
-  let parked = if inner + 1 < saga.entries[entry].count {
-    // Work needing the entry only by file order goes on past it, as past any held entry.
-    let mut set_aside = cleared(held);
-    set_aside.parked.push(saga.entries[entry].id.clone());
-    pause(&saga, set_aside, fresh_active(&saga, entry, inner + 1))
-  } else {
-    step(&saga, held)
-  };
+  let parked = past_hold(&saga, held, entry, inner);
   let (parked, held_steps, reached) = hold_user_gates(name, &saga, parked);
   write_state(name, &parked)?;
   retire_park_key(name);

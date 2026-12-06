@@ -14,7 +14,9 @@ pub(crate) fn pass_held(saga: &Saga, state: State, place: usize) -> Applied {
   let index = held_index(saga, &state.held[place]);
   let record = state.held[place].clone();
   let held = without(&state.held, place);
-  let passed = wake(saga, resume(saga, supersede(saga, index, State { held, ..state }), &record.id, record.inner));
+  let resumed = wake(saga, resume(saga, supersede(saga, index, State { held, ..state }), &record.id, record.inner));
+  // An entry this pass newly unblocks opens beside the active work, up to the parallel limit, rather than waiting for it.
+  let passed = open_beside(saga, resumed);
   let events = passed_events(saga, index, &passed);
   (passed, format!("passed step {}", index + 1), events, 0, 0, false)
 }

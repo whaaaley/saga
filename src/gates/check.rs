@@ -128,13 +128,15 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
     (Answer::Approve, None) => Ok(pass_active(saga, state)),
     (Answer::Reject(why), _) if state.failures + 1 >= cap => {
       let failed = state.failures + 1;
+      let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref()).unwrap_or_default();
+      let inner = state.inner.unwrap_or_default();
       let (mut held, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
       // The hold just made is the last record, and it alone carries the count of failed advances that held it.
       if let Some(newest) = held.held.last_mut() {
         newest.failed = failed;
       }
       let events = vec![format!("Step {} held: {}", number, chapter.goal)];
-      Ok((step(saga, held), format!("held step {}: {}", number, why), events, 0, 0, !published))
+      Ok((past_hold(saga, held, place, inner), format!("held step {}: {}", number, why), events, 0, 0, !published))
     }
     (Answer::Reject(why), _) => {
       let failures = state.failures + 1;

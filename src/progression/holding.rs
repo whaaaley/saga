@@ -21,11 +21,7 @@ pub(crate) fn set_aside_user_steps(saga: &Saga, state: State) -> (State, Vec<(us
     let held = set_aside(saga, record_rounds(keep_findings(state)), String::from("by user"));
     let entry = saga.entries.iter().position(|found| Some(&found.id) == held.entry.as_ref()).unwrap_or_default();
     let inner = held.inner.unwrap_or_default();
-    state = if inner + 1 < saga.entries[entry].count {
-      pause(saga, cleared(held), fresh_active(saga, entry, inner + 1))
-    } else {
-      step(saga, held)
-    };
+    state = past_hold(saga, held, entry, inner);
   }
   // A step opened beside a running review is held the same way, its entry's next step or the next met entry opening
   // in its place.
@@ -46,6 +42,7 @@ pub(crate) fn set_aside_user_steps(saga: &Saga, state: State) -> (State, Vec<(us
     let entry = saga.entries.iter().position(|found| found.id == other.entry).unwrap_or_default();
     if other.inner + 1 < saga.entries[entry].count {
       state.paused.push(fresh_active(saga, entry, other.inner + 1));
+      state.parked.push(other.entry.clone());
     } else {
       // A held entry counts as worked past, as `step` records it, so the next opening never picks it again.
       state.passed.push(passed_entry(saga, entry));
@@ -53,4 +50,15 @@ pub(crate) fn set_aside_user_steps(saga: &Saga, state: State) -> (State, Vec<(us
     state = open_beside(saga, state);
   }
   (state, held_steps)
+}
+
+// Moves past a step just held at `inner` of entry `place`: the rest of its entry waits behind it, since the steps after a
+// hold build on what it settles, while work needing the entry only by file order goes on past it, as past any held entry.
+pub(crate) fn past_hold(saga: &Saga, held: State, place: usize, inner: usize) -> State {
+  if inner + 1 >= saga.entries[place].count {
+    return step(saga, held);
+  }
+  let mut set_aside = cleared(held);
+  set_aside.parked.push(saga.entries[place].id.clone());
+  pause(saga, set_aside, fresh_active(saga, place, inner + 1))
 }

@@ -10,6 +10,8 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
   let chapter = &saga.chapter[state.at];
   let number = state.at + 1;
   let held_event = format!("Step {} held: {}", number, chapter.goal);
+  let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref()).unwrap_or_default();
+  let inner = state.inner.unwrap_or_default();
   match answer {
     Answer::Approve => Ok(pass_active(saga, state)),
     Answer::Reject(text) => {
@@ -25,7 +27,7 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
         };
         kept.kept.push(round);
         let (held, published) = hold(name, saga, record_rounds(kept), text.clone());
-        return Ok((step(saga, held), format!("held step {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published));
+        return Ok((past_hold(saga, held, place, inner), format!("held step {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published));
       }
       let entering = !chapter.steps.is_empty();
       let kept = keep_findings(state);
@@ -40,7 +42,7 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
     }
     Answer::Escalate(reason) => {
       let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), reason.clone());
-      Ok((step(saga, held), format!("held step {}: {}", number, reason), vec![held_event], 0, 0, !published))
+      Ok((past_hold(saga, held, place, inner), format!("held step {}: {}", number, reason), vec![held_event], 0, 0, !published))
     }
     Answer::SendBack => Err(String::from("a review gate takes approve, reject or escalate")),
   }
