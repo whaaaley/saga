@@ -209,7 +209,11 @@ pub(crate) fn chapter(label: Label, steps: usize) -> ChapterLine {
 }
 
 pub(crate) fn held_view(chapters: Vec<ChapterLine>) -> View {
-  let status = Status { name: "release".into(), chapters };
+  let status = Status {
+    name: "release".into(),
+    chapters,
+    milestones: Vec::new(),
+  };
   View::Saga {
     status,
     current: None,

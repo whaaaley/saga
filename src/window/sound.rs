@@ -90,7 +90,8 @@ pub(crate) fn event_ding(event: &str) -> Option<Ding> {
   if step.is_some_and(|rest| rest.starts_with("held: ")) {
     return Some(Ding::Held);
   }
-  if event.starts_with("Chapter ") && event.contains(" passed: ") {
+  let finished = event.starts_with("Chapter ") || event.starts_with("Milestone ");
+  if finished && event.contains(" passed: ") {
     return Some(Ding::Chapter);
   }
   let stepped = step.is_some_and(|rest| rest.starts_with("passed: "));
@@ -243,6 +244,11 @@ mod tests {
 
   fn events(lines: &[(u64, &str)]) -> Option<Vec<(u64, String)>> {
     Some(lines.iter().map(|(seq, event)| (*seq, String::from(*event))).collect())
+  }
+
+  #[test]
+  fn a_passed_milestone_plays_the_chapter_ding() {
+    assert_eq!(event_ding("Milestone 2 passed: Release"), Some(Ding::Chapter));
   }
 
   #[test]

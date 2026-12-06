@@ -29,6 +29,8 @@ pub(crate) struct Texts {
 pub(crate) struct ChapterEntry {
   pub(crate) id: Option<String>,
   pub(crate) label: Option<String>,
+  #[serde(default)]
+  pub(crate) milestone: bool,
   pub(crate) goal: Option<String>,
   pub(crate) check: Option<WrittenCheck>,
   pub(crate) saga: Option<String>,
@@ -72,6 +74,8 @@ pub(crate) struct Entry {
   pub(crate) first: usize,
   pub(crate) count: usize,
   pub(crate) group: Option<String>,
+  // Whether its labeled chapter is a milestone, such as a release, which the bar marks with a tick.
+  pub(crate) milestone: bool,
   // The id of an earlier entry whose held chapters this entry's passing supersedes.
   pub(crate) resolves: Option<String>,
   // The entries this one needs: its written `needs`, or else the entry before it, which a hold never blocks.

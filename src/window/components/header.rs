@@ -1,6 +1,6 @@
 // The saga's header: its passed count, name and state above a bar of one segment per chapter.
 
-use crate::{AMBER, BLUE, ChapterLine, GREEN, GROUP_GAP, INSET, LINE, Label, MUTED, PULSE_LOW, RED, SEGMENT_GAP, Status, eyebrow};
+use crate::{AMBER, BLUE, ChapterLine, GREEN, GROUP_GAP, INSET, LINE, Label, MUTED, PULSE_LOW, RED, SEGMENT_GAP, Status, TEXT, eyebrow};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, ease_in_out, px, rgb};
 
 fn mix(low: u32, high: u32, amount: f32) -> Rgba {
@@ -28,9 +28,15 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       }
     }
   };
+  let tick = |color: u32| div().w(px(2.)).h(px(14.)).rounded_full().bg(rgb(color));
   let gaps = segment_gaps(status);
-  let mut bar = div().flex();
-  for (index, chapter) in status.chapters.iter().enumerate() {
+  let ends = milestone_ends(status);
+  let fold = folded(status);
+  let mut bar = div().flex().items_center();
+  if fold > 0 {
+    bar = bar.child(div().w(px(40.)).h(px(6.)).rounded_full().bg(rgb(BLUE))).child(div().w(px(GROUP_GAP))).child(tick(BLUE));
+  }
+  for (index, chapter) in status.chapters.iter().enumerate().skip(fold) {
     if chapter.label == Label::Dropped {
       continue;
     }
@@ -38,8 +44,42 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       bar = bar.child(div().w(px(gaps[index - 1])));
     }
     bar = bar.child(segment(chapter));
+    if let Some(passed) = ends.get(&index) {
+      bar = bar.child(div().w(px(GROUP_GAP))).child(tick(if *passed { BLUE } else { TEXT }));
+    }
   }
   bar
+}
+
+// The index of each milestone chapter's last segment, with whether every step of that chapter has passed.
+pub fn milestone_ends(status: &Status) -> std::collections::HashMap<usize, bool> {
+  let mut ends = std::collections::HashMap::new();
+  let mut current: Option<(usize, usize)> = None;
+  let close = |current: Option<(usize, usize)>, end: usize, ends: &mut std::collections::HashMap<usize, bool>| {
+    if let Some((number, start)) = current
+      && status.milestones.contains(&number)
+    {
+      let passed = status.chapters[start..end].iter().all(|chapter| matches!(chapter.label, Label::Passed | Label::Dropped));
+      ends.insert(end - 1, passed);
+    }
+  };
+  for (index, chapter) in status.chapters.iter().enumerate() {
+    if let Some((number, _, _)) = &chapter.group {
+      close(current, index, &mut ends);
+      current = Some((*number, index));
+    }
+  }
+  close(current, status.chapters.len(), &mut ends);
+  ends
+}
+
+// How many leading segments fold into one passed block: those before the latest passed milestone's tick, only while
+// every one of them is passed or dropped, so unfinished work before a milestone never hides in the block.
+pub fn folded(status: &Status) -> usize {
+  let mut ends: Vec<(usize, bool)> = milestone_ends(status).into_iter().collect();
+  ends.sort_unstable();
+  let settled = |end: usize| status.chapters[..=end].iter().all(|chapter| matches!(chapter.label, Label::Passed | Label::Dropped));
+  ends.iter().rev().find(|(end, passed)| *passed && settled(*end)).map_or(0, |(end, _)| end + 1)
 }
 
 // The gap before each segment after the first, wider where a new group starts.
@@ -90,6 +130,38 @@ pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiti
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::parse_status;
+
+  const RELEASED: &str = "Plan\nchapter 1: Build\n  passed  1. Build it\nmilestone 2: Release\n  passed  2. Ship it\nchapter 3: Next\n  active  3. Grow it\nmilestone 4: Again\n  locked  4. Ship again\n";
+
+  #[test]
+  fn the_segments_through_a_passed_milestone_fold() {
+    assert_eq!(folded(&parse_status(RELEASED)), 2);
+  }
+
+  #[test]
+  fn an_unfinished_step_before_a_passed_milestone_keeps_the_bar_unfolded() {
+    assert_eq!(folded(&parse_status(&RELEASED.replace("passed  1. Build it", "held    1. Build it"))), 0);
+  }
+
+  #[test]
+  fn the_segments_through_the_latest_passed_milestone_fold() {
+    let both = RELEASED.replace("active  3. Grow it", "passed  3. Grow it").replace("locked  4. Ship again", "passed  4. Ship again");
+
+    assert_eq!(folded(&parse_status(&both)), 4);
+  }
+
+  #[test]
+  fn unfinished_work_between_two_passed_milestones_folds_only_through_the_earlier() {
+    let both = RELEASED.replace("active  3. Grow it", "held    3. Grow it").replace("locked  4. Ship again", "passed  4. Ship again");
+
+    assert_eq!(folded(&parse_status(&both)), 2);
+  }
+
+  #[test]
+  fn an_unpassed_milestone_folds_nothing() {
+    assert_eq!(folded(&parse_status(&RELEASED.replace("passed  2. Ship it", "active  2. Ship it"))), 0);
+  }
 
   #[test]
   fn a_drop_requested_of_a_waiting_saga_names_the_drop() {
