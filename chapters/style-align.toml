@@ -1,0 +1,18 @@
+version = 1
+name = "Style align"
+
+[[step]]
+saga = "decisions"
+
+[[step]]
+goal = "Bring the code in line with the project's style guide, fixing each rule it breaks by hand, until format, lint and tests pass"
+# Why: an alignment reshapes code across the project, so every check must still hold afterwards.
+check = { kind = "command", run = "scripts/check lint && scripts/check test" }
+
+[[step]]
+goal = "Review the alignment against the style guide with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches a rule the alignment missed and a change that altered behavior.
+check = { kind = "agent" }
+
+[[step]]
+saga = "commit"
