@@ -4,8 +4,9 @@
 use crate::animation;
 use crate::components::close_button;
 use crate::icons::{BELL_PATH, CHECKED_PATH, SPINNER_PATH, WARNING_PATH};
-use crate::style::{BLUE, HOVERED, LINE, MUTED, RED, SURFACE, TEXT};
-use gpui::{AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg};
+use crate::style;
+use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, MUTED, RED, SURFACE, TEXT};
+use gpui::{AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg};
 use std::rc::Rc;
 
 pub enum TabState {
@@ -20,6 +21,7 @@ pub struct Tab {
   pub name: String,
   pub detail: String,
   pub state: TabState,
+  pub since_ding: Option<std::time::Duration>,
 }
 
 const TAB_ICON: f32 = 16.;
@@ -38,6 +40,26 @@ pub fn state_icon(state: &TabState) -> AnyElement {
     TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),
     TabState::Problem => glyph(WARNING_PATH, RED).into_any_element(),
   }
+}
+
+pub struct TabFillInput {
+  pub shown: bool,
+  pub bell: bool,
+  pub step: u64,
+  // How long ago a step last passed in the tab's saga, while that ding is still fading.
+  pub since_ding: Option<std::time::Duration>,
+}
+
+pub fn tab_fill(input: &TabFillInput) -> Option<Rgba> {
+  let TabFillInput { shown, bell, step, since_ding } = input;
+  if *shown {
+    return Some(rgb(SURFACE));
+  }
+  if let Some(since) = since_ding.filter(|since| *since < animation::DING_FADE) {
+    let faded = since.as_secs_f32() / animation::DING_FADE.as_secs_f32();
+    return Some(style::blend(rgb(DING), rgb(SURFACE), faded));
+  }
+  bell.then(|| style::blend(rgb(SURFACE), rgb(ATTENTION), animation::pulse_level(*step)))
 }
 
 // A tab's shell, which the tab bar and the pill leading back to the active step both draw: a 32px row with 6px
@@ -98,12 +120,88 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       .child(name)
       .child(close)
       .on_click(move |_, window, cx| show_picked(index, window, cx));
-    if index == shown {
-      button = button.bg(rgb(SURFACE));
-    } else {
+    let fill = tab_fill(&TabFillInput {
+      shown: index == shown,
+      bell: matches!(tab.state, TabState::Bell),
+      step: animation::animation_step(),
+      since_ding: tab.since_ding,
+    });
+    if let Some(fill) = fill {
+      button = button.bg(fill);
+    }
+    if index != shown {
       button = button.hover(|style| style.bg(rgb(HOVERED)));
     }
     bar = bar.child(button);
   }
   bar.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::animation::{DING_FADE, PULSE_STEPS};
+  use std::time::Duration;
+
+  fn unseen(bell: bool, step: u64, since_ding: Option<Duration>) -> TabFillInput {
+    TabFillInput { shown: false, bell, step, since_ding }
+  }
+
+  #[test]
+  fn the_shown_tab_fills_its_surface_whatever_rings_in_it() {
+    let input = TabFillInput {
+      shown: true,
+      bell: true,
+      step: PULSE_STEPS / 2,
+      since_ding: Some(Duration::ZERO),
+    };
+
+    assert_eq!(tab_fill(&input), Some(rgb(SURFACE)));
+  }
+
+  #[test]
+  fn an_unseen_tab_with_no_bell_or_ding_has_no_fill() {
+    assert_eq!(tab_fill(&unseen(false, PULSE_STEPS / 2, None)), None);
+  }
+
+  #[test]
+  fn a_belled_tab_starts_its_pulse_at_its_surface() {
+    assert_eq!(tab_fill(&unseen(true, 0, None)), Some(rgb(SURFACE)));
+  }
+
+  #[test]
+  fn a_belled_tab_peaks_its_pulse_at_attention_orange() {
+    assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2, None)), Some(rgb(ATTENTION)));
+  }
+
+  #[test]
+  fn a_ding_turns_an_unseen_tab_blue_at_once() {
+    assert_eq!(tab_fill(&unseen(false, 0, Some(Duration::ZERO))), Some(rgb(DING)));
+  }
+
+  #[test]
+  fn a_ding_has_faded_to_the_surface_just_before_ding_fade_ends() {
+    let bytes = |color: Rgba| [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as u32);
+    let fill = tab_fill(&unseen(false, 0, Some(DING_FADE - Duration::from_millis(1)))).map(bytes);
+
+    assert_eq!(fill, Some(bytes(rgb(SURFACE))));
+  }
+
+  #[test]
+  fn a_ding_on_a_belled_tab_shows_blue_over_the_pulse() {
+    assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2, Some(Duration::ZERO))), Some(rgb(DING)));
+  }
+
+  #[test]
+  fn a_ding_on_a_belled_tab_fades_to_the_surface_not_the_pulse() {
+    let bytes = |color: Rgba| [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as u32);
+    let fill = tab_fill(&unseen(true, PULSE_STEPS / 2, Some(DING_FADE - Duration::from_millis(1)))).map(bytes);
+
+    assert_eq!(fill, Some(bytes(rgb(SURFACE))));
+  }
+
+  #[test]
+  fn a_belled_tab_pulses_again_once_its_ding_has_faded() {
+    assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2, Some(DING_FADE))), Some(rgb(ATTENTION)));
+  }
 }

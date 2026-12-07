@@ -1,4 +1,4 @@
-use gpui::FontFeatures;
+use gpui::{FontFeatures, Rgba};
 use std::sync::Arc;
 
 pub(crate) const BACKGROUND: u32 = 0x101315;
@@ -16,6 +16,11 @@ pub(crate) const HOVERED: u32 = 0x16191c;
 pub(crate) const BLUE: u32 = 0x0ea5e9;
 
 pub(crate) const PULSE_LOW: u32 = 0x3c6071;
+
+// A finished saga's unseen tab pulses toward this dark orange, and a tab whose step just passed turns this dark blue.
+pub(crate) const ATTENTION: u32 = 0x733d2e;
+
+pub(crate) const DING: u32 = 0x25506e;
 
 pub(crate) const GREEN: u32 = 0x34d399;
 
@@ -50,4 +55,15 @@ pub(crate) const GROUP_GAP: f32 = 10.;
 // Inter's tabular figures give every digit one width, so chapter numbers line up without a monospace font.
 pub(crate) fn tabular_figures() -> FontFeatures {
   FontFeatures(Arc::new(vec![(String::from("tnum"), 1)]))
+}
+
+// The color `amount` of the way from `low` to `high`, landing on each end exactly at 0 and 1.
+pub(crate) fn blend(low: Rgba, high: Rgba, amount: f32) -> Rgba {
+  let rest = 1. - amount;
+  Rgba {
+    r: low.r * rest + high.r * amount,
+    g: low.g * rest + high.g * amount,
+    b: low.b * rest + high.b * amount,
+    a: 1.,
+  }
 }
