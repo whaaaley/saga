@@ -3,7 +3,7 @@
 use crate::parse::{ChapterLine, Label, Status};
 use crate::style::{AMBER, BLUE, GREEN, GROUP_GAP, INSET, LINE, MUTED, PULSE_LOW, RED, SEGMENT_GAP, TEXT};
 use crate::{animation, parse};
-use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, ease_in_out, px, rgb};
+use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, ease_in_out, px, relative, rgb};
 
 fn mix(low: u32, high: u32, amount: f32) -> Rgba {
   let (low, high) = (rgb(low), rgb(high));
@@ -30,23 +30,24 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       }
     }
   };
-  let tick = |color: u32| div().w(px(2.)).h(px(14.)).rounded_full().bg(rgb(color));
+  let tick = |color: u32| div().flex_none().w(px(2.)).h(px(14.)).rounded_full().bg(rgb(color));
   let gaps = segment_gaps(status);
+  let shares = gap_shares(&gaps);
   let ends = milestone_ends(status);
   let fold = folded(status);
   let mut bar = div().flex().items_center();
   if fold > 0 {
-    bar = bar.child(div().w(px(40.)).h(px(6.)).rounded_full().bg(rgb(BLUE))).child(div().w(px(GROUP_GAP))).child(tick(BLUE));
+    bar = bar.child(div().flex_none().w(px(40.)).h(px(6.)).rounded_full().bg(rgb(BLUE))).child(div().flex_none().w(px(GROUP_GAP))).child(tick(BLUE));
   }
   for (index, chapter) in status.chapters.iter().enumerate().skip(fold) {
     if chapter.label != Label::Dropped {
       if index > 0 {
-        bar = bar.child(div().w(px(gaps[index - 1])));
+        bar = bar.child(div().w(px(gaps[index - 1])).max_w(relative(shares[index - 1])));
       }
       bar = bar.child(segment(chapter));
     }
     if let Some(passed) = ends.get(&index) {
-      bar = bar.child(div().w(px(GROUP_GAP))).child(tick(if *passed { BLUE } else { TEXT }));
+      bar = bar.child(div().flex_none().w(px(GROUP_GAP))).child(tick(if *passed { BLUE } else { TEXT }));
     }
   }
   bar
@@ -67,9 +68,18 @@ pub fn folded(status: &Status) -> usize {
   ends.iter().rev().find(|(end, passed)| *passed && settled(*end)).map_or(0, |(end, _)| end + 1)
 }
 
+// The most of the bar's width every gap takes together, so the segments keep the rest at any window width.
+pub const GAP_SHARE: f32 = 0.25;
+
 // The gap before each segment after the first, wider where a new group starts.
 pub fn segment_gaps(status: &Status) -> Vec<f32> {
   status.chapters.iter().skip(1).map(|chapter| if chapter.group.is_some() { GROUP_GAP } else { SEGMENT_GAP }).collect()
+}
+
+// The most of the bar's width each gap takes, its part of the gaps' share, so they shrink together once they would fill it.
+pub fn gap_shares(gaps: &[f32]) -> Vec<f32> {
+  let total: f32 = gaps.iter().sum();
+  gaps.iter().map(|gap| GAP_SHARE * gap / total).collect()
 }
 
 // The header's state word and its color, a pending drop outranking every other state since its buttons decide the run.
@@ -118,6 +128,17 @@ mod tests {
 
   const RELEASED: &str =
     "Plan\nmilestone 1: Release\nchapter 1: Build\n  passed  1. Build it\nchapter 2: Ship\n  passed  2. Ship it\nmilestone 2: Again\nchapter 3: Next\n  active  3. Grow it\nchapter 4: Ship again\n  locked  4. Ship again\n";
+
+  #[test]
+  fn the_gaps_of_a_long_saga_stay_within_their_share_of_the_bar() {
+    let heading = |number: usize| if number % 10 == 1 { format!("chapter {}: Part\n", number) } else { String::new() };
+    let lines: Vec<String> = (1..=400).map(|number| format!("{}  locked  {}. Do it", heading(number), number)).collect();
+    let status = parse::parse_status(&format!("Long\n{}\n", lines.join("\n")));
+
+    let total: f32 = gap_shares(&segment_gaps(&status)).iter().sum();
+
+    assert!(total <= GAP_SHARE + 1e-4, "{}", total);
+  }
 
   #[test]
   fn the_segments_through_a_passed_milestone_fold() {
