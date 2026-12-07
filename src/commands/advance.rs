@@ -14,7 +14,11 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
   if let Some(hash) = park::parked_key(chosen.clone(), selector)? {
     return keys::unlock_held(&hash, Answer::Approve);
   }
-  let guard = store::lock()?;
+  advance_locked(store::lock()?, chosen, selector)
+}
+
+// Advance under a lock its caller already holds, so a caller that checked the step first acts on that same step.
+pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selector: Option<&str>) -> Outcome {
   let Some(name) = shape::pick(chosen)? else {
     drop(guard);
     outcome::refuse_selector(selector)?;

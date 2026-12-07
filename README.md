@@ -89,6 +89,25 @@ An agent review gate is an `agent` step, `check = { kind = "agent" }`.
 - `saga review` exits 2 before issuing any id with `no agent review set: run saga init or add saga.agent_review to <path>` when the tools config file does not exist, has no `saga` key, its `saga` object has no `agent_review` key, or `agent_review` holds only whitespace; with `cannot read <path>: <reason>` when the file cannot be read for any other reason, is not valid JSON, is not an object, or holds a `saga` that is not an object or an `agent_review` that is not a string.
 - A `saga` object still holding the old `reviewer` key makes `saga review` exit 2 with `cannot read <path>: saga.reviewer is now saga.agent_review`, so a renamed setting is never silently ignored.
 
+A command gate's work can go to a builder agent the user names beside the reviewer, so the agent working the saga manages it while another agent, such as a local model, writes the code:
+
+```json
+{
+  "saga": {
+    "agent_review": "claude -p",
+    "agent_build": "opencode run \"$(cat)\""
+  }
+}
+```
+
+- `saga build [--saga <name>] [--step <n>]` hands the active step to the `agent_build` command, run through `sh -c` in the project folder with `SAGA_BUILD_DIR` set to `.saga/build/<saga>/`, which saga creates and clears whenever the saga starts over, so a builder keeps its own session there as a reviewer does in `SAGA_REVIEW_DIR`.
+- Only a `command` or `file` step, or a running fix, goes to the builder; `saga build` on an agent review gate or a user gate exits 2 with `step <n> is a review or sign-off, so no builder takes it`, and with open findings and no fix running it exits 2 with `step <n> has open findings: fix and resolve them first`, as `saga advance` refuses, while a running fix goes to the builder.
+- The builder reads its brief on standard input: the step's goal, its check as the `check:` line words it, and each line of `.saga/decisions.md` when that file exists.
+- The builder's work comes back as its edits to the working tree, never as a verdict: once the builder exits, `saga build` runs the step's check exactly as `saga advance` does, under the gate's lock, and prints the outcome as `advance` prints it, exiting as `advance` would, so a builder never passes a step its check refuses.
+- A builder that runs past `BUILD_TIMEOUT`, in `src/commands/build.rs`, is stopped with its process group and `saga build` prints `not yet: builder timed out`, exits 1 and runs no check, counting nothing; a builder that exits non-zero still has its check run, since the check alone decides.
+- `agent_build` is outside every pin, since a builder decides no pass, so changing it needs no accept.
+- `saga build` exits 2 before running anything with `no agent build set: add saga.agent_build to <path>` when the tools config names none or `agent_build` holds only whitespace, and with `cannot read <path>: <reason>` for an unreadable config or an `agent_build` that is not a string.
+
 A user gate is a `user` step, `check = { kind = "user" }`, and every step saga holds becomes one, whatever held it: the user's Accept or Reject in the window runs the unlock with a key only the window can read.
 
 ## Dependencies
