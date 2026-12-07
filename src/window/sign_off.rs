@@ -27,11 +27,13 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<
   let waiting = match current.running.as_deref() {
     _ if !current.held.is_empty() => String::from("held for your sign-off, accept or reject"),
     Some("review") => String::from("reviewing, the reviewer holds the unlock"),
+    Some("build") => String::from("building, the builder writes the change"),
     Some(_) => format!("checking: {}", check),
     None if mark == Some(Mark::Review) && !current.open.is_empty() => {
       format!("round {} rejected, {} findings open", current.round.saturating_sub(1).max(1), current.open.len())
     }
     None if mark == Some(Mark::Review) => String::from("waiting, saga review hands it to the reviewer"),
+    None if mark == Some(Mark::Build) => String::from("waiting, saga advance hands it to the builder"),
     None => String::from(check),
   };
   rows.push((String::from(mark.map_or("gate", parse::mark_word)), waiting));
@@ -730,7 +732,7 @@ mod tests {
   fn waiting_view() -> View {
     let status = "Plan: waits for the user to begin it\n  locked  1. Only\n";
     let current = "Plan: waits for the user to begin it\n\nhint: the user begins it with the window's Begin, which holds the only key\nnext: tell the user\n";
-    parse::view(fixtures::exited(3, status), fixtures::exited(0, current), fixtures::exited(3, "plan 1 command\n"))
+    parse::view(fixtures::exited(3, status), fixtures::exited(0, current), fixtures::exited(3, "plan 1 command_succeed\n"))
   }
 
   #[test]
@@ -814,7 +816,7 @@ mod tests {
 
   #[test]
   fn a_held_chapter_in_a_running_saga_is_accepted_or_rejected_through_its_request() {
-    let shown = fixtures::holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
+    let shown = fixtures::holding("Saga 1 command_succeed\nSaga 2 user_review\nSaga 3 command_succeed\nSaga 4 user_review\n");
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k"));
 
@@ -828,14 +830,14 @@ mod tests {
 
   #[test]
   fn a_held_chapter_without_its_request_shows_no_buttons() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
 
     assert_eq!(sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::no_key, Some("k")), None);
   }
 
   #[test]
   fn a_held_chapter_in_a_held_saga_is_accepted_or_rejected_through_its_request() {
-    let found = sign_off("plan", 7, &fixtures::held_only("Saga 2 user\n"), &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k"));
+    let found = sign_off("plan", 7, &fixtures::held_only("Saga 2 user_review\n"), &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
@@ -848,7 +850,7 @@ mod tests {
   #[test]
   fn a_check_held_by_its_failures_is_retried_or_sent_back() {
     let status = "Saga\n  passed  1. Write it\n  held    2. Show it\n    failed  `exit 1` exited with 1\n  passed  3. Ship it\n";
-    let shown = parse::view(fixtures::exited(3, status), fixtures::exited(0, HELD_CURRENT), fixtures::exited(3, "Saga 2 command\n"));
+    let shown = parse::view(fixtures::exited(3, status), fixtures::exited(0, HELD_CURRENT), fixtures::exited(3, "Saga 2 command_succeed\n"));
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k"));
 
@@ -871,7 +873,7 @@ mod tests {
 
   #[test]
   fn every_held_step_carries_its_own_sign_off_on_its_row() {
-    let shown = fixtures::holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
+    let shown = fixtures::holding("Saga 1 command_succeed\nSaga 2 user_review\nSaga 3 command_succeed\nSaga 4 user_review\n");
 
     let rows = row_sign_offs(&shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key);
 
@@ -880,7 +882,7 @@ mod tests {
 
   #[test]
   fn a_held_step_without_its_request_has_no_row_buttons() {
-    let shown = fixtures::holding("Saga 2 user\nSaga 4 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\nSaga 4 user_review\n");
     let only_4 = |number: usize| if number == 4 { fixtures::key(number) } else { None };
 
     let rows = row_sign_offs(&shown, &fixtures::exited(0, NOTHING_CHANGED), &only_4);
@@ -890,14 +892,14 @@ mod tests {
 
   #[test]
   fn changed_work_leaves_no_row_buttons() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
 
     assert_eq!(row_sign_offs(&shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key), Vec::new());
   }
 
   #[test]
   fn the_dialog_targets_the_first_held_step_whose_row_shows_accept() {
-    let shown = fixtures::holding("Saga 2 user\nSaga 4 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\nSaga 4 user_review\n");
     let only_4 = |number: usize| if number == 4 { fixtures::key(number) } else { None };
 
     assert_eq!(sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &only_4, Some("k")), Some(held_sign_off(4, "Demo it")));
@@ -921,21 +923,21 @@ mod tests {
 
   #[test]
   fn changed_work_outranks_a_held_chapter_in_a_saga_still_read_whole() {
-    let shown = fixtures::holding("Saga 2 user\nSaga 4 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\nSaga 4 user_review\n");
 
     assert_eq!(sign_off("plan", 7, &shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key, Some("k")), Some(fixtures::accepting_changes()));
   }
 
   #[test]
   fn changed_work_without_its_accept_key_shows_no_buttons() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
 
     assert_eq!(sign_off("plan", 7, &shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key, None), None);
   }
 
   #[test]
   fn a_changed_reviewer_beside_changed_steps_lists_both() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
     let preview = "changed 1. Plan\nchanged tools.config.json: saga.agent_review\nwas: a\nnow: b\n";
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
@@ -946,7 +948,7 @@ mod tests {
 
   #[test]
   fn a_changed_reviewer_shows_its_old_and_new_command() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
     let preview = "changed tools.config.json: saga.agent_review\nwas: codex exec resume 4f1c -\nnow: scripts/review\n";
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
@@ -960,7 +962,7 @@ mod tests {
 
   #[test]
   fn a_drop_request_drops_with_its_key_and_reason_or_keeps_the_saga() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(1, "drop requested: done with it\n"), &fixtures::key, Some("k"));
 
@@ -970,7 +972,7 @@ mod tests {
 
   #[test]
   fn a_park_request_parks_its_step_with_its_key_or_keeps_it() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(1, "park requested: 4: tests running\n"), &fixtures::key, Some("k"));
 
@@ -984,7 +986,7 @@ mod tests {
 
   #[test]
   fn a_chapter_drop_request_drops_that_chapter_with_its_key_or_keeps_it() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(1, "chapter drop requested: 3: no longer wanted\n"), &fixtures::key, Some("k"));
 
@@ -1117,14 +1119,15 @@ mod tests {
 
   #[test]
   fn an_accept_preview_that_refuses_nothing_keeps_the_view() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
 
     assert_eq!(previewed(shown.clone(), &fixtures::exited(1, CHANGED_PREVIEW)), shown);
   }
 
   #[test]
   fn a_complete_saga_is_accepted_by_dropping_it_and_cannot_be_rejected() {
-    let shown = parse::view(fixtures::exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), fixtures::exited(0, "complete\n"), fixtures::exited(0, "Saga 1 command\n"));
+    let status = fixtures::exited(0, "Saga\n  passed  1. Write it\ncomplete\n");
+    let shown = parse::view(status, fixtures::exited(0, "complete\n"), fixtures::exited(0, "Saga 1 command_succeed\n"));
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k"));
 

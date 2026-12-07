@@ -1,0 +1,28 @@
+version = 1
+name = "Bug fix through the builder agent"
+
+[[step]]
+saga = "decisions"
+
+[[step]]
+goal = "Have the builder agent reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed"
+# Why: a test that fails first proves the bug is real and the fix is what makes it pass.
+check = { gate = "agent_build", run = "scripts/check lint && ! scripts/check test" }
+
+[[step]]
+goal = "Review the reproducing tests with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches a test that would pass with the bug still in place.
+check = { gate = "agent_review" }
+
+[[step]]
+goal = "Have the builder agent fix each bug until format, lint and tests pass"
+# Why: the fix lands only once every check holds, the reproducing tests included.
+check = { gate = "agent_build", run = "scripts/check lint && scripts/check test" }
+
+[[step]]
+goal = "Review the fix with the reviewer agent against the project's style guide too, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches a fix that hides the symptom rather than the cause.
+check = { gate = "agent_review" }
+
+[[step]]
+saga = "commit"

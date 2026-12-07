@@ -1,5 +1,5 @@
-use crate::format::saga::{Chapter, Check, Expect, Saga};
-use crate::gates::outcome;
+use crate::format::saga::{Chapter, Check, Saga};
+use crate::gates::{outcome, router};
 use crate::output::texts;
 use crate::output::texts::{HAND_OFF, HELD_NEXT, SKILL_LINE};
 use crate::progression::progress;
@@ -136,14 +136,20 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), 
     ),
     (Check::Verdict {}, _, _) if working.by_user => (String::from("this step waits on the user's own sign-off, given with the window's buttons"), Vec::new()),
     (Check::Verdict {}, _, _) => (String::from(HAND_OFF), Vec::new()),
-    (Check::Command { .. } | Check::File { .. }, _, _) => (
+    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Build { .. }, _, _) => (
       format!("saga advance runs this check itself, so the step passes only once its check holds: {}", describe_check(&working.check)),
       vec![String::from("edit the saga file or its check to make it pass")],
     ),
   };
   let several = progress::actives(state).len() > 1;
   let beside = several || progress::next_met(saga, state).is_some();
-  let next = next_action(working, open && state.fixing.is_none(), beside);
+  // A builder step names what to do while its own attempt runs, since saga advance refuses until it decides.
+  let running = state.running.as_ref().map(|attempt| attempt.gate);
+  let next = match (&working.check, running) {
+    (Check::Build { .. }, Some(Gate::Build)) => String::from("work the other active step while the builder writes"),
+    (Check::Build { .. }, Some(Gate::Check)) => String::from("wait for the check, saga passes the step once it holds"),
+    _ => next_action(working, open && state.fixing.is_none(), beside),
+  };
   let mut lines = hint_lines(&hint, &donts);
   lines.push(format!("next: {}", next));
   if several {
@@ -164,7 +170,8 @@ pub(crate) fn next_action(chapter: &Chapter, open: bool, beside: bool) -> String
     ),
     (Check::Verdict {}, false) if beside => (&texts.next_review, "run saga review in the background, then run saga current to work the other active step while the reviewer reads"),
     (Check::Verdict {}, false) => (&texts.next_review, "run saga review, which hands the work to your reviewer and waits for its unlock"),
-    (Check::Command { .. } | Check::File { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
+    (Check::Build { .. }, _) => (&texts.next, "run saga advance, which hands this step to the builder and runs its check"),
+    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
   };
   written.clone().unwrap_or_else(|| String::from(built_in))
 }
@@ -179,17 +186,5 @@ pub(crate) fn shell_quoted(name: &str) -> String {
 }
 
 pub(crate) fn describe_check(check: &Check) -> String {
-  match check {
-    Check::Command { run, expect, output: None } => format!("command `{}` must {}", run, describe_expect(expect)),
-    Check::Command { run, expect, output: Some(output) } => format!("command `{}` must {} and print {}", run, describe_expect(expect), output),
-    Check::File { path } => format!("file {} must exist", path),
-    Check::Verdict {} => String::from("an approving unlock from its opener"),
-  }
-}
-
-pub(crate) fn describe_expect(expect: &Expect) -> String {
-  match expect {
-    Expect::Pass => String::from("pass"),
-    Expect::Fail => String::from("fail"),
-  }
+  router::describe(check)
 }

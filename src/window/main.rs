@@ -91,6 +91,7 @@ fn legend() -> Vec<(AnyElement, String)> {
   vec![
     (chapter_row::mark_glyph(Some(Mark::Check), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::Check))),
     (chapter_row::mark_glyph(Some(Mark::Review), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::Review))),
+    (chapter_row::mark_glyph(Some(Mark::Build), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::Build))),
     (chapter_row::mark_glyph(Some(Mark::User), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::User))),
   ]
 }

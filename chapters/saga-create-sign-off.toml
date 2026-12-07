@@ -4,4 +4,4 @@ name = "Saga sign-off"
 [[step]]
 goal = "Show the user the saga file, then run saga advance; once the user approves, move the saga from .saga/saga-create.toml to where it belongs, under sagas/ for a reusable saga"
 # Why: a saga plans the user's work, so the user decides it is the plan they want.
-check = { kind = "user" }
+check = { gate = "user_review" }

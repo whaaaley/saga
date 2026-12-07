@@ -1,9 +1,10 @@
 use crate::Outcome;
 use crate::commands::{current, shape};
 use crate::format::saga::Check;
+use crate::gates::build::Built;
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Target, Unlocked};
-use crate::gates::{check, keys, outcome, park, review};
+use crate::gates::{build, check, keys, outcome, park, process, review};
 use crate::output::{print, warn};
 use crate::progression::progress;
 use crate::state::types::Gate;
@@ -65,6 +66,12 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     Some(index) => &chapter.steps[index],
     None => chapter,
   };
+  let path = std::path::Path::new("tools.config.json");
+  let builder = match working.check {
+    Check::Build { .. } => Some(build::builder_of(path, &std::fs::read_to_string(path))?),
+    _ => None,
+  };
+  let brief = build::brief(&saga, state.at, working);
   let target = Target {
     entry: state.entry.clone().unwrap_or_default(),
     inner: state.inner.unwrap_or_default(),
@@ -73,10 +80,38 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     whole: pin::entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
   };
   let advanced = target.entry.clone();
-  let (id, launched, _) = outcome::issue(&name, state, Gate::Check, target, &working.check, None)?;
+  let advanced_number = state.at + 1;
+  let gate = if builder.is_some() { Gate::Build } else { Gate::Check };
+  let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None)?;
   drop(guard);
   let pid = launched.pid();
-  let answer = check::run_runner(launched, &working.check);
+  // The builder runs inside the attempt, so every command on its entry refuses until the check after it decides.
+  let built = match &builder {
+    Some(builder) => build::run_builder(builder, brief, &name, &keys::hash_key(&id)),
+    None => Ok(Built::Exited),
+  };
+  let answer = match built {
+    Ok(Built::Exited) if builder.is_some() => {
+      // The attempt reads as a check and names the check's runner again before that runner is released.
+      let guard = store::lock()?;
+      let checking = store::read_state(&name).ok().and_then(|now| progress::with_phase(now, &keys::hash_key(&id), Gate::Check, pid.and_then(process::identity)));
+      let Some(checking) = checking else {
+        drop(guard);
+        check::discard(launched);
+        return Err(format!("step {} changed while the builder ran", advanced_number));
+      };
+      store::write_state(&name, &checking)?;
+      drop(guard);
+      check::run_runner(launched, &working.check)
+    }
+    Ok(Built::Exited) => check::run_runner(launched, &working.check),
+    Ok(Built::Moved) => {
+      check::discard(launched);
+      return Err(format!("step {} changed while the builder ran", advanced_number));
+    }
+    Ok(Built::TimedOut) => Answer::Reject(String::from("builder timed out")),
+    Err(problem) => Answer::Reject(problem),
+  };
 
   let guard = store::lock()?;
   if let Some(pid) = pid {

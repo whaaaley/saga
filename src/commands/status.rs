@@ -1,5 +1,6 @@
 use crate::format::include;
 use crate::format::saga::{Chapter, Check, Entry, Saga};
+use crate::gates::router;
 use crate::output::texts::NO_SAGA;
 use crate::progression::progress;
 use crate::state::types::{Finding, Lifecycle, State};
@@ -46,12 +47,7 @@ pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
 // One line per chapter naming its own gate, held or not.
 pub(crate) fn print_marks(saga: &Saga, name: &str) {
   for (index, chapter) in saga.chapter.iter().enumerate() {
-    let mark = match &chapter.check {
-      _ if chapter.by_user => "user",
-      Check::Verdict {} => "agent",
-      Check::Command { .. } | Check::File { .. } => "command",
-    };
-    println!("{} {} {}", name, index + 1, mark);
+    println!("{} {} {}", name, index + 1, router::gate_name(chapter));
   }
 }
 

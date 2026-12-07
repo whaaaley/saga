@@ -36,6 +36,7 @@ pub(crate) struct ChapterLine {
 pub(crate) enum Mark {
   Check,
   Review,
+  Build,
   User,
 }
 
@@ -43,6 +44,7 @@ pub(crate) fn mark_word(mark: Mark) -> &'static str {
   match mark {
     Mark::Check => "command gate",
     Mark::Review => "agent review gate",
+    Mark::Build => "agent builder gate",
     Mark::User => "user gate",
   }
 }
@@ -208,16 +210,17 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
   }
 }
 
-// Each line of `saga status --marks` is the saga's name, the chapter's number and its gate, `check`, `review` or `user`.
+// Each line of `saga status --marks` is the saga's name, the step's number and its gate's name.
 pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
   let mut marks = Vec::new();
   for line in text.lines() {
     let mut words = line.rsplitn(3, ' ');
     let (Some(mark), Some(number)) = (words.next(), words.next()) else { continue };
     let mark = match mark {
-      "command" => Mark::Check,
-      "agent" => Mark::Review,
-      "user" => Mark::User,
+      "command_succeed" | "file_exists" | "file_updated" => Mark::Check,
+      "agent_review" => Mark::Review,
+      "agent_build" => Mark::Build,
+      "user_review" => Mark::User,
       _ => continue,
     };
     if let Ok(number) = number.parse() {
@@ -583,9 +586,9 @@ mod tests {
 
   #[test]
   fn marks_lines_read_each_gate_by_chapter_number() {
-    let marks = parse_marks("my saga 1 command\nmy saga 2 agent\nmy saga 3 user\nmy saga 4 other\n");
+    let marks = parse_marks("my saga 1 file_updated\nmy saga 2 agent_review\nmy saga 3 agent_build\nmy saga 4 user_review\nmy saga 5 other\n");
 
-    assert_eq!(marks, vec![(1, Mark::Check), (2, Mark::Review), (3, Mark::User)]);
+    assert_eq!(marks, vec![(1, Mark::Check), (2, Mark::Review), (3, Mark::Build), (4, Mark::User)]);
   }
 
   #[test]
@@ -602,7 +605,7 @@ mod tests {
     };
     let marks = Run::Exited {
       code: 1,
-      stdout: String::from("saga 1 command\nsaga 2 agent\n"),
+      stdout: String::from("saga 1 command_succeed\nsaga 2 agent_review\n"),
       stderr: String::new(),
     };
 
@@ -1202,7 +1205,8 @@ mod tests {
 
   #[test]
   fn changed_work_outranks_a_complete_saga() {
-    let shown = view(fixtures::exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), fixtures::exited(0, "complete\n"), fixtures::exited(0, "Saga 1 command\n"));
+    let status = fixtures::exited(0, "Saga\n  passed  1. Write it\ncomplete\n");
+    let shown = view(status, fixtures::exited(0, "complete\n"), fixtures::exited(0, "Saga 1 command_succeed\n"));
 
     assert_eq!(sign_off::sign_off("plan", 7, &shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key, Some("k")), Some(fixtures::accepting_changes()));
   }
@@ -1272,7 +1276,7 @@ mod tests {
 
   #[test]
   fn an_accept_preview_refusing_after_the_saga_read_whole_shows_its_refusal() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
     let refused = Run::Exited {
       code: 2,
       stdout: String::new(),
@@ -1284,7 +1288,7 @@ mod tests {
 
   #[test]
   fn an_edit_saga_accept_refuses_shows_no_buttons() {
-    let shown = fixtures::holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user_review\n");
     let refused = Run::Exited {
       code: 2,
       stdout: String::new(),
@@ -1296,7 +1300,7 @@ mod tests {
 
   #[test]
   fn a_running_saga_with_nothing_held_or_changed_waits_on_no_one() {
-    let shown = view(fixtures::exited(1, "Saga\n  active  1. Write it\n"), fixtures::exited(0, CURRENT), fixtures::exited(1, "Saga 1 command\n"));
+    let shown = view(fixtures::exited(1, "Saga\n  active  1. Write it\n"), fixtures::exited(0, CURRENT), fixtures::exited(1, "Saga 1 command_succeed\n"));
 
     assert_eq!(sign_off::sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k")), None);
   }

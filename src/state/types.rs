@@ -186,6 +186,8 @@ pub(crate) struct Attempt {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Gate {
   Check,
+  // An agent builder gate's attempt, covering the builder's run and then its check.
+  Build,
   Review,
   Retry,
 }

@@ -4,4 +4,4 @@ name = "Demo"
 [[step]]
 goal = "Run saga advance to hold this step for the user's sign-off, then run the work for real as its user would and show the user it working"
 # Why: only the user can say the work does what they asked, so the user signs it off.
-check = { kind = "user" }
+check = { gate = "user_review" }

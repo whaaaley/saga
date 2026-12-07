@@ -4,9 +4,9 @@ name = "Contract"
 [[step]]
 goal = "Write the work into README.md as the contract: what it does, its commands or interface, and its errors"
 # Why: the contract is written into README.md before any code, so the tests follow it.
-check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\" && git status --porcelain -- README.md | grep -q ." }
+check = { gate = "command_succeed", run = "test README.md -nt \"$SAGA_STATE\" && git status --porcelain -- README.md | grep -q ." }
 
 [[step]]
 goal = "Review README.md with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
 # Why: a second reader catches a contract that is vague or leaves an error unstated.
-check = { kind = "agent" }
+check = { gate = "agent_review" }

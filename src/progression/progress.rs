@@ -1,5 +1,5 @@
 use crate::format::saga::{Entry, Saga};
-use crate::state::types::{Active, Attempt, Finding, Held, Identity, Kept, Lifecycle, Passed, Rounds, State, Superseded};
+use crate::state::types::{Active, Attempt, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State, Superseded};
 use crate::trust::pin;
 
 // The most entries active at once, the second opening only beside a review, so the work stays mostly in order.
@@ -72,6 +72,16 @@ pub(crate) fn keep_findings(state: State) -> State {
 pub(crate) fn all_attempts(state: &State) -> Vec<Attempt> {
   let carried = actives(state).into_iter().filter_map(|active| active.running);
   carried.chain(state.detached.iter().cloned()).collect()
+}
+
+// The state with the attempt `hash` names moved to `gate` and run by `runner`, as a build turning to its check, or none
+// once no attempt holds it.
+pub(crate) fn with_phase(state: State, hash: &str, gate: Gate, runner: Option<Identity>) -> Option<State> {
+  let mut list = actives(&state);
+  let found = list.iter_mut().filter_map(|active| active.running.as_mut()).find(|attempt| attempt.hash == hash)?;
+  found.gate = gate;
+  found.runner = runner;
+  Some(with_actives(state, list))
 }
 
 // The state with the attempt `hash` names run by `runner`, wherever the attempt sits, or none once no attempt holds it.

@@ -4,4 +4,4 @@ name = "Refactor sign-off"
 [[step]]
 goal = "Show the user the refactored saga beside the old one and each running saga the change reaches, run saga accept for each only once the user approves it in chat, then run saga advance"
 # Why: accepting the change for running sagas is the user's sign-off, never the agent's.
-check = { kind = "user" }
+check = { gate = "user_review" }

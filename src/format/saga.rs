@@ -84,39 +84,27 @@ pub(crate) struct Entry {
   pub(crate) written: bool,
 }
 
-// A check as written, its kind naming who opens the gate.
+// A check as written, its gate naming who opens it.
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(tag = "gate", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum WrittenCheck {
-  Command {
-    run: String,
-    #[serde(default)]
-    expect: Expect,
-    output: Option<String>,
-  },
-  File {
-    path: String,
-  },
-  // Struct variants, so a field such as `output` on an agent or user check is refused like any unknown field.
-  Agent {},
-  User {},
+  CommandSucceed { run: String, output: Option<String> },
+  FileExists { path: String },
+  FileUpdated { path: String },
+  // Struct variants, so a field such as `output` on a review or sign-off is refused like any unknown field.
+  AgentReview {},
+  AgentBuild { run: String, output: Option<String> },
+  UserReview {},
 }
 
-// A check as saga works it, an agent or user gate both a verdict, the user's marked by its step's `by_user`, so the
-// fingerprint of a saga written before the gates were renamed stays the same.
+// A check as saga works it, an agent review or user review both a verdict, the user's marked by its step's `by_user`.
 #[derive(PartialEq, Clone)]
 pub(crate) enum Check {
-  Command { run: String, expect: Expect, output: Option<String> },
-  File { path: String },
+  Command { run: String, output: Option<String> },
+  Exists { path: String },
+  Updated { path: String },
+  Build { run: String, output: Option<String> },
   Verdict {},
-}
-
-#[derive(Deserialize, Default, PartialEq, Clone)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Expect {
-  #[default]
-  Pass,
-  Fail,
 }
 
 // The number, label and last entry of the milestone holding entry `place`, counted among the saga's milestones.
