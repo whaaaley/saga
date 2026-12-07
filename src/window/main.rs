@@ -3,7 +3,6 @@ use crate::components::band::BandInput;
 use crate::components::pill::Clicked;
 use crate::components::requests::RequestRow;
 use crate::components::scroll::{FADE_SHARE, Scroll};
-use crate::components::shortcuts::Shortcut;
 use crate::components::sign_off::{Pressed, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, Tab, TabBarInput, TabState};
@@ -13,6 +12,9 @@ use crate::detection::Detection;
 use crate::focus::Ringed;
 use crate::go_to::Toward;
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH, TOAST_WARNING_PATH};
+use crate::keybindings::{
+  CloseShortcuts, CloseTab, GoToActive, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp, ToggleSwitcher,
+};
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, ListRow, Placing};
 use crate::parse::{ChapterLine, Label, Mark, View};
@@ -23,7 +25,7 @@ use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MARK_SIZE, 
 use crate::tabs::{Inputs, Lifecycle, Project, SagaTab, SagaTabs};
 use crate::toasts::{TOAST_TOP, ToastKind, Toasts};
 use crate::watch::Wanted;
-use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, KeyBinding, Render, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size, white};
+use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, white};
 
 mod animation;
 mod detection;
@@ -32,6 +34,7 @@ mod fixtures;
 mod focus;
 mod go_to;
 mod icons;
+mod keybindings;
 mod layout;
 mod list_rows;
 mod parse;
@@ -77,57 +80,10 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-actions!(
-  saga,
-  [
-    PreviousTab,
-    NextTab,
-    MoveTabLeft,
-    MoveTabRight,
-    CloseTab,
-    PageDown,
-    PageUp,
-    ToggleSwitcher,
-    SwitcherUp,
-    SwitcherDown,
-    SwitcherPick,
-    ShowShortcuts,
-    CloseShortcuts,
-    OpenSignOff,
-    SignOffFocus,
-    SignOffFocusBack,
-    GoToActive
-  ]
-);
-
 const USAGE: &str = "usage: saga-window [<project>...]";
 
 pub(crate) fn locked() -> Hsla {
   white().opacity(0.5)
-}
-
-fn shortcuts() -> Vec<Shortcut> {
-  let listed = [
-    ("Ctrl+H", "Show the tab to the left"),
-    ("Ctrl+L", "Show the tab to the right"),
-    ("Ctrl+Shift+H", "Move the shown tab left"),
-    ("Ctrl+Shift+L", "Move the shown tab right"),
-    ("Ctrl+W", "Close the shown tab"),
-    ("Ctrl+P", "Show a saga in progress"),
-    ("Ctrl+Enter", "Sign off what waits on you"),
-    ("Ctrl+G", "Go to the active step"),
-    ("Space", "Scroll the list down a page"),
-    ("Shift+Space", "Scroll the list up a page"),
-    ("Ctrl+?", "Show these shortcuts"),
-    ("Esc", "Close this dialog"),
-  ];
-  listed
-    .into_iter()
-    .map(|(keys, action)| Shortcut {
-      keys: String::from(keys),
-      action: String::from(action),
-    })
-    .collect()
 }
 
 fn legend() -> Vec<(AnyElement, String)> {
@@ -1038,7 +994,7 @@ impl Render for SagaWindow {
     }
     shown = shown.relative().child(body).child(self.status_bar());
     if self.showing_shortcuts {
-      shown = shown.child(shortcuts::shortcuts_dialog(shortcuts(), legend()));
+      shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), legend()));
     }
     if let Some(selected) = self.switcher {
       let rows = tabs::switcher_rows(&self.listing)
@@ -1296,31 +1252,7 @@ fn main() {
       eprintln!("cannot load Inter: {}", error);
     }
     cx.on_window_closed(|cx, _| cx.quit()).detach();
-    cx.bind_keys([
-      KeyBinding::new("ctrl-h", PreviousTab, None),
-      KeyBinding::new("ctrl-l", NextTab, None),
-      KeyBinding::new("ctrl-shift-h", MoveTabLeft, None),
-      KeyBinding::new("ctrl-shift-l", MoveTabRight, None),
-      // A desktop that turns Ctrl+H and Ctrl+L into tab keys for every app sends these instead, so both reach the tabs.
-      KeyBinding::new("ctrl-pageup", PreviousTab, None),
-      KeyBinding::new("ctrl-pagedown", NextTab, None),
-      KeyBinding::new("ctrl-shift-pageup", MoveTabLeft, None),
-      KeyBinding::new("ctrl-shift-pagedown", MoveTabRight, None),
-      KeyBinding::new("ctrl-w", CloseTab, None),
-      KeyBinding::new("ctrl-p", ToggleSwitcher, None),
-      KeyBinding::new("up", SwitcherUp, None),
-      KeyBinding::new("down", SwitcherDown, None),
-      KeyBinding::new("enter", SwitcherPick, None),
-      KeyBinding::new("space", PageDown, None),
-      KeyBinding::new("shift-space", PageUp, None),
-      KeyBinding::new("ctrl-?", ShowShortcuts, None),
-      KeyBinding::new("ctrl-shift-/", ShowShortcuts, None),
-      KeyBinding::new("escape", CloseShortcuts, None),
-      KeyBinding::new("ctrl-enter", OpenSignOff, None),
-      KeyBinding::new("tab", SignOffFocus, None),
-      KeyBinding::new("shift-tab", SignOffFocusBack, None),
-      KeyBinding::new("ctrl-g", GoToActive, None),
-    ]);
+    cx.bind_keys(keybindings::bindings());
     let options = WindowOptions {
       window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(720.), px(760.)), cx))),
       ..WindowOptions::default()
@@ -1490,6 +1422,6 @@ mod tests {
 
   #[test]
   fn the_shortcuts_dialog_lists_ctrl_enter() {
-    assert!(shortcuts().iter().any(|shortcut| shortcut.keys == "Ctrl+Enter"));
+    assert!(keybindings::shortcuts().iter().any(|shortcut| shortcut.keys == "Ctrl+Enter"));
   }
 }
