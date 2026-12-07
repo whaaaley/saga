@@ -1,4 +1,4 @@
-use crate::*;
+use serde::Deserialize;
 
 // Deeper includes than this are refused rather than risking the stack.
 pub(crate) const INCLUDE_DEPTH: usize = 64;

@@ -1,4 +1,6 @@
-use crate::*;
+use crate::Outcome;
+use std::path::PathBuf;
+use std::process::Command;
 
 // Runs the saga-window beside this executable, or else the one on the PATH, and exits as it does.
 pub(crate) fn window(projects: Vec<String>) -> Outcome {

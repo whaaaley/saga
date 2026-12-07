@@ -1,4 +1,4 @@
-use gpui::{AnyElement, App, AssetSource, Bounds, Context, FocusHandle, FontFeatures, Hsla, IntoElement, KeyBinding, Render, SharedString, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size, white};
+use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, KeyBinding, Render, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size, white};
 
 mod animation;
 mod detection;
@@ -72,20 +72,17 @@ pub(crate) use detection::{Detection, read_decided};
 pub(crate) use focus::{Ringed, drawn_pairs, focus_order, ring_kept, ring_moved};
 pub(crate) use go_to::{Toward, pill_label, pill_toward};
 pub(crate) use list_rows::{LazyList, ListRow, Placing, buttons_item, list_rows, placing, rows_list};
-pub(crate) use serde::{Deserialize, Serialize};
-pub(crate) use std::borrow::Cow;
-pub(crate) use std::collections::{HashMap, HashSet};
-pub(crate) use std::env;
-pub(crate) use std::fs;
-pub(crate) use std::io::{ErrorKind, Read, Write};
-pub(crate) use std::os::unix::ffi::OsStrExt;
-pub(crate) use std::os::unix::fs::FileTypeExt;
-pub(crate) use std::os::unix::net::{UnixListener, UnixStream};
-pub(crate) use std::path::{Path, PathBuf};
-pub(crate) use std::process::{Command, Stdio, exit};
-pub(crate) use std::rc::Rc;
-pub(crate) use std::sync::{Arc, mpsc};
-pub(crate) use std::time::Duration;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::env;
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::exit;
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::Duration;
 
 actions!(
   saga,
@@ -684,7 +681,7 @@ impl SagaWindow {
 
   // Whether a tab or the open switcher shows a spinner, the only time the shared timer needs a frame.
   fn animates(&self) -> bool {
-    let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tab_state(&project.view)), None | Some(TabState::Running));
+    let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tab_state(project.view.as_ref())), None | Some(TabState::Running));
     let switching = self.switcher.is_some() && !switcher_rows(&self.listing).is_empty();
     switching || self.tabs.tabs.iter().any(running)
   }
@@ -694,7 +691,7 @@ impl SagaWindow {
     for tab in self.tabs.tabs.clone() {
       let state = match self.states.get(&tab) {
         _ if rings(&self.notices, &tab) => TabState::Bell,
-        Some(project) => tab_state(&project.view),
+        Some(project) => tab_state(project.view.as_ref()),
         None => TabState::Running,
       };
       let (name, detail) = saga_tab(&tab.saga, &tab.project, self.watching.len());
@@ -1112,7 +1109,7 @@ fn row_of(rows: &[ListRow], index: usize) -> usize {
 
 // Whether a poll moves the list: at once for a first draw, a restart or a saga back from an error,
 // and smoothly when the active chapter, the chapter count or the row to center changed.
-fn placement(before: &Option<View>, after: &View) -> Option<bool> {
+fn placement(before: Option<&View>, after: &View) -> Option<bool> {
   let Some(before) = before else { return Some(false) };
   if restarted(before, after) {
     return Some(false);
@@ -1225,7 +1222,7 @@ impl SagaWindow {
       if !self.busy.contains_key(&tab) {
         state.failure = None;
       }
-      let moved = if Some(tab.clone()) == shown { placement(&state.view, &view) } else { None };
+      let moved = if Some(tab.clone()) == shown { placement(state.view.as_ref(), &view) } else { None };
       if let Some(smooth) = moved {
         self.place = Some(smooth);
       }

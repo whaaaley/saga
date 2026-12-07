@@ -1,4 +1,9 @@
-use crate::*;
+use crate::{
+  HeardPoll, Polled, Run, RunKey, SignOff, SignOffs, TabState, USAGE, View, declares_current_version, events_read, held_request, holds_current_saga, inputs_after, output, previewed, project_requests, row_sign_offs, run, saga_request,
+  shown, sign_off, view,
+};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
   if args.is_empty() {
@@ -204,7 +209,7 @@ pub(crate) fn closed(tabs: &SagaTabs, index: usize) -> SagaTabs {
   left
 }
 
-pub(crate) fn tab_state(view: &Option<View>) -> TabState {
+pub(crate) fn tab_state(view: Option<&View>) -> TabState {
   match view {
     Some(View::Saga { complete: true, .. }) => TabState::Complete,
     Some(View::Refused(_)) | Some(View::NotFound) => TabState::Problem,
@@ -319,7 +324,9 @@ pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::*;
+  use crate::fixtures::{HOLDING_STATUS, left, listing, listing_of, names, plan_run, pressed_tab, seen, tab, tab_set, tabs, two_polls};
+  use crate::{Notices, Seen, acknowledged, notice_polls, noticed, parse_status, registry_under, restart_arguments, rings};
+  use std::env;
 
   #[test]
   fn a_project_holding_no_current_saga_polls_as_an_empty_listing() {
@@ -353,7 +360,7 @@ mod tests {
   fn the_replacement_is_given_every_watched_project_in_order() {
     let projects = vec![std::path::PathBuf::from("/a"), std::path::PathBuf::from("/b c")];
 
-    assert_eq!(super::restart_arguments(&projects), vec![std::ffi::OsString::from("/a"), std::ffi::OsString::from("/b c")]);
+    assert_eq!(restart_arguments(&projects), vec![std::ffi::OsString::from("/a"), std::ffi::OsString::from("/b c")]);
   }
 
   #[test]

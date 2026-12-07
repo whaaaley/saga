@@ -1,4 +1,6 @@
-use crate::*;
+use crate::Identity;
+use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn now_millis() -> u64 {
   SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()

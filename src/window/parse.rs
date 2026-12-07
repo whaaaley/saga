@@ -1,4 +1,6 @@
-use crate::*;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Label {
@@ -510,11 +512,15 @@ pub(crate) fn active_mark(status: &Status, complete: bool) -> Option<Mark> {
 mod tests {
   use super::*;
   use crate::components::header::segment_gaps;
-  use crate::fixtures::*;
+  use crate::fixtures::{
+    AT_2, AT_3, CHANGED_PREVIEW, CURRENT, GROUPED, HELD_CURRENT, NOTHING_CHANGED, ON_2, ON_3, ROUNDS_STATUS, STATUS, accepting_changes, chapter, exited, held_view, holding, key, listed_saga, polled, tab, tabs, unmarked,
+  };
+  use crate::{Lifecycle, band, button_failure, centered_line, failed_views, listed, placement, previewed, sign_off, socket_path, still_closed};
+  use std::env;
 
   #[test]
   fn list_lines_read_as_each_saga_and_its_state() {
-    let found = super::listed("one complete run 1\nplan in progress run 1\n");
+    let found = listed("one complete run 1\nplan in progress run 1\n");
 
     assert_eq!(found, vec![listed_saga("one", true), listed_saga("plan", false)]);
   }
@@ -1143,7 +1149,7 @@ mod tests {
     let before = held_view(vec![chapter(Label::Held, 0), chapter(Label::Held, 0)]);
     let after = held_view(vec![chapter(Label::Passed, 0), chapter(Label::Held, 0)]);
 
-    assert_eq!(placement(&Some(before), &after), Some(true));
+    assert_eq!(placement(Some(&before), &after), Some(true));
   }
 
   #[test]

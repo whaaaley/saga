@@ -1,4 +1,5 @@
-use crate::*;
+use crate::{Finding, Outcome, Saga, State, load, lock, pick, print_guide, record, refuse_running, refuse_selector, refuse_waiting, select, write_state};
+use std::fs;
 
 // The active step's open finding `number`, under the state lock the returned guard holds, for a resolve or a decline.
 pub(crate) fn open_finding(chosen: Option<String>, selector: Option<&str>, number: &str) -> Result<(fs::File, String, Saga, State, usize), String> {

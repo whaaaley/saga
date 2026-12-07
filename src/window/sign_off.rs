@@ -1,4 +1,8 @@
-use crate::*;
+use crate::{Current, Filed, Label, Run, SagaTab, StepLabel, View};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize) -> Vec<(String, String)> {
   let Some(current) = current else {
@@ -428,7 +432,8 @@ pub(crate) fn request_title(tool: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::*;
+  use crate::fixtures::{CHANGED_PREVIEW, HELD_CURRENT, NOTHING_CHANGED, accepting_changes, args, exited, exited_busy, failed_run, held_only, holding, key, no_key, pressed_tab, review_sign_off, socket_folder, standing, tab};
+  use crate::{parse_current, view, watched};
 
   fn pair(waiting: Waiting) -> SignOff {
     SignOff {
