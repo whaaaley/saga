@@ -186,6 +186,7 @@ pub(crate) struct StripRow {
 // any watched project, which has nowhere else to be pressed.
 pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab], shown: &Path) -> Vec<StripRow> {
   let has_tab = |project: &Path, saga: &str| known.iter().any(|tab| tab.project == project && tab.saga == saga);
+  let tabless = |project: &Path| !known.iter().any(|tab| tab.project == project);
   let mut others = Vec::new();
   let mut drops = Vec::new();
   for (project, filed) in requests {
@@ -195,7 +196,7 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab], 
         filed: request.clone(),
         labels,
       };
-      if request.tool != "saga" && project == shown {
+      if request.tool != "saga" && (project == shown || tabless(project)) {
         others.push(row(("Reject", "Accept")));
       } else if request.tool == "saga" && request.kind == "drop" && !has_tab(project, &request.saga) && started(project, &request.saga) {
         drops.push(row(("Keep", "Drop")));
@@ -349,10 +350,10 @@ mod tests {
   }
 
   #[test]
-  fn the_strip_lists_another_tools_request_only_in_the_shown_project() {
+  fn the_strip_lists_another_tools_request_only_in_the_shown_project_among_those_with_tabs() {
     let requests = vec![(PathBuf::from("/a"), vec![filed("parity", "answer-changed", "")]), (PathBuf::from("/b"), vec![filed("parity", "answer-changed", "")])];
 
-    let rows = strip_rows(&requests, &[], Path::new("/a"));
+    let rows = strip_rows(&requests, &[tab("/a", "plan"), tab("/b", "build")], Path::new("/a"));
 
     let projects: Vec<PathBuf> = rows.iter().map(|row| row.project.clone()).collect();
     assert_eq!(projects, vec![PathBuf::from("/a")]);
@@ -420,6 +421,15 @@ mod tests {
     let rows = strip_rows(&requests, &[tab("/a", "open"), tab("/a", "shut")], Path::new("/a"));
 
     assert!(rows.is_empty(), "{:?}", rows);
+  }
+
+  #[test]
+  fn the_strip_lists_another_tools_request_from_a_watched_project_with_no_saga() {
+    let requests = vec![(PathBuf::from("/b"), vec![filed("parity", "sign-off", "")])];
+
+    let rows = strip_rows(&requests, &[tab("/a", "plan")], Path::new("/a"));
+
+    assert_eq!(rows.len(), 1, "{:?}", rows);
   }
 
   #[test]
