@@ -113,6 +113,11 @@ impl Scroll {
     }
   }
 
+  // Where the list comes to rest: a glide's end while one runs, else where it is.
+  pub fn landing(&self) -> f32 {
+    self.glide.get().map_or_else(|| self.scrolled(), |glide| glide.to)
+  }
+
   pub fn jump(&self, distance: f32) {
     self.glide.set(None);
     self.set(distance);

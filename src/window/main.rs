@@ -2,7 +2,7 @@ use crate::animation::ANIMATION_STEP;
 use crate::components::band::BandInput;
 use crate::components::pill::Clicked;
 use crate::components::requests::RequestRow;
-use crate::components::scroll::{FADE_SHARE, Scroll};
+use crate::components::scroll::Scroll;
 use crate::components::sign_off::{Pressed, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, Tab, TabBarInput, TabState};
@@ -302,7 +302,8 @@ impl SagaWindow {
     let view = list.view();
     let height = f32::from(view.size.height);
     let measured = list.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
-    if measured.is_some_and(|(top, size)| top >= height * FADE_SHARE && top + size <= height) {
+    let (scrolled, landing) = (list.scrolled(), list.landing());
+    if measured.is_some_and(|(top, size)| list_rows::shown_at_rest(list_rows::RowSpot { top, size, view: height, scrolled, landing })) {
       return;
     }
     self.placing_item = Some(target);
