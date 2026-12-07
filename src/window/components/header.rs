@@ -3,7 +3,7 @@
 use crate::parse::{ChapterLine, Label, Status};
 use crate::style::{AMBER, BLUE, GREEN, GROUP_GAP, INSET, LINE, MUTED, PULSE_LOW, RED, SEGMENT_GAP, TEXT};
 use crate::{animation, parse};
-use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, ease_in_out, px, relative, rgb};
+use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, relative, rgb};
 
 fn mix(low: u32, high: u32, amount: f32) -> Rgba {
   let (low, high) = (rgb(low), rgb(high));
@@ -23,11 +23,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       (false, Label::Passed) => bar.bg(rgb(BLUE)).into_any_element(),
       (false, Label::Held) => bar.bg(rgb(AMBER)).into_any_element(),
       (false, Label::Locked | Label::Superseded | Label::Blocked | Label::Dropped) => bar.bg(rgb(LINE)).into_any_element(),
-      (false, Label::Active) => {
-        let turn = animation::pulse_turn(animation::animation_step());
-        let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
-        bar.bg(mix(PULSE_LOW, BLUE, ease_in_out(rise))).into_any_element()
-      }
+      (false, Label::Active) => bar.bg(mix(PULSE_LOW, BLUE, animation::pulse_level(animation::animation_step()))).into_any_element(),
     }
   };
   let tick = |color: u32| div().flex_none().w(px(2.)).h(px(14.)).rounded_full().bg(rgb(color));
