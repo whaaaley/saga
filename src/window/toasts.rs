@@ -5,7 +5,7 @@ use crate::tabs::{Lifecycle, SagaTab};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-// How long a done toast shows before it fades, while every other toast stays until closed.
+// How long a toast shows before it fades, unless its close button takes it sooner.
 pub(crate) const TOAST_FADE: Duration = Duration::from_secs(6);
 
 // How far below the top of the saga's body the toasts start, clear of its header and progress bar.
@@ -100,10 +100,14 @@ impl Toasts {
     self.showing.retain(|(shown, _, _)| *shown != id);
   }
 
-  // Drops each fading toast shown `TOAST_FADE` or longer before `now`.
+  // Drops each toast shown `TOAST_FADE` or longer before `now`.
   pub(crate) fn expire(&mut self, now: Instant) {
-    let fades = |kind: ToastKind| matches!(kind, ToastKind::ChapterDone | ToastKind::SagaComplete);
-    self.showing.retain(|(_, toast, shown)| !fades(toast.kind) || now.duration_since(*shown) < TOAST_FADE);
+    self.showing.retain(|(_, _, shown)| now.duration_since(*shown) < TOAST_FADE);
+  }
+
+  // When the oldest toast showing fades, so an idle window wakes to take it down.
+  pub(crate) fn next_fade(&self) -> Option<Instant> {
+    self.showing.iter().map(|(_, _, shown)| *shown + TOAST_FADE).min()
   }
 }
 
@@ -363,6 +367,21 @@ mod tests {
     assert_eq!((before_fade, toasts.showing.len()), (1, 0));
   }
 
+  #[test]
+  fn the_next_fade_is_the_oldest_toasts() {
+    let mut toasts = Toasts::default();
+    let first = Instant::now();
+    toasts.push(of_kind(ToastKind::Waiting), first);
+    toasts.push(of_kind(ToastKind::Failed), first + Duration::from_secs(2));
+
+    assert_eq!(toasts.next_fade(), Some(first + TOAST_FADE));
+  }
+
+  #[test]
+  fn no_toast_showing_needs_no_wake() {
+    assert_eq!(Toasts::default().next_fade(), None);
+  }
+
   fn of_kind(kind: ToastKind) -> Toast {
     Toast {
       kind,
@@ -384,16 +403,17 @@ mod tests {
   }
 
   #[test]
-  fn failed_outside_and_waiting_toasts_never_fade() {
+  fn failed_outside_and_waiting_toasts_fade_at_toast_fade() {
     let mut toasts = Toasts::default();
     let shown = Instant::now();
     for kind in [ToastKind::Failed, ToastKind::Outside, ToastKind::Waiting] {
       toasts.push(of_kind(kind), shown);
     }
 
-    toasts.expire(shown + TOAST_FADE * 10);
+    toasts.expire(shown + TOAST_FADE - Duration::from_millis(1));
+    let before_fade = toasts.showing.len();
+    toasts.expire(shown + TOAST_FADE);
 
-    let kept: Vec<ToastKind> = toasts.showing.iter().map(|(_, toast, _)| toast.kind).collect();
-    assert_eq!(kept, vec![ToastKind::Waiting, ToastKind::Outside, ToastKind::Failed]);
+    assert_eq!((before_fade, toasts.showing.len()), (3, 0));
   }
 }

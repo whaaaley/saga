@@ -152,6 +152,8 @@ struct SagaWindow {
   // Each decided record written since the window watched that no press of the window made, by project.
   not_from_window: HashMap<PathBuf, Vec<String>>,
   toasts: Toasts,
+  // The fade the window has a timer set for, so each render sets at most one.
+  toast_wake: Option<std::time::Instant>,
 }
 
 // A sign-off dialog's title, lines, two labels and whether it can be refused.
@@ -990,6 +992,15 @@ impl Render for SagaWindow {
       shown = shown.child(strip);
     }
     self.toasts.expire(std::time::Instant::now());
+    let fade = self.toasts.next_fade();
+    if let Some(at) = fade.filter(|at| self.toast_wake != Some(*at)) {
+      cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(at.saturating_duration_since(std::time::Instant::now())).await;
+        let _ = this.update(cx, |_, cx| cx.notify());
+      })
+      .detach();
+    }
+    self.toast_wake = fade;
     let mut body = div().relative().flex_1().min_h_0().flex().flex_col().child(self.body(cx));
     if !self.toasts.showing.is_empty() {
       body = body.child(self.toast_stack(cx));
@@ -1400,6 +1411,7 @@ fn main() {
           baselined: HashSet::new(),
           not_from_window: HashMap::new(),
           toasts: Toasts::default(),
+          toast_wake: None,
         }
       })
     });
