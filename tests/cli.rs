@@ -2824,6 +2824,24 @@ mod reorganize {
   }
 
   #[test]
+  fn a_label_keeps_a_file_written_for_the_active_step_newer_than_the_state() {
+    let project = Project::new();
+    let fresh = "version = 1\nname = \"Fresh\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"command\", run = \"test done -nt \\\"$SAGA_STATE\\\"\" }\n\n[[step]]\ngoal = \"Then this\"\ncheck = { kind = \"file\", path = \"then\" }\n";
+    project.write("sagas/fresh.toml", fresh);
+    project.saga(&["start", "fresh"]);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    project.write("done", "");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(project.saga(&["label", "1", "now"]).code, 0);
+    assert_eq!(project.saga(&["add", "--after", "1", "{ goal = \"Later\", check = { kind = \"file\", path = \"later\" } }"]).code, 0);
+    assert_eq!(project.saga(&["move", "3", "--before", "2"]).code, 0);
+
+    project.saga(&["advance"]);
+
+    assert!(status_line(&project, 1).starts_with("  passed "), "{}", project.saga(&["status"]).text);
+  }
+
+  #[test]
   fn label_sets_and_removes_a_chapter() {
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
