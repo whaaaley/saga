@@ -39,13 +39,12 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
     bar = bar.child(div().w(px(40.)).h(px(6.)).rounded_full().bg(rgb(BLUE))).child(div().w(px(GROUP_GAP))).child(tick(BLUE));
   }
   for (index, chapter) in status.chapters.iter().enumerate().skip(fold) {
-    if chapter.label == Label::Dropped {
-      continue;
+    if chapter.label != Label::Dropped {
+      if index > 0 {
+        bar = bar.child(div().w(px(gaps[index - 1])));
+      }
+      bar = bar.child(segment(chapter));
     }
-    if index > 0 {
-      bar = bar.child(div().w(px(gaps[index - 1])));
-    }
-    bar = bar.child(segment(chapter));
     if let Some(passed) = ends.get(&index) {
       bar = bar.child(div().w(px(GROUP_GAP))).child(tick(if *passed { BLUE } else { TEXT }));
     }
@@ -53,26 +52,10 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
   bar
 }
 
-// The index of each milestone chapter's last segment, with whether every step of that chapter has passed.
+// The index of each milestone's last segment, with whether its last step has passed, which passes the milestone.
 pub fn milestone_ends(status: &Status) -> std::collections::HashMap<usize, bool> {
-  let mut ends = std::collections::HashMap::new();
-  let mut current: Option<(usize, usize)> = None;
-  let close = |current: Option<(usize, usize)>, end: usize, ends: &mut std::collections::HashMap<usize, bool>| {
-    if let Some((number, start)) = current
-      && status.milestones.contains(&number)
-    {
-      let passed = status.chapters[start..end].iter().all(|chapter| matches!(chapter.label, Label::Passed | Label::Dropped));
-      ends.insert(end - 1, passed);
-    }
-  };
-  for (index, chapter) in status.chapters.iter().enumerate() {
-    if let Some((number, _, _)) = &chapter.group {
-      close(current, index, &mut ends);
-      current = Some((*number, index));
-    }
-  }
-  close(current, status.chapters.len(), &mut ends);
-  ends
+  let finished = |index: usize| matches!(status.chapters[index].label, Label::Passed | Label::Dropped);
+  status.milestones.iter().map(|&last| (last, finished(last))).collect()
 }
 
 // How many leading segments fold into one passed block: those before the latest passed milestone's tick, only while
@@ -133,7 +116,8 @@ pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiti
 mod tests {
   use super::*;
 
-  const RELEASED: &str = "Plan\nchapter 1: Build\n  passed  1. Build it\nmilestone 2: Release\n  passed  2. Ship it\nchapter 3: Next\n  active  3. Grow it\nmilestone 4: Again\n  locked  4. Ship again\n";
+  const RELEASED: &str =
+    "Plan\nmilestone 1: Release\nchapter 1: Build\n  passed  1. Build it\nchapter 2: Ship\n  passed  2. Ship it\nmilestone 2: Again\nchapter 3: Next\n  active  3. Grow it\nchapter 4: Ship again\n  locked  4. Ship again\n";
 
   #[test]
   fn the_segments_through_a_passed_milestone_fold() {

@@ -110,6 +110,7 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
   let waits = progress::waiting(saga, state);
   let list = progress::actives(state);
   let mut labeled = 0;
+  let mut milestones = 0;
   if state.waiting {
     println!("{}: waits for the user to begin it", saga.name);
   } else {
@@ -119,10 +120,13 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
     let active = list.iter().find(|active| active.entry == entry.id);
     let blocked = progress::is_blocked(state, entry, &waits[place]);
     let focused = active.map(|found| progress::focus(saga, state.clone(), &found.entry));
+    if let Some(label) = &entry.milestone {
+      milestones += 1;
+      println!("milestone {}: {}", milestones, label);
+    }
     if let Some(group) = &entry.group {
       labeled += 1;
-      let kind = if entry.milestone { "milestone" } else { "chapter" };
-      println!("{} {}: {}", kind, labeled, group);
+      println!("chapter {}: {}", labeled, group);
     }
     for (index, chapter) in saga.chapter.iter().enumerate().skip(entry.first).take(entry.count) {
       if let Some(dropped) = state.dropped.iter().find(|dropped| dropped.id == entry.id) {

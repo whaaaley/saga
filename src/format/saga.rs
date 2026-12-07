@@ -29,8 +29,9 @@ pub(crate) struct Texts {
 pub(crate) struct ChapterEntry {
   pub(crate) id: Option<String>,
   pub(crate) label: Option<String>,
-  #[serde(default)]
-  pub(crate) milestone: bool,
+  // A label here makes the entry a milestone, which holds the entries after it; the old `true` flag reads too, so it
+  // is refused by name.
+  pub(crate) milestone: Option<toml::Value>,
   pub(crate) goal: Option<String>,
   pub(crate) check: Option<WrittenCheck>,
   pub(crate) saga: Option<String>,
@@ -74,8 +75,8 @@ pub(crate) struct Entry {
   pub(crate) first: usize,
   pub(crate) count: usize,
   pub(crate) group: Option<String>,
-  // Whether its labeled chapter is a milestone, such as a release, which the bar marks with a tick.
-  pub(crate) milestone: bool,
+  // The label of the milestone this entry starts, such as a release, which holds it and the entries up to the next one.
+  pub(crate) milestone: Option<String>,
   // The id of an earlier entry whose held chapters this entry's passing supersedes.
   pub(crate) resolves: Option<String>,
   // The entries this one needs: its written `needs`, or else the entry before it, which a hold never blocks.
@@ -116,4 +117,13 @@ pub(crate) enum Expect {
   #[default]
   Pass,
   Fail,
+}
+
+// The number, label and last entry of the milestone holding entry `place`, counted among the saga's milestones.
+pub(crate) fn milestone_of(saga: &Saga, place: usize) -> Option<(usize, &str, usize)> {
+  let start = saga.entries[..=place].iter().rposition(|entry| entry.milestone.is_some())?;
+  let number = saga.entries[..=start].iter().filter(|entry| entry.milestone.is_some()).count();
+  let next = saga.entries[start + 1..].iter().position(|entry| entry.milestone.is_some()).map_or(saga.entries.len(), |gap| start + 1 + gap);
+  let label = saga.entries[start].milestone.as_deref().unwrap_or_default();
+  Some((number, label, next - 1))
 }

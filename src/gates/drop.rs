@@ -453,9 +453,13 @@ fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> O
     request::retire_slot(name, &keys::held_slot(held));
   }
   let before = state.held.iter().filter(|held| !ids.contains(&held.id)).count();
+  // A milestone whose last entry already passed reported its pass then, so only a drop that finishes it reports one.
+  let finished = |id: &str| progress::is_worked_past(&state, id) && !state.held.iter().any(|held| held.id == id) || progress::is_dropped(&state, id);
+  let finishing: Vec<usize> = places.iter().copied().filter(|&place| !finished(&saga.entries[place].id)).collect();
   let (dropped, held_steps) = dropping::drop_entries(&saga, state, &ids, reason);
   let (next, published) = keys::publish_new_holds(name, &saga, dropped, before);
   let mut events = vec![format!("Chapter {} dropped: {}", number, reason)];
+  events.extend(finishing.iter().filter_map(|&place| history::milestone_passed(&saga, place)));
   events.extend(keys::held_events(&held_steps));
   history::record(&events);
   store::write_state(name, &next)?;
