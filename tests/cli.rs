@@ -13160,3 +13160,184 @@ mod decline {
     assert!(!brief.contains("declined"), "{}", brief);
   }
 }
+
+mod building {
+  use super::*;
+
+  const FILE_THEN_REVIEW: &str = "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\n";
+
+  fn status_line(project: &Project, saga: &str, number: usize) -> String {
+    let text = project.saga(&["status", "--saga", saga]).text;
+    let wanted = format!(" {}. ", number);
+    String::from(text.lines().find(|line| line.starts_with("  ") && line.contains(&wanted)).unwrap_or(""))
+  }
+
+  fn with_builder(builder: &str) -> Project {
+    let project = Project::new();
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/built.toml", FILE_THEN_REVIEW);
+    project.saga(&["start", "built"]);
+    project
+  }
+
+  #[test]
+  fn a_build_whose_builder_writes_what_the_check_needs_passes_the_step() {
+    let project = with_builder("cat > .brief; touch done.txt");
+
+    let run = project.saga(&["build"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(status_line(&project, "built", 1).starts_with("  passed "), "{}", run.text);
+  }
+
+  #[test]
+  fn a_build_whose_builder_leaves_the_check_failing_does_not_pass_the_step() {
+    let project = with_builder("cat > /dev/null");
+
+    let run = project.saga(&["build"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(status_line(&project, "built", 1).starts_with("  active "), "{}", run.text);
+  }
+
+  #[test]
+  fn a_builder_that_exits_non_zero_still_has_its_check_decide() {
+    let project = with_builder("cat > /dev/null; touch done.txt; exit 1");
+
+    let run = project.saga(&["build"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn the_builder_reads_the_step_goal_and_check_on_its_input() {
+    let project = with_builder("cat > .brief; touch done.txt");
+
+    project.saga(&["build"]);
+
+    let brief = project.read(".brief");
+    assert!(brief.contains("Write the file"), "{}", brief);
+    assert!(brief.contains("done.txt"), "{}", brief);
+  }
+
+  #[test]
+  fn the_builder_runs_with_its_session_folder_set() {
+    let project = with_builder("cat > /dev/null; printf '%s' \"$SAGA_BUILD_DIR\" > .dir; touch done.txt");
+
+    project.saga(&["build"]);
+
+    assert!(project.read(".dir").ends_with(".saga/build/built/"), "{}", project.read(".dir"));
+  }
+
+  #[test]
+  fn a_build_on_an_agent_review_gate_is_refused() {
+    let project = with_builder("cat > /dev/null; touch done.txt");
+    project.write("done.txt", "");
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["build"]);
+
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("step 2 is a review or sign-off, so no builder takes it"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_build_during_a_rejected_review_runs_its_fix_and_leaves_the_review_unpassed() {
+    let project = with_builder("cat > /dev/null; touch fixed.txt");
+    project.write("chapters/fix.toml", "version = 1\nname = \"Fix\"\n\n[[step]]\ngoal = \"Write the fix\"\ncheck = { kind = \"file\", path = \"fixed.txt\" }\n");
+    project.write("sagas/fixing.toml", "version = 1\nname = \"Fixing\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\non_dirty = \"fix\"\n");
+    project.saga(&["start", "fixing"]);
+    project.write(".answer", "reject\n1. too long");
+    project.saga(&["review", "--saga", "fixing"]);
+
+    let run = project.saga(&["build", "--saga", "fixing"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.root.join("fixed.txt").exists(), "{}", run.text);
+    let current = project.saga(&["current", "--saga", "fixing"]).text;
+    assert!(!current.contains("fix 1 of 1"), "{}", current);
+    assert!(current.contains("finding: 1. too long (open)"), "{}", current);
+    assert!(status_line(&project, "fixing", 1).starts_with("  active "), "{}", run.text);
+  }
+
+  #[test]
+  fn a_build_whose_step_moved_on_while_the_builder_ran_runs_no_check() {
+    let saga = env!("CARGO_BIN_EXE_saga");
+    let project = with_builder(&format!("cat > /dev/null; touch done.txt; '{}' advance > /dev/null", saga));
+
+    let run = project.saga(&["build"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("not yet: step 1 changed while the builder ran"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_build_whose_step_was_renumbered_while_the_builder_ran_passes_that_step() {
+    let saga = env!("CARGO_BIN_EXE_saga");
+    let added = "{ goal = \\\"Write x\\\", check = { kind = \\\"file\\\", path = \\\"x\\\" }, needs = [] }";
+    let project = with_builder(&format!("cat > /dev/null; touch done.txt; '{}' add --before 1 \"{}\" > /dev/null", saga, added));
+    project.write("sagas/built.toml", &FILE_THEN_REVIEW.replace("[[step]]\ngoal = \"Write the file\"", "[[step]]\nneeds = []\ngoal = \"Write the file\""));
+
+    let run = project.saga(&["build"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(status_line(&project, "built", 2).starts_with("  passed "), "{}", project.saga(&["status", "--saga", "built"]).text);
+  }
+
+  #[test]
+  fn a_build_whose_fix_moved_on_while_the_builder_ran_runs_no_check() {
+    let saga = env!("CARGO_BIN_EXE_saga");
+    let project = with_builder(&format!("cat > /dev/null; touch fixed.txt; '{}' advance --saga fixing > /dev/null; touch second.txt", saga));
+    project.write(
+      "chapters/fix.toml",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\ngoal = \"Write the fix\"\ncheck = { kind = \"file\", path = \"fixed.txt\" }\n\n[[step]]\ngoal = \"Write the second\"\ncheck = { kind = \"file\", path = \"second.txt\" }\n",
+    );
+    project.write("sagas/fixing.toml", "version = 1\nname = \"Fixing\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { kind = \"agent\" }\non_dirty = \"fix\"\n");
+    project.saga(&["start", "fixing"]);
+    project.write(".answer", "reject\n1. too long");
+    project.saga(&["review", "--saga", "fixing"]);
+
+    let run = project.saga(&["build", "--saga", "fixing"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(project.saga(&["current", "--saga", "fixing"]).text.contains("fix 2 of 2"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_build_on_a_complete_saga_is_refused_before_the_builder_runs() {
+    let project = with_builder("cat > /dev/null; touch .ran");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n");
+    project.saga(&["start", "one"]);
+    project.write("done.txt", "");
+    project.saga(&["advance", "--saga", "one"]);
+
+    let run = project.saga(&["build", "--saga", "one"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(!project.root.join(".ran").exists(), "{}", run.text);
+  }
+
+  #[test]
+  fn a_build_with_no_builder_set_is_refused() {
+    let project = Project::new();
+    project.write("sagas/built.toml", FILE_THEN_REVIEW);
+    project.saga(&["start", "built"]);
+
+    let run = project.saga(&["build"]);
+
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("no agent build set: add saga.agent_build to"), "{}", run.text);
+  }
+
+  #[test]
+  fn changing_the_builder_mid_run_needs_no_accept() {
+    let project = with_builder("cat > /dev/null");
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": "cat > /dev/null; touch done.txt" } });
+    project.write("tools.config.json", &config.to_string());
+
+    let run = project.saga(&["build"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+}

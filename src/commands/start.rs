@@ -68,6 +68,7 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   }
   // A new run starts its reviewer on a fresh session.
   let _ = fs::remove_dir_all(Path::new(".saga/review").join(&name));
+  let _ = fs::remove_dir_all(Path::new(".saga/build").join(&name));
   // A new run supersedes any kept run's restore request, which could no longer restore over it.
   keys::retire_restore_key(&name);
   // The begin key goes out before the state naming the run, so a waiting run always has a key the user can press.
