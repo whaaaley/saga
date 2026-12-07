@@ -15,9 +15,6 @@ pub(crate) const HOVERED: u32 = 0x16191c;
 
 pub(crate) const BLUE: u32 = 0x0ea5e9;
 
-// The pill leading back to the active step, a blue-gray that stands off the list.
-pub(crate) const PILL: u32 = 0x1f2937;
-
 pub(crate) const PULSE_LOW: u32 = 0x3c6071;
 
 pub(crate) const GREEN: u32 = 0x34d399;
