@@ -221,11 +221,7 @@ impl SagaWindow {
     if !sign_off::dialog_opens(self.dialog_view(&target).is_some(), busy) {
       return;
     }
-    let opened = self.dialog_sign_off(&target).map(|(tab, sign_off)| Opened {
-      run: self.runs.get(&tab).copied().unwrap_or_default(),
-      tab,
-      accept: sign_off.accept,
-    });
+    let opened = self.bound(&target);
     self.signing = Some((target, Focus::Accept, opened));
     self.showing_shortcuts = false;
     cx.notify();
@@ -361,7 +357,7 @@ impl SagaWindow {
     self.dialog_sign_off(target).map(|(tab, sign_off)| Opened {
       run: self.runs.get(&tab).copied().unwrap_or_default(),
       tab,
-      accept: sign_off.accept,
+      sign_off,
     })
   }
 
@@ -384,10 +380,10 @@ impl SagaWindow {
       return;
     }
     let Some((target, accept)) = self.ring.clone() else { return };
-    match &target {
-      DialogTarget::Header => self.press_header(accept, cx),
-      DialogTarget::Row(number) => self.press_row(*number, accept, cx),
-      DialogTarget::Request { .. } => self.press_request(&target, accept, cx),
+    match (&target, self.ring_bound.clone()) {
+      (DialogTarget::Request { .. }, _) => self.press_request(&target, accept, cx),
+      (_, Some(seen)) => self.press_seen(&target, seen, accept, cx),
+      (_, None) => {}
     }
   }
 
@@ -414,20 +410,13 @@ impl SagaWindow {
   }
 
   // A click on one of the dialog's own buttons presses that button, whichever is focused.
-  // A row's own button is the sign-off, so its click runs at once rather than opening the dialog.
-  fn press_row(&mut self, number: usize, accept: bool, cx: &mut Context<Self>) {
-    let Some((tab, sign_off)) = self.dialog_sign_off(&DialogTarget::Row(number)) else { return };
-    if self.busy.contains_key(&tab) {
-      return;
-    }
-    self.press_with(tab, sign_off, accept, cx);
-    cx.notify();
-  }
-
-  // A header button's click is the sign-off itself, as a row's is, so it runs at once; Ctrl+Enter keeps the dialog.
-  fn press_header(&mut self, accept: bool, cx: &mut Context<Self>) {
-    let Some((tab, sign_off)) = self.shown_sign_off() else { return };
-    if self.busy.contains_key(&tab) {
+  // A header or row button's click is the sign-off itself, so it runs at once, but only on the saga, run and sign-off
+  // the button was drawn with, so a request replaced since then is never pressed by a button showing the old one.
+  fn press_seen(&mut self, target: &DialogTarget, seen: Opened, accept: bool, cx: &mut Context<Self>) {
+    let Some((tab, sign_off)) = self.dialog_sign_off(target) else { return };
+    let run = self.runs.get(&tab).copied().unwrap_or_default();
+    if self.busy.contains_key(&tab) || !sign_off::still_bound(&seen, &tab, run, &sign_off) {
+      cx.notify();
       return;
     }
     self.press_with(tab, sign_off, accept, cx);
@@ -693,7 +682,8 @@ impl SagaWindow {
       return None;
     }
     let window = cx.entity();
-    let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_header(accept, cx)));
+    let seen = self.bound(&DialogTarget::Header)?;
+    let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_seen(&DialogTarget::Header, seen.clone(), accept, cx)));
     Some(SignOffButtons {
       rejectable: sign_off.reject.is_some(),
       busy: self.busy.contains_key(&tab),
@@ -824,7 +814,13 @@ impl SagaWindow {
     let rows = state.rows.iter().map(|(number, sign_off)| {
       let window = cx.entity();
       let number = *number;
-      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_row(number, accept, cx)));
+      let target = DialogTarget::Row(number);
+      let seen = Opened {
+        tab: tab.clone(),
+        run: self.runs.get(tab).copied().unwrap_or_default(),
+        sign_off: sign_off.clone(),
+      };
+      let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_seen(&target, seen.clone(), accept, cx)));
       let buttons = SignOffButtons {
         rejectable: sign_off.reject.is_some(),
         busy,

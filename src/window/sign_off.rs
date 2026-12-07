@@ -394,11 +394,11 @@ pub(crate) fn requested<'a>(requests: &'a HashMap<PathBuf, Vec<Filed>>, target: 
 pub(crate) struct Opened {
   pub(crate) tab: SagaTab,
   pub(crate) run: u64,
-  pub(crate) accept: Vec<String>,
+  pub(crate) sign_off: SignOff,
 }
 
 pub(crate) fn still_bound(opened: &Opened, tab: &SagaTab, run: u64, sign_off: &SignOff) -> bool {
-  &opened.tab == tab && opened.run == run && opened.accept == sign_off.accept
+  &opened.tab == tab && opened.run == run && &opened.sign_off == sign_off
 }
 
 pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
@@ -506,10 +506,21 @@ mod tests {
     let opened = Opened {
       tab: fixtures::tab("/p", "plan"),
       run: 7,
-      accept: sign_off.accept.clone(),
+      sign_off: sign_off.clone(),
     };
     let replaced = SignOff {
       accept: vec![String::from("other request")],
+      ..sign_off.clone()
+    };
+    let rejection_changed = SignOff {
+      reject: Some(vec![String::from("other reject")]),
+      ..sign_off.clone()
+    };
+    let details_changed = SignOff {
+      waiting: Waiting::Held {
+        number: 4,
+        goal: String::from("another goal"),
+      },
       ..sign_off.clone()
     };
 
@@ -518,6 +529,8 @@ mod tests {
     assert!(!still_bound(&opened, &fixtures::tab("/q", "plan"), 7, &sign_off));
     assert!(!still_bound(&opened, &fixtures::tab("/p", "plan"), 8, &sign_off));
     assert!(!still_bound(&opened, &fixtures::tab("/p", "plan"), 7, &replaced));
+    assert!(!still_bound(&opened, &fixtures::tab("/p", "plan"), 7, &rejection_changed));
+    assert!(!still_bound(&opened, &fixtures::tab("/p", "plan"), 7, &details_changed));
   }
 
   #[test]
