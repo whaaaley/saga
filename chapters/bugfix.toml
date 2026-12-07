@@ -20,7 +20,7 @@ goal = "Fix each bug until format, lint and tests pass"
 check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
 [[step]]
-goal = "Review the fix with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+goal = "Review the fix with the reviewer agent against the project's style guide too, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
 # Why: a second reader catches a fix that hides the symptom rather than the cause.
 check = { kind = "agent" }
 
