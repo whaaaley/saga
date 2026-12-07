@@ -1,6 +1,6 @@
 // The chapter list as the items the lazily laid out list draws, and the pure decisions about them.
 
-use crate::components::scroll::Scroll;
+use crate::components::scroll::{FADE_SHARE, Scroll};
 use crate::parse::{ChapterLine, Label, Step, StepLabel};
 use crate::style::{BACKGROUND, LINE};
 use gpui::{AnyElement, App, List, ListAlignment, ListState, Window, list, px, rgb};
@@ -110,6 +110,24 @@ pub(crate) fn centering_shift(top: f32, height: f32, view: f32) -> f32 {
   top + height / 2. - view / 2.
 }
 
+// Where a measured row sits: its `top` below the view's top and `size` tall, in a view `view` tall, scrolled
+// `scrolled` now and coming to rest at `landing`.
+pub(crate) struct RowSpot {
+  pub(crate) top: f32,
+  pub(crate) size: f32,
+  pub(crate) view: f32,
+  pub(crate) scrolled: f32,
+  pub(crate) landing: f32,
+}
+
+// Whether the row will sit wholly below the top fade and above the view's foot once the list comes to rest, since a
+// glide still running carries a row in view now out of it.
+pub(crate) fn shown_at_rest(spot: RowSpot) -> bool {
+  let RowSpot { top, size, view, scrolled, landing } = spot;
+  let resting = top + scrolled - landing;
+  resting >= view * FADE_SHARE && resting + size <= view
+}
+
 // The range of `old` a poll replaced and how many items replace it, the rows both share at either end kept, so their
 // measured heights stay.
 pub(crate) fn changed_range(old: &[ListRow], new: &[ListRow]) -> (Range<usize>, usize) {
@@ -127,6 +145,32 @@ pub(crate) fn rows_list(state: &ListState, rows: Rc<Vec<ListRow>>, draw: impl Fn
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_row_in_view_now_is_not_in_view_once_a_glide_carries_the_list_past_it() {
+    let shown = shown_at_rest(RowSpot {
+      top: 300.,
+      size: 40.,
+      view: 600.,
+      scrolled: 0.,
+      landing: 500.,
+    });
+
+    assert!(!shown);
+  }
+
+  #[test]
+  fn a_row_the_glide_lands_in_view_is_in_view() {
+    let shown = shown_at_rest(RowSpot {
+      top: 900.,
+      size: 40.,
+      view: 600.,
+      scrolled: 0.,
+      landing: 500.,
+    });
+
+    assert!(shown);
+  }
 
   fn chapter(number: usize, label: Label, findings: usize) -> ChapterLine {
     let finding = |index: usize| Step {
