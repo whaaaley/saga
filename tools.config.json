@@ -1,6 +1,7 @@
 {
   "saga": {
     "round_cap": 10,
-    "agent_review": "codex exec resume 01a23122-ca7b-79c1-93fc-d1d85431e84f --skip-git-repo-check -c 'sandbox_mode=\"read-only\"' -"
+    "agent_review": "codex exec resume 01a23122-ca7b-79c1-93fc-d1d85431e84f --skip-git-repo-check -c 'sandbox_mode=\"read-only\"' -",
+    "agent_build": "codex exec resume 01a24fe4-7f33-7da2-ba28-b6ea011c37be --skip-git-repo-check -c 'sandbox_mode=\"workspace-write\"' -"
   }
 }
