@@ -4,7 +4,9 @@
 use crate::animation;
 use crate::icons::{BELL_PATH, CHECKED_PATH, SPINNER_PATH, WARNING_PATH};
 use crate::style::{BLUE, HOVERED, LINE, MUTED, RED, SURFACE, TEXT};
-use gpui::{AnyElement, App, HighlightStyle, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg, transparent_black};
+use gpui::{
+  AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg, transparent_black,
+};
 use std::rc::Rc;
 
 pub enum TabState {
@@ -38,6 +40,12 @@ pub fn state_icon(state: &TabState) -> AnyElement {
     TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),
     TabState::Problem => glyph(WARNING_PATH, RED).into_any_element(),
   }
+}
+
+// A tab's shell, which the tab bar and the pill leading back to the active step both draw: a 32px row with 6px
+// corners holding an icon, text and any controls 8px apart.
+pub fn tab_frame(id: impl Into<ElementId>) -> Stateful<Div> {
+  div().id(id).flex().items_center().gap_2().h(px(32.)).rounded(px(6.))
 }
 
 // Called with the index of the tab clicked; the bar calls each from any number of click listeners.
@@ -93,18 +101,12 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
         close_picked(index, window, cx);
       });
     let show_picked = on_show.clone();
-    let mut button = div()
-      .id(("tab", index))
+    let mut button = tab_frame(("tab", index))
       .group("tab")
       .flex_initial()
       .min_w(px(TAB_MIN))
-      .flex()
-      .items_center()
-      .gap_2()
       .pl_2()
       .pr_1()
-      .h(px(32.))
-      .rounded(px(6.))
       .child(div().flex_none().child(state_icon(&tab.state)))
       .child(name)
       .child(close)
