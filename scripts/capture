@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Screenshots saga-window in a headless sway, typing keys into that display only.
+# usage: scripts/capture <png> <state-home> <project> [<wtype args>...]
+# GPUI keeps the first keymap a keyboard sends and wtype builds a keymap per run, so every key goes through one wtype
+# run, started before the window so its keyboard is the one the window binds, sleeping through startup first.
+set -euo pipefail
+
+if [ $# -lt 3 ]; then
+  echo "usage: scripts/capture <png> <state-home> <project> [<wtype args>...]" >&2
+  exit 2
+fi
+png=$1 state=$2 project=$3
+shift 3
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+# Sway's socket path must fit a Unix socket name, so the display lives in the short runtime folder, not the temp one.
+display=$XDG_RUNTIME_DIR/saga-capture
+trap 'pkill -f "sway -c $work/sway.cfg" || true; rm -rf "$work" "$display"' EXIT
+rm -rf "$display"
+mkdir -p "$display" "$work/config"
+chmod 700 "$display"
+printf 'output HEADLESS-1 resolution 720x760\ndefault_border none\n' > "$work/sway.cfg"
+XDG_RUNTIME_DIR=$display WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 timeout 300 sway -c "$work/sway.cfg" > "$work/sway.log" 2>&1 &
+sleep 3
+export XDG_RUNTIME_DIR=$display WAYLAND_DISPLAY=wayland-1
+typed=(-s 7000)
+for keys in "$@"; do
+  read -r -a parts <<< "$keys"
+  typed+=("${parts[@]}" -s 1500)
+done
+typed+=(-s 30000)
+timeout 120 wtype "${typed[@]}" &
+sleep 1
+XDG_STATE_HOME=$state XDG_CONFIG_HOME=$work/config timeout 120 "$root/target/debug/saga-window" "$project" > "$work/window.log" 2>&1 &
+sleep $((6 + 2 * $#))
+grim "$png"
+echo "shot $png"

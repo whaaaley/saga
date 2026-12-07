@@ -1095,11 +1095,13 @@ fn centered_line(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) 
   row_of(&list_rows(chapters, buttons), index)
 }
 
-// Where among the steps the row to center sits.
+// Where among the steps the row to center sits: the active step, else the first held one, else the first not yet
+// reached, as in a saga waiting to begin, else the last step of a complete saga.
 fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
   let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
   let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
-  active.or(held).or(chapters.len().checked_sub(1))
+  let unreached = chapters.iter().position(|chapter| chapter.label == Label::Locked);
+  active.or(held).or(unreached).or(chapters.len().checked_sub(1))
 }
 
 // The item holding the `index`th step's own row.
