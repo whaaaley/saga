@@ -35,7 +35,7 @@ goal = "Move the code to the target architecture, changing no behavior, until fo
 check = { kind = "command", run = "scripts/check lint && scripts/check test" }
 
 [[step]]
-goal = "Review the moved code with the reviewer agent against the target diagrams, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+goal = "Review the moved code with the reviewer agent against the target diagrams and the project's style guide, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
 # Why: a second reader checks each flow now runs through the owner the diagram gives it.
 check = { kind = "agent" }
 
