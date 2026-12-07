@@ -1181,6 +1181,13 @@ mod tests {
   }
 
   #[test]
+  fn a_saga_waiting_to_begin_centers_its_first_row() {
+    let chapters = [chapter(Label::Locked, 0), chapter(Label::Locked, 0), chapter(Label::Locked, 0)];
+
+    assert_eq!(centered_line(&chapters, &[]), 0);
+  }
+
+  #[test]
   fn a_complete_saga_centers_its_last_row() {
     let chapters = [chapter(Label::Passed, 3), chapter(Label::Passed, 0)];
 
