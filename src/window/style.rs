@@ -12,6 +12,8 @@ pub(crate) const LINE: u32 = 0x22272b;
 pub(crate) const SURFACE: u32 = 0x1c1f23;
 
 pub(crate) const HOVERED: u32 = 0x16191c;
+// A toast that takes a click, under the pointer: lighter than its surface, where a hovered tab darkens.
+pub(crate) const LIT: u32 = 0x262a2f;
 
 pub(crate) const BLUE: u32 = 0x0ea5e9;
 
