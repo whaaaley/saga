@@ -53,6 +53,7 @@ mod watch;
 mod components {
   pub mod band;
   pub mod chapter_row;
+  pub mod close_button;
   pub mod dialog;
   pub mod header;
   pub mod message;

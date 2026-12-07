@@ -2,11 +2,10 @@
 // tab filled with its name white, the others' names muted, a hovered tab lit with an X that closes it.
 
 use crate::animation;
+use crate::components::close_button;
 use crate::icons::{BELL_PATH, CHECKED_PATH, SPINNER_PATH, WARNING_PATH};
 use crate::style::{BLUE, HOVERED, LINE, MUTED, RED, SURFACE, TEXT};
-use gpui::{
-  AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg, transparent_black,
-};
+use gpui::{AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg};
 use std::rc::Rc;
 
 pub enum TabState {
@@ -24,11 +23,10 @@ pub struct Tab {
 }
 
 const TAB_ICON: f32 = 16.;
-const CLOSE_SIZE: f32 = 20.;
 // Gaps of 8px between the icon, text and X, and 8px and 4px of side padding.
 const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
 // A tab shrinks no narrower than its icon, X, gaps and padding, so its controls never overlap the next tab.
-const TAB_MIN: f32 = TAB_ICON + CLOSE_SIZE + TAB_GAPS;
+const TAB_MIN: f32 = TAB_ICON + close_button::CLOSE_SIZE + TAB_GAPS;
 
 pub fn state_icon(state: &TabState) -> AnyElement {
   let glyph = |path: &'static str, color: u32| svg().path(path).size(px(TAB_ICON)).text_color(rgb(color));
@@ -85,21 +83,10 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     let text = StyledText::new(label.clone()).with_highlights([(tab.name.len()..label.len(), detail)]);
     let name = div().min_w(px(0.)).truncate().text_color(rgb(if index == shown { TEXT } else { MUTED })).child(text);
     let close_picked = on_close.clone();
-    let close = div()
-      .id(("close", index))
-      .flex_none()
-      .flex()
-      .items_center()
-      .justify_center()
-      .size(px(CLOSE_SIZE))
-      .rounded(px(4.))
-      .text_color(transparent_black())
-      .group_hover("tab", |style| style.text_color(rgb(MUTED)).bg(rgb(LINE)))
-      .child("×")
-      .on_click(move |_, window, cx| {
-        cx.stop_propagation();
-        close_picked(index, window, cx);
-      });
+    // The X shows only while its tab is hovered, so a row of tabs reads as names until the pointer reaches one.
+    let close = close_button::close_button(("close", index), move |window, cx| close_picked(index, window, cx))
+      .invisible()
+      .group_hover("tab", |style| style.visible());
     let show_picked = on_show.clone();
     let mut button = tab_frame(("tab", index))
       .group("tab")
