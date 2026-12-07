@@ -5,6 +5,7 @@ use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
 use crate::icons::{CHECKED_PATH, DECLINED_PATH, GATE_PATH, HELD_PATH, LOCK_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, UNCHECKED_PATH, WARNING_PATH};
 use crate::list_rows::ListRow;
+use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style::{AMBER, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
@@ -160,7 +161,7 @@ const SMALL_DROP: f32 = (14. - SMALL_TEXT) * 0.363;
 // A row's mark with its word beside it, in a column wide enough for either word so every mark lines up.
 // `running` walks a shine along the word while the gate's check or reviewer runs.
 fn mark_column(mark: Option<Mark>, running: bool) -> AnyElement {
-  let word = mark.map(mark_word).unwrap_or_default();
+  let word = mark.map(parse::mark_word).unwrap_or_default();
   let step = animation::animation_step();
   let lit = word.char_indices().filter(|_| running).map(|(index, letter)| {
     let level = animation::shine_level(step, index, word.len());
@@ -190,14 +191,6 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
     Mark::Check => "Command gate: saga runs the command or file check, and only the result it expects opens it",
     Mark::Review => "Agent review gate: only the reviewer agent holds its key",
     Mark::User => "User gate: only you hold its key, pressed with Accept or Reject",
-  }
-}
-
-pub fn mark_word(mark: Mark) -> &'static str {
-  match mark {
-    Mark::Check => "command gate",
-    Mark::Review => "agent review gate",
-    Mark::User => "user gate",
   }
 }
 

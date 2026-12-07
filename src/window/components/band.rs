@@ -3,6 +3,7 @@
 use crate::components::chapter_row;
 use crate::components::scroll::Scroll;
 use crate::icons::{HELD_PATH, UNCHECKED_PATH};
+use crate::parse;
 use crate::parse::{ChapterLine, Current, Mark};
 use crate::sign_off;
 use crate::style::{AMBER, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, MUTED, NUMBER_WIDTH, RED, TEXT};
@@ -55,7 +56,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
     dropping,
     dropping_chapter,
   } = input;
-  let mut listed = sign_off::band(current, total);
+  let mut listed = sign_off::band(current, total, mark);
   if dropping {
     listed = vec![
       (String::from("gate"), String::from("drop requested; the drop key waits for your press")),
@@ -83,10 +84,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       Some((number, goal)) if label == "also active" || label == "held" => (String::from(number), String::from(goal)),
       _ => (shown_number, value),
     };
-    let marked = match mark {
-      Some(mark) if label == "gate" && !dropping => Some(mark),
-      _ => None,
-    };
+    let marked = mark.filter(|mark| label == parse::mark_word(*mark) && !dropping);
     let is_step = matches!(label.as_str(), "step" | "also active" | "held");
     let listed_step = chapters.iter().find(|chapter| is_step && chapter.number.to_string() == shown_number);
     if let Some(chapter) = listed_step {
@@ -110,10 +108,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)))))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
       .child(band_icon(&label, marked))
-      .child(div().flex_1().min_w(px(0.)).text_color(value_color).font_weight(weight).child(match marked {
-        Some(mark) => format!("{}: {}", chapter_row::mark_word(mark), value),
-        None => value,
-      }))
+      .child(div().flex_1().min_w(px(0.)).text_color(value_color).font_weight(weight).child(value))
       .into_any_element()
   });
   let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);
