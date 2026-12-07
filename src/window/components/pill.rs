@@ -1,5 +1,6 @@
-use crate::*;
-use gpui::{ClickEvent, svg};
+use crate::{ARROW_DOWN_PATH, ARROW_UP_PATH, BLUE, LINE, MUTED, PILL, TEXT, Toward};
+use gpui::{AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
+use std::rc::Rc;
 
 pub type Clicked = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 

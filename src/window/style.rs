@@ -1,4 +1,5 @@
-use crate::*;
+use gpui::FontFeatures;
+use std::sync::Arc;
 
 pub(crate) const BACKGROUND: u32 = 0x101315;
 

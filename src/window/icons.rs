@@ -1,4 +1,5 @@
-use crate::*;
+use gpui::{AssetSource, SharedString};
+use std::borrow::Cow;
 
 pub(crate) const SPINNER_PATH: &str = "spinner.svg";
 

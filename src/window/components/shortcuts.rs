@@ -1,11 +1,11 @@
 // A dialog listing the window's keyboard shortcuts over a dimmed window, each a key and what it does.
 
 use crate::components::dialog::dialog;
+use crate::{MUTED, TEXT};
+use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
 
 // Wide enough that each mark's meaning reads on one line beside its icon.
 const SHORTCUTS_WIDTH: f32 = 840.;
-use crate::{MUTED, TEXT};
-use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
 
 pub struct Shortcut {
   pub keys: String,

@@ -1,4 +1,8 @@
-use crate::*;
+use crate::{Label, Lifecycle, Listed, Run, SagaTab, SignOffs, Status, View, chapters_done, last_done, passed_count};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 // What a poll last read whole of one saga run.
 #[derive(Debug, PartialEq, Clone)]
@@ -214,7 +218,8 @@ pub(crate) fn play(ding: Ding) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::*;
+  use crate::fixtures::{HOLDING_STATUS, args, bundled, heard, listing_of, plan_run, pressed_tab, seen, tab};
+  use crate::parse_status;
 
   #[test]
   fn a_run_first_seen_complete_plays_nothing_and_shows_no_bell() {

@@ -1,4 +1,7 @@
-use crate::*;
+use crate::{FADE_SHARE, Listed, SagaTab};
+use serde::{Deserialize, Serialize};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 // The tab order and closed tabs the window keeps between runs, each closed tab with the run it closed.
 #[derive(Debug, PartialEq, Default, Clone)]
@@ -133,7 +136,7 @@ pub(crate) fn last_event(history: &str) -> Option<(u64, String)> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::*;
+  use crate::fixtures::{LAYOUT_TOML, tab};
 
   #[test]
   fn the_last_event_is_the_historys_last_line_with_its_time() {

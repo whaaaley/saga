@@ -1,5 +1,6 @@
 use crate::detection::Decided;
-use crate::*;
+use crate::{Lifecycle, Notices, ProjectPoll, SagaTab, tab_name};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 // How long a done toast shows before it fades, while every other toast stays until closed.
@@ -96,6 +97,8 @@ impl Toasts {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::{RunKey, Seen, last_done, noticed, parse_status};
+  use std::path::PathBuf;
 
   fn tab(saga: &str) -> SagaTab {
     SagaTab {

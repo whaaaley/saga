@@ -1,4 +1,7 @@
-use crate::*;
+use crate::{PARITY, plain_tool, registry_under, request_folder};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 // How long the watcher gathers changes before reading, so one command's several writes cause one read.
 pub(crate) const WATCH_SETTLE: std::time::Duration = std::time::Duration::from_millis(50);

@@ -1,4 +1,4 @@
-use crate::*;
+use crate::{Active, Held, Saga, State, cleared, fingerprint, fresh_active, index_of, keep_findings, open_beside, passed_entry, pause, record_rounds, step};
 
 // Sets the active chapter aside for the user, so advance moves past it rather than looping on it; the hold is appended
 // last with no key, for the caller to file its request before writing the state.

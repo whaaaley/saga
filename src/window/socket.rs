@@ -1,4 +1,12 @@
-use crate::*;
+use crate::{SagaTab, declares_current_version, listed_projects, registry_under};
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileTypeExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 // The socket the one window listens on, in the user's runtime folder, or none without one.
 pub(crate) fn socket_path(runtime: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
@@ -276,7 +284,8 @@ pub(crate) fn answer(senders: Vec<UnixStream>) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::*;
+  use crate::SAGA_VERSION;
+  use crate::fixtures::socket_folder;
 
   #[test]
   fn parity_requests_are_read_from_paritys_own_folder() {

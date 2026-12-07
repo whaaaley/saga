@@ -1,4 +1,8 @@
-use crate::*;
+use crate::{
+  Active, Attempt, Dropped, EDITED, Held, Kept, NO_DODGE, NO_SAGA, Outcome, Passed, Rounds, Saga, State, Superseded, USAGE, all_attempts, check_started, entry_whole, held_slot, hint_lines, is_active, is_worked_past, load, lock, move_slot,
+  print_lines, repair_keys, restamp_drop_chapter, running_message, running_names, saga_from, settle, started, warn, write_file, write_state,
+};
+use std::fs;
 
 pub(crate) fn add(chosen: Option<String>, side: &str, number: &str, table: &str) -> Outcome {
   let after = side_of(side)?;
