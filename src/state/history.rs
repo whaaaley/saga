@@ -1,4 +1,4 @@
-use crate::format::saga::Saga;
+use crate::format::saga::{self, Saga};
 use crate::progression::progress;
 use crate::state::types::{Event, Lifecycle, STATE_FOLDER, State};
 use std::fs;
@@ -116,12 +116,24 @@ pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<Str
     let held = after.held.iter().any(|held| held.id == entry.id);
     if !held && after.passed.iter().any(|passed| passed.id == entry.id) {
       let number = saga.entries[..=place].iter().filter(|found| found.group.is_some()).count();
-      let kind = if entry.milestone { "Milestone" } else { "Chapter" };
-      events.push(format!("{} {} passed: {}", kind, number, label));
+      events.push(format!("Chapter {} passed: {}", number, label));
     }
+  }
+  if let Some(place) = place
+    && after.passed.iter().any(|passed| passed.id == saga.entries[place].id)
+    && !after.held.iter().any(|held| held.id == saga.entries[place].id)
+  {
+    events.extend(milestone_passed(saga, place));
   }
   if progress::lifecycle(after) == Lifecycle::Complete {
     events.push(String::from("Saga complete"));
   }
   events
+}
+
+// The milestone line for entry `place` once it is the last entry of its milestone, which passes when that entry passes or
+// is dropped.
+pub(crate) fn milestone_passed(saga: &Saga, place: usize) -> Option<String> {
+  let (number, label, last) = saga::milestone_of(saga, place)?;
+  (place == last).then(|| format!("Milestone {} passed: {}", number, label))
 }

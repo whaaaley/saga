@@ -20,11 +20,11 @@ pub(crate) fn add(chosen: Option<String>, side: &str, number: &str, table: &str)
   // An entry added after another changes none of its steps, so only an insertion before one waits out its running check.
   let named: &[&str] = if after { &[] } else { &[number] };
   let code = reshape(chosen, named, |saga, _, tables| {
-    let target = entry_of(saga, number)?;
+    let target = table_of(&tables, entry_of(saga, number)?);
     let position = if after { target + 1 } else { target };
     // An id the entry carries is kept, so a later entry's needs can name it, and saga refuses one another entry holds.
     let mut entry = added.clone();
-    if !entry.contains_key("id") {
+    if !entry.contains_key("id") && !entry.contains_key("milestone") {
       entry.insert("id", toml_edit::value(unused_id(&tables)));
     }
     let mut reshaped = tables;
@@ -46,6 +46,7 @@ pub(crate) fn move_entry(chosen: Option<String>, number: &str, side: &str, targe
     if progress::is_active(state, &saga.entries[source].id) {
       return Err(format!("step {} is in an active entry, which stays where the agent is working", number));
     }
+    let (source, destination) = (table_of(&tables, source), table_of(&tables, destination));
     let beside = if after { destination + 1 } else { destination };
     // Taking the entry out first shifts every later place down by one.
     let position = if source < beside { beside - 1 } else { beside };
@@ -60,7 +61,7 @@ pub(crate) fn move_entry(chosen: Option<String>, number: &str, side: &str, targe
 
 pub(crate) fn label(chosen: Option<String>, number: &str, text: &str) -> Outcome {
   let code = reshape(chosen, &[number], |saga, _, tables| {
-    let entry = entry_of(saga, number)?;
+    let entry = table_of(&tables, entry_of(saga, number)?);
     let mut reshaped = tables;
     if text.is_empty() {
       reshaped[entry].remove("label");
@@ -86,6 +87,11 @@ pub(crate) fn entry_of(saga: &Saga, number: &str) -> Result<usize, String> {
   let wanted: usize = number.parse().map_err(|_| format!("{} is not a step number", number))?;
   let found = saga.entries.iter().position(|entry| wanted > entry.first && wanted <= entry.first + entry.count);
   found.ok_or(format!("{} has no step {}", saga.name, number))
+}
+
+// The place among the file's tables of the saga's entry `entry`, since a milestone table is no entry.
+fn table_of(tables: &[toml_edit::Table], entry: usize) -> usize {
+  tables.iter().enumerate().filter(|(_, table)| !table.contains_key("milestone")).nth(entry).map_or(tables.len(), |(index, _)| index)
 }
 
 // The lowest `c<n>` no entry uses as its id.
@@ -125,11 +131,16 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
 
   let mut tables: Vec<toml_edit::Table> = chapters.iter().cloned().collect();
   let mut stamped = Vec::new();
+  let mut position = 0;
   for index in 0..tables.len() {
+    if tables[index].contains_key("milestone") {
+      continue;
+    }
+    position += 1;
     if !tables[index].contains_key("id") {
       let id = unused_id(&tables);
       tables[index].insert("id", toml_edit::value(id.clone()));
-      stamped.push((format!("@{}", index + 1), id));
+      stamped.push((format!("@{}", position), id));
     }
   }
   let reshaped = edit(&saga, &state, tables)?;

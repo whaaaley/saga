@@ -1,4 +1,4 @@
-use crate::format::saga::{Chapter, Check, Entry, INCLUDE_DEPTH, Saga, SagaFile, Texts, WrittenCheck};
+use crate::format::saga::{Chapter, ChapterEntry, Check, Entry, INCLUDE_DEPTH, Saga, SagaFile, Texts, WrittenCheck};
 use crate::format::version::SAGA_VERSION;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -86,9 +86,9 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
   Ok(Saga { name, chapter, entries })
 }
 
-// One top-level entry as spliced: its written id, the label of the group it starts, whether that group is a milestone,
+// One top-level entry as spliced: its written id, the label of the group it starts, the label of the milestone it starts,
 // and its chapters.
-pub(crate) type Spliced = (Option<String>, Option<String>, bool, Option<String>, Option<Vec<String>>, Vec<Chapter>);
+pub(crate) type Spliced = (Option<String>, Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Vec<Chapter>);
 
 // Status prints each name, label and goal on one line the window parses, so a control character could forge a row.
 fn printable(what: &str, text: &str, path: &str) -> Result<(), String> {
@@ -117,9 +117,6 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
         return Err(format!("the id {:?} of {} in {} must hold only letters, digits, underscores and hyphens", id, at, path));
       }
     }
-    if entry.milestone && entry.label.is_none() {
-      return Err(format!("{} of {}: a milestone needs a label", at, path));
-    }
     for text in [&entry.label, &entry.goal].into_iter().flatten() {
       printable(&at, text, path)?;
     }
@@ -137,8 +134,19 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
 
   check_texts(&file.texts, path)?;
   let mut entries = Vec::new();
+  let mut milestone: Option<String> = None;
   for (index, entry) in file.chapter.into_iter().enumerate() {
     let number = index + 1;
+    if let Some(value) = &entry.milestone {
+      let label = milestone_label(&entry, value, number, path)?;
+      if !open.is_empty() {
+        return Err(format!("milestone in {} is allowed only in the started saga file", path));
+      }
+      if let Some(empty) = milestone.replace(label) {
+        return Err(format!("milestone {} holds no chapters", empty));
+      }
+      continue;
+    }
     // An included saga is a method whose order is its meaning, so only the started file orders entries by need.
     if !open.is_empty() && entry.needs.is_some() {
       return Err(format!("needs in {} is allowed only in the started saga file", path));
@@ -158,7 +166,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
           return Err(format!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
         }
         let chapters = spliced_chapters(&included, inside.clone())?;
-        entries.push((entry.id, entry.label, entry.milestone, entry.resolves, entry.needs, chapters));
+        entries.push((entry.id, entry.label, milestone.take(), entry.resolves, entry.needs, chapters));
       }
       (None, Some(goal), Some(check)) => {
         let is_agent = matches!(check, Check::Verdict {}) && !by_user;
@@ -179,13 +187,34 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
           next_review: entry.texts.next_review.or(file.texts.next_review.clone()),
           next_dirty: entry.texts.next_dirty.or(file.texts.next_dirty.clone()),
         };
-        entries.push((entry.id, entry.label, entry.milestone, entry.resolves, entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
+        entries.push((entry.id, entry.label, milestone.take(), entry.resolves, entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
       }
       _ => return Err(format!("step {} of {} must hold either saga, or goal and check", number, path)),
     }
   }
+  if let Some(empty) = milestone {
+    return Err(format!("milestone {} holds no chapters", empty));
+  }
 
   Ok((file.name, entries))
+}
+
+// The label of a milestone entry, refusing the old flag, an empty label and an entry holding anything else.
+fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, path: &str) -> Result<String, String> {
+  let Some(label) = value.as_str() else {
+    return Err(format!("step {} of {}: milestone is a label now: write milestone = \"<label>\" on its own entry before the chapters it holds", number, path));
+  };
+  let texts = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
+  let others = [&entry.id, &entry.label, &entry.goal, &entry.saga, &entry.on_dirty, &entry.resolves];
+  let alone = others.iter().all(|other| other.is_none()) && texts.iter().all(|text| text.is_none()) && entry.check.is_none() && entry.needs.is_none();
+  if !alone {
+    return Err(format!("step {} of {}: a milestone entry holds only its label", number, path));
+  }
+  if label.is_empty() {
+    return Err(format!("step {} of {}: a milestone needs a label", number, path));
+  }
+  printable(&format!("step entry {}", number), label, path)?;
+  Ok(String::from(label))
 }
 
 // Every chapter of an included saga, spliced.

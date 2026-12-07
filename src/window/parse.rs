@@ -66,7 +66,7 @@ pub(crate) struct Step {
 pub(crate) struct Status {
   pub(crate) name: String,
   pub(crate) chapters: Vec<ChapterLine>,
-  // The chapter numbers `status` heads with `milestone`, in order.
+  // The index of the last step line of each milestone `status` heads, in order.
   pub(crate) milestones: Vec<usize>,
 }
 
@@ -225,11 +225,14 @@ pub(crate) fn parse_status(text: &str) -> Status {
   let mut chapters: Vec<ChapterLine> = Vec::new();
   let mut group = None;
   let mut milestones = Vec::new();
+  let mut open: Option<usize> = None;
   for line in lines {
-    if let Some(label) = chapter_heading(line) {
-      if line.starts_with("milestone ") {
-        milestones.push(label.0);
+    if line.starts_with("milestone ") {
+      if open.is_some_and(|start| start < chapters.len()) {
+        milestones.push(chapters.len() - 1);
       }
+      open = Some(chapters.len());
+    } else if let Some(label) = chapter_heading(line) {
       group = Some(label);
     } else if let Some(step) = parse_step_line(line) {
       if let Some(chapter) = chapters.last_mut() {
@@ -239,6 +242,9 @@ pub(crate) fn parse_status(text: &str) -> Status {
       chapter.group = group.take().map(|(number, label)| (number, label, Label::Locked));
       chapters.push(chapter);
     }
+  }
+  if open.is_some_and(|start| start < chapters.len()) {
+    milestones.push(chapters.len() - 1);
   }
   let starts: Vec<usize> = chapters.iter().enumerate().filter(|(_, line)| line.group.is_some()).map(|(index, _)| index).collect();
   for (k, &start) in starts.iter().enumerate() {
@@ -270,7 +276,7 @@ pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Labe
 
 // The number and label of a `chapter <k>: <label>` heading.
 pub(crate) fn chapter_heading(line: &str) -> Option<(usize, String)> {
-  let rest = line.strip_prefix("chapter ").or_else(|| line.strip_prefix("milestone "))?;
+  let rest = line.strip_prefix("chapter ")?;
   let (number, label) = rest.split_once(": ")?;
   Some((number.parse().ok()?, String::from(label)))
 }
@@ -588,11 +594,18 @@ mod tests {
   }
 
   #[test]
-  fn a_milestone_heading_starts_a_chapter_and_names_it_a_milestone() {
-    let status = parse_status("Plan\nchapter 1: Build\n  passed  1. Build it\nmilestone 2: Release\n  active  2. Ship it\n");
+  fn a_milestone_of_unlabeled_steps_ends_at_its_own_last_step() {
+    let status = parse_status("Plan\nmilestone 1: Release\n  passed  1. Build it\n  active  2. Ship it\nmilestone 2: Next\n  locked  3. Grow it\n");
 
-    assert_eq!(status.chapters[1].group, Some((2, String::from("Release"), Label::Active)));
-    assert_eq!(status.milestones, vec![2]);
+    assert_eq!(status.milestones, vec![1, 2]);
+  }
+
+  #[test]
+  fn a_milestone_heading_ends_at_the_last_chapter_before_the_next_milestone() {
+    let status = parse_status("Plan\nmilestone 1: Release\nchapter 1: Build\n  passed  1. Build it\nchapter 2: Ship\n  active  2. Ship it\nmilestone 2: Next\nchapter 3: Grow\n  locked  3. Grow it\n");
+
+    assert_eq!(status.chapters[1].group, Some((2, String::from("Ship"), Label::Active)));
+    assert_eq!(status.milestones, vec![1, 2]);
   }
 
   #[test]

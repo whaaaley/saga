@@ -2410,23 +2410,25 @@ mod chapters {
 
   const WRAPS_TWO: &str = "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n\n[[step]]\ngoal = \"Write the closing file\"\ncheck = { kind = \"file\", path = \"closing.txt\" }\n";
 
-  const RELEASING: &str = "version = 1\nname = \"Releasing\"\n\n[[step]]\nlabel = \"Build\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\nlabel = \"Release\"\nmilestone = true\ngoal = \"Ship it\"\ncheck = { kind = \"file\", path = \"shipped.txt\" }\n";
+  const RELEASING: &str = "version = 1\nname = \"Releasing\"\n\n[[step]]\nmilestone = \"Release 1\"\n\n[[step]]\nlabel = \"Build\"\ngoal = \"Write it\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n\n[[step]]\nlabel = \"Ship\"\ngoal = \"Ship it\"\ncheck = { kind = \"file\", path = \"shipped.txt\" }\n\n[[step]]\nmilestone = \"Release 2\"\n\n[[step]]\nlabel = \"Next\"\ngoal = \"Start the next\"\ncheck = { kind = \"file\", path = \"next.txt\" }\n";
 
   #[test]
-  fn a_milestone_heads_its_chapter_as_a_milestone_in_status() {
+  fn a_milestone_heads_the_chapters_it_holds_in_status() {
     let project = Project::new();
     project.write("sagas/releasing.toml", RELEASING);
     project.saga(&["start", "releasing"]);
 
     let run = project.saga(&["status"]);
 
-    assert_eq!(line_above(&run.text, "2. Ship it"), "milestone 2: Release");
+    assert_eq!(line_above(&run.text, "chapter 1: Build"), "milestone 1: Release 1");
+    assert_eq!(line_above(&run.text, "2. Ship it"), "chapter 2: Ship");
+    assert_eq!(line_above(&run.text, "chapter 3: Next"), "milestone 2: Release 2");
   }
 
   #[test]
   fn a_milestone_without_a_label_exits_2() {
     let project = Project::new();
-    project.write("sagas/releasing.toml", &RELEASING.replace("label = \"Release\"\n", ""));
+    project.write("sagas/releasing.toml", &RELEASING.replace("milestone = \"Release 1\"", "milestone = \"\""));
 
     let run = project.saga(&["start", "releasing"]);
 
@@ -2435,18 +2437,66 @@ mod chapters {
   }
 
   #[test]
-  fn a_passing_milestone_records_a_milestone_passed_line() {
+  fn a_milestone_entry_holding_another_key_exits_2() {
+    let project = Project::new();
+    project.write("sagas/releasing.toml", &RELEASING.replace("milestone = \"Release 1\"\n", "milestone = \"Release 1\"\nid = \"one\"\n"));
+
+    let run = project.saga(&["start", "releasing"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("a milestone entry holds only its label"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_milestone_holding_no_chapters_exits_2() {
+    let project = Project::new();
+    project.write("sagas/releasing.toml", &format!("{}\n[[step]]\nmilestone = \"Empty\"\n", RELEASING));
+
+    let run = project.saga(&["start", "releasing"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("milestone Empty holds no chapters"), "{}", run.text);
+  }
+
+  #[test]
+  fn the_old_milestone_flag_exits_2() {
+    let project = Project::new();
+    project.write("sagas/releasing.toml", &RELEASING.replace("label = \"Ship\"\n", "label = \"Ship\"\nmilestone = true\n"));
+
+    let run = project.saga(&["start", "releasing"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("milestone is a label now"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_milestone_passes_with_its_last_chapter() {
     let project = Project::new();
     project.write("sagas/releasing.toml", RELEASING);
     project.write("done.txt", "");
-    project.write("shipped.txt", "");
     project.saga(&["start", "releasing"]);
     project.saga(&["advance"]);
+    let before = history::events(&project, "releasing");
+    project.write("shipped.txt", "");
 
     project.saga(&["advance"]);
 
     let recorded = history::events(&project, "releasing");
-    assert!(recorded.contains(&String::from("Milestone 2 passed: Release")), "{:?}", recorded);
+    assert!(!before.iter().any(|event| event.starts_with("Milestone")), "{:?}", before);
+    assert_eq!(recorded.last(), Some(&String::from("Milestone 1 passed: Release 1")), "{:?}", recorded);
+  }
+
+  #[test]
+  fn add_places_a_milestone_before_a_step_without_an_id() {
+    let project = Project::new();
+    project.write("sagas/releasing.toml", RELEASING);
+    project.saga(&["start", "releasing"]);
+
+    let run = project.saga(&["add", "--before", "2", "{ milestone = \"Release 1b\" }"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(line_above(&project.saga(&["status"]).text, "chapter 2: Ship"), "milestone 2: Release 1b");
+    assert!(project.read("sagas/releasing.toml").contains("[[step]]\nmilestone = \"Release 1b\"\n\n"), "{}", project.read("sagas/releasing.toml"));
   }
 
   #[test]
@@ -3425,6 +3475,27 @@ by = "user"
 
       assert!(status_line(&project, "gated", 2).starts_with("  active "), "{}", status_line(&project, "gated", 2));
       assert!(status_line(&project, "gated", 3).starts_with("  active "), "{}", status_line(&project, "gated", 3));
+    }
+
+    #[test]
+    fn a_held_sign_off_entry_keeps_the_next_entry_of_its_chapter_locked_until_the_user_passes_it() {
+      let project = Project::new();
+      project.write("chapters/show.toml", "version = 1\nname = \"Show\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { kind = \"user\" }\n");
+      project.write(
+        "chapters/write.toml",
+        "version = 1\nname = \"Write\"\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { kind = \"file\", path = \"done.txt\" }\n",
+      );
+      project.write(
+        "sagas/release.toml",
+        "version = 1\nname = \"Release\"\n\n[[step]]\ngoal = \"Write the first file\"\ncheck = { kind = \"file\", path = \"first.txt\" }\n\n[[step]]\nlabel = \"Release\"\nsaga = \"show\"\n\n[[step]]\nsaga = \"write\"\n",
+      );
+      project.saga(&["start", "release"]);
+      project.write("first.txt", "");
+
+      let run = project.saga(&["advance", "--saga", "release", "--step", "1"]);
+
+      assert!(run.text.contains("held step 2"), "{}", run.text);
+      assert!(status_line(&project, "release", 3).starts_with("  locked "), "{}", project.saga(&["status", "--saga", "release"]).text);
     }
 
     #[test]
