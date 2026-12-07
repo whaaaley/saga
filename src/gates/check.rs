@@ -1,4 +1,11 @@
-use crate::{Answer, Applied, Check, Expect, Saga, State, describe_expect, exited_unreaped, hold, keep_findings, now_millis, pass_active, past_hold, read_state, record_rounds, stop_group};
+use crate::format::saga::{Check, Expect, Saga};
+use crate::gates;
+use crate::gates::keys;
+use crate::gates::outcome::{Answer, Applied};
+use crate::output::print;
+use crate::progression::{holding, passing, progress};
+use crate::state::store;
+use crate::state::types::State;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -66,19 +73,19 @@ pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
       printed.read_to_end(&mut bytes).map(|_| bytes)
     })
   });
-  let started = now_millis();
+  let started = gates::process::now_millis();
   let status = loop {
     // The check is over once its command exits, so processes it left behind in its group, which would hold its output
     // open, are stopped while the unreaped runner still holds the group's id, and only then is the runner reaped.
-    if exited_unreaped(child.id()) {
-      stop_group(child.id());
+    if gates::process::exited_unreaped(child.id()) {
+      gates::process::stop_group(child.id());
       match child.wait() {
         Ok(status) => break Some(status),
         Err(error) => return Answer::Reject(format!("could not wait for `{}`: {}", run, error)),
       }
     }
-    if past_deadline(started, now_millis(), CHECK_TIMEOUT) {
-      stop_group(child.id());
+    if past_deadline(started, gates::process::now_millis(), CHECK_TIMEOUT) {
+      gates::process::stop_group(child.id());
       let _ = child.wait();
       break None;
     }
@@ -91,7 +98,7 @@ pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
   };
   let Some(status) = status else { return Answer::Reject(String::from("check timed out")) };
   let met = check_met(Some(status.success()), expect);
-  let exited = format!("`{}` exited with {}, expected {}", run, status, describe_expect(expect));
+  let exited = format!("`{}` exited with {}, expected {}", run, status, print::describe_expect(expect));
   let (Some(wanted), Some(printed)) = (output, printed) else {
     return if met { Answer::Approve } else { Answer::Reject(exited) };
   };
@@ -127,18 +134,18 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
       let fixing = if index + 1 < chapter.steps.len() { Some(index + 1) } else { None };
       Ok((State { fixing, ..state }, format!("passed fix {}", index + 1), Vec::new(), 0, 0, false))
     }
-    (Answer::Approve, None) => Ok(pass_active(saga, state)),
+    (Answer::Approve, None) => Ok(passing::pass_active(saga, state)),
     (Answer::Reject(why), _) if state.failures + 1 >= cap => {
       let failed = state.failures + 1;
       let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref()).unwrap_or_default();
       let inner = state.inner.unwrap_or_default();
-      let (mut held, published) = hold(name, saga, record_rounds(keep_findings(state)), why.clone());
+      let (mut held, published) = keys::hold(name, saga, progress::record_rounds(progress::keep_findings(state)), why.clone());
       // The hold just made is the last record, and it alone carries the count of failed advances that held it.
       if let Some(newest) = held.held.last_mut() {
         newest.failed = failed;
       }
       let events = vec![format!("Step {} held: {}", number, chapter.goal)];
-      Ok((past_hold(saga, held, place, inner), format!("held step {}: {}", number, why), events, 0, 0, !published))
+      Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, why), events, 0, 0, !published))
     }
     (Answer::Reject(why), _) => {
       let failures = state.failures + 1;
@@ -151,7 +158,7 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
 // A command the window queued for one run refuses once the saga was restarted, so it never acts on the new run.
 pub(crate) fn check_run(name: &str, run: Option<&str>) -> Result<(), String> {
   let Some(run) = run else { return Ok(()) };
-  if read_state(name)?.run.to_string() == run {
+  if store::read_state(name)?.run.to_string() == run {
     return Ok(());
   }
   Err(format!("{} was restarted since run {}; it acts on no other run", name, run))

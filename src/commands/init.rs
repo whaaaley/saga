@@ -1,4 +1,5 @@
-use crate::{Outcome, hint_lines, print_lines};
+use crate::Outcome;
+use crate::output::print;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -190,6 +191,6 @@ pub(crate) fn init() -> Outcome {
     println!("wrote {}", path);
   }
   ask_agent_review()?;
-  print_lines(hint_lines("saga start <name> begins one of the sagas in sagas/", &[]));
+  print::print_lines(print::hint_lines("saga start <name> begins one of the sagas in sagas/", &[]));
   Ok(0)
 }

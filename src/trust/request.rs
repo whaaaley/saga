@@ -1,4 +1,9 @@
-use crate::{NO_STATE_FOLDER, Sealed, fresh_id, hash_key, registry_path, remove_present, sealed, stem, unseal, write_file};
+use crate::commands::registry;
+use crate::format::include;
+use crate::gates::keys;
+use crate::state::store;
+use crate::trust::sign;
+use crate::trust::sign::{NO_STATE_FOLDER, Sealed};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,12 +39,12 @@ fn project_relative() -> Option<PathBuf> {
 
 // saga's own state folder for this project, holding the secret and the decided ledger.
 pub(crate) fn project_state_folder() -> Option<PathBuf> {
-  Some(registry_path()?.with_file_name("").join(project_relative()?))
+  Some(registry::registry_path()?.with_file_name("").join(project_relative()?))
 }
 
 // The user's unlock folder, or none when neither XDG_STATE_HOME nor HOME is set.
 pub(crate) fn key_folder() -> Option<PathBuf> {
-  registry_path().map(|registry| registry.with_file_name("unlock"))
+  registry::registry_path().map(|registry| registry.with_file_name("unlock"))
 }
 
 // The folder holding this project's saga requests.
@@ -49,7 +54,7 @@ pub(crate) fn request_folder() -> Option<PathBuf> {
 
 // The request id for a key: the head of its hash, so the id names the request without carrying the key.
 pub(crate) fn request_id(key: &str) -> String {
-  hash_key(key.trim())[..16].to_string()
+  keys::hash_key(key.trim())[..16].to_string()
 }
 
 fn read_request_file(path: &Path) -> Option<RequestFile> {
@@ -60,7 +65,7 @@ fn read_request_file(path: &Path) -> Option<RequestFile> {
 pub(crate) fn filed_requests() -> Vec<(String, RequestFile)> {
   let Some(folder) = request_folder() else { return Vec::new() };
   let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
-  let filed = |path: PathBuf| Some((stem(&path.to_string_lossy()), path.extension().is_some_and(|extension| extension == "toml").then(|| read_request_file(&path))??));
+  let filed = |path: PathBuf| Some((include::stem(&path.to_string_lossy()), path.extension().is_some_and(|extension| extension == "toml").then(|| read_request_file(&path))??));
   entries.flatten().filter_map(|entry| filed(entry.path())).collect()
 }
 
@@ -81,8 +86,8 @@ pub(crate) fn slot_key(name: &str, slot: &str) -> Option<(String, String)> {
 // Removes a request's two files, the request first so the window never shows one without its key.
 pub(crate) fn remove_request(id: &str) -> Result<(), String> {
   let folder = request_folder().ok_or(NO_REQUEST_FOLDER)?;
-  remove_present(&folder.join(format!("{}.toml", id)))?;
-  remove_present(&folder.join(format!("{}.key", id)))
+  store::remove_present(&folder.join(format!("{}.toml", id)))?;
+  store::remove_present(&folder.join(format!("{}.key", id)))
 }
 
 pub(crate) fn retire_slot(name: &str, slot: &str) {
@@ -120,7 +125,7 @@ pub(crate) fn file_request(name: &str, slot: &str, asking: Asking) -> Result<Str
   fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(cannot)?;
   fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).map_err(cannot)?;
   retire_slot(name, slot);
-  let key = fresh_id()?;
+  let key = keys::fresh_id()?;
   let id = request_id(&key);
   let file = RequestFile {
     tool: String::from("saga"),
@@ -175,12 +180,12 @@ pub(crate) fn write_decision(decision: &Decision) -> Result<(), String> {
   fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
   let text = toml::to_string(decision).map_err(|error| error.to_string())?;
   let path = folder.join(format!("{}.toml", decision.id));
-  write_file(&path.to_string_lossy(), &sealed(Sealed::Decided, &decision.id, &text)?)
+  store::write_file(&path.to_string_lossy(), &sign::sealed(Sealed::Decided, &decision.id, &text)?)
 }
 
 pub(crate) fn read_decision(id: &str) -> Option<Decision> {
   let path = ledger_folder()?.join(format!("{}.toml", id));
-  let body = unseal(Sealed::Decided, id, &fs::read(path).ok()?).ok()?;
+  let body = sign::unseal(Sealed::Decided, id, &fs::read(path).ok()?).ok()?;
   toml::from_str(&body).ok()
 }
 
@@ -188,7 +193,7 @@ pub(crate) fn read_decision(id: &str) -> Option<Decision> {
 pub(crate) fn unfinished_decisions() -> Vec<Decision> {
   let Some(folder) = ledger_folder() else { return Vec::new() };
   let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
-  let ids: Vec<String> = entries.flatten().map(|entry| stem(&entry.path().to_string_lossy())).collect();
+  let ids: Vec<String> = entries.flatten().map(|entry| include::stem(&entry.path().to_string_lossy())).collect();
   ids.iter().filter_map(|id| read_decision(id)).filter(|decision| !decision.done).collect()
 }
 

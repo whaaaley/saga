@@ -1,8 +1,15 @@
-use crate::{
-  Answer, Applied, Attempt, Check, Gate, Kept, Lifecycle, NO_KEY_FOLDER, OUTPUT_GRACE, Outcome, RELEASE, RELEASED_THEN, REVIEW_TIMEOUT, Saga, State, Unlocked, acknowledge, entry_whole, exited_unreaped, forget_runner, fresh_id, hash_fields,
-  hash_key, held_events, hold, hold_user_gates, identity, keep_findings, lifecycle, load, lock, now_millis, open_beside, own_identity, pass_active, past_deadline, past_hold, pick, print_after, print_saga, read_state, record, record_rounds,
-  record_runner, refuse_running, refuse_selector, refuse_waiting, report_holds, select, split_findings, stop_group, unlock_key, warn, with_checkpoint, with_runner, write_state,
-};
+use crate::commands::shape;
+use crate::format::saga::{Check, Saga};
+use crate::gates::check::{OUTPUT_GRACE, RELEASE, RELEASED_THEN, REVIEW_TIMEOUT};
+use crate::gates::keys::NO_KEY_FOLDER;
+use crate::gates::outcome::{Answer, Applied, Unlocked};
+use crate::gates::{check, keys, outcome};
+use crate::output::{print, warn};
+use crate::progression::{holding, passing, progress};
+use crate::state::types::{Attempt, Gate, Kept, Lifecycle, State};
+use crate::state::{history, runners, store};
+use crate::trust::pin;
+use crate::{Outcome, gates};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,26 +27,26 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
   let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref()).unwrap_or_default();
   let inner = state.inner.unwrap_or_default();
   match answer {
-    Answer::Approve => Ok(pass_active(saga, state)),
+    Answer::Approve => Ok(passing::pass_active(saga, state)),
     Answer::Reject(text) => {
       let rejected_event = format!("Review rejected on step {}: {}", number, text);
       if state.failures + 1 >= cap {
         // A reject that holds the chapter is a round of its own, kept as the last one.
-        let mut kept = keep_findings(state);
+        let mut kept = progress::keep_findings(state);
         let round = Kept {
           id: kept.entry.clone().unwrap_or_default(),
           inner: kept.inner.unwrap_or_default(),
           round: kept.rejected + 1,
-          findings: split_findings(&text),
+          findings: progress::split_findings(&text),
         };
         kept.kept.push(round);
-        let (held, published) = hold(name, saga, record_rounds(kept), text.clone());
-        return Ok((past_hold(saga, held, place, inner), format!("held step {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published));
+        let (held, published) = keys::hold(name, saga, progress::record_rounds(kept), text.clone());
+        return Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published));
       }
       let entering = !chapter.steps.is_empty();
-      let kept = keep_findings(state);
+      let kept = progress::keep_findings(state);
       let rejected = State {
-        findings: split_findings(&text),
+        findings: progress::split_findings(&text),
         failures: kept.failures + 1,
         rejected: kept.rejected + 1,
         fixing: if entering { Some(0) } else { None },
@@ -48,8 +55,8 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
       Ok((rejected, format!("not yet: {}", text), vec![rejected_event], 0, 1, false))
     }
     Answer::Escalate(reason) => {
-      let (held, published) = hold(name, saga, record_rounds(keep_findings(state)), reason.clone());
-      Ok((past_hold(saga, held, place, inner), format!("held step {}: {}", number, reason), vec![held_event], 0, 0, !published))
+      let (held, published) = keys::hold(name, saga, progress::record_rounds(progress::keep_findings(state)), reason.clone());
+      Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, reason), vec![held_event], 0, 0, !published))
     }
     Answer::SendBack => Err(String::from("a review gate takes approve, reject or escalate")),
   }
@@ -57,18 +64,18 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
 
 pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
   use std::io::Write;
-  let guard = lock()?;
-  let Some(name) = pick(chosen)? else {
-    refuse_selector(selector)?;
+  let guard = store::lock()?;
+  let Some(name) = shape::pick(chosen)? else {
+    outcome::refuse_selector(selector)?;
     return Err(String::from("no saga is in progress"));
   };
-  let (saga, loaded) = load(&name)?;
-  refuse_waiting(&name, &loaded)?;
-  let state = select(&saga, loaded, selector)?;
+  let (saga, loaded) = store::load(&name)?;
+  outcome::refuse_waiting(&name, &loaded)?;
+  let state = outcome::select(&saga, loaded, selector)?;
   if state.complete {
     return Err(String::from("the saga has no active step"));
   }
-  refuse_running(&state)?;
+  outcome::refuse_running(&state)?;
   let chapter = &saga.chapter[state.at];
   let number = state.at + 1;
   if !matches!(chapter.check, Check::Verdict {}) || chapter.by_user {
@@ -93,7 +100,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   if state.config != config {
     return Err(String::from(CONFIG_CHANGED));
   }
-  let id = fresh_id()?;
+  let id = keys::fresh_id()?;
   // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
   let session = review_folder(&name)?;
   let (mut child, mut gathered, mut at_end) = launch(&reviewer, &session)?;
@@ -101,25 +108,25 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   let mut output_ended = false;
   let mut answered = false;
   let mut followed = false;
-  let state = with_checkpoint(&name, state)?;
+  let state = store::with_checkpoint(&name, state)?;
   let attempt_number = state.attempts + 1;
   let attempt = Attempt {
     number: attempt_number,
     gate: Gate::Review,
-    hash: hash_key(&id),
+    hash: keys::hash_key(&id),
     entry: state.entry.clone().unwrap_or_default(),
     inner: state.inner.unwrap_or_default(),
     fixing: None,
     work: state.worked.clone().unwrap_or_default(),
-    whole: entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
+    whole: pin::entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
     config,
-    started: now_millis(),
-    supervisor: own_identity()?,
-    runner: identity(child.id()),
+    started: gates::process::now_millis(),
+    supervisor: gates::process::own_identity()?,
+    runner: gates::process::identity(child.id()),
     consumed: None,
   };
   if let Some(runner) = &attempt.runner {
-    record_runner(&name, runner)?;
+    runners::record_runner(&name, runner)?;
   }
   let run = state.run;
   let issued = State {
@@ -127,22 +134,22 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     running: Some(attempt),
     ..state
   };
-  let (opened, held_steps, published) = hold_user_gates(&name, &saga, open_beside(&saga, issued));
+  let (opened, held_steps, published) = keys::hold_user_gates(&name, &saga, progress::open_beside(&saga, issued));
   if !held_steps.is_empty() {
-    record(&held_events(&held_steps));
+    history::record(&keys::held_events(&held_steps));
   }
-  write_state(&name, &opened)?;
-  report_holds(&held_steps);
+  store::write_state(&name, &opened)?;
+  keys::report_holds(&held_steps);
   drop(guard);
 
   let brief = brief(&saga, number, &id, &settled);
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(&[RELEASE, brief.as_bytes()].concat());
   }
-  let started = now_millis();
+  let started = gates::process::now_millis();
   let receipt = loop {
-    let exited = exited_at.is_none() && exited_unreaped(child.id());
-    let Ok(now) = read_state(&name) else { return Err(String::from("the result was lost to a restart")) };
+    let exited = exited_at.is_none() && gates::process::exited_unreaped(child.id());
+    let Ok(now) = store::read_state(&name) else { return Err(String::from("the result was lost to a restart")) };
     if now.run != run {
       return Err(String::from("the result was lost to a restart"));
     }
@@ -151,14 +158,14 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     }
     // The exited reviewer stays unreaped until its group is stopped, so its id cannot pass to another process first.
     if exited {
-      reap(&lock()?, &name, &mut child);
-      exited_at = Some(now_millis());
+      reap(&store::lock()?, &name, &mut child);
+      exited_at = Some(gates::process::now_millis());
     }
 
     // A reviewer that exited without unlocking answers through what it printed, which saga presents with the id it holds
     // once the output ends or OUTPUT_GRACE passes.
     output_ended = output_ended || at_end.try_recv().is_ok();
-    let drained = output_ended || exited_at.is_some_and(|at| past_deadline(at, now_millis(), OUTPUT_GRACE));
+    let drained = output_ended || exited_at.is_some_and(|at| check::past_deadline(at, gates::process::now_millis(), OUTPUT_GRACE));
     if !answered && exited_at.is_some() && drained {
       answered = true;
       let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
@@ -171,19 +178,19 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
         (child, gathered, at_end) = launch(&reviewer, &session)?;
         // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
         // supervisor dies stops the live run rather than the reaped one.
-        let guard = lock()?;
-        let now = read_state(&name).ok().filter(|now| now.run == run);
-        let Some(renamed) = now.and_then(|now| with_runner(now, &hash_key(&id), identity(child.id()))) else {
+        let guard = store::lock()?;
+        let now = store::read_state(&name).ok().filter(|now| now.run == run);
+        let Some(renamed) = now.and_then(|now| progress::with_runner(now, &keys::hash_key(&id), gates::process::identity(child.id()))) else {
           // The run or its attempt moved on meanwhile, so the follow-up never starts on work it was not briefed on.
-          stop_group(child.id());
+          gates::process::stop_group(child.id());
           let _ = child.wait();
           answered = true;
-          exited_at = Some(now_millis());
+          exited_at = Some(gates::process::now_millis());
           continue;
         };
-        write_state(&name, &renamed)?;
-        if let Some(runner) = identity(child.id()) {
-          record_runner(&name, &runner)?;
+        store::write_state(&name, &renamed)?;
+        if let Some(runner) = gates::process::identity(child.id()) {
+          runners::record_runner(&name, &runner)?;
         }
         drop(guard);
         let follow_up = [String::from("Your reply had no verdict line saga could read, so resend your review."), verdict_instruction(&id), format!("unlock id: {}", id)];
@@ -194,18 +201,18 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
         output_ended = false;
         continue;
       }
-      let guard = lock()?;
-      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, answer) {
+      let guard = store::lock()?;
+      if let Ok(Unlocked::Applied { receipt, .. }) = keys::unlock_key(&guard, &id, answer) {
         break receipt;
       }
       continue;
     }
-    if past_deadline(started, now_millis(), REVIEW_TIMEOUT) {
-      let guard = lock()?;
+    if check::past_deadline(started, gates::process::now_millis(), REVIEW_TIMEOUT) {
+      let guard = store::lock()?;
       if exited_at.is_none() {
         reap(&guard, &name, &mut child);
       }
-      if let Ok(Unlocked::Applied { receipt, .. }) = unlock_key(&guard, &id, Answer::Reject(String::from("review timed out"))) {
+      if let Ok(Unlocked::Applied { receipt, .. }) = keys::unlock_key(&guard, &id, Answer::Reject(String::from("review timed out"))) {
         break receipt;
       }
       continue;
@@ -213,19 +220,19 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     std::thread::sleep(std::time::Duration::from_millis(50));
   };
 
-  let guard = lock()?;
-  acknowledge(&name, &receipt)?;
+  let guard = store::lock()?;
+  outcome::acknowledge(&name, &receipt)?;
   drop(guard);
   println!("{}", receipt.outcome);
   // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
-  match load(&name) {
+  match store::load(&name) {
     Ok((fresh, after)) => {
-      print_saga(&fresh, &after, &name)?;
-      if lifecycle(&after) == Lifecycle::Complete {
-        print_after(&fresh, &after, &name)?;
+      print::print_saga(&fresh, &after, &name)?;
+      if progress::lifecycle(&after) == Lifecycle::Complete {
+        print::print_after(&fresh, &after, &name)?;
       }
     }
-    Err(problem) => warn(problem),
+    Err(problem) => warn::warn(problem),
   }
   if receipt.keyless || !published {
     return Err(String::from(NO_KEY_FOLDER));
@@ -295,7 +302,7 @@ pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>)
     Ok(None) => vec![String::from("none")],
     Err(problem) => vec![String::from("unreadable"), problem],
   };
-  hash_fields(&fields)
+  pin::hash_fields(&fields)
 }
 
 pub(crate) const CONFIG_CHANGED: &str = "tools.config.json changed since saga start: the user accepts it in the window";
@@ -418,9 +425,9 @@ fn launch(reviewer: &str, session: &Path) -> Result<Launched, String> {
 
 // Stops a reviewer's group and reaps it, then forgets its runner under the lock `guard` holds.
 fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
-  stop_group(child.id());
+  gates::process::stop_group(child.id());
   let _ = child.wait();
-  forget_runner(guard, name, child.id());
+  runners::forget_runner(guard, name, child.id());
 }
 
 // The saga's reviewer session folder, created when missing, as an absolute path the reviewer reads wherever it runs.

@@ -1,52 +1,59 @@
-use crate::{
-  Answer, Check, Gate, NO_KEY_FOLDER, Outcome, Target, Unlocked, acknowledge, entry_whole, focus, forget_runner, held_events, hold_user_gates, issue, load, lock, parked_key, pick, print_guide, print_saga, print_waiting, record,
-  refuse_changed_config, refuse_running, refuse_selector, refuse_waiting, report_holds, run_runner, select, unlock_held, unlock_key, warn, write_state,
-};
+use crate::Outcome;
+use crate::commands::{current, shape};
+use crate::format::saga::Check;
+use crate::gates::keys::NO_KEY_FOLDER;
+use crate::gates::outcome::{Answer, Target, Unlocked};
+use crate::gates::{check, keys, outcome, park, review};
+use crate::output::{print, warn};
+use crate::progression::progress;
+use crate::state::types::Gate;
+use crate::state::{history, runners, store};
+use crate::trust::pin;
 
 pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome {
-  if let Some(hash) = parked_key(chosen.clone(), selector)? {
-    return unlock_held(&hash, Answer::Approve);
+  if let Some(hash) = park::parked_key(chosen.clone(), selector)? {
+    return keys::unlock_held(&hash, Answer::Approve);
   }
-  let guard = lock()?;
-  let Some(name) = pick(chosen)? else {
+  let guard = store::lock()?;
+  let Some(name) = shape::pick(chosen)? else {
     drop(guard);
-    refuse_selector(selector)?;
-    print_waiting()?;
+    outcome::refuse_selector(selector)?;
+    current::print_waiting()?;
     return Ok(0);
   };
-  let (saga, loaded) = load(&name)?;
-  refuse_waiting(&name, &loaded)?;
-  let state = select(&saga, loaded, selector)?;
+  let (saga, loaded) = store::load(&name)?;
+  outcome::refuse_waiting(&name, &loaded)?;
+  let state = outcome::select(&saga, loaded, selector)?;
   if state.complete {
-    print_saga(&saga, &state, &name)?;
+    print::print_saga(&saga, &state, &name)?;
     return Ok(0);
   }
-  refuse_running(&state)?;
-  refuse_changed_config(&state)?;
+  outcome::refuse_running(&state)?;
+  review::refuse_changed_config(&state)?;
 
   let open = state.findings.iter().filter(|finding| !finding.closed()).count();
   if state.fixing.is_none() && open > 0 {
     println!("not yet: {} findings open", open);
-    print_guide(&saga, &state, &name)?;
+    print::print_guide(&saga, &state, &name)?;
     return Ok(1);
   }
 
   let chapter = &saga.chapter[state.at];
   if state.fixing.is_none() && chapter.by_user {
-    let (held, held_steps, published) = hold_user_gates(&name, &saga, state);
+    let (held, held_steps, published) = keys::hold_user_gates(&name, &saga, state);
     if !held_steps.is_empty() {
-      record(&held_events(&held_steps));
+      history::record(&keys::held_events(&held_steps));
     }
-    let written = write_state(&name, &held)?;
-    report_holds(&held_steps);
-    print_saga(&saga, &written, &name)?;
+    let written = store::write_state(&name, &held)?;
+    keys::report_holds(&held_steps);
+    print::print_saga(&saga, &written, &name)?;
     return if published { Ok(0) } else { Err(String::from(NO_KEY_FOLDER)) };
   }
   if state.fixing.is_none()
     && let Check::Verdict {} = chapter.check
   {
     println!("not yet: run saga review");
-    print_guide(&saga, &state, &name)?;
+    print::print_guide(&saga, &state, &name)?;
     return Ok(1);
   }
 
@@ -59,22 +66,22 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
     inner: state.inner.unwrap_or_default(),
     fixing: state.fixing,
     work: state.worked.clone().unwrap_or_default(),
-    whole: entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
+    whole: pin::entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
   };
   let advanced = target.entry.clone();
-  let (id, launched, _) = issue(&name, state, Gate::Check, target, &working.check, None)?;
+  let (id, launched, _) = outcome::issue(&name, state, Gate::Check, target, &working.check, None)?;
   drop(guard);
   let pid = launched.pid();
-  let answer = run_runner(launched, &working.check);
+  let answer = check::run_runner(launched, &working.check);
 
-  let guard = lock()?;
+  let guard = store::lock()?;
   if let Some(pid) = pid {
-    forget_runner(&guard, &name, pid);
+    runners::forget_runner(&guard, &name, pid);
   }
-  let Unlocked::Applied { receipt, .. } = unlock_key(&guard, &id, answer)? else {
+  let Unlocked::Applied { receipt, .. } = keys::unlock_key(&guard, &id, answer)? else {
     return Err(String::from("the check's key opened no gate"));
   };
-  acknowledge(&name, &receipt)?;
+  outcome::acknowledge(&name, &receipt)?;
   drop(guard);
   // A check whose work changed while it ran decided nothing, so the advance is refused rather than failed.
   if receipt.code == 2 {
@@ -84,10 +91,10 @@ pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome
     println!("{}", line);
   }
   // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
-  match load(&name) {
-    Ok((fresh, after)) if receipt.waiter == 1 => print_guide(&fresh, &focus(&fresh, after, &advanced), &name)?,
-    Ok((fresh, after)) => print_saga(&fresh, &after, &name)?,
-    Err(problem) => warn(problem),
+  match store::load(&name) {
+    Ok((fresh, after)) if receipt.waiter == 1 => print::print_guide(&fresh, &progress::focus(&fresh, after, &advanced), &name)?,
+    Ok((fresh, after)) => print::print_saga(&fresh, &after, &name)?,
+    Err(problem) => warn::warn(problem),
   }
   if receipt.keyless {
     return Err(String::from(NO_KEY_FOLDER));

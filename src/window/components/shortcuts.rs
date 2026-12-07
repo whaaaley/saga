@@ -1,7 +1,7 @@
 // A dialog listing the window's keyboard shortcuts over a dimmed window, each a key and what it does.
 
-use crate::components::dialog::dialog;
-use crate::{MUTED, TEXT};
+use crate::components::dialog;
+use crate::style::{MUTED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
 
 // Wide enough that each mark's meaning reads on one line beside its icon.
@@ -28,5 +28,5 @@ pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, Strin
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Esc closes this");
   let legend_title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Marks");
   let content = vec![title.into_any_element(), rows.into_any_element(), legend_title.into_any_element(), marks.into_any_element(), hint.into_any_element()];
-  dialog("shortcuts", SHORTCUTS_WIDTH, content)
+  dialog::dialog("shortcuts", SHORTCUTS_WIDTH, content)
 }

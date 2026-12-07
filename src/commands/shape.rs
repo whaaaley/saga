@@ -1,7 +1,13 @@
-use crate::{
-  Active, Attempt, Dropped, EDITED, Held, Kept, NO_DODGE, NO_SAGA, Outcome, Passed, Rounds, Saga, State, Superseded, USAGE, all_attempts, check_started, entry_whole, held_slot, hint_lines, is_active, is_worked_past, load, lock, move_slot,
-  print_lines, repair_keys, restamp_drop_chapter, running_message, running_names, saga_from, settle, started, warn, write_file, write_state,
-};
+use crate::format::include;
+use crate::format::saga::Saga;
+use crate::gates::{keys, outcome};
+use crate::output::texts::{EDITED, NO_DODGE, NO_SAGA};
+use crate::output::{print, warn};
+use crate::progression::progress;
+use crate::state::store;
+use crate::state::types::{Active, Attempt, Dropped, Held, Kept, Passed, Rounds, State, Superseded};
+use crate::trust::{pin, request};
+use crate::{Outcome, USAGE};
 use std::fs;
 
 pub(crate) fn add(chosen: Option<String>, side: &str, number: &str, table: &str) -> Outcome {
@@ -25,7 +31,7 @@ pub(crate) fn add(chosen: Option<String>, side: &str, number: &str, table: &str)
     reshaped.insert(position, entry);
     Ok(reshaped)
   })?;
-  print_lines(hint_lines(EDITED, &[String::from(NO_DODGE)]));
+  print::print_lines(print::hint_lines(EDITED, &[String::from(NO_DODGE)]));
   Ok(code)
 }
 
@@ -34,10 +40,10 @@ pub(crate) fn move_entry(chosen: Option<String>, number: &str, side: &str, targe
   let code = reshape(chosen, &[number, target], |saga, state, tables| {
     let source = entry_of(saga, number)?;
     let destination = entry_of(saga, target)?;
-    if is_worked_past(state, &saga.entries[source].id) {
+    if progress::is_worked_past(state, &saga.entries[source].id) {
       return Err(format!("step {} has passed, so its entry stays where it was worked", number));
     }
-    if is_active(state, &saga.entries[source].id) {
+    if progress::is_active(state, &saga.entries[source].id) {
       return Err(format!("step {} is in an active entry, which stays where the agent is working", number));
     }
     let beside = if after { destination + 1 } else { destination };
@@ -48,7 +54,7 @@ pub(crate) fn move_entry(chosen: Option<String>, number: &str, side: &str, targe
     reshaped.insert(position, moved);
     Ok(reshaped)
   })?;
-  print_lines(hint_lines(EDITED, &[String::from(NO_DODGE)]));
+  print::print_lines(print::hint_lines(EDITED, &[String::from(NO_DODGE)]));
   Ok(code)
 }
 
@@ -63,7 +69,7 @@ pub(crate) fn label(chosen: Option<String>, number: &str, text: &str) -> Outcome
     }
     Ok(reshaped)
   })?;
-  print_lines(hint_lines(EDITED, &[]));
+  print::print_lines(print::hint_lines(EDITED, &[]));
   Ok(code)
 }
 
@@ -98,17 +104,17 @@ pub(crate) fn unused_id(tables: &[toml_edit::Table]) -> String {
 // reads as a saga, then writes it with its comments, and the state with the stamped ids, under the lock.
 // The edit waits out a running check or review of an entry it names or one that entry needs, never another entry's.
 pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Saga, &State, Vec<toml_edit::Table>) -> Result<Vec<toml_edit::Table>, String>) -> Outcome {
-  let _lock = lock()?;
+  let _lock = store::lock()?;
   let Some(name) = pick(chosen)? else {
     return Err(String::from("every started saga is complete; name one with --saga"));
   };
-  let (saga, state) = load(&name)?;
+  let (saga, state) = store::load(&name)?;
   let named_ids: Vec<&str> = named.iter().filter_map(|number| entry_of(&saga, number).ok()).map(|entry| saga.entries[entry].id.as_str()).collect();
-  for attempt in all_attempts(&state) {
+  for attempt in progress::all_attempts(&state) {
     let Some(entry) = saga.entries.iter().find(|found| found.id == attempt.entry) else { continue };
     let touched = named_ids.iter().any(|id| *id == entry.id || entry.needs.iter().any(|need| need == id));
     if touched {
-      return Err(running_message(&state, &attempt, ""));
+      return Err(outcome::running_message(&state, &attempt, ""));
     }
   }
   let text = fs::read_to_string(&state.saga).map_err(|error| format!("cannot read {}: {}", state.saga, error))?;
@@ -135,7 +141,7 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     chapters.push(table);
   }
   let written = document.to_string();
-  let reshaped_saga = saga_from(&state.saga, &written)?;
+  let reshaped_saga = include::saga_from(&state.saga, &written)?;
 
   let renamed = |id: String| match stamped.iter().find(|(position, _)| position.clone() == id) {
     Some((_, stamp)) => stamp.clone(),
@@ -175,8 +181,8 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
       return attempt;
     }
     // Only work unchanged since the attempt was issued moves to the new id, so an edit made meanwhile still cancels it.
-    let unchanged = attempt.whole == entry_whole(&saga, &attempt.entry);
-    let whole = if unchanged { entry_whole(&reshaped_saga, &entry) } else { attempt.whole.clone() };
+    let unchanged = attempt.whole == pin::entry_whole(&saga, &attempt.entry);
+    let whole = if unchanged { pin::entry_whole(&reshaped_saga, &entry) } else { attempt.whole.clone() };
     Attempt { whole, entry, ..attempt }
   };
   let others = state
@@ -212,17 +218,17 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     entry: state.entry.clone().map(renamed),
     ..state
   };
-  settle(&reshaped_saga, restamped.clone())?;
-  write_file(&restamped.saga, &written)?;
-  restamp_drop_chapter(&name, &stamped)?;
+  progress::settle(&reshaped_saga, restamped.clone())?;
+  store::write_file(&restamped.saga, &written)?;
+  keys::restamp_drop_chapter(&name, &stamped)?;
   // A held chapter's request is filed under its entry's id, so it moves with the id the stamp gave it.
   for (old, new) in state.held.iter().zip(&restamped.held) {
-    move_slot(&name, &held_slot(old), &held_slot(new));
+    request::move_slot(&name, &keys::held_slot(old), &keys::held_slot(new));
   }
-  write_state(&name, &restamped)?;
+  store::write_state(&name, &restamped)?;
   // A held step's request title names its number, which the edit may have moved.
-  if let Err(problem) = repair_keys(&name, restamped) {
-    warn(problem);
+  if let Err(problem) = keys::repair_keys(&name, restamped) {
+    warn::warn(problem);
   }
   Ok(0)
 }
@@ -230,13 +236,13 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
 // The saga a command without --saga acts on: the one running saga, or none when every started saga is complete.
 pub(crate) fn pick(chosen: Option<String>) -> Result<Option<String>, String> {
   if let Some(name) = chosen {
-    check_started(&name)?;
+    store::check_started(&name)?;
     return Ok(Some(name));
   }
-  if started()?.is_empty() {
+  if store::started()?.is_empty() {
     return Err(String::from(NO_SAGA));
   }
-  let names = running_names()?;
+  let names = store::running_names()?;
   match names.as_slice() {
     [] => Ok(None),
     [only] => Ok(Some(only.clone())),

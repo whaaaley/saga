@@ -1,6 +1,7 @@
 // The bar along the window's foot: the shown saga's last event and how long ago it happened.
 
-use crate::{BLUE, LINE, LINE_RATIO, MUTED, ago};
+use crate::parse;
+use crate::style::{BLUE, LINE, LINE_RATIO, MUTED};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px, rgb};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -23,7 +24,7 @@ pub fn status_bar(event: Option<&(u64, String)>) -> AnyElement {
     bar = bar
       .child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(BLUE)))
       .child(div().flex_1().min_w(px(0.)).truncate().child(event.clone()))
-      .child(div().flex_none().text_color(rgb(MUTED)).child(ago(now.saturating_sub(*at) / 1000)));
+      .child(div().flex_none().text_color(rgb(MUTED)).child(parse::ago(now.saturating_sub(*at) / 1000)));
   } else {
     bar = bar.child(div().text_color(rgb(MUTED)).child("No events yet"));
   }

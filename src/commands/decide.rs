@@ -1,8 +1,17 @@
-use crate::{
-  Answer, Decision, DropFlags, NO_SAGA, Outcome, Proposal, STATE_FOLDER, USAGE, accept_change, begin, begin_binding, config_fingerprint, decide_park, decide_restore, drop_carries, drop_saga, hash_key, held_index, held_slot, lock,
-  pending_drop_number, pending_drop_reason, proposal, read_decision, read_request, read_saga, read_state, remove_request, request_id, retire_accept_key, retire_begin_key, take_accept_key, take_begin_key, unfinished_decisions, unlock_held,
-  warn, write_decision,
-};
+use crate::commands::{accept, start};
+use crate::format::include;
+use crate::gates::drop::DropFlags;
+use crate::gates::keys::Proposal;
+use crate::gates::outcome::Answer;
+use crate::gates::{drop, keys, park, restore, review};
+use crate::output::texts::NO_SAGA;
+use crate::output::warn;
+use crate::progression::progress;
+use crate::state::store;
+use crate::state::types::STATE_FOLDER;
+use crate::trust::request;
+use crate::trust::request::Decision;
+use crate::{Outcome, USAGE};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -19,8 +28,8 @@ pub(crate) fn applying() -> Option<String> {
 
 // Whether the effect of decision `id` already landed, recorded in its saga's state or a drop record.
 fn applied(decision: &Decision) -> bool {
-  let in_state = read_state(&decision.saga).is_ok_and(|state| state.decided.contains(&decision.id));
-  in_state || drop_carries(&decision.id)
+  let in_state = store::read_state(&decision.saga).is_ok_and(|state| state.decided.contains(&decision.id));
+  in_state || drop::drop_carries(&decision.id)
 }
 
 fn stale(id: &str) -> String {
@@ -49,13 +58,13 @@ fn is_stale(message: &str) -> bool {
 
 // Whether a sign-off request belongs to a held user step, which only Accept and Reject answer.
 fn holds_user_step(name: &str, slot: &str) -> bool {
-  let Ok(stored) = read_state(name) else { return false };
-  let Ok(saga) = read_saga(&stored.saga) else { return false };
+  let Ok(stored) = store::read_state(name) else { return false };
+  let Ok(saga) = include::read_saga(&stored.saga) else { return false };
   stored
     .held
     .iter()
-    .find(|held| held_slot(held) == slot)
-    .is_some_and(|held| saga.chapter.get(held_index(&saga, held)).is_some_and(|chapter| chapter.by_user))
+    .find(|held| keys::held_slot(held) == slot)
+    .is_some_and(|held| saga.chapter.get(progress::held_index(&saga, held)).is_some_and(|chapter| chapter.by_user))
 }
 
 const WINDOW_CODE: &str = "the window code must be one line of at most 128 hex digits";
@@ -112,14 +121,14 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
   let window = if recovering { String::new() } else { window_code()? };
   let _decide = decide_lock(id)?;
   // A press cut off midway is finished as it was made, so a later press of the same request never overwrites it.
-  let decision = match read_decision(id).filter(|decision| !decision.done) {
+  let decision = match request::read_decision(id).filter(|decision| !decision.done) {
     Some(decision) => decision,
     None => {
       if recovering {
         return Ok(0);
       }
-      let Some(request) = read_request(id) else { return Err(stale(id)) };
-      if request_id(key) != id {
+      let Some(request) = request::read_request(id) else { return Err(stale(id)) };
+      if request::request_id(key) != id {
         return Err(format!("that key is not request {}'s", id));
       }
       let allowed = match answer {
@@ -133,14 +142,14 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
       let decision = Decision {
         id: String::from(id),
         answer: String::from(answer),
-        hash: hash_key(key.trim()),
+        hash: keys::hash_key(key.trim()),
         saga: request.saga,
         slot: request.slot,
         kind: request.kind,
         window,
         done: false,
       };
-      write_decision(&decision)?;
+      request::write_decision(&decision)?;
       decision
     }
   };
@@ -154,10 +163,10 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
   // A refusal that leaves the request standing ends the decision, so it never replays, and keeps the request to press.
   let ended = spent || outcome.as_ref().is_err_and(|message| refused(message));
   if ended {
-    write_decision(&Decision { done: true, ..decision.clone() })?;
+    request::write_decision(&Decision { done: true, ..decision.clone() })?;
   }
-  if spent && let Err(problem) = remove_request(id) {
-    warn(problem);
+  if spent && let Err(problem) = request::remove_request(id) {
+    warn::warn(problem);
   }
   // An accept's refusal names what moved on, so the window's toast says why the press did nothing.
   match outcome {
@@ -171,48 +180,48 @@ fn act(decision: &Decision) -> Outcome {
   let hash = decision.hash.as_str();
   match (decision.kind.as_str(), decision.answer.as_str()) {
     ("begin", "accept") => {
-      let run = read_state(name).map(|state| state.run.to_string()).map_err(|_| String::from("stale"))?;
-      begin(name, hash, &run)
+      let run = store::read_state(name).map(|state| state.run.to_string()).map_err(|_| String::from("stale"))?;
+      start::begin(name, hash, &run)
     }
     ("begin", _) => {
-      let _lock = lock()?;
+      let _lock = store::lock()?;
       // A Reject answers only the plan the window showed, so a saga edited since reads as stale, as Begin would.
-      let stored = read_state(name).map_err(|_| String::from("stale"))?;
-      let saga = read_saga(&stored.saga)?;
-      take_begin_key(name, hash, &begin_binding(name, &saga, &stored, &config_fingerprint()))?;
-      retire_begin_key(name);
+      let stored = store::read_state(name).map_err(|_| String::from("stale"))?;
+      let saga = include::read_saga(&stored.saga)?;
+      keys::take_begin_key(name, hash, &keys::begin_binding(name, &saga, &stored, &review::config_fingerprint()))?;
+      keys::retire_begin_key(name);
       println!("not begun {}", name);
       Ok(0)
     }
-    ("sign-off", "accept") => unlock_held(hash, Answer::Approve),
-    ("sign-off", "reject") => unlock_held(hash, Answer::Reject(String::from("by the user"))),
-    ("sign-off", _) => unlock_held(hash, Answer::SendBack),
-    ("accept", "accept") => accept_change(name, hash),
+    ("sign-off", "accept") => keys::unlock_held(hash, Answer::Approve),
+    ("sign-off", "reject") => keys::unlock_held(hash, Answer::Reject(String::from("by the user"))),
+    ("sign-off", _) => keys::unlock_held(hash, Answer::SendBack),
+    ("accept", "accept") => accept::accept_change(name, hash),
     ("accept", _) => {
-      let _lock = lock()?;
+      let _lock = store::lock()?;
       // A Reject answers only the change the window showed, so a change that moved on since reads as stale.
-      let binding = match proposal(name)?.0 {
+      let binding = match accept::proposal(name)?.0 {
         Proposal::Clean => return Err(String::from("stale")),
         Proposal::Changed { binding } | Proposal::Broken { binding } => binding,
       };
-      take_accept_key(name, hash, &binding)?;
-      retire_accept_key(name);
+      keys::take_accept_key(name, hash, &binding)?;
+      keys::retire_accept_key(name);
       println!("kept the refusal");
       Ok(0)
     }
-    ("restore", answer) => decide_restore(name, hash, answer == "accept"),
-    ("park", answer) => decide_park(name, hash, answer == "accept"),
+    ("restore", answer) => restore::decide_restore(name, hash, answer == "accept"),
+    ("park", answer) => park::decide_park(name, hash, answer == "accept"),
     (_, answer) => {
-      let chapter = pending_drop_number(name).transpose()?;
+      let chapter = drop::pending_drop_number(name).transpose()?;
       let flags = DropFlags {
         name: String::from(name),
-        reason: pending_drop_reason(name),
+        reason: keys::pending_drop_reason(name),
         run: None,
         hash: Some(String::from(hash)),
         keep: answer != "accept",
         chapter,
       };
-      drop_saga(flags)
+      drop::drop_saga(flags)
     }
   }
 }
@@ -223,7 +232,7 @@ pub(crate) fn finish_decisions() {
   if std::env::var_os(RECOVERING).is_some() {
     return;
   }
-  for decision in unfinished_decisions() {
+  for decision in request::unfinished_decisions() {
     let Ok(program) = std::env::current_exe() else { return };
     let _ = Command::new(program)
       .args(["decide", &decision.id, &decision.answer, "--key", "-"])

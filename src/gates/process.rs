@@ -1,4 +1,4 @@
-use crate::Identity;
+use crate::state::types::Identity;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 

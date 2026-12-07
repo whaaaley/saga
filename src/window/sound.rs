@@ -1,4 +1,7 @@
-use crate::{Label, Lifecycle, Listed, Run, SagaTab, SignOffs, Status, View, chapters_done, last_done, passed_count};
+use crate::parse;
+use crate::parse::{Label, Run, Status, View};
+use crate::sign_off::SignOffs;
+use crate::tabs::{Lifecycle, Listed, SagaTab};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
@@ -185,10 +188,10 @@ pub(crate) fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
           (false, true) => Lifecycle::Held,
           (false, false) => Lifecycle::InProgress,
         },
-        passed: passed_count(status),
+        passed: parse::passed_count(status),
         held: held_count(status),
-        chapters: chapters_done(status),
-        last_done: last_done(status),
+        chapters: parse::chapters_done(status),
+        last_done: parse::last_done(status),
       }),
       _ => None,
     };
@@ -218,21 +221,21 @@ pub(crate) fn play(ding: Ding) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::{HOLDING_STATUS, args, bundled, heard, listing_of, plan_run, pressed_tab, seen, tab};
-  use crate::parse_status;
+  use crate::fixtures;
+  use crate::fixtures::HOLDING_STATUS;
 
   #[test]
   fn a_run_first_seen_complete_plays_nothing_and_shows_no_bell() {
-    let found = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), None);
-    assert!(!rings(&found, &pressed_tab()));
+    let found = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Complete, 0, 0))]), None);
+    assert!(!rings(&found, &fixtures::pressed_tab()));
   }
 
   #[test]
   fn a_run_completing_on_its_shown_tab_dings_without_a_bell() {
-    let known = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 0))]), None);
+    let known = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::InProgress, 0, 0))]), None);
 
-    let found = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), Some(&pressed_tab()));
-    assert!(!rings(&found, &pressed_tab()));
+    let found = noticed(&known, &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Complete, 0, 0))]), Some(&fixtures::pressed_tab()));
+    assert!(!rings(&found, &fixtures::pressed_tab()));
   }
 
   // A poll of each run's project listed whole, holding those runs' events reads.
@@ -296,88 +299,88 @@ mod tests {
 
   #[test]
   fn a_run_first_heard_starts_at_its_last_event_and_plays_nothing() {
-    let (found, ding) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write"), (2, "Saga complete")]))]));
+    let (found, ding) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write"), (2, "Saga complete")]))]));
 
-    assert_eq!((found.cursors.get(&plan_run(7)).copied(), ding), (Some(2), None));
+    assert_eq!((found.cursors.get(&fixtures::plan_run(7)).copied(), ding), (Some(2), None));
   }
 
   #[test]
   fn a_known_run_plays_the_strongest_of_its_new_events_and_moves_its_cursor() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
 
-    let (found, ding) = listened(&known, &heard_in(&[(plan_run(7), events(&[(2, "Step 2 passed: Test"), (3, "Step 3 held: Sign")]))]));
+    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Step 2 passed: Test"), (3, "Step 3 held: Sign")]))]));
 
-    assert_eq!((found.cursors.get(&plan_run(7)).copied(), ding), (Some(3), Some(Ding::Held)));
+    assert_eq!((found.cursors.get(&fixtures::plan_run(7)).copied(), ding), (Some(3), Some(Ding::Held)));
   }
 
   #[test]
   fn a_failed_events_read_keeps_the_cursor_so_the_next_read_hears_what_was_missed() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
-    let (kept, silent) = listened(&known, &heard_in(&[(plan_run(7), None)]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (kept, silent) = listened(&known, &heard_in(&[(fixtures::plan_run(7), None)]));
 
-    let (_, ding) = listened(&kept, &heard_in(&[(plan_run(7), events(&[(2, "Saga complete")]))]));
+    let (_, ding) = listened(&kept, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Saga complete")]))]));
 
     assert_eq!((kept.cursors, silent, ding), (known.cursors, None, Some(Ding::Saga)));
   }
 
   #[test]
   fn a_failed_listing_keeps_its_runs_cursors() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
 
-    let (kept, _) = listened(&known, &[(pressed_tab().project, None)]);
+    let (kept, _) = listened(&known, &[(fixtures::pressed_tab().project, None)]);
 
     assert_eq!(kept.cursors, known.cursors);
   }
 
   #[test]
   fn a_run_gone_from_a_listing_read_whole_is_forgotten() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
 
-    let (found, _) = listened(&known, &[(pressed_tab().project, Some(Vec::new()))]);
+    let (found, _) = listened(&known, &[(fixtures::pressed_tab().project, Some(Vec::new()))]);
 
     assert!(found.cursors.is_empty());
   }
 
   #[test]
   fn a_failed_first_read_leaves_the_run_unseen() {
-    let (found, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), None)]));
+    let (found, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), None)]));
 
-    assert!(!found.cursors.contains_key(&plan_run(7)));
+    assert!(!found.cursors.contains_key(&fixtures::plan_run(7)));
   }
 
   #[test]
   fn a_restarted_run_is_a_first_sighting_and_its_old_cursor_goes() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
 
-    let (found, ding) = listened(&known, &heard_in(&[(plan_run(8), events(&[(1, "Saga restarted: plan"), (2, "Saga complete")]))]));
+    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(8), events(&[(1, "Saga restarted: plan"), (2, "Saga complete")]))]));
 
-    assert_eq!((found.cursors.get(&plan_run(8)).copied(), found.cursors.contains_key(&plan_run(7)), ding), (Some(2), false, None));
+    assert_eq!((found.cursors.get(&fixtures::plan_run(8)).copied(), found.cursors.contains_key(&fixtures::plan_run(7)), ding), (Some(2), false, None));
   }
 
   #[test]
   fn two_runs_sounding_in_one_poll_play_the_strongest_once() {
-    let other = RunKey { tab: tab("/a", "other"), run: 3 };
-    let first = [(plan_run(7), events(&[(1, "Step 1 passed: Write")])), (other.clone(), events(&[(1, "Step 1 passed: Write")]))];
+    let other = RunKey { tab: fixtures::tab("/a", "other"), run: 3 };
+    let first = [(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")])), (other.clone(), events(&[(1, "Step 1 passed: Write")]))];
     let (known, _) = listened(&Notices::default(), &heard_in(&first));
 
-    let (_, ding) = listened(&known, &heard_in(&[(plan_run(7), events(&[(2, "Chapter 1 passed: Build")])), (other, events(&[(2, "Step 2 passed: Test")]))]));
+    let (_, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Chapter 1 passed: Build")])), (other, events(&[(2, "Step 2 passed: Test")]))]));
 
     assert_eq!(ding, Some(Ding::Chapter));
   }
 
   #[test]
   fn a_chapter_passing_plays_the_bundled_chapter_sound() {
-    assert_eq!(sound(Ding::Chapter), bundled("chapter.wav").as_slice());
+    assert_eq!(sound(Ding::Chapter), fixtures::bundled("chapter.wav").as_slice());
   }
 
   #[test]
   fn a_chapter_passing_pipes_the_whole_chapter_sound_to_the_player() {
-    assert_eq!(heard(Ding::Chapter), bundled("chapter.wav"));
+    assert_eq!(fixtures::heard(Ding::Chapter), fixtures::bundled("chapter.wav"));
   }
 
   #[test]
   fn a_failed_list_keeps_what_its_project_s_runs_remembered() {
-    let known = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 0, 2))]), None);
+    let known = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Held, 0, 2))]), None);
 
     let found = noticed(&known, &[(PathBuf::from("/a"), None)], None);
 
@@ -386,64 +389,68 @@ mod tests {
 
   #[test]
   fn a_failed_read_keeps_what_its_run_remembered() {
-    let known = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), seen(Lifecycle::Held, 0, 2))]), None);
+    let known = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Held, 0, 2))]), None);
 
-    let found = noticed(&known, &listing_of(vec![(plan_run(7), None)]), None);
+    let found = noticed(&known, &fixtures::listing_of(vec![(fixtures::plan_run(7), None)]), None);
 
     assert_eq!(found, known);
   }
 
   #[test]
   fn showing_one_tab_leaves_another_tab_s_bell() {
-    let other = RunKey { tab: tab("/a", "other"), run: 3 };
-    let both = listing_of(vec![(plan_run(7), seen(Lifecycle::InProgress, 0, 0)), (other.clone(), seen(Lifecycle::InProgress, 0, 0))]);
+    let other = RunKey { tab: fixtures::tab("/a", "other"), run: 3 };
+    let both = fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::InProgress, 0, 0)), (other.clone(), fixtures::seen(Lifecycle::InProgress, 0, 0))]);
     let known = noticed(&Notices::default(), &both, None);
-    let ringing = noticed(&known, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0)), (other, seen(Lifecycle::Complete, 0, 0))]), None);
+    let ringing = noticed(
+      &known,
+      &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Complete, 0, 0)), (other, fixtures::seen(Lifecycle::Complete, 0, 0))]),
+      None,
+    );
 
-    let found = acknowledged(&ringing, &pressed_tab());
+    let found = acknowledged(&ringing, &fixtures::pressed_tab());
 
-    assert!(rings(&found, &tab("/a", "other")));
+    assert!(rings(&found, &fixtures::tab("/a", "other")));
   }
 
   #[test]
   fn a_step_passing_plays_the_bundled_step_sound() {
-    assert_eq!(sound(Ding::Step), bundled("step.wav").as_slice());
+    assert_eq!(sound(Ding::Step), fixtures::bundled("step.wav").as_slice());
   }
 
   #[test]
   fn held_chapters_are_counted_from_status() {
-    assert_eq!(held_count(&parse_status(HOLDING_STATUS)), 2);
+    assert_eq!(held_count(&parse::parse_status(HOLDING_STATUS)), 2);
   }
 
   #[test]
   fn a_completion_plays_the_bundled_complete_sound() {
-    assert_eq!(sound(Ding::Saga), bundled("saga.wav").as_slice());
+    assert_eq!(sound(Ding::Saga), fixtures::bundled("saga.wav").as_slice());
   }
 
   #[test]
   fn a_held_chapter_plays_the_bundled_held_sound() {
-    assert_eq!(sound(Ding::Held), bundled("held.wav").as_slice());
+    assert_eq!(sound(Ding::Held), fixtures::bundled("held.wav").as_slice());
   }
 
   #[test]
   fn a_player_that_exits_without_reading_is_still_waited_on() {
-    let played = played_through(&args(&["sh", "-c", "exit 3"]), Ding::Saga);
+    let played = played_through(&fixtures::args(&["sh", "-c", "exit 3"]), Ding::Saga);
 
     assert_eq!(played.ok().and_then(|status| status.code()), Some(3));
   }
 
   #[test]
   fn a_completion_pipes_the_whole_complete_sound_to_the_player() {
-    assert_eq!(heard(Ding::Saga), bundled("saga.wav"));
+    assert_eq!(fixtures::heard(Ding::Saga), fixtures::bundled("saga.wav"));
   }
 
   #[test]
   fn a_held_chapter_pipes_the_whole_held_sound_to_the_player() {
-    assert_eq!(heard(Ding::Held), bundled("held.wav"));
+    assert_eq!(fixtures::heard(Ding::Held), fixtures::bundled("held.wav"));
   }
 
   #[test]
   fn a_sound_plays_through_paplay_reading_standard_input() {
-    assert_eq!(ding_command(), args(&["paplay"]));
+    assert_eq!(ding_command(), fixtures::args(&["paplay"]));
   }
 }

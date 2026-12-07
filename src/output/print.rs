@@ -1,20 +1,24 @@
-use crate::{
-  Chapter, Check, Expect, Gate, HAND_OFF, HELD_NEXT, Lifecycle, SKILL_LINE, Saga, State, actives, focus, gate_word, held_places, in_file_order, is_blocked, lifecycle, needs_suffix, next_met, started, waiting, with_chapter, with_saga,
-};
+use crate::format::saga::{Chapter, Check, Expect, Saga};
+use crate::gates::outcome;
+use crate::output::texts;
+use crate::output::texts::{HAND_OFF, HELD_NEXT, SKILL_LINE};
+use crate::progression::progress;
+use crate::state::store;
+use crate::state::types::{Gate, Lifecycle, State};
 
 // Prints a saga's active chapter, its held chapters once only they are left, or `complete`.
 pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
-  match lifecycle(state) {
+  match progress::lifecycle(state) {
     Lifecycle::Waiting => {
       println!("{}: waits for the user to begin it", saga.name);
       print_waiting_guide(name)?;
     }
     Lifecycle::InProgress => {
-      for (index, active) in in_file_order(saga, actives(state)).into_iter().enumerate() {
+      for (index, active) in progress::in_file_order(saga, progress::actives(state)).into_iter().enumerate() {
         if index > 0 {
           println!();
         }
-        print_chapter(saga, &focus(saga, state.clone(), &active.entry), name)?;
+        print_chapter(saga, &progress::focus(saga, state.clone(), &active.entry), name)?;
       }
     }
     Lifecycle::Held => print_held(saga, state, name)?,
@@ -25,13 +29,13 @@ pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> Result<(), S
 
 pub(crate) fn print_held(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
   println!("{}: held", saga.name);
-  for (index, held) in held_places(saga, state) {
+  for (index, held) in progress::held_places(saga, state) {
     println!("held: {}. {} ({})", index + 1, saga.chapter[index].goal, held.reason);
   }
-  let waits = waiting(saga, state);
+  let waits = progress::waiting(saga, state);
   for (place, entry) in saga.entries.iter().enumerate() {
-    if is_blocked(state, entry, &waits[place]) {
-      println!("blocked: {}. {}{}", entry.first + 1, saga.chapter[entry.first].goal, needs_suffix(&waits[place]));
+    if progress::is_blocked(state, entry, &waits[place]) {
+      println!("blocked: {}. {}{}", entry.first + 1, saga.chapter[entry.first].goal, progress::needs_suffix(&waits[place]));
     }
   }
   print_held_guide(name)
@@ -52,7 +56,7 @@ pub(crate) fn print_held_guide(name: &str) -> Result<(), String> {
 
 // The hint block for where a command leaves a saga.
 pub(crate) fn print_after(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
-  match lifecycle(state) {
+  match progress::lifecycle(state) {
     Lifecycle::Waiting => print_waiting_guide(name),
     Lifecycle::InProgress => print_guide(saga, state, name),
     Lifecycle::Held => print_held_guide(name),
@@ -78,9 +82,9 @@ pub(crate) fn print_lines(lines: Vec<String>) {
 
 // Prints lines, naming the saga in every command they give when several sagas are started, so none refuses.
 pub(crate) fn print_named(lines: Vec<String>, name: &str) -> Result<(), String> {
-  let named = started()?.len() > 1;
+  let named = store::started()?.len() > 1;
   for line in lines {
-    println!("{}", if named { with_saga(&line, name) } else { line });
+    println!("{}", if named { texts::with_saga(&line, name) } else { line });
   }
   Ok(())
 }
@@ -99,7 +103,7 @@ pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> Result<()
     }
   };
   if let Some(attempt) = state.running.as_ref().filter(|attempt| attempt.gate != Gate::Retry) {
-    println!("running: {}", gate_word(attempt.gate));
+    println!("running: {}", outcome::gate_word(attempt.gate));
   }
   if state.rejected > 0 {
     println!("round: {}", state.rejected + 1);
@@ -137,13 +141,13 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), 
       vec![String::from("edit the saga file or its check to make it pass")],
     ),
   };
-  let several = actives(state).len() > 1;
-  let beside = several || next_met(saga, state).is_some();
+  let several = progress::actives(state).len() > 1;
+  let beside = several || progress::next_met(saga, state).is_some();
   let next = next_action(working, open && state.fixing.is_none(), beside);
   let mut lines = hint_lines(&hint, &donts);
   lines.push(format!("next: {}", next));
   if several {
-    lines = lines.iter().map(|line| with_chapter(line, state.at + 1)).collect();
+    lines = lines.iter().map(|line| texts::with_chapter(line, state.at + 1)).collect();
   }
   print_named(lines, name)
 }

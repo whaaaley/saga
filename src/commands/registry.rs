@@ -1,11 +1,12 @@
-use crate::{STATES, listed_projects, registry_under};
+use crate::format::projects;
+use crate::state::types::STATES;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 // The per-user list of every project a saga was started in, or none with neither folder set.
 pub(crate) fn registry_path() -> Option<PathBuf> {
-  registry_under(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())
+  projects::registry_under(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())
 }
 
 // Adds this project to the registry when it is not listed, dropping listed projects whose state folder is gone, and
@@ -13,7 +14,7 @@ pub(crate) fn registry_path() -> Option<PathBuf> {
 pub(crate) fn enroll() -> Result<(), String> {
   let Some(registry) = registry_path() else { return Ok(()) };
   let project = fs::canonicalize(".").map_err(|error| format!("cannot resolve this project: {}", error))?;
-  if fs::read(&registry).is_ok_and(|bytes| listed_projects(&bytes).contains(&project)) {
+  if fs::read(&registry).is_ok_and(|bytes| projects::listed_projects(&bytes).contains(&project)) {
     return Ok(());
   }
   let folder = registry.with_file_name("");
@@ -23,7 +24,7 @@ pub(crate) fn enroll() -> Result<(), String> {
   let lock = opened.map_err(|error| format!("cannot open {}: {}", lock_path.display(), error))?;
   lock.lock().map_err(|error| format!("cannot lock {}: {}", lock_path.display(), error))?;
   let listed = match fs::read(&registry) {
-    Ok(bytes) => listed_projects(&bytes),
+    Ok(bytes) => projects::listed_projects(&bytes),
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
     Err(error) => return Err(format!("cannot read {}: {}", registry.display(), error)),
   };

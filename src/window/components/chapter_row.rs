@@ -1,11 +1,13 @@
 // One chapter's row in the list, its group label, number, state icon, goal, rounds and mark, with any fix steps or
 // findings under it.
 
-use crate::components::sign_off::{SignOffButtons, band_buttons};
-use crate::{
-  AMBER, BLUE, CHECKED_PATH, COLUMN_GAP, ChapterLine, DECLINED_PATH, GATE_PATH, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, LOCK_PATH, Label, ListRow, MARK_COLUMN, MARK_SIZE, MUTED, Mark, NUMBER_WIDTH,
-  PERSON_PATH, RED, ROBOT_PATH, SPINNER_PATH, Step, StepLabel, TEXT, UNCHECKED_PATH, WARNING_PATH, locked,
-};
+use crate::components::sign_off;
+use crate::components::sign_off::SignOffButtons;
+use crate::icons::{CHECKED_PATH, DECLINED_PATH, GATE_PATH, HELD_PATH, LOCK_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, UNCHECKED_PATH, WARNING_PATH};
+use crate::list_rows::ListRow;
+use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
+use crate::style::{AMBER, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 
@@ -19,7 +21,7 @@ pub fn clipped(text: impl Into<SharedString>) -> Div {
 
 // The active step's turning circle, at the shared timer's step.
 pub fn spinner() -> AnyElement {
-  let turn = Transformation::rotate(percentage(crate::spinner_turn(crate::animation_step())));
+  let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
   svg().path(String::from(SPINNER_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(BLUE)).with_transformation(turn).into_any_element()
 }
 
@@ -237,7 +239,7 @@ pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>) -> AnyE
     ListRow::Buttons(number) => {
       let inline = div().pl(px(DETAIL_INDENT)).pr(px(INSET)).pt(px(4.)).pb(px(8.));
       match buttons.get(number) {
-        Some(held) => inline.child(band_buttons(held)).into_any_element(),
+        Some(held) => inline.child(sign_off::band_buttons(held)).into_any_element(),
         None => inline.into_any_element(),
       }
     }

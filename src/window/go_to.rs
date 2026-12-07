@@ -38,10 +38,10 @@ pub(crate) fn pill_toward(target: usize, measured: Option<(f32, f32)>, view_heig
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::chapter;
+  use crate::fixtures;
 
   fn numbered(number: usize, label: Label) -> ChapterLine {
-    ChapterLine { number, ..chapter(label, 0) }
+    ChapterLine { number, ..fixtures::chapter(label, 0) }
   }
 
   #[test]

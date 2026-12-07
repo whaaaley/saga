@@ -1,5 +1,7 @@
 use crate::detection::Decided;
-use crate::{Lifecycle, Notices, ProjectPoll, SagaTab, tab_name};
+use crate::sound::{Notices, ProjectPoll};
+use crate::tabs;
+use crate::tabs::{Lifecycle, SagaTab};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -30,7 +32,7 @@ pub(crate) fn outside_toast(record: &Decided) -> Toast {
   Toast {
     kind: ToastKind::Outside,
     title: String::from("Decided outside the window"),
-    body: format!("{}, {}: {} on {} was written without a window press", record.tool, tab_name(&record.project), record.answer, record.id),
+    body: format!("{}, {}: {} on {} was written without a window press", record.tool, tabs::tab_name(&record.project), record.answer, record.id),
   }
 }
 
@@ -39,7 +41,7 @@ pub(crate) fn failed_toast(label: &str, tool: &str, project: &Path, error: &str)
   Toast {
     kind: ToastKind::Failed,
     title: format!("{} failed", label),
-    body: format!("{}, {}: {}", tool, tab_name(project), error),
+    body: format!("{}, {}: {}", tool, tabs::tab_name(project), error),
   }
 }
 
@@ -53,7 +55,7 @@ pub(crate) fn activity_toasts(before: &Notices, polls: &[ProjectPoll], shown: Op
       if shown == Some(&key.tab) {
         continue;
       }
-      let named = format!("saga, {}: {}", tab_name(&key.tab.project), key.tab.saga);
+      let named = format!("saga, {}: {}", tabs::tab_name(&key.tab.project), key.tab.saga);
       let toast = |kind, title: &str, body: String| Toast { kind, title: String::from(title), body };
       if was.lifecycle != Lifecycle::Complete && now.lifecycle == Lifecycle::Complete {
         toasts.push(toast(ToastKind::SagaComplete, "Saga complete", named));
@@ -97,7 +99,8 @@ impl Toasts {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{RunKey, Seen, last_done, noticed, parse_status};
+  use crate::sound::{RunKey, Seen};
+  use crate::{parse, sound};
   use std::path::PathBuf;
 
   fn tab(saga: &str) -> SagaTab {
@@ -202,14 +205,14 @@ mod tests {
   fn the_last_done_chapter_is_the_last_whose_steps_all_passed() {
     let text = "Saga\nchapter 1: plan\n  passed  1. Plan it\nchapter 2: build\n  passed  2. Build it\nchapter 3: ship\n  active  3. Ship it\n";
 
-    let done = last_done(&parse_status(text));
+    let done = parse::last_done(&parse::parse_status(text));
 
     assert_eq!(done, "2 build");
   }
 
   #[test]
   fn no_chapter_is_done_before_any_chapters_steps_all_pass() {
-    let done = last_done(&parse_status("Saga\nchapter 1: plan\n  active  1. Plan it\n"));
+    let done = parse::last_done(&parse::parse_status("Saga\nchapter 1: plan\n  active  1. Plan it\n"));
 
     assert_eq!(done, "");
   }
@@ -237,7 +240,7 @@ mod tests {
   #[test]
   fn a_change_after_a_failed_poll_is_judged_against_the_last_successful_poll() {
     let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
-    let kept = noticed(&was, &[(PathBuf::from("/work/demo"), None)], None);
+    let kept = sound::noticed(&was, &[(PathBuf::from("/work/demo"), None)], None);
 
     let toasts = activity_toasts(&kept, &poll("demo", 1, seen(Lifecycle::Held, 1, 0, "")), None);
 

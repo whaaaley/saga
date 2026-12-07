@@ -1,4 +1,6 @@
-use crate::{Chapter, Check, Saga, describe_expect, hash_key};
+use crate::format::saga::{Chapter, Check, Saga};
+use crate::gates::keys;
+use crate::output::print;
 
 // The SHA-256 of every field of an entry's first `count` chapters, each after its length, so no text inside one field
 // can pass for a field boundary.
@@ -62,7 +64,7 @@ pub(crate) fn hash_fields(fields: &[String]) -> String {
 // and every other entry do not.
 pub(crate) fn entry_whole(saga: &Saga, id: &str) -> String {
   let Some(entry) = saga.entries.iter().position(|found| found.id == id) else { return String::new() };
-  hash_key(&format!("{} {}", id, fingerprint(saga, entry, saga.entries[entry].count)))
+  keys::hash_key(&format!("{} {}", id, fingerprint(saga, entry, saga.entries[entry].count)))
 }
 
 pub(crate) fn check_fields(check: &Check) -> Vec<String> {
@@ -70,7 +72,7 @@ pub(crate) fn check_fields(check: &Check) -> Vec<String> {
     Check::Command { run, expect, output } => {
       // Output folds into the expect field, so a command check always hashes as three fields and one without `output`
       // keeps the fingerprint it had before the field existed.
-      let mut expected = describe_expect(expect);
+      let mut expected = print::describe_expect(expect);
       if let Some(output) = output {
         expected = format!("{}\0output\0{}", expected, output);
       }

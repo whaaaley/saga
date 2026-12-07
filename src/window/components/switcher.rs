@@ -1,9 +1,10 @@
 // A dialog over a dimmed window listing the in-progress sagas, each its state icon, its name and its project's folder,
 // with the selected row lit.
 
-use crate::components::dialog::{DIALOG_WIDTH, dialog};
-use crate::components::tabs::{TabState, state_icon};
-use crate::{LINE, MUTED, TEXT};
+use crate::components::dialog::DIALOG_WIDTH;
+use crate::components::tabs::TabState;
+use crate::components::{dialog, tabs};
+use crate::style::{LINE, MUTED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
 
 pub struct SwitcherRow {
@@ -22,9 +23,9 @@ pub fn switcher_dialog(rows: Vec<SwitcherRow>, selected: usize) -> AnyElement {
       line = line.bg(rgb(LINE));
     }
     let name = div().text_color(rgb(if index == selected { TEXT } else { MUTED })).child(row.name);
-    list = list.child(line.child(state_icon(&TabState::Running)).child(name).child(div().text_color(rgb(MUTED)).child(row.folder)));
+    list = list.child(line.child(tabs::state_icon(&TabState::Running)).child(name).child(div().text_color(rgb(MUTED)).child(row.folder)));
   }
   let title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Sagas in progress");
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Up and Down choose, Enter shows, Esc closes");
-  dialog("switcher", DIALOG_WIDTH, vec![title.into_any_element(), list.into_any_element(), hint.into_any_element()])
+  dialog::dialog("switcher", DIALOG_WIDTH, vec![title.into_any_element(), list.into_any_element(), hint.into_any_element()])
 }

@@ -1,4 +1,7 @@
-use crate::{NO_STATE_FOLDER, Outcome, filed_requests, project_state_folder, read_decision, stem};
+use crate::Outcome;
+use crate::format::include;
+use crate::trust::request;
+use crate::trust::sign::NO_STATE_FOLDER;
 use std::collections::HashSet;
 use std::fs;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -9,7 +12,7 @@ use std::time::{Duration, Instant};
 const WAIT_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
 
 pub(crate) fn wait() -> Outcome {
-  let folder = project_state_folder().ok_or(NO_STATE_FOLDER)?.join("decided");
+  let folder = request::project_state_folder().ok_or(NO_STATE_FOLDER)?.join("decided");
   fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
   let watch = watch_folder(&folder)?;
   // The snapshot is taken before the request check, so a press landing in between is either already gone from the
@@ -18,7 +21,7 @@ pub(crate) fn wait() -> Outcome {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   // A press finishing after the snapshot retires its request, so the requests are read first and the ledger after, and
   // a press finishing after either read is still caught by the ledger read or the watch.
-  let pending = filed_requests().iter().any(|(_, file)| file.project == project);
+  let pending = request::filed_requests().iter().any(|(_, file)| file.project == project);
   if woken(&folder, &earlier) {
     return Ok(2);
   }
@@ -41,7 +44,7 @@ pub(crate) fn wait() -> Outcome {
 
 // Whether a decision finished since the snapshot, printing what the user pressed when one has.
 fn woken(folder: &Path, earlier: &HashSet<String>) -> bool {
-  let fresh = ledger_ids(folder).into_iter().filter(|id| !earlier.contains(id)).filter_map(|id| read_decision(&id));
+  let fresh = ledger_ids(folder).into_iter().filter(|id| !earlier.contains(id)).filter_map(|id| request::read_decision(&id));
   let Some(decision) = fresh.into_iter().find(|decision| decision.done) else { return false };
   eprintln!("the user pressed {} on the {} request of {}", decision.answer, decision.kind, decision.saga);
   eprintln!("hint: saga current --saga {} shows what to do next", decision.saga);
@@ -50,7 +53,7 @@ fn woken(folder: &Path, earlier: &HashSet<String>) -> bool {
 
 fn ledger_ids(folder: &Path) -> HashSet<String> {
   let Ok(entries) = fs::read_dir(folder) else { return HashSet::new() };
-  entries.flatten().map(|entry| stem(&entry.path().to_string_lossy())).collect()
+  entries.flatten().map(|entry| include::stem(&entry.path().to_string_lossy())).collect()
 }
 
 fn watch_folder(folder: &Path) -> Result<OwnedFd, String> {

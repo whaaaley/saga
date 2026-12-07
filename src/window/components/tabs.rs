@@ -1,7 +1,9 @@
 // A bar of rounded tabs under a 1px border, each a state icon, a name and a muted detail: the shown
 // tab filled with its name white, the others' names muted, a hovered tab lit with an X that closes it.
 
-use crate::{BELL_PATH, BLUE, CHECKED_PATH, HOVERED, LINE, MUTED, RED, SPINNER_PATH, SURFACE, TEXT, WARNING_PATH};
+use crate::animation;
+use crate::icons::{BELL_PATH, CHECKED_PATH, SPINNER_PATH, WARNING_PATH};
+use crate::style::{BLUE, HOVERED, LINE, MUTED, RED, SURFACE, TEXT};
 use gpui::{AnyElement, App, HighlightStyle, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg, transparent_black};
 use std::rc::Rc;
 
@@ -30,7 +32,7 @@ pub fn state_icon(state: &TabState) -> AnyElement {
   let glyph = |path: &'static str, color: u32| svg().path(path).size(px(TAB_ICON)).text_color(rgb(color));
   match state {
     TabState::Running => glyph(SPINNER_PATH, BLUE)
-      .with_transformation(Transformation::rotate(percentage(crate::spinner_turn(crate::animation_step()))))
+      .with_transformation(Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step()))))
       .into_any_element(),
     TabState::Complete => glyph(CHECKED_PATH, BLUE).into_any_element(),
     TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),

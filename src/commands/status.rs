@@ -1,26 +1,29 @@
-use crate::{
-  Chapter, Check, Entry, Finding, Lifecycle, NO_SAGA, Outcome, Saga, State, USAGE, actives, check_started, events_after, focus, held_places, index_of, is_blocked, is_worked_past, lifecycle, load, needs_suffix, read_saga, read_state,
-  refresh_waiting, started, tried_inputs, waiting,
-};
+use crate::format::include;
+use crate::format::saga::{Chapter, Check, Entry, Saga};
+use crate::output::texts::NO_SAGA;
+use crate::progression::progress;
+use crate::state::types::{Finding, Lifecycle, State};
+use crate::state::{history, store};
+use crate::{Outcome, USAGE};
 use std::fs;
 
 pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
   let names = match chosen {
     Some(name) => {
-      check_started(&name)?;
+      store::check_started(&name)?;
       vec![name]
     }
-    None => started()?,
+    None => store::started()?,
   };
   if names.is_empty() {
     return Err(String::from(NO_SAGA));
   }
-  refresh_waiting(&names);
+  store::refresh_waiting(&names);
 
   // Work an agent can still do outranks work waiting on the user, which outranks none.
   let mut lifecycles = Vec::new();
   for (index, name) in names.iter().enumerate() {
-    let (saga, state) = load(name)?;
+    let (saga, state) = store::load(name)?;
     if marks {
       print_marks(&saga, name);
     } else {
@@ -29,7 +32,7 @@ pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
       }
       print_status(&saga, &state);
     }
-    lifecycles.push(lifecycle(&state));
+    lifecycles.push(progress::lifecycle(&state));
   }
   if lifecycles.contains(&Lifecycle::InProgress) {
     return Ok(1);
@@ -54,11 +57,11 @@ pub(crate) fn print_marks(saga: &Saga, name: &str) {
 
 // The steps a run has passed: each step of a worked-past entry and each before an active one's step, held ones excluded.
 pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
-  let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
-  let list = actives(state);
+  let held: Vec<usize> = progress::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+  let list = progress::actives(state);
   let mut passed = Vec::new();
   for entry in &saga.entries {
-    let worked_past = is_worked_past(state, &entry.id);
+    let worked_past = progress::is_worked_past(state, &entry.id);
     let reached = list.iter().find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
     let count = if worked_past { entry.count } else { reached };
     passed.extend((entry.first..entry.first + count).filter(|index| !held.contains(index)));
@@ -70,12 +73,12 @@ pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
 // config, listing even an include that fails before refusing, so a watcher can wait for it to appear.
 pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
   let Some(name) = chosen else { return Err(String::from(USAGE)) };
-  check_started(&name)?;
-  let state = read_state(&name)?;
-  tried_inputs();
-  let read = read_saga(&state.saga);
+  store::check_started(&name)?;
+  let state = store::read_state(&name)?;
+  include::tried_inputs();
+  let read = include::read_saga(&state.saga);
   let here = std::env::current_dir().and_then(fs::canonicalize).map_err(|error| format!("cannot read the working folder: {}", error))?;
-  for path in tried_inputs() {
+  for path in include::tried_inputs() {
     println!("{}", fs::canonicalize(&path).unwrap_or_else(|_| here.join(&path)).display());
   }
   read?;
@@ -86,26 +89,26 @@ pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
 // Prints each event of the named saga's run after the `<run>:<seq>` cursor, refusing a run the saga has moved past.
 pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
   let Some(name) = chosen else { return Err(String::from(USAGE)) };
-  check_started(&name)?;
+  store::check_started(&name)?;
   let parsed = cursor.split_once(':').and_then(|(run, seq)| Some((run.parse::<u64>().ok()?, seq.parse::<usize>().ok()?)));
   let Some((run, after)) = parsed else {
     return Err(format!("{} is not a <run>:<seq> cursor", cursor));
   };
-  let state = read_state(&name)?;
+  let state = store::read_state(&name)?;
   if state.run != run {
     return Err(format!("{} was restarted since run {}; it acts on no other run", name, run));
   }
-  for (seq, event) in events_after(&name, &state, after)? {
+  for (seq, event) in history::events_after(&name, &state, after)? {
     println!("{} {}", seq, event);
   }
   Ok(0)
 }
 
 pub(crate) fn print_status(saga: &Saga, state: &State) {
-  let held: Vec<usize> = held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+  let held: Vec<usize> = progress::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
   let passed = passed_places(saga, state);
-  let waits = waiting(saga, state);
-  let list = actives(state);
+  let waits = progress::waiting(saga, state);
+  let list = progress::actives(state);
   let mut labeled = 0;
   if state.waiting {
     println!("{}: waits for the user to begin it", saga.name);
@@ -114,8 +117,8 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
   }
   for (place, entry) in saga.entries.iter().enumerate() {
     let active = list.iter().find(|active| active.entry == entry.id);
-    let blocked = is_blocked(state, entry, &waits[place]);
-    let focused = active.map(|found| focus(saga, state.clone(), &found.entry));
+    let blocked = progress::is_blocked(state, entry, &waits[place]);
+    let focused = active.map(|found| progress::focus(saga, state.clone(), &found.entry));
     if let Some(group) = &entry.group {
       labeled += 1;
       let kind = if entry.milestone { "milestone" } else { "chapter" };
@@ -126,7 +129,7 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
         println!("  dropped {}. {} ({})", index + 1, chapter.goal, dropped.reason);
         continue;
       }
-      let replaced = state.superseded.iter().find(|record| index_of(saga, &record.id, record.inner) == Some(index));
+      let replaced = state.superseded.iter().find(|record| progress::index_of(saga, &record.id, record.inner) == Some(index));
       if let Some(record) = replaced {
         let by = saga.entries.iter().find(|found| found.id == record.by).map_or(0, |found| found.first + found.count);
         println!("  superseded {}. {} (by {})", index + 1, chapter.goal, by);
@@ -141,7 +144,7 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
         _ => "locked",
       };
       let shown = focused.as_ref().unwrap_or(state);
-      let needs = if label == "blocked" { needs_suffix(&waits[place]) } else { String::new() };
+      let needs = if label == "blocked" { progress::needs_suffix(&waits[place]) } else { String::new() };
       let rounds = round_suffix(saga, shown, index, label);
       let resolves = resolves_suffix(saga, state, entry, index);
       println!("  {:<7} {}. {}{}{}{}", label, index + 1, chapter.goal, rounds, resolves, needs);
@@ -151,14 +154,14 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
       // A held step the user rejected, or a check held by its failures, names why under it; a review's last round
       // already lists what held it.
       let reviewed = matches!(chapter.check, Check::Verdict {}) && !chapter.by_user;
-      let why = state.held.iter().find(|held| index_of(saga, &held.id, held.inner) == Some(index) && held.reason != "by user" && !reviewed);
+      let why = state.held.iter().find(|held| progress::index_of(saga, &held.id, held.inner) == Some(index) && held.reason != "by user" && !reviewed);
       if let Some(held) = why.filter(|_| label == "held") {
         match held.failed {
           0 => println!("    {:<7} {}", if chapter.by_user { "rejected" } else { "failed" }, held.reason),
           count => println!("    failed  {} times: {}", count, held.reason),
         }
       }
-      for round in state.kept.iter().filter(|round| index_of(saga, &round.id, round.inner) == Some(index)) {
+      for round in state.kept.iter().filter(|round| progress::index_of(saga, &round.id, round.inner) == Some(index)) {
         print_round(round.round, &round.findings);
       }
       if label == "active" && !shown.findings.is_empty() {
@@ -166,7 +169,7 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
       }
     }
   }
-  if lifecycle(state) == Lifecycle::Complete {
+  if progress::lifecycle(state) == Lifecycle::Complete {
     println!("complete");
   }
 }
@@ -192,7 +195,7 @@ pub(crate) fn round_suffix(saga: &Saga, state: &State, index: usize, label: &str
     }
     return format!(" (round {})", state.rejected + 1);
   }
-  let found = state.rounds.iter().find(|record| index_of(saga, &record.id, record.inner) == Some(index));
+  let found = state.rounds.iter().find(|record| progress::index_of(saga, &record.id, record.inner) == Some(index));
   match found {
     Some(record) => format!(" ({} rounds)", record.rounds),
     None if forced => String::from(" (1 rounds)"),
@@ -209,7 +212,7 @@ pub(crate) fn resolves_suffix(saga: &Saga, state: &State, entry: &Entry, index: 
     .superseded
     .iter()
     .filter(|record| record.by == entry.id)
-    .filter_map(|record| index_of(saga, &record.id, record.inner))
+    .filter_map(|record| progress::index_of(saga, &record.id, record.inner))
     .map(|found| found + 1)
     .collect();
   if numbers.is_empty() {

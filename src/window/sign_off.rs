@@ -1,4 +1,6 @@
-use crate::{Current, Filed, Label, Run, SagaTab, StepLabel, View};
+use crate::parse::{Current, Label, Run, StepLabel, View};
+use crate::socket::Filed;
+use crate::tabs::SagaTab;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -432,8 +434,8 @@ pub(crate) fn request_title(tool: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::{CHANGED_PREVIEW, HELD_CURRENT, NOTHING_CHANGED, accepting_changes, args, exited, exited_busy, failed_run, held_only, holding, key, no_key, pressed_tab, review_sign_off, socket_folder, standing, tab};
-  use crate::{parse_current, view, watched};
+  use crate::fixtures::{CHANGED_PREVIEW, HELD_CURRENT, NOTHING_CHANGED};
+  use crate::{fixtures, parse, socket};
 
   fn pair(waiting: Waiting) -> SignOff {
     SignOff {
@@ -502,7 +504,7 @@ mod tests {
   fn an_open_dialog_acts_only_on_the_saga_run_and_request_it_was_opened_on() {
     let sign_off = pair(Waiting::Held { number: 4, goal: String::from("g") });
     let opened = Opened {
-      tab: tab("/p", "plan"),
+      tab: fixtures::tab("/p", "plan"),
       run: 7,
       accept: sign_off.accept.clone(),
     };
@@ -511,11 +513,11 @@ mod tests {
       ..sign_off.clone()
     };
 
-    assert!(still_bound(&opened, &tab("/p", "plan"), 7, &sign_off));
-    assert!(!still_bound(&opened, &tab("/p", "other"), 7, &sign_off));
-    assert!(!still_bound(&opened, &tab("/q", "plan"), 7, &sign_off));
-    assert!(!still_bound(&opened, &tab("/p", "plan"), 8, &sign_off));
-    assert!(!still_bound(&opened, &tab("/p", "plan"), 7, &replaced));
+    assert!(still_bound(&opened, &fixtures::tab("/p", "plan"), 7, &sign_off));
+    assert!(!still_bound(&opened, &fixtures::tab("/p", "other"), 7, &sign_off));
+    assert!(!still_bound(&opened, &fixtures::tab("/q", "plan"), 7, &sign_off));
+    assert!(!still_bound(&opened, &fixtures::tab("/p", "plan"), 8, &sign_off));
+    assert!(!still_bound(&opened, &fixtures::tab("/p", "plan"), 7, &replaced));
   }
 
   #[test]
@@ -555,12 +557,12 @@ mod tests {
 
   #[test]
   fn a_new_regular_file_at_the_path_restarts_the_window_onto_it() {
-    assert_eq!(super::replacement(Some(1), standing(2), false, None), Some(2));
+    assert_eq!(super::replacement(Some(1), fixtures::standing(2), false, None), Some(2));
   }
 
   #[test]
   fn the_file_the_window_started_from_restarts_nothing() {
-    assert_eq!(super::replacement(Some(1), standing(1), false, None), None);
+    assert_eq!(super::replacement(Some(1), fixtures::standing(1), false, None), None);
   }
 
   #[test]
@@ -570,7 +572,7 @@ mod tests {
 
   #[test]
   fn a_window_whose_own_file_was_unreadable_at_start_never_restarts() {
-    assert_eq!(super::replacement(None, standing(2), false, None), None);
+    assert_eq!(super::replacement(None, fixtures::standing(2), false, None), None);
   }
 
   #[test]
@@ -580,35 +582,35 @@ mod tests {
 
   #[test]
   fn a_running_button_command_holds_the_restart() {
-    assert_eq!(super::replacement(Some(1), standing(2), true, None), None);
+    assert_eq!(super::replacement(Some(1), fixtures::standing(2), true, None), None);
   }
 
   #[test]
   fn a_build_that_failed_to_start_is_not_tried_again() {
-    assert_eq!(super::replacement(Some(1), standing(2), false, Some(2)), None);
+    assert_eq!(super::replacement(Some(1), fixtures::standing(2), false, Some(2)), None);
   }
 
   #[test]
   fn yet_another_build_after_a_failed_one_is_tried() {
-    assert_eq!(super::replacement(Some(1), standing(3), false, Some(2)), Some(3));
+    assert_eq!(super::replacement(Some(1), fixtures::standing(3), false, Some(2)), Some(3));
   }
 
   #[test]
   fn a_restart_holds_until_the_poll_after_the_last_button_command_exits() {
-    let pressed = tab("/a", "plan");
+    let pressed = fixtures::tab("/a", "plan");
     let sign_off = super::SignOff {
       waiting: super::Waiting::Complete,
       accept: vec![String::from("drop")],
       reject: None,
     };
     let (busy, _) = super::press(&super::Busy::new(), &pressed, 7, &sign_off, true).unwrap();
-    let running = super::replacement(Some(1), standing(2), !busy.is_empty(), None);
+    let running = super::replacement(Some(1), fixtures::standing(2), !busy.is_empty(), None);
     let exited = super::finished(&busy, &pressed, 5);
     let older_poll = super::released(&exited, 5);
-    let held_by_older_poll = super::replacement(Some(1), standing(2), !older_poll.is_empty(), None);
+    let held_by_older_poll = super::replacement(Some(1), fixtures::standing(2), !older_poll.is_empty(), None);
     let next_poll = super::released(&exited, 6);
 
-    let after_next_poll = super::replacement(Some(1), standing(2), !next_poll.is_empty(), None);
+    let after_next_poll = super::replacement(Some(1), fixtures::standing(2), !next_poll.is_empty(), None);
 
     assert_eq!(running, None);
     assert_eq!(held_by_older_poll, None);
@@ -647,7 +649,7 @@ mod tests {
 
   #[test]
   fn a_held_band_lists_each_blocked_line_after_the_held_ones() {
-    let rows = band(parse_current("Deps: held\nheld: 1. Work a (by user)\nblocked: 2. Work b (needs 1)\nnext: stop\n").as_ref(), 2);
+    let rows = band(parse::parse_current("Deps: held\nheld: 1. Work a (by user)\nblocked: 2. Work b (needs 1)\nnext: stop\n").as_ref(), 2);
 
     let labels: Vec<&str> = rows.iter().map(|(label, _)| label.as_str()).collect();
     assert_eq!(labels[..2], ["held", "blocked"], "{:?}", rows);
@@ -656,7 +658,7 @@ mod tests {
 
   #[test]
   fn a_held_band_shows_the_held_lines_and_the_next_line() {
-    let rows = band(parse_current(HELD_CURRENT).as_ref(), 2);
+    let rows = band(parse::parse_current(HELD_CURRENT).as_ref(), 2);
 
     assert!(rows.iter().any(|(_, value)| value.contains("Show the user (by user)")), "{:?}", rows);
     assert!(rows.iter().any(|(_, value)| value == "tell the user these chapters wait on them, then stop"), "{:?}", rows);
@@ -695,20 +697,20 @@ mod tests {
   fn a_refused_saga_with_changes_to_accept_is_shown() {
     let refused = View::Refused(String::from("tools.config.json changed since saga start"));
 
-    assert!(shown(&refused, &exited(1, "changed tools.config.json\n")));
+    assert!(shown(&refused, &fixtures::exited(1, "changed tools.config.json\n")));
   }
 
   #[test]
   fn a_refused_saga_with_nothing_to_accept_is_left_out() {
     let refused = View::Refused(String::from("state for plan is broken"));
 
-    assert!(!shown(&refused, &exited(0, "nothing to accept\n")));
+    assert!(!shown(&refused, &fixtures::exited(0, "nothing to accept\n")));
   }
 
   fn waiting_view() -> View {
     let status = "Plan: waits for the user to begin it\n  locked  1. Only\n";
     let current = "Plan: waits for the user to begin it\n\nhint: the user begins it with the window's Begin, which holds the only key\nnext: tell the user\n";
-    view(exited(3, status), exited(0, current), exited(3, "plan 1 command\n"))
+    parse::view(fixtures::exited(3, status), fixtures::exited(0, current), fixtures::exited(3, "plan 1 command\n"))
   }
 
   #[test]
@@ -734,19 +736,19 @@ mod tests {
 
   #[test]
   fn a_waiting_saga_is_begun_or_not_through_its_begin_request() {
-    let found = sign_off("plan", 7, &waiting_view(), &exited(0, NOTHING_CHANGED), &key, Some("b"));
+    let found = sign_off("plan", 7, &waiting_view(), &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("b"));
 
     let expected = SignOff {
       waiting: Waiting::Begin,
-      accept: args(&["decide", "b", "accept"]),
-      reject: Some(args(&["decide", "b", "reject"])),
+      accept: fixtures::args(&["decide", "b", "accept"]),
+      reject: Some(fixtures::args(&["decide", "b", "reject"])),
     };
     assert_eq!(found, Some(expected));
   }
 
   #[test]
   fn a_waiting_saga_without_its_begin_request_shows_no_button() {
-    assert_eq!(sign_off("plan", 7, &waiting_view(), &exited(0, NOTHING_CHANGED), &key, None), None);
+    assert_eq!(sign_off("plan", 7, &waiting_view(), &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, None), None);
   }
 
   #[test]
@@ -779,12 +781,12 @@ mod tests {
 
   #[test]
   fn a_registered_project_with_no_started_saga_left_is_skipped() {
-    let folder = socket_folder("finished");
+    let folder = fixtures::socket_folder("finished");
     let dropped = folder.join("dropped");
     std::fs::create_dir_all(dropped.join(".saga/state")).unwrap();
     let gone = folder.join("gone");
 
-    let found = watched(&[], vec![dropped, gone]);
+    let found = socket::watched(&[], vec![dropped, gone]);
     let _ = std::fs::remove_dir_all(&folder);
 
     assert!(found.is_empty(), "{:?}", found);
@@ -792,33 +794,33 @@ mod tests {
 
   #[test]
   fn a_held_chapter_in_a_running_saga_is_accepted_or_rejected_through_its_request() {
-    let shown = holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
+    let shown = fixtures::holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
 
-    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-      accept: args(&["decide", "key2", "accept"]),
-      reject: Some(args(&["decide", "key2", "reject"])),
+      accept: fixtures::args(&["decide", "key2", "accept"]),
+      reject: Some(fixtures::args(&["decide", "key2", "reject"])),
     };
     assert_eq!(found, Some(expected));
   }
 
   #[test]
   fn a_held_chapter_without_its_request_shows_no_buttons() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &no_key, Some("k")), None);
+    assert_eq!(sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::no_key, Some("k")), None);
   }
 
   #[test]
   fn a_held_chapter_in_a_held_saga_is_accepted_or_rejected_through_its_request() {
-    let found = sign_off("plan", 7, &held_only("Saga 2 user\n"), &exited(0, NOTHING_CHANGED), &key, Some("k"));
+    let found = sign_off("plan", 7, &fixtures::held_only("Saga 2 user\n"), &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-      accept: args(&["decide", "key2", "accept"]),
-      reject: Some(args(&["decide", "key2", "reject"])),
+      accept: fixtures::args(&["decide", "key2", "accept"]),
+      reject: Some(fixtures::args(&["decide", "key2", "reject"])),
     };
     assert_eq!(found, Some(expected));
   }
@@ -826,14 +828,14 @@ mod tests {
   #[test]
   fn a_check_held_by_its_failures_is_retried_or_sent_back() {
     let status = "Saga\n  passed  1. Write it\n  held    2. Show it\n    failed  `exit 1` exited with 1\n  passed  3. Ship it\n";
-    let shown = view(exited(3, status), exited(0, HELD_CURRENT), exited(3, "Saga 2 command\n"));
+    let shown = parse::view(fixtures::exited(3, status), fixtures::exited(0, HELD_CURRENT), fixtures::exited(3, "Saga 2 command\n"));
 
-    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Failed { number: 2, goal: String::from("Show it") },
-      accept: args(&["decide", "key2", "send-back"]),
-      reject: Some(args(&["decide", "key2", "accept"])),
+      accept: fixtures::args(&["decide", "key2", "send-back"]),
+      reject: Some(fixtures::args(&["decide", "key2", "accept"])),
     };
     assert_eq!(found, Some(expected));
   }
@@ -842,43 +844,43 @@ mod tests {
     let key = format!("key{}", number);
     SignOff {
       waiting: Waiting::Held { number, goal: String::from(goal) },
-      accept: args(&["decide", &key, "accept"]),
-      reject: Some(args(&["decide", &key, "reject"])),
+      accept: fixtures::args(&["decide", &key, "accept"]),
+      reject: Some(fixtures::args(&["decide", &key, "reject"])),
     }
   }
 
   #[test]
   fn every_held_step_carries_its_own_sign_off_on_its_row() {
-    let shown = holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
+    let shown = fixtures::holding("Saga 1 command\nSaga 2 user\nSaga 3 command\nSaga 4 user\n");
 
-    let rows = row_sign_offs(&shown, &exited(0, NOTHING_CHANGED), &key);
+    let rows = row_sign_offs(&shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key);
 
     assert_eq!(rows, vec![(2, held_sign_off(2, "Show it")), (4, held_sign_off(4, "Demo it"))]);
   }
 
   #[test]
   fn a_held_step_without_its_request_has_no_row_buttons() {
-    let shown = holding("Saga 2 user\nSaga 4 user\n");
-    let only_4 = |number: usize| if number == 4 { key(number) } else { None };
+    let shown = fixtures::holding("Saga 2 user\nSaga 4 user\n");
+    let only_4 = |number: usize| if number == 4 { fixtures::key(number) } else { None };
 
-    let rows = row_sign_offs(&shown, &exited(0, NOTHING_CHANGED), &only_4);
+    let rows = row_sign_offs(&shown, &fixtures::exited(0, NOTHING_CHANGED), &only_4);
 
     assert_eq!(rows, vec![(4, held_sign_off(4, "Demo it"))]);
   }
 
   #[test]
   fn changed_work_leaves_no_row_buttons() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
 
-    assert_eq!(row_sign_offs(&shown, &exited(1, CHANGED_PREVIEW), &key), Vec::new());
+    assert_eq!(row_sign_offs(&shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key), Vec::new());
   }
 
   #[test]
   fn the_dialog_targets_the_first_held_step_whose_row_shows_accept() {
-    let shown = holding("Saga 2 user\nSaga 4 user\n");
-    let only_4 = |number: usize| if number == 4 { key(number) } else { None };
+    let shown = fixtures::holding("Saga 2 user\nSaga 4 user\n");
+    let only_4 = |number: usize| if number == 4 { fixtures::key(number) } else { None };
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &only_4, Some("k")), Some(held_sign_off(4, "Demo it")));
+    assert_eq!(sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &only_4, Some("k")), Some(held_sign_off(4, "Demo it")));
   }
 
   #[test]
@@ -888,10 +890,10 @@ mod tests {
 
   #[test]
   fn changed_work_and_a_complete_saga_are_unheld() {
-    assert!(unheld(&accepting_changes()));
+    assert!(unheld(&fixtures::accepting_changes()));
     let complete = SignOff {
       waiting: Waiting::Complete,
-      accept: args(&["drop", "--reason", "complete", "--run", "7", "plan"]),
+      accept: fixtures::args(&["drop", "--reason", "complete", "--run", "7", "plan"]),
       reject: None,
     };
     assert!(unheld(&complete));
@@ -899,24 +901,24 @@ mod tests {
 
   #[test]
   fn changed_work_outranks_a_held_chapter_in_a_saga_still_read_whole() {
-    let shown = holding("Saga 2 user\nSaga 4 user\n");
+    let shown = fixtures::holding("Saga 2 user\nSaga 4 user\n");
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key, Some("k")), Some(accepting_changes()));
+    assert_eq!(sign_off("plan", 7, &shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key, Some("k")), Some(fixtures::accepting_changes()));
   }
 
   #[test]
   fn changed_work_without_its_accept_key_shows_no_buttons() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key, None), None);
+    assert_eq!(sign_off("plan", 7, &shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key, None), None);
   }
 
   #[test]
   fn a_changed_reviewer_beside_changed_steps_lists_both() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
     let preview = "changed 1. Plan\nchanged tools.config.json: saga.agent_review\nwas: a\nnow: b\n";
 
-    let found = sign_off("plan", 7, &shown, &exited(1, preview), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
 
     let expected = Waiting::Changed(vec![String::from("Plan"), String::from("tools.config.json: saga.agent_review")]);
     assert_eq!(found.map(|sign_off| sign_off.waiting), Some(expected));
@@ -924,10 +926,10 @@ mod tests {
 
   #[test]
   fn a_changed_reviewer_shows_its_old_and_new_command() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
     let preview = "changed tools.config.json: saga.agent_review\nwas: codex exec resume 4f1c -\nnow: scripts/review\n";
 
-    let found = sign_off("plan", 7, &shown, &exited(1, preview), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
 
     let expected = Waiting::ChangedConfig {
       was: String::from("codex exec resume 4f1c -"),
@@ -938,102 +940,102 @@ mod tests {
 
   #[test]
   fn a_drop_request_drops_with_its_key_and_reason_or_keeps_the_saga() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
 
-    let found = sign_off("plan", 7, &shown, &exited(1, "drop requested: done with it\n"), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, "drop requested: done with it\n"), &fixtures::key, Some("k"));
 
-    let expected = (Waiting::Drop(String::from("done with it")), args(&["decide", "k", "accept"]), Some(args(&["decide", "k", "reject"])));
+    let expected = (Waiting::Drop(String::from("done with it")), fixtures::args(&["decide", "k", "accept"]), Some(fixtures::args(&["decide", "k", "reject"])));
     assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
   }
 
   #[test]
   fn a_park_request_parks_its_step_with_its_key_or_keeps_it() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
 
-    let found = sign_off("plan", 7, &shown, &exited(1, "park requested: 4: tests running\n"), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, "park requested: 4: tests running\n"), &fixtures::key, Some("k"));
 
     let waiting = Waiting::Park {
       number: 4,
       reason: String::from("tests running"),
     };
-    let expected = (waiting, args(&["decide", "k", "accept"]), Some(args(&["decide", "k", "reject"])));
+    let expected = (waiting, fixtures::args(&["decide", "k", "accept"]), Some(fixtures::args(&["decide", "k", "reject"])));
     assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
   }
 
   #[test]
   fn a_chapter_drop_request_drops_that_chapter_with_its_key_or_keeps_it() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
 
-    let found = sign_off("plan", 7, &shown, &exited(1, "chapter drop requested: 3: no longer wanted\n"), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, "chapter drop requested: 3: no longer wanted\n"), &fixtures::key, Some("k"));
 
     let expected = (
       Waiting::DropChapter {
         number: 3,
         reason: String::from("no longer wanted"),
       },
-      args(&["decide", "k", "accept"]),
-      Some(args(&["decide", "k", "reject"])),
+      fixtures::args(&["decide", "k", "accept"]),
+      Some(fixtures::args(&["decide", "k", "reject"])),
     );
     assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
   }
 
   #[test]
   fn a_press_runs_its_button_s_command_and_marks_the_saga_busy() {
-    let found = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), true);
+    let found = press(&Busy::new(), &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), true);
 
     let mut busy = Busy::new();
-    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
-    assert_eq!(found, Some((busy, args(&["decide", "key2", "accept"]))));
+    busy.insert(fixtures::pressed_tab(), Pressing { run: 7, exited_at: None });
+    assert_eq!(found, Some((busy, fixtures::args(&["decide", "key2", "accept"]))));
   }
 
   #[test]
   fn a_reject_press_runs_reject_s_command() {
-    let Some((_, command)) = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), false) else {
+    let Some((_, command)) = press(&Busy::new(), &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), false) else {
       panic!("the reject press ran nothing")
     };
 
-    assert_eq!(command, args(&["decide", "key2", "reject"]));
+    assert_eq!(command, fixtures::args(&["decide", "key2", "reject"]));
   }
 
   #[test]
   fn a_second_press_while_the_first_command_runs_does_nothing() {
-    let Some((busy, _)) = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), true) else {
+    let Some((busy, _)) = press(&Busy::new(), &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), true) else {
       panic!("the first press ran nothing")
     };
 
-    assert_eq!(press(&busy, &pressed_tab(), 7, &review_sign_off(), false), None);
+    assert_eq!(press(&busy, &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), false), None);
   }
 
   #[test]
   fn a_press_on_another_saga_runs_while_one_saga_is_busy() {
-    let Some((busy, _)) = press(&Busy::new(), &pressed_tab(), 7, &review_sign_off(), true) else {
+    let Some((busy, _)) = press(&Busy::new(), &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), true) else {
       panic!("the first press ran nothing")
     };
 
-    assert!(press(&busy, &tab("/a", "other"), 3, &review_sign_off(), true).is_some());
+    assert!(press(&busy, &fixtures::tab("/a", "other"), 3, &fixtures::review_sign_off(), true).is_some());
   }
 
   #[test]
   fn reject_runs_nothing_where_no_reject_is_shown() {
-    let shown = SignOff { reject: None, ..review_sign_off() };
+    let shown = SignOff { reject: None, ..fixtures::review_sign_off() };
 
-    assert_eq!(press(&Busy::new(), &pressed_tab(), 7, &shown, false), None);
+    assert_eq!(press(&Busy::new(), &fixtures::pressed_tab(), 7, &shown, false), None);
   }
 
   #[test]
   fn the_buttons_stay_dimmed_through_a_poll_started_before_the_command_exited() {
-    assert_eq!(released(&exited_busy(5), 5), exited_busy(5));
+    assert_eq!(released(&fixtures::exited_busy(5), 5), fixtures::exited_busy(5));
   }
 
   #[test]
   fn the_buttons_return_once_a_poll_started_after_the_command_exited_finishes() {
-    assert_eq!(released(&exited_busy(5), 6), Busy::new());
+    assert_eq!(released(&fixtures::exited_busy(5), 6), Busy::new());
   }
 
   #[test]
   fn a_command_still_running_keeps_its_saga_busy_through_any_poll() {
     let mut busy = Busy::new();
-    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+    busy.insert(fixtures::pressed_tab(), Pressing { run: 7, exited_at: None });
 
     assert_eq!(released(&busy, 9), busy);
   }
@@ -1041,9 +1043,9 @@ mod tests {
   #[test]
   fn an_exited_command_is_stamped_with_the_last_poll_started() {
     let mut busy = Busy::new();
-    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+    busy.insert(fixtures::pressed_tab(), Pressing { run: 7, exited_at: None });
 
-    assert_eq!(finished(&busy, &pressed_tab(), 5), exited_busy(5));
+    assert_eq!(finished(&busy, &fixtures::pressed_tab(), 5), fixtures::exited_busy(5));
   }
 
   #[test]
@@ -1054,25 +1056,28 @@ mod tests {
       stderr: String::from("not yet: tests fail\n"),
     };
 
-    assert_eq!(failure_for(&exited_busy(5), &pressed_tab(), 7, &failed), Some(String::from("not yet: tests fail")));
-    assert_eq!(failure_for(&exited_busy(5), &pressed_tab(), 8, &failed), None);
-    assert_eq!(failure_for(&exited_busy(5), &tab("/a", "other"), 7, &failed), None);
+    assert_eq!(failure_for(&fixtures::exited_busy(5), &fixtures::pressed_tab(), 7, &failed), Some(String::from("not yet: tests fail")));
+    assert_eq!(failure_for(&fixtures::exited_busy(5), &fixtures::pressed_tab(), 8, &failed), None);
+    assert_eq!(failure_for(&fixtures::exited_busy(5), &fixtures::tab("/a", "other"), 7, &failed), None);
   }
 
   #[test]
   fn a_command_finishing_after_its_saga_restarted_shows_no_failure() {
     let mut busy = Busy::new();
-    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+    busy.insert(fixtures::pressed_tab(), Pressing { run: 7, exited_at: None });
 
-    assert_eq!(completed(&busy, &pressed_tab(), Some(8), 5, &failed_run()), (exited_busy(5), None));
+    assert_eq!(completed(&busy, &fixtures::pressed_tab(), Some(8), 5, &fixtures::failed_run()), (fixtures::exited_busy(5), None));
   }
 
   #[test]
   fn a_command_finishing_on_the_run_it_was_pressed_on_shows_its_failure() {
     let mut busy = Busy::new();
-    busy.insert(pressed_tab(), Pressing { run: 7, exited_at: None });
+    busy.insert(fixtures::pressed_tab(), Pressing { run: 7, exited_at: None });
 
-    assert_eq!(completed(&busy, &pressed_tab(), Some(7), 5, &failed_run()), (exited_busy(5), Some(String::from("not yet: tests fail"))));
+    assert_eq!(
+      completed(&busy, &fixtures::pressed_tab(), Some(7), 5, &fixtures::failed_run()),
+      (fixtures::exited_busy(5), Some(String::from("not yet: tests fail")))
+    );
   }
 
   #[test]
@@ -1092,20 +1097,20 @@ mod tests {
 
   #[test]
   fn an_accept_preview_that_refuses_nothing_keeps_the_view() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
 
-    assert_eq!(previewed(shown.clone(), &exited(1, CHANGED_PREVIEW)), shown);
+    assert_eq!(previewed(shown.clone(), &fixtures::exited(1, CHANGED_PREVIEW)), shown);
   }
 
   #[test]
   fn a_complete_saga_is_accepted_by_dropping_it_and_cannot_be_rejected() {
-    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 command\n"));
+    let shown = parse::view(fixtures::exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), fixtures::exited(0, "complete\n"), fixtures::exited(0, "Saga 1 command\n"));
 
-    let found = sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k"));
 
     let expected = SignOff {
       waiting: Waiting::Complete,
-      accept: args(&["drop", "--reason", "complete", "--run", "7", "plan"]),
+      accept: fixtures::args(&["drop", "--reason", "complete", "--run", "7", "plan"]),
       reject: None,
     };
     assert_eq!(found, Some(expected));
@@ -1124,12 +1129,12 @@ mod tests {
 
   #[test]
   fn a_failed_button_with_no_stderr_shows_its_first_line_of_output() {
-    assert_eq!(button_failure(&exited(1, "not yet: 2 findings open\nnext: fix\n")), Some(String::from("not yet: 2 findings open")));
+    assert_eq!(button_failure(&fixtures::exited(1, "not yet: 2 findings open\nnext: fix\n")), Some(String::from("not yet: 2 findings open")));
   }
 
   #[test]
   fn a_button_whose_command_succeeds_shows_no_failure() {
-    assert_eq!(button_failure(&exited(0, "passed step 2\n")), None);
+    assert_eq!(button_failure(&fixtures::exited(0, "passed step 2\n")), None);
   }
 
   #[test]

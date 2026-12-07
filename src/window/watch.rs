@@ -1,4 +1,5 @@
-use crate::{PARITY, plain_tool, registry_under, request_folder};
+use crate::socket::PARITY;
+use crate::{projects, socket};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -35,7 +36,7 @@ pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -
       entries
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|tool| plain_tool(tool) && tool != "saga" && tool != PARITY)
+        .filter(|tool| socket::plain_tool(tool) && tool != "saga" && tool != PARITY)
         .collect()
     })
     .unwrap_or_default();
@@ -45,8 +46,8 @@ pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -
     folder(project.join(".saga/state")),
     folder(project.join(".saga/history")),
     folder(unlock.clone()),
-    folder(request_folder(home, project, "saga")),
-    folder(request_folder(home, project, "parity")),
+    folder(socket::request_folder(home, project, "saga")),
+    folder(socket::request_folder(home, project, "parity")),
     folder(home.join("saga").join(relative).join("decided")),
     folder(home.join("parity").join(relative).join("decided")),
   ];
@@ -290,7 +291,7 @@ pub(crate) fn start_watcher(sets: std::sync::mpsc::Receiver<(PathBuf, Vec<Wanted
 // The folders the window watches for itself: the registry's, so a newly registered project joins, and its executable's,
 // so a new build replaces it.
 pub(crate) fn window_folders() -> Vec<PathBuf> {
-  let registry = registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
+  let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
   let executable = env::current_exe().ok();
   [registry, executable].into_iter().flatten().filter_map(|path| path.parent().map(Path::to_path_buf)).collect()
 }

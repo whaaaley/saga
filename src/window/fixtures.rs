@@ -1,4 +1,8 @@
-use crate::{Busy, ChapterLine, Ding, Label, Lifecycle, Notices, Pressing, ProjectPoll, Run, RunKey, SagaTab, SagaTabs, Seen, SignOff, Status, Step, StepLabel, View, Waiting, noticed, played_through, view};
+use crate::parse::{ChapterLine, Label, Run, Status, Step, StepLabel, View};
+use crate::sign_off::{Busy, Pressing, SignOff, Standing, Waiting};
+use crate::sound::{Ding, Notices, ProjectPoll, RunKey, Seen};
+use crate::tabs::{Lifecycle, Listed, SagaTab, SagaTabs};
+use crate::{parse, sound};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -13,19 +17,19 @@ pub(crate) fn tab_set(tabs: Vec<super::SagaTab>, closed: Vec<super::SagaTab>, sh
   super::SagaTabs { tabs, closed, shown }
 }
 
-pub(crate) fn standing(inode: u64) -> Option<super::Standing> {
-  Some(super::Standing { inode, regular: true })
+pub(crate) fn standing(inode: u64) -> Option<Standing> {
+  Some(Standing { inode, regular: true })
 }
 
-pub(crate) fn listed_saga(name: &str, complete: bool) -> super::Listed {
-  super::Listed {
+pub(crate) fn listed_saga(name: &str, complete: bool) -> Listed {
+  Listed {
     name: String::from(name),
     lifecycle: if complete { super::Lifecycle::Complete } else { super::Lifecycle::InProgress },
     run: 1,
   }
 }
 
-pub(crate) fn listing(project: &str, sagas: &[(&str, bool)]) -> (std::path::PathBuf, Vec<super::Listed>) {
+pub(crate) fn listing(project: &str, sagas: &[(&str, bool)]) -> (std::path::PathBuf, Vec<Listed>) {
   let mut found = Vec::new();
   for (name, complete) in sagas {
     found.push(listed_saga(name, *complete));
@@ -63,7 +67,7 @@ pub(crate) const CURRENT: &str = "Saga: step 1 of 1\ngoal: Only\ncheck: file a.t
 
 pub(crate) fn polled(status: &str, current: &str) -> View {
   let code = if status.ends_with("complete\n") { 0 } else { 1 };
-  view(exited(code, status), exited(0, current), unmarked())
+  parse::view(exited(code, status), exited(0, current), unmarked())
 }
 
 pub(crate) const AT_2: &str = "Saga\n  passed  1. Write it\n  active  2. Review it\n  locked  3. Ship it\n";
@@ -130,7 +134,7 @@ pub(crate) fn args(words: &[&str]) -> Vec<String> {
 }
 
 pub(crate) fn holding(marks: &str) -> View {
-  view(exited(1, HOLDING_STATUS), exited(0, ON_3), exited(1, marks))
+  parse::view(exited(1, HOLDING_STATUS), exited(0, ON_3), exited(1, marks))
 }
 
 pub(crate) fn key(number: usize) -> Option<String> {
@@ -144,7 +148,7 @@ pub(crate) fn no_key(_: usize) -> Option<String> {
 pub(crate) const HELD_ONLY_STATUS: &str = "Saga\n  passed  1. Write it\n  held    2. Show it\n  passed  3. Ship it\n";
 
 pub(crate) fn held_only(marks: &str) -> View {
-  view(exited(3, HELD_ONLY_STATUS), exited(0, HELD_CURRENT), exited(3, marks))
+  parse::view(exited(3, HELD_ONLY_STATUS), exited(0, HELD_CURRENT), exited(3, marks))
 }
 
 pub(crate) const CHANGED_PREVIEW: &str = "changed 2. Show it\nchanged 4. Demo it\n\nhint: accept is the user's command\n";
@@ -181,8 +185,8 @@ pub(crate) fn listing_of(runs: Vec<(RunKey, Option<Seen>)>) -> Vec<ProjectPoll> 
 
 // The notices after a first poll reading `first` and a second reading `second`, with no tab shown.
 pub(crate) fn two_polls(first: Option<Seen>, second: Option<Seen>) -> Notices {
-  let known = noticed(&Notices::default(), &listing_of(vec![(plan_run(7), first)]), None);
-  noticed(&known, &listing_of(vec![(plan_run(7), second)]), None)
+  let known = sound::noticed(&Notices::default(), &listing_of(vec![(plan_run(7), first)]), None);
+  sound::noticed(&known, &listing_of(vec![(plan_run(7), second)]), None)
 }
 
 pub(crate) fn bundled(name: &str) -> Vec<u8> {
@@ -227,7 +231,7 @@ pub(crate) fn held_view(chapters: Vec<ChapterLine>) -> View {
 pub(crate) fn heard(ding: Ding) -> Vec<u8> {
   let heard = env::temp_dir().join(format!("saga-heard-{}-{:?}.wav", std::process::id(), ding));
   let player = args(&["sh", "-c", &format!("cat > '{}'", heard.display())]);
-  let played = played_through(&player, ding);
+  let played = sound::played_through(&player, ding);
   let got = fs::read(&heard).unwrap_or_default();
   let _ = fs::remove_file(&heard);
   assert!(played.is_ok());

@@ -1,7 +1,8 @@
-use crate::{
-  HeardPoll, Polled, Run, RunKey, SignOff, SignOffs, TabState, USAGE, View, declares_current_version, events_read, held_request, holds_current_saga, inputs_after, output, previewed, project_requests, row_sign_offs, run, saga_request,
-  shown, sign_off, view,
-};
+use crate::components::tabs::TabState;
+use crate::parse::{Run, View};
+use crate::sign_off::{SignOff, SignOffs};
+use crate::sound::{HeardPoll, Polled, RunKey};
+use crate::{USAGE, parse, sign_off, socket, sound, version, watch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -234,7 +235,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec
   let mut heard = Vec::new();
   for project in projects {
     // A project holding nothing valid lists no sagas, so a tab it showed before closes rather than staying stale.
-    let polled_list = holds_current_saga(project).then(|| output(run(sagas, project, &[String::from("list")])));
+    let polled_list = socket::holds_current_saga(project).then(|| parse::output(parse::run(sagas, project, &[String::from("list")])));
     // A project holding no current saga lists none, which confirms its runs gone as a listing read whole does.
     let listing_read = !matches!(polled_list, Some(Err(_)));
     let listing = match polled_list {
@@ -243,24 +244,24 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec
     };
     let mut views = Vec::new();
     let mut heard_runs = Vec::new();
-    for saga in listed(&listing).into_iter().filter(|saga| declares_current_version(project, &saga.name)) {
+    for saga in listed(&listing).into_iter().filter(|saga| version::declares_current_version(project, &saga.name)) {
       let commands = poll_commands(&saga.name);
-      let saga_view = view(run(sagas, project, &commands[0]), run(sagas, project, &commands[1]), run(sagas, project, &commands[2]));
-      let preview = run(sagas, project, &commands[3]);
+      let saga_view = parse::view(parse::run(sagas, project, &commands[0]), parse::run(sagas, project, &commands[1]), parse::run(sagas, project, &commands[2]));
+      let preview = parse::run(sagas, project, &commands[3]);
       // Only a run read whole is heard, so a failed status or current keeps its cursor for the next good poll.
       let cursor = format!("{}:0", saga.run);
-      let read = || events_read(run(sagas, project, &[String::from("status"), String::from("--saga"), saga.name.clone(), String::from("--events-after"), cursor]));
+      let read = || sound::events_read(parse::run(sagas, project, &[String::from("status"), String::from("--saga"), saga.name.clone(), String::from("--events-after"), cursor]));
       let events = matches!(saga_view, View::Saga { .. }).then(read).flatten();
       let tab = SagaTab {
         project: project.clone(),
         saga: saga.name.clone(),
       };
       heard_runs.push((RunKey { tab, run: saga.run }, events));
-      if !shown(&saga_view, &preview) {
+      if !sign_off::shown(&saga_view, &preview) {
         continue;
       }
-      let requests = project_requests(project);
-      let key = |number: usize| held_request(&requests, &saga.name, number);
+      let requests = socket::project_requests(project);
+      let key = |number: usize| socket::held_request(&requests, &saga.name, number);
       // A drop request takes the drop key in place of the accept key, since the two never wait at once.
       let dropping = matches!(&preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ") || line.starts_with("chapter drop requested: ")));
       let begins = !dropping && matches!(&saga_view, View::Saga { current: Some(current), .. } if current.waiting);
@@ -271,12 +272,12 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec
         (false, true) => &["park"],
         (false, false) => &["drop-chapter", "drop", "accept"],
       };
-      let accept_key = saga_request(&requests, &saga.name, kinds);
+      let accept_key = socket::saga_request(&requests, &saga.name, kinds);
       let waiting = SignOffs {
-        target: sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),
-        rows: row_sign_offs(&saga_view, &preview, &key),
+        target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),
+        rows: sign_off::row_sign_offs(&saga_view, &preview, &key),
       };
-      views.push((saga, previewed(saga_view, &preview), waiting));
+      views.push((saga, sign_off::previewed(saga_view, &preview), waiting));
     }
     results.push((project.clone(), Ok(views)));
     heard.push((project.clone(), listing_read.then_some(heard_runs)));
@@ -296,7 +297,7 @@ pub(crate) fn updated_inputs(inputs: Inputs, project: &Path, listed: &[String], 
     let paths: Vec<PathBuf> = stdout.lines().filter(|line| line.starts_with('/')).map(PathBuf::from).collect();
     let key = (project.to_path_buf(), name.clone());
     let old = found.get(&key).cloned().unwrap_or_default();
-    found.insert(key, inputs_after(&old, &paths, *code));
+    found.insert(key, watch::inputs_after(&old, &paths, *code));
   }
   found
 }
@@ -312,7 +313,7 @@ pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: 
     let mut reads = Vec::new();
     for name in &listed {
       let command = [String::from("status"), String::from("--saga"), name.clone(), String::from("--inputs")];
-      if let Run::Exited { code: code @ (0 | 2), stdout, .. } = run(sagas, project, &command) {
+      if let Run::Exited { code: code @ (0 | 2), stdout, .. } = parse::run(sagas, project, &command) {
         reads.push((name.clone(), code, stdout));
       }
     }
@@ -324,8 +325,9 @@ pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::{HOLDING_STATUS, left, listing, listing_of, names, plan_run, pressed_tab, seen, tab, tab_set, tabs, two_polls};
-  use crate::{Notices, Seen, acknowledged, notice_polls, noticed, parse_status, registry_under, restart_arguments, rings};
+  use crate::fixtures::HOLDING_STATUS;
+  use crate::sound::{Notices, Seen};
+  use crate::{fixtures, projects};
   use std::env;
 
   #[test]
@@ -360,43 +362,43 @@ mod tests {
   fn the_replacement_is_given_every_watched_project_in_order() {
     let projects = vec![std::path::PathBuf::from("/a"), std::path::PathBuf::from("/b c")];
 
-    assert_eq!(restart_arguments(&projects), vec![std::ffi::OsString::from("/a"), std::ffi::OsString::from("/b c")]);
+    assert_eq!(sign_off::restart_arguments(&projects), vec![std::ffi::OsString::from("/a"), std::ffi::OsString::from("/b c")]);
   }
 
   #[test]
   fn the_switcher_lists_only_in_progress_sagas_by_folder_then_name() {
     let listing = vec![
-      (tab("/a/zeta", "a"), super::Lifecycle::InProgress),
-      (tab("/b/alpha", "y"), super::Lifecycle::InProgress),
-      (tab("/b/alpha", "x"), super::Lifecycle::InProgress),
-      (tab("/b/alpha", "held"), super::Lifecycle::Held),
-      (tab("/b/alpha", "done"), super::Lifecycle::Complete),
+      (fixtures::tab("/a/zeta", "a"), super::Lifecycle::InProgress),
+      (fixtures::tab("/b/alpha", "y"), super::Lifecycle::InProgress),
+      (fixtures::tab("/b/alpha", "x"), super::Lifecycle::InProgress),
+      (fixtures::tab("/b/alpha", "held"), super::Lifecycle::Held),
+      (fixtures::tab("/b/alpha", "done"), super::Lifecycle::Complete),
     ];
 
     let rows = super::switcher_rows(&listing);
 
-    assert_eq!(rows, vec![tab("/b/alpha", "x"), tab("/b/alpha", "y"), tab("/a/zeta", "a")]);
+    assert_eq!(rows, vec![fixtures::tab("/b/alpha", "x"), fixtures::tab("/b/alpha", "y"), fixtures::tab("/a/zeta", "a")]);
   }
 
   #[test]
   fn a_run_seen_in_progress_then_complete_rings() {
-    let found = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::Complete, 0, 0));
+    let found = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
-    assert!(rings(&found, &pressed_tab()));
+    assert!(sound::rings(&found, &fixtures::pressed_tab()));
   }
 
   #[test]
   fn the_switcher_opens_on_the_shown_tab_s_saga_when_it_is_listed() {
-    let rows = vec![tab("/a", "x"), tab("/a", "y")];
+    let rows = vec![fixtures::tab("/a", "x"), fixtures::tab("/a", "y")];
 
-    assert_eq!(super::first_selected(&rows, Some(&tab("/a", "y"))), 1);
+    assert_eq!(super::first_selected(&rows, Some(&fixtures::tab("/a", "y"))), 1);
   }
 
   #[test]
   fn the_switcher_opens_on_the_first_row_when_the_shown_saga_is_not_listed() {
-    let rows = vec![tab("/a", "x"), tab("/a", "y")];
+    let rows = vec![fixtures::tab("/a", "x"), fixtures::tab("/a", "y")];
 
-    assert_eq!(super::first_selected(&rows, Some(&tab("/a", "done"))), 0);
+    assert_eq!(super::first_selected(&rows, Some(&fixtures::tab("/a", "done"))), 0);
   }
 
   #[test]
@@ -422,89 +424,89 @@ mod tests {
 
   #[test]
   fn the_switcher_sorts_by_folder_name_then_saga_name_across_parents() {
-    let listing = vec![(tab("/parent-a/shared", "z"), super::Lifecycle::InProgress), (tab("/parent-b/shared", "a"), super::Lifecycle::InProgress)];
+    let listing = vec![(fixtures::tab("/parent-a/shared", "z"), super::Lifecycle::InProgress), (fixtures::tab("/parent-b/shared", "a"), super::Lifecycle::InProgress)];
 
-    assert_eq!(super::switcher_rows(&listing), vec![tab("/parent-b/shared", "a"), tab("/parent-a/shared", "z")]);
+    assert_eq!(super::switcher_rows(&listing), vec![fixtures::tab("/parent-b/shared", "a"), fixtures::tab("/parent-a/shared", "z")]);
   }
 
   #[test]
   fn a_poll_keeps_the_selected_saga_selected_where_it_moved() {
-    let before = vec![tab("/a", "x"), tab("/a", "y"), tab("/a", "z")];
-    let after = vec![tab("/a", "z")];
+    let before = vec![fixtures::tab("/a", "x"), fixtures::tab("/a", "y"), fixtures::tab("/a", "z")];
+    let after = vec![fixtures::tab("/a", "z")];
 
     assert_eq!(super::reselected(&before, &after, 2), 0);
   }
 
   #[test]
   fn a_poll_that_drops_the_selected_saga_selects_the_nearest_row() {
-    let before = vec![tab("/a", "x"), tab("/a", "y"), tab("/a", "z")];
-    let after = vec![tab("/a", "x")];
+    let before = vec![fixtures::tab("/a", "x"), fixtures::tab("/a", "y"), fixtures::tab("/a", "z")];
+    let after = vec![fixtures::tab("/a", "x")];
 
     assert_eq!(super::reselected(&before, &after, 2), 0);
   }
 
   #[test]
   fn a_poll_into_an_empty_list_and_back_selects_the_first_row() {
-    assert_eq!(super::reselected(&[], &[tab("/a", "x")], 0), 0);
+    assert_eq!(super::reselected(&[], &[fixtures::tab("/a", "x")], 0), 0);
   }
 
   #[test]
   fn switching_to_an_open_tab_shows_it() {
-    let tabs = tab_set(vec![tab("/a", "x"), tab("/a", "y")], Vec::new(), 0);
+    let tabs = fixtures::tab_set(vec![fixtures::tab("/a", "x"), fixtures::tab("/a", "y")], Vec::new(), 0);
 
-    assert_eq!(super::switched(&tabs, &tab("/a", "y")), tab_set(vec![tab("/a", "x"), tab("/a", "y")], Vec::new(), 1));
+    assert_eq!(super::switched(&tabs, &fixtures::tab("/a", "y")), fixtures::tab_set(vec![fixtures::tab("/a", "x"), fixtures::tab("/a", "y")], Vec::new(), 1));
   }
 
   #[test]
   fn switching_to_a_closed_tab_opens_it_again_last_and_shows_it() {
-    let tabs = tab_set(vec![tab("/a", "x")], vec![tab("/a", "y")], 0);
+    let tabs = fixtures::tab_set(vec![fixtures::tab("/a", "x")], vec![fixtures::tab("/a", "y")], 0);
 
-    assert_eq!(super::switched(&tabs, &tab("/a", "y")), tab_set(vec![tab("/a", "x"), tab("/a", "y")], Vec::new(), 1));
+    assert_eq!(super::switched(&tabs, &fixtures::tab("/a", "y")), fixtures::tab_set(vec![fixtures::tab("/a", "x"), fixtures::tab("/a", "y")], Vec::new(), 1));
   }
 
   #[test]
   fn a_newly_listed_saga_gains_a_tab_after_the_others() {
-    let tabs = tab_set(vec![tab("/a", "plan")], Vec::new(), 0);
+    let tabs = fixtures::tab_set(vec![fixtures::tab("/a", "plan")], Vec::new(), 0);
 
-    let next = super::reconciled(&tabs, vec![listing("/a", &[("build", false), ("plan", false)])]);
+    let next = super::reconciled(&tabs, vec![fixtures::listing("/a", &[("build", false), ("plan", false)])]);
 
-    assert_eq!(next.tabs, vec![tab("/a", "plan"), tab("/a", "build")]);
+    assert_eq!(next.tabs, vec![fixtures::tab("/a", "plan"), fixtures::tab("/a", "build")]);
     assert_eq!(next.shown, 0);
   }
 
   #[test]
   fn a_complete_saga_gains_a_tab_and_keeps_it() {
-    let tabs = tab_set(Vec::new(), Vec::new(), 0);
+    let tabs = fixtures::tab_set(Vec::new(), Vec::new(), 0);
 
-    let next = super::reconciled(&tabs, vec![listing("/a", &[("done", true)])]);
+    let next = super::reconciled(&tabs, vec![fixtures::listing("/a", &[("done", true)])]);
 
-    assert_eq!(next.tabs, vec![tab("/a", "done")]);
+    assert_eq!(next.tabs, vec![fixtures::tab("/a", "done")]);
   }
 
   #[test]
   fn a_closed_tab_stays_closed_while_its_saga_is_listed() {
-    let tabs = tab_set(vec![tab("/a", "plan")], vec![tab("/a", "build")], 0);
+    let tabs = fixtures::tab_set(vec![fixtures::tab("/a", "plan")], vec![fixtures::tab("/a", "build")], 0);
 
-    let next = super::reconciled(&tabs, vec![listing("/a", &[("build", false), ("plan", false)])]);
+    let next = super::reconciled(&tabs, vec![fixtures::listing("/a", &[("build", false), ("plan", false)])]);
 
-    assert_eq!(next.tabs, vec![tab("/a", "plan")]);
+    assert_eq!(next.tabs, vec![fixtures::tab("/a", "plan")]);
   }
 
   #[test]
   fn a_dropped_saga_loses_its_tab_and_the_shown_tab_stays_in_range() {
-    let tabs = tab_set(vec![tab("/a", "plan"), tab("/a", "build")], Vec::new(), 1);
+    let tabs = fixtures::tab_set(vec![fixtures::tab("/a", "plan"), fixtures::tab("/a", "build")], Vec::new(), 1);
 
-    let next = super::reconciled(&tabs, vec![listing("/a", &[("plan", false)])]);
+    let next = super::reconciled(&tabs, vec![fixtures::listing("/a", &[("plan", false)])]);
 
-    assert_eq!(next.tabs, vec![tab("/a", "plan")]);
+    assert_eq!(next.tabs, vec![fixtures::tab("/a", "plan")]);
     assert_eq!(next.shown, 0);
   }
 
   #[test]
   fn an_empty_list_leaves_no_tabs() {
-    let tabs = tab_set(vec![tab("/a", "plan")], Vec::new(), 0);
+    let tabs = fixtures::tab_set(vec![fixtures::tab("/a", "plan")], Vec::new(), 0);
 
-    let next = super::reconciled(&tabs, vec![listing("/a", &[])]);
+    let next = super::reconciled(&tabs, vec![fixtures::listing("/a", &[])]);
 
     assert_eq!(next.tabs, Vec::new());
   }
@@ -540,32 +542,32 @@ mod tests {
     let state = std::ffi::OsString::from("/state");
     let home = std::ffi::OsString::from("/home/user");
 
-    assert_eq!(registry_under(Some(&state), Some(&home)), Some(PathBuf::from("/state/saga/projects")));
+    assert_eq!(projects::registry_under(Some(&state), Some(&home)), Some(PathBuf::from("/state/saga/projects")));
   }
 
   #[test]
   fn with_no_state_folder_the_registry_lives_under_home() {
     let home = std::ffi::OsString::from("/home/user");
 
-    assert_eq!(registry_under(None, Some(&home)), Some(PathBuf::from("/home/user/.local/state/saga/projects")));
+    assert_eq!(projects::registry_under(None, Some(&home)), Some(PathBuf::from("/home/user/.local/state/saga/projects")));
   }
 
   #[test]
   fn with_neither_folder_there_is_no_registry() {
-    assert_eq!(registry_under(None, None), None);
+    assert_eq!(projects::registry_under(None, None), None);
   }
 
   #[test]
   fn a_project_no_longer_watched_loses_its_tabs_while_a_watched_one_keeps_them() {
     let tabs = super::SagaTabs {
-      tabs: vec![tab("/given", "plan"), tab("/registered", "build")],
+      tabs: vec![fixtures::tab("/given", "plan"), fixtures::tab("/registered", "build")],
       closed: Vec::new(),
       shown: 0,
     };
 
     let next = super::reconciled(&tabs, unwatched(&tabs, &[PathBuf::from("/given")]));
 
-    assert_eq!(next.tabs, vec![tab("/given", "plan")]);
+    assert_eq!(next.tabs, vec![fixtures::tab("/given", "plan")]);
   }
 
   #[test]
@@ -604,67 +606,67 @@ mod tests {
 
   #[test]
   fn stepping_right_shows_the_next_tab() {
-    assert_eq!(stepped(&tabs(&["a", "b", "c"], 1), 1), tabs(&["a", "b", "c"], 2));
+    assert_eq!(stepped(&fixtures::tabs(&["a", "b", "c"], 1), 1), fixtures::tabs(&["a", "b", "c"], 2));
   }
 
   #[test]
   fn stepping_left_shows_the_tab_before() {
-    assert_eq!(stepped(&tabs(&["a", "b", "c"], 1), -1), tabs(&["a", "b", "c"], 0));
+    assert_eq!(stepped(&fixtures::tabs(&["a", "b", "c"], 1), -1), fixtures::tabs(&["a", "b", "c"], 0));
   }
 
   #[test]
   fn stepping_past_the_last_tab_shows_the_first() {
-    assert_eq!(stepped(&tabs(&["a", "b", "c"], 2), 1), tabs(&["a", "b", "c"], 0));
+    assert_eq!(stepped(&fixtures::tabs(&["a", "b", "c"], 2), 1), fixtures::tabs(&["a", "b", "c"], 0));
   }
 
   #[test]
   fn stepping_before_the_first_tab_shows_the_last() {
-    assert_eq!(stepped(&tabs(&["a", "b", "c"], 0), -1), tabs(&["a", "b", "c"], 2));
+    assert_eq!(stepped(&fixtures::tabs(&["a", "b", "c"], 0), -1), fixtures::tabs(&["a", "b", "c"], 2));
   }
 
   #[test]
   fn moving_the_shown_tab_right_keeps_it_shown() {
-    assert_eq!(moved(&tabs(&["a", "b", "c"], 0), 1), tabs(&["b", "a", "c"], 1));
+    assert_eq!(moved(&fixtures::tabs(&["a", "b", "c"], 0), 1), fixtures::tabs(&["b", "a", "c"], 1));
   }
 
   #[test]
   fn moving_the_shown_tab_left_keeps_it_shown() {
-    assert_eq!(moved(&tabs(&["a", "b", "c"], 2), -1), tabs(&["a", "c", "b"], 1));
+    assert_eq!(moved(&fixtures::tabs(&["a", "b", "c"], 2), -1), fixtures::tabs(&["a", "c", "b"], 1));
   }
 
   #[test]
   fn moving_the_last_tab_right_swaps_it_with_the_first() {
-    assert_eq!(moved(&tabs(&["a", "b", "c"], 2), 1), tabs(&["c", "b", "a"], 0));
+    assert_eq!(moved(&fixtures::tabs(&["a", "b", "c"], 2), 1), fixtures::tabs(&["c", "b", "a"], 0));
   }
 
   #[test]
   fn moving_the_first_tab_left_swaps_it_with_the_last() {
-    assert_eq!(moved(&tabs(&["a", "b", "c"], 0), -1), tabs(&["c", "b", "a"], 2));
+    assert_eq!(moved(&fixtures::tabs(&["a", "b", "c"], 0), -1), fixtures::tabs(&["c", "b", "a"], 2));
   }
 
   #[test]
   fn closing_the_last_tab_keeps_it() {
-    assert_eq!(left(closed(&tabs(&["a"], 0), 0)), names(&["a"], 0));
+    assert_eq!(fixtures::left(closed(&fixtures::tabs(&["a"], 0), 0)), fixtures::names(&["a"], 0));
   }
 
   #[test]
   fn closing_a_tab_before_the_shown_one_keeps_showing_it() {
-    assert_eq!(left(closed(&tabs(&["a", "b", "c"], 2), 0)), names(&["b", "c"], 1));
+    assert_eq!(fixtures::left(closed(&fixtures::tabs(&["a", "b", "c"], 2), 0)), fixtures::names(&["b", "c"], 1));
   }
 
   #[test]
   fn closing_a_tab_after_the_shown_one_keeps_showing_it() {
-    assert_eq!(left(closed(&tabs(&["a", "b", "c"], 0), 2)), names(&["a", "b"], 0));
+    assert_eq!(fixtures::left(closed(&fixtures::tabs(&["a", "b", "c"], 0), 2)), fixtures::names(&["a", "b"], 0));
   }
 
   #[test]
   fn closing_the_shown_tab_shows_the_one_before_it() {
-    assert_eq!(left(closed(&tabs(&["a", "b", "c"], 2), 2)), names(&["a", "b"], 1));
+    assert_eq!(fixtures::left(closed(&fixtures::tabs(&["a", "b", "c"], 2), 2)), fixtures::names(&["a", "b"], 1));
   }
 
   #[test]
   fn a_closed_tab_is_remembered_as_closed() {
-    let after = closed(&tabs(&["a", "b"], 0), 1);
+    let after = closed(&fixtures::tabs(&["a", "b"], 0), 1);
 
     let mut closed_names = Vec::new();
     for tab in after.closed {
@@ -675,32 +677,32 @@ mod tests {
 
   #[test]
   fn closing_the_shown_first_tab_shows_the_next() {
-    assert_eq!(left(closed(&tabs(&["a", "b"], 0), 0)), names(&["b"], 0));
+    assert_eq!(fixtures::left(closed(&fixtures::tabs(&["a", "b"], 0), 0)), fixtures::names(&["b"], 0));
   }
 
   #[test]
   fn showing_a_ringing_tab_clears_its_bell() {
-    let ringing = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::Complete, 0, 0));
+    let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
-    assert!(!rings(&acknowledged(&ringing, &pressed_tab()), &pressed_tab()));
+    assert!(!sound::rings(&sound::acknowledged(&ringing, &fixtures::pressed_tab()), &fixtures::pressed_tab()));
   }
 
   #[test]
   fn a_run_gone_from_the_list_is_forgotten_with_its_bell() {
-    let ringing = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::Complete, 0, 0));
+    let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
-    let found = noticed(&ringing, &listing_of(Vec::new()), None);
+    let found = sound::noticed(&ringing, &fixtures::listing_of(Vec::new()), None);
 
     assert_eq!(found, Notices::default());
   }
 
   #[test]
   fn a_bell_stays_through_later_polls_until_its_tab_is_shown() {
-    let ringing = two_polls(seen(Lifecycle::InProgress, 0, 0), seen(Lifecycle::Complete, 0, 0));
+    let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
-    let found = noticed(&ringing, &listing_of(vec![(plan_run(7), seen(Lifecycle::Complete, 0, 0))]), None);
+    let found = sound::noticed(&ringing, &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Complete, 0, 0))]), None);
 
-    assert!(rings(&found, &pressed_tab()));
+    assert!(sound::rings(&found, &fixtures::pressed_tab()));
   }
 
   #[test]
@@ -711,17 +713,17 @@ mod tests {
       run: 7,
     };
     let reopened = View::Saga {
-      status: parse_status(HOLDING_STATUS),
+      status: parse::parse_status(HOLDING_STATUS),
       current: None,
       complete: false,
       held: false,
     };
 
-    let found = notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, SignOffs::default())]))]);
+    let found = sound::notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, SignOffs::default())]))]);
 
     let expected = Seen {
-      ..seen(Lifecycle::InProgress, 1, 2).unwrap_or_else(|| unreachable!())
+      ..fixtures::seen(Lifecycle::InProgress, 1, 2).unwrap_or_else(|| unreachable!())
     };
-    assert_eq!(found, listing_of(vec![(plan_run(7), Some(expected))]));
+    assert_eq!(found, fixtures::listing_of(vec![(fixtures::plan_run(7), Some(expected))]));
   }
 }

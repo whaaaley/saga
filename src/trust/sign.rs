@@ -1,4 +1,5 @@
-use crate::{hash_fields, project_state_folder, random_hex};
+use crate::gates::keys;
+use crate::trust::{pin, request};
 use hmac::{Hmac, KeyInit, Mac};
 use std::fs;
 
@@ -11,7 +12,7 @@ pub(crate) const NO_STATE_FOLDER: &str = "no state folder for saga's secret: set
 fn secret() -> Result<Vec<u8>, String> {
   use std::io::Write;
   use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-  let folder = project_state_folder().ok_or(NO_STATE_FOLDER)?;
+  let folder = request::project_state_folder().ok_or(NO_STATE_FOLDER)?;
   let path = folder.join("secret");
   if let Ok(text) = fs::read_to_string(&path) {
     return Ok(text.trim().as_bytes().to_vec());
@@ -21,7 +22,7 @@ fn secret() -> Result<Vec<u8>, String> {
     .mode(0o700)
     .create(&folder)
     .map_err(|error| format!("{}: cannot create {}: {}", NO_STATE_FOLDER, folder.display(), error))?;
-  let text = random_hex::<32>()?;
+  let text = keys::random_hex::<32>()?;
   let temporary = folder.join(format!(".secret.{}.tmp", std::process::id()));
   let mut file = fs::OpenOptions::new()
     .create_new(true)
@@ -61,7 +62,7 @@ fn seal_of(secret: &[u8], kind: Sealed, name: &str, body: &str) -> Result<Hmac<s
     Sealed::Decided => "decided",
   };
   let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret).map_err(|error| error.to_string())?;
-  mac.update(hash_fields(&[String::from(kind), String::from(name)]).as_bytes());
+  mac.update(pin::hash_fields(&[String::from(kind), String::from(name)]).as_bytes());
   mac.update(body.as_bytes());
   Ok(mac)
 }
