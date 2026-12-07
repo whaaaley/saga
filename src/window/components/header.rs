@@ -2,17 +2,11 @@
 
 use crate::parse::{ChapterLine, Label, Status};
 use crate::style::{AMBER, BLUE, GREEN, GROUP_GAP, INSET, LINE, MUTED, PULSE_LOW, RED, SEGMENT_GAP, TEXT};
-use crate::{animation, parse};
+use crate::{animation, parse, style};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, relative, rgb};
 
 fn mix(low: u32, high: u32, amount: f32) -> Rgba {
-  let (low, high) = (rgb(low), rgb(high));
-  Rgba {
-    r: low.r + (high.r - low.r) * amount,
-    g: low.g + (high.g - low.g) * amount,
-    b: low.b + (high.b - low.b) * amount,
-    a: 1.,
-  }
+  style::blend(rgb(low), rgb(high), amount)
 }
 
 fn segments(status: &Status, complete: bool) -> impl IntoElement {

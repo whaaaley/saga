@@ -32,6 +32,8 @@ pub(crate) struct Notices {
   pub(crate) bells: HashSet<RunKey>,
   // The number of the last event heard of each run.
   pub(crate) cursors: HashMap<RunKey, u64>,
+  // Each saga with a step newly heard passing in the last poll, so its tab can ding.
+  pub(crate) dinged: Vec<SagaTab>,
 }
 
 // Listed weakest first, since a poll plays only its strongest cue, so two sounds never overlap.
@@ -88,6 +90,12 @@ pub(crate) fn events_read(read: Run) -> Option<Vec<(u64, String)>> {
   }
 }
 
+// Whether an event is a step passing, as `Step <n> passed: <goal>` reads.
+pub(crate) fn step_passed(event: &str) -> bool {
+  let rest = event.strip_prefix("Step ").and_then(|rest| rest.split_once(' ')).map(|(_, rest)| rest);
+  rest.is_some_and(|rest| rest.starts_with("passed: "))
+}
+
 // The sound one event makes, if any.
 pub(crate) fn event_ding(event: &str) -> Option<Ding> {
   if event == "Saga complete" {
@@ -113,6 +121,7 @@ pub(crate) fn event_ding(event: &str) -> Option<Ding> {
 // read keeps the cursor, so the next good read hears what was missed. One sound at most comes from the whole poll.
 pub(crate) fn listened(notices: &Notices, polls: &[HeardPoll]) -> (Notices, Option<Ding>) {
   let mut found = notices.clone();
+  found.dinged.clear();
   let mut ding = None;
   for (project, reads) in polls {
     // A failed `saga list` confirms nothing gone, so only a listing read whole forgets a run it no longer lists.
@@ -133,7 +142,11 @@ fn listened_project(notices: &Notices, reads: &[EventsRead]) -> (Notices, Option
     let Some(events) = read else { continue };
     let last = events.iter().map(|(seq, _)| *seq).max().unwrap_or_default();
     if let Some(cursor) = found.cursors.get(key) {
-      let heard = events.iter().filter(|(seq, _)| seq > cursor).filter_map(|(_, event)| event_ding(event)).max();
+      let fresh: Vec<&str> = events.iter().filter(|(seq, _)| seq > cursor).map(|(_, event)| event.as_str()).collect();
+      if fresh.iter().any(|event| step_passed(event)) {
+        found.dinged.push(key.tab.clone());
+      }
+      let heard = fresh.into_iter().filter_map(event_ding).max();
       ding = ding.max(heard);
     }
     let cursor = found.cursors.get(key).copied().unwrap_or_default().max(last);
@@ -221,6 +234,17 @@ pub(crate) fn play(ding: Ding) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_step_passing_is_a_step_passed_event() {
+    assert!(step_passed("Step 4 passed: Write the tests"));
+  }
+
+  #[test]
+  fn a_hold_or_rejection_is_no_step_passed_event() {
+    assert!(!step_passed("Step 4 held: Write the tests"));
+    assert!(!step_passed("Review rejected on step 4: 1. finding"));
+  }
   use crate::fixtures;
   use crate::fixtures::HOLDING_STATUS;
 

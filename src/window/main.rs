@@ -136,6 +136,8 @@ struct SagaWindow {
   // The saga executables to try, which the sign-off buttons run as the poll does.
   sagas: Vec<PathBuf>,
   notices: Notices,
+  // When each saga's tab last dinged, while it was not shown.
+  dings: HashMap<SagaTab, std::time::Instant>,
   // The path the window started from and that file's inode, none when it could not be read, so it never restarts.
   executable: PathBuf,
   started_build: Option<u64>,
@@ -634,7 +636,9 @@ impl SagaWindow {
   fn animates(&self) -> bool {
     let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tabs::tab_state(project.view.as_ref())), None | Some(TabState::Running));
     let switching = self.switcher.is_some() && !tabs::switcher_rows(&self.listing).is_empty();
-    switching || self.tabs.tabs.iter().any(running)
+    let fading = self.dings.values().any(|at| at.elapsed() < animation::DING_FADE);
+    let ringing = self.tabs.tabs.iter().any(|tab| sound::rings(&self.notices, tab));
+    switching || fading || ringing || self.tabs.tabs.iter().any(running)
   }
 
   fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -646,7 +650,8 @@ impl SagaWindow {
         None => TabState::Running,
       };
       let (name, detail) = tabs::saga_tab(&tab.saga, &tab.project, self.watching.len());
-      tabs.push(Tab { name, detail, state });
+      let since_ding = self.dings.get(&tab).map(|at| at.elapsed());
+      tabs.push(Tab { name, detail, state, since_ding });
     }
     let window = cx.entity();
     let shown_window = window.clone();
@@ -1172,6 +1177,10 @@ impl SagaWindow {
     }
     let (listening, ding) = sound::listened(&sound::noticed(&self.notices, &notice_polls, shown.as_ref()), &heard);
     self.notices = listening;
+    let now = std::time::Instant::now();
+    for tab in self.notices.dinged.iter().filter(|tab| Some(*tab) != shown.as_ref()) {
+      self.dings.insert(tab.clone(), now);
+    }
     if let Some(ding) = ding {
       sound::play(ding);
     }
@@ -1396,6 +1405,7 @@ fn main() {
           busy: Busy::new(),
           polls_started: 0,
           notices: Notices::default(),
+          dings: HashMap::new(),
           sagas: sagas.clone(),
           executable: executable.clone(),
           started_build,
