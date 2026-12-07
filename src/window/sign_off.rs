@@ -137,7 +137,7 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   })
 }
 
-// The Reject and Accept each held step's own row carries, by step number, for every held step whose key is there.
+// The Accept and Reject each held step's own row carries, by step number, for every held step whose key is there.
 // Changed work leaves no row buttons, since every unlock refuses a changed saga.
 pub(crate) fn row_sign_offs(view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
   if !matches!(preview, Run::Exited { code: 0, .. }) {

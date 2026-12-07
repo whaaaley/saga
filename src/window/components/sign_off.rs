@@ -1,4 +1,4 @@
-// The Reject and Accept buttons a saga waiting on the user shows, small at the band's right and large in the sign-off
+// The Accept and Reject buttons a saga waiting on the user shows, small at the band's right and large in the sign-off
 // dialog, where a ring marks the button Enter runs.
 
 use crate::components::dialog;
@@ -65,11 +65,8 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
 }
 
 pub fn band_buttons(buttons: &SignOffButtons) -> AnyElement {
-  let mut row = div().flex_none().flex().items_start().gap_2();
-  if buttons.rejectable {
-    row = row.child(button(false, false, buttons));
-  }
-  row.child(button(true, false, buttons)).into_any_element()
+  let row = div().flex_none().flex().items_start().gap_2().child(button(true, false, buttons));
+  row.children(buttons.rejectable.then(|| button(false, false, buttons))).into_any_element()
 }
 
 pub struct SignOffDialog {
@@ -98,11 +95,10 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let title = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
   let lines = shown.lines.into_iter().map(|line| div().text_color(rgb(TEXT)).child(line));
   let waiting = div().flex().flex_col().gap(px(6.)).child(title).children(lines);
-  let mut row = div().flex().gap_2();
+  let mut row = div().flex().gap_2().child(ringed(shown.accept_focused, shown.buttons.accent, button(true, true, &shown.buttons)));
   if shown.buttons.rejectable {
     row = row.child(ringed(!shown.accept_focused, shown.buttons.accent, button(false, true, &shown.buttons)));
   }
-  row = row.child(ringed(shown.accept_focused, shown.buttons.accent, button(true, true, &shown.buttons)));
   let hint = div().flex().justify_center().text_size(px(12.)).text_color(rgb(MUTED)).child(shown.hint);
   dialog::dialog("sign-off", DIALOG_WIDTH, vec![waiting.into_any_element(), row.into_any_element(), hint.into_any_element()])
 }

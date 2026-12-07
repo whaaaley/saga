@@ -19,10 +19,10 @@ pub(crate) fn drawn_pairs(strip: &[DialogTarget], header: Option<bool>, rows: &[
 pub(crate) fn focus_order(pairs: &[(DialogTarget, bool)]) -> Vec<Ringed> {
   let mut order = Vec::new();
   for (target, rejectable) in pairs {
+    order.push((target.clone(), true));
     if *rejectable {
       order.push((target.clone(), false));
     }
-    order.push((target.clone(), true));
   }
   order
 }
@@ -59,13 +59,13 @@ mod tests {
   }
 
   #[test]
-  fn the_ring_visits_each_pair_top_to_bottom_reject_before_accept_and_skips_a_missing_reject() {
+  fn the_ring_visits_each_pair_top_to_bottom_accept_before_reject_and_skips_a_missing_reject() {
     let expected = vec![
       (DialogTarget::Header, true),
-      (DialogTarget::Row(4), false),
       (DialogTarget::Row(4), true),
-      (DialogTarget::Row(9), false),
+      (DialogTarget::Row(4), false),
       (DialogTarget::Row(9), true),
+      (DialogTarget::Row(9), false),
     ];
 
     assert_eq!(focus_order(&pairs()), expected);
@@ -93,15 +93,15 @@ mod tests {
     let order = focus_order(&pairs());
 
     assert_eq!(ring_moved(&order, None, false), Some((DialogTarget::Header, true)));
-    assert_eq!(ring_moved(&order, None, true), Some((DialogTarget::Row(9), true)));
+    assert_eq!(ring_moved(&order, None, true), Some((DialogTarget::Row(9), false)));
   }
 
   #[test]
   fn tab_moves_on_one_button_and_shift_tab_back_one() {
     let order = focus_order(&pairs());
-    let ringed = (DialogTarget::Row(4), false);
+    let ringed = (DialogTarget::Row(4), true);
 
-    assert_eq!(ring_moved(&order, Some(&ringed), false), Some((DialogTarget::Row(4), true)));
+    assert_eq!(ring_moved(&order, Some(&ringed), false), Some((DialogTarget::Row(4), false)));
     assert_eq!(ring_moved(&order, Some(&ringed), true), Some((DialogTarget::Header, true)));
   }
 
@@ -109,8 +109,8 @@ mod tests {
   fn tab_wraps_from_the_last_button_to_the_first_and_shift_tab_from_the_first_to_the_last() {
     let order = focus_order(&pairs());
 
-    assert_eq!(ring_moved(&order, Some(&(DialogTarget::Row(9), true)), false), Some((DialogTarget::Header, true)));
-    assert_eq!(ring_moved(&order, Some(&(DialogTarget::Header, true)), true), Some((DialogTarget::Row(9), true)));
+    assert_eq!(ring_moved(&order, Some(&(DialogTarget::Row(9), false)), false), Some((DialogTarget::Header, true)));
+    assert_eq!(ring_moved(&order, Some(&(DialogTarget::Header, true)), true), Some((DialogTarget::Row(9), false)));
   }
 
   #[test]

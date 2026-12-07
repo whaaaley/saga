@@ -1,4 +1,4 @@
-// The strip under the tabs listing other tools' requests for the shown project, each with its own Reject and Accept.
+// The strip under the tabs listing other tools' requests for the shown project, each with its own Accept and Reject.
 
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
