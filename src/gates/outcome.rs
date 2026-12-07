@@ -1,8 +1,12 @@
-use crate::{
-  Active, Attempt, Check, Gate, Launched, Receipt, Saga, State, actives, alive, all_attempts, append_events, check_outcome, config_fingerprint, entry_whole, fingerprint, finish_drops, focus, fresh_active, fresh_id, hash_key, held_events,
-  held_index, held_slot, hold_user_gates, identity, in_file_order, index_of, is_active, launch, now_millis, own_identity, pass_held, publish_key, read_saga, read_state, record, record_runner, refresh_accept_request, refresh_begin_key,
-  repair_keys, retire_slot, review_outcome, round_cap, settle, settle_for, started, stop_group, warn, with_actives, with_checkpoint, with_held_lines, without, without_attempt, write_state,
-};
+use crate::format::include;
+use crate::format::saga::{Check, Saga};
+use crate::gates::check::Launched;
+use crate::gates::{check, drop, keys, process, review};
+use crate::output::warn;
+use crate::progression::{passing, progress};
+use crate::state::types::{Active, Attempt, Gate, Receipt, State};
+use crate::state::{history, runners, store};
+use crate::trust::{pin, request};
 
 // The answer an opener presents with a gate's key.
 pub(crate) enum Answer {
@@ -32,22 +36,22 @@ pub(crate) struct Target {
 // Starts the check's runner blocked, then writes the attempt that owns it in one state write, returning the
 // attempt's key, which only the caller holds.
 pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>) -> Result<(String, Launched, State), String> {
-  let state = with_checkpoint(name, state)?;
+  let state = store::with_checkpoint(name, state)?;
   let checkpoint = state.checkpoint.clone().unwrap_or_default();
-  let id = fresh_id()?;
-  let launched = launch(check, &checkpoint)?;
+  let id = keys::fresh_id()?;
+  let launched = check::launch(check, &checkpoint)?;
   let runner = match &launched {
-    Launched::Command { child } => identity(child.id()),
+    Launched::Command { child } => process::identity(child.id()),
     Launched::File => None,
   };
   if let Some(runner) = &runner {
-    record_runner(name, runner)?;
+    runners::record_runner(name, runner)?;
   }
   let number = state.attempts + 1;
   let attempt = Attempt {
     number,
     gate,
-    hash: hash_key(&id),
+    hash: keys::hash_key(&id),
     entry: target.entry,
     inner: target.inner,
     fixing: target.fixing,
@@ -56,8 +60,8 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
     // The fingerprint the user approved, never a fresh read, so a config changed after the caller's check cancels the
     // attempt at its outcome rather than being recorded as approved.
     config: state.config.clone(),
-    started: now_millis(),
-    supervisor: own_identity()?,
+    started: process::now_millis(),
+    supervisor: process::own_identity()?,
     runner,
     consumed,
   };
@@ -73,7 +77,7 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
       ..state
     },
   };
-  let written = write_state(name, &issued)?;
+  let written = store::write_state(name, &issued)?;
   Ok((id, launched, written))
 }
 
@@ -81,48 +85,48 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
 pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer) -> Result<Receipt, String> {
   let mut hashes = vec![attempt.hash.clone()];
   hashes.extend(attempt.consumed.clone());
-  let cleared = without_attempt(stored.clone(), &attempt.hash);
-  let read = read_saga(&stored.saga);
+  let cleared = progress::without_attempt(stored.clone(), &attempt.hash);
+  let read = include::read_saga(&stored.saga);
   let standing = read.as_ref().ok().and_then(|saga| {
     let entry = saga.entries.iter().position(|found| found.id == attempt.entry)?;
     (attempt.inner < saga.entries[entry].count).then_some(entry)
   });
-  if attempt.config != config_fingerprint() {
+  if attempt.config != review::config_fingerprint() {
     let reason = format!("tools.config.json changed while the {} ran", gate_word(attempt.gate));
     return cancel_because(name, cleared, &attempt, hashes, reason);
   }
-  let unchanged = matches!((&read, standing), (Ok(saga), Some(entry)) if fingerprint(saga, entry, attempt.inner + 1) == attempt.work);
+  let unchanged = matches!((&read, standing), (Ok(saga), Some(entry)) if pin::fingerprint(saga, entry, attempt.inner + 1) == attempt.work);
   let (Ok(saga), true) = (read, unchanged) else {
     return cancel(name, cleared, &attempt, hashes);
   };
   // A file failing the needs refusal decides nothing, as an edit to the attempt's own work does not.
   let deciding = Some(attempt.entry.as_str());
-  let Ok(settled) = settle_for(&saga, cleared.clone(), deciding) else {
+  let Ok(settled) = progress::settle_for(&saga, cleared.clone(), deciding) else {
     return cancel(name, cleared, &attempt, hashes);
   };
   // Appended chapters can displace the entry an attempt decides, which then decides nothing.
   // A retry stands while its hold does, and a check or review while its entry is active; displacement ends either.
   let standing_active = match attempt.gate {
     Gate::Retry => settled.held.iter().any(|held| held.id == attempt.entry && held.inner == attempt.inner),
-    Gate::Check | Gate::Review => is_active(&settled, &attempt.entry),
+    Gate::Check | Gate::Review => progress::is_active(&settled, &attempt.entry),
   };
   if !standing_active {
     return cancel(name, cleared, &attempt, hashes);
   }
-  let state = if attempt.gate == Gate::Retry { settled } else { focus(&saga, settled, &attempt.entry) };
+  let state = if attempt.gate == Gate::Retry { settled } else { progress::focus(&saga, settled, &attempt.entry) };
   let moved = state.inner != Some(attempt.inner) || state.fixing != attempt.fixing;
   if attempt.gate != Gate::Retry && moved {
     return cancel(name, cleared, &attempt, hashes);
   }
   let number = attempt.number;
   let (state, outcome, events, code, waiter, keyless) = match attempt.gate {
-    Gate::Check => check_outcome(name, &saga, state, answer, round_cap()?)?,
-    Gate::Review => review_outcome(name, &saga, state, answer, round_cap()?)?,
+    Gate::Check => check::check_outcome(name, &saga, state, answer, review::round_cap()?)?,
+    Gate::Review => review::review_outcome(name, &saga, state, answer, review::round_cap()?)?,
     Gate::Retry => retry_outcome(name, &saga, state, &attempt, answer)?,
   };
-  let (state, held_steps, published) = hold_user_gates(name, &saga, state);
-  let outcome = with_held_lines(outcome, &held_steps);
-  let events = [events, held_events(&held_steps)].concat();
+  let (state, held_steps, published) = keys::hold_user_gates(name, &saga, state);
+  let outcome = keys::with_held_lines(outcome, &held_steps);
+  let events = [events, keys::held_events(&held_steps)].concat();
   let keyless = keyless || !published;
   let receipt = Receipt {
     number,
@@ -133,8 +137,8 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     keyless,
   };
   let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
-  record(&events);
-  write_state(name, &State { receipts, ..state })?;
+  history::record(&events);
+  store::write_state(name, &State { receipts, ..state })?;
   Ok(receipt)
 }
 
@@ -149,21 +153,21 @@ pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hash
   let mut state = cleared;
   let mut keyless = false;
   if attempt.gate == Gate::Retry {
-    let saga = read_saga(&state.saga).ok();
+    let saga = include::read_saga(&state.saga).ok();
     if let Some(held) = state.held.iter_mut().find(|held| held.id == attempt.entry && held.inner == attempt.inner) {
       held.reason = reason.clone();
-      keyless = !saga.as_ref().is_some_and(|saga| publish_key(name, saga, held));
+      keyless = !saga.as_ref().is_some_and(|saga| keys::publish_key(name, saga, held));
     }
-  } else if let Ok(saga) = read_saga(&state.saga)
+  } else if let Ok(saga) = include::read_saga(&state.saga)
     && let Some(entry) = saga.entries.iter().position(|found| found.id == attempt.entry)
     && attempt.inner < saga.entries[entry].count
-    && is_active(&state, &attempt.entry)
+    && progress::is_active(&state, &attempt.entry)
   {
-    let mut list = actives(&state);
+    let mut list = progress::actives(&state);
     for active in list.iter_mut().filter(|active| active.entry == attempt.entry) {
-      active.worked = fingerprint(&saga, entry, attempt.inner + 1);
+      active.worked = pin::fingerprint(&saga, entry, attempt.inner + 1);
     }
-    state = with_actives(state, list);
+    state = progress::with_actives(state, list);
   }
   let receipt = Receipt {
     number: attempt.number,
@@ -174,7 +178,7 @@ pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hash
     keyless,
   };
   let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
-  write_state(name, &State { receipts, ..state })?;
+  store::write_state(name, &State { receipts, ..state })?;
   Ok(receipt)
 }
 
@@ -188,14 +192,14 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
     return Err(String::from("the held step this retry checks is no longer held"));
   };
   match answer {
-    Answer::Approve => Ok(pass_held(saga, state, place)),
+    Answer::Approve => Ok(passing::pass_held(saga, state, place)),
     Answer::Reject(why) | Answer::Escalate(why) => {
       let mut kept = state;
       // A parked step keeps its reason, so the agent can retry it again once the long run finishes.
       if !kept.held[place].parked {
         kept.held[place].reason = why.clone();
       }
-      let published = publish_key(name, saga, &mut kept.held[place]);
+      let published = keys::publish_key(name, saga, &mut kept.held[place]);
       Ok((kept, format!("not yet: {}", why), Vec::new(), 1, 1, !published))
     }
     Answer::SendBack => Err(String::from("a check gate takes approve or reject")),
@@ -205,8 +209,8 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
 // A user key presented for a held chapter: approve passes it, or for a held check starts a fresh check attempt in the
 // same write that consumes the key, and reject keeps the hold with the user's reason under a fresh key.
 pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer) -> Result<Unlocked, String> {
-  let saga = read_saga(&stored.saga)?;
-  let state = settle(&saga, stored)?;
+  let saga = include::read_saga(&stored.saga)?;
+  let state = progress::settle(&saga, stored)?;
   // Settling can displace an earlier hold, so the hold is found again by its key rather than by its old place.
   let Some(place) = state.held.iter().position(|held| held.key == hash) else {
     return Err(String::from("no gate waits on that key"));
@@ -217,20 +221,20 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
   };
   // An edit to any step this pin spans already exits 2 at every command as a passed step's change, so this check
   // catches only a key pressed from before the user accepted such a change, which re-keyed every held step.
-  if fingerprint(&saga, entry, held.inner + 1) != held.work {
-    return Err(format!("step {} changed since its key was issued; run saga accept", held_index(&saga, &held) + 1));
+  if pin::fingerprint(&saga, entry, held.inner + 1) != held.work {
+    return Err(format!("step {} changed since its key was issued; run saga accept", progress::held_index(&saga, &held) + 1));
   }
-  let index = held_index(&saga, &held);
+  let index = progress::held_index(&saga, &held);
   let number = state.attempts + 1;
   let (state, outcome, events, code, keyless) = match answer {
     Answer::Escalate(_) => return Err(String::from("a held step takes approve or reject")),
     Answer::SendBack if saga.chapter[index].by_user => return Err(String::from("a held user step takes approve or reject")),
     // Sending a held check back reopens it to the agent with a fresh count, its key retired with the hold.
     Answer::SendBack => {
-      retire_slot(name, &held_slot(&held));
-      let rest = without(&state.held, place);
-      let mut list = actives(&state);
-      list.push(fresh_active(&saga, entry, held.inner));
+      request::retire_slot(name, &keys::held_slot(&held));
+      let rest = progress::without(&state.held, place);
+      let mut list = progress::actives(&state);
+      list.push(progress::fresh_active(&saga, entry, held.inner));
       // A hold counts its entry worked past so later work goes on, so reopening it takes that record back.
       let passed = state.passed.iter().filter(|record| record.id != held.id).cloned().collect();
       let reset = State {
@@ -239,8 +243,8 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
         complete: false,
         ..state
       };
-      let opened = with_actives(reset, list);
-      let reopened = if opened.entry.is_none() { focus(&saga, opened, &held.id) } else { opened };
+      let opened = progress::with_actives(reset, list);
+      let reopened = if opened.entry.is_none() { progress::focus(&saga, opened, &held.id) } else { opened };
       let event = format!("Step {} sent back to the agent", index + 1);
       (reopened, format!("sent back step {}", index + 1), vec![event], 0, false)
     }
@@ -250,7 +254,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
         inner: held.inner,
         fixing: None,
         work: held.work.clone(),
-        whole: entry_whole(&saga, &held.id),
+        whole: pin::entry_whole(&saga, &held.id),
       };
       let mut consumed = state;
       consumed.held[place].key = String::new();
@@ -264,20 +268,20 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
       });
     }
     Answer::Approve => {
-      let (passed, outcome, events, code, _, keyless) = pass_held(&saga, state, place);
+      let (passed, outcome, events, code, _, keyless) = passing::pass_held(&saga, state, place);
       (passed, outcome, events, code, keyless)
     }
     Answer::Reject(reason) => {
       let mut kept = state;
       kept.held[place].reason = reason.clone();
-      let published = publish_key(name, &saga, &mut kept.held[place]);
+      let published = keys::publish_key(name, &saga, &mut kept.held[place]);
       let event = format!("Sign-off rejected on step {}: {}", index + 1, reason);
       (kept, format!("rejected step {}: {}", index + 1, reason), vec![event], if published { 0 } else { 2 }, !published)
     }
   };
-  let (state, held_steps, published) = hold_user_gates(name, &saga, state);
-  let outcome = with_held_lines(outcome, &held_steps);
-  let events = [events, held_events(&held_steps)].concat();
+  let (state, held_steps, published) = keys::hold_user_gates(name, &saga, state);
+  let outcome = keys::with_held_lines(outcome, &held_steps);
+  let events = [events, keys::held_events(&held_steps)].concat();
   let keyless = keyless || !published;
   let receipt = Receipt {
     number,
@@ -288,19 +292,19 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
     keyless,
   };
   let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
-  record(&events);
-  write_state(name, &State { attempts: number, receipts, ..state })?;
+  history::record(&events);
+  store::write_state(name, &State { attempts: number, receipts, ..state })?;
   Ok(Unlocked::Applied { name: String::from(name), receipt })
 }
 
 // Removes a receipt its waiter read, matching its attempt number and every key it consumed.
 pub(crate) fn acknowledge(name: &str, receipt: &Receipt) -> Result<(), String> {
-  let state = read_state(name)?;
+  let state = store::read_state(name)?;
   let receipts: Vec<Receipt> = state.receipts.iter().filter(|kept| kept.number != receipt.number || kept.hashes != receipt.hashes).cloned().collect();
   if receipts.len() == state.receipts.len() {
     return Err(String::from("the result was lost to a restart"));
   }
-  write_state(name, &State { receipts, ..state })?;
+  store::write_state(name, &State { receipts, ..state })?;
   Ok(())
 }
 
@@ -329,14 +333,14 @@ pub(crate) fn refuse_running(state: &State) -> Result<(), String> {
 
 // Refuses a write to the whole saga while any check or review of it runs, naming the saga.
 pub(crate) fn refuse_any(state: &State) -> Result<(), String> {
-  match all_attempts(state).first() {
+  match progress::all_attempts(state).first() {
     Some(attempt) => Err(running_message(state, attempt, &format!(" of {}", state.saga))),
     None => Ok(()),
   }
 }
 
 pub(crate) fn running_message(state: &State, attempt: &Attempt, of: &str) -> String {
-  let index = read_saga(&state.saga).ok().and_then(|saga| index_of(&saga, &attempt.entry, attempt.inner)).unwrap_or(attempt.inner);
+  let index = include::read_saga(&state.saga).ok().and_then(|saga| progress::index_of(&saga, &attempt.entry, attempt.inner)).unwrap_or(attempt.inner);
   format!("a {} of step {}{} is running; wait for it to finish", gate_word(attempt.gate), index + 1, of)
 }
 
@@ -350,20 +354,20 @@ pub(crate) fn refuse_selector(selector: Option<&str>) -> Result<(), String> {
 
 // The state turned to the active chapter `--chapter` names, or without it to the earliest one with nothing running.
 pub(crate) fn select(saga: &Saga, state: State, selector: Option<&str>) -> Result<State, String> {
-  let list = in_file_order(saga, actives(&state));
-  let place = |active: &Active| index_of(saga, &active.entry, active.inner).unwrap_or_default();
+  let list = progress::in_file_order(saga, progress::actives(&state));
+  let place = |active: &Active| progress::index_of(saga, &active.entry, active.inner).unwrap_or_default();
   if let Some(number) = selector {
     let wanted: usize = number.parse().map_err(|_| format!("{} is not a step number", number))?;
     let Some(found) = list.iter().find(|active| place(active) + 1 == wanted) else {
       return Err(format!("step {} is not active", wanted));
     };
-    return Ok(focus(saga, state.clone(), &found.entry));
+    return Ok(progress::focus(saga, state.clone(), &found.entry));
   }
   if list.len() < 2 {
     return Ok(state);
   }
   if let Some(idle) = list.iter().find(|active| active.running.is_none()) {
-    return Ok(focus(saga, state.clone(), &idle.entry));
+    return Ok(progress::focus(saga, state.clone(), &idle.entry));
   }
   let numbers: Vec<String> = list.iter().map(|active| (place(active) + 1).to_string()).collect();
   Err(format!("every active step's check or review runs: steps {}", numbers.join(", ")))
@@ -373,46 +377,46 @@ pub(crate) fn select(saga: &Saga, state: State, selector: Option<&str>) -> Resul
 // leaves the saga locked; a live one is left alone.
 pub(crate) fn recover(name: &str, stored: State) -> Result<State, String> {
   let mut state = stored;
-  for attempt in all_attempts(&state) {
-    if alive(&attempt.supervisor) {
+  for attempt in progress::all_attempts(&state) {
+    if process::alive(&attempt.supervisor) {
       continue;
     }
     if let Some(runner) = &attempt.runner
-      && alive(runner)
+      && process::alive(runner)
     {
-      stop_group(runner.pid);
+      process::stop_group(runner.pid);
     }
     let reason = format!("{} interrupted", gate_word(attempt.gate));
     settle_attempt(name, state, attempt, Answer::Reject(reason))?;
-    state = read_state(name)?;
+    state = store::read_state(name)?;
   }
   Ok(state)
 }
 
 // The upkeep every command taking the lock runs first, for every started saga.
 pub(crate) fn maintain() {
-  finish_drops();
-  let Ok(names) = started() else { return };
+  drop::finish_drops();
+  let Ok(names) = store::started() else { return };
   for name in names {
-    if let Err(problem) = refresh_accept_request(&name) {
-      warn(problem);
+    if let Err(problem) = keys::refresh_accept_request(&name) {
+      warn::warn(problem);
     }
-    let Ok(stored) = read_state(&name) else { continue };
+    let Ok(stored) = store::read_state(&name) else { continue };
     // The command that caused these events already warned that it could not append them.
-    let _ = append_events(&name, &stored);
+    let _ = history::append_events(&name, &stored);
     match recover(&name, stored) {
       Ok(recovered) => {
         if recovered.waiting
-          && let Ok(saga) = read_saga(&recovered.saga)
-          && let Err(problem) = refresh_begin_key(&name, &saga, &recovered)
+          && let Ok(saga) = include::read_saga(&recovered.saga)
+          && let Err(problem) = keys::refresh_begin_key(&name, &saga, &recovered)
         {
-          warn(problem);
+          warn::warn(problem);
         }
-        if let Err(problem) = repair_keys(&name, recovered) {
-          warn(problem);
+        if let Err(problem) = keys::repair_keys(&name, recovered) {
+          warn::warn(problem);
         }
       }
-      Err(problem) => warn(problem),
+      Err(problem) => warn::warn(problem),
     }
   }
 }

@@ -1,6 +1,8 @@
 // The saga's header: its passed count, name and state above a bar of one segment per chapter.
 
-use crate::{AMBER, BLUE, ChapterLine, GREEN, GROUP_GAP, INSET, LINE, Label, MUTED, PULSE_LOW, RED, SEGMENT_GAP, Status, TEXT, eyebrow};
+use crate::parse::{ChapterLine, Label, Status};
+use crate::style::{AMBER, BLUE, GREEN, GROUP_GAP, INSET, LINE, MUTED, PULSE_LOW, RED, SEGMENT_GAP, TEXT};
+use crate::{animation, parse};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, ease_in_out, px, rgb};
 
 fn mix(low: u32, high: u32, amount: f32) -> Rgba {
@@ -22,7 +24,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       (false, Label::Held) => bar.bg(rgb(AMBER)).into_any_element(),
       (false, Label::Locked | Label::Superseded | Label::Blocked | Label::Dropped) => bar.bg(rgb(LINE)).into_any_element(),
       (false, Label::Active) => {
-        let turn = crate::pulse_turn(crate::animation_step());
+        let turn = animation::pulse_turn(animation::animation_step());
         let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
         bar.bg(mix(PULSE_LOW, BLUE, ease_in_out(rise))).into_any_element()
       }
@@ -110,7 +112,7 @@ pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiti
     .flex()
     .flex_col()
     .gap_1()
-    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(eyebrow(status)))
+    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(parse::eyebrow(status)))
     .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(status.name.clone()));
   let side = div().flex().items_center().gap_4().child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)).children(beside);
   let mut shown = div()
@@ -130,37 +132,36 @@ pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiti
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::parse_status;
 
   const RELEASED: &str = "Plan\nchapter 1: Build\n  passed  1. Build it\nmilestone 2: Release\n  passed  2. Ship it\nchapter 3: Next\n  active  3. Grow it\nmilestone 4: Again\n  locked  4. Ship again\n";
 
   #[test]
   fn the_segments_through_a_passed_milestone_fold() {
-    assert_eq!(folded(&parse_status(RELEASED)), 2);
+    assert_eq!(folded(&parse::parse_status(RELEASED)), 2);
   }
 
   #[test]
   fn an_unfinished_step_before_a_passed_milestone_keeps_the_bar_unfolded() {
-    assert_eq!(folded(&parse_status(&RELEASED.replace("passed  1. Build it", "held    1. Build it"))), 0);
+    assert_eq!(folded(&parse::parse_status(&RELEASED.replace("passed  1. Build it", "held    1. Build it"))), 0);
   }
 
   #[test]
   fn the_segments_through_the_latest_passed_milestone_fold() {
     let both = RELEASED.replace("active  3. Grow it", "passed  3. Grow it").replace("locked  4. Ship again", "passed  4. Ship again");
 
-    assert_eq!(folded(&parse_status(&both)), 4);
+    assert_eq!(folded(&parse::parse_status(&both)), 4);
   }
 
   #[test]
   fn unfinished_work_between_two_passed_milestones_folds_only_through_the_earlier() {
     let both = RELEASED.replace("active  3. Grow it", "held    3. Grow it").replace("locked  4. Ship again", "passed  4. Ship again");
 
-    assert_eq!(folded(&parse_status(&both)), 2);
+    assert_eq!(folded(&parse::parse_status(&both)), 2);
   }
 
   #[test]
   fn an_unpassed_milestone_folds_nothing() {
-    assert_eq!(folded(&parse_status(&RELEASED.replace("passed  2. Ship it", "active  2. Ship it"))), 0);
+    assert_eq!(folded(&parse::parse_status(&RELEASED.replace("passed  2. Ship it", "active  2. Ship it"))), 0);
   }
 
   #[test]

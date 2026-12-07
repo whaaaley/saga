@@ -1,4 +1,6 @@
-use crate::{ARROW_DOWN_PATH, ARROW_UP_PATH, BLUE, LINE, MUTED, PILL, TEXT, Toward};
+use crate::go_to::Toward;
+use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH};
+use crate::style::{BLUE, LINE, MUTED, PILL, TEXT};
 use gpui::{AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
 use std::rc::Rc;
 

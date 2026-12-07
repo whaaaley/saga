@@ -1,4 +1,5 @@
-use crate::{FADE_SHARE, Listed, SagaTab};
+use crate::components::scroll::FADE_SHARE;
+use crate::tabs::{Listed, SagaTab};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -136,7 +137,8 @@ pub(crate) fn last_event(history: &str) -> Option<(u64, String)> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::fixtures::{LAYOUT_TOML, tab};
+  use crate::fixtures;
+  use crate::fixtures::LAYOUT_TOML;
 
   #[test]
   fn the_last_event_is_the_historys_last_line_with_its_time() {
@@ -163,8 +165,8 @@ mod tests {
   #[test]
   fn a_layout_reads_back_as_it_was_written() {
     let layout = super::Layout {
-      order: vec![tab("/a b", "plan"), tab("/q\"uote", "build")],
-      closed: vec![(tab("/a b", "old"), 42)],
+      order: vec![fixtures::tab("/a b", "plan"), fixtures::tab("/q\"uote", "build")],
+      closed: vec![(fixtures::tab("/a b", "old"), 42)],
     };
 
     assert_eq!(parse_layout(&layout_text(&layout)), Some(layout));
@@ -173,8 +175,8 @@ mod tests {
   #[test]
   fn a_written_layout_file_reads_as_its_tabs() {
     let expected = super::Layout {
-      order: vec![tab("/a b", "plan"), tab("/q\"uote", "build")],
-      closed: vec![(tab("/a b", "old"), 42)],
+      order: vec![fixtures::tab("/a b", "plan"), fixtures::tab("/q\"uote", "build")],
+      closed: vec![(fixtures::tab("/a b", "old"), 42)],
     };
 
     assert_eq!(parse_layout(LAYOUT_TOML), Some(expected));
@@ -211,9 +213,12 @@ mod tests {
 
   #[test]
   fn saved_tabs_come_first_in_their_order_then_new_ones_as_polled() {
-    let saved = vec![tab("/b", "two"), tab("/gone", "x"), tab("/a", "one")];
+    let saved = vec![fixtures::tab("/b", "two"), fixtures::tab("/gone", "x"), fixtures::tab("/a", "one")];
 
-    assert_eq!(ordered(&saved, vec![tab("/a", "one"), tab("/b", "two"), tab("/c", "three")]), vec![tab("/b", "two"), tab("/a", "one"), tab("/c", "three")]);
+    assert_eq!(
+      ordered(&saved, vec![fixtures::tab("/a", "one"), fixtures::tab("/b", "two"), fixtures::tab("/c", "three")]),
+      vec![fixtures::tab("/b", "two"), fixtures::tab("/a", "one"), fixtures::tab("/c", "three")]
+    );
   }
 
   #[test]
@@ -234,33 +239,33 @@ mod tests {
 
   #[test]
   fn a_tab_unshown_while_others_move_keeps_its_saved_place() {
-    let saved = vec![tab("/a", "a"), tab("/b", "b"), tab("/c", "c")];
+    let saved = vec![fixtures::tab("/a", "a"), fixtures::tab("/b", "b"), fixtures::tab("/c", "c")];
 
-    let order = merged_order(&saved, &[tab("/c", "c"), tab("/a", "a")]);
+    let order = merged_order(&saved, &[fixtures::tab("/c", "c"), fixtures::tab("/a", "a")]);
 
-    assert_eq!(order, vec![tab("/c", "c"), tab("/b", "b"), tab("/a", "a")]);
-    assert_eq!(ordered(&order, vec![tab("/a", "a"), tab("/b", "b"), tab("/c", "c")]), order);
+    assert_eq!(order, vec![fixtures::tab("/c", "c"), fixtures::tab("/b", "b"), fixtures::tab("/a", "a")]);
+    assert_eq!(ordered(&order, vec![fixtures::tab("/a", "a"), fixtures::tab("/b", "b"), fixtures::tab("/c", "c")]), order);
   }
 
   #[test]
   fn a_new_tab_moved_ahead_of_an_old_one_stays_there_through_a_poll_and_a_reload() {
-    let saved = vec![tab("/a", "a")];
-    let polled = ordered(&saved, vec![tab("/a", "a"), tab("/b", "b")]);
+    let saved = vec![fixtures::tab("/a", "a")];
+    let polled = ordered(&saved, vec![fixtures::tab("/a", "a"), fixtures::tab("/b", "b")]);
     let known = merged_order(&saved, &polled);
 
-    let saved = merged_order(&known, &[tab("/b", "b"), tab("/a", "a")]);
+    let saved = merged_order(&known, &[fixtures::tab("/b", "b"), fixtures::tab("/a", "a")]);
     let written = layout_text(&super::Layout { order: saved.clone(), closed: Vec::new() });
     let Some(reloaded) = parse_layout(&written) else { panic!("the layout does not parse") };
 
-    assert_eq!(ordered(&saved, vec![tab("/a", "a"), tab("/b", "b")]), vec![tab("/b", "b"), tab("/a", "a")]);
-    assert_eq!(ordered(&reloaded.order, vec![tab("/a", "a"), tab("/b", "b")]), vec![tab("/b", "b"), tab("/a", "a")]);
+    assert_eq!(ordered(&saved, vec![fixtures::tab("/a", "a"), fixtures::tab("/b", "b")]), vec![fixtures::tab("/b", "b"), fixtures::tab("/a", "a")]);
+    assert_eq!(ordered(&reloaded.order, vec![fixtures::tab("/a", "a"), fixtures::tab("/b", "b")]), vec![fixtures::tab("/b", "b"), fixtures::tab("/a", "a")]);
   }
 
   #[test]
   fn a_shown_tab_the_save_lacks_goes_last() {
-    let saved = vec![tab("/a", "a")];
+    let saved = vec![fixtures::tab("/a", "a")];
 
-    assert_eq!(merged_order(&saved, &[tab("/n", "new"), tab("/a", "a")]), vec![tab("/a", "a"), tab("/n", "new")]);
+    assert_eq!(merged_order(&saved, &[fixtures::tab("/n", "new"), fixtures::tab("/a", "a")]), vec![fixtures::tab("/a", "a"), fixtures::tab("/n", "new")]);
   }
 
   #[test]

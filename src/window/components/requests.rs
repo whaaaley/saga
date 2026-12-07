@@ -1,7 +1,8 @@
 // The strip under the tabs listing other tools' requests for the shown project, each with its own Reject and Accept.
 
-use crate::components::sign_off::{SignOffButtons, band_buttons};
-use crate::{LINE, MUTED, RED};
+use crate::components::sign_off;
+use crate::components::sign_off::SignOffButtons;
+use crate::style::{LINE, MUTED, RED};
 use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, rgb};
 
 // The tallest a request's detail grows before it scrolls, so a detail listing hundreds of files never pushes the
@@ -25,7 +26,7 @@ pub fn requests_strip(rows: Vec<RequestRow>, warnings: Vec<String>, failure: Opt
       let detail = div().id(("request-detail", index)).max_h(px(DETAIL_HEIGHT)).overflow_y_scroll();
       named.child(detail.text_size(px(12.)).text_color(rgb(MUTED)).child(row.detail))
     };
-    strip = strip.child(div().flex().items_start().gap_3().child(named).child(band_buttons(&row.buttons)));
+    strip = strip.child(div().flex().items_start().gap_3().child(named).child(sign_off::band_buttons(&row.buttons)));
   }
   strip.children(warnings.into_iter().chain(failure).map(|line| div().text_color(rgb(RED)).child(line))).into_any_element()
 }

@@ -1,8 +1,9 @@
 // The Reject and Accept buttons a saga waiting on the user shows, small at the band's right and large in the sign-off
 // dialog, where a ring marks the button Enter runs.
 
-use crate::components::dialog::{DIALOG_WIDTH, dialog};
-use crate::{BACKGROUND, LINE, MUTED, RED, TEXT};
+use crate::components::dialog;
+use crate::components::dialog::DIALOG_WIDTH;
+use crate::style::{BACKGROUND, LINE, MUTED, RED, TEXT};
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
 use std::rc::Rc;
 
@@ -103,5 +104,5 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   }
   row = row.child(ringed(shown.accept_focused, shown.buttons.accent, button(true, true, &shown.buttons)));
   let hint = div().flex().justify_center().text_size(px(12.)).text_color(rgb(MUTED)).child(shown.hint);
-  dialog("sign-off", DIALOG_WIDTH, vec![waiting.into_any_element(), row.into_any_element(), hint.into_any_element()])
+  dialog::dialog("sign-off", DIALOG_WIDTH, vec![waiting.into_any_element(), row.into_any_element(), hint.into_any_element()])
 }

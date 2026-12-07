@@ -1,4 +1,14 @@
-use crate::{CHECKPOINTS, LOCK_FILE, NO_SAGA, OLD_STATE, STATE_FOLDER, STATES, Saga, Sealed, State, actives, append_events, applying, maintain, read_decision, read_saga, sealed, settle, stem, unseal, warn, with_actives, with_events};
+use crate::commands::decide;
+use crate::format::include;
+use crate::format::saga::Saga;
+use crate::gates::outcome;
+use crate::output::texts::NO_SAGA;
+use crate::output::warn;
+use crate::progression::progress;
+use crate::state::history;
+use crate::state::types::{CHECKPOINTS, LOCK_FILE, OLD_STATE, STATE_FOLDER, STATES, State};
+use crate::trust::sign::Sealed;
+use crate::trust::{request, sign};
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,7 +45,7 @@ pub(crate) fn started() -> Result<Vec<String>, String> {
   for entry in entries {
     let path = entry.map_err(|error| error.to_string())?.path();
     if path.extension().and_then(|extension| extension.to_str()) == Some("toml") {
-      names.push(stem(&path.to_string_lossy()));
+      names.push(include::stem(&path.to_string_lossy()));
     }
   }
   names.sort();
@@ -77,7 +87,7 @@ pub(crate) fn state_bytes(name: &str) -> Result<Vec<u8>, String> {
 pub(crate) fn read_state(name: &str) -> Result<State, String> {
   let path = state_path(name);
   let bytes = state_bytes(name)?;
-  let body = unseal(Sealed::State, name, &bytes)?;
+  let body = sign::unseal(Sealed::State, name, &bytes)?;
   toml::from_str(&body).map_err(|error| format!("{} is not valid: {}", path, error))
 }
 
@@ -90,7 +100,7 @@ pub(crate) fn lock() -> Result<fs::File, String> {
   let opened = fs::OpenOptions::new().create(true).truncate(false).write(true).open(LOCK_FILE);
   let file = opened.map_err(|error| format!("cannot open {}: {}", LOCK_FILE, error))?;
   file.lock().map_err(|error| format!("cannot lock {}: {}", LOCK_FILE, error))?;
-  maintain();
+  outcome::maintain();
   Ok(file)
 }
 
@@ -99,23 +109,23 @@ pub(crate) fn lock() -> Result<fs::File, String> {
 pub(crate) fn refresh_waiting(names: &[String]) {
   let waits = names.iter().any(|name| read_state(name).is_ok_and(|state| state.waiting));
   if waits && let Err(problem) = lock() {
-    warn(problem);
+    warn::warn(problem);
   }
 }
 
 // Writes a saga's state by rename, selecting a fresh work checkpoint first whenever the work it stands on changed.
 pub(crate) fn write_state(name: &str, state: &State) -> Result<State, String> {
-  let mut written = with_events(name, with_checkpoint(name, state.clone())?);
-  written.decided.retain(|id| read_decision(id).is_some_and(|decision| !decision.done));
-  if let Some(id) = applying()
+  let mut written = history::with_events(name, with_checkpoint(name, state.clone())?);
+  written.decided.retain(|id| request::read_decision(id).is_some_and(|decision| !decision.done));
+  if let Some(id) = decide::applying()
     && !written.decided.contains(&id)
   {
     written.decided.push(id);
   }
   let text = toml::to_string(&written).map_err(|error| error.to_string())?;
-  write_file(&state_path(name), &sealed(Sealed::State, name, &text)?)?;
-  if let Err(problem) = append_events(name, &written) {
-    warn(problem);
+  write_file(&state_path(name), &sign::sealed(Sealed::State, name, &text)?)?;
+  if let Err(problem) = history::append_events(name, &written) {
+    warn::warn(problem);
   }
   Ok(written)
 }
@@ -125,14 +135,14 @@ pub(crate) fn write_state(name: &str, state: &State) -> Result<State, String> {
 pub(crate) fn with_checkpoint(name: &str, state: State) -> Result<State, String> {
   let stored = read_state(name).ok().filter(|old| old.run == state.run);
   let modified = fs::metadata(state_path(name)).and_then(|found| found.modified()).ok();
-  let mut list = actives(&state);
+  let mut list = progress::actives(&state);
   if list.is_empty() {
     let same = stored.as_ref().is_some_and(|old| old.complete == state.complete && old.entry.is_none());
     let kept = stored.as_ref().and_then(|old| old.checkpoint.clone()).filter(|_| same);
     let checkpoint = checkpoint_for(name, kept, same, modified)?;
     return Ok(State { checkpoint: Some(checkpoint), ..state });
   }
-  let before = stored.as_ref().map(actives).unwrap_or_default();
+  let before = stored.as_ref().map(progress::actives).unwrap_or_default();
   for active in list.iter_mut() {
     // Stamping an id renames an entry without changing its work, so its stored checkpoint still matches it.
     let old = before.iter().find(|old| old.entry == active.entry || (old.checkpoint.is_some() && old.checkpoint == active.checkpoint));
@@ -140,7 +150,7 @@ pub(crate) fn with_checkpoint(name: &str, state: State) -> Result<State, String>
     let kept = old.and_then(|old| old.checkpoint.clone()).filter(|_| same);
     active.checkpoint = Some(checkpoint_for(name, kept, same, modified)?);
   }
-  Ok(with_actives(state, list))
+  Ok(progress::with_actives(state, list))
 }
 
 // The kept checkpoint while its file stands, or else a fresh file, dated to the state file's time for unchanged work.
@@ -168,7 +178,7 @@ pub(crate) fn checkpoint_for(name: &str, kept: Option<String>, same: bool, modif
 // refusing any edit to passed or active work, so no unworked chapter ever counts as passed.
 pub(crate) fn load(name: &str) -> Result<(Saga, State), String> {
   let stored = read_state(name)?;
-  let saga = read_saga(&stored.saga)?;
-  let state = settle(&saga, stored)?;
+  let saga = include::read_saga(&stored.saga)?;
+  let state = progress::settle(&saga, stored)?;
   Ok((saga, state))
 }

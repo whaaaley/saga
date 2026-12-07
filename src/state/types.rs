@@ -1,4 +1,3 @@
-use crate::is_zero;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const STATE_FOLDER: &str = ".saga";
@@ -34,15 +33,15 @@ pub(crate) struct State {
   pub(crate) inner: Option<usize>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) worked: Option<String>,
-  #[serde(default, skip_serializing_if = "is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
   pub(crate) failures: usize,
   // The active chapter's rejected reviews that held nothing, so its round is one more.
-  #[serde(default, skip_serializing_if = "is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
   pub(crate) rejected: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) fixing: Option<usize>,
   // The last attempt number given out, so every attempt and every consumed key has its own.
-  #[serde(default, skip_serializing_if = "is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
   pub(crate) attempts: usize,
   // The current work checkpoint's file under .saga/checkpoints, which a check reads as SAGA_STATE.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,7 +50,7 @@ pub(crate) struct State {
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) decided: Vec<String>,
   // The number of the run's last event, so the next event takes the one after it.
-  #[serde(default, skip_serializing_if = "is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
   pub(crate) seq: usize,
   #[serde(default)]
   pub(crate) passed: Vec<Passed>,
@@ -108,9 +107,9 @@ pub(crate) struct Active {
   pub(crate) entry: String,
   pub(crate) inner: usize,
   pub(crate) worked: String,
-  #[serde(default, skip_serializing_if = "is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
   pub(crate) failures: usize,
-  #[serde(default, skip_serializing_if = "is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
   pub(crate) rejected: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) fixing: Option<usize>,
@@ -142,7 +141,7 @@ pub(crate) struct Held {
   #[serde(default)]
   pub(crate) work: String,
   // How many failed advances held a check, or 0 for any other hold.
-  #[serde(default, skip_serializing_if = "is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
   pub(crate) failed: usize,
   // Set only by the user's Park, so a check's failure text can never make a hold the agent may retry itself.
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]

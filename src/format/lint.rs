@@ -1,13 +1,18 @@
-use crate::{Check, Expect, Outcome, hint_lines, load, passed_places, print_lines, read_saga, resolve, stem};
+use crate::Outcome;
+use crate::commands::status;
+use crate::format::include;
+use crate::format::saga::{Check, Expect};
+use crate::output::print;
+use crate::state::store;
 
 // Warns on each check an empty or untouched file would pass, exiting 1 when any does, leaving out the steps a run of
 // the saga passed, since a passed step can no longer be edited.
 pub(crate) fn lint(name: &str) -> Outcome {
-  let path = resolve("sagas", name);
-  let saga = read_saga(&path)?;
+  let path = include::resolve("sagas", name);
+  let saga = include::read_saga(&path)?;
   // The state is settled against the file as every command reads it, so a step appended since is not yet passed.
-  let passed = match load(&stem(&path)) {
-    Ok((_, state)) if state.saga == path => passed_places(&saga, &state),
+  let passed = match store::load(&include::stem(&path)) {
+    Ok((_, state)) if state.saga == path => status::passed_places(&saga, &state),
     _ => Vec::new(),
   };
   let mut warnings: Vec<String> = Vec::new();
@@ -25,8 +30,8 @@ pub(crate) fn lint(name: &str) -> Outcome {
   let code = if warnings.is_empty() { 0 } else { 1 };
   // A newline in a path would split a warning, which is one line.
   let mut warnings: Vec<String> = warnings.into_iter().map(|warning| warning.replace('\n', " ")).collect();
-  warnings.extend(hint_lines("saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it", &[]));
-  print_lines(warnings);
+  warnings.extend(print::hint_lines("saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it", &[]));
+  print::print_lines(warnings);
   Ok(code)
 }
 

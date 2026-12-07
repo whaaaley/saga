@@ -1,3 +1,28 @@
+use crate::animation::ANIMATION_STEP;
+use crate::components::band::BandInput;
+use crate::components::pill::Clicked;
+use crate::components::requests::RequestRow;
+use crate::components::scroll::{FADE_SHARE, Scroll};
+use crate::components::shortcuts::Shortcut;
+use crate::components::sign_off::{Pressed, SignOffButtons, SignOffDialog};
+use crate::components::switcher::SwitcherRow;
+use crate::components::tabs::{Picked, Tab, TabBarInput, TabState};
+use crate::components::toasts::{Dismissed, ToastCard};
+use crate::components::{band, chapter_row, header, message, pill, requests, saga_view, shortcuts, status_bar, switcher};
+use crate::detection::Detection;
+use crate::focus::Ringed;
+use crate::go_to::Toward;
+use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH, TOAST_WARNING_PATH};
+use crate::layout::Layout;
+use crate::list_rows::{LazyList, ListRow, Placing};
+use crate::parse::{ChapterLine, Label, Mark, View};
+use crate::sign_off::{Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waiting};
+use crate::socket::{Filed, StripRow};
+use crate::sound::{HeardPoll, Notices, Polled};
+use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, RED, TEXT};
+use crate::tabs::{Inputs, Lifecycle, Project, SagaTab, SagaTabs};
+use crate::toasts::{TOAST_TOP, ToastKind, Toasts};
+use crate::watch::Wanted;
 use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, KeyBinding, Render, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size, white};
 
 mod animation;
@@ -22,20 +47,6 @@ mod toasts;
 mod version;
 mod watch;
 
-pub(crate) use animation::*;
-pub(crate) use icons::*;
-pub(crate) use layout::*;
-pub(crate) use parse::*;
-pub(crate) use projects::*;
-pub(crate) use sign_off::*;
-pub(crate) use socket::*;
-pub(crate) use sound::*;
-pub(crate) use style::*;
-pub(crate) use tabs::*;
-pub(crate) use toasts::*;
-pub(crate) use version::*;
-pub(crate) use watch::*;
-
 mod components {
   pub mod band;
   pub mod chapter_row;
@@ -54,24 +65,6 @@ mod components {
   pub mod toasts;
 }
 
-pub(crate) use components::band::{BandInput, band_view};
-pub(crate) use components::chapter_row::{list_row, mark_glyph, mark_meaning};
-pub(crate) use components::header::header;
-pub(crate) use components::message::{centered, refused, refused_with_buttons};
-pub(crate) use components::pill::{Clicked, go_to_pill};
-pub(crate) use components::requests::{RequestRow, requests_strip};
-pub(crate) use components::saga_view::saga_view;
-pub(crate) use components::scroll::{FADE_SHARE, Scroll};
-pub(crate) use components::shortcuts::{Shortcut, shortcuts_dialog};
-pub(crate) use components::sign_off::{Pressed, SignOffButtons, SignOffDialog, band_buttons, sign_off_dialog};
-pub(crate) use components::status_bar::status_bar;
-pub(crate) use components::switcher::{SwitcherRow, switcher_dialog};
-pub(crate) use components::tabs::{Picked, Tab, TabBarInput, TabState, tab_bar};
-pub(crate) use components::toasts::{Dismissed, ToastCard, toast_stack};
-pub(crate) use detection::{Detection, read_decided};
-pub(crate) use focus::{Ringed, drawn_pairs, focus_order, ring_kept, ring_moved};
-pub(crate) use go_to::{Toward, pill_label, pill_toward};
-pub(crate) use list_rows::{LazyList, ListRow, Placing, buttons_item, list_rows, placing, rows_list};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -139,9 +132,9 @@ fn shortcuts() -> Vec<Shortcut> {
 
 fn legend() -> Vec<(AnyElement, String)> {
   vec![
-    (mark_glyph(Some(Mark::Check), MARK_SIZE), String::from(mark_meaning(Mark::Check))),
-    (mark_glyph(Some(Mark::Review), MARK_SIZE), String::from(mark_meaning(Mark::Review))),
-    (mark_glyph(Some(Mark::User), MARK_SIZE), String::from(mark_meaning(Mark::User))),
+    (chapter_row::mark_glyph(Some(Mark::Check), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::Check))),
+    (chapter_row::mark_glyph(Some(Mark::Review), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::Review))),
+    (chapter_row::mark_glyph(Some(Mark::User), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::User))),
   ]
 }
 
@@ -209,22 +202,22 @@ type DialogView = (String, Vec<String>, (&'static str, &'static str), bool);
 
 impl SagaWindow {
   fn toggle_switcher(&mut self, cx: &mut Context<Self>) {
-    let first = first_selected(&switcher_rows(&self.listing), self.tabs.tabs.get(self.tabs.shown));
-    self.switcher = toggled_switcher(self.switcher, self.signing.is_some(), first);
+    let first = tabs::first_selected(&tabs::switcher_rows(&self.listing), self.tabs.tabs.get(self.tabs.shown));
+    self.switcher = sign_off::toggled_switcher(self.switcher, self.signing.is_some(), first);
     self.showing_shortcuts = false;
     cx.notify();
   }
 
   fn move_selection(&mut self, step: isize, cx: &mut Context<Self>) {
     let Some(index) = self.switcher else { return };
-    self.switcher = Some(selection_moved(index, switcher_rows(&self.listing).len(), step));
+    self.switcher = Some(tabs::selection_moved(index, tabs::switcher_rows(&self.listing).len(), step));
     cx.notify();
   }
 
   fn pick_switched(&mut self, cx: &mut Context<Self>) {
     let Some(index) = self.switcher.take() else { return };
-    if let Some(tab) = switcher_rows(&self.listing).get(index) {
-      self.tabs = switched(&self.tabs, tab);
+    if let Some(tab) = tabs::switcher_rows(&self.listing).get(index) {
+      self.tabs = tabs::switched(&self.tabs, tab);
       self.layout.closed.retain(|(closed, _)| closed != tab);
       self.place = Some(false);
       self.save_layout();
@@ -254,7 +247,7 @@ impl SagaWindow {
         target: shown.map(|(_, sign_off)| sign_off),
         rows,
       };
-      if let Some(target) = keyboard_target(&sign_offs) {
+      if let Some(target) = sign_off::keyboard_target(&sign_offs) {
         self.open_dialog(target, cx);
       }
     }
@@ -266,7 +259,7 @@ impl SagaWindow {
       DialogTarget::Request { .. } => self.others_pressing.is_some(),
       _ => self.dialog_sign_off(&target).is_some_and(|(tab, _)| self.busy.contains_key(&tab)),
     };
-    if !dialog_opens(self.dialog_view(&target).is_some(), busy) {
+    if !sign_off::dialog_opens(self.dialog_view(&target).is_some(), busy) {
       return;
     }
     let opened = self.dialog_sign_off(&target).map(|(tab, sign_off)| Opened {
@@ -283,13 +276,13 @@ impl SagaWindow {
   fn dialog_view(&self, target: &DialogTarget) -> Option<DialogView> {
     match target {
       DialogTarget::Request { .. } => {
-        let (_, filed) = requested(&self.others, target)?;
+        let (_, filed) = sign_off::requested(&self.others, target)?;
         let labels = match filed.kind.as_str() {
           "drop" => ("Keep", "Drop"),
           "restore" => ("Leave", "Restore"),
           _ => ("Reject", "Accept"),
         };
-        Some((request_title(&filed.tool), vec![filed.title.clone()], labels, true))
+        Some((sign_off::request_title(&filed.tool), vec![filed.title.clone()], labels, true))
       }
       _ => {
         let (tab, sign_off) = self.dialog_sign_off(target)?;
@@ -300,7 +293,7 @@ impl SagaWindow {
           Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
           Waiting::Complete | Waiting::Begin => vec![tab.saga.clone()],
         };
-        Some((sign_off_title(&sign_off.waiting), lines, button_labels(&sign_off.waiting), sign_off.reject.is_some()))
+        Some((sign_off::sign_off_title(&sign_off.waiting), lines, sign_off::button_labels(&sign_off.waiting), sign_off.reject.is_some()))
       }
     }
   }
@@ -321,7 +314,7 @@ impl SagaWindow {
   fn move_sign_off_focus(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
     let Some((target, focus, opened)) = self.signing.clone() else {
       if self.switcher.is_none() {
-        self.ring = ring_moved(&focus_order(&self.focus_pairs()), self.ring.as_ref(), back);
+        self.ring = focus::ring_moved(&focus::focus_order(&self.focus_pairs()), self.ring.as_ref(), back);
         self.ring_bound = self.ring.as_ref().and_then(|(target, _)| self.bound(target));
         if let Some((DialogTarget::Row(number), _)) = &self.ring {
           self.reveal_step(*number, window, cx);
@@ -331,23 +324,23 @@ impl SagaWindow {
       return;
     };
     let Some((_, _, _, rejectable)) = self.dialog_view(&target) else { return };
-    self.signing = Some((target, focus_moved(focus, rejectable), opened));
+    self.signing = Some((target, sign_off::focus_moved(focus, rejectable), opened));
     cx.notify();
   }
 
   // Every sign-off pair the window draws, top to bottom: the requests strip's, then the header's, then each held row's.
   fn focus_pairs(&self) -> Vec<(DialogTarget, bool)> {
     let strip: Vec<DialogTarget> = self.shown_strip().iter().map(strip_target).collect();
-    let header = self.shown_sign_off().filter(|(_, sign_off)| unheld(sign_off)).map(|(_, sign_off)| sign_off.reject.is_some());
+    let header = self.shown_sign_off().filter(|(_, sign_off)| sign_off::unheld(sign_off)).map(|(_, sign_off)| sign_off.reject.is_some());
     let state = self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.states.get(tab));
     let rows: Vec<(usize, bool)> = state.map(|state| state.rows.iter().map(|(number, sign_off)| (*number, sign_off.reject.is_some())).collect()).unwrap_or_default();
-    drawn_pairs(&strip, header, &rows)
+    focus::drawn_pairs(&strip, header, &rows)
   }
 
   // Centers step `number`'s buttons, the item the ring sits in, through the placement the active step takes, unless
   // they already sit wholly below the top fade and above the view's foot.
   fn reveal_step(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
-    let Some(target) = buttons_item(&self.lazy.borrow().rows, number) else { return };
+    let Some(target) = list_rows::buttons_item(&self.lazy.borrow().rows, number) else { return };
     let list = self.list();
     let view = list.view();
     let height = f32::from(view.size.height);
@@ -365,11 +358,11 @@ impl SagaWindow {
     if lazy.from_top {
       return None;
     }
-    let label = pill_label(chapters)?;
+    let label = go_to::pill_label(chapters)?;
     let toward = self.pill?;
     let window = cx.entity();
     let clicked: Clicked = Rc::new(move |_, shown, cx| window.update(cx, |this, cx| this.place_list(true, shown, cx)));
-    Some(go_to_pill(label, toward, clicked))
+    Some(pill::go_to_pill(label, toward, clicked))
   }
 
   // Where the centered row lies, read once a frame is laid out, since a row's bounds are known only after its paint;
@@ -382,7 +375,7 @@ impl SagaWindow {
     let target = centered_index(&status.chapters).map(|index| row_of(&lazy.rows, index));
     let toward = target.filter(|_| height > 0.).and_then(|target| {
       let measured = lazy.scroll.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
-      pill_toward(target, measured, height, lazy.state.logical_scroll_top().item_ix)
+      go_to::pill_toward(target, measured, height, lazy.state.logical_scroll_top().item_ix)
     });
     drop(lazy);
     if toward != self.pill {
@@ -411,7 +404,7 @@ impl SagaWindow {
     let Some((target, _)) = &self.ring else { return false };
     match (target, &self.ring_bound, self.dialog_sign_off(target)) {
       (DialogTarget::Request { .. }, _, _) => true,
-      (_, Some(opened), Some((tab, sign_off))) => still_bound(opened, &tab, self.runs.get(&tab).copied().unwrap_or_default(), &sign_off),
+      (_, Some(opened), Some((tab, sign_off))) => sign_off::still_bound(opened, &tab, self.runs.get(&tab).copied().unwrap_or_default(), &sign_off),
       _ => false,
     }
   }
@@ -434,7 +427,7 @@ impl SagaWindow {
   // Enter runs the focused sign-off button while that dialog is open, and picks the switcher's row otherwise.
   fn confirm(&mut self, cx: &mut Context<Self>) {
     match self.signing.clone() {
-      Some((_, focus, _)) => self.press_dialog(dialog_press(focus, None), cx),
+      Some((_, focus, _)) => self.press_dialog(sign_off::dialog_press(focus, None), cx),
       None if self.switcher.is_none() && self.ring.is_some() => self.press_ringed(cx),
       None => self.pick_switched(cx),
     }
@@ -445,7 +438,7 @@ impl SagaWindow {
     let Some((target, _, opened)) = self.signing.clone() else { return };
     let stands = match (&target, self.dialog_sign_off(&target), opened) {
       (DialogTarget::Request { .. }, _, _) => self.dialog_view(&target).is_some(),
-      (_, Some((tab, sign_off)), Some(opened)) => still_bound(&opened, &tab, self.runs.get(&tab).copied().unwrap_or_default(), &sign_off),
+      (_, Some((tab, sign_off)), Some(opened)) => sign_off::still_bound(&opened, &tab, self.runs.get(&tab).copied().unwrap_or_default(), &sign_off),
       _ => false,
     };
     if !stands {
@@ -478,7 +471,7 @@ impl SagaWindow {
     if self.others_pressing.is_some() {
       return;
     }
-    if let Some((project, filed)) = requested(&self.others, target).map(|(project, filed)| (project.clone(), filed.clone())) {
+    if let Some((project, filed)) = sign_off::requested(&self.others, target).map(|(project, filed)| (project.clone(), filed.clone())) {
       self.press_other(project, filed, accept, cx);
     }
     cx.notify();
@@ -486,14 +479,14 @@ impl SagaWindow {
 
   fn click_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
     let Some((_, focus, _)) = self.signing.clone() else { return };
-    self.press_dialog(dialog_press(focus, Some(accept)), cx);
+    self.press_dialog(sign_off::dialog_press(focus, Some(accept)), cx);
   }
 
   // The command runs off the window's thread, bound to the saga and run it was pressed on whatever is shown meanwhile.
   fn press_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
     let Some((target, _, opened)) = self.signing.take() else { return };
     if let DialogTarget::Request { .. } = &target {
-      if let Some((project, filed)) = requested(&self.others, &target).map(|(project, filed)| (project.clone(), filed.clone())) {
+      if let Some((project, filed)) = sign_off::requested(&self.others, &target).map(|(project, filed)| (project.clone(), filed.clone())) {
         self.press_other(project, filed, accept, cx);
       }
       cx.notify();
@@ -502,7 +495,7 @@ impl SagaWindow {
     // A dialog whose saga, run or request changed since it opened closes without pressing the replacement.
     if let (Some((tab, sign_off)), Some(opened)) = (self.dialog_sign_off(&target), opened) {
       let run = self.runs.get(&tab).copied().unwrap_or_default();
-      if still_bound(&opened, &tab, run, &sign_off) {
+      if sign_off::still_bound(&opened, &tab, run, &sign_off) {
         self.press_with(tab, sign_off, accept, cx);
       }
     }
@@ -511,20 +504,20 @@ impl SagaWindow {
 
   fn press_with(&mut self, tab: SagaTab, sign_off: SignOff, accept: bool, cx: &mut Context<Self>) {
     let run_id = self.runs.get(&tab).copied().unwrap_or_default();
-    let Some((busy, command)) = press(&self.busy, &tab, run_id, &sign_off, accept) else { return };
-    let Some(command) = with_key(&tab.project, "saga", command) else { return };
+    let Some((busy, command)) = sign_off::press(&self.busy, &tab, run_id, &sign_off, accept) else { return };
+    let Some(command) = socket::with_key(&tab.project, "saga", command) else { return };
     self.busy = busy;
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
     let input = self.press_code("saga", &command[1]);
     let waiting = sign_off.waiting.clone();
     cx.spawn(async move |this, cx| {
-      let result = cx.background_executor().spawn(async move { run_with_input(&sagas, &project, &command, Some(input)) }).await;
+      let result = cx.background_executor().spawn(async move { parse::run_with_input(&sagas, &project, &command, Some(input)) }).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
-        let (busy, failure) = completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
+        let (busy, failure) = sign_off::completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
         window.busy = busy;
         if let Some(failure) = &failure {
-          window.toasts.push(failed_toast(pressed_label(&waiting, accept), "saga", &tab.project, failure), std::time::Instant::now());
+          window.toasts.push(toasts::failed_toast(sign_off::pressed_label(&waiting, accept), "saga", &tab.project, failure), std::time::Instant::now());
         }
         if let (Some(failure), Some(state)) = (failure, window.states.get_mut(&tab)) {
           state.failure = Some(failure);
@@ -566,7 +559,7 @@ impl SagaWindow {
         cx.notify();
       })
     });
-    toast_stack(cards, TOAST_TOP, on_dismiss)
+    components::toasts::toast_stack(cards, TOAST_TOP, on_dismiss)
   }
 
   fn show_shortcuts(&mut self, showing: bool, cx: &mut Context<Self>) {
@@ -588,12 +581,12 @@ impl SagaWindow {
   fn page(&mut self, direction: f32, window: &mut Window) {
     let list = self.list();
     let height = f32::from(list.view().size.height);
-    list.glide(paged(list.scrolled(), height, list.overflow(), direction), window);
+    list.glide(layout::paged(list.scrolled(), height, list.overflow(), direction), window);
   }
 
   fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
     let was = self.tabs.clone();
-    self.tabs = closed(&self.tabs, index);
+    self.tabs = tabs::closed(&self.tabs, index);
     for tab in self.tabs.closed.iter().filter(|tab| !was.closed.contains(tab)) {
       if let Some(run) = self.runs.get(tab) {
         self.layout.closed.push((tab.clone(), *run));
@@ -612,11 +605,11 @@ impl SagaWindow {
   // Saves the tabs in their order, keeping each saved tab not shown now in its place, and writes the file whole; a failed
   // save keeps the window as it is.
   fn save_layout(&mut self) {
-    self.layout.order = merged_order(&self.layout.order, &self.tabs.tabs);
+    self.layout.order = layout::merged_order(&self.layout.order, &self.tabs.tabs);
     let Some(path) = &self.layout_file else { return };
     let Some(folder) = path.parent() else { return };
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-    let written = fs::create_dir_all(folder).and_then(|_| fs::write(&temporary, layout_text(&self.layout))).and_then(|_| fs::rename(&temporary, path));
+    let written = fs::create_dir_all(folder).and_then(|_| fs::write(&temporary, layout::layout_text(&self.layout))).and_then(|_| fs::rename(&temporary, path));
     if written.is_err() {
       let _ = fs::remove_file(&temporary);
     }
@@ -624,11 +617,13 @@ impl SagaWindow {
 
   // Replaces the window with a newer build standing at its executable's path, once no button command is pending.
   fn check_build(&mut self) {
-    let standing = standing_at(&self.executable);
-    let Some(inode) = replacement(self.started_build, standing, !self.busy.is_empty(), self.failed_build) else { return };
+    let standing = sign_off::standing_at(&self.executable);
+    let Some(inode) = sign_off::replacement(self.started_build, standing, !self.busy.is_empty(), self.failed_build) else {
+      return;
+    };
     let projects = self.projects.clone();
     let executable = self.executable.clone();
-    let reason = restart(&executable, &projects, &mut || self.save_layout());
+    let reason = sign_off::restart(&executable, &projects, &mut || self.save_layout());
     eprintln!("warning: {}", reason);
     self.failed_build = Some(inode);
   }
@@ -653,7 +648,7 @@ impl SagaWindow {
     let list = self.list();
     let view = list.view();
     let measured = list.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
-    match placing(target, measured, f32::from(view.size.height)) {
+    match list_rows::placing(target, measured, f32::from(view.size.height)) {
       // A row still unmeasured after one reveal, as in a view with no height, is left where it is.
       Placing::Reveal(_) if self.revealing => {
         self.revealing = false;
@@ -681,8 +676,8 @@ impl SagaWindow {
 
   // Whether a tab or the open switcher shows a spinner, the only time the shared timer needs a frame.
   fn animates(&self) -> bool {
-    let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tab_state(project.view.as_ref())), None | Some(TabState::Running));
-    let switching = self.switcher.is_some() && !switcher_rows(&self.listing).is_empty();
+    let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tabs::tab_state(project.view.as_ref())), None | Some(TabState::Running));
+    let switching = self.switcher.is_some() && !tabs::switcher_rows(&self.listing).is_empty();
     switching || self.tabs.tabs.iter().any(running)
   }
 
@@ -690,11 +685,11 @@ impl SagaWindow {
     let mut tabs = Vec::new();
     for tab in self.tabs.tabs.clone() {
       let state = match self.states.get(&tab) {
-        _ if rings(&self.notices, &tab) => TabState::Bell,
-        Some(project) => tab_state(project.view.as_ref()),
+        _ if sound::rings(&self.notices, &tab) => TabState::Bell,
+        Some(project) => tabs::tab_state(project.view.as_ref()),
         None => TabState::Running,
       };
-      let (name, detail) = saga_tab(&tab.saga, &tab.project, self.watching.len());
+      let (name, detail) = tabs::saga_tab(&tab.saga, &tab.project, self.watching.len());
       tabs.push(Tab { name, detail, state });
     }
     let window = cx.entity();
@@ -707,7 +702,7 @@ impl SagaWindow {
       })
     });
     let on_close: Picked = Rc::new(move |index, _, cx| window.update(cx, |this, cx| this.close_tab(index, cx)));
-    tab_bar(TabBarInput {
+    components::tabs::tab_bar(TabBarInput {
       tabs,
       shown: self.tabs.shown,
       on_show,
@@ -721,13 +716,13 @@ impl SagaWindow {
       Some(Project { event: Some(event), .. }) => Some(event),
       _ => None,
     };
-    status_bar(event)
+    status_bar::status_bar(event)
   }
 
   // A held step's own row carries its buttons, so `unheld_only` leaves it out, while the dialog takes any sign-off.
   fn sign_off_buttons(&self, unheld_only: bool, cx: &mut Context<Self>) -> Option<SignOffButtons> {
     let (tab, sign_off) = self.shown_sign_off()?;
-    if unheld_only && !unheld(&sign_off) {
+    if unheld_only && !sign_off::unheld(&sign_off) {
       return None;
     }
     let window = cx.entity();
@@ -737,7 +732,7 @@ impl SagaWindow {
       busy: self.busy.contains_key(&tab),
       on_press,
       title: None,
-      labels: button_labels(&sign_off.waiting),
+      labels: sign_off::button_labels(&sign_off.waiting),
       row: None,
       ringed: self.ring_on(&DialogTarget::Header),
       // Begin takes the waiting color, as a held step's own Accept does.
@@ -756,16 +751,16 @@ impl SagaWindow {
 
   // Notes each newly watched project's decided records, then lists and notifies each new record no press here made.
   fn detect(&mut self, open: &[PathBuf]) {
-    let Some(state_home) = state_home() else { return };
+    let Some(state_home) = socket::state_home() else { return };
     for project in open {
-      let records = read_decided(&state_home, project);
+      let records = detection::read_decided(&state_home, project);
       if self.baselined.insert(project.clone()) {
         self.detection.baseline(&records);
         continue;
       }
       for record in self.detection.review(&records) {
         let line = format!("{}: {} {} not from the window", record.tool, record.id, record.answer);
-        self.toasts.push(outside_toast(&record), std::time::Instant::now());
+        self.toasts.push(toasts::outside_toast(&record), std::time::Instant::now());
         self.not_from_window.entry(project.clone()).or_default().push(line);
       }
     }
@@ -776,12 +771,12 @@ impl SagaWindow {
     if self.others_pressing.is_some() {
       return;
     }
-    if !plain_tool(&filed.tool) {
+    if !socket::plain_tool(&filed.tool) {
       return;
     }
     let answer = if accept { "accept" } else { "reject" };
     let command = vec![String::from("decide"), filed.id.clone(), String::from(answer)];
-    let Some(command) = with_key(&project, &filed.tool, command) else { return };
+    let Some(command) = socket::with_key(&project, &filed.tool, command) else { return };
     self.others_pressing = Some(filed.id.clone());
     let tool = vec![PathBuf::from(&filed.tool)];
     let input = self.press_code(&filed.tool, &filed.id);
@@ -793,12 +788,12 @@ impl SagaWindow {
     };
     let (tool_name, failed_in) = (filed.tool.clone(), project.clone());
     cx.spawn(async move |this, cx| {
-      let result = cx.background_executor().spawn(async move { run_with_input(&tool, &project, &command, Some(input)) }).await;
+      let result = cx.background_executor().spawn(async move { parse::run_with_input(&tool, &project, &command, Some(input)) }).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         window.others_pressing = None;
-        window.others_failure = tool_failure(&result, &tool_name);
+        window.others_failure = sign_off::tool_failure(&result, &tool_name);
         if let Some(failure) = &window.others_failure {
-          window.toasts.push(failed_toast(label, &tool_name, &failed_in, failure), std::time::Instant::now());
+          window.toasts.push(toasts::failed_toast(label, &tool_name, &failed_in, failure), std::time::Instant::now());
         }
         cx.notify();
       });
@@ -818,7 +813,7 @@ impl SagaWindow {
     // A map iterates in no fixed order, so the rows are sorted by project or they reshuffle on every poll.
     requests.sort_by(|a, b| a.0.cmp(&b.0));
     let known: Vec<SagaTab> = self.tabs.tabs.iter().chain(&self.tabs.closed).cloned().collect();
-    strip_rows(&requests, &known, &project)
+    socket::strip_rows(&requests, &known, &project)
   }
 
   fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -831,7 +826,7 @@ impl SagaWindow {
     let rows = strip.into_iter().enumerate().map(|(index, row)| {
       let window = cx.entity();
       let names_folder = row.filed.tool == "saga" || row.project != project;
-      let tool = if names_folder { format!("{}, {}", row.filed.tool, tab_name(&row.project)) } else { row.filed.tool.clone() };
+      let tool = if names_folder { format!("{}, {}", row.filed.tool, tabs::tab_name(&row.project)) } else { row.filed.tool.clone() };
       let target = strip_target(&row);
       let ringed = self.ring_on(&target);
       let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_request(&target, accept, cx)));
@@ -852,7 +847,7 @@ impl SagaWindow {
         },
       }
     });
-    Some(requests_strip(rows.collect(), warnings, self.others_failure.clone()))
+    Some(requests::requests_strip(rows.collect(), warnings, self.others_failure.clone()))
   }
 
   fn row_buttons(&self, cx: &mut Context<Self>) -> Vec<(usize, SignOffButtons)> {
@@ -868,7 +863,7 @@ impl SagaWindow {
         busy,
         on_press,
         title: None,
-        labels: button_labels(&sign_off.waiting),
+        labels: sign_off::button_labels(&sign_off.waiting),
         row: Some(number),
         accent: if matches!(sign_off.waiting, Waiting::Failed { .. }) { RED } else { AMBER },
         ringed: self.ring_on(&DialogTarget::Row(number)),
@@ -891,28 +886,28 @@ impl SagaWindow {
       _ => None,
     };
     let (status, current, complete, held) = match view {
-      View::NotFound => return centered(SEARCH_PATH, MUTED, "saga not found".into()),
-      View::NoSaga => return centered(SEARCH_PATH, MUTED, "no saga is started".into()),
+      View::NotFound => return message::centered(SEARCH_PATH, MUTED, "saga not found".into()),
+      View::NoSaga => return message::centered(SEARCH_PATH, MUTED, "no saga is started".into()),
       // Changed work that refuses every read shows its Accept under the refusal rather than in a band.
       View::Refused(reason) => {
-        let Some(buttons) = buttons else { return refused(&reason) };
-        return refused_with_buttons(&reason, &buttons, failure);
+        let Some(buttons) = buttons else { return message::refused(&reason) };
+        return message::refused_with_buttons(&reason, &buttons, failure);
       }
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
     // Changed work and a complete saga concern the whole saga, so their buttons sit on its header under a line naming it.
-    let line = waiting.as_ref().and_then(header_line);
+    let line = waiting.as_ref().and_then(sign_off::header_line);
     let lined = line.is_some();
     let signing = match (line, buttons.take_if(|_| reason.is_none() && lined)) {
-      (Some(line), Some(taken)) => Some((line, band_buttons(&taken))),
+      (Some(line), Some(taken)) => Some((line, components::sign_off::band_buttons(&taken))),
       _ => None,
     };
     let mut rows = self.row_buttons(cx);
     // A drop request sits inline on the active step's row, naming the saga it drops and why, never in the band.
     if let (Some(reason), Some(mut taken)) = (&reason, buttons.take_if(|_| reason.is_some())) {
       taken.title = Some(format!("drop {} asked: {}", status.name, reason));
-      taken.row = Some(active_number(&status, complete));
-      rows.push((active_number(&status, complete), taken));
+      taken.row = Some(parse::active_number(&status, complete));
+      rows.push((parse::active_number(&status, complete), taken));
     }
     // A chapter's drop sits inline on the chapter's first step, naming the chapter and why.
     let chapter_drop = match &waiting {
@@ -940,9 +935,9 @@ impl SagaWindow {
     let begins = current.as_ref().is_some_and(|current| current.waiting);
     let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
     let mut lazy = self.lazy.borrow_mut();
-    lazy.sync(list_rows(&status.chapters, &titled), begins);
+    lazy.sync(list_rows::list_rows(&status.chapters, &titled), begins);
     let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
-    let list = rows_list(&lazy.state, lazy.rows.clone(), move |row| list_row(row, &row_buttons)).pb_2();
+    let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons)).pb_2();
     let mut area = lazy.scroll.list_area(list).flex_1();
     if let Some(pill) = self.go_to(&status.chapters, &lazy, cx) {
       area = area.child(pill);
@@ -952,15 +947,15 @@ impl SagaWindow {
       current: current.as_deref(),
       chapters: &status.chapters,
       total: status.chapters.len(),
-      active: active_number(&status, complete),
-      mark: active_mark(&status, complete),
+      active: parse::active_number(&status, complete),
+      mark: parse::active_mark(&status, complete),
       failure,
       dropping: reason.is_some(),
       dropping_chapter: chapter_drop.as_ref().map(|found| found.0),
     };
     // Begin sits beside the WAITING state itself, with no line above the bar.
-    let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| band_buttons(&taken));
-    saga_view(header(&status, complete, held, reason.is_some(), begins, signing, beside), area, band_view(band, &self.band))
+    let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));
+    saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), area, band::band_view(band, &self.band))
   }
 }
 
@@ -968,7 +963,7 @@ impl Render for SagaWindow {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     // However a tab came to be shown, showing it acknowledges its bell.
     if let Some(shown) = self.tabs.tabs.get(self.tabs.shown) {
-      self.notices = acknowledged(&self.notices, shown);
+      self.notices = sound::acknowledged(&self.notices, shown);
     }
     // A resized list places the active row again at once, as the view it was placed in is gone.
     let height = f32::from(self.list().view().size.height);
@@ -977,7 +972,7 @@ impl Render for SagaWindow {
       self.place = Some(false);
     }
     // A read that took the ringed button away takes the ring with it.
-    self.ring = ring_kept(&focus_order(&self.focus_pairs()), self.ring.as_ref()).filter(|_| self.ring_stands());
+    self.ring = focus::ring_kept(&focus::focus_order(&self.focus_pairs()), self.ring.as_ref()).filter(|_| self.ring_stands());
     cx.on_next_frame(window, |this, _, cx| this.read_pill(cx));
     if let Some(smooth) = self.place.take() {
       cx.on_next_frame(window, move |this, window, cx| this.place_list(smooth, window, cx));
@@ -988,7 +983,7 @@ impl Render for SagaWindow {
       .flex_col()
       .bg(rgb(BACKGROUND))
       .font_family("Inter")
-      .font_features(tabular_figures())
+      .font_features(style::tabular_figures())
       .text_color(rgb(TEXT))
       .text_size(px(14.))
       .line_height(px(14. * LINE_RATIO));
@@ -1015,10 +1010,10 @@ impl Render for SagaWindow {
     // While the switcher or the sign-off dialog is open its own keys are the only ones that act.
     if self.switcher.is_none() && self.signing.is_none() {
       shown = shown
-        .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.show_tabs(stepped(&this.tabs, -1), cx)))
-        .on_action(cx.listener(|this, _: &NextTab, _, cx| this.show_tabs(stepped(&this.tabs, 1), cx)))
-        .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_tabs(moved(&this.tabs, -1), cx)))
-        .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_tabs(moved(&this.tabs, 1), cx)))
+        .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.show_tabs(tabs::stepped(&this.tabs, -1), cx)))
+        .on_action(cx.listener(|this, _: &NextTab, _, cx| this.show_tabs(tabs::stepped(&this.tabs, 1), cx)))
+        .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_tabs(tabs::moved(&this.tabs, -1), cx)))
+        .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_tabs(tabs::moved(&this.tabs, 1), cx)))
         .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_tab(this.tabs.shown, cx)))
         .on_action(cx.listener(|this, _: &PageDown, window, _| this.page(1., window)))
         .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
@@ -1036,17 +1031,17 @@ impl Render for SagaWindow {
     }
     shown = shown.relative().child(body).child(self.status_bar());
     if self.showing_shortcuts {
-      shown = shown.child(shortcuts_dialog(shortcuts(), legend()));
+      shown = shown.child(shortcuts::shortcuts_dialog(shortcuts(), legend()));
     }
     if let Some(selected) = self.switcher {
-      let rows = switcher_rows(&self.listing)
+      let rows = tabs::switcher_rows(&self.listing)
         .into_iter()
         .map(|tab| SwitcherRow {
-          folder: tab_name(&tab.project),
+          folder: tabs::tab_name(&tab.project),
           name: tab.saga,
         })
         .collect();
-      shown = shown.child(switcher_dialog(rows, selected));
+      shown = shown.child(switcher::switcher_dialog(rows, selected));
     }
     if let Some((target, focus, _)) = self.signing.clone()
       && let Some((title, lines, labels, rejectable)) = self.dialog_view(&target)
@@ -1069,9 +1064,9 @@ impl Render for SagaWindow {
         lines,
         accept_focused: focus == Focus::Accept,
         buttons,
-        hint: dialog_hint(labels, focus),
+        hint: sign_off::dialog_hint(labels, focus),
       };
-      shown = shown.child(sign_off_dialog(dialog));
+      shown = shown.child(components::sign_off::sign_off_dialog(dialog));
     }
     shown
   }
@@ -1090,7 +1085,7 @@ fn strip_target(row: &StripRow) -> DialogTarget {
 // read from the items the list draws, so buttons and a request's title count as drawn.
 fn centered_line(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> usize {
   let Some(index) = centered_index(chapters) else { return 0 };
-  row_of(&list_rows(chapters, buttons), index)
+  row_of(&list_rows::list_rows(chapters, buttons), index)
 }
 
 // Where among the steps the row to center sits: the active step, else the first held one, else the first not yet
@@ -1112,12 +1107,12 @@ fn row_of(rows: &[ListRow], index: usize) -> usize {
 // and smoothly when the active chapter, the chapter count or the row to center changed.
 fn placement(before: Option<&View>, after: &View) -> Option<bool> {
   let Some(before) = before else { return Some(false) };
-  if restarted(before, after) {
+  if parse::restarted(before, after) {
     return Some(false);
   }
   let View::Saga { status, complete, .. } = after else { return None };
   let View::Saga { status: was, complete: was_complete, .. } = before else { return Some(false) };
-  if active_number(status, *complete) != active_number(was, *was_complete) {
+  if parse::active_number(status, *complete) != parse::active_number(was, *was_complete) {
     return Some(true);
   }
   if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters, &[]) != centered_line(&was.chapters, &[]) {
@@ -1139,9 +1134,9 @@ async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::R
 
 impl SagaWindow {
   fn polled(&mut self, (results, heard): (Vec<Polled>, Vec<HeardPoll>), open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
-    let mut found = unwatched(&self.tabs, &open);
+    let mut found = tabs::unwatched(&self.tabs, &open);
     self.watching = open;
-    let notice_polls = notice_polls(&results);
+    let notice_polls = sound::notice_polls(&results);
     let mut views = Vec::new();
     let mut listing = Vec::new();
     let mut empty = View::NoSaga;
@@ -1161,7 +1156,7 @@ impl SagaWindow {
           found.push((project, names));
         }
         Err(problem) => {
-          views.extend(failed_views(&self.tabs, &project, &problem).into_iter().map(|(tab, view)| (tab, view, SignOffs::default())));
+          views.extend(tabs::failed_views(&self.tabs, &project, &problem).into_iter().map(|(tab, view)| (tab, view, SignOffs::default())));
           empty = problem;
         }
       }
@@ -1177,19 +1172,19 @@ impl SagaWindow {
       }
     }
     if let Some(index) = self.switcher {
-      self.switcher = Some(reselected(&switcher_rows(&self.listing), &switcher_rows(&listing), index));
+      self.switcher = Some(tabs::reselected(&tabs::switcher_rows(&self.listing), &tabs::switcher_rows(&listing), index));
     }
     self.listing = listing;
     // A closed tab opens again once its run is gone, dropped or started over, whether the window saw it happen or not.
-    let still = still_closed(&self.layout.closed, &found);
+    let still = layout::still_closed(&self.layout.closed, &found);
     let reopened = still != self.layout.closed;
     self.layout.closed = still;
     self.tabs.closed = self.layout.closed.iter().map(|(tab, _)| tab.clone()).collect();
     let was_shown = self.tabs.tabs.get(self.tabs.shown).cloned();
-    self.tabs = reconciled(&self.tabs, found);
-    self.tabs.tabs = ordered(&self.layout.order, self.tabs.tabs.clone());
+    self.tabs = tabs::reconciled(&self.tabs, found);
+    self.tabs.tabs = layout::ordered(&self.layout.order, self.tabs.tabs.clone());
     // A tab found since the last save takes its place now, so the first move of it is saved against it.
-    self.layout.order = merged_order(&self.layout.order, &self.tabs.tabs);
+    self.layout.order = layout::merged_order(&self.layout.order, &self.tabs.tabs);
     if let Some(index) = was_shown.as_ref().and_then(|was| self.tabs.tabs.iter().position(|tab| tab == was)) {
       self.tabs.shown = index;
     }
@@ -1200,16 +1195,16 @@ impl SagaWindow {
     if shown != was_shown {
       self.place = Some(false);
     }
-    for toast in activity_toasts(&self.notices, &notice_polls, shown.as_ref()) {
+    for toast in toasts::activity_toasts(&self.notices, &notice_polls, shown.as_ref()) {
       self.toasts.push(toast, std::time::Instant::now());
     }
-    let (listening, ding) = listened(&noticed(&self.notices, &notice_polls, shown.as_ref()), &heard);
+    let (listening, ding) = sound::listened(&sound::noticed(&self.notices, &notice_polls, shown.as_ref()), &heard);
     self.notices = listening;
     if let Some(ding) = ding {
-      play(ding);
+      sound::play(ding);
     }
 
-    self.busy = released(&self.busy, started);
+    self.busy = sign_off::released(&self.busy, started);
     for (tab, view, waiting) in views {
       let state = self.states.entry(tab.clone()).or_insert(Project {
         view: None,
@@ -1230,7 +1225,7 @@ impl SagaWindow {
       // Only a saga read whole speaks for its history, so a refusal or a missing saga keeps the last event.
       if matches!(view, View::Saga { .. }) {
         let history = tab.project.join(".saga/history").join(format!("{}.log", tab.saga));
-        state.event = next_event(state.event.take(), fs::read_to_string(history));
+        state.event = layout::next_event(state.event.take(), fs::read_to_string(history));
       }
       state.view = Some(view);
     }
@@ -1240,7 +1235,7 @@ impl SagaWindow {
 
 fn main() {
   let args: Vec<String> = env::args().skip(1).collect();
-  let projects = match projects(&args) {
+  let projects = match tabs::projects(&args) {
     Ok(projects) => projects,
     Err(refused) => {
       eprintln!("{}", refused);
@@ -1249,13 +1244,13 @@ fn main() {
   };
   // A window resolves no relative path against another's directory, so every project travels absolute.
   let projects: Vec<PathBuf> = projects.iter().map(|project| fs::canonicalize(project).unwrap_or_else(|_| project.clone())).collect();
-  let socket = socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref());
+  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref());
   let listener = match &socket {
-    Some(path) if send(path, &projects) => exit(0),
-    Some(path) => match listen(path) {
+    Some(path) if socket::send(path, &projects) => exit(0),
+    Some(path) => match socket::listen(path) {
       Ok(listener) => Some(listener),
       // Another window began listening since the send found none, so it takes the projects.
-      Err(error) if error.kind() == ErrorKind::AddrInUse && send(path, &projects) => exit(0),
+      Err(error) if error.kind() == ErrorKind::AddrInUse && socket::send(path, &projects) => exit(0),
       Err(error) => {
         eprintln!("cannot share a window through {}: {}", path.display(), error);
         exit(2);
@@ -1265,11 +1260,11 @@ fn main() {
   };
   let (requests, received) = mpsc::channel();
   if let Some(listener) = listener {
-    std::thread::spawn(move || receive(listener, requests));
+    std::thread::spawn(move || socket::receive(listener, requests));
   }
-  let layout_file = layout_path(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
+  let layout_file = layout::layout_path(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
   let (layout_file, layout) = match layout_file {
-    Some(path) => match loaded_layout(fs::read_to_string(&path)) {
+    Some(path) => match layout::loaded_layout(fs::read_to_string(&path)) {
       Some(layout) => (Some(path), layout),
       None => {
         eprintln!("cannot read {}; tab order and closed tabs are not saved this run", path.display());
@@ -1280,9 +1275,9 @@ fn main() {
   };
   // Read once at start, since a replaced file reads back as deleted afterward.
   let executable = env::current_exe().unwrap_or_default();
-  let started_build = standing_at(&executable).map(|standing| standing.inode);
+  let started_build = sign_off::standing_at(&executable).map(|standing| standing.inode);
   let sagas = match env::current_exe() {
-    Ok(executable) => candidates(&executable),
+    Ok(executable) => parse::candidates(&executable),
     Err(_) => vec![PathBuf::from("saga")],
   };
 
@@ -1331,10 +1326,10 @@ fn main() {
         // The commands run off the window's thread, so a slow saga never freezes it.
         // The watcher thread reports which projects changed, so the loop runs saga commands only for those.
         let (watch_sets, set_receiver) = std::sync::mpsc::channel::<(PathBuf, Vec<Wanted>)>();
-        for folder in window_folders() {
+        for folder in watch::window_folders() {
           let _ = watch_sets.send((folder.clone(), vec![Wanted { folder, name: None }]));
         }
-        let batches = start_watcher(set_receiver);
+        let batches = watch::start_watcher(set_receiver);
         cx.spawn(async move |this, cx| {
           let mut cache: HashMap<PathBuf, (Polled, HeardPoll)> = HashMap::new();
           let mut inputs: Inputs = HashMap::new();
@@ -1344,23 +1339,23 @@ fn main() {
           loop {
             let (asked, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
             let added = |window: &mut SagaWindow, _: &mut Context<SagaWindow>| {
-              window.projects = with_requested(&window.projects, asked.into_iter().flatten().collect());
+              window.projects = socket::with_requested(&window.projects, asked.into_iter().flatten().collect());
               window.polls_started += 1;
               (window.projects.clone(), window.polls_started)
             };
             let Ok((given, started)) = this.update(cx, added) else { break };
-            answer(senders);
-            let registry = registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
-            let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| listed_projects(&bytes)).unwrap_or_default();
+            socket::answer(senders);
+            let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
+            let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| projects::listed_projects(&bytes)).unwrap_or_default();
             // A registered project with no started saga is not read, but its folders are watched for a saga starting there.
-            if let Some(home) = state_home() {
+            if let Some(home) = socket::state_home() {
               for project in &registered {
                 if discovering.insert(project.clone()) {
-                  let _ = watch_sets.send((project.clone(), project_watches(&home, project, &[])));
+                  let _ = watch_sets.send((project.clone(), watch::project_watches(&home, project, &[])));
                 }
               }
             }
-            let open = watched(&given, registered);
+            let open = socket::watched(&given, registered);
             cache.retain(|project, _| open.contains(project));
             let reading: Vec<PathBuf> = open.iter().filter(|project| changed.contains(*project) || !cache.contains_key(*project)).cloned().collect();
             changed.clear();
@@ -1373,12 +1368,12 @@ fn main() {
             }
             let sagas = polled_sagas.clone();
             let known = inputs.clone();
-            let (fresh, found) = cx.background_executor().spawn(async move { poll_with_inputs(&sagas, &reading, known) }).await;
+            let (fresh, found) = cx.background_executor().spawn(async move { tabs::poll_with_inputs(&sagas, &reading, known) }).await;
             inputs = found;
-            if let Some(home) = state_home() {
+            if let Some(home) = socket::state_home() {
               for ((project, _), _) in &fresh {
                 let listed: Vec<PathBuf> = inputs.iter().filter(|((owner, _), _)| owner == project).flat_map(|(_, paths)| paths.clone()).collect();
-                let _ = watch_sets.send((project.clone(), project_watches(&home, project, &listed)));
+                let _ = watch_sets.send((project.clone(), watch::project_watches(&home, project, &listed)));
               }
             }
             for (polled, heard) in fresh {
@@ -1387,7 +1382,7 @@ fn main() {
             let results: (Vec<Polled>, Vec<HeardPoll>) = open.iter().filter_map(|project| cache.get(project).cloned()).unzip();
             let everything = open.clone();
             let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
-              window.others = open.iter().map(|project| (project.clone(), project_requests(project))).collect();
+              window.others = open.iter().map(|project| (project.clone(), socket::project_requests(project))).collect();
               window.detect(&open);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
               window.polled(results, open, started, cx);
@@ -1395,8 +1390,8 @@ fn main() {
               // Projects sent during the poll join before any restart, so the new build is given them too; a request
               // arriving after this stays unanswered, and its sender sends it again to the new build.
               let (late, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
-              window.projects = with_requested(&window.projects, late.into_iter().flatten().collect());
-              answer(senders);
+              window.projects = socket::with_requested(&window.projects, late.into_iter().flatten().collect());
+              socket::answer(senders);
               window.check_build();
             };
             if this.update(cx, settled).is_err() {
@@ -1413,7 +1408,7 @@ fn main() {
             cx.background_executor().timer(ANIMATION_STEP).await;
             let stepped = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
               if window.animates() {
-                tick(std::time::Instant::now());
+                animation::tick(std::time::Instant::now());
                 cx.notify();
               }
             };

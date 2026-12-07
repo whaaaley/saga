@@ -1,8 +1,11 @@
 // The band under the list: the active chapter's gate and what it waits on, its findings and next step.
 
-use crate::components::chapter_row::{band_line, clipped, mark_glyph, mark_word, spinner};
+use crate::components::chapter_row;
 use crate::components::scroll::Scroll;
-use crate::{AMBER, BLUE, COLUMN_GAP, ChapterLine, Current, GLYPH_SIZE, GREEN, HELD_PATH, ICON_SIZE, INSET, LABEL_WIDTH, LINE, MUTED, Mark, NUMBER_WIDTH, RED, TEXT, UNCHECKED_PATH, band, band_rows};
+use crate::icons::{HELD_PATH, UNCHECKED_PATH};
+use crate::parse::{ChapterLine, Current, Mark};
+use crate::sign_off;
+use crate::style::{AMBER, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb, svg};
 
 // The band's row names as the user reads them, each row keyed by its short name.
@@ -19,10 +22,10 @@ fn shown_label(label: &str) -> &str {
 // circle of a step still to do on the next action.
 fn band_icon(label: &str, marked: Option<Mark>) -> AnyElement {
   let shown = match label {
-    "step" | "also active" => spinner(),
+    "step" | "also active" => chapter_row::spinner(),
     "held" => svg().path(String::from(HELD_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(AMBER)).into_any_element(),
     "next" => svg().path(String::from(UNCHECKED_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(MUTED)).into_any_element(),
-    _ => return mark_glyph(marked, GLYPH_SIZE),
+    _ => return chapter_row::mark_glyph(marked, GLYPH_SIZE),
   };
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
 }
@@ -52,7 +55,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
     dropping,
     dropping_chapter,
   } = input;
-  let mut listed = band(current, total);
+  let mut listed = sign_off::band(current, total);
   if dropping {
     listed = vec![
       (String::from("gate"), String::from("drop requested; the drop key waits for your press")),
@@ -75,7 +78,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
   }
   // Only the active step's row carries its number, and each other active step its own.
   let first = listed.first().filter(|(label, _)| label == "step").map(|_| active);
-  let rows = band_rows(listed, first).into_iter().map(|(label, shown_number, value)| {
+  let rows = sign_off::band_rows(listed, first).into_iter().map(|(label, shown_number, value)| {
     let (shown_number, value) = match value.split_once(". ") {
       Some((number, goal)) if label == "also active" || label == "held" => (String::from(number), String::from(goal)),
       _ => (shown_number, value),
@@ -87,7 +90,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
     let is_step = matches!(label.as_str(), "step" | "also active" | "held");
     let listed_step = chapters.iter().find(|chapter| is_step && chapter.number.to_string() == shown_number);
     if let Some(chapter) = listed_step {
-      return band_line(chapter, shown_label(&label));
+      return chapter_row::band_line(chapter, shown_label(&label));
     }
     let weight = if label == "step" { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
     let (label_color, value_color) = match label.as_str() {
@@ -104,11 +107,11 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .gap(px(COLUMN_GAP))
       .px(px(INSET))
       .py(px(6.))
-      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(clipped(String::from(shown_label(&label)))))
+      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)))))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
       .child(band_icon(&label, marked))
       .child(div().flex_1().min_w(px(0.)).text_color(value_color).font_weight(weight).child(match marked {
-        Some(mark) => format!("{}: {}", mark_word(mark), value),
+        Some(mark) => format!("{}: {}", chapter_row::mark_word(mark), value),
         None => value,
       }))
       .into_any_element()

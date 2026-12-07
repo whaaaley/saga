@@ -1,4 +1,5 @@
-use crate::{SagaTab, declares_current_version, listed_projects, registry_under};
+use crate::tabs::SagaTab;
+use crate::{projects, version};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -96,7 +97,7 @@ pub(crate) struct Filed {
 
 // The user's state folder, the one the registry sits in.
 pub(crate) fn state_home() -> Option<PathBuf> {
-  let registry = registry_under(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
+  let registry = projects::registry_under(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
   registry.parent().and_then(Path::parent).map(Path::to_path_buf)
 }
 
@@ -249,7 +250,7 @@ pub(crate) fn holds_current_saga(project: &Path) -> bool {
   entries.flatten().any(|entry| {
     let path = entry.path();
     let started = path.extension().is_some_and(|extension| extension == "toml");
-    started && path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|name| declares_current_version(project, name))
+    started && path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|name| version::declares_current_version(project, name))
   })
 }
 
@@ -269,7 +270,7 @@ pub(crate) fn receive(listener: UnixListener, requests: mpsc::Sender<(Vec<PathBu
     if stream.read_to_end(&mut bytes).is_err() {
       continue;
     }
-    if requests.send((listed_projects(&bytes), stream)).is_err() {
+    if requests.send((projects::listed_projects(&bytes), stream)).is_err() {
       return;
     }
   }
@@ -285,12 +286,12 @@ pub(crate) fn answer(senders: Vec<UnixStream>) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::SAGA_VERSION;
-  use crate::fixtures::socket_folder;
+  use crate::fixtures;
+  use crate::version::SAGA_VERSION;
 
   #[test]
   fn parity_requests_are_read_from_paritys_own_folder() {
-    let home = socket_folder("parity-requests");
+    let home = fixtures::socket_folder("parity-requests");
     let folder = home.join("parity/work/demo/requests");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
@@ -319,7 +320,7 @@ mod tests {
 
   #[test]
   fn a_request_in_paritys_folder_naming_another_tool_is_left_out() {
-    let home = socket_folder("parity-other-tool");
+    let home = fixtures::socket_folder("parity-other-tool");
     let folder = home.join("parity/work/demo/requests");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
@@ -362,7 +363,7 @@ mod tests {
 
   #[test]
   fn the_strip_lists_a_tabless_sagas_drop_from_any_watched_project_with_keep_and_drop() {
-    let project = socket_folder("tabless-drop");
+    let project = fixtures::socket_folder("tabless-drop");
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/old.toml"), "").unwrap();
     let requests = vec![(project.clone(), vec![filed("saga", "drop", "old")])];
@@ -380,7 +381,7 @@ mod tests {
 
   #[test]
   fn the_strip_lists_a_restore_of_a_saga_not_started_with_leave_and_restore() {
-    let project = socket_folder("restore");
+    let project = fixtures::socket_folder("restore");
     let requests = vec![(project.clone(), vec![filed("saga", "restore", "old")])];
 
     let rows = strip_rows(&requests, &[tab("/a", "old")], Path::new("/a"));
@@ -392,7 +393,7 @@ mod tests {
 
   #[test]
   fn the_strip_leaves_out_the_restore_of_a_started_saga() {
-    let project = socket_folder("restore-started");
+    let project = fixtures::socket_folder("restore-started");
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/old.toml"), "").unwrap();
     let requests = vec![(project.clone(), vec![filed("saga", "restore", "old")])];
@@ -405,7 +406,7 @@ mod tests {
 
   #[test]
   fn the_strip_leaves_out_the_drop_of_a_saga_whose_state_is_gone() {
-    let project = socket_folder("gone-drop");
+    let project = fixtures::socket_folder("gone-drop");
     let requests = vec![(project.clone(), vec![filed("saga", "drop", "old")])];
 
     let rows = strip_rows(&requests, &[], Path::new("/a"));
@@ -444,12 +445,12 @@ mod tests {
 
   #[test]
   fn only_a_saga_file_declaring_the_current_version_is_shown() {
-    let project = socket_folder("versions");
+    let project = fixtures::socket_folder("versions");
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/run.toml"), "# seal = x\nsaga = \"run.toml\"\n").unwrap();
     let declared = |text: &str| {
       std::fs::write(project.join("run.toml"), text).unwrap();
-      declares_current_version(&project, "run")
+      version::declares_current_version(&project, "run")
     };
 
     let current = declared(&format!("version = {}\nname = \"Run\"\n", SAGA_VERSION));
@@ -464,7 +465,7 @@ mod tests {
 
   #[test]
   fn a_project_holding_only_sagas_of_another_version_is_left_out() {
-    let project = socket_folder("old-project");
+    let project = fixtures::socket_folder("old-project");
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
     std::fs::write(project.join("run.toml"), "name = \"Run\"\n").unwrap();
@@ -482,7 +483,7 @@ mod tests {
 
   #[test]
   fn a_stale_socket_is_replaced_by_a_listening_one() {
-    let folder = socket_folder("stale");
+    let folder = fixtures::socket_folder("stale");
     let path = folder.join("saga-window.sock");
     drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
     // A process another test forks can hold the dropped listener until it execs, so the socket is stale only once it refuses.
@@ -501,7 +502,7 @@ mod tests {
 
   #[test]
   fn a_socket_another_window_answers_on_is_left_to_it() {
-    let folder = socket_folder("live");
+    let folder = fixtures::socket_folder("live");
     let path = folder.join("saga-window.sock");
     let live = std::os::unix::net::UnixListener::bind(&path).unwrap();
     live.set_nonblocking(true).unwrap();
@@ -518,7 +519,7 @@ mod tests {
 
   #[test]
   fn starters_racing_for_a_stale_socket_leave_exactly_one_listening() {
-    let folder = socket_folder("race");
+    let folder = fixtures::socket_folder("race");
     let path = folder.join("saga-window.sock");
 
     // One race rarely interleaves badly, so many rounds make a lost lock show.
@@ -548,7 +549,7 @@ mod tests {
 
   #[test]
   fn a_file_at_the_socket_path_that_is_no_socket_is_left_as_it_is() {
-    let folder = socket_folder("regular");
+    let folder = fixtures::socket_folder("regular");
     let path = folder.join("saga-window.sock");
     std::fs::write(&path, "user data").unwrap();
 
@@ -562,7 +563,7 @@ mod tests {
 
   #[test]
   fn a_registered_project_holding_a_started_saga_is_watched_once_after_the_given_ones() {
-    let folder = socket_folder("registered");
+    let folder = fixtures::socket_folder("registered");
     let started = |name: &str| {
       let project = folder.join(name);
       std::fs::create_dir_all(project.join(".saga/state")).unwrap();
@@ -579,7 +580,7 @@ mod tests {
 
   #[test]
   fn a_request_names_each_project_ended_by_nul() {
-    assert_eq!(listed_projects(b"/a\0/b\nc\0"), vec![PathBuf::from("/a"), PathBuf::from("/b\nc")]);
+    assert_eq!(projects::listed_projects(b"/a\0/b\nc\0"), vec![PathBuf::from("/a"), PathBuf::from("/b\nc")]);
   }
 
   #[test]

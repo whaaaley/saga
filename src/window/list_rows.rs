@@ -1,6 +1,8 @@
 // The chapter list as the items the lazily laid out list draws, and the pure decisions about them.
 
-use crate::{BACKGROUND, ChapterLine, LINE, Label, Scroll, Step, StepLabel};
+use crate::components::scroll::Scroll;
+use crate::parse::{ChapterLine, Label, Step, StepLabel};
+use crate::style::{BACKGROUND, LINE};
 use gpui::{AnyElement, App, List, ListAlignment, ListState, Window, list, px, rgb};
 use std::ops::Range;
 use std::rc::Rc;

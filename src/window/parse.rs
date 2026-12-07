@@ -511,18 +511,17 @@ pub(crate) fn active_mark(status: &Status, complete: bool) -> Option<Mark> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::components::header::segment_gaps;
-  use crate::fixtures::{
-    AT_2, AT_3, CHANGED_PREVIEW, CURRENT, GROUPED, HELD_CURRENT, NOTHING_CHANGED, ON_2, ON_3, ROUNDS_STATUS, STATUS, accepting_changes, chapter, exited, held_view, holding, key, listed_saga, polled, tab, tabs, unmarked,
-  };
-  use crate::{Lifecycle, band, button_failure, centered_line, failed_views, listed, placement, previewed, sign_off, socket_path, still_closed};
+  use crate::components::header;
+  use crate::fixtures::{AT_2, AT_3, CHANGED_PREVIEW, CURRENT, GROUPED, HELD_CURRENT, NOTHING_CHANGED, ON_2, ON_3, ROUNDS_STATUS, STATUS};
+  use crate::tabs::Lifecycle;
+  use crate::{centered_line, fixtures, layout, placement, sign_off, socket, tabs};
   use std::env;
 
   #[test]
   fn list_lines_read_as_each_saga_and_its_state() {
-    let found = listed("one complete run 1\nplan in progress run 1\n");
+    let found = tabs::listed("one complete run 1\nplan in progress run 1\n");
 
-    assert_eq!(found, vec![listed_saga("one", true), listed_saga("plan", false)]);
+    assert_eq!(found, vec![fixtures::listed_saga("one", true), fixtures::listed_saga("plan", false)]);
   }
 
   #[test]
@@ -669,12 +668,12 @@ mod tests {
     assert_eq!(current.goal, "Work a");
     assert_eq!(current.next, "wait for it");
     assert_eq!(current.others, vec![String::from("2. Work b")]);
-    assert_eq!(band(Some(&current), 2).last(), Some(&(String::from("also active"), String::from("2. Work b"))));
+    assert_eq!(sign_off::band(Some(&current), 2).last(), Some(&(String::from("also active"), String::from("2. Work b"))));
   }
 
   #[test]
   fn a_held_list_line_is_read_as_held_rather_than_in_progress() {
-    let found = listed("shown held run 4\nother in progress run 5\n");
+    let found = tabs::listed("shown held run 4\nother in progress run 5\n");
 
     assert!(format!("{:?}", found[0]).to_lowercase().contains("held"), "{:?}", found[0]);
     assert!(!format!("{:?}", found[1]).to_lowercase().contains("held"), "{:?}", found[1]);
@@ -746,8 +745,8 @@ mod tests {
       stderr: String::new(),
     };
 
-    let held = view(exited(3), current(), unmarked());
-    let in_progress = view(exited(1), current(), unmarked());
+    let held = view(exited(3), current(), fixtures::unmarked());
+    let in_progress = view(exited(1), current(), fixtures::unmarked());
 
     assert_ne!(held, in_progress);
   }
@@ -812,7 +811,7 @@ mod tests {
     let mut status = parse_status(GROUPED);
     status.chapters[1].group = Some((1, String::from("tests"), Label::Locked));
 
-    let gaps = segment_gaps(&status);
+    let gaps = header::segment_gaps(&status);
 
     assert!(gaps[0] > gaps[1], "{:?}", gaps);
   }
@@ -879,7 +878,7 @@ mod tests {
 
   #[test]
   fn a_status_exiting_1_is_in_progress() {
-    let shown = view(exited(1, "Saga\n  active  1. Only\n"), exited(0, CURRENT), unmarked());
+    let shown = view(fixtures::exited(1, "Saga\n  active  1. Only\n"), fixtures::exited(0, CURRENT), fixtures::unmarked());
 
     assert!(matches!(shown, View::Saga { complete: false, current: Some(_), .. }));
   }
@@ -892,12 +891,12 @@ mod tests {
       stderr: "sagas/two.toml is not a valid saga\n".into(),
     };
 
-    assert_eq!(view(exited(1, "Saga\n  active  1. Only\n"), broken, unmarked()), View::Refused("sagas/two.toml is not a valid saga".into()));
+    assert_eq!(view(fixtures::exited(1, "Saga\n  active  1. Only\n"), broken, fixtures::unmarked()), View::Refused("sagas/two.toml is not a valid saga".into()));
   }
 
   #[test]
   fn a_status_exiting_0_is_complete() {
-    let shown = view(exited(0, "Saga\n  passed  1. Only\ncomplete\n"), exited(0, "complete\n"), unmarked());
+    let shown = view(fixtures::exited(0, "Saga\n  passed  1. Only\ncomplete\n"), fixtures::exited(0, "complete\n"), fixtures::unmarked());
 
     assert!(matches!(shown, View::Saga { complete: true, current: None, .. }));
   }
@@ -910,14 +909,14 @@ mod tests {
       stderr: "no saga is started\n".into(),
     };
 
-    assert_eq!(view(refused, exited(2, ""), unmarked()), View::Refused("no saga is started".into()));
+    assert_eq!(view(refused, fixtures::exited(2, ""), fixtures::unmarked()), View::Refused("no saga is started".into()));
   }
 
   #[test]
   fn a_saga_that_failed_to_run_shows_why() {
     let failed = Run::Failed("cannot run /opt/bin/saga: permission denied".into());
 
-    assert_eq!(view(failed, Run::NotFound, unmarked()), View::Refused("cannot run /opt/bin/saga: permission denied".into()));
+    assert_eq!(view(failed, Run::NotFound, fixtures::unmarked()), View::Refused("cannot run /opt/bin/saga: permission denied".into()));
   }
 
   #[test]
@@ -935,17 +934,17 @@ mod tests {
 
   #[test]
   fn a_saga_that_will_not_run_is_not_found() {
-    assert_eq!(view(Run::NotFound, Run::NotFound, unmarked()), View::NotFound);
+    assert_eq!(view(Run::NotFound, Run::NotFound, fixtures::unmarked()), View::NotFound);
   }
 
   #[test]
   fn a_rising_active_chapter_is_no_restart() {
-    assert!(!restarted(&polled(AT_2, ON_2), &polled(AT_3, ON_3)));
+    assert!(!restarted(&fixtures::polled(AT_2, ON_2), &fixtures::polled(AT_3, ON_3)));
   }
 
   #[test]
   fn an_unchanged_poll_is_no_restart() {
-    assert!(!restarted(&polled(AT_2, ON_2), &polled(AT_2, ON_2)));
+    assert!(!restarted(&fixtures::polled(AT_2, ON_2), &fixtures::polled(AT_2, ON_2)));
   }
 
   #[test]
@@ -953,34 +952,34 @@ mod tests {
     let held_only = "Saga\n  passed  1. Write it\n  passed  2. Review it\n  held    3. Ship it\n";
     let on_held = "Saga: held\nheld: 3. Ship it (by user)\nnext: tell the user these chapters wait on them, then stop\n";
 
-    assert!(!restarted(&polled(AT_3, ON_3), &view(exited(3, held_only), exited(0, on_held), unmarked())));
+    assert!(!restarted(&fixtures::polled(AT_3, ON_3), &view(fixtures::exited(3, held_only), fixtures::exited(0, on_held), fixtures::unmarked())));
   }
 
   #[test]
   fn a_falling_active_chapter_is_a_restart() {
-    assert!(restarted(&polled(AT_3, ON_3), &polled(AT_2, ON_2)));
+    assert!(restarted(&fixtures::polled(AT_3, ON_3), &fixtures::polled(AT_2, ON_2)));
   }
 
   #[test]
   fn a_new_saga_name_is_a_restart() {
     let other = AT_2.replacen("Saga", "Other", 1);
 
-    assert!(restarted(&polled(AT_2, ON_2), &polled(&other, ON_2)));
+    assert!(restarted(&fixtures::polled(AT_2, ON_2), &fixtures::polled(&other, ON_2)));
   }
 
   #[test]
   fn a_refused_poll_on_either_side_is_no_restart() {
     let refused = View::Refused("no saga is started".into());
 
-    assert!(!restarted(&polled(AT_2, ON_2), &refused));
-    assert!(!restarted(&refused, &polled(AT_2, ON_2)));
+    assert!(!restarted(&fixtures::polled(AT_2, ON_2), &refused));
+    assert!(!restarted(&refused, &fixtures::polled(AT_2, ON_2)));
   }
 
   #[test]
   fn a_complete_saga_reopened_by_a_new_chapter_is_no_restart() {
     let done = "Saga\n  passed  1. Write it\n  passed  2. Review it\ncomplete\n";
 
-    assert!(!restarted(&polled(done, "complete\n"), &polled(AT_3, ON_3)));
+    assert!(!restarted(&fixtures::polled(done, "complete\n"), &fixtures::polled(AT_3, ON_3)));
   }
 
   #[test]
@@ -1015,14 +1014,14 @@ mod tests {
 
   #[test]
   fn a_waiting_list_line_is_read_as_waiting() {
-    let found = listed("plan waiting run 4\n");
+    let found = tabs::listed("plan waiting run 4\n");
 
     assert_eq!(found.iter().map(|saga| (saga.name.as_str(), saga.lifecycle)).collect::<Vec<_>>(), vec![("plan", Lifecycle::Waiting)]);
   }
 
   #[test]
   fn a_list_line_ends_with_its_runs_id() {
-    let found = listed("one complete run 17\nmy plan in progress run 9\n");
+    let found = tabs::listed("one complete run 17\nmy plan in progress run 9\n");
 
     assert_eq!(found.iter().map(|saga| (saga.name.as_str(), saga.run)).collect::<Vec<_>>(), vec![("one", 17), ("my plan", 9)]);
     assert_eq!(found[0].lifecycle, Lifecycle::Complete);
@@ -1030,14 +1029,19 @@ mod tests {
 
   #[test]
   fn a_closed_tab_stays_closed_only_while_its_run_is_listed_or_its_project_unpolled() {
-    let closed = vec![(tab("/a", "same"), 5), (tab("/a", "restarted"), 5), (tab("/a", "dropped"), 5), (tab("/b", "unpolled"), 5)];
-    let mut same = listed_saga("same", false);
+    let closed = vec![
+      (fixtures::tab("/a", "same"), 5),
+      (fixtures::tab("/a", "restarted"), 5),
+      (fixtures::tab("/a", "dropped"), 5),
+      (fixtures::tab("/b", "unpolled"), 5),
+    ];
+    let mut same = fixtures::listed_saga("same", false);
     same.run = 5;
-    let mut restarted = listed_saga("restarted", false);
+    let mut restarted = fixtures::listed_saga("restarted", false);
     restarted.run = 6;
     let found = vec![(PathBuf::from("/a"), vec![same, restarted])];
 
-    assert_eq!(still_closed(&closed, &found), vec![(tab("/a", "same"), 5), (tab("/b", "unpolled"), 5)]);
+    assert_eq!(layout::still_closed(&closed, &found), vec![(fixtures::tab("/a", "same"), 5), (fixtures::tab("/b", "unpolled"), 5)]);
   }
 
   #[test]
@@ -1059,7 +1063,7 @@ mod tests {
     let current = parse_current(ON_2);
 
     let expected = vec![(String::from("gate"), "an approving unlock from its opener".to_string()), (String::from("next"), "ask".to_string())];
-    assert_eq!(band(current.as_ref(), 3), expected);
+    assert_eq!(sign_off::band(current.as_ref(), 3), expected);
   }
 
   #[test]
@@ -1068,7 +1072,7 @@ mod tests {
     let current = parse_current(&format!("{}{}\n", ON_2, findings.join("\n")));
 
     assert_eq!(
-      band(current.as_ref(), 3),
+      sign_off::band(current.as_ref(), 3),
       vec![
         (String::from("gate"), "an approving unlock from its opener".to_string()),
         (String::from("finding"), "2. Exit code only".to_string()),
@@ -1083,7 +1087,7 @@ mod tests {
     let current = parse_current(&ON_2.replace("goal: ", "running: review\ngoal: "));
 
     let expected = vec![(String::from("gate"), "reviewing, the reviewer holds the unlock".to_string()), (String::from("next"), "ask".to_string())];
-    assert_eq!(band(current.as_ref(), 3), expected);
+    assert_eq!(sign_off::band(current.as_ref(), 3), expected);
   }
 
   #[test]
@@ -1091,7 +1095,7 @@ mod tests {
     let current = parse_current(&ON_3.replace("goal: ", "running: check\ngoal: "));
 
     let expected = vec![(String::from("gate"), "checking: file a.txt".to_string()), (String::from("next"), "work".to_string())];
-    assert_eq!(band(current.as_ref(), 3), expected);
+    assert_eq!(sign_off::band(current.as_ref(), 3), expected);
   }
 
   #[test]
@@ -1103,22 +1107,22 @@ mod tests {
       (String::from("gate"), "held for your sign-off, accept or reject".to_string()),
       (String::from("next"), "tell the user".to_string()),
     ];
-    assert_eq!(band(current.as_ref(), 3), expected);
+    assert_eq!(sign_off::band(current.as_ref(), 3), expected);
   }
 
   #[test]
   fn the_socket_lives_in_the_runtime_folder() {
     let runtime = std::ffi::OsString::from("/run/user/1000");
 
-    assert_eq!(socket_path(Some(&runtime)), Some(PathBuf::from("/run/user/1000/saga-window.sock")));
+    assert_eq!(socket::socket_path(Some(&runtime)), Some(PathBuf::from("/run/user/1000/saga-window.sock")));
   }
 
   #[test]
   fn a_failed_listing_shows_its_failure_on_only_that_projects_tabs() {
-    let mut shown = tabs(&["one", "two"], 0);
+    let mut shown = fixtures::tabs(&["one", "two"], 0);
     shown.tabs[1].project = PathBuf::from("elsewhere");
 
-    let views = failed_views(&shown, Path::new("."), &View::NotFound);
+    let views = tabs::failed_views(&shown, Path::new("."), &View::NotFound);
 
     assert_eq!(views, vec![(shown.tabs[0].clone(), View::NotFound)]);
   }
@@ -1127,52 +1131,52 @@ mod tests {
   fn changed_work_a_refusing_saga_holds_is_accepted_or_rejected_through_its_request() {
     let shown = View::Refused(String::from("saga: step 2 changed"));
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key, Some("k")), Some(accepting_changes()));
+    assert_eq!(sign_off::sign_off("plan", 7, &shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key, Some("k")), Some(fixtures::accepting_changes()));
   }
 
   #[test]
   fn changed_work_outranks_a_complete_saga() {
-    let shown = view(exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), exited(0, "complete\n"), exited(0, "Saga 1 command\n"));
+    let shown = view(fixtures::exited(0, "Saga\n  passed  1. Write it\ncomplete\n"), fixtures::exited(0, "complete\n"), fixtures::exited(0, "Saga 1 command\n"));
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(1, CHANGED_PREVIEW), &key, Some("k")), Some(accepting_changes()));
+    assert_eq!(sign_off::sign_off("plan", 7, &shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key, Some("k")), Some(fixtures::accepting_changes()));
   }
 
   #[test]
   fn the_list_centers_the_active_row_past_earlier_rows_steps() {
-    let chapters = [chapter(Label::Passed, 2), chapter(Label::Active, 1), chapter(Label::Locked, 0)];
+    let chapters = [fixtures::chapter(Label::Passed, 2), fixtures::chapter(Label::Active, 1), fixtures::chapter(Label::Locked, 0)];
 
     assert_eq!(centered_line(&chapters, &[]), 3);
   }
 
   #[test]
   fn a_held_row_passing_glides_to_the_next_held_row() {
-    let before = held_view(vec![chapter(Label::Held, 0), chapter(Label::Held, 0)]);
-    let after = held_view(vec![chapter(Label::Passed, 0), chapter(Label::Held, 0)]);
+    let before = fixtures::held_view(vec![fixtures::chapter(Label::Held, 0), fixtures::chapter(Label::Held, 0)]);
+    let after = fixtures::held_view(vec![fixtures::chapter(Label::Passed, 0), fixtures::chapter(Label::Held, 0)]);
 
     assert_eq!(placement(Some(&before), &after), Some(true));
   }
 
   #[test]
   fn an_active_row_outranks_an_earlier_held_one() {
-    let chapters = [chapter(Label::Held, 0), chapter(Label::Active, 0), chapter(Label::Locked, 0)];
+    let chapters = [fixtures::chapter(Label::Held, 0), fixtures::chapter(Label::Active, 0), fixtures::chapter(Label::Locked, 0)];
 
     assert_eq!(centered_line(&chapters, &[]), 1);
   }
 
   #[test]
   fn a_held_row_s_buttons_count_before_the_active_row() {
-    let mut held = chapter(Label::Held, 0);
+    let mut held = fixtures::chapter(Label::Held, 0);
     held.number = 2;
-    let chapters = [chapter(Label::Passed, 0), held, chapter(Label::Active, 0)];
+    let chapters = [fixtures::chapter(Label::Passed, 0), held, fixtures::chapter(Label::Active, 0)];
 
     assert_eq!(centered_line(&chapters, &[(2, None)]), 3);
   }
 
   #[test]
   fn a_drop_request_s_title_replacing_earlier_findings_counts_as_one_row() {
-    let mut asked = chapter(Label::Passed, 3);
+    let mut asked = fixtures::chapter(Label::Passed, 3);
     asked.number = 1;
-    let mut active = chapter(Label::Active, 0);
+    let mut active = fixtures::chapter(Label::Active, 0);
     active.number = 2;
     let chapters = [asked, active];
 
@@ -1181,54 +1185,54 @@ mod tests {
 
   #[test]
   fn a_held_saga_centers_its_first_held_row() {
-    let chapters = [chapter(Label::Passed, 0), chapter(Label::Held, 0), chapter(Label::Held, 0), chapter(Label::Locked, 0)];
+    let chapters = [fixtures::chapter(Label::Passed, 0), fixtures::chapter(Label::Held, 0), fixtures::chapter(Label::Held, 0), fixtures::chapter(Label::Locked, 0)];
 
     assert_eq!(centered_line(&chapters, &[]), 1);
   }
 
   #[test]
   fn a_saga_waiting_to_begin_centers_its_first_row() {
-    let chapters = [chapter(Label::Locked, 0), chapter(Label::Locked, 0), chapter(Label::Locked, 0)];
+    let chapters = [fixtures::chapter(Label::Locked, 0), fixtures::chapter(Label::Locked, 0), fixtures::chapter(Label::Locked, 0)];
 
     assert_eq!(centered_line(&chapters, &[]), 0);
   }
 
   #[test]
   fn a_complete_saga_centers_its_last_row() {
-    let chapters = [chapter(Label::Passed, 3), chapter(Label::Passed, 0)];
+    let chapters = [fixtures::chapter(Label::Passed, 3), fixtures::chapter(Label::Passed, 0)];
 
     assert_eq!(centered_line(&chapters, &[]), 4);
   }
 
   #[test]
   fn an_accept_preview_refusing_after_the_saga_read_whole_shows_its_refusal() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
     let refused = Run::Exited {
       code: 2,
       stdout: String::new(),
       stderr: String::from("saga: step 2 is missing\n"),
     };
 
-    assert_eq!(previewed(shown, &refused), View::Refused(String::from("saga: step 2 is missing")));
+    assert_eq!(sign_off::previewed(shown, &refused), View::Refused(String::from("saga: step 2 is missing")));
   }
 
   #[test]
   fn an_edit_saga_accept_refuses_shows_no_buttons() {
-    let shown = holding("Saga 2 user\n");
+    let shown = fixtures::holding("Saga 2 user\n");
     let refused = Run::Exited {
       code: 2,
       stdout: String::new(),
       stderr: String::from("saga: step 2 is missing"),
     };
 
-    assert_eq!(sign_off("plan", 7, &shown, &refused, &key, Some("k")), None);
+    assert_eq!(sign_off::sign_off("plan", 7, &shown, &refused, &fixtures::key, Some("k")), None);
   }
 
   #[test]
   fn a_running_saga_with_nothing_held_or_changed_waits_on_no_one() {
-    let shown = view(exited(1, "Saga\n  active  1. Write it\n"), exited(0, CURRENT), exited(1, "Saga 1 command\n"));
+    let shown = view(fixtures::exited(1, "Saga\n  active  1. Write it\n"), fixtures::exited(0, CURRENT), fixtures::exited(1, "Saga 1 command\n"));
 
-    assert_eq!(sign_off("plan", 7, &shown, &exited(0, NOTHING_CHANGED), &key, Some("k")), None);
+    assert_eq!(sign_off::sign_off("plan", 7, &shown, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key, Some("k")), None);
   }
 
   #[test]
@@ -1239,6 +1243,6 @@ mod tests {
       stderr: String::from("not yet: tests fail\nmore\n"),
     };
 
-    assert_eq!(button_failure(&failed), Some(String::from("not yet: tests fail")));
+    assert_eq!(sign_off::button_failure(&failed), Some(String::from("not yet: tests fail")));
   }
 }

@@ -1,6 +1,7 @@
 // The toasts stacked at the window's top right, under the saga's header, newest first, each with its close button.
 
-use crate::{GLYPH_SIZE, LINE_RATIO, MARK_SIZE, MUTED, SURFACE, TEXT};
+use crate::icons::CLOSE_PATH;
+use crate::style::{GLYPH_SIZE, LINE_RATIO, MARK_SIZE, MUTED, SURFACE, TEXT};
 use gpui::{AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
 use std::rc::Rc;
 
@@ -23,7 +24,7 @@ pub fn toast_stack(cards: Vec<ToastCard>, top: f32, on_dismiss: Dismissed) -> An
       .id(("toast-close", id as usize))
       .cursor_pointer()
       .on_click(move |_, window, cx| dismiss(id, window, cx))
-      .child(svg().path(crate::CLOSE_PATH).size(px(MARK_SIZE)).text_color(rgb(MUTED)));
+      .child(svg().path(CLOSE_PATH).size(px(MARK_SIZE)).text_color(rgb(MUTED)));
     let title = div().flex_1().min_w_0().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(14.)).line_height(px(14. * LINE_RATIO));
     let title = title.text_color(rgb(TEXT)).child(card.title);
     let icon = svg().path(card.icon).size(px(GLYPH_SIZE)).flex_none().text_color(rgb(card.color));

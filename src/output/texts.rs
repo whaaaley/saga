@@ -1,4 +1,4 @@
-use crate::shell_quoted;
+use crate::output::print;
 
 pub(crate) const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 
@@ -23,7 +23,7 @@ pub(crate) fn with_chapter(text: &str, number: usize) -> String {
 
 // Names the saga in every `saga advance`, `saga review`, `saga resolve` and `saga accept` a text gives that names none yet.
 pub(crate) fn with_saga(text: &str, name: &str) -> String {
-  with_flag(text, &["saga advance", "saga review", "saga resolve", "saga accept"], " --saga ", &shell_quoted(name))
+  with_flag(text, &["saga advance", "saga review", "saga resolve", "saga accept"], " --saga ", &print::shell_quoted(name))
 }
 
 // Puts `flag value` after each of `commands` in a text that does not give that flag there, after a written

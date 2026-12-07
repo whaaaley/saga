@@ -1,6 +1,10 @@
-use crate::{
-  Outcome, Sealed, State, hash_fields, hint_lines, history_path, lock, pending_restore, print_lines, publish_restore_key, read_state, repair_keys, retire_restore_key, state_path, take_restore_key, unseal, warn, write_file, write_state,
-};
+use crate::Outcome;
+use crate::gates::keys;
+use crate::output::{print, warn};
+use crate::state::types::State;
+use crate::state::{history, store};
+use crate::trust::sign::Sealed;
+use crate::trust::{pin, sign};
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,11 +48,11 @@ fn restore_binding(name: &str, folder: &Path, run: &str) -> Result<String, Strin
   let state = fs::read(folder.join("state.toml")).map_err(|error| format!("cannot read {}: {}", folder.display(), error))?;
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let digest: String = sha2::Sha256::digest(&state).iter().map(|byte| format!("{:02x}", byte)).collect();
-  Ok(hash_fields(&[String::from("restore"), project, String::from(name), String::from(run), folder.display().to_string(), digest]))
+  Ok(pin::hash_fields(&[String::from("restore"), project, String::from(name), String::from(run), folder.display().to_string(), digest]))
 }
 
 fn refuse_started(name: &str) -> Result<(), String> {
-  if Path::new(&state_path(name)).exists() {
+  if Path::new(&store::state_path(name)).exists() {
     return Err(format!("{} is started; drop or finish it before restoring a run", name));
   }
   Ok(())
@@ -57,45 +61,45 @@ fn refuse_started(name: &str) -> Result<(), String> {
 // Files a restore request for the user, who alone brings back passed work they dropped.
 pub(crate) fn request_restore(name: &str, run: Option<&str>) -> Outcome {
   let (folder, kept) = kept_run(name, run)?;
-  let _lock = lock()?;
+  let _lock = store::lock()?;
   refuse_started(name)?;
   let binding = restore_binding(name, &folder, &kept.run)?;
-  publish_restore_key(name, &binding, &kept.run, &folder.display().to_string())?;
+  keys::publish_restore_key(name, &binding, &kept.run, &folder.display().to_string())?;
   println!("restore of {} run {} waits for the user", name, kept.run);
-  print_lines(hint_lines("the user restores it with the window's Restore or leaves it with Leave", &[]));
+  print::print_lines(print::hint_lines("the user restores it with the window's Restore or leaves it with Leave", &[]));
   Ok(3)
 }
 
 // The user's press on a restore request: Restore copies the kept state and history back, Leave restores nothing.
 pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Outcome {
-  let _lock = lock()?;
-  let (run, folder) = pending_restore(name).ok_or(String::from("stale"))?;
+  let _lock = store::lock()?;
+  let (run, folder) = keys::pending_restore(name).ok_or(String::from("stale"))?;
   let folder = PathBuf::from(folder);
   refuse_started(name).map_err(|_| String::from("stale"))?;
   let binding = restore_binding(name, &folder, &run).map_err(|_| String::from("stale"))?;
-  take_restore_key(name, hash, &binding)?;
+  keys::take_restore_key(name, hash, &binding)?;
   if !restore {
-    retire_restore_key(name);
+    keys::retire_restore_key(name);
     println!("left {} run {} kept", name, run);
     return Ok(0);
   }
   let history = folder.join("history.log");
   match fs::read(&history) {
-    Ok(bytes) => write_file(&history_path(name), &String::from_utf8_lossy(&bytes))?,
+    Ok(bytes) => store::write_file(&history::history_path(name), &String::from_utf8_lossy(&bytes))?,
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
     Err(error) => return Err(format!("cannot read {}: {}", history.display(), error)),
   }
   // The kept state is written through the store, so the state records this press and a cut-off recovery finds it done.
   let kept = folder.join("state.toml");
   let bytes = fs::read(&kept).map_err(|error| format!("cannot read {}: {}", kept.display(), error))?;
-  let body = unseal(Sealed::State, name, &bytes)?;
+  let body = sign::unseal(Sealed::State, name, &bytes)?;
   let state: State = toml::from_str(&body).map_err(|error| format!("{} is not valid: {}", kept.display(), error))?;
-  write_state(name, &state)?;
-  retire_restore_key(name);
-  if let Err(problem) = repair_keys(name, read_state(name)?) {
-    warn(problem);
+  store::write_state(name, &state)?;
+  keys::retire_restore_key(name);
+  if let Err(problem) = keys::repair_keys(name, store::read_state(name)?) {
+    warn::warn(problem);
   }
   println!("restored {} run {}", name, run);
-  print_lines(hint_lines("saga current prints the active step's goal and next step", &[]));
+  print::print_lines(print::hint_lines("saga current prints the active step's goal and next step", &[]));
   Ok(0)
 }

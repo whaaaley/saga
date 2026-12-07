@@ -1,3 +1,12 @@
+use crate::commands::{accept, advance, current, decide, decline, init, list, registry, resolve, shape, start, status, wait, window};
+use crate::format::lint;
+use crate::gates::outcome::Answer;
+use crate::gates::{drop, keys, park, restore, review};
+use crate::output::texts::IN_CHECK;
+use crate::output::warn::WARNINGS;
+use crate::output::{print, warn};
+use crate::state::store;
+use crate::state::types::STATE_FOLDER;
 use std::path::Path;
 use std::process::exit;
 
@@ -57,48 +66,6 @@ mod state {
   pub(crate) mod types;
 }
 
-pub(crate) use commands::accept::*;
-pub(crate) use commands::advance::*;
-pub(crate) use commands::current::*;
-pub(crate) use commands::decide::*;
-pub(crate) use commands::decline::*;
-pub(crate) use commands::init::*;
-pub(crate) use commands::list::*;
-pub(crate) use commands::registry::*;
-pub(crate) use commands::resolve::*;
-pub(crate) use commands::shape::*;
-pub(crate) use commands::start::*;
-pub(crate) use commands::status::*;
-pub(crate) use commands::wait::*;
-pub(crate) use commands::window::*;
-pub(crate) use format::include::*;
-pub(crate) use format::lint::*;
-pub(crate) use format::projects::*;
-pub(crate) use format::saga::*;
-pub(crate) use format::version::*;
-pub(crate) use gates::check::*;
-pub(crate) use gates::drop::*;
-pub(crate) use gates::keys::*;
-pub(crate) use gates::outcome::*;
-pub(crate) use gates::park::*;
-pub(crate) use gates::process::*;
-pub(crate) use gates::restore::*;
-pub(crate) use gates::review::*;
-pub(crate) use output::print::*;
-pub(crate) use output::texts::*;
-pub(crate) use output::warn::*;
-pub(crate) use progression::dropping::*;
-pub(crate) use progression::holding::*;
-pub(crate) use progression::passing::*;
-pub(crate) use progression::progress::*;
-pub(crate) use state::history::*;
-pub(crate) use state::runners::*;
-pub(crate) use state::store::*;
-pub(crate) use state::types::*;
-pub(crate) use trust::pin::*;
-pub(crate) use trust::request::*;
-pub(crate) use trust::sign::*;
-
 const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | decline [--saga <name>] [--step <n>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | park [--saga <name>] --reason <text> | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
@@ -112,15 +79,15 @@ fn main() {
   // The window and hooks read list and status, so their refusals stay one line.
   let is_read = matches!(words.as_slice(), ["window", ..] | ["list", ..] | ["status", ..]);
   let outcome = match words.as_slice() {
-    ["window", ..] => window(args[1..].to_vec()),
+    ["window", ..] => window::window(args[1..].to_vec()),
     // Copying the library needs no started saga, so it skips the layout check every other command runs first.
     ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(String::from(IN_CHECK)),
-    ["init"] => init(),
+    ["init"] => init::init(),
     ["init", ..] => Err(String::from(USAGE)),
     // Linting reads only the saga file, so it skips the layout check too.
-    ["lint", saga] => lint(saga),
+    ["lint", saga] => lint::lint(saga),
     ["lint", ..] => Err(String::from(USAGE)),
-    _ => refuse_old_layout().and_then(|()| run(words)),
+    _ => store::refuse_old_layout().and_then(|()| run(words)),
   };
 
   let code = match outcome {
@@ -128,7 +95,7 @@ fn main() {
     Err(message) => {
       eprintln!("saga: {}", message);
       if !is_read {
-        for line in hint_lines("run saga status to see every started saga and its steps", &[String::from("edit the state under .saga/state to get past a refusal")]) {
+        for line in print::hint_lines("run saga status to see every started saga and its steps", &[String::from("edit the state under .saga/state to get past a refusal")]) {
           eprintln!("{}", line);
         }
       }
@@ -136,9 +103,9 @@ fn main() {
     }
   };
   // Enrolling comes after the command's own output, so its one warning line never interrupts it.
-  let found_saga = !is_window && started().is_ok_and(|names| !names.is_empty());
-  if found_saga && let Err(problem) = enroll() {
-    warn(problem);
+  let found_saga = !is_window && store::started().is_ok_and(|names| !names.is_empty());
+  if found_saga && let Err(problem) = registry::enroll() {
+    warn::warn(problem);
   }
   for problem in WARNINGS.lock().map(|warnings| warnings.clone()).unwrap_or_default() {
     eprintln!("warning: {}", problem.replace('\n', " "));
@@ -160,43 +127,43 @@ fn run(words: Vec<&str>) -> Outcome {
   }
   // A press cut off midway finishes before any command reads the saga it acted on.
   if !matches!(words.as_slice(), ["decide", ..]) && std::env::var_os("SAGA_CHECK").is_none() {
-    finish_decisions();
+    decide::finish_decisions();
   }
   // A read runs the same upkeep as a write, so a cut-off drop finishes and every request is repaired before it shows.
   if !is_write && std::env::var_os("SAGA_CHECK").is_none() && Path::new(STATE_FOLDER).exists() {
-    let _ = lock();
+    let _ = store::lock();
   }
   match words.as_slice() {
-    ["start", "--force", saga] if bare => start(saga, true),
-    ["start", saga] if bare => start(saga, false),
-    ["decide", id, answer, "--key", key] if bare => decide(id, answer, key),
-    ["current"] => current(chosen),
-    ["advance"] => advance(chosen, None),
-    ["advance", "--step", number] => advance(chosen, Some(number)),
-    ["review"] => review(chosen, None),
-    ["review", "--step", number] => review(chosen, Some(number)),
-    ["unlock", id, "approve"] if bare => unlock(id, Answer::Approve),
-    ["unlock", id, "reject", text] if bare => unlock(id, Answer::Reject(text.to_string())),
-    ["unlock", id, "escalate", text] if bare => unlock(id, Answer::Escalate(text.to_string())),
-    ["unlock", id, "send-back"] if bare => unlock(id, Answer::SendBack),
-    ["status"] => status(chosen, false),
-    ["status", "--marks"] => status(chosen, true),
-    ["status", "--events-after", cursor] => events(chosen, cursor),
-    ["status", "--inputs"] => inputs(chosen),
-    ["list"] if bare => list(),
-    ["wait"] if bare => wait(),
-    ["park", "--reason", reason] => request_park(chosen, reason),
-    ["restore", name] => request_restore(name, None),
-    ["restore", "--run", run, name] => request_restore(name, Some(run)),
-    ["drop", flags @ ..] => drop_flags(chosen, flags).map_or_else(|| Err(String::from(USAGE)), drop_saga),
-    ["add", side, number, table] => add(chosen, side, number, table),
-    ["move", number, side, target] => move_entry(chosen, number, side, target),
-    ["label", number, text] => label(chosen, number, text),
-    ["resolve", number] => resolve_finding(chosen, None, number),
-    ["resolve", "--step", chapter, number] => resolve_finding(chosen, Some(chapter), number),
-    ["decline", number, reason] => decline_finding(chosen, None, number, reason),
-    ["decline", "--step", chapter, number, reason] => decline_finding(chosen, Some(chapter), number, reason),
-    ["accept"] => accept(chosen),
+    ["start", "--force", saga] if bare => start::start(saga, true),
+    ["start", saga] if bare => start::start(saga, false),
+    ["decide", id, answer, "--key", key] if bare => decide::decide(id, answer, key),
+    ["current"] => current::current(chosen),
+    ["advance"] => advance::advance(chosen, None),
+    ["advance", "--step", number] => advance::advance(chosen, Some(number)),
+    ["review"] => review::review(chosen, None),
+    ["review", "--step", number] => review::review(chosen, Some(number)),
+    ["unlock", id, "approve"] if bare => keys::unlock(id, Answer::Approve),
+    ["unlock", id, "reject", text] if bare => keys::unlock(id, Answer::Reject(text.to_string())),
+    ["unlock", id, "escalate", text] if bare => keys::unlock(id, Answer::Escalate(text.to_string())),
+    ["unlock", id, "send-back"] if bare => keys::unlock(id, Answer::SendBack),
+    ["status"] => status::status(chosen, false),
+    ["status", "--marks"] => status::status(chosen, true),
+    ["status", "--events-after", cursor] => status::events(chosen, cursor),
+    ["status", "--inputs"] => status::inputs(chosen),
+    ["list"] if bare => list::list(),
+    ["wait"] if bare => wait::wait(),
+    ["park", "--reason", reason] => park::request_park(chosen, reason),
+    ["restore", name] => restore::request_restore(name, None),
+    ["restore", "--run", run, name] => restore::request_restore(name, Some(run)),
+    ["drop", flags @ ..] => drop::drop_flags(chosen, flags).map_or_else(|| Err(String::from(USAGE)), drop::drop_saga),
+    ["add", side, number, table] => shape::add(chosen, side, number, table),
+    ["move", number, side, target] => shape::move_entry(chosen, number, side, target),
+    ["label", number, text] => shape::label(chosen, number, text),
+    ["resolve", number] => resolve::resolve_finding(chosen, None, number),
+    ["resolve", "--step", chapter, number] => resolve::resolve_finding(chosen, Some(chapter), number),
+    ["decline", number, reason] => decline::decline_finding(chosen, None, number, reason),
+    ["decline", "--step", chapter, number, reason] => decline::decline_finding(chosen, Some(chapter), number, reason),
+    ["accept"] => accept::accept(chosen),
     _ => Err(String::from(USAGE)),
   }
 }

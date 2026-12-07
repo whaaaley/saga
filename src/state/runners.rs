@@ -1,4 +1,9 @@
-use crate::{Identity, STATES, Sealed, alive, remove_present, sealed, stop_group, unseal, warn, write_file};
+use crate::gates::process;
+use crate::output::warn;
+use crate::state::store;
+use crate::state::types::{Identity, STATES};
+use crate::trust::sign;
+use crate::trust::sign::Sealed;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -18,21 +23,21 @@ pub(crate) fn runners_path(name: &str) -> String {
 fn read_runners(name: &str) -> Runners {
   let Ok(bytes) = fs::read(runners_path(name)) else { return Runners::default() };
   // An entry that fails its seal is never signalled, so a forged file stops no process.
-  unseal(Sealed::Runners, name, &bytes).ok().and_then(|body| toml::from_str(&body).ok()).unwrap_or_default()
+  sign::unseal(Sealed::Runners, name, &bytes).ok().and_then(|body| toml::from_str(&body).ok()).unwrap_or_default()
 }
 
 fn write_runners(name: &str, runners: &Runners) -> Result<(), String> {
   if runners.runner.is_empty() {
-    return remove_present(Path::new(&runners_path(name)));
+    return store::remove_present(Path::new(&runners_path(name)));
   }
   let text = toml::to_string(runners).map_err(|error| error.to_string())?;
-  write_file(&runners_path(name), &sealed(Sealed::Runners, name, &text)?)
+  store::write_file(&runners_path(name), &sign::sealed(Sealed::Runners, name, &text)?)
 }
 
 // Records a blocked runner before the state that owns it is written and before it is released.
 pub(crate) fn record_runner(name: &str, runner: &Identity) -> Result<(), String> {
   let mut runners = read_runners(name);
-  runners.runner.retain(alive);
+  runners.runner.retain(process::alive);
   runners.runner.push(runner.clone());
   write_runners(name, &runners)
 }
@@ -40,20 +45,20 @@ pub(crate) fn record_runner(name: &str, runner: &Identity) -> Result<(), String>
 // Takes the state lock's guard, so a removal never overwrites a runner another command records meanwhile.
 pub(crate) fn forget_runner(_guard: &fs::File, name: &str, pid: u32) {
   let mut runners = read_runners(name);
-  runners.runner.retain(|runner| runner.pid != pid && alive(runner));
+  runners.runner.retain(|runner| runner.pid != pid && process::alive(runner));
   if let Err(problem) = write_runners(name, &runners) {
-    warn(problem);
+    warn::warn(problem);
   }
 }
 
 pub(crate) fn has_live_runners(name: &str) -> bool {
-  read_runners(name).runner.iter().any(alive)
+  read_runners(name).runner.iter().any(process::alive)
 }
 
 // Stops every recorded runner still alive as the process it was, then removes the record.
 pub(crate) fn stop_runners(name: &str) {
-  for runner in read_runners(name).runner.iter().filter(|runner| alive(runner)) {
-    stop_group(runner.pid);
+  for runner in read_runners(name).runner.iter().filter(|runner| process::alive(runner)) {
+    process::stop_group(runner.pid);
   }
   let _ = fs::remove_file(runners_path(name));
 }

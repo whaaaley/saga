@@ -1,6 +1,6 @@
 // The card every dialog draws over the dimmed window, its content stacked inside.
 
-use crate::{BACKGROUND, LINE};
+use crate::style::{BACKGROUND, LINE};
 use gpui::{AnyElement, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, black, div, px, rgb};
 
 pub const DIALOG_WIDTH: f32 = 420.;

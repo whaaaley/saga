@@ -1,4 +1,5 @@
-use crate::{Chapter, Check, Entry, INCLUDE_DEPTH, SAGA_VERSION, Saga, SagaFile, Texts, WrittenCheck};
+use crate::format::saga::{Chapter, Check, Entry, INCLUDE_DEPTH, Saga, SagaFile, Texts, WrittenCheck};
+use crate::format::version::SAGA_VERSION;
 use std::fs;
 use std::path::{Path, PathBuf};
 

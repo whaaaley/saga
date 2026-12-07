@@ -1,4 +1,6 @@
-use crate::{Event, Lifecycle, STATE_FOLDER, Saga, State, lifecycle};
+use crate::format::saga::Saga;
+use crate::progression::progress;
+use crate::state::types::{Event, Lifecycle, STATE_FOLDER, State};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -118,7 +120,7 @@ pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<Str
       events.push(format!("{} {} passed: {}", kind, number, label));
     }
   }
-  if lifecycle(after) == Lifecycle::Complete {
+  if progress::lifecycle(after) == Lifecycle::Complete {
     events.push(String::from("Saga complete"));
   }
   events

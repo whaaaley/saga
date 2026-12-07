@@ -1,4 +1,6 @@
-use crate::{Active, Attempt, Entry, Finding, Held, Identity, Kept, Lifecycle, Passed, Rounds, Saga, State, Superseded, fingerprint, step_pins};
+use crate::format::saga::{Entry, Saga};
+use crate::state::types::{Active, Attempt, Finding, Held, Identity, Kept, Lifecycle, Passed, Rounds, State, Superseded};
+use crate::trust::pin;
 
 // The most entries active at once, the second opening only beside a review, so the work stays mostly in order.
 pub(crate) const PARALLEL_LIMIT: usize = 2;
@@ -169,7 +171,7 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
       return Err(format!("{} no longer holds the passed entry {}; restore it in {}", stored.saga, passed.id, stored.saga));
     };
     let count = saga.entries[entry].count;
-    let now = step_pins(saga, entry, count.min(passed.pins.len()));
+    let now = pin::step_pins(saga, entry, count.min(passed.pins.len()));
     if now == passed.pins && count == passed.pins.len() {
       continue;
     }
@@ -220,7 +222,7 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     if active.inner >= saga.entries[entry].count {
       return Err(format!("{} now ends before step {}", stored.saga, saga.entries[entry].first + active.inner + 1));
     }
-    if active.worked != fingerprint(saga, entry, active.inner + 1) {
+    if active.worked != pin::fingerprint(saga, entry, active.inner + 1) {
       return Err(format!("the active entry {} changed at or before its active step in {}; restore it", active.entry, stored.saga));
     }
   }
@@ -300,7 +302,7 @@ pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> St
     complete: false,
     entry: Some(saga.entries[entry].id.clone()),
     inner: Some(inner),
-    worked: Some(fingerprint(saga, entry, inner + 1)),
+    worked: Some(pin::fingerprint(saga, entry, inner + 1)),
     at: saga.entries[entry].first + inner,
     // A newly placed chapter is new work, so it never inherits the checkpoint of the chapter before it.
     checkpoint: None,
@@ -321,7 +323,7 @@ pub(crate) fn finish(state: State) -> State {
 pub(crate) fn passed_entry(saga: &Saga, entry: usize) -> Passed {
   Passed {
     id: saga.entries[entry].id.clone(),
-    pins: step_pins(saga, entry, saga.entries[entry].count),
+    pins: pin::step_pins(saga, entry, saga.entries[entry].count),
   }
 }
 
@@ -589,7 +591,7 @@ pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
   Active {
     entry: saga.entries[entry].id.clone(),
     inner,
-    worked: fingerprint(saga, entry, inner + 1),
+    worked: pin::fingerprint(saga, entry, inner + 1),
     failures: 0,
     rejected: 0,
     fixing: None,
