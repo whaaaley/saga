@@ -1,4 +1,5 @@
-use crate::parse::{Current, Label, Run, StepLabel, View};
+use crate::parse;
+use crate::parse::{Current, Label, Mark, Run, StepLabel, View};
 use crate::socket::Filed;
 use crate::tabs::SagaTab;
 use std::collections::HashMap;
@@ -6,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize) -> Vec<(String, String)> {
+pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<Mark>) -> Vec<(String, String)> {
   let Some(current) = current else {
     return vec![(String::from("state"), format!("complete: all {} chapters passed", total))];
   };
@@ -20,14 +21,20 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize) -> Vec<(Strin
   let labelled = |label: &'static str, lines: &'a [String]| lines.iter().map(move |line| (String::from(label), line.clone()));
   let mut rows: Vec<(String, String)> = labelled("held", &current.held).collect();
   rows.extend(labelled("blocked", &current.blocked));
-  // The gate row says what the gate waits on: the user's sign-off, a running review or check, or the check itself.
+  // The gate row is keyed by the gate's kind and says only where it stands: the user's sign-off, a running review or
+  // check, a rejected round, a review waiting to start, or the check itself.
+  let check = current.check.strip_prefix("command ").unwrap_or(&current.check);
   let waiting = match current.running.as_deref() {
     _ if !current.held.is_empty() => String::from("held for your sign-off, accept or reject"),
     Some("review") => String::from("reviewing, the reviewer holds the unlock"),
-    Some(_) => format!("checking: {}", current.check),
-    None => current.check.clone(),
+    Some(_) => format!("checking: {}", check),
+    None if mark == Some(Mark::Review) && !current.open.is_empty() => {
+      format!("round {} rejected, {} findings open", current.round.saturating_sub(1).max(1), current.open.len())
+    }
+    None if mark == Some(Mark::Review) => String::from("waiting, saga review hands it to the reviewer"),
+    None => String::from(check),
   };
-  rows.push((String::from("gate"), waiting));
+  rows.push((String::from(mark.map_or("gate", parse::mark_word)), waiting));
   rows.extend(labelled("finding", &current.open));
   rows.push((String::from("next"), current.next.clone()));
   rows.extend(labelled("also active", &current.others));
@@ -662,7 +669,7 @@ mod tests {
 
   #[test]
   fn a_held_band_lists_each_blocked_line_after_the_held_ones() {
-    let rows = band(parse::parse_current("Deps: held\nheld: 1. Work a (by user)\nblocked: 2. Work b (needs 1)\nnext: stop\n").as_ref(), 2);
+    let rows = band(parse::parse_current("Deps: held\nheld: 1. Work a (by user)\nblocked: 2. Work b (needs 1)\nnext: stop\n").as_ref(), 2, Some(Mark::User));
 
     let labels: Vec<&str> = rows.iter().map(|(label, _)| label.as_str()).collect();
     assert_eq!(labels[..2], ["held", "blocked"], "{:?}", rows);
@@ -671,7 +678,7 @@ mod tests {
 
   #[test]
   fn a_held_band_shows_the_held_lines_and_the_next_line() {
-    let rows = band(parse::parse_current(HELD_CURRENT).as_ref(), 2);
+    let rows = band(parse::parse_current(HELD_CURRENT).as_ref(), 2, Some(Mark::User));
 
     assert!(rows.iter().any(|(_, value)| value.contains("Show the user (by user)")), "{:?}", rows);
     assert!(rows.iter().any(|(_, value)| value == "tell the user these chapters wait on them, then stop"), "{:?}", rows);
@@ -738,7 +745,7 @@ mod tests {
   fn a_waiting_sagas_band_says_it_waits_for_begin_with_no_gate() {
     let View::Saga { current, .. } = waiting_view() else { panic!("no saga view") };
 
-    let rows = band(current.as_deref(), 1);
+    let rows = band(current.as_deref(), 1, None);
 
     let expected = vec![
       (String::from("begin"), String::from("the saga waits for you to begin it; nothing runs until then")),
@@ -789,7 +796,7 @@ mod tests {
 
   #[test]
   fn the_band_once_complete_states_it() {
-    assert_eq!(band(None, 12), vec![(String::from("state"), "complete: all 12 chapters passed".to_string())]);
+    assert_eq!(band(None, 12, None), vec![(String::from("state"), "complete: all 12 chapters passed".to_string())]);
   }
 
   #[test]

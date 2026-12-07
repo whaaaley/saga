@@ -39,6 +39,14 @@ pub(crate) enum Mark {
   User,
 }
 
+pub(crate) fn mark_word(mark: Mark) -> &'static str {
+  match mark {
+    Mark::Check => "command gate",
+    Mark::Review => "agent review gate",
+    Mark::User => "user gate",
+  }
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum StepLabel {
   Done,
@@ -708,7 +716,7 @@ mod tests {
     assert_eq!(current.goal, "Work a");
     assert_eq!(current.next, "wait for it");
     assert_eq!(current.others, vec![String::from("2. Work b")]);
-    assert_eq!(sign_off::band(Some(&current), 2).last(), Some(&(String::from("also active"), String::from("2. Work b"))));
+    assert_eq!(sign_off::band(Some(&current), 2, None).last(), Some(&(String::from("also active"), String::from("2. Work b"))));
   }
 
   #[test]
@@ -1101,22 +1109,22 @@ mod tests {
   }
 
   #[test]
-  fn the_band_shows_the_gate_then_next() {
+  fn the_band_keys_a_review_gate_by_its_kind_and_waits_before_any_review() {
     let current = parse_current(ON_2);
 
-    let expected = vec![(String::from("gate"), "an approving unlock from its opener".to_string()), (String::from("next"), "ask".to_string())];
-    assert_eq!(sign_off::band(current.as_ref(), 3), expected);
+    let expected = vec![(String::from("agent review gate"), "waiting, saga review hands it to the reviewer".to_string()), (String::from("next"), "ask".to_string())];
+    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Review)), expected);
   }
 
   #[test]
-  fn the_band_lists_only_the_open_findings_between_gate_and_next() {
+  fn the_band_names_a_rejected_round_and_lists_only_its_open_findings() {
     let findings = ["finding: 1. No comma test (resolved)", "finding: 2. Exit code only (open)", "finding: 3. Index order (open)"];
-    let current = parse_current(&format!("{}{}\n", ON_2, findings.join("\n")));
+    let current = parse_current(&format!("{}{}\n", ON_2.replace("goal: ", "round: 2\ngoal: "), findings.join("\n")));
 
     assert_eq!(
-      sign_off::band(current.as_ref(), 3),
+      sign_off::band(current.as_ref(), 3, Some(Mark::Review)),
       vec![
-        (String::from("gate"), "an approving unlock from its opener".to_string()),
+        (String::from("agent review gate"), "round 1 rejected, 2 findings open".to_string()),
         (String::from("finding"), "2. Exit code only".to_string()),
         (String::from("finding"), "3. Index order".to_string()),
         (String::from("next"), "ask".to_string()),
@@ -1125,31 +1133,47 @@ mod tests {
   }
 
   #[test]
+  fn the_band_waits_again_once_every_finding_of_a_rejection_is_resolved() {
+    let current = parse_current(&format!("{}finding: 1. No comma test (resolved)\n", ON_2.replace("goal: ", "round: 2\ngoal: ")));
+
+    let expected = vec![(String::from("agent review gate"), "waiting, saga review hands it to the reviewer".to_string()), (String::from("next"), "ask".to_string())];
+    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Review)), expected);
+  }
+
+  #[test]
   fn the_band_names_a_running_review_as_held_by_the_reviewer() {
     let current = parse_current(&ON_2.replace("goal: ", "running: review\ngoal: "));
 
-    let expected = vec![(String::from("gate"), "reviewing, the reviewer holds the unlock".to_string()), (String::from("next"), "ask".to_string())];
-    assert_eq!(sign_off::band(current.as_ref(), 3), expected);
+    let expected = vec![(String::from("agent review gate"), "reviewing, the reviewer holds the unlock".to_string()), (String::from("next"), "ask".to_string())];
+    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Review)), expected);
+  }
+
+  #[test]
+  fn the_band_keys_a_command_gate_by_its_kind_and_names_only_its_check() {
+    let current = parse_current(&ON_3.replace("check: file a.txt", "check: command `scripts/check lint` must pass"));
+
+    let expected = vec![(String::from("command gate"), "`scripts/check lint` must pass".to_string()), (String::from("next"), "work".to_string())];
+    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Check)), expected);
   }
 
   #[test]
   fn the_band_names_a_running_check_as_checking() {
     let current = parse_current(&ON_3.replace("goal: ", "running: check\ngoal: "));
 
-    let expected = vec![(String::from("gate"), "checking: file a.txt".to_string()), (String::from("next"), "work".to_string())];
-    assert_eq!(sign_off::band(current.as_ref(), 3), expected);
+    let expected = vec![(String::from("command gate"), "checking: file a.txt".to_string()), (String::from("next"), "work".to_string())];
+    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Check)), expected);
   }
 
   #[test]
-  fn the_band_names_a_held_saga_as_waiting_on_the_users_sign_off() {
+  fn the_band_keys_a_held_saga_as_a_user_gate_waiting_on_the_users_sign_off() {
     let current = parse_current("Saga: held\nheld: 2. Review it (by user)\nnext: tell the user\n");
 
     let expected = vec![
       (String::from("held"), "2. Review it (by user)".to_string()),
-      (String::from("gate"), "held for your sign-off, accept or reject".to_string()),
+      (String::from("user gate"), "held for your sign-off, accept or reject".to_string()),
       (String::from("next"), "tell the user".to_string()),
     ];
-    assert_eq!(sign_off::band(current.as_ref(), 3), expected);
+    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::User)), expected);
   }
 
   #[test]
