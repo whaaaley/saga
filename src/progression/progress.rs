@@ -216,6 +216,23 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
 
   for (place, entry) in saga.entries.iter().enumerate() {
     let open = is_worked_past(&stored, &entry.id) || is_active(&stored, &entry.id);
+    // Written needs cannot hide untouched work inserted before an entry already opened. Entries already being
+    // worked, or set aside for the user, keep the parallel and held-work scheduling they opened under.
+    if open && entry.written && !entry.needs.is_empty() {
+      let skipped: Vec<&str> = saga.entries[..place]
+        .iter()
+        .filter(|earlier| !is_worked_past(&stored, &earlier.id) && !is_active(&stored, &earlier.id) && !is_paused(&stored, &earlier.id) && !is_dropped(&stored, &earlier.id) && !stored.parked.contains(&earlier.id))
+        .map(|earlier| earlier.id.as_str())
+        .collect();
+      if !skipped.is_empty() {
+        return Err(format!(
+          "entry {} needs {}, but opens ahead of earlier unfinished entries {}; put it after their work",
+          entry.id,
+          entry.needs.join(", "),
+          skipped.join(", ")
+        ));
+      }
+    }
     let Some(problem) = unmet(saga, &stored, place).filter(|_| open) else { continue };
     // An implicit need is only the file's order, so a passed entry put after unfinished work is a reorder to undo.
     let reordered = !entry.written && is_worked_past(&stored, &entry.id);
