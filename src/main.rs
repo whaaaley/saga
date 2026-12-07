@@ -1,4 +1,4 @@
-use crate::commands::{accept, advance, build, current, decide, decline, init, list, registry, resolve, shape, start, status, wait, window};
+use crate::commands::{accept, advance, current, decide, decline, init, list, registry, resolve, shape, start, status, wait, window};
 use crate::format::lint;
 use crate::gates::outcome::Answer;
 use crate::gates::{drop, keys, park, restore, review};
@@ -13,7 +13,6 @@ use std::process::exit;
 mod commands {
   pub(crate) mod accept;
   pub(crate) mod advance;
-  pub(crate) mod build;
   pub(crate) mod current;
   pub(crate) mod decide;
   pub(crate) mod decline;
@@ -40,6 +39,7 @@ mod trust {
   pub(crate) mod sign;
 }
 mod gates {
+  pub(crate) mod build;
   pub(crate) mod check;
   pub(crate) mod drop;
   pub(crate) mod keys;
@@ -48,6 +48,7 @@ mod gates {
   pub(crate) mod process;
   pub(crate) mod restore;
   pub(crate) mod review;
+  pub(crate) mod router;
 }
 mod output {
   pub(crate) mod print;
@@ -67,7 +68,7 @@ mod state {
   pub(crate) mod types;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | build [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | decline [--saga <name>] [--step <n>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | park [--saga <name>] --reason <text> | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | decline [--saga <name>] [--step <n>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | park [--saga <name>] --reason <text> | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -141,8 +142,6 @@ fn run(words: Vec<&str>) -> Outcome {
     ["current"] => current::current(chosen),
     ["advance"] => advance::advance(chosen, None),
     ["advance", "--step", number] => advance::advance(chosen, Some(number)),
-    ["build"] => build::build(chosen, None),
-    ["build", "--step", number] => build::build(chosen, Some(number)),
     ["review"] => review::review(chosen, None),
     ["review", "--step", number] => review::review(chosen, Some(number)),
     ["unlock", id, "approve"] if bare => keys::unlock(id, Answer::Approve),

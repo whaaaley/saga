@@ -4,9 +4,9 @@ name = "Refactor edit"
 [[step]]
 goal = "Refactor the saga file the list's saga line names, as the list states, keeping every step's intent, until saga lint reports no weak check in it"
 # Why: a refactor that leaves a check an empty file would pass makes the saga weaker, not better.
-check = { kind = "command", run = "test \"$(sed -n 's/^saga: //p' .saga/saga-refactor.md)\" -nt \"$SAGA_STATE\" && saga lint \"$(sed -n 's/^saga: //p' .saga/saga-refactor.md)\"" }
+check = { gate = "command_succeed", run = "test \"$(sed -n 's/^saga: //p' .saga/saga-refactor.md)\" -nt \"$SAGA_STATE\" && saga lint \"$(sed -n 's/^saga: //p' .saga/saga-refactor.md)\"" }
 
 [[step]]
 goal = "Review the refactored saga file with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
 # Why: a second reader confirms the edit does what the list said.
-check = { kind = "agent" }
+check = { gate = "agent_review" }

@@ -1,7 +1,7 @@
 use crate::Outcome;
 use crate::commands::status;
 use crate::format::include;
-use crate::format::saga::{Check, Expect};
+use crate::format::saga::Check;
 use crate::output::print;
 use crate::state::store;
 
@@ -38,8 +38,9 @@ pub(crate) fn lint(name: &str) -> Outcome {
 // Why a check holds for an empty or untouched file, with a stronger one, or none when it does not.
 pub(crate) fn weakness(check: &Check) -> Option<String> {
   match check {
-    Check::File { path } => Some(format!("an empty file at {} passes; check what it must hold, such as grep -q '<text>' {}", path, path)),
-    Check::Command { run, expect: Expect::Pass, output } => {
+    Check::Exists { path } => Some(format!("an empty file at {} passes; check what it must hold, such as grep -q '<text>' {}", path, path)),
+    // A negated check inverts what an empty file gives, so it is never weak.
+    Check::Command { run, output } | Check::Build { run, output } if !run.trim_start().starts_with('!') => {
       if let Some(path) = freshness_path(run) {
         return Some(format!("touching {} passes; check what was written, such as grep -q '<text>' {} beside the -nt test", path, path));
       }

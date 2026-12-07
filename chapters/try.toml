@@ -4,4 +4,4 @@ name = "Try"
 [[step]]
 goal = "Run saga advance to hold this step for the user's sign-off, then try every new feature for real with the user"
 # Why: only the user can say the release does what they asked, so the user signs it off.
-check = { kind = "user" }
+check = { gate = "user_review" }

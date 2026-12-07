@@ -1,8 +1,7 @@
-use crate::format::saga::{Check, Expect, Saga};
+use crate::format::saga::{Check, Saga};
 use crate::gates;
 use crate::gates::keys;
 use crate::gates::outcome::{Answer, Applied};
-use crate::output::print;
 use crate::progression::{holding, passing, progress};
 use crate::state::store;
 use crate::state::types::State;
@@ -25,14 +24,15 @@ pub(crate) const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_s
 // A check's runner, started blocked so nothing runs before the attempt that owns it is written.
 pub(crate) enum Launched {
   Command { child: std::process::Child },
-  File,
+  // A file gate runs nothing, so it carries the work checkpoint a `file_updated` gate compares against.
+  Path { checkpoint: String },
 }
 
 impl Launched {
   pub(crate) fn pid(&self) -> Option<u32> {
     match self {
       Launched::Command { child } => Some(child.id()),
-      Launched::File => None,
+      Launched::Path { .. } => None,
     }
   }
 }
@@ -42,7 +42,9 @@ impl Launched {
 // with SAGA_CHECK set so the check cannot change a saga, and SAGA_STATE naming the work checkpoint.
 pub(crate) fn launch(check: &Check, checkpoint: &str) -> Result<Launched, String> {
   use std::os::unix::process::CommandExt;
-  let Check::Command { run, output, .. } = check else { return Ok(Launched::File) };
+  let (Check::Command { run, output } | Check::Build { run, output }) = check else {
+    return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
+  };
   let mut command = Command::new("sh");
   command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\" < /dev/null").as_str(), "sh", run]).process_group(0).stdin(Stdio::piped());
   command.env("SAGA_CHECK", "1").env("SAGA_STATE", checkpoint);
@@ -53,16 +55,24 @@ pub(crate) fn launch(check: &Check, checkpoint: &str) -> Result<Launched, String
   Ok(Launched::Command { child })
 }
 
+// Stops a check's runner without releasing it, so a check whose attempt is gone runs nothing.
+pub(crate) fn discard(launched: Launched) {
+  if let Launched::Command { mut child } = launched {
+    gates::process::stop_group(child.id());
+    let _ = child.wait();
+  }
+}
+
 // Releases a check's runner and waits for it within CHECK_TIMEOUT, then answers its key with the result: approve on
-// the result the check expects, reject with the reason otherwise, and `check timed out` on a stopped check.
+// an exit of 0, reject with the reason otherwise, and `check timed out` on a stopped check.
 pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
   use std::io::{Read, Write};
-  let (Launched::Command { mut child }, Check::Command { run, expect, output }) = (launched, check) else {
-    return match check {
-      Check::File { path } if Path::new(path).is_file() => Answer::Approve,
-      Check::File { path } => Answer::Reject(format!("{} is not a file", path)),
-      _ => Answer::Reject(String::from("this step has no check saga runs")),
-    };
+  let (mut child, run, output) = match (launched, check) {
+    (Launched::Command { child }, Check::Command { run, output } | Check::Build { run, output }) => (child, run, output),
+    (Launched::Path { .. }, Check::Exists { path }) if Path::new(path).is_file() => return Answer::Approve,
+    (Launched::Path { .. }, Check::Exists { path }) => return Answer::Reject(format!("{} is not a file", path)),
+    (Launched::Path { checkpoint }, Check::Updated { path }) => return updated_answer(path, &checkpoint),
+    _ => return Answer::Reject(String::from("this step has no check saga runs")),
   };
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(RELEASE);
@@ -97,8 +107,8 @@ pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
     Some(_) => return Answer::Reject(format!("could not read the output of `{}`", run)),
   };
   let Some(status) = status else { return Answer::Reject(String::from("check timed out")) };
-  let met = check_met(Some(status.success()), expect);
-  let exited = format!("`{}` exited with {}, expected {}", run, status, print::describe_expect(expect));
+  let met = status.success();
+  let exited = format!("`{}` exited with {}, expected 0", run, status);
   let (Some(wanted), Some(printed)) = (output, printed) else {
     return if met { Answer::Approve } else { Answer::Reject(exited) };
   };
@@ -111,12 +121,23 @@ pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
   if actual == wanted { Answer::Approve } else { Answer::Reject(format!("`{}` printed other output\n{}", run, compared)) }
 }
 
-// Whether a check's exit meets its expect, where a check that never exited, as one timed out, never does.
-pub(crate) fn check_met(success: Option<bool>, expect: &Expect) -> bool {
-  match (success, expect) {
-    (None, _) => false,
-    (Some(passed), Expect::Pass) => passed,
-    (Some(passed), Expect::Fail) => !passed,
+// A `file_updated` gate opens on a file, or a file in a folder when `path` ends in `/`, that holds bytes and was
+// written after the step's work checkpoint.
+fn updated_answer(path: &str, checkpoint: &str) -> Answer {
+  let Ok(since) = std::fs::metadata(checkpoint).and_then(|found| found.modified()) else {
+    return Answer::Reject(format!("cannot read the step's checkpoint {}", checkpoint));
+  };
+  let fresh = |found: &std::fs::Metadata| found.is_file() && found.len() > 0 && found.modified().is_ok_and(|written| written > since);
+  if let Some(folder) = path.strip_suffix('/') {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let written = entries.filter_map(|entry| entry.metadata().ok()).any(|found| fresh(&found));
+    return if written { Answer::Approve } else { Answer::Reject(format!("no file in {} holds anything written this step", path)) };
+  }
+  match std::fs::metadata(path) {
+    Ok(found) if fresh(&found) => Answer::Approve,
+    Ok(found) if found.is_file() && found.len() == 0 => Answer::Reject(format!("{} is empty", path)),
+    Ok(_) => Answer::Reject(format!("{} was not written this step", path)),
+    Err(_) => Answer::Reject(format!("{} is not a file", path)),
   }
 }
 
@@ -168,24 +189,6 @@ pub(crate) fn check_run(name: &str, run: Option<&str>) -> Result<(), String> {
 mod tests {
   use super::*;
   use std::time::Duration;
-
-  #[test]
-  fn a_check_that_ran_meets_the_exit_it_expects() {
-    assert!(check_met(Some(true), &Expect::Pass));
-    assert!(check_met(Some(false), &Expect::Fail));
-  }
-
-  #[test]
-  fn a_check_that_ran_misses_the_exit_it_does_not_expect() {
-    assert!(!check_met(Some(false), &Expect::Pass));
-    assert!(!check_met(Some(true), &Expect::Fail));
-  }
-
-  #[test]
-  fn a_check_that_never_finished_meets_no_expectation_not_even_fail() {
-    assert!(!check_met(None, &Expect::Pass));
-    assert!(!check_met(None, &Expect::Fail));
-  }
 
   #[test]
   fn a_deadline_is_past_once_the_limit_has_elapsed() {

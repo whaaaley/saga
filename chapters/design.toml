@@ -4,9 +4,9 @@ name = "Design"
 [[step]]
 goal = "Draw the change in pen into .saga/design/, one frame per state the user will see, and update the user flows and agent flows in PLAN.md for every change a user or an agent sees"
 # Why: the design is drawn before any code, so the user judges what they will see.
-check = { kind = "command", run = "test -n \"$(find .saga/design -newer \"$SAGA_STATE\" -type f -size +0 -print -quit)\"" }
+check = { gate = "command_succeed", run = "test -n \"$(find .saga/design -newer \"$SAGA_STATE\" -type f -size +0 -print -quit)\"" }
 
 [[step]]
 goal = "Show the user the design, then run saga advance"
 # Why: the user decides the design is what they want before it is built.
-check = { kind = "user" }
+check = { gate = "user_review" }

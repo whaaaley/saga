@@ -4,9 +4,9 @@ name = "Untangle plan"
 [[step]]
 goal = "Plan the split into .saga/untangle.md: one commit per feature or fix in the order each builds on the last, a dependency before the code that uses it, each a heading `## <n>. <subject>` followed by a `files:` line naming every file it carries, a shared file named with the part of it this commit takes"
 # Why: the split is planned commit by commit before anything is replayed.
-check = { kind = "command", run = "test .saga/untangle.md -nt $SAGA_STATE && awk '/^## / { if (want || $0 !~ /^## [0-9]+\\. [^ ]/ || $2 != (n + 1) \".\") bad = 1; n++; want = 1; next } /^files: / { if (!want || $0 !~ /^files: [^ ]/) bad = 1; want = 0 } END { exit (bad || want || n == 0) }' .saga/untangle.md" }
+check = { gate = "command_succeed", run = "test .saga/untangle.md -nt $SAGA_STATE && awk '/^## / { if (want || $0 !~ /^## [0-9]+\\. [^ ]/ || $2 != (n + 1) \".\") bad = 1; n++; want = 1; next } /^files: / { if (!want || $0 !~ /^files: [^ ]/) bad = 1; want = 0 } END { exit (bad || want || n == 0) }' .saga/untangle.md" }
 
 [[step]]
 goal = "Review the split plan with the reviewer agent, fixing each finding it returns and marking it with saga resolve, until it comes back clean, each planned commit one feature or fix that builds on its own"
 # Why: a second reader catches a planned commit that would not build on its own.
-check = { kind = "agent" }
+check = { gate = "agent_review" }

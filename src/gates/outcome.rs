@@ -42,7 +42,7 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
   let launched = check::launch(check, &checkpoint)?;
   let runner = match &launched {
     Launched::Command { child } => process::identity(child.id()),
-    Launched::File => None,
+    Launched::Path { .. } => None,
   };
   if let Some(runner) = &runner {
     runners::record_runner(name, runner)?;
@@ -71,7 +71,7 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
       detached.push(attempt);
       State { attempts: number, detached, ..state }
     }
-    Gate::Check | Gate::Review => State {
+    Gate::Check | Gate::Build | Gate::Review => State {
       attempts: number,
       running: Some(attempt),
       ..state
@@ -108,7 +108,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
   // A retry stands while its hold does, and a check or review while its entry is active; displacement ends either.
   let standing_active = match attempt.gate {
     Gate::Retry => settled.held.iter().any(|held| held.id == attempt.entry && held.inner == attempt.inner),
-    Gate::Check | Gate::Review => progress::is_active(&settled, &attempt.entry),
+    Gate::Check | Gate::Build | Gate::Review => progress::is_active(&settled, &attempt.entry),
   };
   if !standing_active {
     return cancel(name, cleared, &attempt, hashes);
@@ -120,7 +120,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
   }
   let number = attempt.number;
   let (state, outcome, events, code, waiter, keyless) = match attempt.gate {
-    Gate::Check => check::check_outcome(name, &saga, state, answer, review::round_cap()?)?,
+    Gate::Check | Gate::Build => check::check_outcome(name, &saga, state, answer, review::round_cap()?)?,
     Gate::Review => review::review_outcome(name, &saga, state, answer, review::round_cap()?)?,
     Gate::Retry => retry_outcome(name, &saga, state, &attempt, answer)?,
   };
@@ -311,6 +311,7 @@ pub(crate) fn acknowledge(name: &str, receipt: &Receipt) -> Result<(), String> {
 pub(crate) fn gate_word(gate: Gate) -> &'static str {
   match gate {
     Gate::Check | Gate::Retry => "check",
+    Gate::Build => "build",
     Gate::Review => "review",
   }
 }
