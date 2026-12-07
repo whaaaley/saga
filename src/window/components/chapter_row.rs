@@ -8,7 +8,7 @@ use crate::list_rows::ListRow;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style::{AMBER, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
-use gpui::{AnyElement, Div, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, StyledText, Transformation, div, percentage, px, rgb, svg};
+use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 
 const DETAIL_INDENT: f32 = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
@@ -157,22 +157,17 @@ const SMALL_TEXT: f32 = 12.;
 // drops by that much to share the row's baseline.
 const SMALL_DROP: f32 = (14. - SMALL_TEXT) * 0.363;
 
+// The gate label's color at timer step `step`: gray at rest, pulsing to white with the bar while its process runs.
+fn gate_label_color(running: bool, step: u64) -> Rgba {
+  let level = if running { animation::pulse_level(step) } else { 0. };
+  rgb(MUTED).blend(Rgba { a: level, ..rgb(0xffffff) })
+}
+
 // A row's mark with its word beside it, in a column wide enough for either word so every mark lines up.
-// `running` walks a shine along the word while the gate's check or reviewer runs.
 fn mark_column(mark: Option<Mark>, running: bool) -> AnyElement {
   let word = mark.map(mark_word).unwrap_or_default();
-  let step = animation::animation_step();
-  let lit = word.char_indices().filter(|_| running).map(|(index, letter)| {
-    let level = animation::shine_level(step, index, word.len());
-    let color = rgb(MUTED).blend(Rgba { a: level, ..rgb(0xffffff) });
-    let style = HighlightStyle {
-      color: Some(color.into()),
-      ..HighlightStyle::default()
-    };
-    (index..index + letter.len_utf8(), style)
-  });
-  let text = StyledText::new(word).with_highlights(lit.collect::<Vec<_>>());
-  let label = div().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(text);
+  let color = gate_label_color(running, animation::animation_step());
+  let label = div().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(color).child(word);
   div()
     .flex_none()
     .w(px(MARK_COLUMN))
@@ -267,6 +262,21 @@ fn highlighted(label: &Label) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_gate_label_rests_gray_while_nothing_runs() {
+    assert_eq!(gate_label_color(false, animation::PULSE_STEPS / 2), rgb(MUTED));
+  }
+
+  #[test]
+  fn a_running_gate_label_starts_its_pulse_gray() {
+    assert_eq!(gate_label_color(true, 0), rgb(MUTED));
+  }
+
+  #[test]
+  fn a_running_gate_label_is_white_at_the_top_of_its_pulse() {
+    assert_eq!(gate_label_color(true, animation::PULSE_STEPS / 2), rgb(0xffffff));
+  }
 
   #[test]
   fn the_active_row_is_highlighted() {
