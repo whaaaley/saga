@@ -9988,6 +9988,75 @@ mod needs {
     use super::*;
 
     #[test]
+    fn commands_refuse_an_explicit_need_that_skips_earlier_unfinished_entries() {
+      let commands: &[&[&str]] = &[
+        &["current"],
+        &["status"],
+        &["advance"],
+        &["review"],
+        &["label", "4", "Renamed"],
+        &["add", "--after", "4", r#"{ goal = "Extra", check = { gate = "file_exists", path = "extra" } }"#],
+        &["move", "2", "--after", "3"],
+      ];
+      for args in commands {
+        let project = started(&[entry("a", None, FILE), entry("b", Some(r#"["a"]"#), FILE), entry("c", None, FILE), entry("d", None, FILE)]);
+        let advanced = project.saga(&["advance"]);
+        assert_eq!(advanced.code, 0, "{}", advanced.text);
+        assert!(advanced.text.contains("goal: Work b\n"), "{}", advanced.text);
+        let edited = saga_of(&[entry("a", None, FILE), entry("c", None, FILE), entry("d", None, FILE), entry("b", Some(r#"["a"]"#), FILE)]);
+        project.write("sagas/deps.toml", &edited);
+        let state = project.read(".saga/state/deps.toml");
+
+        let run = project.saga(args);
+
+        assert_eq!(run.code, 2, "{:?}: {}", args, run.text);
+        let error = run.text.lines().next().unwrap_or_default();
+        assert!(error.starts_with("saga: entry b needs a"), "{:?}: {}", args, run.text);
+        let words: Vec<&str> = error.split(|character: char| !character.is_ascii_alphanumeric()).collect();
+        assert!(words.contains(&"c") && words.contains(&"d"), "{:?}: {}", args, run.text);
+        assert_eq!(project.read("sagas/deps.toml"), edited, "{:?}", args);
+        assert_eq!(project.read(".saga/state/deps.toml"), state, "{:?}", args);
+      }
+    }
+
+    #[test]
+    fn adding_before_an_active_entry_cannot_bypass_the_new_work_through_an_explicit_need() {
+      let project = started(&[entry("a", None, FILE), entry("b", Some(r#"["a"]"#), FILE)]);
+      let advanced = project.saga(&["advance"]);
+      assert_eq!(advanced.code, 0, "{}", advanced.text);
+      assert!(advanced.text.contains("goal: Work b\n"), "{}", advanced.text);
+      let before = project.read("sagas/deps.toml");
+      let state = project.read(".saga/state/deps.toml");
+
+      let added = project.saga(&["add", "--before", "2", r#"{ id = "inserted", goal = "New work", check = { gate = "file_exists", path = "new.txt" } }"#]);
+
+      assert_eq!(added.code, 2, "{}", added.text);
+      let error = added.text.lines().next().unwrap_or_default();
+      assert!(error.starts_with("saga: entry b needs a") && error.contains("inserted"), "{}", added.text);
+      assert_eq!(project.read("sagas/deps.toml"), before);
+      assert_eq!(project.read(".saga/state/deps.toml"), state);
+    }
+
+    #[test]
+    fn moving_before_an_active_entry_cannot_bypass_the_moved_work_through_an_explicit_need() {
+      let project = started(&[entry("a", None, FILE), entry("b", Some(r#"["a"]"#), FILE), entry("c", None, FILE)]);
+      let advanced = project.saga(&["advance"]);
+      assert_eq!(advanced.code, 0, "{}", advanced.text);
+      assert!(advanced.text.contains("goal: Work b\n"), "{}", advanced.text);
+      let before = project.read("sagas/deps.toml");
+      let state = project.read(".saga/state/deps.toml");
+
+      let moved = project.saga(&["move", "3", "--before", "2"]);
+
+      assert_eq!(moved.code, 2, "{}", moved.text);
+      let error = moved.text.lines().next().unwrap_or_default();
+      let words: Vec<&str> = error.split(|character: char| !character.is_ascii_alphanumeric()).collect();
+      assert!(error.starts_with("saga: entry b needs a") && words.contains(&"c"), "{}", moved.text);
+      assert_eq!(project.read("sagas/deps.toml"), before);
+      assert_eq!(project.read(".saga/state/deps.toml"), state);
+    }
+
+    #[test]
     fn adding_needs_a_running_saga_already_meets_needs_no_accept() {
       let project = started(&[entry("a", None, FILE), entry("b", None, FILE)]);
       project.saga(&["advance"]);
