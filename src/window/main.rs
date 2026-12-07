@@ -131,6 +131,8 @@ struct SagaWindow {
   pill: Option<Toward>,
   // The list item a placement centers in place of the active step, set by Tab and cleared once placed.
   placing_item: Option<usize>,
+  // Set by a click on a waiting toast, so the next frame glides the list to the shown saga's first held step.
+  gliding_held: bool,
   busy: Busy,
   polls_started: u64,
   // The saga executables to try, which the sign-off buttons run as the poll does.
@@ -183,6 +185,24 @@ impl SagaWindow {
       self.place = Some(false);
       self.save_layout();
     }
+    cx.notify();
+  }
+
+  // Shows the saga a waiting toast names, opening its tab again if it was closed, closes the toast, and glides the list to
+  // that saga's first held step once its rows are drawn.
+  fn jump_to_held(&mut self, id: u64, cx: &mut Context<Self>) {
+    let Some(tab) = self.toasts.showing.iter().find(|(shown, _, _)| *shown == id).and_then(|(_, toast, _)| toasts::jump_target(toast)).cloned() else {
+      return;
+    };
+    self.toasts.dismiss(id);
+    if self.tabs.tabs.get(self.tabs.shown) != Some(&tab) {
+      self.tabs = tabs::switched(&self.tabs, &tab);
+      self.layout.closed.retain(|(closed, _)| closed != &tab);
+      self.placing_item = None;
+      self.save_layout();
+    }
+    // The held step's glide is the only placement this click asks for, so an active-step placement never takes its place.
+    self.gliding_held = true;
     cx.notify();
   }
 
@@ -292,6 +312,14 @@ impl SagaWindow {
     let state = self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.states.get(tab));
     let rows: Vec<(usize, bool)> = state.map(|state| state.rows.iter().map(|(number, sign_off)| (*number, sign_off.reject.is_some())).collect()).unwrap_or_default();
     focus::drawn_pairs(&strip, header, &rows)
+  }
+
+  fn glide_to_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else { return };
+    self.revealing = false;
+    // With no step held by the time the tab shows, the list takes the placement the toast's glide stood in for.
+    let Some(index) = go_to::first_held(&status.chapters) else { return self.place_list(false, window, cx) };
+    self.reveal_step(status.chapters[index].number, window, cx);
   }
 
   // Centers step `number`'s buttons, the item the ring sits in, through the placement the active step takes, unless
@@ -507,6 +535,7 @@ impl SagaWindow {
           color,
           title: toast.title.clone(),
           body: toast.body.clone(),
+          jumps: toasts::jump_target(toast).is_some(),
         }
       })
       .collect();
@@ -517,7 +546,9 @@ impl SagaWindow {
         cx.notify();
       })
     });
-    components::toasts::toast_stack(cards, TOAST_TOP, on_dismiss)
+    let window = cx.entity();
+    let on_jump: Dismissed = Rc::new(move |id, _, cx| window.update(cx, |this, cx| this.jump_to_held(id, cx)));
+    components::toasts::toast_stack(cards, TOAST_TOP, on_dismiss, on_jump)
   }
 
   fn show_shortcuts(&mut self, showing: bool, cx: &mut Context<Self>) {
@@ -942,7 +973,11 @@ impl Render for SagaWindow {
     // A read that took the ringed button away takes the ring with it.
     self.ring = focus::ring_kept(&focus::focus_order(&self.focus_pairs()), self.ring.as_ref()).filter(|_| self.ring_stands());
     cx.on_next_frame(window, |this, _, cx| this.read_pill(cx));
-    if let Some(smooth) = self.place.take() {
+    // A waiting toast's glide to its held step outranks any placement queued with it, a resize's included, so only one runs.
+    let place = self.place.take();
+    if std::mem::take(&mut self.gliding_held) {
+      cx.on_next_frame(window, |this, window, cx| this.glide_to_held(window, cx));
+    } else if let Some(smooth) = place {
       cx.on_next_frame(window, move |this, window, cx| this.place_list(smooth, window, cx));
     }
     let mut shown = div()
@@ -1402,6 +1437,7 @@ fn main() {
           ring_bound: None,
           pill: None,
           placing_item: None,
+          gliding_held: false,
           busy: Busy::new(),
           polls_started: 0,
           notices: Notices::default(),

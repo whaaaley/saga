@@ -81,6 +81,11 @@ pub(crate) fn activity_toasts(before: &Notices, polls: &[ProjectPoll], shown: Op
   toasts
 }
 
+// The saga a click on the toast jumps to: only a waiting toast takes the click, to bring its held step into view.
+pub(crate) fn jump_target(toast: &Toast) -> Option<&SagaTab> {
+  toast.about.as_ref().filter(|_| toast.kind == ToastKind::Waiting)
+}
+
 // The toasts showing, newest first, each with when it showed.
 #[derive(Default)]
 pub(crate) struct Toasts {
@@ -415,5 +420,24 @@ mod tests {
     toasts.expire(shown + TOAST_FADE);
 
     assert_eq!((before_fade, toasts.showing.len()), (3, 0));
+  }
+
+  #[test]
+  fn a_click_on_a_waiting_toast_jumps_to_the_saga_it_names() {
+    let toast = Toast {
+      about: Some(tab("ship")),
+      ..of_kind(ToastKind::Waiting)
+    };
+
+    assert_eq!(jump_target(&toast), Some(&tab("ship")));
+  }
+
+  #[test]
+  fn a_click_on_any_other_toast_jumps_nowhere() {
+    for kind in [ToastKind::Outside, ToastKind::Failed, ToastKind::ChapterDone, ToastKind::SagaComplete] {
+      let toast = Toast { about: Some(tab("ship")), ..of_kind(kind) };
+
+      assert_eq!(jump_target(&toast), None);
+    }
   }
 }

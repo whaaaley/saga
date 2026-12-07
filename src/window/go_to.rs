@@ -18,6 +18,11 @@ pub(crate) fn pill_label(chapters: &[ChapterLine]) -> Option<String> {
   Some(format!("{} {}", named, chapter.number))
 }
 
+// The first held step, the one a waiting toast's click glides the list to so its Accept and Reject are in view.
+pub(crate) fn first_held(chapters: &[ChapterLine]) -> Option<usize> {
+  chapters.iter().position(|chapter| chapter.label == Label::Held)
+}
+
 // The first item the list shows, from its logical top: the item there, or none once the top sits past the last item, as
 // a bottom-aligned list rests before any scroll, when no row reports its bounds.
 pub(crate) fn first_shown(top_item: usize, items: usize) -> Option<usize> {
@@ -97,5 +102,19 @@ mod tests {
   fn an_unmeasured_row_points_by_its_item_against_the_first_shown() {
     assert_eq!(pill_toward(2, None, 400., Some(3)), Some(Toward::Up));
     assert_eq!(pill_toward(40, None, 400., Some(3)), Some(Toward::Down));
+  }
+
+  #[test]
+  fn a_waiting_toast_glides_to_the_first_held_step_even_with_a_step_active() {
+    let chapters = [numbered(1, Label::Passed), numbered(2, Label::Held), numbered(3, Label::Active), numbered(4, Label::Held)];
+
+    assert_eq!(first_held(&chapters), Some(1));
+  }
+
+  #[test]
+  fn a_saga_with_no_held_step_has_nothing_to_glide_to() {
+    let chapters = [numbered(1, Label::Passed), numbered(2, Label::Active)];
+
+    assert_eq!(first_held(&chapters), None);
   }
 }
