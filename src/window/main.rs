@@ -372,10 +372,17 @@ impl SagaWindow {
     let lazy = self.lazy.borrow();
     let view = lazy.scroll.view();
     let height = f32::from(view.size.height);
+    // A bottom-aligned list resting at its end reports no row's bounds, so a list taller than its view is anchored at the
+    // same offset, one view height back from its end, and the pill reads its rows next frame.
+    let resting = lazy.state.logical_scroll_top().item_ix >= lazy.rows.len();
+    if resting && lazy.state.max_offset_for_scrollbar().y > px(0.) {
+      lazy.state.scroll_by(-lazy.state.viewport_bounds().size.height);
+      cx.notify();
+    }
     let target = centered_index(&status.chapters).map(|index| row_of(&lazy.rows, index));
     let toward = target.filter(|_| height > 0.).and_then(|target| {
       let measured = lazy.scroll.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
-      go_to::pill_toward(target, measured, height, lazy.state.logical_scroll_top().item_ix)
+      go_to::pill_toward(target, measured, height, go_to::first_shown(lazy.state.logical_scroll_top().item_ix, lazy.rows.len()))
     });
     drop(lazy);
     if toward != self.pill {

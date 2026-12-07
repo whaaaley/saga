@@ -18,13 +18,19 @@ pub(crate) fn pill_label(chapters: &[ChapterLine]) -> Option<String> {
   Some(format!("{} {}", named, chapter.number))
 }
 
+// The first item the list shows, from its logical top: the item there, or none once the top sits past the last item, as
+// a bottom-aligned list rests before any scroll, when no row reports its bounds.
+pub(crate) fn first_shown(top_item: usize, items: usize) -> Option<usize> {
+  Some(top_item).filter(|&top| top < items)
+}
+
 // Which way the centered row lies while no part of it is in the view, from its top and height measured against the
 // view's top, or, before it is laid out, from its item against the first item shown; none while any of it shows.
-pub(crate) fn pill_toward(target: usize, measured: Option<(f32, f32)>, view_height: f32, first_shown: usize) -> Option<Toward> {
+pub(crate) fn pill_toward(target: usize, measured: Option<(f32, f32)>, view_height: f32, first_shown: Option<usize>) -> Option<Toward> {
   let above = match measured {
     Some((top, _)) if top < 0. => true,
     Some(_) => false,
-    None => target < first_shown,
+    None => target < first_shown?,
   };
   if let Some((top, height)) = measured
     && top + height > 0.
@@ -72,19 +78,24 @@ mod tests {
 
   #[test]
   fn a_row_with_any_part_in_the_view_shows_no_pill() {
-    assert_eq!(pill_toward(5, Some((-20., 30.)), 400., 3), None);
-    assert_eq!(pill_toward(5, Some((390., 30.)), 400., 3), None);
+    assert_eq!(pill_toward(5, Some((-20., 30.)), 400., Some(3)), None);
+    assert_eq!(pill_toward(5, Some((390., 30.)), 400., Some(3)), None);
   }
 
   #[test]
   fn a_measured_row_wholly_above_the_view_points_up_and_wholly_below_points_down() {
-    assert_eq!(pill_toward(5, Some((-30., 30.)), 400., 3), Some(Toward::Up));
-    assert_eq!(pill_toward(5, Some((400., 30.)), 400., 3), Some(Toward::Down));
+    assert_eq!(pill_toward(5, Some((-30., 30.)), 400., Some(3)), Some(Toward::Up));
+    assert_eq!(pill_toward(5, Some((400., 30.)), 400., Some(3)), Some(Toward::Down));
+  }
+
+  #[test]
+  fn an_unmeasured_row_of_a_list_resting_at_its_end_shows_no_pill() {
+    assert_eq!(pill_toward(0, None, 217., first_shown(1, 1)), None);
   }
 
   #[test]
   fn an_unmeasured_row_points_by_its_item_against_the_first_shown() {
-    assert_eq!(pill_toward(2, None, 400., 3), Some(Toward::Up));
-    assert_eq!(pill_toward(40, None, 400., 3), Some(Toward::Down));
+    assert_eq!(pill_toward(2, None, 400., Some(3)), Some(Toward::Up));
+    assert_eq!(pill_toward(40, None, 400., Some(3)), Some(Toward::Down));
   }
 }
