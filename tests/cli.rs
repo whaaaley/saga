@@ -3458,6 +3458,24 @@ by = "user"
     }
 
     #[test]
+    fn an_entry_paused_at_a_held_step_keeps_the_steps_before_it_passed() {
+      let project = Project::new();
+      let chapter = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write one1\"\ncheck = { kind = \"file\", path = \"one1\" }\n\n[[step]]\ngoal = \"Show one\"\ncheck = { kind = \"user\" }\n\n[[step]]\ngoal = \"Write one3\"\ncheck = { kind = \"file\", path = \"one3\" }\n";
+      project.write("chapters/one.toml", chapter);
+      project.write(
+        "sagas/paused.toml",
+        "version = 1\nname = \"Paused\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\ngoal = \"Write last\"\ncheck = { kind = \"file\", path = \"last\" }\n",
+      );
+      project.saga(&["start", "paused"]);
+      project.write("one1", "");
+
+      project.saga(&["advance", "--saga", "paused", "--step", "1"]);
+
+      assert!(status_line(&project, "paused", 1).starts_with("  passed "), "{}", project.saga(&["status", "--saga", "paused"]).text);
+      assert!(status_line(&project, "paused", 2).starts_with("  held "), "{}", project.saga(&["status", "--saga", "paused"]).text);
+    }
+
+    #[test]
     fn a_resumed_entry_keeps_its_place_while_another_entry_holds_and_passes() {
       let project = Project::new();
       let gated = |tag: &str| {

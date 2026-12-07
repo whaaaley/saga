@@ -62,7 +62,8 @@ pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
   let mut passed = Vec::new();
   for entry in &saga.entries {
     let worked_past = progress::is_worked_past(state, &entry.id);
-    let reached = list.iter().find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
+    // A paused entry stopped at a held step keeps its place beside the active ones, so the steps before the hold stay passed.
+    let reached = list.iter().chain(state.paused.iter()).find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
     let count = if worked_past { entry.count } else { reached };
     passed.extend((entry.first..entry.first + count).filter(|index| !held.contains(index)));
   }
