@@ -182,6 +182,8 @@ struct SagaWindow {
   ring_bound: Option<Opened>,
   // Which way the pill points, as the last laid-out frame showed it, none while the centered row shows.
   pill: Option<Toward>,
+  // The list item a placement centers in place of the active step, set by Tab and cleared once placed.
+  placing_item: Option<usize>,
   busy: Busy,
   polls_started: u64,
   // The saga executables to try, which the sign-off buttons run as the poll does.
@@ -325,7 +327,7 @@ impl SagaWindow {
         self.ring = ring_moved(&focus_order(&self.focus_pairs()), self.ring.as_ref(), back);
         self.ring_bound = self.ring.as_ref().and_then(|(target, _)| self.bound(target));
         if let Some((DialogTarget::Row(number), _)) = &self.ring {
-          self.reveal_step(*number, window);
+          self.reveal_step(*number, window, cx);
         }
         cx.notify();
       }
@@ -345,21 +347,19 @@ impl SagaWindow {
     drawn_pairs(&strip, header, &rows)
   }
 
-  // Glides the list so step `number`'s buttons, the item the ring sits in, are in the view, leaving it be while any of
-  // them shows.
-  fn reveal_step(&mut self, number: usize, window: &mut Window) {
+  // Centers step `number`'s buttons, the item the ring sits in, through the placement the active step takes, unless
+  // they already sit wholly below the top fade and above the view's foot.
+  fn reveal_step(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
     let Some(target) = buttons_item(&self.lazy.borrow().rows, number) else { return };
     let list = self.list();
     let view = list.view();
+    let height = f32::from(view.size.height);
     let measured = list.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
-    let first = self.lazy.borrow().state.logical_scroll_top().item_ix;
-    if pill_toward(target, measured, f32::from(view.size.height), first).is_none() {
+    if measured.is_some_and(|(top, size)| top >= height * FADE_SHARE && top + size <= height) {
       return;
     }
-    match placing(target, measured, f32::from(view.size.height)) {
-      Placing::Reveal(index) => self.lazy.borrow().state.scroll_to(gpui::ListOffset { item_ix: index, offset_in_item: px(0.) }),
-      Placing::Shift(shift) => list.glide((list.scrolled() + shift).clamp(0., list.overflow()), window),
-    }
+    self.placing_item = Some(target);
+    self.place_list(true, window, cx);
   }
 
   // The pill leading back to the row the list centers, while that row is out of a laid-out view; a saga waiting to
@@ -579,6 +579,7 @@ impl SagaWindow {
 
   fn show_tabs(&mut self, tabs: SagaTabs, cx: &mut Context<Self>) {
     self.tabs = tabs;
+    self.placing_item = None;
     self.place = Some(false);
     cx.notify();
   }
@@ -644,14 +645,23 @@ impl SagaWindow {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else {
       return;
     };
-    let Some(index) = centered_index(&status.chapters) else { return };
-    let target = row_of(&self.lazy.borrow().rows, index);
+    // A ringed button's item, while one waits to be revealed, takes the active step's place for this placement.
+    let target = match self.placing_item {
+      Some(item) => item,
+      None => {
+        let Some(index) = centered_index(&status.chapters) else { return };
+        row_of(&self.lazy.borrow().rows, index)
+      }
+    };
     let list = self.list();
     let view = list.view();
     let measured = list.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
     match placing(target, measured, f32::from(view.size.height)) {
       // A row still unmeasured after one reveal, as in a view with no height, is left where it is.
-      Placing::Reveal(_) if self.revealing => self.revealing = false,
+      Placing::Reveal(_) if self.revealing => {
+        self.revealing = false;
+        self.placing_item = None;
+      }
       Placing::Reveal(index) => {
         self.lazy.borrow().state.scroll_to(gpui::ListOffset { item_ix: index, offset_in_item: px(0.) });
         self.revealing = true;
@@ -660,6 +670,7 @@ impl SagaWindow {
       }
       Placing::Shift(shift) => {
         self.revealing = false;
+        self.placing_item = None;
         let distance = (list.scrolled() + shift).clamp(0., list.overflow());
         if smooth {
           list.glide(distance, window);
@@ -1438,6 +1449,7 @@ fn main() {
           ring: None,
           ring_bound: None,
           pill: None,
+          placing_item: None,
           busy: Busy::new(),
           polls_started: 0,
           notices: Notices::default(),

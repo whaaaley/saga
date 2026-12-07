@@ -17,7 +17,7 @@ pub fn go_to_pill(label: String, toward: Toward, clicked: Clicked) -> AnyElement
     .h(px(32.))
     .px(px(12.))
     .rounded_full()
-    .bg(rgb(SURFACE))
+    .bg(rgb(PILL))
     .border_1()
     .border_color(rgb(LINE))
     .cursor_pointer()
