@@ -141,6 +141,7 @@ mod tests {
       rounds: 1,
       steps: (1..=findings).map(finding).collect(),
       mark: None,
+      running: false,
     }
   }
 
