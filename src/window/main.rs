@@ -830,7 +830,8 @@ impl SagaWindow {
     }
     let rows = strip.into_iter().enumerate().map(|(index, row)| {
       let window = cx.entity();
-      let tool = if row.filed.tool == "saga" { format!("saga, {}", tab_name(&row.project)) } else { row.filed.tool.clone() };
+      let names_folder = row.filed.tool == "saga" || row.project != project;
+      let tool = if names_folder { format!("{}, {}", row.filed.tool, tab_name(&row.project)) } else { row.filed.tool.clone() };
       let target = strip_target(&row);
       let ringed = self.ring_on(&target);
       let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_request(&target, accept, cx)));
