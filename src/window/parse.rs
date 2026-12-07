@@ -27,6 +27,8 @@ pub(crate) struct ChapterLine {
   pub(crate) steps: Vec<Step>,
   // Which gate the chapter waits behind, from `saga status --marks`, or none when that listing named no such chapter.
   pub(crate) mark: Option<Mark>,
+  // Whether its check or reviewer runs right now, from `saga current`'s `running:` line for the active step.
+  pub(crate) running: bool,
 }
 
 // Who opens a chapter's gate: saga running its check, the saga's reviewer, or the user.
@@ -86,6 +88,8 @@ pub(crate) struct Current {
   pub(crate) blocked: Vec<String>,
   // Every active chapter after the first, as `<n>. <goal>`, from the blocks after the first.
   pub(crate) others: Vec<String>,
+  // Each active step whose check or review runs now, by number, from a `running:` line in its block.
+  pub(crate) running_steps: Vec<usize>,
   pub(crate) next: String,
   // The review round once past the first, else 0.
   pub(crate) round: usize,
@@ -176,15 +180,17 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
   };
   let parsed = parse_status(&status);
   let marked = parse_marks(&marks);
+  let current = parse_current(&current).map(Box::new);
+  let running: &[usize] = current.as_ref().map_or(&[], |current| &current.running_steps);
   let chapters = parsed
     .chapters
     .into_iter()
     .map(|chapter| ChapterLine {
       mark: marked.iter().find(|(number, _)| *number == chapter.number).map(|(_, mark)| *mark),
+      running: running.contains(&chapter.number),
       ..chapter
     })
     .collect();
-  let current = parse_current(&current).map(Box::new);
   let waiting = current.as_ref().is_some_and(|current| current.waiting);
   View::Saga {
     status: Status { chapters, ..parsed },
@@ -318,6 +324,7 @@ pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usi
     rounds,
     steps: Vec::new(),
     mark: None,
+    running: false,
   })
 }
 
@@ -391,7 +398,17 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
     ..Current::default()
   };
   let mut further: Option<String> = None;
+  let first = opening
+    .as_ref()
+    .and_then(|opening| current.heading.strip_prefix(opening.as_str()))
+    .and_then(|place| place.split_once(" of "))
+    .map(|(number, _)| String::from(number));
   for line in lines {
+    if line.starts_with("running: ")
+      && let Some(number) = further.as_ref().or(first.as_ref()).and_then(|number| number.parse().ok())
+    {
+      current.running_steps.push(number);
+    }
     if let Some(opening) = opening.as_ref().filter(|opening| line.starts_with(opening.as_str())) {
       let place = line.trim_start_matches(opening.as_str());
       further = place.split_once(" of ").map(|(number, _)| String::from(number));
@@ -623,6 +640,7 @@ mod tests {
           rounds: 1,
           steps: Vec::new(),
           mark: None,
+          running: false,
         },
         ChapterLine {
           label: Label::Active,
@@ -632,6 +650,7 @@ mod tests {
           rounds: 1,
           steps: Vec::new(),
           mark: None,
+          running: false,
         },
         ChapterLine {
           label: Label::Locked,
@@ -641,6 +660,7 @@ mod tests {
           rounds: 1,
           steps: Vec::new(),
           mark: None,
+          running: false,
         },
       ]
     );
@@ -670,6 +690,13 @@ mod tests {
     assert_eq!(chapters[1].label, Label::Blocked);
     assert_eq!(chapters[1].number, 2);
     assert_eq!(chapters[1].goal, "Work b  needs 1, 3");
+  }
+
+  #[test]
+  fn each_block_with_a_running_line_names_its_own_step_as_running() {
+    let text = "Deps: step 1 of 2\ngoal: Work a\nnext: work a\n\nDeps: step 2 of 2\nrunning: check\ngoal: Work b\nnext: wait\n";
+
+    assert_eq!(parse_current(text).unwrap_or_default().running_steps, vec![2]);
   }
 
   #[test]
@@ -846,6 +873,7 @@ mod tests {
         held: Vec::new(),
         blocked: Vec::new(),
         others: Vec::new(),
+        running_steps: vec![2],
         round: 0,
         step: None,
         next: "address it".into(),
@@ -870,6 +898,7 @@ mod tests {
         held: Vec::new(),
         blocked: Vec::new(),
         others: Vec::new(),
+        running_steps: Vec::new(),
         round: 0,
         step: None,
         next: "work".into(),

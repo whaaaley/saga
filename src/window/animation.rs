@@ -37,9 +37,30 @@ pub(crate) fn pulse_turn(step: u64) -> f32 {
   (step % PULSE_STEPS) as f32 / PULSE_STEPS as f32
 }
 
+// How bright character `index` of a label `length` characters long is at timer step `step`, from 0 for its gray to 1
+// for white: a shine five characters wide walks one character a step, entering before the first and leaving past
+// the last.
+pub(crate) fn shine_level(step: u64, index: usize, length: usize) -> f32 {
+  let center = (step % (length as u64 + 4)) as f32 - 2.;
+  ((3. - (index as f32 - center).abs()) / 3.).max(0.)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_shine_is_white_at_its_center_and_fades_over_two_characters_each_side() {
+    let levels: Vec<f32> = (3..=11).map(|index| shine_level(9, index, 17)).collect();
+
+    assert_eq!(levels, vec![0., 0., 1. / 3., 2. / 3., 1., 2. / 3., 1. / 3., 0., 0.]);
+  }
+
+  #[test]
+  fn the_shine_walks_one_character_a_step_and_starts_again_past_the_label() {
+    assert_eq!(shine_level(10, 8, 17), 1.);
+    assert_eq!(shine_level(10 + 21, 8, 17), 1.);
+  }
 
   #[test]
   fn a_spinner_turns_a_twelfth_each_step_and_starts_again_after_a_full_turn() {
