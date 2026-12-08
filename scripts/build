@@ -37,7 +37,7 @@ fi
 
 case "$agent" in
   claude)
-    set -- --permission-mode dontAsk --allowedTools Read Glob Grep 'Edit(src/**)' 'Write(src/**)' 'Edit(tests/**)' 'Write(tests/**)' 'Edit(README.md)' 'Write(README.md)' 'Bash(scripts/check lint)' 'Bash(scripts/check test)'
+    set -- --permission-mode dontAsk --allowedTools Read Glob Grep 'Edit(src/**)' 'Edit(tests/**)' 'Edit(README.md)' 'Bash(scripts/check lint)' 'Bash(scripts/check test)'
     [ -n "$model" ] && set -- "$@" --model "$model"
     if [ -n "$id" ]; then
       claude -p --resume "$id" "$@" <"$brief" || status=$?
