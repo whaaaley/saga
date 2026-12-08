@@ -139,6 +139,12 @@ fn run(words: Vec<&str>) -> Outcome {
   if !is_write && std::env::var_os("SAGA_CHECK").is_none() && Path::new(STATE_FOLDER).exists() {
     let _ = store::lock();
   }
+  // A command the agent runs prints the saga as the user's presses left it, so it reports every finished press to the
+  // agent and no wait wakes on them again; the window's reads and presses report nothing.
+  let reporting = matches!(words.as_slice(), ["current"] | ["advance", ..] | ["review", ..] | ["resolve", ..] | ["decline", ..]);
+  if reporting && std::env::var_os("SAGA_CHECK").is_none() && std::env::var_os("SAGA_WINDOW").is_none() {
+    wait::mark_reported();
+  }
   let outcome = route(&words, chosen, bare);
   // A drop pressed while this command's check or review ran waits for it, so the command carries it out once done.
   if !deciding && std::env::var_os("SAGA_CHECK").is_none() {

@@ -145,6 +145,7 @@ pub(crate) fn run_with_input(sagas: &[PathBuf], project: &Path, args: &[String],
     let started = Command::new(saga)
       .args(args)
       .current_dir(project)
+      .env("SAGA_WINDOW", "1")
       .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
