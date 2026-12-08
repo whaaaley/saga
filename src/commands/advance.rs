@@ -12,12 +12,17 @@ use crate::state::types::Gate;
 use crate::state::{history, runners, store};
 use crate::trust::pin;
 
-pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome {
-  advance_locked(store::lock()?, chosen, selector)
+pub(crate) const EMPTY_CONTEXT: &str = "--context takes a nonempty text";
+
+pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>, context: Option<&str>) -> Outcome {
+  if context == Some("") {
+    return Err(String::from(EMPTY_CONTEXT));
+  }
+  advance_locked(store::lock()?, chosen, selector, context)
 }
 
 // Advance under a lock its caller already holds, so a caller that checked the step first acts on that same step.
-pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selector: Option<&str>) -> Outcome {
+pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selector: Option<&str>, context: Option<&str>) -> Outcome {
   let Some(name) = shape::pick(chosen)? else {
     drop(guard);
     outcome::refuse_selector(selector)?;
@@ -33,6 +38,11 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
   }
   outcome::refuse_running(&state)?;
   review::refuse_changed_config(&state)?;
+  let chapter = &saga.chapter[state.at];
+  let starts_builder = matches!(state.fixing.map_or(&chapter.check, |index| &chapter.steps[index].check), Check::Build { .. });
+  if context.is_some() && !starts_builder {
+    return Err(format!("step {} starts no agent, so --context reaches no one", state.at + 1));
+  }
 
   let open = state.findings.iter().filter(|finding| !finding.closed()).count();
   if state.fixing.is_none() && open > 0 {
@@ -69,7 +79,9 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     Check::Build { .. } => Some(build::builder_of(path, &std::fs::read_to_string(path))?),
     _ => None,
   };
-  let brief = build::brief(&saga, state.at, working);
+  let numbered = state.findings.iter().enumerate().filter(|(_, finding)| state.fixing.is_some() && !finding.closed());
+  let fixed: Vec<String> = numbered.map(|(index, finding)| format!("{}. {}", index + 1, finding.text)).collect();
+  let brief = build::brief(&saga, state.at, working, &fixed, context);
   let heading = (state.at + 1, working.goal.clone());
   let target = Target {
     entry: state.entry.clone().unwrap_or_default(),
@@ -85,7 +97,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
   drop(guard);
   let pid = launched.pid();
   // The builder runs inside the attempt, so every command on its entry refuses until the check after it decides.
-  let log = builder.as_ref().map(|_| Log::begin(&name, "builder", heading.0, &heading.1, None));
+  let log = builder.as_ref().map(|_| Log::begin(&name, "builder", heading.0, &heading.1, None, context));
   // The builder's log ends once the check after it decides, naming that outcome.
   let ended = |outcome: &str| {
     if let Some(log) = &log {

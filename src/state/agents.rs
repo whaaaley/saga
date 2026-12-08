@@ -36,10 +36,13 @@ pub(crate) struct Log {
 impl Log {
   // Empties the saga's log and heads it with `<agent> step <n>: <goal>` as a run starts; a log that cannot be written
   // warns once and records nothing, the run going on without it.
-  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>) -> Log {
+  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, context: Option<&str>) -> Log {
     let opened = fs::create_dir_all(FOLDER).and_then(|()| {
       let mut file = fs::File::create(log_path(name))?;
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
+      for line in context.unwrap_or_default().lines() {
+        writeln!(file, "context: {}", line)?;
+      }
       fs::write(run_path(name), format!("pid {}\nstarted {}\n", std::process::id(), now_millis()))?;
       Ok(file)
     });
