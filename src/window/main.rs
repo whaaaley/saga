@@ -62,6 +62,7 @@ mod components {
   pub mod diff;
   pub mod diff_block;
   pub mod header;
+  pub mod markdown;
   pub mod message;
   pub mod pill;
   pub mod requests;
@@ -1073,7 +1074,7 @@ impl Render for SagaWindow {
       .flex()
       .flex_row()
       .bg(rgb(BACKGROUND))
-      .font_family("Inter")
+      .font_family(style::SANS_FAMILY)
       .font_features(style::tabular_figures())
       .text_color(rgb(TEXT))
       .text_size(px(14.))

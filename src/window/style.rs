@@ -59,6 +59,10 @@ pub(crate) const GROUP_GAP: f32 = 10.;
 // The tab bar and the agent sidebar's top bar share one height, so the sidebar's bottom line continues the tab bar's.
 pub(crate) const TOP_BAR_HEIGHT: f32 = 48.;
 
+// Every bar and panel along the window's edges insets its text this far, so text in the status bar, tab bar, requests
+// strip and sidebar starts the same distance from its edge.
+pub(crate) const EDGE: f32 = 12.;
+
 // The status bar and the sidebar's footer share one height, so their top lines meet.
 pub(crate) const FOOT_HEIGHT: f32 = 34.;
 
@@ -67,6 +71,9 @@ pub(crate) const PANEL: u32 = 0x0c0f11;
 
 // The bundled monospace family the agent output, diffs and refusals draw in, since GPUI reads "monospace" as a literal name.
 pub const MONO_FAMILY: &str = "JetBrains Mono";
+
+// The bundled sans family the window draws its text in, the agent's prose in the sidebar included.
+pub const SANS_FAMILY: &str = "Inter";
 
 // Inter's tabular figures give every digit one width, so chapter numbers line up without a monospace font.
 pub(crate) fn tabular_figures() -> FontFeatures {

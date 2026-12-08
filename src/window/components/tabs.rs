@@ -100,7 +100,7 @@ fn sidebar_toggle(toggle: SidebarToggle) -> AnyElement {
 pub fn tab_bar(input: TabBarInput) -> AnyElement {
   let TabBarInput { tabs, shown, on_show, on_close, sidebar } = input;
   // Tabs share the window's width, each cutting its text with an ellipsis, and once each is down to its controls the bar scrolls sideways.
-  let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().px_3().h_full();
+  let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().px(px(style::EDGE)).h_full();
   for (index, tab) in tabs.into_iter().enumerate() {
     // The name and detail are one line of text, so a narrow tab cuts them with a single ellipsis at the end rather than one each.
     // Only the shown tab's name is white, so it stands out without a heavier weight changing its width.
