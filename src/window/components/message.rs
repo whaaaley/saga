@@ -3,8 +3,8 @@
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
 use crate::icons::WARNING_PATH;
-use crate::style::{INSET, LINE_RATIO, MUTED, RED, SURFACE};
-use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, rgb, svg};
+use crate::style::{INSET, LINE_RATIO, MONO_FAMILY, MUTED, RED, SURFACE};
+use gpui::{AnyElement, FontFeatures, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, rgb, svg};
 
 // A refusal's lines as saga printed them, each kept whole with its leading spaces, so a parse error's pointer stays
 // under the column it marks.
@@ -21,7 +21,8 @@ pub fn refused(reason: &str) -> AnyElement {
     .p_4()
     .rounded_md()
     .bg(rgb(SURFACE))
-    .font_family("monospace")
+    .font_family(MONO_FAMILY)
+    .font_features(FontFeatures::disable_ligatures())
     .text_size(px(13.))
     .line_height(px(13. * LINE_RATIO))
     .text_color(rgb(MUTED))

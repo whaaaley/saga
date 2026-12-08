@@ -63,6 +63,9 @@ pub(crate) const FOOT_HEIGHT: f32 = 34.;
 // The agent sidebar's panel, darker than the list's surface.
 pub(crate) const PANEL: u32 = 0x0c0f11;
 
+// The bundled monospace family the agent output, diffs and refusals draw in, since GPUI reads "monospace" as a literal name.
+pub const MONO_FAMILY: &str = "JetBrains Mono";
+
 // Inter's tabular figures give every digit one width, so chapter numbers line up without a monospace font.
 pub(crate) fn tabular_figures() -> FontFeatures {
   FontFeatures(Arc::new(vec![(String::from("tnum"), 1)]))

@@ -2,6 +2,47 @@
 
 use std::process::Command;
 
+#[path = "../src/window/style.rs"]
+#[allow(dead_code)]
+mod style;
+
+// Every family name a TrueType font's name table gives, its name ids 1 and 16, decoded from UTF-16 or Latin-1.
+fn font_families(font: &[u8]) -> Vec<String> {
+  let read16 = |at: usize| usize::from(u16::from_be_bytes([font[at], font[at + 1]]));
+  let read32 = |at: usize| u32::from_be_bytes([font[at], font[at + 1], font[at + 2], font[at + 3]]) as usize;
+  let tables = read16(4);
+  let name = (0..tables)
+    .map(|table| 12 + table * 16)
+    .find(|&record| &font[record..record + 4] == b"name")
+    .map(|record| read32(record + 8))
+    .expect("a name table");
+  let (count, strings) = (read16(name + 2), name + read16(name + 4));
+  let mut families = Vec::new();
+  for record in (0..count).map(|index| name + 6 + index * 12) {
+    if ![1, 16].contains(&read16(record + 6)) {
+      continue;
+    }
+    let (platform, length, offset) = (read16(record), read16(record + 8), read16(record + 10));
+    let bytes = &font[strings + offset..strings + offset + length];
+    let text = if platform == 1 {
+      bytes.iter().map(|&byte| char::from(byte)).collect()
+    } else {
+      String::from_utf16_lossy(&bytes.chunks(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect::<Vec<_>>())
+    };
+    families.push(text);
+  }
+  families
+}
+
+#[test]
+fn the_bundled_monospace_font_is_the_family_the_window_draws_code_in() {
+  let font = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+
+  let families = font_families(font);
+
+  assert!(families.iter().any(|family| family == style::MONO_FAMILY), "{families:?}");
+}
+
 #[test]
 fn a_later_project_that_is_not_a_directory_exits_2_with_usage_and_no_display() {
   let runtime = Runtime::new("later");
@@ -386,4 +427,129 @@ fn saga_window_forwards_through_the_running_window_and_exits_0() {
 
   assert_eq!(ended.code, Some(0), "{}", ended.stderr);
   assert_eq!(listening.received(), format!("{}\0", absolute(".")).into_bytes());
+}
+
+#[path = "../src/window/components/diff.rs"]
+mod diff;
+
+use diff::{Kind, Piece, Row};
+
+fn lines(text: &str) -> Vec<String> {
+  text.lines().map(String::from).collect()
+}
+
+fn prose(text: &str) -> Piece {
+  Piece::Prose(lines(text))
+}
+
+fn added(text: &str) -> Row {
+  Row::Line(Kind::Added, String::from(text))
+}
+
+fn removed(text: &str) -> Row {
+  Row::Line(Kind::Removed, String::from(text))
+}
+
+fn context(text: &str) -> Row {
+  Row::Line(Kind::Context, String::from(text))
+}
+
+fn hunk(text: &str) -> Row {
+  Row::Hunk(String::from(text))
+}
+
+#[test]
+fn a_git_diff_drops_its_file_headers_and_keeps_its_hunks() {
+  let text = "Edit src/a.rs\ndiff --git a/src/a.rs b/src/a.rs\nindex 1234567..89abcde 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@ fn main\n keep\n-old\n+new\nDone.";
+
+  let pieces = diff::split(&lines(text));
+
+  assert_eq!(
+    pieces,
+    vec![prose("Edit src/a.rs"), Piece::Diff(vec![hunk("@@ -1,2 +1,2 @@ fn main"), context("keep"), removed("old"), added("new")]), prose("Done.")]
+  );
+}
+
+#[test]
+fn prose_after_a_git_diff_line_stays_prose_before_a_later_hunk() {
+  let text = "diff --git a/src/a.rs b/src/a.rs\nImportant explanation\n@@ -1 +1 @@\n-old\n+new";
+
+  let pieces = diff::split(&lines(text));
+
+  assert_eq!(
+    pieces,
+    vec![
+      Piece::Prose(vec![String::from("diff --git a/src/a.rs b/src/a.rs"), String::from("Important explanation")]),
+      Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("old"), added("new")])
+    ]
+  );
+}
+
+#[test]
+fn a_plain_diff_u_header_with_timestamps_starts_a_diff() {
+  let text = "--- src/a.rs\t2026-12-08 09:00\n+++ src/a.rs\t2026-12-08 10:00\n@@ -1 +1 @@\n-a != b\n+a == b";
+
+  let pieces = diff::split(&lines(text));
+
+  assert_eq!(pieces, vec![Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("a != b"), added("a == b")])]);
+}
+
+#[test]
+fn a_bare_hunk_under_an_edit_line_is_a_diff() {
+  let text = "Edit src/a.rs\n@@ -3,1 +3,2 @@\n x\n+y";
+
+  let pieces = diff::split(&lines(text));
+
+  assert_eq!(pieces, vec![prose("Edit src/a.rs"), Piece::Diff(vec![hunk("@@ -3,1 +3,2 @@"), context("x"), added("y")])]);
+}
+
+#[test]
+fn a_counted_hunk_ends_after_its_count_and_the_rest_is_prose() {
+  let text = "@@ -1,1 +1,1 @@\n-a\n+b\n- not part of it\nprose";
+
+  let pieces = diff::split(&lines(text));
+
+  assert_eq!(pieces, vec![Piece::Diff(vec![hunk("@@ -1,1 +1,1 @@"), removed("a"), added("b")]), prose("- not part of it\nprose")]);
+}
+
+#[test]
+fn a_no_newline_line_after_the_count_still_belongs_to_the_hunk() {
+  let text = "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file\nafter";
+
+  let pieces = diff::split(&lines(text));
+
+  assert_eq!(
+    pieces,
+    vec![Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("a"), added("b"), Row::NoNewline(String::from("\\ No newline at end of file"))]), prose("after")]
+  );
+}
+
+#[test]
+fn two_hunks_run_in_one_block() {
+  let text = "@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d";
+
+  let pieces = diff::split(&lines(text));
+
+  assert_eq!(pieces, vec![Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("a"), added("b"), hunk("@@ -9 +9 @@"), removed("c"), added("d")])]);
+}
+
+#[test]
+fn a_hunk_header_that_does_not_parse_leaves_the_lines_as_prose() {
+  let text = "@@ not a hunk @@\n-a\n+b";
+
+  assert_eq!(diff::split(&lines(text)), vec![prose(text)]);
+}
+
+#[test]
+fn signed_lines_before_any_hunk_header_stay_prose() {
+  let text = "- a bullet\n+ a plus\n--- a rule";
+
+  assert_eq!(diff::split(&lines(text)), vec![prose(text)]);
+}
+
+#[test]
+fn added_and_removed_lines_take_their_colors_on_an_eight_percent_tint() {
+  assert_eq!((diff::color(Kind::Added), diff::tint(Kind::Added)), (0x3DD68C, Some(0x3DD68C14)));
+  assert_eq!((diff::color(Kind::Removed), diff::tint(Kind::Removed)), (0xF2555A, Some(0xF2555A14)));
+  assert_eq!(diff::tint(Kind::Context), None);
 }

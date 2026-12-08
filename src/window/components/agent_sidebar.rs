@@ -1,16 +1,21 @@
 // The sidebar beside the window's left column, its full height, showing the shown saga's agent log: a top bar level
-// with the tab bar, which agent runs which step and its goal, the lines the agent printed in the system's monospace
-// face, and once the run ended a footer level with the status bar.
+// with the tab bar, which agent runs which step and its goal, the lines the agent printed in the bundled JetBrains
+// Mono, and once the run ended a footer level with the status bar.
 
 use crate::components::agent_output;
 use crate::components::agent_output::{AgentRun, Tone};
+use crate::components::diff;
+use crate::components::diff::Piece;
+use crate::components::diff_block;
 use crate::components::scroll::Scroll;
-use crate::style::{BLUE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px, rgb};
+use crate::style::{BLUE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
+use gpui::{AnyElement, FontFeatures, IntoElement, ParentElement, Styled, div, px, rgb};
 
 const PADDING: f32 = 20.;
 const MONO_SIZE: f32 = 12.;
 const SMALL_SIZE: f32 = 11.;
+// A monospace character's width as a share of its size, for the diff's one-character sign column.
+const MONO_ADVANCE: f32 = 0.6;
 
 pub struct SidebarInput<'a> {
   pub run: Option<&'a AgentRun>,
@@ -57,18 +62,20 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
     .child(div().text_color(rgb(TEXT)).child(agent_output::agent_title(run)))
     .child(div().text_color(rgb(MUTED)).child(format!("on step {}", run.step)));
   let head = div().flex_none().p(px(PADDING)).border_b_1().border_color(rgb(LINE)).child(named).child(div().text_color(rgb(MUTED)).child(run.goal.clone()));
-  let mut lines: Vec<AnyElement> = run
-    .lines
-    .iter()
-    .map(|line| {
-      let color = match agent_output::tone(line) {
-        Tone::Action => TEXT,
-        Tone::Prose => MUTED,
-        Tone::Approved => GREEN,
-      };
-      div().whitespace_normal().text_color(rgb(color)).child(if line.is_empty() { String::from(" ") } else { line.clone() }).into_any_element()
-    })
-    .collect();
+  let mut lines: Vec<AnyElement> = Vec::new();
+  for piece in diff::split(&run.lines) {
+    match piece {
+      Piece::Diff(rows) => lines.push(diff_block::diff_block(&rows, PADDING, MONO_SIZE * MONO_ADVANCE)),
+      Piece::Prose(prose) => lines.extend(prose.into_iter().map(|line| {
+        let color = match agent_output::tone(&line) {
+          Tone::Action => TEXT,
+          Tone::Prose => MUTED,
+          Tone::Approved => GREEN,
+        };
+        div().whitespace_normal().text_color(rgb(color)).child(if line.is_empty() { String::from(" ") } else { line }).into_any_element()
+      })),
+    }
+  }
   if run.running {
     lines.push(div().mt_1().w(px(7.)).h(px(MONO_SIZE * 1.2)).bg(rgb(BLUE)).into_any_element());
   }
@@ -79,7 +86,8 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
     .flex_col()
     .justify_end()
     .p(px(PADDING))
-    .font_family("monospace")
+    .font_family(MONO_FAMILY)
+    .font_features(FontFeatures::disable_ligatures())
     .text_size(px(MONO_SIZE))
     .line_height(px(MONO_SIZE * LINE_RATIO))
     .text_color(rgb(TEXT))
