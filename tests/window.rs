@@ -21,6 +21,179 @@ fn a_project_that_is_not_a_directory_exits_2() {
   assert_eq!(ended.code, Some(2));
 }
 
+#[path = "../src/window/components/agent_output.rs"]
+mod agent_output;
+
+const RUNNING: &str = "builder step 3: Write the file\nrunning 1000\nfirst line\nsecond line\n";
+const ENDED: &str = "reviewer step 4: Review it\nended 1000 61000 approved\nverdict <id>: approve\n";
+const ENDED_UNNAMED: &str = "builder step 3: Write the file\nended 1000 2000\n";
+
+#[test]
+fn a_running_run_reads_its_start() {
+  let run = agent_output::parse(RUNNING).unwrap();
+
+  assert_eq!((run.started, run.ended, run.outcome.as_deref()), (1000, None, None));
+  assert_eq!(agent_output::seconds_since(&run, 49_000), 48);
+}
+
+#[test]
+fn an_ended_run_reads_its_start_end_and_outcome() {
+  let run = agent_output::parse(ENDED).unwrap();
+
+  assert_eq!((run.started, run.ended, run.outcome.as_deref()), (1000, Some(61000), Some("approved")));
+  assert_eq!(agent_output::seconds_since(&run, 241_000), 180);
+}
+
+#[test]
+fn the_footer_names_how_the_run_came_out() {
+  let run = agent_output::parse(ENDED).unwrap();
+
+  assert_eq!(agent_output::footer(&run).as_deref(), Some("Run ended: approved. Kept until the next agent run."));
+}
+
+#[test]
+fn a_run_ended_with_no_outcome_says_only_that_it_ended() {
+  let run = agent_output::parse(ENDED_UNNAMED).unwrap();
+
+  assert_eq!(agent_output::footer(&run).as_deref(), Some("Run ended. Kept until the next agent run."));
+}
+
+#[test]
+fn file_reads_edits_and_commands_are_drawn_as_actions() {
+  for line in ["Read src/window/sign_off.rs", "Edit src/window/sign_off.rs (+8 -2)", "Write README.md", "Bash scripts/check lint"] {
+    assert_eq!(agent_output::tone(line), agent_output::Tone::Action, "{}", line);
+  }
+}
+
+#[test]
+fn prose_and_command_output_are_muted() {
+  for line in ["The preview exits 1 while a drop request waits", "  test result: ok. 415 passed; 0 failed", "Reading the diff", "verdict pending"] {
+    assert_eq!(agent_output::tone(line), agent_output::Tone::Prose, "{}", line);
+  }
+}
+
+#[test]
+fn a_verdict_that_approves_is_green() {
+  assert_eq!(agent_output::tone("verdict 7f3a: approve"), agent_output::Tone::Approved);
+  assert_eq!(agent_output::tone("verdict <id>: reject"), agent_output::Tone::Prose);
+}
+
+#[test]
+fn the_sidebar_names_the_agent_and_step_with_the_goal_and_lines() {
+  let run = agent_output::parse(RUNNING).unwrap();
+
+  assert_eq!((agent_output::agent_title(&run), run.step), (String::from("Builder"), 3));
+  assert_eq!(run.agent, "builder");
+  assert_eq!(run.goal, "Write the file");
+  assert!(run.running);
+  assert_eq!(run.lines, vec![String::from("first line"), String::from("second line")]);
+}
+
+#[test]
+fn a_run_that_ended_stays_readable_with_its_lines_and_no_spinner() {
+  let run = agent_output::parse(ENDED).unwrap();
+
+  assert_eq!(run.step, 4);
+  assert!(!run.running);
+  assert_eq!(run.lines, vec![String::from("verdict <id>: approve")]);
+}
+
+#[test]
+fn no_output_means_no_agent_has_run_yet() {
+  assert_eq!(agent_output::parse(""), None);
+  assert!(agent_output::NO_AGENT_YET.starts_with("No agent has run yet."), "{}", agent_output::NO_AGENT_YET);
+}
+
+#[test]
+fn the_empty_state_wraps_centered_inside_the_sidebar() {
+  let (_, sidebar) = agent_output::columns(agent_output::AGENT_SIDEBAR_MIN_WINDOW * 1.5);
+
+  let width = agent_output::empty_text_width(sidebar);
+
+  assert!(width > 0.0 && width < sidebar, "{} in {}", width, sidebar);
+  assert_eq!((sidebar - width) / 2.0, agent_output::EMPTY_INSET);
+}
+
+#[test]
+fn the_empty_state_never_wraps_wider_than_a_tiny_sidebar() {
+  assert_eq!(agent_output::empty_text_width(agent_output::EMPTY_INSET), 0.0);
+}
+
+#[test]
+fn the_heading_row_starts_with_the_agent_capitalized() {
+  let run = agent_output::parse(ENDED).unwrap();
+
+  assert_eq!(agent_output::agent_title(&run), "Reviewer");
+}
+
+#[test]
+fn the_top_bar_shows_how_long_a_running_agent_has_run() {
+  let run = agent_output::parse(RUNNING).unwrap();
+
+  assert_eq!(agent_output::top_bar_time(&run, 48, "just now"), "48s");
+  assert_eq!(agent_output::top_bar_time(&run, 134, "2m ago"), "2m 14s");
+  assert_eq!(agent_output::top_bar_time(&run, 3780, "1h ago"), "1h 3m");
+}
+
+#[test]
+fn the_top_bar_shows_when_an_ended_run_ended() {
+  let run = agent_output::parse(ENDED).unwrap();
+
+  assert_eq!(agent_output::top_bar_time(&run, 180, "3m ago"), "ended 3m ago");
+}
+
+#[test]
+fn only_a_kept_run_shows_its_footer() {
+  let running = agent_output::parse(RUNNING).unwrap();
+  let ended = agent_output::parse(ENDED).unwrap();
+
+  assert_eq!(agent_output::footer(&running), None);
+  assert!(agent_output::footer(&ended).is_some());
+}
+
+#[test]
+fn the_sidebar_takes_its_column_beside_the_whole_left_column() {
+  let wide = agent_output::AGENT_SIDEBAR_MIN_WINDOW * 2.0;
+
+  let (left, sidebar) = agent_output::columns(wide);
+
+  assert_eq!(sidebar, agent_output::sidebar_width(wide));
+  assert_eq!(left + sidebar, wide);
+}
+
+#[test]
+fn a_narrow_window_gives_the_left_column_the_whole_width() {
+  let narrow = agent_output::AGENT_SIDEBAR_MIN_WINDOW - 1.0;
+
+  assert_eq!(agent_output::columns(narrow), (narrow, 0.0));
+}
+
+#[test]
+fn the_sidebar_follows_the_newest_line_while_at_the_bottom() {
+  assert_eq!(agent_output::scrolled(400.0, 400.0, 460.0), 460.0);
+}
+
+#[test]
+fn a_sidebar_scrolled_up_holds_its_place_as_lines_arrive() {
+  assert_eq!(agent_output::scrolled(120.0, 400.0, 460.0), 120.0);
+}
+
+#[test]
+fn a_window_narrower_than_the_minimum_shows_no_sidebar() {
+  let minimum = agent_output::AGENT_SIDEBAR_MIN_WINDOW;
+
+  assert!(!agent_output::shown(minimum - 1.0));
+  assert!(agent_output::shown(minimum));
+  assert_eq!(agent_output::sidebar_width(minimum - 1.0), 0.0);
+}
+
+#[test]
+fn the_sidebar_takes_its_share_of_a_wide_window() {
+  let wide = agent_output::AGENT_SIDEBAR_MIN_WINDOW * 2.0;
+
+  assert_eq!(agent_output::sidebar_width(wide), wide * agent_output::AGENT_SIDEBAR_WIDTH);
+}
+
 #[test]
 fn saga_window_runs_the_window_beside_it_and_exits_as_it_does() {
   let runtime = Runtime::new("beside");

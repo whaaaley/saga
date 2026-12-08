@@ -198,6 +198,9 @@ pub(crate) struct Receipt {
   pub(crate) number: usize,
   pub(crate) hashes: Vec<String>,
   pub(crate) outcome: String,
+  // A review's answer as its agent log's outcome names it, `approved`, `rejected`, `escalated` or `cancelled`.
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub(crate) answer: String,
   // The exit code of the unlock that applied it, and of the waiting command.
   pub(crate) code: i32,
   pub(crate) waiter: i32,

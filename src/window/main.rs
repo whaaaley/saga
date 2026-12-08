@@ -1,4 +1,5 @@
 use crate::animation::ANIMATION_STEP;
+use crate::components::agent_sidebar::SidebarInput;
 use crate::components::band::BandInput;
 use crate::components::pill::Clicked;
 use crate::components::requests::RequestRow;
@@ -7,7 +8,7 @@ use crate::components::sign_off::{Pressed, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
-use crate::components::{band, chapter_row, header, message, pill, requests, saga_view, shortcuts, status_bar, switcher};
+use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, message, pill, requests, saga_view, shortcuts, status_bar, switcher};
 use crate::detection::Detection;
 use crate::focus::Ringed;
 use crate::go_to::Toward;
@@ -51,6 +52,8 @@ mod version;
 mod watch;
 
 mod components {
+  pub mod agent_output;
+  pub mod agent_sidebar;
   pub mod band;
   pub mod chapter_row;
   pub mod close_button;
@@ -96,6 +99,26 @@ fn legend() -> Vec<(AnyElement, String)> {
   ]
 }
 
+// The agent sidebar's scroll for the shown tab, with the end it last laid out at, so new lines follow the newest one
+// while the view sat at the bottom and leave a view scrolled up where it is.
+struct AgentPane {
+  tab: Option<SagaTab>,
+  scroll: Scroll,
+  end: f32,
+  lines: usize,
+}
+
+impl AgentPane {
+  fn new() -> AgentPane {
+    AgentPane {
+      tab: None,
+      scroll: Scroll::new(None, rgb(LINE)),
+      end: 0.,
+      lines: 0,
+    }
+  }
+}
+
 struct SagaWindow {
   // The projects given on the command line or sent over the socket, which the window watches for as long as it runs.
   projects: Vec<PathBuf>,
@@ -111,6 +134,7 @@ struct SagaWindow {
   // What to show with no tab: no saga started, or a project whose `saga list` failed.
   empty: View,
   lazy: std::cell::RefCell<LazyList>,
+  agent_pane: std::cell::RefCell<AgentPane>,
   // Whether placement has revealed its target and waits a frame for the list to measure it.
   revealing: bool,
   band: Scroll,
@@ -228,6 +252,7 @@ impl SagaWindow {
       let sign_offs = SignOffs {
         target: shown.map(|(_, sign_off)| sign_off),
         rows,
+        agent: None,
       };
       if let Some(target) = sign_off::keyboard_target(&sign_offs) {
         self.open_dialog(target, cx);
@@ -943,6 +968,50 @@ impl SagaWindow {
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));
     saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), area, band::band_view(band, &self.band))
   }
+
+  // The shown saga's agent sidebar, following the newest line while it sat at the bottom; a saga showing a refusal or
+  // waiting to begin shows none, nor does a window too narrow for one.
+  fn agent_sidebar(&self, window: &mut Window) -> Option<AnyElement> {
+    let (_, width) = agent_output::columns(f32::from(window.viewport_size().width));
+    if width <= 0. {
+      return None;
+    }
+    let tab = self.tabs.tabs.get(self.tabs.shown)?;
+    let state = self.states.get(tab)?;
+    let View::Saga { current, .. } = state.view.as_ref()? else { return None };
+    if current.as_ref().is_some_and(|current| current.waiting) {
+      return None;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
+    let time = state.agent.as_ref().map(|run| {
+      let seconds = agent_output::seconds_since(run, now);
+      agent_output::top_bar_time(run, seconds, &parse::ago(seconds))
+    });
+    let mut pane = self.agent_pane.borrow_mut();
+    if pane.tab.as_ref() != Some(tab) {
+      *pane = AgentPane { tab: Some(tab.clone()), ..AgentPane::new() };
+    }
+    let end = pane.scroll.overflow();
+    let at = pane.scroll.scrolled();
+    let target = agent_output::scrolled(at, pane.end, end);
+    if target != at {
+      pane.scroll.jump(target);
+    }
+    pane.end = end;
+    // New lines are laid out next frame, so one more frame follows them to the bottom.
+    let lines = state.agent.as_ref().map_or(0, |run| run.lines.len());
+    if lines != pane.lines {
+      pane.lines = lines;
+      window.on_next_frame(|window, _| window.refresh());
+    }
+    let input = SidebarInput {
+      run: state.agent.as_ref(),
+      failure: state.agent_failure.as_deref(),
+      width,
+      time,
+    };
+    Some(agent_sidebar::agent_sidebar(input, &pane.scroll))
+  }
 }
 
 impl Render for SagaWindow {
@@ -967,18 +1036,21 @@ impl Render for SagaWindow {
     } else if let Some(smooth) = place {
       cx.on_next_frame(window, move |this, window, cx| this.place_list(smooth, window, cx));
     }
+    // The window is two columns: the left holds the tab bar, the saga, the toasts and the status bar, and the agent
+    // sidebar runs the whole height beside it.
     let mut shown = div()
       .size_full()
       .flex()
-      .flex_col()
+      .flex_row()
       .bg(rgb(BACKGROUND))
       .font_family("Inter")
       .font_features(style::tabular_figures())
       .text_color(rgb(TEXT))
       .text_size(px(14.))
       .line_height(px(14. * LINE_RATIO));
+    let mut left = div().flex_1().min_w_0().h_full().flex().flex_col();
     if self.tabs.tabs.len() > 1 {
-      shown = shown.child(self.tab_bar(cx));
+      left = left.child(self.tab_bar(cx));
     }
     shown = shown
       .track_focus(&self.focus)
@@ -1012,7 +1084,7 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &GoToActive, window, cx| this.place_list(true, window, cx)));
     }
     if let Some(strip) = self.other_requests(cx) {
-      shown = shown.child(strip);
+      left = left.child(strip);
     }
     self.toasts.expire(std::time::Instant::now());
     let fade = self.toasts.next_fade();
@@ -1028,7 +1100,9 @@ impl Render for SagaWindow {
     if !self.toasts.showing.is_empty() {
       body = body.child(self.toast_stack(cx));
     }
-    shown = shown.relative().child(body).child(self.status_bar());
+    // The toasts sit in the left column's body, so they pin to its right edge, just left of the sidebar.
+    left = left.child(body).child(self.status_bar());
+    shown = shown.relative().child(left).children(self.agent_sidebar(window));
     if self.showing_shortcuts {
       shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), legend()));
     }
@@ -1215,9 +1289,20 @@ impl SagaWindow {
         sign_off: None,
         rows: Vec::new(),
         failure: None,
+        agent: None,
+        agent_failure: None,
       });
       state.sign_off = waiting.target;
       state.rows = waiting.rows;
+      // A failed read keeps the lines last read, showing why above them.
+      match waiting.agent {
+        Some(Ok(printed)) => {
+          state.agent = agent_output::parse(&printed);
+          state.agent_failure = None;
+        }
+        Some(Err(problem)) => state.agent_failure = Some(problem),
+        None => {}
+      }
       if !self.busy.contains_key(&tab) {
         state.failure = None;
       }
@@ -1411,6 +1496,7 @@ fn main() {
           states: HashMap::new(),
           empty: View::NoSaga,
           lazy: std::cell::RefCell::new(LazyList::new(false)),
+          agent_pane: std::cell::RefCell::new(AgentPane::new()),
           revealing: false,
           band: Scroll::new(None, rgb(LINE)),
           place: None,

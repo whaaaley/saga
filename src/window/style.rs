@@ -54,6 +54,15 @@ pub(crate) const SEGMENT_GAP: f32 = 3.;
 
 pub(crate) const GROUP_GAP: f32 = 10.;
 
+// The tab bar and the agent sidebar's top bar share one height, so the sidebar's bottom line continues the tab bar's.
+pub(crate) const TOP_BAR_HEIGHT: f32 = 48.;
+
+// The status bar and the sidebar's footer share one height, so their top lines meet.
+pub(crate) const FOOT_HEIGHT: f32 = 34.;
+
+// The agent sidebar's panel, darker than the list's surface.
+pub(crate) const PANEL: u32 = 0x0c0f11;
+
 // Inter's tabular figures give every digit one width, so chapter numbers line up without a monospace font.
 pub(crate) fn tabular_figures() -> FontFeatures {
   FontFeatures(Arc::new(vec![(String::from("tnum"), 1)]))

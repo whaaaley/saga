@@ -1,8 +1,9 @@
 use crate::format::saga::{Chapter, Saga};
-use crate::gates::check::{RELEASE, RELEASED_THEN};
+use crate::gates::check::{OUTPUT_GRACE, RELEASE, RELEASED_THEN};
 use crate::gates::{process, review, router};
 use crate::progression::progress;
-use crate::state::{runners, store};
+use crate::state::agents::Log;
+use crate::state::{agents, runners, store};
 use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -42,6 +43,9 @@ pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter) -> String {
   format!("{}\n", lines.join("\n"))
 }
 
+// The failure a builder past BUILD_TIMEOUT counts, and its agent log's outcome.
+pub(crate) const BUILDER_TIMED_OUT: &str = "builder timed out";
+
 // How the builder's run ended: it exited, it ran past BUILD_TIMEOUT, or its attempt was gone before it could start.
 pub(crate) enum Built {
   Exited,
@@ -51,15 +55,18 @@ pub(crate) enum Built {
 
 // Runs the builder through `sh -c` in its own process group with SAGA_BUILD_DIR set and its brief on standard input,
 // blocked until the attempt `hash` names it as its runner, so a recovery after saga dies stops the builder; once it
-// exits, anything it left in its group is stopped before it is reaped, so nothing edits while the check runs.
-pub(crate) fn run_builder(builder: &str, brief: String, name: &str, hash: &str) -> Result<Built, String> {
+// exits, anything it left in its group is stopped before it is reaped, so nothing edits while the check runs. Its output
+// goes to `log`, which the caller ends once the check after it decides.
+pub(crate) fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) -> Result<Built, String> {
   let folder = std::env::current_dir().map_err(|error| error.to_string())?.join(".saga/build").join(name);
   std::fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
   let blocked = RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"");
   let mut command = Command::new("sh");
   let build_dir = format!("{}/", folder.display());
   command.args(["-c", blocked.as_str(), "sh", builder]).env("SAGA_BUILD_DIR", build_dir).process_group(0).stdin(Stdio::piped());
+  command.stdout(Stdio::piped()).stderr(Stdio::piped());
   let mut child = command.spawn().map_err(|error| format!("could not start the builder `{}`: {}", builder, error))?;
+  let readers: Vec<_> = [child.stdout.take().map(|out| log.follow(out, None)), child.stderr.take().map(|err| log.follow(err, None))].into_iter().flatten().collect();
   let identity = process::identity(child.id());
   let guard = store::lock()?;
   let named = store::read_state(name).ok().and_then(|state| progress::with_runner(state, hash, identity.clone()));
@@ -89,6 +96,9 @@ pub(crate) fn run_builder(builder: &str, brief: String, name: &str, hash: &str) 
   };
   process::stop_group(child.id());
   let _ = child.wait();
+  // The group is stopped, so its output ends and its lines land before the run reads as ended, unless a descendant that
+  // left the group still holds it, which is waited on no longer than OUTPUT_GRACE.
+  agents::drain(readers, OUTPUT_GRACE);
   Ok(built)
 }
 

@@ -6,8 +6,9 @@ use crate::gates::outcome::{Answer, Applied, Unlocked};
 use crate::gates::{check, keys, outcome};
 use crate::output::{print, warn};
 use crate::progression::{holding, passing, progress};
+use crate::state::agents::Log;
 use crate::state::types::{Attempt, Gate, Kept, Lifecycle, State};
-use crate::state::{history, runners, store};
+use crate::state::{agents, history, runners, store};
 use crate::trust::pin;
 use crate::{Outcome, gates};
 use std::fs;
@@ -103,7 +104,9 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   let id = keys::fresh_id()?;
   // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
   let session = review_folder(&name)?;
-  let (mut child, mut gathered, mut at_end) = launch(&reviewer, &session)?;
+  let goal = saga.chapter[state.at].goal.clone();
+  let mut log = Log::begin(&name, "reviewer", number, &goal, Some(&id));
+  let (mut child, mut gathered, mut at_end, mut readers) = launch(&reviewer, &session, &log)?;
   let mut exited_at: Option<u64> = None;
   let mut output_ended = false;
   let mut answered = false;
@@ -175,7 +178,12 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
       if !followed && matches!(&answer, Answer::Escalate(reason) if reason == NO_ANSWER) {
         followed = true;
         answered = false;
-        (child, gathered, at_end) = launch(&reviewer, &session)?;
+        // The first run's readers drain what it printed within OUTPUT_GRACE, then its log closes before the follow-up's
+        // replaces it, so nothing it left behind lands in the new log.
+        agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
+        log.end("no verdict");
+        log = Log::begin(&name, "reviewer", number, &goal, Some(&id));
+        (child, gathered, at_end, readers) = launch(&reviewer, &session, &log)?;
         // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
         // supervisor dies stops the live run rather than the reaped one.
         let guard = store::lock()?;
@@ -228,6 +236,9 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   }
   outcome::acknowledge(&name, &receipt)?;
   drop(guard);
+  // What the reviewer printed on either stream lands within OUTPUT_GRACE before the run reads as ended.
+  agents::drain(readers, OUTPUT_GRACE);
+  log.end(&receipt.answer);
   println!("{}", receipt.outcome);
   // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
   match store::load(&name) {
@@ -396,36 +407,34 @@ pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) ->
 
 const NO_ANSWER: &str = "the reviewer gave no answer";
 
-type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>);
+// The reviewer, its gathered output, the signal that its output ended, and the readers draining its output and errors
+// into the agent log.
+type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>, Vec<std::thread::JoinHandle<()>>);
 
 // Starts the reviewer in its own group, held until its input is released, its output gathering as it arrives, so a
 // child that escaped the group and holds the output open never keeps the printed answer from applying.
-fn launch(reviewer: &str, session: &Path) -> Result<Launched, String> {
-  use std::io::Read;
+// Each run, a follow-up included, empties the agent log and writes its output and errors there as they arrive.
+fn launch(reviewer: &str, session: &Path, log: &Log) -> Result<Launched, String> {
   use std::os::unix::process::CommandExt;
   let mut command = Command::new("sh");
   command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", reviewer]).process_group(0);
   command.env("SAGA_REVIEW_DIR", session);
-  let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+  let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
   let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", reviewer, error))?;
   let gathered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
   let (ended, at_end) = std::sync::mpsc::channel::<()>();
-  if let Some(mut output) = child.stdout.take() {
-    let into = std::sync::Arc::clone(&gathered);
-    std::thread::spawn(move || {
-      let mut chunk = [0u8; 4096];
-      while let Ok(count) = output.read(&mut chunk) {
-        if count == 0 {
-          break;
-        }
-        if let Ok(mut held) = into.lock() {
-          held.extend_from_slice(&chunk[..count]);
-        }
-      }
-      let _ = ended.send(());
-    });
+  let mut readers = Vec::new();
+  if let Some(errors) = child.stderr.take() {
+    readers.push(log.follow(errors, None));
   }
-  Ok((child, gathered, at_end))
+  if let Some(output) = child.stdout.take() {
+    let reader = log.follow(output, Some(std::sync::Arc::clone(&gathered)));
+    readers.push(std::thread::spawn(move || {
+      let _ = reader.join();
+      let _ = ended.send(());
+    }));
+  }
+  Ok((child, gathered, at_end, readers))
 }
 
 // Stops a reviewer's group and reaps it, then forgets its runner under the lock `guard` holds.

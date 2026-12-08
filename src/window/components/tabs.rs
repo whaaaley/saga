@@ -5,7 +5,7 @@ use crate::animation;
 use crate::components::close_button;
 use crate::icons::{BELL_PATH, CHECKED_PATH, SPINNER_PATH, WARNING_PATH};
 use crate::style;
-use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, MUTED, RED, SURFACE, TEXT};
+use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg};
 use std::rc::Rc;
 
@@ -91,7 +91,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     .items_center()
     .gap_2()
     .px_3()
-    .py_2()
+    .h(px(TOP_BAR_HEIGHT))
     .border_b_1()
     .border_color(rgb(LINE));
   for (index, tab) in tabs.into_iter().enumerate() {
