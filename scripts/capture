@@ -20,7 +20,7 @@ trap 'pkill -f "sway -c $work/sway.cfg" || true; rm -rf "$work" "$display"' EXIT
 rm -rf "$display"
 mkdir -p "$display" "$work/config"
 chmod 700 "$display"
-printf 'output HEADLESS-1 resolution 720x760\ndefault_border none\n' > "$work/sway.cfg"
+printf 'output HEADLESS-1 resolution %s\ndefault_border none\n' "${CAPTURE_SIZE:-720x760}" > "$work/sway.cfg"
 XDG_RUNTIME_DIR=$display WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 timeout 300 sway -c "$work/sway.cfg" > "$work/sway.log" 2>&1 &
 sleep 3
 export XDG_RUNTIME_DIR=$display WAYLAND_DISPLAY=wayland-1

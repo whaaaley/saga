@@ -1,12 +1,13 @@
 use crate::Outcome;
 use crate::commands::{current, shape};
 use crate::format::saga::Check;
-use crate::gates::build::Built;
+use crate::gates::build::{BUILDER_TIMED_OUT, Built};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Target, Unlocked};
 use crate::gates::{build, check, keys, outcome, process, review};
 use crate::output::{print, warn};
 use crate::progression::progress;
+use crate::state::agents::Log;
 use crate::state::types::Gate;
 use crate::state::{history, runners, store};
 use crate::trust::pin;
@@ -69,6 +70,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     _ => None,
   };
   let brief = build::brief(&saga, state.at, working);
+  let heading = (state.at + 1, working.goal.clone());
   let target = Target {
     entry: state.entry.clone().unwrap_or_default(),
     inner: state.inner.unwrap_or_default(),
@@ -83,9 +85,16 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
   drop(guard);
   let pid = launched.pid();
   // The builder runs inside the attempt, so every command on its entry refuses until the check after it decides.
-  let built = match &builder {
-    Some(builder) => build::run_builder(builder, brief, &name, &keys::hash_key(&id)),
-    None => Ok(Built::Exited),
+  let log = builder.as_ref().map(|_| Log::begin(&name, "builder", heading.0, &heading.1, None));
+  // The builder's log ends once the check after it decides, naming that outcome.
+  let ended = |outcome: &str| {
+    if let Some(log) = &log {
+      log.end(outcome);
+    }
+  };
+  let built = match (&builder, &log) {
+    (Some(builder), Some(log)) => build::run_builder(builder, brief, &name, &keys::hash_key(&id), log),
+    _ => Ok(Built::Exited),
   };
   let answer = match built {
     Ok(Built::Exited) if builder.is_some() => {
@@ -95,6 +104,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
       let Some(checking) = checking else {
         drop(guard);
         check::discard(launched);
+        ended("cancelled");
         return Err(format!("step {} changed while the builder ran", advanced_number));
       };
       store::write_state(&name, &checking)?;
@@ -104,11 +114,17 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     Ok(Built::Exited) => check::run_runner(launched, &working.check),
     Ok(Built::Moved) => {
       check::discard(launched);
+      ended("cancelled");
       return Err(format!("step {} changed while the builder ran", advanced_number));
     }
-    Ok(Built::TimedOut) => Answer::Reject(String::from("builder timed out")),
+    Ok(Built::TimedOut) => Answer::Reject(String::from(BUILDER_TIMED_OUT)),
     Err(problem) => Answer::Reject(problem),
   };
+  ended(match &answer {
+    Answer::Approve => "check passed",
+    Answer::Reject(why) if why == BUILDER_TIMED_OUT => BUILDER_TIMED_OUT,
+    _ => "check failed",
+  });
 
   let guard = store::lock()?;
   if let Some(pid) = pid {

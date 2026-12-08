@@ -1,0 +1,214 @@
+use crate::output::warn;
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const FOLDER: &str = ".saga/agents";
+
+fn log_path(name: &str) -> PathBuf {
+  PathBuf::from(FOLDER).join(format!("{}.log", name))
+}
+
+// The run's record beside its log: `pid <n>` naming the saga process that supervises it and `started <ms>` as it starts,
+// then `ended <ms>` and `outcome <text>` once it is over.
+fn run_path(name: &str) -> PathBuf {
+  PathBuf::from(FOLDER).join(format!("{}.run", name))
+}
+
+fn now_millis() -> u64 {
+  std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
+}
+
+// One builder or reviewer run's log, each line the agent prints appended as it ends, with the unlock id masked.
+// Ending the run closes the file, so a reader still draining that run's output never writes into the next run's log.
+#[derive(Clone)]
+pub(crate) struct Log {
+  path: PathBuf,
+  record: Option<PathBuf>,
+  file: Arc<Mutex<Option<fs::File>>>,
+  mask: Option<String>,
+  warned: Arc<AtomicBool>,
+}
+
+impl Log {
+  // Empties the saga's log and heads it with `<agent> step <n>: <goal>` as a run starts; a log that cannot be written
+  // warns once and records nothing, the run going on without it.
+  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>) -> Log {
+    let opened = fs::create_dir_all(FOLDER).and_then(|()| {
+      let mut file = fs::File::create(log_path(name))?;
+      writeln!(file, "{} step {}: {}", agent, step, goal)?;
+      fs::write(run_path(name), format!("pid {}\nstarted {}\n", std::process::id(), now_millis()))?;
+      Ok(file)
+    });
+    let file = match opened {
+      Ok(file) => Some(file),
+      Err(error) => {
+        warn::warn(format!("cannot write {}: {}", log_path(name).display(), error));
+        None
+      }
+    };
+    Log::over(log_path(name), Some(run_path(name)), file, mask)
+  }
+
+  // A log writing to `file` at `path`, whose end is recorded in `record` when it has one.
+  fn over(path: PathBuf, record: Option<PathBuf>, file: Option<fs::File>, mask: Option<&str>) -> Log {
+    Log {
+      path,
+      record,
+      file: Arc::new(Mutex::new(file)),
+      mask: mask.map(String::from),
+      warned: Arc::new(AtomicBool::new(false)),
+    }
+  }
+
+  // Appends one line, returning the warning for the run's first write that fails and none after it.
+  fn append(&self, line: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(line);
+    let text = match &self.mask {
+      Some(id) if !id.is_empty() => text.replace(id.as_str(), "<id>"),
+      _ => text.into_owned(),
+    };
+    let Ok(mut file) = self.file.lock() else { return None };
+    let file = file.as_mut()?;
+    let error = writeln!(file, "{}", text.trim_end_matches('\r')).err()?;
+    let first = !self.warned.swap(true, Ordering::SeqCst);
+    first.then(|| format!("cannot write {}: {}", self.path.display(), error))
+  }
+
+  // Reads one output stream to its end on a thread of its own, appending each line as it arrives, and copying the
+  // stream whole into `into` for a caller that reads the answer from it.
+  pub(crate) fn follow<R: std::io::Read + Send + 'static>(&self, mut stream: R, into: Option<Arc<Mutex<Vec<u8>>>>) -> std::thread::JoinHandle<()> {
+    let log = self.clone();
+    std::thread::spawn(move || {
+      let write = |line: &[u8]| {
+        if let Some(problem) = log.append(line) {
+          warn::warn(problem);
+        }
+      };
+      let mut pending = Vec::new();
+      let mut chunk = [0u8; 4096];
+      while let Ok(count) = stream.read(&mut chunk) {
+        if count == 0 {
+          break;
+        }
+        if let Some(into) = &into
+          && let Ok(mut held) = into.lock()
+        {
+          held.extend_from_slice(&chunk[..count]);
+        }
+        pending.extend_from_slice(&chunk[..count]);
+        while let Some(at) = pending.iter().position(|byte| *byte == b'\n') {
+          let line: Vec<u8> = pending.drain(..=at).collect();
+          write(&line[..line.len() - 1]);
+        }
+      }
+      if !pending.is_empty() {
+        write(&pending);
+      }
+    })
+  }
+
+  // Marks the run over with its outcome, such as `approved` or `check failed`, and closes its file, keeping its lines
+  // until the next run replaces them.
+  pub(crate) fn end(&self, outcome: &str) {
+    let Ok(mut file) = self.file.lock() else { return };
+    if file.take().is_none() {
+      return;
+    }
+    let Some(record) = &self.record else { return };
+    let ended = format!("ended {}\noutcome {}\n", now_millis(), outcome.lines().next().unwrap_or_default());
+    let appended = fs::OpenOptions::new().append(true).open(record).and_then(|mut file| file.write_all(ended.as_bytes()));
+    if let Err(error) = appended {
+      warn::warn(format!("cannot write {}: {}", record.display(), error));
+    }
+  }
+}
+
+// Waits up to `grace` for each reader to finish, so a descendant that escaped the run's group and keeps its output
+// open never holds the command; a reader still going is left to end on its own once the log is closed.
+pub(crate) fn drain(readers: Vec<std::thread::JoinHandle<()>>, grace: Duration) {
+  let deadline = Instant::now() + grace;
+  for reader in readers {
+    while !reader.is_finished() && Instant::now() < deadline {
+      std::thread::sleep(Duration::from_millis(10));
+    }
+    if reader.is_finished() {
+      let _ = reader.join();
+    }
+  }
+}
+
+// Removes the saga's log, as a restart or a drop does.
+pub(crate) fn remove(name: &str) {
+  let _ = fs::remove_file(log_path(name));
+  let _ = fs::remove_file(run_path(name));
+}
+
+// The value of the run record's line starting `key `.
+fn field<'a>(record: &'a str, key: &str) -> Option<&'a str> {
+  record.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(' '))
+}
+
+// The run's state line: `running <started>` while its supervising saga process runs it, else `ended <started> <ended>`
+// and its outcome; a run whose supervisor died without ending it ended at its log's last write, with no outcome.
+fn state_line(name: &str) -> String {
+  let record = fs::read_to_string(run_path(name)).unwrap_or_default();
+  let started = field(&record, "started").and_then(|at| at.parse::<u64>().ok()).unwrap_or_default();
+  if let Some(ended) = field(&record, "ended") {
+    let outcome = field(&record, "outcome").unwrap_or_default();
+    return format!("ended {} {} {}", started, ended, outcome).trim_end().to_string();
+  }
+  let alive = field(&record, "pid").is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && PathBuf::from("/proc").join(pid).exists());
+  if alive {
+    return format!("running {}", started);
+  }
+  let written = fs::metadata(log_path(name)).and_then(|found| found.modified()).ok();
+  let ended = written.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(started, |since| since.as_millis() as u64);
+  format!("ended {} {}", started, ended)
+}
+
+// The log as `--agent-output` prints it: its head line, its state line, then every line the agent printed, or nothing
+// when no agent has run.
+pub(crate) fn output(name: &str) -> String {
+  let Ok(text) = fs::read_to_string(log_path(name)) else { return String::new() };
+  let Some((head, rest)) = text.split_once('\n') else { return String::new() };
+  format!("{}\n{}\n{}", head, state_line(name), rest)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn full() -> Log {
+    let file = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    Log::over(PathBuf::from("/dev/full"), None, Some(file), None)
+  }
+
+  #[test]
+  fn the_first_failed_append_gives_its_warning() {
+    let log = full();
+
+    let warned = log.append(b"a line");
+
+    assert!(warned.is_some_and(|warning| warning.starts_with("cannot write /dev/full: ")));
+  }
+
+  #[test]
+  fn a_failed_append_after_the_first_warns_no_more() {
+    let log = full();
+    log.append(b"a line");
+
+    assert_eq!(log.append(b"another line"), None);
+  }
+
+  #[test]
+  fn an_ended_log_takes_no_more_lines() {
+    let log = full();
+    log.end("approved");
+
+    assert_eq!(log.append(b"a late line"), None);
+  }
+}

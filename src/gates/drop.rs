@@ -215,6 +215,7 @@ fn remove_saga(name: &str) -> Result<(), String> {
   for path in [store::state_path(name), history::history_path(name)] {
     store::remove_present(Path::new(&path))?;
   }
+  crate::state::agents::remove(name);
   keys::retire_keys(name);
   keys::retire_accept_key(name);
   keys::retire_drop_key(name);

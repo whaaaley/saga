@@ -83,6 +83,14 @@ pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
   Ok(0)
 }
 
+// Prints the named saga's agent log as it stands, or nothing when no builder or reviewer has run in this run.
+pub(crate) fn agent_output(chosen: Option<String>) -> Outcome {
+  let Some(name) = chosen else { return Err(String::from(USAGE)) };
+  store::check_started(&name)?;
+  print!("{}", crate::state::agents::output(&name));
+  Ok(0)
+}
+
 // Prints each event of the named saga's run after the `<run>:<seq>` cursor, refusing a run the saga has moved past.
 pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
   let Some(name) = chosen else { return Err(String::from(USAGE)) };

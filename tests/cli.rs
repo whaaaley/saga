@@ -13403,3 +13403,214 @@ mod gate_router {
     assert!(current.contains("next: work toward the goal, then run saga advance"), "{}", current);
   }
 }
+
+mod agent_log {
+  use super::*;
+
+  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
+
+  const BUILT: &str = "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"agent_build\", run = \"test -f done.txt\" }\n";
+
+  // A reviewer that echoes its whole brief, the unlock id included, then approves with that id.
+  const ECHOING: &str = "brief=$(cat); printf '%s\\n' \"$brief\"; id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); echo \"verdict $id: approve\"";
+
+  fn started(contents: &str, name: &str) -> Project {
+    let project = Project::new();
+    project.write(&format!("sagas/{}.toml", name), contents);
+    assert_eq!(project.saga(&["start", name]).code, 0);
+    project
+  }
+
+  fn output(project: &Project, name: &str) -> Run {
+    project.saga(&["status", "--saga", name, "--agent-output"])
+  }
+
+  fn built(builder: &str) -> Project {
+    let project = started(BUILT, "built");
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } }).to_string());
+    project
+  }
+
+  #[test]
+  fn agent_output_prints_nothing_before_any_agent_ran() {
+    let project = started(REVIEWED, "reviewed");
+
+    let run = output(&project, "reviewed");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, "");
+  }
+
+  #[test]
+  fn agent_output_of_a_saga_not_started_exits_2() {
+    let project = started(REVIEWED, "reviewed");
+
+    let run = output(&project, "other");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn a_finished_builder_run_is_headed_by_its_agent_and_step_and_kept_with_its_lines() {
+    let project = built("cat > /dev/null; echo building the file; echo a warning >&2; touch done.txt");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let run = output(&project, "built");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("builder step 1: Write the file\nended "), "{}", run.text);
+    assert_eq!(ended(&run.text).2, "check passed", "{}", run.text);
+    assert!(run.text.contains("building the file\n"), "{}", run.text);
+    assert!(run.text.contains("a warning\n"), "{}", run.text);
+    assert!(project.root.join(".saga/agents/built.log").exists());
+  }
+
+  #[test]
+  fn a_running_builder_reads_as_running_with_the_lines_printed_so_far() {
+    let saga = env!("CARGO_BIN_EXE_saga");
+    // The builder waits, up to five seconds, until its line reaches the log before reading it back.
+    let ready = "for i in $(seq 100); do grep -q 'first line' .saga/agents/built.log 2>/dev/null && break; sleep 0.05; done";
+    let builder = format!("cat > /dev/null; echo first line; {}; '{}' status --saga built --agent-output > mid.txt; touch done.txt", ready, saga);
+    let project = built(&builder);
+
+    project.saga(&["advance"]);
+
+    let mid = project.read("mid.txt");
+    assert!(mid.starts_with("builder step 1: Write the file\nrunning "), "{}", mid);
+    let started = mid.lines().nth(1).and_then(|line| line.strip_prefix("running ")).and_then(|at| at.parse::<u64>().ok());
+    assert!(started.is_some_and(|at| at > 0), "{}", mid);
+    assert!(mid.contains("first line\n"), "{}", mid);
+  }
+
+  // The state line of an ended run: its start and end in epoch milliseconds and its outcome.
+  fn ended(text: &str) -> (u64, u64, String) {
+    let line = text.lines().nth(1).and_then(|line| line.strip_prefix("ended ")).unwrap_or_default();
+    let mut words = line.splitn(3, ' ');
+    let mut time = || words.next().and_then(|at| at.parse::<u64>().ok()).unwrap_or_default();
+    let (started, ended) = (time(), time());
+    (started, ended, words.next().unwrap_or_default().to_string())
+  }
+
+  #[test]
+  fn an_ended_run_names_when_it_started_and_ended() {
+    let project = built("cat > /dev/null; sleep 0.2; touch done.txt");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let (started, ended, _) = ended(&output(&project, "built").text);
+
+    assert!(started > 0 && ended >= started + 200, "{} {}", started, ended);
+  }
+
+  #[test]
+  fn a_builder_whose_check_fails_ends_with_the_checks_failure() {
+    let project = built("cat > /dev/null; echo not done");
+    assert_eq!(project.saga(&["advance"]).code, 1);
+
+    let run = output(&project, "built");
+
+    assert_eq!(ended(&run.text).2, "check failed", "{}", run.text);
+  }
+
+  #[test]
+  fn a_rejecting_review_ends_rejected() {
+    let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); echo \"verdict $id: reject\"; echo '1. src/a.rs:1 a finding'";
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write("sagas/reviewed.toml", REVIEWED);
+    assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
+    project.saga(&["review"]);
+
+    let run = output(&project, "reviewed");
+
+    assert_eq!(ended(&run.text).2, "rejected", "{}", run.text);
+  }
+
+  #[test]
+  fn a_review_run_is_logged_as_the_reviewers_with_its_unlock_id_masked() {
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": ECHOING } }).to_string());
+    project.write("sagas/reviewed.toml", REVIEWED);
+    assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
+    let reviewed = project.saga(&["review"]);
+    assert_eq!(reviewed.code, 0, "{}", reviewed.text);
+
+    let run = output(&project, "reviewed");
+
+    assert!(run.text.starts_with("reviewer step 1: Review it\nended "), "{}", run.text);
+    assert_eq!(ended(&run.text).2, "approved", "{}", run.text);
+    assert!(run.text.contains("unlock id: <id>\n"), "{}", run.text);
+    assert!(run.text.contains("verdict <id>: approve\n"), "{}", run.text);
+    let leaked = run.text.lines().any(|line| line.strip_prefix("unlock id: ").is_some_and(|id| id != "<id>"));
+    assert!(!leaked, "{}", run.text);
+  }
+
+  #[test]
+  fn the_next_agent_run_replaces_the_last_runs_lines() {
+    let project = built("cat > /dev/null; if [ -f tried ]; then echo second run; touch done.txt; else echo first run; touch tried; fi");
+    assert_eq!(project.saga(&["advance"]).code, 1);
+    let first = output(&project, "built").text;
+
+    project.saga(&["advance"]);
+    let second = output(&project, "built").text;
+
+    assert!(first.contains("first run\n"), "{}", first);
+    assert!(second.contains("second run\n") && !second.contains("first run"), "{}", second);
+  }
+
+  #[test]
+  fn a_builder_descendant_holding_its_output_open_does_not_hold_advance() {
+    let project = built("cat > /dev/null; setsid sh -c 'sleep 20' & touch done.txt");
+    let started = std::time::Instant::now();
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "advance took {:?}", started.elapsed());
+  }
+
+  #[test]
+  fn a_follow_up_log_takes_no_line_the_first_reviewer_run_left_behind() {
+    // The first run answers nothing and leaves a descendant that prints after the follow-up has begun.
+    let first = "cat > /dev/null; touch first; setsid sh -c 'sleep 1.5; echo stale line' & :";
+    let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); sleep 3; echo \"verdict $id: approve\"";
+    let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write("sagas/reviewed.toml", REVIEWED);
+    assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
+    let reviewed = project.saga(&["review"]);
+    assert_eq!(reviewed.code, 0, "{}", reviewed.text);
+
+    let run = output(&project, "reviewed");
+
+    assert!(run.text.contains("verdict <id>: approve\n"), "{}", run.text);
+    assert!(!run.text.contains("stale line"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_completed_review_keeps_what_the_reviewer_printed_on_stderr() {
+    // The last stderr line has no newline, so it lands only once the stream ends, which a descendant holds off briefly.
+    let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf 'a complaint' >&2; setsid sh -c 'sleep 0.5' >/dev/null 2>&2 </dev/null & echo \"verdict $id: approve\"";
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write("sagas/reviewed.toml", REVIEWED);
+    assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
+    let reviewed = project.saga(&["review"]);
+    assert_eq!(reviewed.code, 0, "{}", reviewed.text);
+
+    let run = output(&project, "reviewed");
+
+    assert!(run.text.contains("a complaint\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_restart_removes_the_agent_log() {
+    let project = built("cat > /dev/null; echo built; touch done.txt");
+    project.saga(&["advance"]);
+
+    project.saga(&["start", "--force", "built"]);
+
+    assert!(!project.root.join(".saga/agents/built.log").exists());
+    assert_eq!(output(&project, "built").text, "");
+  }
+}

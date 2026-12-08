@@ -61,6 +61,7 @@ mod progression {
   pub(crate) mod progress;
 }
 mod state {
+  pub(crate) mod agents;
   pub(crate) mod history;
   pub(crate) mod runners;
   pub(crate) mod store;
@@ -159,6 +160,7 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["status", "--marks"] => status::status(chosen, true),
     ["status", "--events-after", cursor] => status::events(chosen, cursor),
     ["status", "--inputs"] => status::inputs(chosen),
+    ["status", "--agent-output"] => status::agent_output(chosen),
     ["list"] if bare => list::list(),
     ["wait"] if bare => wait::wait(),
     ["restore", name] => restore::request_restore(name, None),

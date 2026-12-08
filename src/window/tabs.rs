@@ -1,3 +1,4 @@
+use crate::components::agent_output::AgentRun;
 use crate::components::tabs::TabState;
 use crate::parse::{Run, View};
 use crate::sign_off::{SignOff, SignOffs};
@@ -227,6 +228,20 @@ pub(crate) struct Project {
   pub(crate) rows: Vec<(usize, SignOff)>,
   // The first line a failed sign-off button printed, shown until the saga's next poll.
   pub(crate) failure: Option<String>,
+  // The agent run the last good `--agent-output` read showed, none before any agent ran.
+  pub(crate) agent: Option<AgentRun>,
+  // The first line of stderr from an `--agent-output` read that failed, shown above the lines last read.
+  pub(crate) agent_failure: Option<String>,
+}
+
+// An `--agent-output` read: what it printed on exit 0, else the first line of its stderr.
+pub(crate) fn agent_read(run: Run) -> Result<String, String> {
+  match run {
+    Run::Exited { code: 0, stdout, .. } => Ok(stdout),
+    Run::Exited { stderr, .. } => Err(stderr.lines().next().unwrap_or_default().to_string()),
+    Run::Failed(reason) => Err(reason),
+    Run::NotFound => Err(String::from("saga not found")),
+  }
 }
 
 // Each project's poll, with every shown run's events read whole for the sounds.
@@ -267,9 +282,12 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec
       let begins = !dropping && matches!(&saga_view, View::Saga { current: Some(current), .. } if current.waiting);
       let kinds: &[&str] = if begins { &["begin"] } else { &["drop-chapter", "drop", "accept"] };
       let accept_key = socket::saga_request(&requests, &saga.name, kinds);
+      let agent_command = [String::from("status"), String::from("--saga"), saga.name.clone(), String::from("--agent-output")];
+      let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command)));
       let waiting = SignOffs {
         target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),
         rows: sign_off::row_sign_offs(&saga_view, &preview, &key),
+        agent,
       };
       views.push((saga, sign_off::previewed(saga_view, &preview), waiting));
     }

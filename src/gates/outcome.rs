@@ -119,6 +119,12 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     return cancel(name, cleared, &attempt, hashes);
   }
   let number = attempt.number;
+  let answered = match (attempt.gate, &answer) {
+    (Gate::Review, Answer::Approve) => "approved",
+    (Gate::Review, Answer::Reject(_)) => "rejected",
+    (Gate::Review, Answer::Escalate(_)) => "escalated",
+    _ => "",
+  };
   let (state, outcome, events, code, waiter, keyless) = match attempt.gate {
     Gate::Check | Gate::Build => check::check_outcome(name, &saga, state, answer, review::round_cap()?)?,
     Gate::Review => review::review_outcome(name, &saga, state, answer, review::round_cap()?)?,
@@ -132,6 +138,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     number,
     hashes,
     outcome,
+    answer: String::from(answered),
     code,
     waiter,
     keyless,
@@ -173,6 +180,7 @@ pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hash
     number: attempt.number,
     hashes,
     outcome: format!("cancelled: {}", reason),
+    answer: String::from("cancelled"),
     code: 2,
     waiter: 1,
     keyless,
@@ -287,6 +295,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
     number,
     hashes: vec![hash],
     outcome,
+    answer: String::new(),
     code,
     waiter: code,
     keyless,

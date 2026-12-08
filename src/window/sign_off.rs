@@ -71,6 +71,8 @@ pub(crate) struct SignOff {
 pub(crate) struct SignOffs {
   pub(crate) target: Option<SignOff>,
   pub(crate) rows: Vec<(usize, SignOff)>,
+  // The saga's agent log as `--agent-output` printed it, or the first line of its stderr, read with the same poll.
+  pub(crate) agent: Option<Result<String, String>>,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -455,6 +457,7 @@ mod tests {
     let changed = SignOffs {
       target: Some(pair(Waiting::Changed(vec![String::from("Plan")]))),
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
+      agent: None,
     };
 
     assert_eq!(keyboard_target(&changed), Some(DialogTarget::Header));
@@ -465,6 +468,7 @@ mod tests {
     let drop = SignOffs {
       target: Some(pair(Waiting::DropChapter { number: 3, reason: String::from("r") })),
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
+      agent: None,
     };
 
     assert_eq!(keyboard_target(&drop), Some(DialogTarget::Header));
@@ -473,7 +477,11 @@ mod tests {
   #[test]
   fn ctrl_enter_takes_the_first_held_or_failed_row_before_begin_or_complete() {
     let rows = vec![(7, pair(Waiting::Failed { number: 7, goal: String::from("g") })), (9, pair(Waiting::Held { number: 9, goal: String::from("h") }))];
-    let held = SignOffs { target: Some(pair(Waiting::Complete)), rows };
+    let held = SignOffs {
+      target: Some(pair(Waiting::Complete)),
+      rows,
+      agent: None,
+    };
 
     assert_eq!(keyboard_target(&held), Some(DialogTarget::Row(7)));
   }
@@ -483,6 +491,7 @@ mod tests {
     let begin = SignOffs {
       target: Some(pair(Waiting::Begin)),
       rows: Vec::new(),
+      agent: None,
     };
 
     assert_eq!(keyboard_target(&begin), Some(DialogTarget::Header));
