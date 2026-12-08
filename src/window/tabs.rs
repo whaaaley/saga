@@ -232,6 +232,8 @@ pub(crate) struct Project {
   pub(crate) agent: Option<AgentRun>,
   // The first line of stderr from an `--agent-output` read that failed, shown above the lines last read.
   pub(crate) agent_failure: Option<String>,
+  // Whether the project turned its agent output sidebar off, as its `--agent-output` read reported.
+  pub(crate) sidebar_off: bool,
 }
 
 // An `--agent-output` read: what it printed on exit 0, else the first line of its stderr.
@@ -332,6 +334,11 @@ pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: 
     found = updated_inputs(found, project, &listed, &reads);
   }
   (results.into_iter().zip(heard).collect(), found)
+}
+
+// Whether the tab bar shows for this many tabs.
+pub(crate) fn bar_shown(tabs: usize) -> bool {
+  tabs > 0
 }
 
 #[cfg(test)]
@@ -737,5 +744,10 @@ mod tests {
       ..fixtures::seen(Lifecycle::InProgress, 1, 2).unwrap_or_else(|| unreachable!())
     };
     assert_eq!(found, fixtures::listing_of(vec![(fixtures::plan_run(7), Some(expected))]));
+  }
+
+  #[test]
+  fn one_tab_shows_the_tab_bar_holding_the_sidebar_toggle() {
+    assert!(bar_shown(1));
   }
 }

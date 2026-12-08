@@ -6,7 +6,7 @@ use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
 use crate::components::sign_off::{Pressed, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
-use crate::components::tabs::{Picked, Tab, TabBarInput, TabState};
+use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
 use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, message, pill, requests, saga_view, shortcuts, status_bar, switcher};
 use crate::detection::Detection;
@@ -14,7 +14,7 @@ use crate::focus::Ringed;
 use crate::go_to::Toward;
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH, TOAST_WARNING_PATH};
 use crate::keybindings::{
-  CloseShortcuts, CloseTab, GoToActive, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp, ToggleSwitcher,
+  CloseShortcuts, CloseTab, GoToActive, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp, ToggleSidebar, ToggleSwitcher,
 };
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, ListRow, Placing};
@@ -41,6 +41,7 @@ mod list_rows;
 mod parse;
 #[path = "../format/projects.rs"]
 mod projects;
+mod sidebar;
 mod sign_off;
 mod socket;
 mod sound;
@@ -178,6 +179,8 @@ struct SagaWindow {
   others_pressing: Option<String>,
   // The sign-offs the last read showed, none before the first read, so a new one opens its dialog once.
   waited: Option<HashSet<Waited>>,
+  // Whether the user has the agent output sidebar shown, on at every start.
+  sidebar_open: bool,
   others_failure: Option<String>,
   // The codes this window gave its presses, and each project whose decided records it has noted, held only in memory.
   detection: Detection,
@@ -725,13 +728,31 @@ impl SagaWindow {
         cx.notify();
       })
     });
+    let toggled = window.clone();
     let on_close: Picked = Rc::new(move |index, _, cx| window.update(cx, |this, cx| this.close_tab(index, cx)));
+    let sidebar = self.sidebar_available().then(|| SidebarToggle {
+      open: self.sidebar_open,
+      on_toggle: Rc::new(move |_, cx| toggled.update(cx, |this, cx| this.toggle_sidebar(cx))),
+    });
     components::tabs::tab_bar(TabBarInput {
       tabs,
       shown: self.tabs.shown,
       on_show,
       on_close,
+      sidebar,
     })
+  }
+
+  // The one switch point for the agent output sidebar: the shown saga's project has it on.
+  fn sidebar_available(&self) -> bool {
+    self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.states.get(tab)).is_some_and(|state| !state.sidebar_off)
+  }
+
+  fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+    if self.sidebar_available() {
+      self.sidebar_open = !self.sidebar_open;
+      cx.notify();
+    }
   }
 
   fn status_bar(&self) -> AnyElement {
@@ -978,6 +999,9 @@ impl SagaWindow {
   // The shown saga's agent sidebar, following the newest line while it sat at the bottom; a saga showing a refusal or
   // waiting to begin shows none, nor does a window too narrow for one.
   fn agent_sidebar(&self, window: &mut Window) -> Option<AnyElement> {
+    if !self.sidebar_open || !self.sidebar_available() {
+      return None;
+    }
     let (_, width) = agent_output::columns(f32::from(window.viewport_size().width));
     if width <= 0. {
       return None;
@@ -1055,7 +1079,7 @@ impl Render for SagaWindow {
       .text_size(px(14.))
       .line_height(px(14. * LINE_RATIO));
     let mut left = div().flex_1().min_w_0().h_full().flex().flex_col();
-    if self.tabs.tabs.len() > 1 {
+    if tabs::bar_shown(self.tabs.tabs.len()) {
       left = left.child(self.tab_bar(cx));
     }
     shown = shown
@@ -1087,7 +1111,8 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
         .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
         .on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)))
-        .on_action(cx.listener(|this, _: &GoToActive, window, cx| this.place_list(true, window, cx)));
+        .on_action(cx.listener(|this, _: &GoToActive, window, cx| this.place_list(true, window, cx)))
+        .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)));
     }
     if let Some(strip) = self.other_requests(cx) {
       left = left.child(strip);
@@ -1297,13 +1322,15 @@ impl SagaWindow {
         failure: None,
         agent: None,
         agent_failure: None,
+        sidebar_off: false,
       });
       state.sign_off = waiting.target;
       state.rows = waiting.rows;
       // A failed read keeps the lines last read, showing why above them.
       match waiting.agent {
         Some(Ok(printed)) => {
-          state.agent = agent_output::parse(&printed);
+          state.sidebar_off = sidebar::turned_off(&printed);
+          state.agent = if state.sidebar_off { None } else { agent_output::parse(&printed) };
           state.agent_failure = None;
         }
         Some(Err(problem)) => state.agent_failure = Some(problem),
@@ -1585,6 +1612,7 @@ fn main() {
           others: HashMap::new(),
           others_pressing: None,
           waited: None,
+          sidebar_open: true,
           others_failure: None,
           detection: Detection::default(),
           baselined: HashSet::new(),
