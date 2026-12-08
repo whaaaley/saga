@@ -11197,6 +11197,104 @@ mod dropping_a_chapter {
   }
 }
 
+mod token_counts {
+  use super::*;
+
+  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Write one\"\ncheck = { gate = \"file_exists\", path = \"one\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
+
+  fn reviewing() -> Project {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLAN);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.write("one", "");
+    project.saga(&["advance"]);
+    project
+  }
+
+  #[test]
+  fn every_round_of_a_step_adds_its_reported_tokens() {
+    let project = reviewing();
+    project.write(".during", "echo 'tokens: 1000 20000'; echo 'tokens: 500 0'");
+    project.review("reject\n1. a.rs:1 is wrong");
+    project.saga(&["resolve", "1"]);
+    project.write(".during", "echo 'tokens: 2500 80000'");
+
+    project.review("approve");
+
+    let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
+    assert_eq!(run.text, "2 4000 100000\n");
+  }
+
+  #[test]
+  fn a_malformed_token_line_is_only_logged() {
+    let project = reviewing();
+    project.write(".during", "echo 'tokens: 12 lots'; echo 'tokens: 7 3 1'; echo ' tokens: 5 5'");
+
+    project.review("approve");
+
+    let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
+    assert_eq!((run.code, run.text.as_str()), (0, ""));
+    let log = project.saga(&["status", "--saga", "plan", "--agent-output"]);
+    assert!(log.text.contains("tokens: 12 lots"), "{}", log.text);
+  }
+
+  #[test]
+  fn counts_outlive_the_agent_log_of_a_later_run() {
+    let project = Project::new();
+    let two = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review one\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Review two\"\ncheck = { gate = \"agent_review\" }\n";
+    project.write("sagas/plan.toml", two);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.write(".during", "echo 'tokens: 30 40'");
+    project.review("approve");
+    project.write(".during", "echo 'tokens: 1 2'");
+
+    project.review("approve");
+
+    let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
+    assert_eq!(run.text, "1 30 40\n2 1 2\n");
+  }
+
+  #[test]
+  fn a_count_follows_its_step_when_a_step_is_added_before_it() {
+    let project = Project::new();
+    let plan = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review it\"\nneeds = []\ncheck = { gate = \"agent_review\" }\n";
+    project.write("sagas/plan.toml", plan);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.write(".during", "echo 'tokens: 8 9'");
+    project.review("reject\n1. a.rs:1 is wrong");
+
+    let added = project.saga(&["add", "--before", "1", "{ goal = \"Write zero\", check = { gate = \"file_exists\", path = \"zero\" } }"]);
+
+    assert_eq!(added.code, 0, "{}", added.text);
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 8 9\n");
+  }
+
+  #[test]
+  fn a_run_counts_under_the_id_an_add_wrote_while_it_ran() {
+    let project = Project::new();
+    let plan = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review it\"\nneeds = []\ncheck = { gate = \"agent_review\" }\n";
+    project.write("sagas/plan.toml", plan);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    let entry = "{ goal = \"Write two\", check = { gate = \"file_exists\", path = \"two\" } }";
+    let add = format!("'{}' add --after 1 '{}' > added.txt 2>&1", env!("CARGO_BIN_EXE_saga"), entry);
+    project.write(".during", &format!("{}; echo 'tokens: 4 5'", add));
+
+    project.review("approve");
+
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "1 4 5\n", "{}", project.read("added.txt"));
+  }
+
+  #[test]
+  fn a_bare_tokens_flag_exits_2_with_the_usage() {
+    let project = reviewing();
+
+    let run = project.saga(&["status", "--tokens"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("usage"), "{}", run.text);
+  }
+}
+
 mod waiting_for_a_press {
   use super::*;
 
@@ -12793,6 +12891,15 @@ mod building {
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(status_line(&project, "built", 1).starts_with("  passed "), "{}", run.text);
+  }
+
+  #[test]
+  fn a_builder_run_adds_its_reported_tokens_to_its_step() {
+    let project = with_builder("cat > /dev/null; echo 'tokens: 600 7000'; touch done.txt");
+
+    project.saga(&["advance"]);
+
+    assert_eq!(project.saga(&["status", "--saga", "built", "--tokens"]).text, "1 600 7000\n");
   }
 
   #[test]

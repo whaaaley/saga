@@ -1,7 +1,7 @@
 use crate::output::warn;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,6 +18,87 @@ fn run_path(name: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(format!("{}.run", name))
 }
 
+// Each step's token count, one `<entry> <inner> <new> <cached>` line per step that reported any, kept across every run
+// and keyed by the step's entry and place in it, so a count follows its step when steps are added or moved.
+fn tokens_path(name: &str) -> PathBuf {
+  PathBuf::from(FOLDER).join(format!("{}.tokens", name))
+}
+
+// The two counts of a line reading exactly `tokens: <new> <cached>`.
+pub(crate) fn token_line(text: &str) -> Option<(u64, u64)> {
+  let (new, cached) = text.strip_prefix("tokens: ")?.split_once(' ')?;
+  let count = |part: &str| if !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()) { part.parse::<u64>().ok() } else { None };
+  Some((count(new)?, count(cached)?))
+}
+
+// One step's token count: its entry, its place in that entry, then its new and its cached tokens.
+pub(crate) type Count = (String, usize, u64, u64);
+
+// The saga's token counts by step.
+pub(crate) fn tokens(name: &str) -> Vec<Count> {
+  let text = fs::read_to_string(tokens_path(name)).unwrap_or_default();
+  let read = |line: &str| {
+    let mut parts = line.split(' ');
+    let entry = String::from(parts.next()?);
+    Some((entry, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+  };
+  text.lines().filter_map(read).collect()
+}
+
+// The ids shape commands wrote since the latest run began, one `<old> <new>` line each, so that run's later counts land
+// under the written id; a new run begins with current ids and empties it.
+fn stamps_path(name: &str) -> PathBuf {
+  PathBuf::from(FOLDER).join(format!("{}.stamps", name))
+}
+
+// Holds the saga's counts for one read and rewrite, so a run reporting tokens and a shape command restamping them in
+// another process never overwrite each other's change.
+fn counts_lock(name: &str) -> std::io::Result<fs::File> {
+  let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)))?;
+  file.lock()?;
+  Ok(file)
+}
+
+// Moves each count kept under an anonymous `@<n>` id to the id a shape command wrote for it, and records the renames
+// for the run in progress.
+pub(crate) fn restamp_tokens(name: &str, stamped: &[(String, String)]) {
+  // A saga no agent has run for has no counts and no run to rename for.
+  if stamped.is_empty() || !Path::new(FOLDER).exists() {
+    return;
+  }
+  let Ok(_held) = counts_lock(name) else { return };
+  let renames: Vec<String> = stamped.iter().map(|(old, new)| format!("{} {}\n", old, new)).collect();
+  let recorded = fs::OpenOptions::new().create(true).append(true).open(stamps_path(name)).and_then(|mut file| file.write_all(renames.concat().as_bytes()));
+  if let Err(error) = recorded {
+    warn::warn(format!("cannot write {}: {}", stamps_path(name).display(), error));
+  }
+  let counts = tokens(name);
+  let renamed = |entry: &String| stamped.iter().find(|(old, _)| old == entry).map_or_else(|| entry.clone(), |(_, new)| new.clone());
+  let lines: Vec<String> = counts.iter().map(|(entry, inner, new, cached)| format!("{} {} {} {}\n", renamed(entry), inner, new, cached)).collect();
+  if lines.is_empty() {
+    return;
+  }
+  if let Err(error) = fs::write(tokens_path(name), lines.concat()) {
+    warn::warn(format!("cannot write {}: {}", tokens_path(name).display(), error));
+  }
+}
+
+fn add_tokens(name: &str, (entry, inner): &(String, usize), new: u64, cached: u64) -> std::io::Result<()> {
+  let _held = counts_lock(name)?;
+  let stamps = fs::read_to_string(stamps_path(name)).unwrap_or_default();
+  let entry = &stamps.lines().filter_map(|line| line.split_once(' ')).fold(entry.clone(), |id, (old, new)| if id == old { String::from(new) } else { id });
+  let mut counts = tokens(name);
+  match counts.iter_mut().find(|count| &count.0 == entry && count.1 == *inner) {
+    Some(count) => {
+      count.2 += new;
+      count.3 += cached;
+    }
+    None => counts.push((entry.clone(), *inner, new, cached)),
+  }
+  let lines: Vec<String> = counts.iter().map(|(entry, inner, new, cached)| format!("{} {} {} {}\n", entry, inner, new, cached)).collect();
+  fs::write(tokens_path(name), lines.concat())
+}
+
 fn now_millis() -> u64 {
   std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
 }
@@ -31,6 +112,9 @@ pub(crate) struct Log {
   file: Arc<Mutex<Option<fs::File>>>,
   mask: Option<String>,
   warned: Arc<AtomicBool>,
+  // The saga and step a `tokens:` line counts toward, the lock keeping its stdout and stderr readers from racing.
+  counted: Option<(String, (String, usize))>,
+  counting: Arc<Mutex<()>>,
 }
 
 impl Log {
@@ -44,6 +128,7 @@ impl Log {
         writeln!(file, "context: {}", line)?;
       }
       fs::write(run_path(name), format!("pid {}\nstarted {}\n", std::process::id(), now_millis()))?;
+      let _ = fs::remove_file(stamps_path(name));
       Ok(file)
     });
     let file = match opened {
@@ -56,6 +141,12 @@ impl Log {
     Log::over(log_path(name), Some(run_path(name)), file, mask)
   }
 
+  // Counts each `tokens:` line this run prints toward the step at `place`, its entry and place in that entry.
+  pub(crate) fn counting(mut self, name: &str, place: Option<(String, usize)>) -> Log {
+    self.counted = place.map(|place| (String::from(name), place));
+    self
+  }
+
   // A log writing to `file` at `path`, whose end is recorded in `record` when it has one.
   fn over(path: PathBuf, record: Option<PathBuf>, file: Option<fs::File>, mask: Option<&str>) -> Log {
     Log {
@@ -64,6 +155,8 @@ impl Log {
       file: Arc::new(Mutex::new(file)),
       mask: mask.map(String::from),
       warned: Arc::new(AtomicBool::new(false)),
+      counted: None,
+      counting: Arc::new(Mutex::new(())),
     }
   }
 
@@ -76,6 +169,13 @@ impl Log {
     };
     let Ok(mut file) = self.file.lock() else { return None };
     let file = file.as_mut()?;
+    // Counting under the open log's lock stops a run whose log has closed adding to counts a restart cleared.
+    if let (Some((name, place)), Some((new, cached))) = (&self.counted, token_line(&text))
+      && let Ok(_held) = self.counting.lock()
+      && let Err(error) = add_tokens(name, place, new, cached)
+    {
+      warn::warn(format!("cannot write {}: {}", tokens_path(name).display(), error));
+    }
     let error = writeln!(file, "{}", text.trim_end_matches('\r')).err()?;
     let first = !self.warned.swap(true, Ordering::SeqCst);
     first.then(|| format!("cannot write {}: {}", self.path.display(), error))
@@ -148,6 +248,9 @@ pub(crate) fn drain(readers: Vec<std::thread::JoinHandle<()>>, grace: Duration) 
 pub(crate) fn remove(name: &str) {
   let _ = fs::remove_file(log_path(name));
   let _ = fs::remove_file(run_path(name));
+  let _ = fs::remove_file(tokens_path(name));
+  let _ = fs::remove_file(stamps_path(name));
+  let _ = fs::remove_file(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)));
 }
 
 // The value of the run record's line starting `key `.

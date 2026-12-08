@@ -29,6 +29,8 @@ pub(crate) struct ChapterLine {
   pub(crate) mark: Option<Mark>,
   // Whether its check or reviewer runs right now, from `saga current`'s `running:` line for the active step.
   pub(crate) running: bool,
+  // Its agent runs' token counts, new then cached, from `saga status --tokens`, or none when it reported none.
+  pub(crate) tokens: Option<(u64, u64)>,
 }
 
 // Who opens a chapter's gate: saga running its check, the saga's reviewer, or the user.
@@ -211,6 +213,42 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
   }
 }
 
+// Each line of `saga status --tokens` is a step's number, then its new and its cached token counts.
+pub(crate) fn parse_tokens(text: &str) -> Vec<(usize, (u64, u64))> {
+  let read = |line: &str| {
+    let mut words = line.split(' ');
+    Some((words.next()?.parse().ok()?, (words.next()?.parse().ok()?, words.next()?.parse().ok()?)))
+  };
+  text.lines().filter_map(read).collect()
+}
+
+// Sets each chapter's token counts from a `saga status --tokens` run, leaving a view whose read failed as it is.
+pub(crate) fn with_tokens(view: View, tokens: Run) -> View {
+  let View::Saga { mut status, current, complete, held } = view else { return view };
+  if let Ok((_, text)) = output(tokens) {
+    let counted = parse_tokens(&text);
+    for chapter in &mut status.chapters {
+      chapter.tokens = counted.iter().find(|(number, _)| *number == chapter.number).map(|(_, counts)| *counts);
+    }
+  }
+  View::Saga { status, current, complete, held }
+}
+
+// A token count as the step list writes it: whole thousands as `84k`, millions and billions to one decimal as `1.2M`
+// and `1.2B`, and fewer than a thousand as they are.
+pub(crate) fn compact(count: u64) -> String {
+  if count >= 1_000_000_000 {
+    return format!("{:.1}B", count as f64 / 1_000_000_000.0);
+  }
+  if count >= 1_000_000 {
+    return format!("{:.1}M", count as f64 / 1_000_000.0);
+  }
+  if count >= 1_000 {
+    return format!("{}k", count / 1_000);
+  }
+  count.to_string()
+}
+
 // Each line of `saga status --marks` is the saga's name, the step's number and its gate's name.
 pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
   let mut marks = Vec::new();
@@ -337,6 +375,7 @@ pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usi
     steps: Vec::new(),
     mark: None,
     running: false,
+    tokens: None,
   })
 }
 
@@ -586,6 +625,17 @@ mod tests {
   }
 
   #[test]
+  fn token_counts_read_as_thousands_and_millions() {
+    let written = [compact(999), compact(84_000), compact(1_200_000), compact(3_100_000_000)];
+    assert_eq!(written, [String::from("999"), String::from("84k"), String::from("1.2M"), String::from("3.1B")]);
+  }
+
+  #[test]
+  fn token_lines_read_each_count_by_step_number() {
+    assert_eq!(parse_tokens("2 4000 100000\nbad\n5 1 2\n"), vec![(2, (4000, 100000)), (5, (1, 2))]);
+  }
+
+  #[test]
   fn marks_lines_read_each_gate_by_chapter_number() {
     let marks = parse_marks("my saga 1 file_updated\nmy saga 2 agent_review\nmy saga 3 agent_build\nmy saga 4 user_review\nmy saga 5 other\n");
 
@@ -653,6 +703,7 @@ mod tests {
           steps: Vec::new(),
           mark: None,
           running: false,
+          tokens: None,
         },
         ChapterLine {
           label: Label::Active,
@@ -663,6 +714,7 @@ mod tests {
           steps: Vec::new(),
           mark: None,
           running: false,
+          tokens: None,
         },
         ChapterLine {
           label: Label::Locked,
@@ -673,6 +725,7 @@ mod tests {
           steps: Vec::new(),
           mark: None,
           running: false,
+          tokens: None,
         },
       ]
     );

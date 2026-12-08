@@ -8,7 +8,14 @@ use crate::state::{history, store};
 use crate::{Outcome, USAGE};
 use std::fs;
 
-pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum View {
+  Steps,
+  Marks,
+  Tokens,
+}
+
+pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
   let names = match chosen {
     Some(name) => {
       store::check_started(&name)?;
@@ -25,8 +32,15 @@ pub(crate) fn status(chosen: Option<String>, marks: bool) -> Outcome {
   let mut lifecycles = Vec::new();
   for (index, name) in names.iter().enumerate() {
     let (saga, state) = store::load(name)?;
-    if marks {
+    if view == View::Marks {
       print_marks(&saga, name);
+    } else if view == View::Tokens {
+      let counted = crate::state::agents::tokens(name);
+      let mut numbered: Vec<(usize, u64, u64)> = counted.into_iter().filter_map(|(entry, inner, new, cached)| Some((progress::index_of(&saga, &entry, inner)? + 1, new, cached))).collect();
+      numbered.sort_unstable();
+      for (step, new, cached) in numbered {
+        println!("{} {} {}", step, new, cached);
+      }
     } else {
       if index > 0 {
         println!();

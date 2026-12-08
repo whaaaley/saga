@@ -186,6 +186,7 @@ mod tests {
       steps: (1..=findings).map(finding).collect(),
       mark: None,
       running: false,
+      tokens: None,
     }
   }
 

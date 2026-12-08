@@ -134,6 +134,12 @@ pub(crate) fn is_zero(count: &usize) -> bool {
 }
 
 // A chapter's place among the spliced chapters from its entry's id and its place in that entry.
+// The entry and place in it of the chapter at `index`, which stay the chapter's own as chapters are added or moved.
+pub(crate) fn place_of(saga: &Saga, index: usize) -> Option<(String, usize)> {
+  let entry = saga.entries.iter().find(|entry| entry.first <= index && index < entry.first + entry.count)?;
+  Some((entry.id.clone(), index - entry.first))
+}
+
 pub(crate) fn index_of(saga: &Saga, id: &str, inner: usize) -> Option<usize> {
   saga.entries.iter().find(|entry| entry.id == id).map(|entry| entry.first + inner)
 }

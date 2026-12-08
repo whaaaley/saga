@@ -109,7 +109,8 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>, context: Op
   // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
   let session = review_folder(&name)?;
   let goal = saga.chapter[state.at].goal.clone();
-  let mut log = Log::begin(&name, "reviewer", number, &goal, Some(&id), context);
+  let place = progress::place_of(&saga, state.at);
+  let mut log = Log::begin(&name, "reviewer", number, &goal, Some(&id), context).counting(&name, place.clone());
   let (mut child, mut gathered, mut at_end, mut readers) = launch(&reviewer, &session, &token, &log)?;
   let mut exited_at: Option<u64> = None;
   let mut output_ended = false;
@@ -187,7 +188,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>, context: Op
         // replaces it, so nothing it left behind lands in the new log.
         agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
         log.end("no verdict");
-        log = Log::begin(&name, "reviewer", number, &goal, Some(&id), context);
+        log = Log::begin(&name, "reviewer", number, &goal, Some(&id), context).counting(&name, place.clone());
         token = keys::fresh_id()?;
         (child, gathered, at_end, readers) = launch(&reviewer, &session, &token, &log)?;
         // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the

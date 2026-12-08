@@ -237,6 +237,7 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     request::move_slot(&name, &keys::held_slot(old), &keys::held_slot(new));
   }
   store::write_state(&name, &restamped)?;
+  crate::state::agents::restamp_tokens(&name, &stamped);
   // A held step's request title names its number, which the edit may have moved.
   if let Err(problem) = keys::repair_keys(&name, restamped) {
     warn::warn(problem);
