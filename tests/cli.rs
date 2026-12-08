@@ -6050,7 +6050,7 @@ mod init {
     assert_eq!(run.text, expected);
   }
 
-  const PROMPT: &str = "agent review command (the reviewer saga review runs, such as claude -p): ";
+  const PROMPT: &str = "agent review command (the reviewer saga review runs, such as sh scripts/review --agent codex, which prints its progress for the window): ";
   const UNSET_HINT: &str = "hint: add saga.agent_review to tools.config.json before saga review";
 
   // Runs `saga init` with `answer` on standard input.

@@ -17,7 +17,15 @@ saga verify-run || exit 2
 
 brief=$(mktemp)
 last=$(mktemp)
-trap 'rm -f "$brief" "$last"' EXIT
+events=$(mktemp)
+trap 'rm -f "$brief" "$last" "$events" "$events.status"' EXIT
+
+# Runs codex keeping its JSON events in $events and printing each finished message, with its stderr, for saga's
+# agent log, then exits as codex did.
+codex_run() {
+  { if codex exec "$@" --json - <"$brief"; then status=0; else status=$?; fi; echo "$status" >"$events.status"; } | tee "$events" | jq -R -r --unbuffered 'fromjson? | select(.type == "item.completed") | .item.text // empty'
+  return "$(cat "$events.status")"
+}
 
 input=$(cat)
 unlock=$(printf '%s\n' "$input" | sed -n 's/^unlock id: //p')
@@ -52,8 +60,9 @@ case "$agent" in
   codex)
     set -- -c 'sandbox_mode="read-only"' --skip-git-repo-check -o "$last"
     [ -n "$model" ] && set -- "$@" -m "$model"
-    if [ -z "$id" ] || ! codex exec resume "$id" "$@" - <"$brief" >/dev/null 2>&1; then
-      codex exec "$@" --json - <"$brief" 2>/dev/null | sed -n 's/.*"type":"thread.started","thread_id":"\([^"]*\)".*/\1/p' >"$session.new"
+    if [ -z "$id" ] || ! codex_run resume "$id" "$@"; then
+      codex_run "$@" || true
+      sed -n 's/.*"type":"thread.started","thread_id":"\([^"]*\)".*/\1/p' "$events" >"$session.new"
       if [ -s "$session.new" ]; then mv "$session.new" "$session"; else rm -f "$session.new"; fi
     fi
     ;;

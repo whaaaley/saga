@@ -12,11 +12,8 @@ Saga resolves saga names, includes and its state from the working directory, so 
 Start a project's library with `saga init`, then `saga start <saga>`
 `init` copies the library's chapters into `chapters/` and its sagas into `sagas/`, never overwriting a file already there
 
-Create the reviewer before `saga start` as a read-only Codex session from the project's root, `codex exec --skip-git-repo-check -s read-only "<role>. Reply only: ok"`, reading its id from the `session id: <uuid>` line it prints
-A reviewer that can write would edit the work it judges, and one made elsewhere reviews another project's files
-
-Set `saga.agent_review` in `tools.config.json` to `codex exec resume <uuid> --skip-git-repo-check -c 'sandbox_mode="read-only"' -`, one session per saga, before `saga start`
-`resume` takes `-c` rather than `-s`, the trailing `-` reads the brief from standard input, and a later change to the config refuses every command until the user accepts it
+Set `saga.agent_review` in `tools.config.json` to `sh scripts/review --agent codex`, copying `scripts/review` from saga's own repository and copying it again whenever saga's changes, before `saga start`
+The script keeps one session per saga and prints the reviewer's messages, which saga streams into the window's sidebar, so a reviewer command that prints nothing leaves the sidebar empty, and a later change to the config refuses every command until the user accepts it
 
 Add work as one labelled chapter naming it, then the library chapter carrying its method, as `saga add --after 4 '{ label = "Search", goal = "Write search into README.md as the contract", check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" } }'`, its review with `saga add --after 5 '{ goal = "Review the search contract with one reviewer, back and forth, until it comes back clean", check = { kind = "agent" } }'`, then `saga add --after 6 '{ saga = "tdd" }'`
 A library chapter's goals are generic, so a bare list of to-dos names the work but drops the failing tests and reviewer loops the include brings
