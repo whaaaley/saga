@@ -1,19 +1,30 @@
 // The chapter list as the items the lazily laid out list draws, and the pure decisions about them.
 
 use crate::components::scroll::{FADE_SHARE, Scroll};
+use crate::parse;
 use crate::parse::{ChapterLine, Label, Step, StepLabel};
 use crate::style::{BACKGROUND, LINE};
 use gpui::{AnyElement, App, List, ListAlignment, ListState, Window, list, px, rgb};
 use std::ops::Range;
 use std::rc::Rc;
 
-// One item of the list: a step's own row, its sign-off buttons, or one line under it, a fix, a finding or the request
-// its buttons decide.
+// One item of the list: a chapter's header, a step's own row, its sign-off buttons, or one line under it, a fix, a
+// finding or the request its buttons decide.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum ListRow {
+  Header(Header),
   Step(ChapterLine),
   Buttons(usize),
   Detail(Step),
+}
+
+// A chapter's number, label and state, and each entry it needs as its `needs` line names it, with that entry's state.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Header {
+  pub(crate) number: usize,
+  pub(crate) label: String,
+  pub(crate) state: Label,
+  pub(crate) needs: Vec<(String, Label)>,
 }
 
 // The item holding step `number`'s own buttons, which sit below its row as an item of their own.
@@ -67,6 +78,15 @@ impl LazyList {
 pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> Vec<ListRow> {
   let mut rows = Vec::new();
   for chapter in chapters {
+    if let Some((number, label, state)) = &chapter.group {
+      let header = Header {
+        number: *number,
+        label: label.clone(),
+        state: state.clone(),
+        needs: chapter.needs.iter().map(|need| (need.clone(), parse::need_state(chapters, need))).collect(),
+      };
+      rows.push(ListRow::Header(header));
+    }
     let Some((number, title)) = buttons.iter().find(|(number, _)| *number == chapter.number) else {
       rows.push(ListRow::Step(chapter.clone()));
       rows.extend(chapter.steps.iter().cloned().map(ListRow::Detail));
@@ -182,6 +202,7 @@ mod tests {
       number,
       goal: format!("step {}", number),
       group: None,
+      needs: Vec::new(),
       rounds: 1,
       steps: (1..=findings).map(finding).collect(),
       mark: None,

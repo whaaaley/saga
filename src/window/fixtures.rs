@@ -208,6 +208,7 @@ pub(crate) fn chapter(label: Label, steps: usize) -> ChapterLine {
     number: 1,
     goal: "a goal".into(),
     group: None,
+    needs: Vec::new(),
     rounds: 1,
     steps: vec![step; steps],
     mark: None,

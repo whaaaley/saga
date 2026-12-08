@@ -2411,6 +2411,30 @@ mod chapters {
 
   const WRAPS_TWO: &str = "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n\n[[step]]\ngoal = \"Write the closing file\"\ncheck = { gate = \"file_exists\", path = \"closing.txt\" }\n";
 
+  const NEEDING: &str = "version = 1\nname = \"Needing\"\n\n[[step]]\nid = \"setup\"\ngoal = \"Set up\"\ncheck = { gate = \"file_exists\", path = \"a.txt\" }\n\n[[step]]\nid = \"build\"\nlabel = \"Build\"\ngoal = \"Build it\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n\n[[step]]\nid = \"ship\"\nlabel = \"Ship\"\nneeds = [\"setup\", \"build\"]\ngoal = \"Ship it\"\ncheck = { gate = \"file_exists\", path = \"c.txt\" }\n\n[[step]]\nid = \"land\"\nlabel = \"Land\"\nneeds = []\ngoal = \"Land it\"\ncheck = { gate = \"file_exists\", path = \"d.txt\" }\n";
+
+  #[test]
+  fn a_chapter_whose_entry_writes_needs_is_followed_by_a_needs_line() {
+    let project = Project::new();
+    project.write("sagas/needing.toml", NEEDING);
+    project.saga(&["start", "needing"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(line_above(&run.text, "3. Ship it"), "    needs id:setup, 1");
+  }
+
+  #[test]
+  fn a_chapter_whose_entry_writes_empty_needs_has_no_needs_line() {
+    let project = Project::new();
+    project.write("sagas/needing.toml", NEEDING);
+    project.saga(&["start", "needing"]);
+
+    let run = project.saga(&["status"]);
+
+    assert_eq!(line_above(&run.text, "4. Land it"), "chapter 3: Land");
+  }
+
   const RELEASING: &str = "version = 1\nname = \"Releasing\"\n\n[[step]]\nmilestone = \"Release 1\"\n\n[[step]]\nlabel = \"Build\"\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n\n[[step]]\nlabel = \"Ship\"\ngoal = \"Ship it\"\ncheck = { gate = \"file_exists\", path = \"shipped.txt\" }\n\n[[step]]\nmilestone = \"Release 2\"\n\n[[step]]\nlabel = \"Next\"\ngoal = \"Start the next\"\ncheck = { gate = \"file_exists\", path = \"next.txt\" }\n";
 
   #[test]
