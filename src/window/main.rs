@@ -19,7 +19,7 @@ use crate::keybindings::{
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, ListRow, Placing};
 use crate::parse::{ChapterLine, Label, Mark, View};
-use crate::sign_off::{Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waiting};
+use crate::sign_off::{Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waited, Waiting};
 use crate::socket::{Filed, StripRow};
 use crate::sound::{HeardPoll, Notices, Polled};
 use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, RED, TEXT};
@@ -176,6 +176,8 @@ struct SagaWindow {
   // printed when it failed, kept until the next poll.
   others: HashMap<PathBuf, Vec<Filed>>,
   others_pressing: Option<String>,
+  // The sign-offs the last read showed, none before the first read, so a new one opens its dialog once.
+  waited: Option<HashSet<Waited>>,
   others_failure: Option<String>,
   // The codes this window gave its presses, and each project whose decided records it has noted, held only in memory.
   detection: Detection,
@@ -237,6 +239,8 @@ impl SagaWindow {
     self.switcher = None;
     self.showing_shortcuts = false;
     self.signing = None;
+    // A sign-off that arrived behind the closed dialog opens now rather than at the next poll.
+    self.open_new_sign_off(cx);
     cx.notify();
   }
 
@@ -1319,7 +1323,60 @@ impl SagaWindow {
       }
       state.view = Some(view);
     }
+    self.open_new_sign_off(cx);
     cx.notify();
+  }
+
+  // Every sign-off this read shows, each tab's header and held rows and each strip request, for the dialog that opens
+  // by itself on a new one.
+  fn waiting_now(&self) -> Vec<Waited> {
+    let mut now = Vec::new();
+    for tab in &self.tabs.tabs {
+      let Some(state) = self.states.get(tab) else { continue };
+      let run = self.runs.get(tab).copied().unwrap_or_default();
+      let mut waited = |target: DialogTarget, sign_off: &SignOff| {
+        now.push(Waited {
+          tab: Some(tab.clone()),
+          run,
+          target,
+          waiting: Some(sign_off.waiting.clone()),
+        })
+      };
+      if let Some(sign_off) = state.sign_off.as_ref().filter(|sign_off| sign_off::header_own(&sign_off.waiting)) {
+        waited(DialogTarget::Header, sign_off);
+      }
+      for (number, sign_off) in &state.rows {
+        waited(DialogTarget::Row(*number), sign_off);
+      }
+    }
+    for (project, filed) in &self.others {
+      for request in filed {
+        let target = DialogTarget::Request {
+          project: project.clone(),
+          tool: request.tool.clone(),
+          id: request.id.clone(),
+        };
+        now.push(Waited { tab: None, run: 0, target, waiting: None });
+      }
+    }
+    now
+  }
+
+  // A sign-off new since the last read shows its tab and opens its dialog, unless a dialog is already open.
+  fn open_new_sign_off(&mut self, cx: &mut Context<Self>) {
+    let (mut seen, opened) = sign_off::newly_waiting(self.waited.as_ref(), &self.waiting_now());
+    if let Some(opened) = opened
+      && self.signing.is_none()
+    {
+      if let Some(index) = opened.tab.as_ref().and_then(|tab| self.tabs.tabs.iter().position(|shown| shown == tab)) {
+        self.tabs.shown = index;
+      }
+      self.open_dialog(opened.target.clone(), cx);
+      if self.signing.is_some() {
+        seen.insert(opened);
+      }
+    }
+    self.waited = Some(seen);
   }
 }
 
@@ -1527,6 +1584,7 @@ fn main() {
           failed_build: None,
           others: HashMap::new(),
           others_pressing: None,
+          waited: None,
           others_failure: None,
           detection: Detection::default(),
           baselined: HashSet::new(),

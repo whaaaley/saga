@@ -2,7 +2,7 @@ use crate::parse;
 use crate::parse::{Current, Label, Mark, Run, StepLabel, View};
 use crate::socket::Filed;
 use crate::tabs::SagaTab;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,7 +44,7 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<
 }
 
 // What the sign-off buttons act on: chapters whose work changed, the first held chapter, or a complete saga.
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) enum Waiting {
   Changed(Vec<String>),
   // A changed reviewer command alone, its old and new command.
@@ -381,7 +381,7 @@ pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
 
 // What a sign-off dialog acts on: the header's sign-off, a held or failed step's row by number, or a strip request by
 // its project, tool and id, since ids are unique only within one tool's requests in one project.
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) enum DialogTarget {
   Header,
   Row(usize),
@@ -423,6 +423,28 @@ pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
     return Some(DialogTarget::Row(*number));
   }
   header.map(|_| DialogTarget::Header)
+}
+
+// One sign-off waiting on the user as one read shows it: a saga tab's target with what waits there, or a strip request.
+#[derive(Debug, PartialEq, Eq, Hash, Clone)]
+pub(crate) struct Waited {
+  pub(crate) tab: Option<SagaTab>,
+  pub(crate) run: u64,
+  pub(crate) target: DialogTarget,
+  pub(crate) waiting: Option<Waiting>,
+}
+
+// The seen sign-offs still waiting, every one on the window's first read, and the first waiting one not yet seen, which
+// the caller marks seen only once its dialog opens, so one skipped behind an open dialog opens later.
+pub(crate) fn newly_waiting(seen: Option<&HashSet<Waited>>, now: &[Waited]) -> (HashSet<Waited>, Option<Waited>) {
+  let Some(seen) = seen else { return (now.iter().cloned().collect(), None) };
+  let kept = now.iter().filter(|waited| seen.contains(*waited)).cloned().collect();
+  (kept, now.iter().find(|waited| !seen.contains(*waited)).cloned())
+}
+
+// Whether the header's sign-off is its own rather than a held or failed step its row already carries.
+pub(crate) fn header_own(waiting: &Waiting) -> bool {
+  !matches!(waiting, Waiting::Held { .. } | Waiting::Failed { .. })
 }
 
 pub(crate) fn dialog_press(focus: Focus, clicked: Option<bool>) -> bool {
@@ -1179,5 +1201,106 @@ mod tests {
     };
     assert_eq!(sign_off_title(&config), "CHANGED CONFIG");
     assert_eq!(sign_off_title(&Waiting::Complete), "COMPLETE");
+  }
+
+  fn held(tab: &str, number: usize) -> Waited {
+    let tab = SagaTab {
+      project: PathBuf::from("/p"),
+      saga: String::from(tab),
+    };
+    Waited {
+      tab: Some(tab),
+      run: 1,
+      target: DialogTarget::Row(number),
+      waiting: Some(Waiting::Held { number, goal: String::from("g") }),
+    }
+  }
+
+  fn restore(id: &str) -> Waited {
+    let target = DialogTarget::Request {
+      project: PathBuf::from("/p"),
+      tool: String::from("saga"),
+      id: String::from(id),
+    };
+    Waited { tab: None, run: 0, target, waiting: None }
+  }
+
+  #[test]
+  fn a_sign_off_new_since_the_last_read_opens_its_dialog() {
+    let before = HashSet::from([held("a", 3)]);
+
+    let (_, opened) = newly_waiting(Some(&before), &[held("a", 3), held("a", 5)]);
+
+    assert_eq!(opened, Some(held("a", 5)));
+  }
+
+  #[test]
+  fn a_sign_off_the_last_read_showed_opens_no_dialog() {
+    let before = HashSet::from([held("a", 3)]);
+
+    let (_, opened) = newly_waiting(Some(&before), &[held("a", 3)]);
+
+    assert_eq!(opened, None);
+  }
+
+  #[test]
+  fn the_first_read_opens_no_dialog_but_remembers_what_waits() {
+    let (seen, opened) = newly_waiting(None, &[held("a", 3)]);
+
+    assert_eq!((seen, opened), (HashSet::from([held("a", 3)]), None));
+  }
+
+  #[test]
+  fn a_sign_off_whose_dialog_opened_opens_no_dialog_on_the_next_read() {
+    let (mut seen, opened) = newly_waiting(Some(&HashSet::new()), &[held("a", 5)]);
+    seen.extend(opened);
+
+    let (_, opened) = newly_waiting(Some(&seen), &[held("a", 5)]);
+
+    assert_eq!(opened, None);
+  }
+
+  #[test]
+  fn a_sign_off_whose_dialog_did_not_open_opens_on_the_next_read() {
+    let (seen, _) = newly_waiting(Some(&HashSet::new()), &[held("a", 5)]);
+
+    let (_, opened) = newly_waiting(Some(&seen), &[held("a", 5)]);
+
+    assert_eq!(opened, Some(held("a", 5)));
+  }
+
+  #[test]
+  fn two_sign_offs_arriving_together_open_one_after_the_other() {
+    let (mut seen, first) = newly_waiting(Some(&HashSet::new()), &[held("a", 3), held("a", 5)]);
+    seen.extend(first);
+
+    let (_, second) = newly_waiting(Some(&seen), &[held("a", 3), held("a", 5)]);
+
+    assert_eq!(second, Some(held("a", 5)));
+  }
+
+  #[test]
+  fn a_held_step_on_the_header_is_its_row_not_a_second_sign_off() {
+    let held = Waiting::Held { number: 4, goal: String::from("g") };
+
+    assert_eq!((header_own(&held), header_own(&Waiting::Begin)), (false, true));
+  }
+
+  #[test]
+  fn a_new_strip_request_opens_its_dialog() {
+    let before = HashSet::from([held("a", 3)]);
+
+    let (_, opened) = newly_waiting(Some(&before), &[held("a", 3), restore("r1")]);
+
+    assert_eq!(opened, Some(restore("r1")));
+  }
+
+  #[test]
+  fn a_sign_off_that_left_and_came_back_opens_its_dialog_again() {
+    let (gone, _) = newly_waiting(Some(&HashSet::from([held("a", 3)])), &[]);
+
+    let (_, opened) = newly_waiting(Some(&gone), &[held("a", 3)]);
+
+    assert_eq!(opened, Some(held("a", 3)));
   }
 }
