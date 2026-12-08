@@ -264,7 +264,7 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
   }
   let Some(first) = list.into_iter().next() else {
     // With no entry active, the earliest met one opens, as when a hold an entry waited on passes or an entry is added.
-    let state = match next_met(saga, &stored) {
+    let state = match next_met(saga, &stored).filter(|_| stored.held.is_empty()) {
       Some(entry) => place(saga, stored, entry, 0),
       None => finish(stored),
     };
@@ -297,7 +297,8 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
   }
   let reopened = fresh_active(saga, entry, passed.pins.len());
   // The reopened entry takes the displaced one's place, or else waits behind the active one until it is worked past.
-  let primary_gone = stored.entry.as_ref().is_some_and(is_displaced) || stored.entry.is_none();
+  let held_elsewhere = stored.held.iter().any(|held| !is_displaced(&held.id));
+  let primary_gone = (stored.entry.as_ref().is_some_and(is_displaced) || stored.entry.is_none()) && !held_elsewhere;
   let mut paused: Vec<Active> = stored.paused.iter().filter(|active| !is_displaced(&active.entry)).cloned().collect();
   if primary_gone {
     list.insert(0, reopened);
@@ -315,9 +316,9 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
     others: Vec::new(),
     ..stored.clone()
   };
-  let mut rest = list;
-  let first = rest.remove(0);
-  let reopened_state = set_primary(State { others: rest, ..shrunk }, Some(first));
+  let mut rest = list.into_iter();
+  let first = rest.next();
+  let reopened_state = set_primary(State { others: rest.collect(), ..shrunk }, first);
   settle_for(saga, reopened_state, deciding)
 }
 
@@ -594,6 +595,9 @@ pub(crate) fn open_next(saga: &Saga, state: State) -> State {
 // Makes active the earliest entry in file order that may go on: a paused entry no hold stops any longer, whose hold
 // passed or that reopened for appended steps while another entry was active, or an untouched entry whose needs are met.
 fn open_earliest(saga: &Saga, state: &State) -> Option<State> {
+  if !state.held.is_empty() {
+    return None;
+  }
   let place_of = |id: &str| saga.entries.iter().position(|entry| entry.id == id).unwrap_or(usize::MAX);
   let stopped = |active: &Active| active.inner > 0 && state.held.iter().any(|held| held.id == active.entry && held.inner + 1 == active.inner);
   let ready = in_file_order(saga, state.paused.iter().filter(|active| !stopped(active)).cloned().collect()).into_iter().next();
