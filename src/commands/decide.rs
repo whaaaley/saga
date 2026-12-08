@@ -3,7 +3,7 @@ use crate::format::include;
 use crate::gates::drop::DropFlags;
 use crate::gates::keys::Proposal;
 use crate::gates::outcome::Answer;
-use crate::gates::{drop, keys, park, restore, review};
+use crate::gates::{drop, keys, restore, review};
 use crate::output::texts::NO_SAGA;
 use crate::output::warn;
 use crate::progression::progress;
@@ -210,7 +210,6 @@ fn act(decision: &Decision) -> Outcome {
       Ok(0)
     }
     ("restore", answer) => restore::decide_restore(name, hash, answer == "accept"),
-    ("park", answer) => park::decide_park(name, hash, answer == "accept"),
     (_, answer) => {
       let chapter = drop::pending_drop_number(name).transpose()?;
       let flags = DropFlags {

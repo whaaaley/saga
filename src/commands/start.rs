@@ -2,7 +2,7 @@ use crate::Outcome;
 use crate::commands::accept;
 use crate::format::include;
 use crate::gates::keys::NO_KEY_FOLDER;
-use crate::gates::{check, drop, keys, outcome, park, review};
+use crate::gates::{check, drop, keys, outcome, review};
 use crate::output::print;
 use crate::progression::progress;
 use crate::state::types::{Lifecycle, STATE_FOLDER, STATES, State};
@@ -63,7 +63,6 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     keys::retire_keys(&name);
     keys::retire_accept_key(&name);
     keys::retire_drop_key(&name);
-    park::retire_park_key(&name);
     keys::retire_begin_key(&name);
   }
   // A new run starts its reviewer on a fresh session.

@@ -54,8 +54,8 @@ Held steps exist so a loop never waits on the user, and stopping to ask stalls e
 Skip a check gate blocked on the user's decision by running `saga advance` until saga holds it, and leave a review gate that needs the user to the reviewer, which escalates it with its own key
 The hold sets it aside for the user without anyone passing work that was not done, and advance on a review gate counts nothing, so it never holds one
 
-Hold an active `user` step from another entry with `saga advance --step <n>` when the next chapter stays locked behind it, telling the user it now waits on them
-A chapter opens only once no step is active, so an unheld user step opened early, such as a release's sign-off, blocks every chapter after it
+End the turn once only the user's press is left, letting the `saga wait` Stop hook wake the session, never running `saga wait` or a polling loop yourself
+The hook watches the window in the background, so a wait run by the agent blocks the user's messages until the press
 
 Run a project as one long-lived backbone saga grown with `saga add` as work comes up, pulling in fixed reusable sagas and chapters, such as a daily saga, as its entries
 One backbone keeps every piece of work in one ordered, checked history, where a saga started per task scatters it across runs nobody sees together

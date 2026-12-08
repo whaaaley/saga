@@ -4,7 +4,7 @@ use crate::format::saga::Check;
 use crate::gates::build::Built;
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Target, Unlocked};
-use crate::gates::{build, check, keys, outcome, park, process, review};
+use crate::gates::{build, check, keys, outcome, process, review};
 use crate::output::{print, warn};
 use crate::progression::progress;
 use crate::state::types::Gate;
@@ -12,9 +12,6 @@ use crate::state::{history, runners, store};
 use crate::trust::pin;
 
 pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>) -> Outcome {
-  if let Some(hash) = park::parked_key(chosen.clone(), selector)? {
-    return keys::unlock_held(&hash, Answer::Approve);
-  }
   advance_locked(store::lock()?, chosen, selector)
 }
 

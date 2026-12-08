@@ -2,7 +2,7 @@ use crate::commands::{accept, decide};
 use crate::format::include;
 use crate::format::saga::Saga;
 use crate::gates::keys::{NO_KEY_FOLDER, Proposal};
-use crate::gates::{check, keys, outcome, park, review};
+use crate::gates::{check, keys, outcome, review};
 use crate::output::{print, warn};
 use crate::progression::{dropping, progress};
 use crate::state::types::{Lifecycle, STATES};
@@ -218,7 +218,6 @@ fn remove_saga(name: &str) -> Result<(), String> {
   keys::retire_keys(name);
   keys::retire_accept_key(name);
   keys::retire_drop_key(name);
-  park::retire_park_key(name);
   keys::retire_restore_key(name);
   // Each retire ignores what it cannot remove, so whatever is left keeps the drop pending for the next command.
   let records = [runners::runners_path(name), format!("{}/{}.accept", STATES, name), format!("{}/{}.drop", STATES, name)];

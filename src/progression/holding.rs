@@ -50,7 +50,6 @@ pub(crate) fn set_aside_user_steps(saga: &Saga, state: State) -> (State, Vec<(us
       // A held entry counts as worked past, as `step` records it, so the next opening never picks it again.
       state.passed.push(progress::passed_entry(saga, entry));
     }
-    state = progress::open_beside(saga, state);
   }
   (state, held_steps)
 }
