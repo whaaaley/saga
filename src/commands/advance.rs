@@ -5,7 +5,7 @@ use crate::format::saga::Check;
 use crate::gates::build::{BUILDER_TIMED_OUT, Built};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Target, Unlocked};
-use crate::gates::{build, check, keys, outcome, process, review};
+use crate::gates::{agent_context, build, check, keys, outcome, process, review};
 use crate::output::{print, warn};
 use crate::progression::progress;
 use crate::state::agents::Log;
@@ -13,12 +13,8 @@ use crate::state::types::Gate;
 use crate::state::{history, runners, store};
 use crate::trust::pin;
 
-pub(crate) const EMPTY_CONTEXT: &str = "--context takes a nonempty text";
-
 pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>, context: Option<&str>) -> Outcome {
-  if context == Some("") {
-    return Err(String::from(EMPTY_CONTEXT));
-  }
+  agent_context::refuse_context(context)?;
   advance_locked(store::lock()?, chosen, selector, context)
 }
 
@@ -107,7 +103,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
   };
   let built = match (&builder, &log) {
     (Some(builder), Some(log)) => {
-      let brief = build::brief(&saga, advanced_number - 1, working, &fixed, context);
+      let brief = build::brief(&saga, advanced_number - 1, working, &fixed, &agent_context::fence(context)?);
       build::run_builder(builder, brief, &name, &keys::hash_key(&id), token.as_deref().unwrap_or_default(), log)
     }
     _ => Ok(Built::Exited),
