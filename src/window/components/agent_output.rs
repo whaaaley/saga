@@ -39,6 +39,27 @@ pub enum Tone {
   Prose,
   // A verdict line that approves, in green.
   Approved,
+  // A verdict line that rejects or escalates, in red.
+  Rejected,
+}
+
+// Who a line of the log came from: the agent's own text, a command it ran, or saga's answer to its verdict.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+  Agent(String),
+  Tool(String),
+  Saga(String),
+}
+
+// A `tool: ` line is a command the agent ran and a `saga: ` line saga's own, each without its prefix.
+pub fn kind(line: &str) -> Kind {
+  if let Some(command) = line.strip_prefix("tool: ") {
+    return Kind::Tool(String::from(command));
+  }
+  if let Some(said) = line.strip_prefix("saga: ") {
+    return Kind::Saga(String::from(said));
+  }
+  Kind::Agent(String::from(line))
 }
 
 // The run the output describes, or none when it printed nothing because no agent has run yet: a head line
@@ -74,9 +95,11 @@ pub fn parse(output: &str) -> Option<AgentRun> {
 
 // How one line of the agent's output is drawn.
 pub fn tone(line: &str) -> Tone {
-  let approves = line.trim().strip_prefix("verdict ").is_some_and(|rest| rest.ends_with(": approve"));
-  if approves {
+  let verdict = line.trim().strip_prefix("verdict ");
+  if verdict.is_some_and(|rest| rest.ends_with(": approve")) {
     Tone::Approved
+  } else if verdict.is_some_and(|rest| rest.ends_with(": reject") || rest.ends_with(": escalate")) {
+    Tone::Rejected
   } else if ACTIONS.iter().any(|action| line.starts_with(action)) {
     Tone::Action
   } else {
