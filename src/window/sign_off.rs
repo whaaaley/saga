@@ -139,9 +139,15 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
 }
 
 // The Accept and Reject each held step's own row carries, by step number, for every held step whose key is there.
-// Changed work leaves no row buttons, since every unlock refuses a changed saga.
+// Changed work leaves no row buttons, since every unlock refuses a changed saga, while a waiting drop keeps them, since
+// each request keeps its own buttons.
 pub(crate) fn row_sign_offs(view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
-  if !matches!(preview, Run::Exited { code: 0, .. }) {
+  let signable = match preview {
+    Run::Exited { code: 0, .. } => true,
+    Run::Exited { code: 1, stdout, .. } => stdout.lines().next().is_some_and(|line| line.starts_with("drop requested: ") || line.starts_with("chapter drop requested: ")),
+    _ => false,
+  };
+  if !signable {
     return Vec::new();
   }
   held_sign_offs(view, key)
@@ -885,6 +891,24 @@ mod tests {
     let shown = fixtures::holding("Saga 2 user_review\n");
 
     assert_eq!(row_sign_offs(&shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key), Vec::new());
+  }
+
+  #[test]
+  fn a_waiting_chapter_drop_keeps_every_held_steps_own_row_buttons() {
+    let shown = fixtures::holding("Saga 2 user_review\nSaga 4 user_review\n");
+
+    let rows = row_sign_offs(&shown, &fixtures::exited(1, "chapter drop requested: 52: tests running\n"), &fixtures::key);
+
+    assert_eq!(rows, vec![(2, held_sign_off(2, "Show it")), (4, held_sign_off(4, "Demo it"))]);
+  }
+
+  #[test]
+  fn a_waiting_saga_drop_keeps_every_held_steps_own_row_buttons() {
+    let shown = fixtures::holding("Saga 2 user_review\nSaga 4 user_review\n");
+
+    let rows = row_sign_offs(&shown, &fixtures::exited(1, "drop requested: done with it\n"), &fixtures::key);
+
+    assert_eq!(rows, vec![(2, held_sign_off(2, "Show it")), (4, held_sign_off(4, "Demo it"))]);
   }
 
   #[test]
