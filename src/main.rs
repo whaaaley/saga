@@ -41,6 +41,7 @@ mod trust {
   pub(crate) mod sign;
 }
 mod gates {
+  pub(crate) mod agent_context;
   pub(crate) mod build;
   pub(crate) mod check;
   pub(crate) mod drop;

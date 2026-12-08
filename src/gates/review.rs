@@ -4,7 +4,7 @@ use crate::format::saga::{Check, Saga};
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, RELEASED_THEN, REVIEW_TIMEOUT};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Applied, Unlocked};
-use crate::gates::{check, keys, outcome};
+use crate::gates::{agent_context, check, keys, outcome};
 use crate::output::{print, warn};
 use crate::progression::{holding, passing, progress};
 use crate::state::agents::Log;
@@ -66,9 +66,8 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
 
 pub(crate) fn review(chosen: Option<String>, selector: Option<&str>, context: Option<&str>) -> Outcome {
   use std::io::Write;
-  if context == Some("") {
-    return Err(String::from(crate::commands::advance::EMPTY_CONTEXT));
-  }
+  agent_context::refuse_context(context)?;
+  let fenced = agent_context::fence(context)?;
   let guard = store::lock()?;
   let Some(name) = shape::pick(chosen)? else {
     outcome::refuse_selector(selector)?;
@@ -151,7 +150,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>, context: Op
   keys::report_holds(&held_steps);
   drop(guard);
 
-  let brief = brief(&saga, number, &id, &settled, context);
+  let brief = brief(&saga, number, &id, &settled, &fenced);
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(&[RELEASE, brief.as_bytes()].concat());
   }
@@ -214,10 +213,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>, context: Op
         }
         drop(guard);
         let mut follow_up = vec![String::from("Your reply had no verdict line saga could read, so resend your review.")];
-        if let Some(context) = context {
-          follow_up.push(String::from(crate::gates::build::CONTEXT_HEADING));
-          follow_up.extend(context.lines().map(String::from));
-        }
+        follow_up.extend(agent_context::fence(context)?);
         follow_up.push(verdict_instruction(&id));
         follow_up.push(format!("unlock id: {}", id));
         if let Some(mut released) = child.stdin.take() {
@@ -411,7 +407,7 @@ fn settled(state: &State) -> Result<Vec<String>, String> {
   Ok(lines)
 }
 
-pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String], context: Option<&str>) -> String {
+pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String], fenced: &[String]) -> String {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let mut lines = vec![
     format!("Review step {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
@@ -419,10 +415,7 @@ pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String], co
     String::from("Number each finding and open it with the path:line it concerns."),
   ];
   lines.extend(settled.iter().cloned());
-  if let Some(context) = context {
-    lines.push(String::from(crate::gates::build::CONTEXT_HEADING));
-    lines.extend(context.lines().map(String::from));
-  }
+  lines.extend(fenced.iter().cloned());
   lines.push(verdict_instruction(id));
   lines.push(format!("unlock id: {}", id));
   format!("{}\n", lines.join("\n"))
