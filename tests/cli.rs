@@ -10846,6 +10846,180 @@ mod dropping_a_chapter {
     assert!(project.saga(&["status", "--saga", "plan"]).text.contains("dropped 5. Write last"));
   }
 
+  const REVIEWED: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\nid = \"one\"\nlabel = \"One\"\ngoal = \"Review one\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\nid = \"two\"\nlabel = \"Two\"\ngoal = \"Write two\"\ncheck = { gate = \"file_exists\", path = \"two\" }\n\n[[step]]\nid = \"last\"\nlabel = \"Last\"\ngoal = \"Write last\"\ncheck = { gate = \"file_exists\", path = \"last\" }\n";
+
+  // A shell line pressing Drop on the waiting chapter drop request, as the window would, its output and exit code kept.
+  fn press_drop_mid_run() -> String {
+    format!(
+      "file=$(grep -l 'kind = \"drop-chapter\"' $(find state-home -name '*.toml' -path '*unlock*')); '{0}' decide \"$(basename \"$file\" .toml)\" accept --key \"$(cat \"${{file%.toml}}.key\")\" > pressed.txt 2>&1; echo $? > pressed-code.txt",
+      env!("CARGO_BIN_EXE_saga")
+    )
+  }
+
+  #[test]
+  fn a_chapter_drop_request_stands_through_the_next_step_passing() {
+    let project = planned(PLAN);
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
+    let shown = project.drop_request();
+    project.write("one", "");
+
+    let passed = project.saga(&["advance", "--saga", "plan"]);
+    let preview = project.saga(&["accept", "--saga", "plan"]);
+    let run = project.decide(&shown, "accept");
+
+    assert_eq!(passed.code, 0, "{}", passed.text);
+    assert!(preview.text.starts_with("chapter drop requested: 3: no longer wanted\n"), "{}", preview.text);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(line(&project, 4).contains("dropped 4. Write last"), "{}", line(&project, 4));
+  }
+
+  #[test]
+  fn a_chapter_drop_request_stands_while_the_pass_opens_that_chapter() {
+    let project = planned(PLAN);
+    assert_eq!(project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]).code, 3);
+    let shown = project.drop_request();
+    project.write("one", "");
+
+    project.saga(&["advance", "--saga", "plan"]);
+    let preview = project.saga(&["accept", "--saga", "plan"]);
+    let run = project.decide(&shown, "accept");
+
+    assert!(preview.text.starts_with("chapter drop requested: 2: no longer wanted\n"), "{}", preview.text);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(line(&project, 2).contains("dropped 2. Write two"), "{}", line(&project, 2));
+  }
+
+  #[test]
+  fn a_chapter_drop_request_of_the_chapter_under_review_stands_through_its_review() {
+    let project = planned(&REVIEWED.replace("Review one", "Write one").replacen("{ gate = \"agent_review\" }", "{ gate = \"file_exists\", path = \"one\" }", 1).replace(
+      "goal = \"Write two\"\ncheck = { gate = \"file_exists\", path = \"two\" }",
+      "goal = \"Review two\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Write two\"\ncheck = { gate = \"file_exists\", path = \"two\" }",
+    ));
+    project.write("one", "");
+    project.saga(&["advance", "--saga", "plan"]);
+    assert_eq!(project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]).code, 3);
+    let shown = project.drop_request();
+    project.write(".during", &format!("'{}' accept --saga plan > during-preview.txt 2>&1", env!("CARGO_BIN_EXE_saga")));
+
+    project.review("approve");
+    let after = project.saga(&["accept", "--saga", "plan"]);
+    let run = project.decide(&shown, "accept");
+
+    let during = project.read("during-preview.txt");
+    assert!(during.starts_with("chapter drop requested: 2: no longer wanted\n"), "{}", during);
+    assert!(after.text.starts_with("chapter drop requested: 2: no longer wanted\n"), "{}", after.text);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(line(&project, 2).contains("dropped 2. Review two"), "{}", line(&project, 2));
+  }
+
+  #[test]
+  fn a_chapter_drop_request_stands_through_a_review() {
+    let project = planned(REVIEWED);
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
+    let shown = project.drop_request();
+    project.write(".during", &format!("'{}' accept --saga plan > during-preview.txt 2>&1", env!("CARGO_BIN_EXE_saga")));
+
+    project.review("approve");
+    let run = project.decide(&shown, "accept");
+
+    let during = project.read("during-preview.txt");
+    assert!(during.starts_with("chapter drop requested: 3: no longer wanted\n"), "{}", during);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(line(&project, 3).contains("dropped 3. Write last"), "{}", line(&project, 3));
+  }
+
+  #[test]
+  fn a_drop_pressed_while_a_review_runs_takes_effect_once_the_review_ends() {
+    let project = planned(REVIEWED);
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
+    let mid = format!("'{}' status --saga plan > mid-status.txt 2>&1", env!("CARGO_BIN_EXE_saga"));
+    project.write(".during", &format!("{}; {}", press_drop_mid_run(), mid));
+
+    let reviewed = project.review("approve");
+
+    assert_eq!(reviewed.code, 0, "{}", reviewed.text);
+    assert_eq!(project.read("pressed-code.txt").trim(), "0", "{}", project.read("pressed.txt"));
+    let mid = project.read("mid-status.txt");
+    assert!(mid.contains("  locked  3. Write last\n"), "{}", mid);
+    assert!(!drop_asked(&project), "{:?}", project.requests());
+    assert!(state(&project).contains("no longer wanted"), "{}", state(&project));
+    assert!(line(&project, 1).contains("passed  1. Review one"), "{}", line(&project, 1));
+    assert!(line(&project, 3).contains("dropped 3. Write last"), "{}", line(&project, 3));
+  }
+
+  #[test]
+  fn a_drop_pressed_while_a_check_runs_takes_effect_once_the_check_ends() {
+    let gated = PLAN.replace(
+      "check = { gate = \"file_exists\", path = \"one\" }",
+      "check = { gate = \"command_succeed\", run = \"touch started; while [ ! -f go ]; do sleep 0.05; done\" }",
+    );
+    let project = planned(&gated);
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
+    let request = project.drop_request();
+    let mut checking = project.spawn(&["advance", "--saga", "plan"]);
+    assert!(wait_until(|| project.root.join("started").exists()));
+
+    let pressed = project.decide(&request, "accept");
+    let mid = line(&project, 4);
+    project.write("go", "");
+    let finished = checking.wait().unwrap();
+
+    assert_eq!(pressed.code, 0, "{}", pressed.text);
+    assert!(mid.contains("locked  4. Write last"), "{}", mid);
+    assert!(finished.success());
+    assert!(line(&project, 1).contains("passed  1. Write one"), "{}", line(&project, 1));
+    assert!(line(&project, 4).contains("dropped 4. Write last"), "{}", line(&project, 4));
+  }
+
+  // The check-gated plan, its first step's check waiting on a `go` file, with chapter 3's drop requested.
+  fn checking_with_a_drop_asked() -> Project {
+    let gated = PLAN.replace(
+      "check = { gate = \"file_exists\", path = \"one\" }",
+      "check = { gate = \"command_succeed\", run = \"touch started; while [ ! -f go ]; do sleep 0.05; done\" }",
+    );
+    let project = planned(&gated);
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
+    project
+  }
+
+  fn drop_asked(project: &Project) -> bool {
+    project.requests().iter().any(|request| request.toml.contains("kind = \"drop-chapter\""))
+  }
+
+  #[test]
+  fn a_drop_pressed_mid_check_lands_as_the_check_ends_with_no_later_command() {
+    let project = checking_with_a_drop_asked();
+    let request = project.drop_request();
+    let mut checking = project.spawn(&["advance", "--saga", "plan"]);
+    assert!(wait_until(|| project.root.join("started").exists()));
+
+    project.decide(&request, "accept");
+    project.write("go", "");
+    let finished = checking.wait().unwrap();
+
+    assert!(finished.success());
+    assert!(!drop_asked(&project), "{:?}", project.requests());
+    assert!(state(&project).contains("no longer wanted"), "{}", state(&project));
+  }
+
+  #[test]
+  fn keep_pressed_mid_check_answers_at_once() {
+    let project = checking_with_a_drop_asked();
+    let request = project.drop_request();
+    let mut checking = project.spawn(&["advance", "--saga", "plan"]);
+    assert!(wait_until(|| project.root.join("started").exists()));
+
+    let kept = project.decide(&request, "reject");
+    let asked = drop_asked(&project);
+    project.write("go", "");
+    checking.wait().unwrap();
+
+    assert_eq!(kept.code, 0, "{}", kept.text);
+    assert!(kept.text.starts_with("kept chapter 3 of plan\n"), "{}", kept.text);
+    assert!(!asked, "{:?}", project.requests());
+    assert!(!line(&project, 4).contains("dropped"), "{}", line(&project, 4));
+  }
+
   #[test]
   fn a_chapter_drop_request_stands_through_a_move() {
     let project = planned(PLAN);

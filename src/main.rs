@@ -126,15 +126,25 @@ fn run(words: Vec<&str>) -> Outcome {
   if is_write && std::env::var_os("SAGA_CHECK").is_some() {
     return Err(String::from(IN_CHECK));
   }
-  // A press cut off midway finishes before any command reads the saga it acted on.
-  if !matches!(words.as_slice(), ["decide", ..]) && std::env::var_os("SAGA_CHECK").is_none() {
+  let deciding = matches!(words.as_slice(), ["decide", ..]);
+  // A press cut off midway, or a drop that waited on a run, finishes before any command reads the saga it acted on.
+  if !deciding && std::env::var_os("SAGA_CHECK").is_none() {
     decide::finish_decisions();
   }
   // A read runs the same upkeep as a write, so a cut-off drop finishes and every request is repaired before it shows.
   if !is_write && std::env::var_os("SAGA_CHECK").is_none() && Path::new(STATE_FOLDER).exists() {
     let _ = store::lock();
   }
-  match words.as_slice() {
+  let outcome = route(&words, chosen, bare);
+  // A drop pressed while this command's check or review ran waits for it, so the command carries it out once done.
+  if !deciding && std::env::var_os("SAGA_CHECK").is_none() {
+    decide::finish_decisions();
+  }
+  outcome
+}
+
+fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
+  match words {
     ["start", "--force", saga] if bare => start::start(saga, true),
     ["start", saga] if bare => start::start(saga, false),
     ["decide", id, answer, "--key", key] if bare => decide::decide(id, answer, key),

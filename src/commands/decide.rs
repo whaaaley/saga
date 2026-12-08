@@ -7,8 +7,8 @@ use crate::gates::{drop, keys, restore, review};
 use crate::output::texts::NO_SAGA;
 use crate::output::warn;
 use crate::progression::progress;
-use crate::state::store;
 use crate::state::types::STATE_FOLDER;
+use crate::state::{runners, store};
 use crate::trust::request;
 use crate::trust::request::Decision;
 use crate::{Outcome, USAGE};
@@ -153,6 +153,14 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
       decision
     }
   };
+  // A drop pressed while a check or review of its saga runs stays recorded and unfinished, so the next command after
+  // the run carries it out, and the request stays shown until then.
+  if waits_for_run(&decision) {
+    if !recovering {
+      println!("the drop of {} takes effect once the running check or review finishes", decision.saga);
+    }
+    return Ok(0);
+  }
   let _ = APPLYING.set(decision.id.clone());
   // A recovery whose effect already landed finishes the record rather than acting again.
   let outcome = if applied(&decision) { Ok(0) } else { act(&decision) };
@@ -173,6 +181,14 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
     Err(message) if is_stale(&message) && !message.starts_with("accept request is stale") => Err(stale(&decision.id)),
     other => other,
   }
+}
+
+// Whether `decision` drops a saga or chapter whose check or review still runs, which a drop never interrupts.
+fn waits_for_run(decision: &Decision) -> bool {
+  // Keep discards nothing, so it answers at once even mid-run.
+  let drops = matches!(decision.kind.as_str(), "drop" | "drop-chapter") && decision.answer == "accept";
+  let running = store::read_state(&decision.saga).is_ok_and(|state| state.running.is_some()) || runners::has_live_runners(&decision.saga);
+  drops && !applied(decision) && running
 }
 
 fn act(decision: &Decision) -> Outcome {

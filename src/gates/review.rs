@@ -221,6 +221,11 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   };
 
   let guard = store::lock()?;
+  // The review is over once its outcome lands, so a reviewer still running is stopped, and a drop that waited on the
+  // review finds no runner left when this command finishes it.
+  if exited_at.is_none() {
+    reap(&guard, &name, &mut child);
+  }
   outcome::acknowledge(&name, &receipt)?;
   drop(guard);
   println!("{}", receipt.outcome);
