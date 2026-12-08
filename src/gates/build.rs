@@ -94,7 +94,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State, context: Option<&str>) -> Resu
 pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check) -> Result<Answer, String> {
   let hash = keys::hash_key(id);
   let pid = launched.pid();
-  let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.context.as_deref()).counting(name, prepared.place.clone());
+  let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.context.as_deref(), prepared.place.clone());
   let moved = format!("step {} changed while the builder ran", prepared.step);
   let answer = match run_builder(&prepared.builder, prepared.brief, name, &hash, &log) {
     Ok(Built::Exited) => {

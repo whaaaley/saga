@@ -83,10 +83,16 @@ pub(crate) fn restamp_tokens(name: &str, stamped: &[(String, String)]) {
   }
 }
 
+// The id a shape command wrote for `entry` since the latest run began, or `entry` itself.
+fn restamped(name: &str, entry: &str) -> String {
+  let stamps = fs::read_to_string(stamps_path(name)).unwrap_or_default();
+  let renames = stamps.lines().filter_map(|line| line.split_once(' '));
+  renames.fold(String::from(entry), |id, (old, new)| if id == old { String::from(new) } else { id })
+}
+
 fn add_tokens(name: &str, (entry, inner): &(String, usize), new: u64, cached: u64) -> std::io::Result<()> {
   let _held = counts_lock(name)?;
-  let stamps = fs::read_to_string(stamps_path(name)).unwrap_or_default();
-  let entry = &stamps.lines().filter_map(|line| line.split_once(' ')).fold(entry.clone(), |id, (old, new)| if id == old { String::from(new) } else { id });
+  let entry = &restamped(name, entry);
   let mut counts = tokens(name);
   match counts.iter_mut().find(|count| &count.0 == entry && count.1 == *inner) {
     Some(count) => {
@@ -120,14 +126,30 @@ pub(crate) struct Log {
 impl Log {
   // Empties the saga's log and heads it with `<agent> step <n>: <goal>` as a run starts; a log that cannot be written
   // warns once and records nothing, the run going on without it.
-  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, context: Option<&str>) -> Log {
+  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, context: Option<&str>, place: Option<(String, usize)>) -> Log {
+    // A run captures its step's id as it starts, so an id a shape command wrote since then replaces it here.
+    let place = place.map(|(entry, inner)| (restamped(name, &entry), inner));
+    let written = place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner));
+    let record = fs::read_to_string(run_path(name)).unwrap_or_default();
+    // Another run of the same step adds to its log, so an earlier round's output stays beside the new one; the last
+    // run's place takes any id a shape command wrote for it since.
+    let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(name, entry), inner)));
+    let same_step = written.is_some() && last == written;
     let opened = fs::create_dir_all(FOLDER).and_then(|()| {
-      let mut file = fs::File::create(log_path(name))?;
+      let mut file = if same_step {
+        let mut kept = fs::OpenOptions::new().append(true).open(log_path(name))?;
+        writeln!(kept)?;
+        kept
+      } else {
+        fs::File::create(log_path(name))?
+      };
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
       for line in context.unwrap_or_default().lines() {
         writeln!(file, "context: {}", line)?;
       }
-      fs::write(run_path(name), format!("pid {}\nstarted {}\n", std::process::id(), now_millis()))?;
+      let placed = written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
+      let heading = format!("head {} step {}: {}\n", agent, step, goal);
+      fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}", std::process::id(), now_millis(), placed, heading))?;
       let _ = fs::remove_file(stamps_path(name));
       Ok(file)
     });
@@ -138,13 +160,10 @@ impl Log {
         None
       }
     };
-    Log::over(log_path(name), Some(run_path(name)), file, mask)
-  }
-
-  // Counts each `tokens:` line this run prints toward the step at `place`, its entry and place in that entry.
-  pub(crate) fn counting(mut self, name: &str, place: Option<(String, usize)>) -> Log {
-    self.counted = place.map(|place| (String::from(name), place));
-    self
+    let mut log = Log::over(log_path(name), Some(run_path(name)), file, mask);
+    // Each `tokens:` line the run prints counts toward the step at `place`, its entry and place in that entry.
+    log.counted = place.map(|place| (String::from(name), place));
+    log
   }
 
   // A log writing to `file` at `path`, whose end is recorded in `record` when it has one.
@@ -280,7 +299,10 @@ fn state_line(name: &str) -> String {
 // when no agent has run.
 pub(crate) fn output(name: &str) -> String {
   let Ok(text) = fs::read_to_string(log_path(name)) else { return String::new() };
-  let Some((head, rest)) = text.split_once('\n') else { return String::new() };
+  let Some((first, rest)) = text.split_once('\n') else { return String::new() };
+  // The head names the latest run, kept in its record, since a log holding several runs of a step starts with the first.
+  let record = fs::read_to_string(run_path(name)).unwrap_or_default();
+  let head = field(&record, "head").unwrap_or(first);
   format!("{}\n{}\n{}", head, state_line(name), rest)
 }
 
