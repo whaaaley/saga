@@ -3,13 +3,14 @@
 // Mono, and once the run ended a footer level with the status bar.
 
 use crate::components::agent_output;
-use crate::components::agent_output::{AgentRun, Tone};
+use crate::components::agent_output::{AgentRun, Kind, Tone};
 use crate::components::diff;
 use crate::components::diff::Piece;
 use crate::components::diff_block;
 use crate::components::scroll::Scroll;
-use crate::style::{BLUE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, FontFeatures, IntoElement, ParentElement, Styled, div, px, rgb};
+use crate::icons::GATE_PATH;
+use crate::style::{BLUE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, SURFACE, TEXT, TOP_BAR_HEIGHT};
+use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb, svg};
 
 const PADDING: f32 = 20.;
 const MONO_SIZE: f32 = 12.;
@@ -34,6 +35,31 @@ fn top_bar(run: Option<&AgentRun>, time: Option<String>) -> AnyElement {
     bar = bar.child(div().flex().items_center().gap_2().text_size(px(SMALL_SIZE)).text_color(rgb(MUTED)).child(dot).child(time));
   }
   bar.into_any_element()
+}
+
+// One printed line in its tone's color, `quiet` standing in for plain prose.
+fn printed_line(line: String, quiet: u32) -> AnyElement {
+  let color = match agent_output::tone(&line) {
+    Tone::Action => TEXT,
+    Tone::Prose => quiet,
+    Tone::Approved => GREEN,
+    Tone::Rejected => RED,
+  };
+  div().whitespace_normal().text_color(rgb(color)).child(if line.is_empty() { String::from(" ") } else { line }).into_any_element()
+}
+
+// A command the agent ran, as a compact raised row under a terminal icon.
+fn tool_row(command: String) -> AnyElement {
+  let glyph = svg().path(GATE_PATH).flex_none().size(px(MONO_SIZE + 2.)).text_color(rgb(MUTED));
+  let text = div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(rgb(TEXT)).child(command);
+  div().my_1().flex().items_center().gap_2().px_2().py_1().rounded(px(4.)).bg(rgb(SURFACE)).child(glyph).child(text).into_any_element()
+}
+
+// A run of saga's own lines, under a small `SAGA` label and dimmer than the agent's text.
+fn saga_block(said: Vec<String>) -> AnyElement {
+  let label = div().text_size(px(SMALL_SIZE - 1.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child("SAGA");
+  let block = div().mt_2().pl(px(10.)).border_l_2().border_color(rgb(LINE)).opacity(0.8).flex().flex_col().child(label);
+  block.children(said.into_iter().map(|line| printed_line(line, MUTED))).into_any_element()
 }
 
 pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
@@ -66,14 +92,26 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
   for piece in diff::split(&run.lines) {
     match piece {
       Piece::Diff(rows) => lines.push(diff_block::diff_block(&rows, PADDING, MONO_SIZE * MONO_ADVANCE)),
-      Piece::Prose(prose) => lines.extend(prose.into_iter().map(|line| {
-        let color = match agent_output::tone(&line) {
-          Tone::Action => TEXT,
-          Tone::Prose => MUTED,
-          Tone::Approved => GREEN,
-        };
-        div().whitespace_normal().text_color(rgb(color)).child(if line.is_empty() { String::from(" ") } else { line }).into_any_element()
-      })),
+      Piece::Prose(prose) => {
+        let mut said: Vec<String> = Vec::new();
+        for line in prose {
+          let kind = agent_output::kind(&line);
+          if let Kind::Saga(text) = kind {
+            said.push(text);
+            continue;
+          }
+          if !said.is_empty() {
+            lines.push(saga_block(std::mem::take(&mut said)));
+          }
+          match kind {
+            Kind::Tool(command) => lines.push(tool_row(command)),
+            _ => lines.push(printed_line(line, MUTED)),
+          }
+        }
+        if !said.is_empty() {
+          lines.push(saga_block(said));
+        }
+      }
     }
   }
   if run.running {

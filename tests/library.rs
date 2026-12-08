@@ -77,7 +77,7 @@ fn the_replay_check_fails_a_commit_the_projects_check_fails() {
 
 // A folder holding stub `codex` and `saga` commands and a session folder, for running the library's `scripts/review`.
 // The stub codex logs each call to `calls.txt`, refuses to resume while `expired` exists, and otherwise starts thread
-// `t-1` and approves; the stub saga passes verify-run and logs any other arguments to `unlocked.txt`.
+// `t-1` and approves; the stub saga passes verify-run, logs any other arguments to `unlocked.txt`, prints two lines and exits with `unlock-exit`.
 fn reviewing(name: &str) -> PathBuf {
   let root = std::env::temp_dir().join(format!("saga-review-{}-{}", name, std::process::id()));
   let _ = fs::remove_dir_all(&root);
@@ -94,14 +94,24 @@ fn reviewing(name: &str) -> PathBuf {
     "echo '{\"type\":\"thread.started\",\"thread_id\":\"t-1\"}'",
     "echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"reading the diff\"}}'",
     "echo 'thinking about it' >&2",
+    "echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":\"rg -n\\\\nfoo src\",\"exit_code\":0}}'",
     "echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9000,\"cached_input_tokens\":8000,\"output_tokens\":300}}'",
   ];
   executable(&root.join("bin/codex"), &codex.join("\n"));
-  executable(&root.join("bin/saga"), "#!/bin/sh\ntest \"$1\" = verify-run && exit 0\necho \"$*\" >> \"$STUBS/unlocked.txt\"\n");
+  let saga = [
+    "#!/bin/sh",
+    "test \"$1\" = verify-run && exit 0",
+    "echo \"$*\" >> \"$STUBS/unlocked.txt\"",
+    "echo 'passed step 3'",
+    "echo 'hint: next'",
+    "exit \"$(cat \"$STUBS/unlock-exit\" 2>/dev/null || echo 0)\"",
+  ];
+  executable(&root.join("bin/saga"), &saga.join("\n"));
   root
 }
 
-// Runs the review and returns what it printed on stdout and stderr together, as saga appends both to the agent log.
+// Runs the review and returns what it printed on stdout and stderr together, as saga appends both to the agent log,
+// checking it exited as the stub saga's unlock did, the code in `unlock-exit` or 0.
 fn review_in(root: &Path) -> String {
   let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/review");
   let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
@@ -120,7 +130,8 @@ fn review_in(root: &Path) -> String {
   use std::io::Write;
   child.stdin.take().unwrap().write_all(b"Review the work\nunlock id: abc\n").unwrap();
   let output = child.wait_with_output().unwrap();
-  assert!(output.status.success());
+  let unlocked = fs::read_to_string(root.join("unlock-exit")).map_or(0, |code| code.trim().parse().unwrap());
+  assert_eq!(output.status.code(), Some(unlocked));
   format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
 }
 
@@ -182,6 +193,38 @@ fn a_resumed_review_prints_only_the_tokens_its_turn_added_to_the_thread() {
   let printed = review_in(&root);
 
   assert!(printed.lines().any(|line| line == "tokens: 700 3500"), "{}", printed);
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn each_command_codex_ran_prints_as_one_tool_line() {
+  let root = reviewing("tools");
+
+  let printed = review_in(&root);
+
+  assert!(printed.lines().any(|line| line == "tool: rg -n foo src"), "{}", printed);
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn every_line_saga_unlock_prints_is_marked_as_saga() {
+  let root = reviewing("saga-lines");
+
+  let printed = review_in(&root);
+
+  assert!(printed.lines().any(|line| line == "saga: passed step 3"), "{}", printed);
+  assert!(printed.lines().any(|line| line == "saga: hint: next"), "{}", printed);
+  assert!(!printed.lines().any(|line| line == "passed step 3"), "{}", printed);
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_review_exits_as_saga_unlock_did() {
+  let root = reviewing("unlock-exit");
+  fs::write(root.join("unlock-exit"), "4").unwrap();
+
+  review_in(&root);
+
   let _ = fs::remove_dir_all(&root);
 }
 

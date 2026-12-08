@@ -25,7 +25,7 @@ trap 'rm -f "$brief" "$last" "$events" "$events.status"' EXIT
 # Codex reports a thread's usage as its running total, so the run's own counts are the change from the total kept for
 # the thread in $usage, which a fresh thread starts from zero.
 codex_run() {
-  { if codex exec "$@" --json - <"$brief"; then status=0; else status=$?; fi; echo "$status" >"$events.status"; } | tee "$events" | jq -R -r --unbuffered 'fromjson? | select(.type == "item.completed") | .item.text // empty'
+  { if codex exec "$@" --json - <"$brief"; then status=0; else status=$?; fi; echo "$status" >"$events.status"; } | tee "$events" | jq -R -r --unbuffered 'fromjson? | select(.type == "item.completed") | .item | if .type == "command_execution" then "tool: \(.command | gsub("\n"; " "))" else .text // empty end'
   total=$(jq -c 'select(.type == "turn.completed") | .usage' "$events" | tail -n 1)
   if [ -n "$total" ]; then
     was='{}'
@@ -94,8 +94,14 @@ esac
 answer=$(awk '/^(approve|reject|escalate)$/ { start = NR } { line[NR] = $0 } END { if (start) for (i = start; i <= NR; i++) print line[i] }' "$last")
 kind=$(printf '%s\n' "$answer" | head -n 1)
 text=$(printf '%s\n' "$answer" | tail -n +2)
+# Every line saga prints is marked as saga's own, so the agent log tells it from the reviewer's text, and the script
+# exits as saga unlock did.
+unlocked() {
+  { if saga unlock "$@" 2>&1; then echo 0 >"$events.status"; else echo $? >"$events.status"; fi; } | sed 's/^/saga: /'
+  exit "$(cat "$events.status")"
+}
 case "$kind" in
-  approve) exec saga unlock "$unlock" approve ;;
-  reject | escalate) exec saga unlock "$unlock" "$kind" "$text" ;;
-  *) exec saga unlock "$unlock" escalate "the reviewer gave no answer" ;;
+  approve) unlocked "$unlock" approve ;;
+  reject | escalate) unlocked "$unlock" "$kind" "$text" ;;
+  *) unlocked "$unlock" escalate "the reviewer gave no answer" ;;
 esac

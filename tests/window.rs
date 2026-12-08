@@ -114,9 +114,17 @@ fn prose_and_command_output_are_muted() {
 }
 
 #[test]
-fn a_verdict_that_approves_is_green() {
+fn a_verdict_that_approves_is_green_and_one_that_rejects_or_escalates_is_red() {
   assert_eq!(agent_output::tone("verdict 7f3a: approve"), agent_output::Tone::Approved);
-  assert_eq!(agent_output::tone("verdict <id>: reject"), agent_output::Tone::Prose);
+  assert_eq!(agent_output::tone("verdict <id>: reject"), agent_output::Tone::Rejected);
+  assert_eq!(agent_output::tone("verdict <id>: escalate"), agent_output::Tone::Rejected);
+}
+
+#[test]
+fn a_tool_line_is_a_command_and_a_saga_line_is_saga_own() {
+  assert_eq!(agent_output::kind("tool: rg -n foo src"), agent_output::Kind::Tool(String::from("rg -n foo src")));
+  assert_eq!(agent_output::kind("saga: hint: next"), agent_output::Kind::Saga(String::from("hint: next")));
+  assert_eq!(agent_output::kind("I read the tool: docs"), agent_output::Kind::Agent(String::from("I read the tool: docs")));
 }
 
 #[test]
