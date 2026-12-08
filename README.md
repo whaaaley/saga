@@ -490,8 +490,9 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 ### `saga wait`
 
 - `saga wait` waits for the user's next press in the window for the project it runs in, so a Claude Code hook can wake the agent that stopped on a hold.
-- It exits 0 at once, printing nothing, when no request of the project waits on the user, so it is silent while the agent works.
-- Otherwise it watches the project's decided ledger, prints `waiting for the user's press` on standard output once it watches, and, once a decision the user made after it started has finished, prints `the user pressed <answer> on the <kind> request of <saga>` and `hint: saga current --saga <saga> shows what to do next` on standard error, and exits 2; decisions already in the ledger when it started never wake it.
+- A finished decision no command has reported to the agent wakes it at once, as a press made while the agent was still finishing its turn, before the hook started the wait; `saga current`, `advance`, `review`, `resolve` and `decline` each report every finished decision of the project, while the window's own runs, which carry `SAGA_WINDOW`, report none.
+- Otherwise it exits 0 at once, printing nothing, when no request of the project waits on the user, so it is silent while the agent works.
+- Otherwise it watches the project's decided ledger, prints `waiting for the user's press` on standard output once it watches, and, once a decision not yet reported has finished, prints `the user pressed <answer> on the <kind> request of <saga>` and `hint: saga current --saga <saga> shows what to do next` on standard error, and exits 2; decisions already in the ledger when it started never wake it.
 - It exits 0 after `WAIT_TIMEOUT`, a constant in `src/commands/wait.rs`, with no press, so a forgotten hold leaves no process behind.
 - It takes no arguments; any argument exits 2 with the usage.
 

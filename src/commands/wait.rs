@@ -11,13 +11,22 @@ use std::time::{Duration, Instant};
 // A hold left unanswered this long ends the wait, so a forgotten request leaves no process behind.
 const WAIT_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
 
+// Records every decision in the ledger as reported to the agent, so a later wait wakes only on presses made since.
+pub(crate) fn mark_reported() {
+  let Some(state) = request::project_state_folder() else { return };
+  let finished = ledger_ids(&state.join("decided")).into_iter().filter(|id| request::read_decision(id).is_some_and(|decision| decision.done));
+  let ids: Vec<String> = finished.collect();
+  let _ = fs::write(state.join("reported"), ids.join("\n"));
+}
+
 pub(crate) fn wait() -> Outcome {
-  let folder = request::project_state_folder().ok_or(NO_STATE_FOLDER)?.join("decided");
+  let state = request::project_state_folder().ok_or(NO_STATE_FOLDER)?;
+  let folder = state.join("decided");
   fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
   let watch = watch_folder(&folder)?;
-  // The snapshot is taken before the request check, so a press landing in between is either already gone from the
-  // requests or new to the ledger, never lost as an earlier decision.
-  let earlier: HashSet<String> = ledger_ids(&folder);
+  // Earlier means reported to the agent by a command it ran, so a press made before this wait started, as while the
+  // agent was still finishing its turn, still wakes it.
+  let earlier: HashSet<String> = fs::read_to_string(state.join("reported")).unwrap_or_default().lines().map(String::from).collect();
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   // A press finishing after the snapshot retires its request, so the requests are read first and the ledger after, and
   // a press finishing after either read is still caught by the ledger read or the watch.

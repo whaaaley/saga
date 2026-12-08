@@ -11207,6 +11207,7 @@ mod waiting_for_a_press {
     let project = Project::new();
     project.write("sagas/plan.toml", PLAN);
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["current"]);
 
     let run = project.saga(&["wait"]);
 
@@ -11263,6 +11264,51 @@ mod waiting_for_a_press {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("the user pressed accept on the sign-off request of plan"), "{}", run.text);
     assert!(run.text.contains("hint: saga current --saga plan shows what to do next"), "{}", run.text);
+  }
+
+  #[test]
+  fn wait_wakes_on_a_press_made_before_it_started_that_no_command_has_reported() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    let sign_off = project.request("sign-off", "");
+    project.decide(&sign_off, "accept");
+
+    let run = finished(project.spawn(&["wait"]));
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("the user pressed accept on the sign-off request of plan"), "{}", run.text);
+  }
+
+  #[test]
+  fn wait_does_not_wake_on_a_press_a_later_command_already_reported() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    let sign_off = project.request("sign-off", "");
+    project.decide(&sign_off, "accept");
+    project.saga(&["current"]);
+
+    let run = project.saga(&["wait"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_window_read_between_the_press_and_the_wait_reports_nothing() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    let sign_off = project.request("sign-off", "");
+    project.decide(&sign_off, "accept");
+    project.command(&["current", "--saga", "plan"]).env("SAGA_WINDOW", "1").output().unwrap();
+
+    let run = finished(project.spawn(&["wait"]));
+
+    assert_eq!(run.code, 2, "{}", run.text);
   }
 
   #[test]
