@@ -13,6 +13,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$agent" in claude | codex | agy) ;; *) echo "usage: scripts/review --agent claude|codex|agy [--model <model>]" >&2; exit 2 ;; esac
+saga verify-run || exit 2
 
 brief=$(mktemp)
 last=$(mktemp)

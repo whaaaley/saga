@@ -78,16 +78,21 @@ pub(crate) fn with_phase(state: State, hash: &str, gate: Gate, runner: Option<Id
   let found = list.iter_mut().filter_map(|active| active.running.as_mut()).find(|attempt| attempt.hash == hash)?;
   found.gate = gate;
   found.runner = runner;
+  found.token = None;
   Some(with_actives(state, list))
 }
 
 // The state with the attempt `hash` names run by `runner`, wherever the attempt sits, or none once no attempt holds it.
 pub(crate) fn with_runner(state: State, hash: &str, runner: Option<Identity>) -> Option<State> {
+  with_attempt(state, hash, |attempt| attempt.runner = runner)
+}
+
+// Changes the attempt whose key hashes to `hash`, or gives None when no attempt carries it.
+pub(crate) fn with_attempt(state: State, hash: &str, change: impl FnOnce(&mut Attempt)) -> Option<State> {
   let mut list = actives(&state);
   let mut detached = state.detached.clone();
   let carried = list.iter_mut().filter_map(|active| active.running.as_mut());
-  let found = carried.chain(detached.iter_mut()).find(|attempt| attempt.hash == hash)?;
-  found.runner = runner;
+  change(carried.chain(detached.iter_mut()).find(|attempt| attempt.hash == hash)?);
   Some(with_actives(State { detached, ..state }, list))
 }
 
