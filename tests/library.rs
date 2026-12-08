@@ -94,6 +94,7 @@ fn reviewing(name: &str) -> PathBuf {
     "echo '{\"type\":\"thread.started\",\"thread_id\":\"t-1\"}'",
     "echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"reading the diff\"}}'",
     "echo 'thinking about it' >&2",
+    "echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9000,\"cached_input_tokens\":8000,\"output_tokens\":300}}'",
   ];
   executable(&root.join("bin/codex"), &codex.join("\n"));
   executable(&root.join("bin/saga"), "#!/bin/sh\ntest \"$1\" = verify-run && exit 0\necho \"$*\" >> \"$STUBS/unlocked.txt\"\n");
@@ -147,6 +148,40 @@ fn a_fresh_review_prints_the_reviewer_progress_for_the_agent_log() {
 
   assert!(printed.contains("reading the diff"), "{}", printed);
   assert!(printed.contains("thinking about it"), "{}", printed);
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn each_codex_turn_prints_its_tokens_new_then_cached() {
+  let root = reviewing("tokens");
+
+  let printed = review_in(&root);
+
+  assert!(printed.lines().any(|line| line == "tokens: 1300 8000"), "{}", printed);
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_resumed_review_with_no_kept_total_prints_no_tokens() {
+  let root = reviewing("untallied");
+  fs::write(root.join("session/codex.session"), "t-1\n").unwrap();
+
+  let printed = review_in(&root);
+
+  assert!(!printed.contains("tokens:"), "{}", printed);
+  assert!(root.join("session/codex.usage").exists());
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_resumed_review_prints_only_the_tokens_its_turn_added_to_the_thread() {
+  let root = reviewing("resumed-tokens");
+  fs::write(root.join("session/codex.session"), "t-1\n").unwrap();
+  fs::write(root.join("session/codex.usage"), "{\"input_tokens\":5000,\"cached_input_tokens\":4500,\"output_tokens\":100}\n").unwrap();
+
+  let printed = review_in(&root);
+
+  assert!(printed.lines().any(|line| line == "tokens: 700 3500"), "{}", printed);
   let _ = fs::remove_dir_all(&root);
 }
 

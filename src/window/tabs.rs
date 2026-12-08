@@ -134,6 +134,7 @@ pub(crate) fn poll_commands(saga: &str) -> Vec<Vec<String>> {
     command(&["current", "--saga", saga]),
     command(&["status", "--saga", saga, "--marks"]),
     command(&["accept", "--saga", saga]),
+    command(&["status", "--saga", saga, "--tokens"]),
   ]
 }
 
@@ -264,6 +265,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec
     for saga in listed(&listing).into_iter().filter(|saga| version::declares_current_version(project, &saga.name)) {
       let commands = poll_commands(&saga.name);
       let saga_view = parse::view(parse::run(sagas, project, &commands[0]), parse::run(sagas, project, &commands[1]), parse::run(sagas, project, &commands[2]));
+      let saga_view = parse::with_tokens(saga_view, parse::run(sagas, project, &commands[4]));
       let preview = parse::run(sagas, project, &commands[3]);
       // Only a run read whole is heard, so a failed status or current keeps its cursor for the next good poll.
       let cursor = format!("{}:0", saga.run);
@@ -531,12 +533,13 @@ mod tests {
   }
 
   #[test]
-  fn a_poll_runs_status_current_marks_and_the_accept_preview_for_each_listed_saga() {
+  fn a_poll_runs_status_current_marks_the_accept_preview_and_tokens_for_each_listed_saga() {
     let status = vec![String::from("status"), String::from("--saga"), String::from("plan")];
     let current = vec![String::from("current"), String::from("--saga"), String::from("plan")];
     let marks = vec![String::from("status"), String::from("--saga"), String::from("plan"), String::from("--marks")];
     let accept = vec![String::from("accept"), String::from("--saga"), String::from("plan")];
-    let expected = vec![status, current, marks, accept];
+    let tokens = vec![String::from("status"), String::from("--saga"), String::from("plan"), String::from("--tokens")];
+    let expected = vec![status, current, marks, accept, tokens];
 
     assert_eq!(super::poll_commands("plan"), expected);
   }

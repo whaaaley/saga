@@ -20,10 +20,20 @@ last=$(mktemp)
 events=$(mktemp)
 trap 'rm -f "$brief" "$last" "$events" "$events.status"' EXIT
 
-# Runs codex keeping its JSON events in $events and printing each finished message, with its stderr, for saga's
-# agent log, then exits as codex did.
+# Runs codex keeping its JSON events in $events and printing each finished message, with its stderr, for saga's agent
+# log, then prints the run's token counts and exits as codex did.
+# Codex reports a thread's usage as its running total, so the run's own counts are the change from the total kept for
+# the thread in $usage, which a fresh thread starts from zero.
 codex_run() {
   { if codex exec "$@" --json - <"$brief"; then status=0; else status=$?; fi; echo "$status" >"$events.status"; } | tee "$events" | jq -R -r --unbuffered 'fromjson? | select(.type == "item.completed") | .item.text // empty'
+  total=$(jq -c 'select(.type == "turn.completed") | .usage' "$events" | tail -n 1)
+  if [ -n "$total" ]; then
+    was='{}'
+    [ "$1" = resume ] && was=$(cat "$usage" 2>/dev/null || echo '')
+    # A resumed thread with no kept total has no starting point, so its run only records one.
+    [ -n "$was" ] && jq -n -r --argjson now "$total" --argjson was "$was" '($now.cached_input_tokens - ($was.cached_input_tokens // 0)) as $cached | "tokens: \(($now.input_tokens + $now.output_tokens - ($was.input_tokens // 0) - ($was.output_tokens // 0)) - $cached) \($cached)"'
+    printf '%s\n' "$total" >"$usage"
+  fi
   return "$(cat "$events.status")"
 }
 
@@ -39,6 +49,7 @@ unlock=$(printf '%s\n' "$input" | sed -n 's/^unlock id: //p')
 dir="${SAGA_REVIEW_DIR:-.saga/review}"
 mkdir -p "$dir"
 session="$dir/$agent.session"
+usage="$dir/$agent.usage"
 # Only a plain id resumes, so a session file can never pass an agent a flag.
 id=''
 if [ -s "$session" ]; then

@@ -12,6 +12,9 @@ use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, StyledText, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 
+// Wide enough for `999.9M +999.9B cached` in the small text, so no count runs into the rounds beside it.
+const TOKENS_WIDTH: f32 = 168.;
+
 const DETAIL_INDENT: f32 = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
 
 // Text cut to its column with an ellipsis: the text needs a width of its own to truncate, since a flex item grows to its
@@ -128,12 +131,22 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>) -> AnyElement {
     .child(div().flex_none().opacity(shown).child(icon(chapter)))
     .child(text.opacity(shown))
     .child(div().flex_none().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(rounds))
+    .child(tokens_column(chapter.tokens).opacity(shown))
     .child(div().flex_none().opacity(shown).child(mark_column(chapter.mark, chapter.running)));
   // The highlight marks a spinning step in the list body alone, never the band's copy of it.
   if band_label.is_none() && highlighted(&chapter.label) {
     line = line.bg(Hsla::from(rgb(LINE)).opacity(0.5));
   }
   line.into_any_element()
+}
+
+// The step's new tokens, then its cached ones dimmer, or an empty slot of the same width so the gates stay in line.
+fn tokens_column(tokens: Option<(u64, u64)>) -> Div {
+  let column = div().flex_none().w(px(TOKENS_WIDTH)).relative().top(px(SMALL_DROP)).flex().justify_end().gap(px(6.)).text_size(px(SMALL_TEXT));
+  let Some((new, cached)) = tokens else { return column };
+  column
+    .child(div().text_color(rgb(TEXT)).opacity(0.8).child(parse::compact(new)))
+    .child(div().text_color(rgb(MUTED)).opacity(0.7).child(format!("+{} cached", parse::compact(cached))))
 }
 
 // `size` is the shape's box, small at a row's end and at the state icons' size in the band.
