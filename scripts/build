@@ -1,0 +1,77 @@
+#!/bin/sh
+# The builder `saga advance` starts on an agent_build step: it hands the brief on standard input to one agent, keeping
+# one session per saga run; only claude is held to src/, tests/ and README.md and the two checks, while codex and agy
+# can edit the whole project and run any command, since neither CLI limits paths or commands before it acts.
+# usage: scripts/build --agent claude|codex|agy [--model <model>]
+set -eu
+
+agent='' model=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --agent) agent=${2:-}; shift 2 ;;
+    --model) model=${2:-}; shift 2 ;;
+    *) echo "usage: scripts/build --agent claude|codex|agy [--model <model>]" >&2; exit 2 ;;
+  esac
+done
+case "$agent" in claude | codex | agy) ;; *) echo "usage: scripts/build --agent claude|codex|agy [--model <model>]" >&2; exit 2 ;; esac
+
+brief=$(mktemp)
+trap 'rm -f "$brief"' EXIT
+status=0
+{
+  cat
+  echo
+  echo "Edit only files under src/ and tests/, and README.md."
+  echo "Run each check as exactly scripts/check lint or scripts/check test, alone, with no cd, pipe, redirect or &&, since only those exact commands are allowed."
+} >"$brief"
+
+dir="${SAGA_BUILD_DIR:-.saga/build}"
+mkdir -p "$dir"
+session="$dir/$agent.session"
+# Only a plain id resumes, so a session file can never pass an agent a flag.
+id=''
+if [ -s "$session" ]; then
+  id=$(head -n 1 "$session")
+  case "$id" in -* | *[!A-Za-z0-9-]*) id='' ;; esac
+fi
+
+case "$agent" in
+  claude)
+    set -- --permission-mode dontAsk --allowedTools Read Glob Grep 'Edit(src/**)' 'Write(src/**)' 'Edit(tests/**)' 'Write(tests/**)' 'Edit(README.md)' 'Write(README.md)' 'Bash(scripts/check lint)' 'Bash(scripts/check test)'
+    [ -n "$model" ] && set -- "$@" --model "$model"
+    if [ -n "$id" ]; then
+      claude -p --resume "$id" "$@" <"$brief" || status=$?
+    else
+      id=$(cat /proc/sys/kernel/random/uuid)
+      printf '%s\n' "$id" >"$session"
+      claude -p --session-id "$id" "$@" <"$brief" || status=$?
+    fi
+    ;;
+  codex)
+    set -- -c 'sandbox_mode="workspace-write"' --skip-git-repo-check
+    [ -n "$model" ] && set -- "$@" -m "$model"
+    if [ -n "$id" ]; then
+      codex exec resume "$id" "$@" - <"$brief" || status=$?
+    else
+      codex exec "$@" --json - <"$brief" | while IFS= read -r line; do
+        case "$line" in
+          *'"type":"thread.started"'*) printf '%s\n' "$line" | sed -n 's/.*"thread_id":"\([^"]*\)".*/\1/p' >"$session" ;;
+        esac
+        printf '%s\n' "$line"
+      done
+    fi
+    ;;
+  agy)
+    set -- --dangerously-skip-permissions
+    [ -n "$model" ] && set -- "$@" --model "$model"
+    [ -n "$id" ] && set -- "$@" --conversation "$id"
+    reply=$(mktemp)
+    agy -p "$(cat "$brief")" "$@" --output-format json >"$reply" || status=$?
+    jq -r '.conversation_id // empty' "$reply" >"$session.new"
+    if [ -s "$session.new" ]; then mv "$session.new" "$session"; else rm -f "$session.new"; fi
+    jq -r '.response // empty' "$reply"
+    rm -f "$reply"
+    ;;
+esac
+
+exit "$status"

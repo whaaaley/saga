@@ -1,7 +1,7 @@
 {
   "saga": {
     "round_cap": 10,
-    "agent_review": "codex exec resume 01a23122-ca7b-79c1-93fc-d1d85431e84f --skip-git-repo-check -c 'sandbox_mode=\"read-only\"' -",
-    "agent_build": "claude -p --resume b59c3149-d103-4b2e-ba20-12132e9cc35c --permission-mode dontAsk --append-system-prompt 'Run each check as exactly scripts/check lint or scripts/check test, alone, with no cd, pipe, redirect or &&, since only those exact commands are allowed.' --allowedTools 'Read' 'Glob' 'Grep' 'Edit(src/**)' 'Write(src/**)' 'Edit(tests/**)' 'Write(tests/**)' 'Edit(README.md)' 'Write(README.md)' 'Bash(scripts/check lint)' 'Bash(scripts/check test)'"
+    "agent_review": "sh scripts/review --agent codex",
+    "agent_build": "sh scripts/build --agent claude"
   }
 }

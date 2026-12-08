@@ -102,11 +102,11 @@ fn review_in(root: &Path) {
   let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
   let mut child = Command::new("sh")
     .arg(script)
+    .args(["--agent", "codex"])
     .current_dir(root)
     .env("PATH", path)
     .env("STUBS", root)
     .env("SAGA_REVIEW_DIR", root.join("session"))
-    .env_remove("SAGA_REVIEWER")
     .stdin(std::process::Stdio::piped())
     .spawn()
     .unwrap();
@@ -126,7 +126,7 @@ fn the_first_review_starts_a_session_and_keeps_its_id() {
   review_in(&root);
 
   assert!(!calls(&root).contains("resume"), "{}", calls(&root));
-  assert_eq!(fs::read_to_string(root.join("session/session")).unwrap().trim(), "t-1");
+  assert_eq!(fs::read_to_string(root.join("session/codex.session")).unwrap().trim(), "t-1");
   assert_eq!(fs::read_to_string(root.join("unlocked.txt")).unwrap(), "unlock abc approve\n");
   let _ = fs::remove_dir_all(&root);
 }
@@ -134,7 +134,7 @@ fn the_first_review_starts_a_session_and_keeps_its_id() {
 #[test]
 fn a_later_review_resumes_the_kept_session() {
   let root = reviewing("later");
-  fs::write(root.join("session/session"), "t-1\n").unwrap();
+  fs::write(root.join("session/codex.session"), "t-1\n").unwrap();
 
   review_in(&root);
 
@@ -146,7 +146,7 @@ fn a_later_review_resumes_the_kept_session() {
 #[test]
 fn an_expired_session_starts_a_fresh_one() {
   let root = reviewing("expired");
-  fs::write(root.join("session/session"), "old\n").unwrap();
+  fs::write(root.join("session/codex.session"), "old\n").unwrap();
   fs::write(root.join("expired"), "").unwrap();
 
   review_in(&root);
@@ -154,6 +154,6 @@ fn an_expired_session_starts_a_fresh_one() {
   let lines: Vec<String> = calls(&root).lines().map(String::from).collect();
   assert!(lines[0].contains("resume old"), "{:?}", lines);
   assert!(!lines[1].contains("resume"), "{:?}", lines);
-  assert_eq!(fs::read_to_string(root.join("session/session")).unwrap().trim(), "t-1");
+  assert_eq!(fs::read_to_string(root.join("session/codex.session")).unwrap().trim(), "t-1");
   let _ = fs::remove_dir_all(&root);
 }
