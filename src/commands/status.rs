@@ -134,6 +134,15 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
   let list = progress::actives(state);
   let mut labeled = 0;
   let mut milestones = 0;
+  // The chapter each entry sits in, 0 for one before any labeled chapter, so a need names the chapter that shows it.
+  let chapter_of: Vec<usize> = saga
+    .entries
+    .iter()
+    .scan(0, |seen, entry| {
+      *seen += usize::from(entry.group.is_some());
+      Some(*seen)
+    })
+    .collect();
   if state.waiting {
     println!("{}: waits for the user to begin it", saga.name);
   } else {
@@ -150,6 +159,17 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
     if let Some(group) = &entry.group {
       labeled += 1;
       println!("chapter {}: {}", labeled, group);
+      if entry.written && !entry.needs.is_empty() {
+        let named: Vec<String> = entry
+          .needs
+          .iter()
+          .map(|need| match saga.entries.iter().position(|found| &found.id == need).map(|at| chapter_of[at]) {
+            Some(0) | None => format!("id:{}", need),
+            Some(number) => number.to_string(),
+          })
+          .collect();
+        println!("    needs {}", named.join(", "));
+      }
     }
     for (index, chapter) in saga.chapter.iter().enumerate().skip(entry.first).take(entry.count) {
       if let Some(dropped) = state.dropped.iter().find(|dropped| dropped.id == entry.id) {

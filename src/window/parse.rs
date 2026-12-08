@@ -22,6 +22,9 @@ pub(crate) struct ChapterLine {
   pub(crate) goal: String,
   // The chapter this line starts, its number, label and state.
   pub(crate) group: Option<(usize, String, Label)>,
+  // The entries the chapter this line starts needs, each as its `needs` line names it: a chapter number, or `id:` and
+  // the written id of an entry before any labeled chapter.
+  pub(crate) needs: Vec<String>,
   // Its review rounds, 1 for a chapter worked in one round or not yet reviewed again.
   pub(crate) rounds: usize,
   pub(crate) steps: Vec<Step>,
@@ -282,6 +285,7 @@ pub(crate) fn parse_status(text: &str) -> Status {
   let mut group = None;
   let mut milestones = Vec::new();
   let mut open: Option<usize> = None;
+  let mut needs = Vec::new();
   for line in lines {
     if line.starts_with("milestone ") {
       if open.is_some_and(|start| start < chapters.len()) {
@@ -290,12 +294,15 @@ pub(crate) fn parse_status(text: &str) -> Status {
       open = Some(chapters.len());
     } else if let Some(label) = chapter_heading(line) {
       group = Some(label);
+    } else if let Some(named) = line.strip_prefix("    needs ") {
+      needs = named.split(", ").map(String::from).collect();
     } else if let Some(step) = parse_step_line(line) {
       if let Some(chapter) = chapters.last_mut() {
         chapter.steps.push(step);
       }
     } else if let Some(mut chapter) = parse_chapter_line(line) {
       chapter.group = group.take().map(|(number, label)| (number, label, Label::Locked));
+      chapter.needs = std::mem::take(&mut needs);
       chapters.push(chapter);
     }
   }
@@ -364,6 +371,27 @@ pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
   chapter_line(label, number, goal, rounds)
 }
 
+// The state of one need of a chapter, from the steps of the chapter it names: passed once every one has passed, held
+// while one is held, and locked otherwise.
+pub(crate) fn need_state(chapters: &[ChapterLine], need: &str) -> Label {
+  let first = chapters.iter().position(|chapter| chapter.group.is_some()).unwrap_or(chapters.len());
+  let steps = match need.strip_prefix("id:") {
+    Some(_) => &chapters[..first],
+    None => {
+      let start = chapters.iter().position(|chapter| chapter.group.as_ref().is_some_and(|(number, _, _)| number.to_string() == need)).unwrap_or(chapters.len());
+      let end = chapters[start..].iter().skip(1).position(|chapter| chapter.group.is_some()).map_or(chapters.len(), |after| start + 1 + after);
+      &chapters[start..end]
+    }
+  };
+  if steps.iter().any(|step| step.label == Label::Held) {
+    return Label::Held;
+  }
+  if steps.iter().all(|step| step.label == Label::Passed) {
+    return Label::Passed;
+  }
+  Label::Locked
+}
+
 // A listed line with no group, fix steps or mark yet, none when its number is not one.
 pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usize) -> Option<ChapterLine> {
   Some(ChapterLine {
@@ -371,6 +399,7 @@ pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usi
     number: number.parse().ok()?,
     goal,
     group: None,
+    needs: Vec::new(),
     rounds,
     steps: Vec::new(),
     mark: None,
@@ -699,6 +728,7 @@ mod tests {
           number: 1,
           goal: "Fold the plan".into(),
           group: None,
+          needs: Vec::new(),
           rounds: 1,
           steps: Vec::new(),
           mark: None,
@@ -710,6 +740,7 @@ mod tests {
           number: 2,
           goal: "Review the plan".into(),
           group: None,
+          needs: Vec::new(),
           rounds: 1,
           steps: Vec::new(),
           mark: None,
@@ -721,6 +752,7 @@ mod tests {
           number: 10,
           goal: "Commit the work".into(),
           group: None,
+          needs: Vec::new(),
           rounds: 1,
           steps: Vec::new(),
           mark: None,
@@ -1368,5 +1400,56 @@ mod tests {
     };
 
     assert_eq!(sign_off::button_failure(&failed), Some(String::from("not yet: tests fail")));
+  }
+
+  const NEEDING: &str = "Plan\n  passed  1. Set up\n  passed  2. Set up more\nchapter 1: Build\n  passed  3. Build it\n  passed  4. Test it\nchapter 2: Ship\n    needs id:setup, 1\n  passed  5. Ship it\n  active  6. Announce it\nchapter 3: Check\n  passed  7. Check it\n  held    8. Ask about it\n  locked  9. Note it\nchapter 4: Land\n    needs 3, 2\n  locked  10. Land it\n";
+
+  #[test]
+  fn a_needs_line_names_what_the_chapter_above_it_needs_in_the_order_written() {
+    let status = parse_status(NEEDING);
+
+    assert_eq!(status.chapters[4].needs, vec![String::from("id:setup"), String::from("1")]);
+  }
+
+  #[test]
+  fn a_chapter_with_no_needs_line_needs_nothing_written() {
+    let status = parse_status(NEEDING);
+
+    assert_eq!(status.chapters[2].needs, Vec::<String>::new());
+  }
+
+  #[test]
+  fn a_need_on_a_chapter_whose_steps_all_passed_is_met() {
+    let status = parse_status(NEEDING);
+
+    assert_eq!(need_state(&status.chapters, "1"), Label::Passed);
+  }
+
+  #[test]
+  fn a_need_on_a_chapter_holding_a_step_after_a_passed_one_is_held() {
+    let status = parse_status(NEEDING);
+
+    assert_eq!(need_state(&status.chapters, "3"), Label::Held);
+  }
+
+  #[test]
+  fn a_need_on_a_chapter_with_a_step_still_to_pass_is_locked() {
+    let status = parse_status(NEEDING);
+
+    assert_eq!(need_state(&status.chapters, "2"), Label::Locked);
+  }
+
+  #[test]
+  fn an_id_need_is_met_once_every_step_before_the_first_chapter_passed() {
+    let status = parse_status(NEEDING);
+
+    assert_eq!(need_state(&status.chapters, "id:setup"), Label::Passed);
+  }
+
+  #[test]
+  fn an_id_need_on_steps_before_the_first_chapter_holding_one_after_a_passed_one_is_held() {
+    let status = parse_status("Plan\n  passed  1. Set up\n  held    2. Ask\nchapter 1: Build\n    needs id:setup\n  locked  3. Build it\n");
+
+    assert_eq!(need_state(&status.chapters, "id:setup"), Label::Held);
   }
 }

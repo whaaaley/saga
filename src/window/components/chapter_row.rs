@@ -6,11 +6,11 @@ use crate::components::fade::Fill;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
 use crate::icons::{CHECKED_PATH, DECLINED_PATH, GATE_PATH, HELD_PATH, LOCK_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, UNCHECKED_PATH, WARNING_PATH};
-use crate::list_rows::ListRow;
+use crate::list_rows::{Header, ListRow};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BAND, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, StyledText, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ use std::collections::HashMap;
 // Wide enough for `999.9M +999.9B cached` in the small text, so no count runs into the rounds beside it.
 const TOKENS_WIDTH: f32 = 168.;
 
-const DETAIL_INDENT: f32 = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
+const DETAIL_INDENT: f32 = INSET + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 2.;
 
 // Text cut to its column, trailing off into `background`: the text needs a width of its own to cut, since a flex item
 // grows to its text.
@@ -84,39 +84,13 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>) -> AnyElement {
   };
   // Every column's text takes the icon's height as its line height and the row aligns to the top, so each first line
   // sits centered in the same band, its baseline shared across columns.
-  let label_shown = match &chapter.group {
-    Some((_, _, Label::Dropped)) => DROPPED_OPACITY,
-    _ => 1.,
-  };
-  let (chapter_number, chapter_label, chapter_color, chapter_weight) = match (band_label, &chapter.group) {
-    (Some(label), _) => (String::new(), String::from(label), rgb(MUTED).into(), FontWeight::NORMAL),
-    (None, Some((number, label, state))) => {
-      let (color, weight) = match state {
-        Label::Passed => (Hsla::from(rgb(GREEN)), FontWeight::NORMAL),
-        Label::Active => (rgb(TEXT).into(), FontWeight::SEMIBOLD),
-        Label::Held if failed => (rgb(RED).into(), FontWeight::NORMAL),
-        Label::Held if explained => (rgb(MUTED).into(), FontWeight::NORMAL),
-        Label::Held => (rgb(AMBER).into(), FontWeight::NORMAL),
-        _ => (rgb(MUTED).into(), FontWeight::NORMAL),
-      };
-      (number.to_string(), label.clone(), color, weight)
-    }
-    (None, None) => (String::new(), String::new(), rgb(MUTED).into(), FontWeight::NORMAL),
-  };
   // A dropped step fades whole, keeping its number, icon and gate.
   let shown = if chapter.label == Label::Dropped { DROPPED_OPACITY } else { 1. };
-  let mut leading = div().flex_none().w(px(LABEL_WIDTH)).h(px(ICON_SIZE)).flex().items_center().gap(px(COLUMN_GAP)).text_color(chapter_color).opacity(label_shown);
-  // The band names its row where the list numbers its chapter, so only a list row keeps the chapter number's slot.
-  if band_label.is_none() {
-    leading = leading.child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).child(chapter_number));
-  }
+  // The band names its row in a label column, where the list names each chapter in a header above its steps.
+  let leading = band_label.map(|label| div().flex_none().w(px(LABEL_WIDTH)).h(px(ICON_SIZE)).text_color(rgb(MUTED)).child(clipped(String::from(label), style::band_shade())));
   // The highlight marks a spinning step in the list body alone, never the band's copy of it.
   let lit = band_label.is_none() && highlighted(&chapter.label);
-  let background = match (lit, band_label.is_some()) {
-    (true, _) => style::blend(rgb(BACKGROUND), rgb(LINE), 0.5),
-    (false, true) => style::band_shade(),
-    (false, false) => rgb(BACKGROUND),
-  };
+  let background = style::blend(rgb(BACKGROUND), rgb(LINE), 0.5);
   let mut line = div()
     .flex()
     .items_start()
@@ -124,7 +98,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>) -> AnyElement {
     .gap(px(COLUMN_GAP))
     .px(px(INSET))
     .py(px(6.))
-    .child(leading.child(clipped(chapter_label, background).font_weight(chapter_weight)))
+    .children(leading)
     .child(
       div()
         .flex_none()
@@ -257,11 +231,46 @@ pub fn step_row(step: &Step) -> AnyElement {
   inset.flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
+// A chapter's header line above its steps: its number in the step-number column, its label lined up with the goals and
+// fading out before the chips naming what it needs, both colored as its steps are.
+fn header(header: &Header) -> AnyElement {
+  let color = match header.state {
+    Label::Passed => rgb(GREEN),
+    Label::Active => rgb(TEXT),
+    _ => rgb(MUTED),
+  };
+  let shown = if header.state == Label::Dropped { DROPPED_OPACITY } else { 1. };
+  let number = div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().child(header.number.to_string());
+  let label = fade::trailing(header.label.clone(), Fill { background: rgb(BACKGROUND), hovered: None }).flex_1();
+  let mut line = div().flex().items_center().gap(px(COLUMN_GAP)).px(px(INSET)).pt_4().pb_1().line_height(px(ICON_SIZE));
+  line = line.font_weight(FontWeight::SEMIBOLD).text_color(color).opacity(shown).child(number).child(div().flex_none().w(px(ICON_SIZE))).child(label);
+  if !header.needs.is_empty() {
+    let named = div().flex_none().text_size(px(SMALL_TEXT)).font_weight(FontWeight::NORMAL).text_color(rgb(MUTED)).child("needs");
+    line = line.child(named).children(header.needs.iter().map(|(name, state)| need_chip(name, state)));
+  }
+  line.into_any_element()
+}
+
+// One need's chip: a green dot once met, an amber dot and `held` while it holds a step, and a hollow dot otherwise.
+fn need_chip(name: &str, state: &Label) -> AnyElement {
+  // A need on an entry before any labeled chapter reads as its written id.
+  let name = name.strip_prefix("id:").unwrap_or(name);
+  let dot = div().flex_none().size(px(8.)).rounded_full();
+  let (dot, text, color) = match state {
+    Label::Passed => (dot.bg(rgb(GREEN)), String::from(name), rgb(TEXT)),
+    Label::Held => (dot.bg(rgb(AMBER)), format!("{} held", name), rgb(AMBER)),
+    _ => (dot.border_1().border_color(rgb(MUTED)), String::from(name), rgb(MUTED)),
+  };
+  let chip = div().flex_none().flex().items_center().gap_1().px_2().rounded(px(4.)).bg(rgb(BAND));
+  chip.text_size(px(SMALL_TEXT)).font_weight(FontWeight::NORMAL).text_color(color).child(dot).child(text).into_any_element()
+}
+
 // One item of the list: a step's own row, the sign-off buttons under it, or one line under it.
 pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>) -> AnyElement {
   // The list lays each item out at its own content width, so the item fills the list's width for its goal to truncate
   // and its highlight to reach both edges.
   let drawn = match row {
+    ListRow::Header(header) => self::header(header),
     ListRow::Step(chapter) => self::row(chapter),
     ListRow::Detail(step) => step_row(step),
     ListRow::Buttons(number) => {
