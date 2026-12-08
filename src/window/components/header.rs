@@ -24,11 +24,20 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
   let gaps = segment_gaps(status);
   let shares = gap_shares(&gaps);
   let ends = milestone_ends(status);
-  let fold = folded(status);
-  let mut bar = div().flex().items_center();
-  if fold > 0 {
-    bar = bar.child(div().flex_none().w(px(40.)).h(px(6.)).rounded_full().bg(rgb(BLUE))).child(div().flex_none().w(px(GROUP_GAP))).child(tick(BLUE));
+  let blocks = folded_blocks(status);
+  let fold = blocks.last().copied().unwrap_or(0);
+  // The folded blocks never take more than FOLD_SHARE of the bar, so unfinished segments keep room in a narrow window.
+  let mut folded_part = div().flex().flex_shrink(1.).min_w_0().max_w(relative(FOLD_SHARE)).items_center();
+  // Gaps and blocks shrink to their floors together, so every block stays visible inside the cap.
+  let folded_gap = || div().flex_shrink(1.).w(px(GROUP_GAP)).min_w(px(2.));
+  for (index, _) in blocks.iter().enumerate() {
+    if index > 0 {
+      folded_part = folded_part.child(folded_gap());
+    }
+    let block = div().flex_shrink(1.).w(px(40.)).min_w(px(4.)).h(px(6.)).rounded_full().bg(rgb(BLUE));
+    folded_part = folded_part.child(block).child(folded_gap()).child(tick(BLUE));
   }
+  let mut bar = div().flex().items_center().child(folded_part);
   for (index, chapter) in status.chapters.iter().enumerate().skip(fold) {
     if chapter.label != Label::Dropped {
       if index > 0 {
@@ -58,8 +67,19 @@ pub fn folded(status: &Status) -> usize {
   ends.iter().rev().find(|(end, passed)| *passed && settled(*end)).map_or(0, |(end, _)| end + 1)
 }
 
+// The folded blocks the bar draws, one per passed milestone, each the count of leading segments through its tick.
+pub fn folded_blocks(status: &Status) -> Vec<usize> {
+  let fold = folded(status);
+  let mut ends: Vec<usize> = status.milestones.iter().map(|&end| end + 1).filter(|&end| end <= fold).collect();
+  ends.sort_unstable();
+  ends
+}
+
 // The most of the bar's width every gap takes together, so the segments keep the rest at any window width.
 pub const GAP_SHARE: f32 = 0.25;
+
+// The most of the bar's width the passed milestones' blocks take together.
+pub const FOLD_SHARE: f32 = 0.4;
 
 // The gap before each segment after the first, wider where a new group starts.
 pub fn segment_gaps(status: &Status) -> Vec<f32> {
@@ -145,6 +165,13 @@ mod tests {
     let both = RELEASED.replace("active  3. Grow it", "passed  3. Grow it").replace("locked  4. Ship again", "passed  4. Ship again");
 
     assert_eq!(folded(&parse::parse_status(&both)), 4);
+  }
+
+  #[test]
+  fn each_passed_milestone_keeps_its_own_folded_block() {
+    let both = RELEASED.replace("active  3. Grow it", "passed  3. Grow it").replace("locked  4. Ship again", "passed  4. Ship again");
+
+    assert_eq!(folded_blocks(&parse::parse_status(&both)), vec![2, 4]);
   }
 
   #[test]
