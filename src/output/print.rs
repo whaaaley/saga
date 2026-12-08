@@ -1,3 +1,4 @@
+use crate::features;
 use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::{outcome, router};
 use crate::output::texts;
@@ -147,7 +148,7 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), 
   let next = match (&working.check, running) {
     (Check::Build { .. }, Some(Gate::Build)) => String::from("wait for the builder, saga runs the check once it finishes"),
     (Check::Build { .. }, Some(Gate::Check)) => String::from("wait for the check, saga passes the step once it holds"),
-    _ => next_action(working, open && state.fixing.is_none()),
+    _ => next_action(working, open && state.fixing.is_none(), features::enabled(features::BUILDER)?),
   };
   let mut lines = hint_lines(&hint, &donts);
   lines.push(format!("next: {}", next));
@@ -158,7 +159,7 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), 
 }
 
 // The chapter's own text for its state, or else saga's built-in one.
-pub(crate) fn next_action(chapter: &Chapter, open: bool) -> String {
+pub(crate) fn next_action(chapter: &Chapter, open: bool, building: bool) -> String {
   let texts = &chapter.texts;
   let (written, built_in) = match (&chapter.check, open) {
     (Check::Verdict {}, true) => (&texts.next_dirty, "fix each open finding, then run saga resolve <k> for it"),
@@ -167,8 +168,8 @@ pub(crate) fn next_action(chapter: &Chapter, open: bool) -> String {
       "run saga advance now, which holds this step and puts Accept and Reject on its row in the window, then show the user the work and stop",
     ),
     (Check::Verdict {}, false) => (&texts.next_review, "run saga review, which hands the work to your reviewer and waits for its unlock"),
-    (Check::Build { .. }, _) => (&texts.next, "run saga advance, which hands this step to the builder and runs its check"),
-    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
+    (Check::Build { .. }, _) if building => (&texts.next, "run saga advance, which hands this step to the builder and runs its check"),
+    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Build { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
   };
   written.clone().unwrap_or_else(|| String::from(built_in))
 }
