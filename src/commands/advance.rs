@@ -1,5 +1,6 @@
 use crate::Outcome;
 use crate::commands::{current, shape};
+use crate::features;
 use crate::format::saga::Check;
 use crate::gates::build::{BUILDER_TIMED_OUT, Built};
 use crate::gates::keys::NO_KEY_FOLDER;
@@ -38,8 +39,9 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
   }
   outcome::refuse_running(&state)?;
   review::refuse_changed_config(&state)?;
+  let building = features::enabled(features::BUILDER)?;
   let chapter = &saga.chapter[state.at];
-  let starts_builder = matches!(state.fixing.map_or(&chapter.check, |index| &chapter.steps[index].check), Check::Build { .. });
+  let starts_builder = building && matches!(state.fixing.map_or(&chapter.check, |index| &chapter.steps[index].check), Check::Build { .. });
   if context.is_some() && !starts_builder {
     return Err(format!("step {} starts no agent, so --context reaches no one", state.at + 1));
   }
@@ -75,13 +77,12 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     None => chapter,
   };
   let path = std::path::Path::new("tools.config.json");
-  let builder = match working.check {
-    Check::Build { .. } => Some(build::builder_of(path, &std::fs::read_to_string(path))?),
-    _ => None,
+  let builder = match starts_builder {
+    true => Some(build::builder_of(path, &std::fs::read_to_string(path))?),
+    false => None,
   };
   let numbered = state.findings.iter().enumerate().filter(|(_, finding)| state.fixing.is_some() && !finding.closed());
   let fixed: Vec<String> = numbered.map(|(index, finding)| format!("{}. {}", index + 1, finding.text)).collect();
-  let brief = build::brief(&saga, state.at, working, &fixed, context);
   let heading = (state.at + 1, working.goal.clone());
   let target = Target {
     entry: state.entry.clone().unwrap_or_default(),
@@ -105,7 +106,10 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     }
   };
   let built = match (&builder, &log) {
-    (Some(builder), Some(log)) => build::run_builder(builder, brief, &name, &keys::hash_key(&id), token.as_deref().unwrap_or_default(), log),
+    (Some(builder), Some(log)) => {
+      let brief = build::brief(&saga, advanced_number - 1, working, &fixed, context);
+      build::run_builder(builder, brief, &name, &keys::hash_key(&id), token.as_deref().unwrap_or_default(), log)
+    }
     _ => Ok(Built::Exited),
   };
   let answer = match built {

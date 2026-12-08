@@ -1,4 +1,5 @@
 use crate::commands::shape;
+use crate::features;
 use crate::format::saga::{Check, Saga};
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, RELEASED_THEN, REVIEW_TIMEOUT};
 use crate::gates::keys::NO_KEY_FOLDER;
@@ -309,6 +310,7 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Re
   let Some(config) = config.as_object() else { return Err(unreadable("it is not a JSON object")) };
   let Some(tools) = config.get("saga") else { return Ok(None) };
   let Some(tools) = tools.as_object() else { return Err(unreadable("saga is not an object")) };
+  features::refuse_unknown(path, tools)?;
   Ok(Some(tools.clone()))
 }
 

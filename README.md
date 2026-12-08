@@ -136,6 +136,14 @@ An agent builder gate is an `agent_build` step, `check = { gate = "agent_build",
 - `saga advance` on an `agent_build` step exits 2 before running anything with `no agent build set: add saga.agent_build to <path>` when the tools config names none or `agent_build` holds only whitespace, and with `cannot read <path>: <reason>` for an unreadable config or an `agent_build` that is not a string.
 - `saga build` is gone: it exits 2 with the usage, since saga starts the builder itself.
 
+### Features
+
+- `saga.features` in the tools config turns each optional feature on or off outright, as `"features": { "builder": false }`, and each feature's code sits in its own module behind one switch point, so a feature turned off runs none of its code.
+- `builder`, on by default, turns on the agent builder gate: on, `saga advance` hands an `agent_build` step to the `agent_build` command as above; off, the working agent writes the step itself and `saga advance` runs only its check, as on a `command_succeed` step, so a saga written with `agent_build` steps runs either way without an edit.
+- With `builder` off, an `agent_build` step reads in `saga current` as a command step does, `next: work toward the goal, then run saga advance`, `saga advance` needs no `agent_build` command set, and `saga advance --context` on it exits 2 with `step <n> starts no agent, so --context reaches no one`.
+- A feature name saga does not know exits 2 at any command reading the tools config with `unknown feature <name> in <path>; known: builder`, and a value other than `true` or `false` with `feature <name> in <path> takes true or false`.
+- Features are outside every pin, as `agent_build` is, since none decides a pass, so changing one needs no accept.
+
 A user gate is a `user_review` step, `check = { gate = "user_review" }`, and every step saga holds becomes one, whatever held it: the user's Accept or Reject in the window runs the unlock with a key only the window can read.
 
 ## Dependencies

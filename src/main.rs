@@ -27,6 +27,7 @@ mod commands {
   pub(crate) mod wait;
   pub(crate) mod window;
 }
+mod features;
 mod format {
   pub(crate) mod include;
   pub(crate) mod lint;

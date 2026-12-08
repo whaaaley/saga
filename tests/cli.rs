@@ -13661,3 +13661,134 @@ mod briefing_context {
     assert!(project.read(".brief").contains("Findings to fix:\n1. too long\n2. no test\n"), "{}", project.read(".brief"));
   }
 }
+
+mod features {
+  use super::*;
+
+  const CHECKED: &str = "version = 1\nname = \"Checked\"\n\n[[step]]\ngoal = \"Run it\"\ncheck = { gate = \"command_succeed\", run = \"touch ran.txt\" }\n";
+
+  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
+
+  const BUILT: &str = "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"agent_build\", run = \"test -f done.txt\" }\n";
+
+  fn with_saga(saga: serde_json::Value) -> Project {
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga": saga }).to_string());
+    project.write("sagas/built.toml", BUILT);
+    project.saga(&["start", "built"]);
+    project
+  }
+
+  #[test]
+  fn with_the_builder_off_advance_runs_only_the_check_and_no_builder() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "agent_build": "touch .ran", "features": { "builder": false } }));
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!project.root.join(".ran").exists());
+  }
+
+  #[test]
+  fn with_the_builder_off_the_check_still_decides_the_step() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "builder": false } }));
+
+    let failed = project.saga(&["advance"]);
+    project.write("done.txt", "");
+    let passed = project.saga(&["advance"]);
+
+    assert_eq!(failed.code, 1, "{}", failed.text);
+    assert!(failed.text.contains("not yet: "), "{}", failed.text);
+    assert_eq!(passed.code, 0, "{}", passed.text);
+  }
+
+  #[test]
+  fn with_the_builder_off_advance_needs_no_agent_build_command() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "builder": false } }));
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn with_the_builder_off_current_words_the_step_as_a_command_step() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "builder": false } }));
+
+    let current = project.saga(&["current"]);
+
+    assert!(current.text.contains("next: work toward the goal, then run saga advance"), "{}", current.text);
+  }
+
+  #[test]
+  fn with_the_builder_off_a_context_reaches_no_one() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "agent_build": "touch .ran", "features": { "builder": false } }));
+
+    let run = project.saga(&["advance", "--context", "use the helper"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("step 1 starts no agent, so --context reaches no one"), "{}", run.text);
+  }
+
+  #[test]
+  fn with_the_builder_on_advance_hands_the_step_to_the_builder() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "agent_build": "cat > /dev/null; touch .ran done.txt", "features": { "builder": true } }));
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.root.join(".ran").exists());
+  }
+
+  #[test]
+  fn an_unknown_feature_exits_2_naming_the_known_ones() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "parallel": true } }));
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
+    assert!(run.text.contains("; known: builder"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_unknown_feature_refuses_a_command_step_before_its_check_runs() {
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "features": { "parallel": true } } }).to_string());
+    project.write("sagas/checked.toml", CHECKED);
+    project.saga(&["start", "checked"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
+    assert!(!project.root.join("ran.txt").exists());
+  }
+
+  #[test]
+  fn an_unknown_feature_refuses_a_review_before_the_reviewer_starts() {
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "features": { "parallel": true } } }).to_string());
+    project.write("sagas/reviewed.toml", REVIEWED);
+    project.saga(&["start", "reviewed"]);
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
+    assert!(!project.root.join(".last-id").exists());
+  }
+
+  #[test]
+  fn a_feature_that_is_not_true_or_false_exits_2() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "builder": "yes" } }));
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("feature builder in "), "{}", run.text);
+    assert!(run.text.contains(" takes true or false"), "{}", run.text);
+  }
+}
