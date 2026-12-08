@@ -12,7 +12,7 @@ use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, 
 use crate::detection::Detection;
 use crate::focus::Ringed;
 use crate::go_to::Toward;
-use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH, TOAST_WARNING_PATH};
+use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH, TOAST_WARNING_PATH};
 use crate::keybindings::{
   CloseShortcuts, CloseTab, GoToActive, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp, ToggleSwitcher,
 };
@@ -58,6 +58,8 @@ mod components {
   pub mod chapter_row;
   pub mod close_button;
   pub mod dialog;
+  pub mod diff;
+  pub mod diff_block;
   pub mod header;
   pub mod message;
   pub mod pill;
@@ -1375,6 +1377,10 @@ fn main() {
     let inter = vec![Cow::Borrowed(INTER_REGULAR), Cow::Borrowed(INTER_SEMIBOLD)];
     if let Err(error) = cx.text_system().add_fonts(inter) {
       eprintln!("cannot load Inter: {}", error);
+    }
+    // JetBrains Mono ships the same way, for the agent output, diffs and refusals.
+    if let Err(error) = cx.text_system().add_fonts(vec![Cow::Borrowed(JETBRAINS_MONO_REGULAR)]) {
+      eprintln!("cannot load JetBrains Mono: {}", error);
     }
     cx.on_window_closed(|cx, _| cx.quit()).detach();
     cx.bind_keys(keybindings::bindings());

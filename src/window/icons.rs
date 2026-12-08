@@ -70,6 +70,8 @@ pub(crate) const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter
 
 pub(crate) const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.otf");
 
+pub(crate) const JETBRAINS_MONO_REGULAR: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
+
 pub(crate) struct Assets;
 
 impl AssetSource for Assets {
