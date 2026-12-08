@@ -144,6 +144,7 @@ impl Log {
         fs::File::create(log_path(name))?
       };
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
+      writeln!(file, "run: started {}", now_millis())?;
       for line in context.unwrap_or_default().lines() {
         writeln!(file, "context: {}", line)?;
       }
@@ -237,11 +238,15 @@ impl Log {
   // until the next run replaces them.
   pub(crate) fn end(&self, outcome: &str) {
     let Ok(mut file) = self.file.lock() else { return };
-    if file.take().is_none() {
-      return;
+    let Some(mut closing) = file.take() else { return };
+    let at = now_millis();
+    let outcome = outcome.lines().next().unwrap_or_default();
+    // The log's own end line lets the window read each round's end and outcome, which the record keeps for the last.
+    if let Err(error) = writeln!(closing, "run: ended {} {}", at, outcome) {
+      warn::warn(format!("cannot write {}: {}", self.path.display(), error));
     }
     let Some(record) = &self.record else { return };
-    let ended = format!("ended {}\noutcome {}\n", now_millis(), outcome.lines().next().unwrap_or_default());
+    let ended = format!("ended {}\noutcome {}\n", at, outcome);
     let appended = fs::OpenOptions::new().append(true).open(record).and_then(|mut file| file.write_all(ended.as_bytes()));
     if let Err(error) = appended {
       warn::warn(format!("cannot write {}: {}", record.display(), error));

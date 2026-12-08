@@ -95,6 +95,7 @@ fn reviewing(name: &str) -> PathBuf {
     "echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"reading the diff\"}}'",
     "echo 'thinking about it' >&2",
     "echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":\"rg -n\\\\nfoo src\",\"exit_code\":0}}'",
+    "echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":\"cargo test\",\"exit_code\":101}}'",
     "echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9000,\"cached_input_tokens\":8000,\"output_tokens\":300}}'",
   ];
   executable(&root.join("bin/codex"), &codex.join("\n"));
@@ -197,12 +198,27 @@ fn a_resumed_review_prints_only_the_tokens_its_turn_added_to_the_thread() {
 }
 
 #[test]
-fn each_command_codex_ran_prints_as_one_tool_line() {
+fn each_command_codex_ran_prints_exactly_as_reported_one_marked_line_per_line() {
   let root = reviewing("tools");
 
   let printed = review_in(&root);
 
-  assert!(printed.lines().any(|line| line == "tool: rg -n foo src"), "{}", printed);
+  let lines: Vec<&str> = printed.lines().collect();
+  let at = lines.iter().position(|line| *line == "tool: rg -n").unwrap_or_else(|| panic!("{}", printed));
+  assert_eq!(lines.get(at + 1), Some(&"tool+ foo src"), "{}", printed);
+  assert!(!lines.iter().any(|line| line.starts_with("tool exit") && lines.get(at + 2) == Some(line)), "{}", printed);
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_command_that_exited_non_zero_is_followed_by_its_exit_code() {
+  let root = reviewing("tool-exit");
+
+  let printed = review_in(&root);
+
+  let lines: Vec<&str> = printed.lines().collect();
+  let at = lines.iter().position(|line| *line == "tool: cargo test").unwrap_or_else(|| panic!("{}", printed));
+  assert_eq!(lines.get(at + 1), Some(&"tool exit 101"), "{}", printed);
   let _ = fs::remove_dir_all(&root);
 }
 

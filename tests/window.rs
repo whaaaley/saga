@@ -89,14 +89,14 @@ fn an_ended_run_reads_its_start_end_and_outcome() {
 fn the_footer_names_how_the_run_came_out() {
   let run = agent_output::parse(ENDED).unwrap();
 
-  assert_eq!(agent_output::footer(&run).as_deref(), Some("Run ended: approved. Kept until the next agent run."));
+  assert_eq!(agent_output::footer(&run), "Run ended: approved. Kept until the next agent run.");
 }
 
 #[test]
 fn a_run_ended_with_no_outcome_says_only_that_it_ended() {
   let run = agent_output::parse(ENDED_UNNAMED).unwrap();
 
-  assert_eq!(agent_output::footer(&run).as_deref(), Some("Run ended. Kept until the next agent run."));
+  assert_eq!(agent_output::footer(&run), "Run ended. Kept until the next agent run.");
 }
 
 #[test]
@@ -120,11 +120,109 @@ fn a_verdict_that_approves_is_green_and_one_that_rejects_or_escalates_is_red() {
   assert_eq!(agent_output::tone("verdict <id>: escalate"), agent_output::Tone::Rejected);
 }
 
+// The lines of a log holding two review rounds of step 4, the second still running.
+fn two_rounds() -> Vec<String> {
+  let lines = [
+    "run: started 1000",
+    "  I read the diff, keeping   its spacing.",
+    "tool: rg -n",
+    "tool+ foo src",
+    "tool: cargo test",
+    "tool exit 101",
+    "1. src/a.rs:3: a finding",
+    "tokens: 4000 1000000",
+    "tokens: 1000 100000",
+    "saga: not yet: 1 finding open",
+    "saga: hint: fix it",
+    "run: ended 101000 rejected",
+    "",
+    "reviewer step 4: Review the work",
+    "run: started 200000",
+    "Checking again.",
+  ];
+  lines.iter().map(|line| String::from(*line)).collect()
+}
+
 #[test]
-fn a_tool_line_is_a_command_and_a_saga_line_is_saga_own() {
-  assert_eq!(agent_output::kind("tool: rg -n foo src"), agent_output::Kind::Tool(String::from("rg -n foo src")));
-  assert_eq!(agent_output::kind("saga: hint: next"), agent_output::Kind::Saga(String::from("hint: next")));
-  assert_eq!(agent_output::kind("I read the tool: docs"), agent_output::Kind::Agent(String::from("I read the tool: docs")));
+fn a_rounds_start_shows_as_hours_and_minutes() {
+  let shown = agent_output::clock(1_796_745_418_008);
+
+  let digits = shown.split(':').map(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_digit()));
+  assert_eq!(digits.collect::<Vec<_>>(), vec![true, true], "{}", shown);
+}
+
+#[test]
+fn a_log_splits_into_one_numbered_round_per_run_started_line() {
+  let rounds = agent_output::rounds(&two_rounds());
+
+  assert_eq!(rounds.iter().map(|round| (round.number, round.started)).collect::<Vec<_>>(), vec![(1, 1000), (2, 200000)]);
+}
+
+#[test]
+fn an_ended_round_takes_its_end_outcome_and_summed_tokens_and_a_running_one_has_none() {
+  let rounds = agent_output::rounds(&two_rounds());
+
+  assert_eq!(rounds[0].ended, Some((101000, String::from("rejected"))));
+  assert_eq!(rounds[0].tokens, Some((5000, 1100000)));
+  assert_eq!((rounds[1].ended.clone(), rounds[1].tokens), (None, None));
+}
+
+#[test]
+fn consecutive_commands_join_into_one_band_each_with_its_further_lines_and_exit() {
+  let rounds = agent_output::rounds(&two_rounds());
+
+  let commands = vec![
+    agent_output::Command {
+      lines: vec![String::from("rg -n"), String::from("foo src")],
+      exit: None,
+    },
+    agent_output::Command {
+      lines: vec![String::from("cargo test")],
+      exit: Some(101),
+    },
+  ];
+  assert_eq!(rounds[0].items[1], agent_output::Item::Commands(commands));
+}
+
+#[test]
+fn the_agent_text_is_kept_exactly_as_printed() {
+  let rounds = agent_output::rounds(&two_rounds());
+
+  assert_eq!(rounds[0].items[0], agent_output::Item::Agent(String::from("  I read the diff, keeping   its spacing.")));
+  assert_eq!(rounds[0].items[2], agent_output::Item::Agent(String::from("1. src/a.rs:3: a finding")));
+}
+
+#[test]
+fn a_rounds_saga_lines_gather_into_its_result_without_prefix() {
+  let rounds = agent_output::rounds(&two_rounds());
+
+  assert_eq!(rounds[0].result, vec![String::from("not yet: 1 finding open"), String::from("hint: fix it")]);
+  assert_eq!(rounds[0].items.len(), 3);
+}
+
+#[test]
+fn a_later_rounds_repeated_head_line_and_the_blank_before_it_are_not_agent_text() {
+  let rounds = agent_output::rounds(&two_rounds());
+
+  assert_eq!(rounds[1].items, vec![agent_output::Item::Agent(String::from("Checking again."))]);
+}
+
+#[test]
+fn a_tokens_line_with_anything_but_plain_digits_stays_the_agents_text() {
+  let lines = ["run: started 1000", "tokens: +1 2"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!((rounds[0].tokens, rounds[0].items.clone()), (None, vec![agent_output::Item::Agent(String::from("tokens: +1 2"))]));
+}
+
+#[test]
+fn an_agent_line_reading_like_the_head_within_a_round_is_kept() {
+  let lines = ["run: started 1000", "reviewer step 4: Review the work"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!(rounds[0].items, vec![agent_output::Item::Agent(String::from("reviewer step 4: Review the work"))]);
 }
 
 #[test]
@@ -192,12 +290,10 @@ fn the_top_bar_shows_when_an_ended_run_ended() {
 }
 
 #[test]
-fn only_a_kept_run_shows_its_footer() {
+fn a_running_runs_footer_says_its_lines_stream_in() {
   let running = agent_output::parse(RUNNING).unwrap();
-  let ended = agent_output::parse(ENDED).unwrap();
 
-  assert_eq!(agent_output::footer(&running), None);
-  assert!(agent_output::footer(&ended).is_some());
+  assert_eq!(agent_output::footer(&running), "Running. Lines stream in as the agent prints them.");
 }
 
 #[test]
