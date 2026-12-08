@@ -81,7 +81,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
   let advanced = target.entry.clone();
   let advanced_number = state.at + 1;
   let gate = if builder.is_some() { Gate::Build } else { Gate::Check };
-  let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None)?;
+  let (id, token, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None)?;
   drop(guard);
   let pid = launched.pid();
   // The builder runs inside the attempt, so every command on its entry refuses until the check after it decides.
@@ -93,7 +93,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     }
   };
   let built = match (&builder, &log) {
-    (Some(builder), Some(log)) => build::run_builder(builder, brief, &name, &keys::hash_key(&id), log),
+    (Some(builder), Some(log)) => build::run_builder(builder, brief, &name, &keys::hash_key(&id), token.as_deref().unwrap_or_default(), log),
     _ => Ok(Built::Exited),
   };
   let answer = match built {

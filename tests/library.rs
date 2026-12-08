@@ -77,7 +77,7 @@ fn the_replay_check_fails_a_commit_the_projects_check_fails() {
 
 // A folder holding stub `codex` and `saga` commands and a session folder, for running the library's `scripts/review`.
 // The stub codex logs each call to `calls.txt`, refuses to resume while `expired` exists, and otherwise starts thread
-// `t-1` and approves; the stub saga logs its arguments to `unlocked.txt`.
+// `t-1` and approves; the stub saga passes verify-run and logs any other arguments to `unlocked.txt`.
 fn reviewing(name: &str) -> PathBuf {
   let root = std::env::temp_dir().join(format!("saga-review-{}-{}", name, std::process::id()));
   let _ = fs::remove_dir_all(&root);
@@ -93,7 +93,7 @@ fn reviewing(name: &str) -> PathBuf {
     "echo '{\"type\":\"thread.started\",\"thread_id\":\"t-1\"}'",
   ];
   executable(&root.join("bin/codex"), &codex.join("\n"));
-  executable(&root.join("bin/saga"), "#!/bin/sh\necho \"$*\" >> \"$STUBS/unlocked.txt\"\n");
+  executable(&root.join("bin/saga"), "#!/bin/sh\ntest \"$1\" = verify-run && exit 0\necho \"$*\" >> \"$STUBS/unlocked.txt\"\n");
   root
 }
 

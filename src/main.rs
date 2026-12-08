@@ -1,4 +1,4 @@
-use crate::commands::{accept, advance, current, decide, decline, init, list, registry, resolve, shape, start, status, wait, window};
+use crate::commands::{accept, advance, current, decide, decline, init, list, registry, resolve, shape, start, status, verify, wait, window};
 use crate::format::lint;
 use crate::gates::outcome::Answer;
 use crate::gates::{drop, keys, restore, review};
@@ -23,6 +23,7 @@ mod commands {
   pub(crate) mod shape;
   pub(crate) mod start;
   pub(crate) mod status;
+  pub(crate) mod verify;
   pub(crate) mod wait;
   pub(crate) mod window;
 }
@@ -68,7 +69,7 @@ mod state {
   pub(crate) mod types;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] | review [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] | review [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | verify-run | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -163,6 +164,7 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["status", "--agent-output"] => status::agent_output(chosen),
     ["list"] if bare => list::list(),
     ["wait"] if bare => wait::wait(),
+    ["verify-run"] if bare => verify::verify_run(),
     ["restore", name] => restore::request_restore(name, None),
     ["restore", "--run", run, name] => restore::request_restore(name, Some(run)),
     ["drop", flags @ ..] => drop::drop_flags(chosen, flags).map_or_else(|| Err(String::from(USAGE)), drop::drop_saga),

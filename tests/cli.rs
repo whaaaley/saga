@@ -13363,3 +13363,153 @@ mod agent_log {
     assert_eq!(output(&project, "built").text, "");
   }
 }
+
+mod verifying_runs {
+  use super::*;
+
+  const SAGA: &str = env!("CARGO_BIN_EXE_saga");
+
+  const REFUSAL: &str = "no saga run started this agent: saga starts builder and reviewer runs from agent_build and agent_review steps";
+
+  const BUILT: &str = "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"agent_build\", run = \"test -f done.txt\" }\n";
+
+  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
+
+  fn with_builder(builder: &str) -> Project {
+    let project = Project::new();
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/built.toml", BUILT);
+    project.saga(&["start", "built"]);
+    project
+  }
+
+  fn verify(project: &Project, token: Option<&str>) -> Run {
+    let mut command = project.command(&["verify-run"]);
+    command.env_remove("SAGA_RUN_TOKEN");
+    if let Some(token) = token {
+      command.env("SAGA_RUN_TOKEN", token);
+    }
+    Run::from(command.output().unwrap())
+  }
+
+  #[test]
+  fn a_run_with_no_token_exits_2() {
+    let project = with_builder("cat > /dev/null");
+
+    let run = verify(&project, None);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with(REFUSAL), "{}", run.text);
+  }
+
+  #[test]
+  fn a_token_saga_never_issued_exits_2() {
+    let project = with_builder("cat > /dev/null");
+
+    let run = verify(&project, Some("0123456789abcdef0123456789abcdef"));
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with(REFUSAL), "{}", run.text);
+  }
+
+  #[test]
+  fn a_builder_saga_starts_holds_a_token_verify_run_accepts() {
+    let project = with_builder(&format!("cat > /dev/null; '{}' verify-run > .verify-out 2>&1; echo $? > .verified; touch done.txt", SAGA));
+
+    project.saga(&["advance"]);
+
+    assert_eq!(project.read(".verified"), "0\n", "{}", project.read(".verify-out"));
+    assert_eq!(project.read(".verify-out"), "");
+  }
+
+  #[test]
+  fn a_reviewer_saga_starts_holds_a_token_verify_run_accepts() {
+    let project = Project::new();
+    project.write("sagas/reviewed.toml", REVIEWED);
+    project.saga(&["start", "reviewed"]);
+    project.write(".during", &format!("'{}' verify-run > .verify-out 2>&1; echo $? > .verified\n", SAGA));
+
+    project.saga(&["review"]);
+
+    assert_eq!(project.read(".verified"), "0\n", "{}", project.read(".verify-out"));
+  }
+
+  #[test]
+  fn during_a_live_run_only_its_own_token_passes() {
+    let builder = [
+      String::from("cat > /dev/null"),
+      format!("'{}' verify-run > /dev/null 2>&1; echo $? > .own", SAGA),
+      format!("env -u SAGA_RUN_TOKEN '{}' verify-run > /dev/null 2>&1; echo $? > .missing", SAGA),
+      format!("SAGA_RUN_TOKEN=0123456789abcdef0123456789abcdef '{}' verify-run > /dev/null 2>&1; echo $? > .forged", SAGA),
+      String::from("touch done.txt"),
+    ]
+    .join("; ");
+    let project = with_builder(&builder);
+
+    project.saga(&["advance"]);
+
+    assert_eq!(project.read(".own"), "0\n");
+    assert_eq!(project.read(".missing"), "2\n");
+    assert_eq!(project.read(".forged"), "2\n");
+  }
+
+  #[test]
+  fn a_builder_token_is_refused_once_the_check_after_it_runs() {
+    let project = Project::new();
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": "cat > /dev/null; printf '%s' \"$SAGA_RUN_TOKEN\" > .token; touch done.txt" } });
+    project.write("tools.config.json", &config.to_string());
+    let check = format!("env -u SAGA_CHECK -u SAGA_STATE SAGA_RUN_TOKEN=$(cat .token) '{}' verify-run > /dev/null 2>&1; echo $? > .during-check; test -f done.txt", SAGA);
+    project.write("sagas/built.toml", &BUILT.replace("run = \"test -f done.txt\"", &format!("run = {:?}", check)));
+    project.saga(&["start", "built"]);
+
+    project.saga(&["advance"]);
+
+    assert_eq!(project.read(".during-check"), "2\n");
+  }
+
+  #[test]
+  fn a_follow_up_review_gets_a_fresh_token_and_the_first_one_stops_working() {
+    let project = Project::new();
+    let reviewer = [
+      String::from("#!/bin/sh"),
+      String::from("id=$(sed -n 's/^unlock id: //p')"),
+      String::from("if [ ! -f .first ]; then printf '%s' \"$SAGA_RUN_TOKEN\" > .first; exit 0; fi"),
+      format!("'{}' verify-run > /dev/null 2>&1; echo $? > .own", SAGA),
+      format!("SAGA_RUN_TOKEN=$(cat .first) '{}' verify-run > /dev/null 2>&1; echo $? > .old", SAGA),
+      format!("'{}' unlock \"$id\" approve", SAGA),
+    ]
+    .join("\n");
+    project.write("scripts/review", &reviewer);
+    project.write("sagas/reviewed.toml", REVIEWED);
+    project.saga(&["start", "reviewed"]);
+
+    project.saga(&["review"]);
+
+    assert_eq!(project.read(".own"), "0\n");
+    assert_eq!(project.read(".old"), "2\n");
+  }
+
+  #[test]
+  fn a_token_kept_after_its_run_ended_is_refused() {
+    let project = with_builder("cat > /dev/null; printf '%s' \"$SAGA_RUN_TOKEN\" > .token; touch done.txt");
+    project.saga(&["advance"]);
+    let token = project.read(".token");
+
+    let run = verify(&project, Some(&token));
+
+    assert_eq!(token.len(), 32, "{}", token);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with(REFUSAL), "{}", run.text);
+  }
+
+  #[test]
+  fn an_argument_exits_2_with_the_usage() {
+    let project = with_builder("cat > /dev/null");
+
+    let run = Run::from(project.command(&["verify-run", "extra"]).output().unwrap());
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("usage"), "{}", run.text);
+  }
+}

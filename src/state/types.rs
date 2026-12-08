@@ -177,6 +177,9 @@ pub(crate) struct Attempt {
   pub(crate) supervisor: Identity,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) runner: Option<Identity>,
+  // The hash of the run token handed to the builder or reviewer this attempt started, which saga verify-run matches.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) token: Option<String>,
   // The user key a held check's retry consumed, kept for its receipt.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) consumed: Option<String>,

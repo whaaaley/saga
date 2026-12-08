@@ -117,6 +117,10 @@ An agent builder gate is an `agent_build` step, `check = { gate = "agent_build",
 - A log saga cannot create or write adds one line to stderr starting `warning: ` and changes nothing else, the run and its outcome going on as without it.
 - `agent_build` is outside every pin, since a builder decides no pass, so changing it needs no accept.
 - saga feeds the brief on standard input to both `agent_review` and `agent_build`, so a command that keeps one session across steps reads it from there.
+- Only saga starts a builder or reviewer run: each run saga starts, a follow-up included, gets `SAGA_RUN_TOKEN` in its environment, a one-time token of 32 random hex digits whose SHA-256 the state keeps beside the running attempt and drops when the attempt ends, so no token outlives its run.
+- `saga verify-run` reads `SAGA_RUN_TOKEN` and exits 0, printing nothing, when its hash matches the running build or review of the active step of a saga in the project it runs in; otherwise it exits 2 with `no saga run started this agent: saga starts builder and reviewer runs from agent_build and agent_review steps`, so an agent started by hand, outside a step, or after its run ended is refused before it reads a brief.
+- This repository's `scripts/build` and `scripts/review` run `saga verify-run` first and exit 2 with its message when it refuses, so the run every agent does is one saga logged in `.saga/agents/<saga>.log`, recorded in its run record and shown in the window's sidebar.
+- The token lives in the run's environment, which the same account can read, so `saga verify-run` makes a hand-started run fail loudly rather than making one impossible, as Request states for keys.
 - This repository's `scripts/build`, named as `sh scripts/build --agent claude|codex|agy` with an optional `--model <model>`, hands the brief to that agent, keeps its session in `SAGA_BUILD_DIR` across steps, and tells it to edit only `src/`, `tests/` and `README.md` and run only `scripts/check lint` and `scripts/check test`; those limits hold only for Claude Code, whose CLI refuses a tool outside them before it runs, while Codex in its `workspace-write` sandbox and Antigravity can edit anything in the project and run any command, since neither CLI limits paths or commands before acting; a project copies it and changes those limits to fit its own tree.
 - Each of these agents keeps one session across steps when the command names it:
   - Claude Code: `claude -p --resume <session id>`, reading the brief on standard input.
@@ -462,6 +466,11 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - `saga lint` exits 0 when no check is weak and 1 after every warning when any is, either way ending with its hint block, `hint: saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it` then the shared `skill:` line; it exits 2 with the shared refusal hint block when the saga file is missing or invalid, as `start` would.
 - `saga lint` with no argument or more than one exits 2 with the usage.
 - Other forms that count files or test freshness, such as `test "$(ls out | wc -l)" -gt 0` beside other words, are warned on only when they hold `wc -l`; any other is left to review.
+
+### `saga verify-run`
+
+- `saga verify-run` checks the run it is called from was started by saga, as the agent builder gate section states, needing no `--saga`, since it matches the token against every started saga in the project.
+- It takes no arguments; any argument exits 2 with the usage.
 
 ### `saga wait`
 

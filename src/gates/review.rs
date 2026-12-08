@@ -102,11 +102,12 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     return Err(String::from(CONFIG_CHANGED));
   }
   let id = keys::fresh_id()?;
+  let mut token = keys::fresh_id()?;
   // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
   let session = review_folder(&name)?;
   let goal = saga.chapter[state.at].goal.clone();
   let mut log = Log::begin(&name, "reviewer", number, &goal, Some(&id));
-  let (mut child, mut gathered, mut at_end, mut readers) = launch(&reviewer, &session, &log)?;
+  let (mut child, mut gathered, mut at_end, mut readers) = launch(&reviewer, &session, &token, &log)?;
   let mut exited_at: Option<u64> = None;
   let mut output_ended = false;
   let mut answered = false;
@@ -126,6 +127,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     started: gates::process::now_millis(),
     supervisor: gates::process::own_identity()?,
     runner: gates::process::identity(child.id()),
+    token: Some(keys::hash_key(&token)),
     consumed: None,
   };
   if let Some(runner) = &attempt.runner {
@@ -183,12 +185,18 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
         agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
         log.end("no verdict");
         log = Log::begin(&name, "reviewer", number, &goal, Some(&id));
-        (child, gathered, at_end, readers) = launch(&reviewer, &session, &log)?;
+        token = keys::fresh_id()?;
+        (child, gathered, at_end, readers) = launch(&reviewer, &session, &token, &log)?;
         // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
         // supervisor dies stops the live run rather than the reaped one.
         let guard = store::lock()?;
         let now = store::read_state(&name).ok().filter(|now| now.run == run);
-        let Some(renamed) = now.and_then(|now| progress::with_runner(now, &keys::hash_key(&id), gates::process::identity(child.id()))) else {
+        let runner = gates::process::identity(child.id());
+        let renew = |attempt: &mut Attempt| {
+          attempt.runner = runner;
+          attempt.token = Some(keys::hash_key(&token));
+        };
+        let Some(renamed) = now.and_then(|now| progress::with_attempt(now, &keys::hash_key(&id), renew)) else {
           // The run or its attempt moved on meanwhile, so the follow-up never starts on work it was not briefed on.
           gates::process::stop_group(child.id());
           let _ = child.wait();
@@ -414,11 +422,11 @@ type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 // Starts the reviewer in its own group, held until its input is released, its output gathering as it arrives, so a
 // child that escaped the group and holds the output open never keeps the printed answer from applying.
 // Each run, a follow-up included, empties the agent log and writes its output and errors there as they arrive.
-fn launch(reviewer: &str, session: &Path, log: &Log) -> Result<Launched, String> {
+fn launch(reviewer: &str, session: &Path, token: &str, log: &Log) -> Result<Launched, String> {
   use std::os::unix::process::CommandExt;
   let mut command = Command::new("sh");
   command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", reviewer]).process_group(0);
-  command.env("SAGA_REVIEW_DIR", session);
+  command.env("SAGA_REVIEW_DIR", session).env("SAGA_RUN_TOKEN", token);
   let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
   let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", reviewer, error))?;
   let gathered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));

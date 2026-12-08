@@ -54,16 +54,17 @@ pub(crate) enum Built {
 }
 
 // Runs the builder through `sh -c` in its own process group with SAGA_BUILD_DIR set and its brief on standard input,
-// blocked until the attempt `hash` names it as its runner, so a recovery after saga dies stops the builder; once it
+// SAGA_RUN_TOKEN set to `token`, blocked until the attempt `hash` names it as its runner, so a recovery after saga dies stops the builder; once it
 // exits, anything it left in its group is stopped before it is reaped, so nothing edits while the check runs. Its output
 // goes to `log`, which the caller ends once the check after it decides.
-pub(crate) fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) -> Result<Built, String> {
+pub(crate) fn run_builder(builder: &str, brief: String, name: &str, hash: &str, token: &str, log: &Log) -> Result<Built, String> {
   let folder = std::env::current_dir().map_err(|error| error.to_string())?.join(".saga/build").join(name);
   std::fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
   let blocked = RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"");
   let mut command = Command::new("sh");
   let build_dir = format!("{}/", folder.display());
-  command.args(["-c", blocked.as_str(), "sh", builder]).env("SAGA_BUILD_DIR", build_dir).process_group(0).stdin(Stdio::piped());
+  command.args(["-c", blocked.as_str(), "sh", builder]).env("SAGA_BUILD_DIR", build_dir).env("SAGA_RUN_TOKEN", token).process_group(0);
+  command.stdin(Stdio::piped());
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
   let mut child = command.spawn().map_err(|error| format!("could not start the builder `{}`: {}", builder, error))?;
   let readers: Vec<_> = [child.stdout.take().map(|out| log.follow(out, None)), child.stderr.take().map(|err| log.follow(err, None))].into_iter().flatten().collect();
