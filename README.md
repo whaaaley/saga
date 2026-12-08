@@ -652,7 +652,11 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
 - `SessionStart` runs on startup, resume, and after compaction, and puts the active step and its `next:` line back into the agent's context.
 - `Stop` refuses to let the agent stop while `saga status` exits 1, handing it the active step and its `next:` line as the reason, so the agent keeps working until no saga is in progress or the user interrupts it, and a step the agent cannot pass is held rather than looped on.
 - The second `Stop` command runs in the background with `asyncRewake`: when the agent stops while a request waits on the user, `saga wait` blocks until the user presses, then exits 2, which Claude Code turns into a message that wakes the same session with what the user decided; it never needs to know which session works which saga, since it runs in the session that stopped; its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
-- An agent started in a folder above the project, such as a workspace holding several, sets the `saga wait` command's `cd` to the project's folder instead of `$CLAUDE_PROJECT_DIR`, since `saga wait` watches the presses of the project it runs in.
+- An agent started in a folder above the project, such as a workspace holding several, finds the project from the session's working directory instead of `$CLAUDE_PROJECT_DIR`, since `saga wait` watches the presses of the project it runs in; this `Stop` entry in the workspace's `.claude/settings.json` walks up from the `cwd` Claude Code passes the hook to the nearest folder holding `.saga/state`, and does nothing outside one:
+
+```json
+{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "d=$(jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga wait > /dev/null" }
+```
 - On an agent review gate the `Stop` hook keeps the agent working, through any fixes after a rejected review and then asking for review again, until its reviewer approves or the step is held after the round cap failed advances, and a user gate is held at once, so the hook never waits on the user.
 
 ## What it does
