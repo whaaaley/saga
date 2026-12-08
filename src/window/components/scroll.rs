@@ -131,16 +131,21 @@ impl Scroll {
   // the gradient over it; the caller sizes the returned container too.
   pub fn area(&self, id: &str, content: Div) -> Div {
     let Track::Div(handle) = &self.track else { return div() };
-    let wheel = self.wheel();
     let content = content.id(ElementId::Name(id.to_string().into())).overflow_y_scroll().track_scroll(handle);
-    self.overlaid(content.on_scroll(move |event: &ScrollEvent, window, cx| wheel(event.delta.precise(), event.modifiers.alt, window, cx)))
+    self.overlaid(self.gliding(content))
   }
 
   // Wraps `list` as `area` wraps a `div`, its wheel notches gliding the same way.
   pub fn list_area(&self, list: List) -> Div {
+    self.overlaid(self.gliding(list.size_full()))
+  }
+
+  // The scrolling element inside a wrapper that turns its wheel notches into glides; the wheel reaches the wrapper
+  // only after the element inside has scrolled by the whole notch, which the glide then takes back.
+  fn gliding(&self, scrolling: impl gpui::IntoElement) -> Div {
     let wheel = self.wheel();
-    let list = list.size_full();
-    self.overlaid(div().size_full().on_scroll(move |event: &ScrollEvent, window, cx| wheel(event.delta.precise(), event.modifiers.alt, window, cx)).child(list))
+    let listener = move |event: &ScrollEvent, window: &mut Window, cx: &mut App| wheel(event.delta.precise(), event.modifiers.alt, window, cx);
+    div().size_full().flex().flex_col().on_scroll(listener).child(scrolling)
   }
 
   fn overlaid(&self, content: impl gpui::IntoElement) -> Div {

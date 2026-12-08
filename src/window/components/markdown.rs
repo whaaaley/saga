@@ -1,5 +1,9 @@
-// The markdown an agent writes, read into blocks and styled spans the sidebar draws, never rewording a line: only the
-// markers that pair up are dropped, and anything else stays the text it is.
+// The markdown an agent writes, parsed as CommonMark into an mdast tree by markdown-rs and read into blocks and styled
+// spans the sidebar draws. Text is always taken from the source, never from a node's unescaped value, so no line is
+// reworded, and a node the sidebar does not draw keeps the source text it spans.
+
+use ::markdown::ParseOptions;
+use ::markdown::mdast::Node;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Style {
@@ -24,119 +28,208 @@ pub enum Block {
   Code(Vec<String>),
 }
 
-// The pairs of markers that style the text between them, longest first so `**` is never read as two `*`.
-const MARKERS: [(&str, Style); 4] = [("**", Style::Bold), ("*", Style::Italic), ("_", Style::Italic), ("`", Style::Code)];
-
-// The agent's lines split at each closed fence: a run of lines outside any fence, or a fence's lines without its two
-// fence lines, a fence never closed staying text.
+// The agent's lines split at each fenced block: a run of lines outside any fence, or a fence's lines without its fence
+// lines, a fence never closed running to the end.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
   Text(Vec<String>),
   Fence(Vec<String>),
 }
 
-pub fn fenced(lines: &[String]) -> Vec<Part> {
-  let mut parts = Vec::new();
-  let mut text = Vec::new();
-  let mut at = 0;
-  while at < lines.len() {
-    let line = &lines[at];
-    let close = line.starts_with("```").then(|| lines[at + 1..].iter().position(|later| later.trim_end() == "```")).flatten();
-    let Some(close) = close else {
-      text.push(line.clone());
-      at += 1;
-      continue;
-    };
-    if !text.is_empty() {
-      parts.push(Part::Text(std::mem::take(&mut text)));
-    }
-    parts.push(Part::Fence(lines[at + 1..at + 1 + close].to_vec()));
-    at += close + 2;
+// The lines joined as one source with the root's children; markdown-rs refuses nothing in CommonMark, so no children
+// stand in only for a source it cannot read.
+fn parsed(lines: &[String]) -> (String, Vec<Node>) {
+  let source = lines.join("\n");
+  let children = match ::markdown::to_mdast(&source, &ParseOptions::default()) {
+    Ok(Node::Root(root)) => root.children,
+    _ => Vec::new(),
+  };
+  (source, children)
+}
+
+// The source a node spans, or nothing for a node markdown-rs gave no position.
+fn source_of<'a>(source: &'a str, node: &Node) -> &'a str {
+  node.position().map_or("", |at| &source[at.start.offset..at.end.offset])
+}
+
+// A fenced code block's lines without its fences, or none for any other node, an indented block included, since its
+// value drops the indent the agent wrote.
+fn fence(source: &str, node: &Node) -> Option<Vec<String>> {
+  let Node::Code(code) = node else { return None };
+  let written = source_of(source, node).trim_start();
+  if !written.starts_with("```") && !written.starts_with("~~~") {
+    return None;
   }
-  if !text.is_empty() {
-    parts.push(Part::Text(text));
+  Some(code.value.split('\n').map(String::from).collect())
+}
+
+pub fn fenced(lines: &[String]) -> Vec<Part> {
+  let (source, children) = parsed(lines);
+  let mut parts = Vec::new();
+  let mut next = 0;
+  for node in &children {
+    let (Some(code), Some(at)) = (fence(&source, node), node.position()) else { continue };
+    let (first, last) = (at.start.line - 1, at.end.line - 1);
+    if first > next {
+      parts.push(Part::Text(lines[next..first].to_vec()));
+    }
+    parts.push(Part::Fence(code));
+    next = last + 1;
+  }
+  if next < lines.len() {
+    parts.push(Part::Text(lines[next..].to_vec()));
   }
   parts
 }
 
-// The agent's lines as blocks: each fence one code block, and every other line its own block.
+// The agent's lines as blocks, each blank line between nodes kept as an empty line.
 pub fn blocks(lines: &[String]) -> Vec<Block> {
+  let (source, children) = parsed(lines);
   let mut blocks = Vec::new();
-  for part in fenced(lines) {
-    match part {
-      Part::Fence(code) => blocks.push(Block::Code(code)),
-      Part::Text(text) => blocks.extend(text.iter().map(|line| block(line))),
+  let mut next = 1;
+  for node in &children {
+    let Some(at) = node.position() else { continue };
+    for _ in next..at.start.line {
+      blocks.push(Block::Line(Vec::new()));
     }
+    next = at.end.line + 1;
+    blocks.extend(drawn(&source, lines, node));
+  }
+  for _ in next..=lines.len() {
+    blocks.push(Block::Line(Vec::new()));
   }
   blocks
 }
 
-// One line outside a fence: a heading after its hashes, a list item after its marker, or a line of text.
-fn block(line: &str) -> Block {
-  for hashes in ["# ", "## ", "### "] {
-    if let Some(text) = line.strip_prefix(hashes) {
-      return Block::Heading(spans(text));
+// One top-level node as blocks: a paragraph as one line per source line, a heading, each item of a list, a fence, and
+// any other node as the source lines it spans.
+fn drawn(source: &str, lines: &[String], node: &Node) -> Vec<Block> {
+  if let Some(code) = fence(source, node) {
+    return vec![Block::Code(code)];
+  }
+  match node {
+    Node::Paragraph(paragraph) => {
+      let mut parsed = split_lines(inline(source, &paragraph.children, Style::Plain));
+      // CommonMark leaves the whitespace before the first inline node and after the last outside them, so their columns
+      // put exactly that back.
+      let start = paragraph.children.first().and_then(Node::position);
+      let end = paragraph.children.last().and_then(Node::position);
+      if let (Some(start), Some(end)) = (start, end) {
+        // Columns count a tab as several, so the gaps are cut by byte offsets from each line's start.
+        let line_start = |line: usize| lines[..line - 1].iter().map(|earlier| earlier.len() + 1).sum::<usize>();
+        let before = &source[line_start(start.start.line)..start.start.offset];
+        let after = &source[end.end.offset..line_start(end.end.line) + lines[end.end.line - 1].len()];
+        if let (false, Some(spans)) = (before.is_empty(), parsed.first_mut()) {
+          spans.insert(
+            0,
+            Span {
+              text: String::from(before),
+              style: Style::Plain,
+            },
+          );
+        }
+        if let (false, Some(spans)) = (after.is_empty(), parsed.last_mut()) {
+          spans.push(Span {
+            text: String::from(after),
+            style: Style::Plain,
+          });
+        }
+      }
+      parsed.into_iter().map(|spans| Block::Line(merged(spans))).collect()
     }
+    Node::Heading(heading) => vec![Block::Heading(inline(source, &heading.children, Style::Plain))],
+    Node::List(list) => list.children.iter().map(|item| listed(source, item)).collect(),
+    _ => source_of(source, node).split('\n').map(|line| Block::Line(plain(line))).collect(),
   }
-  for bullet in ["- ", "* "] {
-    if let Some(text) = line.strip_prefix(bullet) {
-      return Block::Item {
-        marker: String::from(bullet.trim_end()),
-        spans: spans(text),
-      };
-    }
-  }
-  let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-  if let Some(text) = line[digits..].strip_prefix(". ").filter(|_| digits > 0) {
-    return Block::Item {
-      marker: format!("{}.", &line[..digits]),
-      spans: spans(text),
-    };
-  }
-  Block::Line(spans(line))
 }
 
-// One line's text as styled spans: each marker that closes later on the line styles the text between, and a marker
-// with no closing pair stays in the text as written.
-pub fn spans(line: &str) -> Vec<Span> {
+// A list item with the marker it was written with and the text of its paragraphs.
+fn listed(source: &str, item: &Node) -> Block {
+  let written = source_of(source, item);
+  let marker = written.split_whitespace().next().unwrap_or_default();
   let mut spans = Vec::new();
-  let mut plain = String::new();
-  let mut rest = line;
-  while !rest.is_empty() {
-    // An underscore inside a word, as in a_b_c, is part of the word, so its pair opens and closes only at a word's edge.
-    let inside_word = |before: Option<char>| before.is_some_and(char::is_alphanumeric);
-    let styled = MARKERS.iter().find_map(|(marker, style)| {
-      let inner = rest.strip_prefix(marker)?;
-      let end = inner.find(marker).filter(|&end| end > 0)?;
-      let after = &inner[end + marker.len()..];
-      if *marker == "_" && (inside_word(plain.chars().last()) || inside_word(after.chars().next())) {
-        return None;
-      }
-      Some((*style, &inner[..end], after))
-    });
-    if let Some((style, text, after)) = styled {
-      if !plain.is_empty() {
+  let mut end = None;
+  for child in item.children().into_iter().flatten() {
+    // The source between two child blocks, such as a blank line and an indent, stays between their texts.
+    if let (Some(end), Some(at)) = (end, child.position()) {
+      spans.push(Span {
+        text: String::from(&source[end..at.start.offset]),
+        style: Style::Plain,
+      });
+    }
+    end = child.position().map(|at| at.end.offset);
+    match child {
+      Node::Paragraph(paragraph) => spans.extend(inline(source, &paragraph.children, Style::Plain)),
+      other => spans.extend(plain(source_of(source, other))),
+    }
+  }
+  Block::Item {
+    marker: String::from(marker),
+    spans: merged(spans),
+  }
+}
+
+// Inline nodes as spans in `style`: strong text bold, emphasis italic, inline code as code, and every other node,
+// plain text included, as the source it spans.
+fn inline(source: &str, nodes: &[Node], style: Style) -> Vec<Span> {
+  let mut spans = Vec::new();
+  for node in nodes {
+    match node {
+      Node::Strong(strong) => spans.extend(inline(source, &strong.children, Style::Bold)),
+      Node::Emphasis(emphasis) => spans.extend(inline(source, &emphasis.children, Style::Italic)),
+      Node::InlineCode(_) => {
+        let written = source_of(source, node);
+        let ticks = written.len() - written.trim_start_matches('`').len();
         spans.push(Span {
-          text: std::mem::take(&mut plain),
-          style: Style::Plain,
+          text: String::from(&written[ticks..written.len() - ticks]),
+          style: Style::Code,
         });
       }
-      spans.push(Span { text: String::from(text), style });
-      rest = after;
-      continue;
+      other => spans.push(Span {
+        text: String::from(source_of(source, other)),
+        style,
+      }),
     }
-    // A pair of stars with no closing pair stays whole, so it never opens an italic with its second star.
-    if rest.starts_with("**") {
-      plain.push_str("**");
-      rest = &rest[2..];
-      continue;
+  }
+  merged(spans)
+}
+
+// Spans with each run of one style joined, so plain text around an undrawn node reads as one span.
+fn merged(spans: Vec<Span>) -> Vec<Span> {
+  let mut joined: Vec<Span> = Vec::new();
+  for span in spans {
+    match joined.last_mut() {
+      Some(last) if last.style == span.style => last.text.push_str(&span.text),
+      _ => joined.push(span),
     }
-    let Some(next) = rest.chars().next() else { break };
-    plain.push(next);
-    rest = &rest[next.len_utf8()..];
   }
-  if !plain.is_empty() || spans.is_empty() {
-    spans.push(Span { text: plain, style: Style::Plain });
+  joined
+}
+
+// A paragraph's spans cut at each line break, one list of spans per source line.
+fn split_lines(spans: Vec<Span>) -> Vec<Vec<Span>> {
+  let mut lines = vec![Vec::new()];
+  for span in spans {
+    let mut pieces = span.text.split('\n').peekable();
+    while let Some(piece) = pieces.next() {
+      if let (false, Some(line)) = (piece.is_empty(), lines.last_mut()) {
+        line.push(Span {
+          text: String::from(piece),
+          style: span.style,
+        });
+      }
+      if pieces.peek().is_some() {
+        lines.push(Vec::new());
+      }
+    }
   }
-  spans
+  lines
+}
+
+// A line as one plain span.
+fn plain(line: &str) -> Vec<Span> {
+  vec![Span {
+    text: String::from(line),
+    style: Style::Plain,
+  }]
 }
