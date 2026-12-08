@@ -3289,8 +3289,6 @@ mod held {
     "[[step]]\ngoal = \"Write the done file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n",
   );
 
-  const USER_THEN_REVIEW: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
-
   // An include whose first step only the user passes, followed by a step of its own.
   const PAIR: &str = "version = 1\nname = \"Pair\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
 
@@ -3311,26 +3309,6 @@ mod held {
     project.saga(&["advance"])
   }
 
-  #[test]
-  fn an_edit_to_one_failure_held_step_refuses_its_held_siblings_request_until_the_user_accepts_it() {
-    let project = Project::new();
-    // Each failing step is its own entry, since a hold sets the rest of its own entry aside.
-    let chapter = "version = 1\nname = \"Both\"\n\n[[step]]\ngoal = \"Pass the first\"\ncheck = { gate = \"command_succeed\", run = \"exit 1\" }\n";
-    project.write("chapters/both.toml", chapter);
-    let second = "version = 1\nname = \"Second\"\n\n[[step]]\ngoal = \"Pass the second\"\ncheck = { gate = \"command_succeed\", run = \"exit 1\" }\n";
-    project.write("chapters/second.toml", second);
-    project.write("sagas/stuck.toml", "version = 1\nname = \"Stuck\"\n\n[[step]]\nsaga = \"both\"\n\n[[step]]\nsaga = \"second\"\n");
-    project.saga(&["start", "stuck"]);
-    hold_by_failing(&project);
-    hold_by_failing(&project);
-    let second = project.held_request_of("stuck", "Pass the second");
-    project.write("chapters/both.toml", &chapter.replacen("exit 1", "exit 2", 1));
-
-    let run = project.decide(&second, "send-back");
-
-    assert_eq!(run.code, 2, "{}", run.text);
-  }
-
   // Starts `shown` from FILE_THEN_USER and works it until only its held second step is left.
   fn start_held_only(project: &Project) {
     project.write("sagas/shown.toml", FILE_THEN_USER);
@@ -3345,32 +3323,34 @@ mod held {
     use super::*;
 
     #[test]
-    fn a_user_step_is_held_the_moment_it_is_reached_and_unlocks_the_next() {
+    fn a_user_step_is_held_the_moment_it_is_reached_and_stops_the_saga() {
       let project = Project::new();
       project.write("sagas/shown.toml", USER_THEN_FILE);
 
       let run = project.saga(&["start", "shown"]);
 
       assert_eq!(run.code, 0);
-      assert!(run.text.starts_with("held step 1: by user\n"), "{}", run.text);
-      assert!(run.text.contains("goal: Write the done file"));
+      assert!(run.text.starts_with("held step 1: by user\nShown: step 1 of 2\ngoal: Show the user\n"), "{}", run.text);
       assert!(status_line(&project, "shown", 1).starts_with("  held   "));
+      assert!(status_line(&project, "shown", 2).starts_with("  locked "));
     }
 
     #[test]
-    fn consecutive_user_steps_are_each_held_when_reached() {
+    fn a_user_step_after_a_held_one_is_held_once_the_user_accepts_the_first() {
       let project = Project::new();
       let saga = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Show one\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Show two\"\ncheck = { gate = \"user_review\" }\n";
       project.write("sagas/two.toml", saga);
+      project.saga(&["start", "two"]);
+      assert!(status_line(&project, "two", 2).starts_with("  locked "), "{}", project.saga(&["status", "--saga", "two"]).text);
 
-      let run = project.saga(&["start", "two"]);
+      let run = project.decide(&project.held_request_of("two", "Show one"), "accept");
 
-      assert!(run.text.starts_with("held step 1: by user\nheld step 2: by user\n"), "{}", run.text);
+      assert!(run.text.contains("held step 2: by user\n"), "{}", run.text);
       assert!(status_line(&project, "two", 2).starts_with("  held   "));
     }
 
     #[test]
-    fn advance_on_a_user_step_left_active_holds_it_and_each_user_step_after() {
+    fn advance_on_a_user_step_left_active_holds_it_and_stops_before_the_next() {
       let project = Project::new();
       let files = "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Show one\"\ncheck = { gate = \"file_exists\", path = \"one\" }\n\n[[step]]\ngoal = \"Show two\"\ncheck = { gate = \"file_exists\", path = \"two\" }\n";
       project.write("sagas/two.toml", files);
@@ -3383,9 +3363,9 @@ mod held {
 
       let run = project.saga(&["advance"]);
 
-      assert!(run.text.starts_with("held step 1: by user\nheld step 2: by user\n"), "{}", run.text);
+      assert!(run.text.starts_with("held step 1: by user\nTwo: held\n"), "{}", run.text);
       assert!(status_line(&project, "two", 1).starts_with("  held   "));
-      assert!(status_line(&project, "two", 2).starts_with("  held   "));
+      assert!(status_line(&project, "two", 2).starts_with("  locked "));
     }
 
     #[test]
@@ -3451,7 +3431,7 @@ by = "user"
     }
 
     #[test]
-    fn a_held_sign_off_lets_the_next_entry_by_file_order_go_on() {
+    fn a_held_sign_off_keeps_the_next_entry_by_file_order_locked_until_the_user_answers() {
       let project = Project::new();
       project.write("chapters/pair.toml", PAIR);
       project.write("sagas/wrapper.toml", PAIR_THEN_LAST);
@@ -3459,7 +3439,49 @@ by = "user"
       project.saga(&["start", "wrapper"]);
 
       assert!(status_line(&project, "wrapper", 2).starts_with("  locked "), "{}", status_line(&project, "wrapper", 2));
-      assert!(status_line(&project, "wrapper", 3).starts_with("  active "), "{}", status_line(&project, "wrapper", 3));
+      assert!(status_line(&project, "wrapper", 3).starts_with("  locked "), "{}", status_line(&project, "wrapper", 3));
+    }
+
+    #[test]
+    fn steps_appended_to_a_passed_entry_wait_behind_a_hold_until_the_user_answers() {
+      let project = Project::new();
+      let first = "version = 1\nname = \"First\"\n\n[[step]]\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a\" }\n";
+      project.write("chapters/first.toml", first);
+      project.write(
+        "sagas/grown.toml",
+        "version = 1\nname = \"Grown\"\n\n[[step]]\nid = \"first\"\nsaga = \"first\"\n\n[[step]]\nid = \"shown\"\nneeds = []\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n",
+      );
+      project.saga(&["start", "grown"]);
+      project.write("a", "");
+      project.saga(&["advance", "--saga", "grown"]);
+      assert!(status_line(&project, "grown", 2).starts_with("  held   "), "{}", project.saga(&["status", "--saga", "grown"]).text);
+      project.write("chapters/first.toml", &format!("{}\n[[step]]\ngoal = \"Write b\"\ncheck = {{ gate = \"file_exists\", path = \"b\" }}\n", first));
+
+      let held = project.saga(&["status", "--saga", "grown"]);
+      project.decide(&project.held_request_of("grown", "Show the user"), "accept");
+
+      assert!(held.text.contains("  locked  2. Write b"), "{}", held.text);
+      assert!(status_line(&project, "grown", 2).starts_with("  active "), "{}", project.saga(&["status", "--saga", "grown"]).text);
+    }
+
+    #[test]
+    fn a_hold_inside_an_entry_opens_no_later_entry_and_accepting_it_resumes_its_own_entry() {
+      let project = Project::new();
+      let chapter = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write one1\"\ncheck = { gate = \"file_exists\", path = \"one1\" }\n\n[[step]]\ngoal = \"Show one\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Write one3\"\ncheck = { gate = \"file_exists\", path = \"one3\" }\n";
+      project.write("chapters/one.toml", chapter);
+      project.write(
+        "sagas/stops.toml",
+        "version = 1\nname = \"Stops\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\ngoal = \"Write last\"\ncheck = { gate = \"file_exists\", path = \"last\" }\n",
+      );
+      project.saga(&["start", "stops"]);
+      project.write("one1", "");
+      project.saga(&["advance", "--saga", "stops"]);
+      assert!(status_line(&project, "stops", 4).starts_with("  locked "), "{}", project.saga(&["status", "--saga", "stops"]).text);
+
+      project.decide(&project.held_request_of("stops", "Show one"), "accept");
+
+      assert!(status_line(&project, "stops", 3).starts_with("  active "), "{}", project.saga(&["status", "--saga", "stops"]).text);
+      assert!(status_line(&project, "stops", 4).starts_with("  locked "), "{}", project.saga(&["status", "--saga", "stops"]).text);
     }
 
     #[test]
@@ -3478,30 +3500,6 @@ by = "user"
 
       assert!(status_line(&project, "paused", 1).starts_with("  passed "), "{}", project.saga(&["status", "--saga", "paused"]).text);
       assert!(status_line(&project, "paused", 2).starts_with("  held "), "{}", project.saga(&["status", "--saga", "paused"]).text);
-    }
-
-    #[test]
-    fn a_resumed_entry_keeps_its_place_while_another_entry_holds_and_passes() {
-      let project = Project::new();
-      let gated = |tag: &str| {
-        format!(
-          "version = 1\nname = \"{tag}\"\n\n[[step]]\ngoal = \"Write {tag}1\"\ncheck = {{ gate = \"file_exists\", path = \"{tag}1\" }}\n\n[[step]]\ngoal = \"Show {tag}\"\ncheck = {{ gate = \"user_review\" }}\n\n[[step]]\ngoal = \"Write {tag}3\"\ncheck = {{ gate = \"file_exists\", path = \"{tag}3\" }}\n"
-        )
-      };
-      project.write("chapters/one.toml", &gated("one"));
-      project.write("chapters/two.toml", &gated("two"));
-      project.write("sagas/both.toml", "version = 1\nname = \"Both\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\nsaga = \"two\"\n");
-      project.saga(&["start", "both"]);
-      project.write("one1", "");
-      project.saga(&["advance", "--saga", "both"]);
-      project.decide(&project.held_request_of("both", "Show one"), "accept");
-      project.write("two1", "");
-      project.saga(&["advance", "--saga", "both"]);
-
-      project.decide(&project.held_request_of("both", "Show two"), "accept");
-
-      assert!(status_line(&project, "both", 1).starts_with("  passed "), "{}", project.saga(&["status", "--saga", "both"]).text);
-      assert!(status_line(&project, "both", 3).starts_with("  active "), "{}", project.saga(&["status", "--saga", "both"]).text);
     }
 
     #[test]
@@ -3534,14 +3532,11 @@ by = "user"
       assert!(status_line(&project, "wrapper", 2).starts_with("  locked "), "{}", status_line(&project, "wrapper", 2));
 
       let run = project.decide(&project.held_request(), "accept");
-      // The rest of the held entry waits behind the entry opened past the hold, taken up once that one is worked past.
-      assert!(status_line(&project, "wrapper", 2).starts_with("  locked "), "{}", project.saga(&["status"]).text);
-      project.write("last.txt", "");
-      project.saga(&["advance", "--saga", "wrapper"]);
 
       assert_eq!(run.code, 0, "{}", run.text);
       assert!(status_line(&project, "wrapper", 1).starts_with("  passed "));
-      assert!(status_line(&project, "wrapper", 2).starts_with("  active "), "{}\n{}", project.saga(&["status"]).text, project.read(".saga/state/wrapper.toml"));
+      assert!(status_line(&project, "wrapper", 2).starts_with("  active "), "{}", project.saga(&["status"]).text);
+      assert!(status_line(&project, "wrapper", 3).starts_with("  locked "), "{}", project.saga(&["status"]).text);
     }
   }
 
@@ -3585,8 +3580,8 @@ by = "user"
       let run = hold_by_failing(&project);
 
       assert_eq!(run.code, 0);
-      assert!(run.text.starts_with("held step 1: fixed.txt is not a file\n"), "{}", run.text);
-      assert!(run.text.contains("goal: Write the done file"));
+      assert!(run.text.starts_with("held step 1: fixed.txt is not a file\nStuck: held\n"), "{}", run.text);
+      assert!(status_line(&project, "stuck", 2).starts_with("  locked "));
       assert!(status_line(&project, "stuck", 1).starts_with("  held   "));
     }
 
@@ -3601,11 +3596,11 @@ by = "user"
 
       assert_eq!(run.code, 0);
       assert!(run.text.starts_with("held step 1: `exit 1` exited with "), "{}", run.text);
-      assert!(run.text.contains("goal: Review it"));
+      assert!(status_line(&project, "stuck", 2).starts_with("  locked "));
     }
 
     #[test]
-    fn a_failure_hold_keeps_the_rest_of_its_entry_locked_while_the_next_entry_goes_on() {
+    fn a_failure_hold_keeps_the_rest_of_its_entry_and_the_next_entry_locked() {
       let project = Project::new();
       project.write(
         "chapters/stuckpair.toml",
@@ -3621,7 +3616,7 @@ by = "user"
 
       assert!(status_line(&project, "stuck", 1).starts_with("  held   "), "{}", status_line(&project, "stuck", 1));
       assert!(status_line(&project, "stuck", 2).starts_with("  locked "), "{}", status_line(&project, "stuck", 2));
-      assert!(status_line(&project, "stuck", 3).starts_with("  active "), "{}", status_line(&project, "stuck", 3));
+      assert!(status_line(&project, "stuck", 3).starts_with("  locked "), "{}", status_line(&project, "stuck", 3));
     }
 
     #[test]
@@ -3672,7 +3667,7 @@ by = "user"
 
       assert_eq!(run.code, 0);
       assert!(run.text.starts_with("held step 1: the last round\n"), "{}", run.text);
-      assert!(run.text.contains("goal: Review the second draft"));
+      assert!(status_line(&project, "reviews", 2).starts_with("  locked "));
     }
 
     #[test]
@@ -3697,10 +3692,12 @@ by = "user"
       project.write("sagas/stuck.toml", FAIL_THEN_FILE);
       project.saga(&["start", "stuck"]);
       assert!(hold_by_failing(&project).text.starts_with("held step 1: "));
+      project.write("fixed.txt", "");
+      project.decide(&project.held_request(), "send-back");
 
       let run = project.saga(&["advance"]);
 
-      assert_eq!(run.code, 1);
+      assert_eq!(run.code, 0, "{}", run.text);
       assert!(status_line(&project, "stuck", 2).starts_with("  active "));
     }
 
@@ -3724,7 +3721,7 @@ by = "user"
     use super::*;
 
     #[test]
-    fn status_exits_1_while_a_saga_with_a_held_step_still_has_an_active_one() {
+    fn status_exits_3_while_a_held_step_stops_the_saga_before_its_next_step() {
       let project = Project::new();
       project.write("sagas/shown.toml", USER_THEN_FILE);
       project.saga(&["start", "shown"]);
@@ -3732,7 +3729,7 @@ by = "user"
 
       let run = project.saga(&["status", "--saga", "shown"]);
 
-      assert_eq!(run.code, 1);
+      assert_eq!(run.code, 3);
       assert!(status_line(&project, "shown", 1).starts_with("  held    1. Show the user"));
     }
 
@@ -3923,21 +3920,6 @@ by = "user"
     }
 
     #[test]
-    fn held_unlocks_never_touch_the_active_steps_findings() {
-      let project = Project::new();
-      project.write("sagas/reviewed.toml", USER_THEN_REVIEW);
-      project.saga(&["start", "reviewed"]);
-      project.saga(&["advance"]);
-      project.review("reject\nneeds work");
-
-      assert_eq!(project.decide(&project.held_request(), "reject").code, 0);
-      assert_eq!(project.decide(&project.held_request(), "accept").code, 0);
-
-      assert!(status_line(&project, "reviewed", 1).starts_with("  passed "));
-      assert!(project.saga(&["current"]).text.contains("finding: 1. needs work (open)"));
-    }
-
-    #[test]
     fn advance_step_passes_a_held_step_whose_check_now_passes() {
       let project = Project::new();
       project.write("sagas/stuck.toml", FAIL_THEN_FILE);
@@ -4061,29 +4043,6 @@ check = { gate = "file_exists", path = "last.txt" }
       assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
       assert!(status_line(&project, "wrapper", 2).starts_with("  locked "));
       assert_eq!(project.decide(&project.held_request(), "accept").code, 0);
-    }
-
-    #[test]
-    fn appending_to_a_passed_include_keeps_its_holds_and_drops_the_displaced_entrys() {
-      let project = Project::new();
-      let signed_last = "version = 1\nname = \"Pair\"\n\n[[step]]\ngoal = \"Write the done file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n";
-      project.write("chapters/pair.toml", signed_last);
-      project.write("chapters/other.toml", &signed_last.replace("done.txt", "other.txt"));
-      project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n\n[[step]]\nsaga = \"other\"\n");
-      project.write("done.txt", "");
-      project.saga(&["start", "wrapper"]);
-      project.saga(&["advance"]);
-      assert!(status_line(&project, "wrapper", 2).starts_with("  held   "));
-      assert!(status_line(&project, "wrapper", 3).starts_with("  active "));
-      let grown = format!("{}\n[[step]]\ngoal = \"Write the extra file\"\ncheck = {{ gate = \"file_exists\", path = \"extra.txt\" }}\n", signed_last);
-      project.write("chapters/pair.toml", &grown);
-
-      let run = project.saga(&["current"]);
-
-      assert!(run.text.starts_with("Wrapper: held\n"), "{}", run.text);
-      assert!(status_line(&project, "wrapper", 2).starts_with("  held   "));
-      assert!(status_line(&project, "wrapper", 3).starts_with("  locked "), "{}", project.saga(&["status"]).text);
-      assert!(status_line(&project, "wrapper", 4).starts_with("  locked "));
     }
   }
 }
@@ -4477,7 +4436,8 @@ check = { gate = "file_exists", path = "last.txt" }
 
       let run = project.saga(&["current"]);
 
-      assert!(run.text.starts_with("Gated: step 2 of 2\n"), "{}", run.text);
+      assert!(run.text.starts_with("Gated: held\nheld: 1. Review it"), "{}", run.text);
+      assert!(!run.text.contains("fix"), "{}", run.text);
     }
 
     #[test]
@@ -4492,7 +4452,7 @@ check = { gate = "file_exists", path = "last.txt" }
       project.decide(&project.held_request(), "reject");
       let run = project.saga(&["current"]);
 
-      assert!(run.text.starts_with("Gated: step 2 of 2\n"), "{}", run.text);
+      assert!(run.text.starts_with("Gated: held\nheld: 1. Review it"), "{}", run.text);
       assert!(!run.text.contains("fix"), "{}", run.text);
     }
 
@@ -4619,8 +4579,9 @@ check = { gate = "file_exists", path = "b.txt" }
         project.saga(&["advance"]);
       }
 
-      assert_eq!(project.saga(&["label", "2", "Last"]).code, 0);
+      let labeled = project.saga(&["label", "--saga", "gated", "2", "Last"]);
 
+      assert_eq!(labeled.code, 0, "{}", labeled.text);
       assert_eq!(status_line(&project, 1), "  held    1. Review it (2 rounds)");
     }
 
@@ -7272,22 +7233,6 @@ mod resolves {
   }
 
   #[test]
-  fn passing_the_resolving_entry_supersedes_the_held_step() {
-    let project = Project::new();
-    project.write("sagas/fix.toml", &held_then_resolving("early"));
-    project.saga(&["start", "fix"]);
-    project.saga(&["advance"]);
-    project.write("fix.txt", "");
-    project.saga(&["advance"]);
-
-    let run = project.saga(&["status"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("superseded 1. Show the user (by 2)"), "{}", run.text);
-    assert!(run.text.contains("passed  2. Write the fix file (resolves 1)"), "{}", run.text);
-  }
-
-  #[test]
   fn the_held_step_stays_held_until_the_resolving_entry_passes() {
     let project = Project::new();
     project.write("sagas/fix.toml", &held_then_resolving("early"));
@@ -7330,33 +7275,6 @@ mod resolves {
   }
 
   #[test]
-  fn a_resolving_include_supersedes_every_held_step_of_its_target_once_it_passes() {
-    let project = Project::new();
-    held_before_fixer(&project);
-    project.write("two.txt", "");
-    project.saga(&["advance"]);
-
-    let run = project.saga(&["status"]);
-
-    assert!(run.text.contains("superseded 1. Show the user one (by 5)"), "{}", run.text);
-    assert!(run.text.contains("superseded 2. Show the user two (by 5)"), "{}", run.text);
-    assert!(run.text.contains("passed  5. Write the second fix (resolves 1, 2)"), "{}", run.text);
-  }
-
-  #[test]
-  fn a_hold_the_resolving_entry_does_not_name_stays_held() {
-    let project = Project::new();
-    held_before_fixer(&project);
-    project.write("two.txt", "");
-    project.saga(&["advance"]);
-
-    let run = project.saga(&["status"]);
-
-    assert_eq!(run.code, 3, "{}", run.text);
-    assert!(run.text.contains("held    3. Ask the user"), "{}", run.text);
-  }
-
-  #[test]
   fn holding_the_resolving_entry_supersedes_nothing() {
     let project = Project::new();
     project.write(
@@ -7371,26 +7289,6 @@ mod resolves {
 
     assert!(run.text.contains("held    1. Show the user"), "{}", run.text);
     assert!(!run.text.contains("superseded"), "{}", run.text);
-  }
-
-  #[test]
-  fn a_held_resolver_passed_by_its_key_supersedes_its_target() {
-    let project = Project::new();
-    project.write(
-      "sagas/fix.toml",
-      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Ask the user\"\ncheck = { gate = \"user_review\" }\nresolves = \"early\"\n",
-    );
-    project.saga(&["start", "fix"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
-    assert_eq!(project.requests().len(), 2, "{:?}", project.requests());
-
-    project.decide(&project.held_request_of("fix", "Ask the user"), "accept");
-
-    let run = project.saga(&["status"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("superseded 1. Show the user (by 2)"), "{}", run.text);
   }
 
   #[test]
@@ -8662,7 +8560,7 @@ mod gates {
 
       retrying.kill().unwrap();
       retrying.wait().unwrap();
-      let recovered = project.saga(&["label", "1", "Recovered"]);
+      let recovered = project.saga(&["label", "--saga", "checked", "1", "Recovered"]);
       project.write("go", "");
 
       assert_eq!(recovered.code, 0, "{}", recovered.text);
@@ -8746,8 +8644,8 @@ mod gates {
 
       let run = project.saga(&["advance"]);
 
-      assert_eq!(run.code, 1, "{}", run.text);
-      assert_eq!(project.saga(&["current"]).code, 0);
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("Checked: held\n"), "{}", run.text);
       assert_eq!(project.held_request(), first);
       project.write("done.txt", "");
       assert_eq!(project.decide(&first, "accept").code, 0);
@@ -8883,24 +8781,6 @@ mod gates {
       assert_eq!(project.read("code.txt").trim(), "2");
       assert!(project.read("err.txt").contains("a check cannot change a saga"), "{}", project.read("err.txt"));
       assert!(!project.root.join("sagas/tdd.toml").exists());
-    }
-
-    #[test]
-    fn a_held_step_takes_an_answer_while_another_steps_check_runs() {
-      let sign = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Sign\"\ncheck = { gate = \"user_review\" }\n";
-      let saga = format!("{}\n[[step]]\ngoal = \"Wait\"\ncheck = {}\n", sign, PAUSED);
-      let project = started("one", &saga);
-      project.saga(&["advance"]);
-      let key = project.held_request();
-      let advancing = project.spawn(&["advance"]);
-      assert!(wait_until(|| project.root.join("checking").exists()));
-
-      let approved = project.decide(&key, "accept");
-      project.write("go", "");
-      advancing.wait_with_output().unwrap();
-
-      assert_eq!(approved.code, 0, "{}", approved.text);
-      assert!(status_line(&project, 1).starts_with("  passed"), "{}", status_line(&project, 1));
     }
 
     #[test]
@@ -9907,27 +9787,6 @@ mod needs {
     use super::*;
 
     #[test]
-    fn a_hold_skips_the_entry_needing_it_and_activates_the_next_met_one() {
-      let project = started(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE), entry("c", Some("[]"), FILE)]);
-
-      let status = project.saga(&["status"]);
-
-      assert_eq!(status.code, 1, "{}", status.text);
-      assert!(status.text.contains("  held    1. Work a\n"), "{}", status.text);
-      assert!(status.text.contains("  blocked 2. Work b (needs 1)\n"), "{}", status.text);
-      assert!(status.text.contains("  active  3. Work c\n"), "{}", status.text);
-    }
-
-    #[test]
-    fn without_needs_a_hold_moves_on_to_the_next_entry_as_before() {
-      let project = started(&[entry("a", None, USER), entry("b", None, FILE)]);
-
-      let status = project.saga(&["status"]);
-
-      assert!(status.text.contains("  active  2. Work b\n"), "{}", status.text);
-    }
-
-    #[test]
     fn an_entry_after_a_blocked_one_with_no_needs_is_blocked_through_it() {
       let project = started(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE), entry("c", None, FILE)]);
 
@@ -9935,17 +9794,6 @@ mod needs {
       let status = project.saga(&["status"]);
 
       assert!(status.text.contains("  blocked 3. Work c (needs 1)\n"), "{}", status.text);
-    }
-
-    #[test]
-    fn blocked_names_every_hold_it_waits_on_in_step_order() {
-      let project = started(&[entry("a", None, USER), entry("b", Some("[]"), USER), entry("c", Some(r#"["b", "a"]"#), FILE)]);
-
-      project.saga(&["advance"]);
-      project.saga(&["advance"]);
-      let status = project.saga(&["status"]);
-
-      assert!(status.text.contains("  blocked 3. Work c (needs 1, 2)\n"), "{}", status.text);
     }
 
     #[test]
@@ -10059,18 +9907,6 @@ mod needs {
     }
 
     #[test]
-    fn a_needs_edit_leaving_an_active_entry_with_an_unmet_need_is_refused() {
-      let project = started(&[entry("a", None, USER), entry("c", Some("[]"), FILE)]);
-      project.saga(&["advance"]);
-      project.write("sagas/deps.toml", &saga_of(&[entry("a", None, USER), entry("c", Some(r#"["a"]"#), FILE)]));
-
-      let current = project.saga(&["current"]);
-
-      assert_eq!(current.code, 2, "{}", current.text);
-      assert!(current.text.starts_with("saga: entry c needs a, which holds a step waiting on the user\n"), "{}", current.text);
-    }
-
-    #[test]
     fn appending_to_an_entry_another_worked_past_or_active_entry_needs_is_refused() {
       let project = Project::new();
       project.write("Cargo.toml", "");
@@ -10180,37 +10016,10 @@ mod needs {
     }
 
     #[test]
-    fn an_entry_waiting_on_two_holds_stays_blocked_until_the_last_passes() {
-      let project = started(&[entry("a", None, USER), entry("b", Some("[]"), USER), entry("c", Some(r#"["a", "b"]"#), FILE)]);
-      project.saga(&["advance"]);
-      project.saga(&["advance"]);
-      let first = project.held_request_of("deps", "Work a");
-      let second = project.held_request_of("deps", "Work b");
-
-      project.decide(&first, "accept");
-      let partial = project.saga(&["status"]);
-      project.decide(&second, "accept");
-      let cleared = project.saga(&["status"]);
-
-      assert!(partial.text.contains("  blocked 3. Work c (needs 2)\n"), "{}", partial.text);
-      assert!(cleared.text.contains("  active  3. Work c\n"), "{}", cleared.text);
-    }
-
-    #[test]
     fn a_written_need_through_another_written_need_is_blocked_by_the_first_hold() {
       let project = started(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE), entry("c", Some(r#"["b"]"#), FILE)]);
 
       assert!(project.saga(&["status"]).text.contains("  blocked 3. Work c (needs 1)\n"));
-    }
-
-    #[test]
-    fn a_superseded_hold_unblocks_the_entries_needing_it() {
-      let fixer = "[[step]]\nid = \"fix\"\nneeds = []\ngoal = \"Work fix\"\ncheck = { gate = \"file_exists\", path = \"Cargo.toml\" }\nresolves = \"a\"\n".to_string();
-      let project = started(&[entry("a", None, USER), fixer, entry("b", Some(r#"["a"]"#), FILE)]);
-
-      project.saga(&["advance"]);
-
-      assert!(project.saga(&["status"]).text.contains("  active  3. Work b\n"));
     }
 
     #[test]
@@ -10302,21 +10111,6 @@ mod needs {
     }
 
     #[test]
-    fn a_worked_past_entry_gaining_a_need_on_a_hold_is_refused_and_nothing_changes() {
-      let project = started(&[entry("a", None, USER), entry("b", Some("[]"), FILE), entry("c", None, FILE)]);
-      project.saga(&["advance"]);
-      project.saga(&["advance"]);
-      let state = project.read(".saga/state/deps.toml");
-      project.write("sagas/deps.toml", &saga_of(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE), entry("c", None, FILE)]));
-
-      let current = project.saga(&["current"]);
-
-      assert_eq!(current.code, 2, "{}", current.text);
-      assert!(current.text.starts_with("saga: entry b needs a, which holds a step waiting on the user\n"), "{}", current.text);
-      assert_eq!(project.read(".saga/state/deps.toml"), state);
-    }
-
-    #[test]
     fn a_held_checks_retry_refuses_a_second_retry_of_that_hold_while_another_entry_advances() {
       let gated = r#"{ gate = "command_succeed", run = "if [ -f armed ]; then touch started; while [ ! -f go ]; do sleep 0.05; done; else false; fi" }"#;
       let project = started(&[entry("h", None, gated), entry("c", Some("[]"), FILE), entry("e", Some("[]"), FILE)]);
@@ -10357,24 +10151,6 @@ mod needs {
     }
 
     #[test]
-    fn a_held_retry_passes_though_another_active_entry_was_edited_meanwhile() {
-      let retried = r#"{ gate = "command_succeed", run = "if [ -f armed ]; then cp edited.toml sagas/deps.toml; else false; fi" }"#;
-      let entries = [entry("h", None, retried), entry("c", Some("[]"), FILE.replace("Cargo.toml", "missing").as_str())];
-      let project = started(&entries);
-      project.write("edited.toml", &saga_of(&[entry("h", None, retried), entry("c", Some("[]"), FILE)]));
-      for _ in 0..5 {
-        project.saga(&["advance"]);
-      }
-      project.write("armed", "");
-
-      let unlocked = project.decide(&project.held_request_of("deps", "Work h"), "accept");
-      project.write("sagas/deps.toml", &saga_of(&entries));
-
-      assert!(unlocked.text.starts_with("passed step 1\n"), "{}", unlocked.text);
-      assert!(project.saga(&["status"]).text.contains("  passed  1. Work h\n"));
-    }
-
-    #[test]
     fn a_check_passes_though_a_worked_past_entry_was_edited_meanwhile() {
       let editing = r#"{ gate = "command_succeed", run = "cp edited.toml sagas/deps.toml" }"#;
       let entries = [entry("a", None, FILE), entry("b", Some("[]"), editing)];
@@ -10397,21 +10173,6 @@ mod needs {
       project.decide(&project.held_request(), "accept");
 
       assert!(!project.read(".saga/history/deps.log").contains("Saga complete"), "{}", project.read(".saga/history/deps.log"));
-    }
-
-    #[test]
-    fn a_hold_takes_its_answer_while_another_entrys_review_runs() {
-      let during = format!(
-        "file=$(find state-home -name '*.key'); '{}' decide \"$(basename \"$file\" .key)\" accept --key \"$(cat \"$file\")\" > h.txt 2>&1; echo $? > h-code.txt",
-        SAGA
-      );
-      let project = started(&[entry("h", None, USER), entry("a", Some("[]"), REVIEW), entry("b", Some("[]"), FILE)]);
-      project.saga(&["advance"]);
-      project.write(".during", &during);
-
-      project.review("approve");
-
-      assert_eq!(project.read("h-code.txt").trim(), "0", "{}", project.read("h.txt"));
     }
 
     #[test]
@@ -10769,7 +10530,7 @@ mod beginning {
     }
 
     #[test]
-    fn begin_holds_each_user_step_it_reaches_at_once() {
+    fn begin_holds_the_first_user_step_it_reaches_and_stops_there() {
       let project = Project::new();
       let first = "{ gate = \"file_exists\", path = \"one\" }";
       let second = "{ gate = \"file_exists\", path = \"two\" }";
@@ -10781,7 +10542,8 @@ mod beginning {
       let run = project.begin_waiting();
 
       assert_eq!(run.code, 0, "{}", run.text);
-      assert!(run.text.starts_with("held step 1: by user\nheld step 2: by user\n"), "{}", run.text);
+      assert!(run.text.starts_with("held step 1: by user\n"), "{}", run.text);
+      assert!(!run.text.contains("held step 2"), "{}", run.text);
     }
   }
 }
@@ -11376,19 +11138,6 @@ mod dropping_a_chapter {
 
       assert_eq!(run.code, 0, "{}", run.text);
       assert_eq!(line(&project, 3), "  dropped 3. Write three (no longer wanted)");
-    }
-
-    #[test]
-    fn a_superseded_step_of_a_dropped_chapter_shows_as_dropped() {
-      let shown = "version = 1\nname = \"Plan\"\n\n[[step]]\nid = \"early\"\nlabel = \"Early\"\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\nid = \"later\"\nneeds = []\ngoal = \"Write the fix\"\ncheck = { gate = \"file_exists\", path = \"fix\" }\nresolves = \"early\"\n\n[[step]]\nid = \"mid\"\ngoal = \"Write mid\"\ncheck = { gate = \"file_exists\", path = \"mid\" }\n";
-      let project = planned(shown);
-      project.write("fix", "");
-      project.saga(&["advance", "--saga", "plan"]);
-      assert!(line(&project, 1).starts_with("  superseded "), "{}", line(&project, 1));
-
-      dropped(&project, "1");
-
-      assert_eq!(line(&project, 1), "  dropped 1. Show the user (no longer wanted)");
     }
 
     #[test]
