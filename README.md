@@ -111,6 +111,15 @@ An agent builder gate is an `agent_build` step, `check = { gate = "agent_build",
 - The builder's work comes back as its edits to the working tree, never as a verdict: once the builder exits, saga runs `run` under the gate's lock and the gate opens only when it exits 0, a builder that exits non-zero still having its check run, since the check alone decides; a failed check prints `not yet: <reason>`, counts one failure as any failed check does and exits 1, and the next `saga advance` hands the step to the builder again.
 - A builder that runs past `BUILD_TIMEOUT`, in `src/gates/build.rs`, is stopped with its process group, and `saga advance` prints `not yet: builder timed out`, counts one failure and exits 1, running no check.
 - `agent_build` is outside every pin, since a builder decides no pass, so changing it needs no accept.
+- saga feeds the brief on standard input to both `agent_review` and `agent_build`, so a command that keeps one session across steps reads it from there.
+- Each of these agents keeps one session across steps when the command names it:
+  - Claude Code: `claude -p --resume <session id>`, reading the brief on standard input.
+    Start the session once with `claude -p --session-id <uuid>`, choosing the uuid yourself, or copy the id `/status` shows in an interactive session.
+  - Codex: `codex exec resume <session id> -c 'sandbox_mode="workspace-write"' -` for a builder, or `sandbox_mode="read-only"` for a reviewer, where `-` reads the brief from standard input.
+    `codex exec` prints the session id in its header when the session starts, and `codex exec resume --last -` resumes the newest one instead.
+  - Antigravity CLI: `agy -p "$(cat)" --conversation <id> --settings .saga/agy-settings.json`, handed the brief as its prompt.
+    `agy conversations list` shows each saved conversation's id.
+    The `--settings` file is a JSON object of `settings.json` keys for that session only, never saved, and must allow every command a headless build runs, such as `scripts/check`, since no one is there to approve a prompt.
 - `saga advance` on an `agent_build` step exits 2 before running anything with `no agent build set: add saga.agent_build to <path>` when the tools config names none or `agent_build` holds only whitespace, and with `cannot read <path>: <reason>` for an unreadable config or an `agent_build` that is not a string.
 - `saga build` is gone: it exits 2 with the usage, since saga starts the builder itself.
 
