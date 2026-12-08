@@ -54,6 +54,9 @@ Held steps exist so a loop never waits on the user, and stopping to ask stalls e
 Skip a check gate blocked on the user's decision by running `saga advance` until saga holds it, and leave a review gate that needs the user to the reviewer, which escalates it with its own key
 The hold sets it aside for the user without anyone passing work that was not done, and advance on a review gate counts nothing, so it never holds one
 
+Install the hooks README.md's Claude Code hooks section gives into the settings the session loads before working a saga, the workspace form where the session starts above the project, and check `saga wait` is in that file's `Stop` hooks
+Without the `saga wait` hook nothing wakes the session when the user presses, so the saga stalls until the user writes in chat
+
 End the turn once only the user's press is left, letting the `saga wait` Stop hook wake the session, never running `saga wait` or a polling loop yourself
 The hook watches the window in the background, so a wait run by the agent blocks the user's messages until the press
 
