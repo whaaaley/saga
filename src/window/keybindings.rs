@@ -23,7 +23,8 @@ actions!(
     OpenSignOff,
     SignOffFocus,
     SignOffFocusBack,
-    GoToActive
+    GoToActive,
+    ToggleSidebar
   ]
 );
 
@@ -58,6 +59,7 @@ fn table() -> Vec<Entry> {
     entry("ctrl-p", ToggleSwitcher, Some("Show a saga in progress")),
     entry("ctrl-enter", OpenSignOff, Some("Sign off what waits on you")),
     entry("ctrl-g", GoToActive, Some("Go to the active step")),
+    entry("ctrl-b", ToggleSidebar, Some("Show or hide the agent output")),
     entry("space", PageDown, Some("Scroll the list down a page")),
     entry("shift-space", PageUp, Some("Scroll the list up a page")),
     entry("ctrl-?", ShowShortcuts, Some("Show these shortcuts")),
@@ -108,5 +110,12 @@ mod tests {
     assert_eq!(shown_keys("ctrl-shift-h"), "Ctrl+Shift+H");
     assert_eq!(shown_keys("escape"), "Esc");
     assert_eq!(shown_keys("shift-space"), "Shift+Space");
+  }
+
+  #[test]
+  fn ctrl_b_shows_or_hides_the_sidebar() {
+    let listed = shortcuts().into_iter().find(|shortcut| shortcut.keys == "Ctrl+B").map(|shortcut| shortcut.action);
+
+    assert_eq!(listed.as_deref(), Some("Show or hide the agent output"));
   }
 }

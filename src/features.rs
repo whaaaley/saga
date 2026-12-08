@@ -2,8 +2,9 @@ use crate::gates::review;
 use std::path::Path;
 
 pub(crate) const BUILDER: &str = "builder";
+pub(crate) const SIDEBAR: &str = "sidebar";
 
-const KNOWN: [&str; 1] = [BUILDER];
+const KNOWN: [&str; 2] = [BUILDER, SIDEBAR];
 
 // Whether the feature `name` is on, as the tools config's `saga.features` sets it, every feature being on unless turned
 // off; the config reader has already refused an unknown feature or a value other than true or false.

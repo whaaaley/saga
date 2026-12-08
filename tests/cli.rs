@@ -13841,6 +13841,24 @@ mod features {
   }
 
   #[test]
+  fn with_the_sidebar_off_the_agent_output_reads_sidebar_off() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "sidebar": false } }));
+
+    let run = project.saga(&["status", "--saga", "built", "--agent-output"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, "sidebar off\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn with_the_sidebar_on_the_agent_output_reads_the_log() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review" }));
+
+    let run = project.saga(&["status", "--saga", "built", "--agent-output"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+  }
+
+  #[test]
   fn an_unknown_feature_exits_2_naming_the_known_ones() {
     let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "parallel": true } }));
 
@@ -13848,7 +13866,7 @@ mod features {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
-    assert!(run.text.contains("; known: builder"), "{}", run.text);
+    assert!(run.text.contains("; known: builder, sidebar"), "{}", run.text);
   }
 
   #[test]

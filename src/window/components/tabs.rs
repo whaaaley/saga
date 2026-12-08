@@ -3,7 +3,7 @@
 
 use crate::animation;
 use crate::components::close_button;
-use crate::icons::{BELL_PATH, CHECKED_PATH, SPINNER_PATH, WARNING_PATH};
+use crate::icons::{BELL_PATH, CHECKED_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, SPINNER_PATH, WARNING_PATH};
 use crate::style;
 use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg};
@@ -76,24 +76,31 @@ pub struct TabBarInput {
   pub shown: usize,
   pub on_show: Picked,
   pub on_close: Picked,
+  // The sidebar toggle at the bar's right end, none while the shown saga's project turned the sidebar off.
+  pub sidebar: Option<SidebarToggle>,
+}
+
+pub type Toggled = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub struct SidebarToggle {
+  pub open: bool,
+  pub on_toggle: Toggled,
+}
+
+// A filled icon while the sidebar is open and a muted outline while it is closed.
+fn sidebar_toggle(toggle: SidebarToggle) -> AnyElement {
+  let (path, color) = if toggle.open { (SIDEBAR_OPEN_PATH, TEXT) } else { (SIDEBAR_PATH, MUTED) };
+  let on_toggle = toggle.on_toggle;
+  let icon = svg().path(String::from(path)).size(px(18.)).text_color(rgb(color));
+  let button = div().id("sidebar-toggle").flex_none().size(px(32.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer();
+  let button = if toggle.open { button.bg(rgb(SURFACE)) } else { button.hover(|style| style.bg(rgb(HOVERED))) };
+  button.child(icon).on_click(move |_, window, cx| on_toggle(window, cx)).into_any_element()
 }
 
 pub fn tab_bar(input: TabBarInput) -> AnyElement {
-  let TabBarInput { tabs, shown, on_show, on_close } = input;
+  let TabBarInput { tabs, shown, on_show, on_close, sidebar } = input;
   // Tabs share the window's width, each cutting its text with an ellipsis, and once each is down to its controls the bar scrolls sideways.
-  let mut bar = div()
-    .id("tab-bar")
-    .flex()
-    .flex_none()
-    .w_full()
-    .min_w(px(0.))
-    .overflow_x_scroll()
-    .items_center()
-    .gap_2()
-    .px_3()
-    .h(px(TOP_BAR_HEIGHT))
-    .border_b_1()
-    .border_color(rgb(LINE));
+  let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().px_3().h_full();
   for (index, tab) in tabs.into_iter().enumerate() {
     // The name and detail are one line of text, so a narrow tab cuts them with a single ellipsis at the end rather than one each.
     // Only the shown tab's name is white, so it stands out without a heavier weight changing its width.
@@ -134,7 +141,9 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     }
     bar = bar.child(button);
   }
-  bar.into_any_element()
+  // The toggle sits outside the scrolling tabs, so overflowing tabs never push it out of view.
+  let row = div().flex().flex_none().w_full().items_center().gap_2().pr_3().h(px(TOP_BAR_HEIGHT)).border_b_1().border_color(rgb(LINE));
+  row.child(bar).children(sidebar.map(sidebar_toggle)).into_any_element()
 }
 
 #[cfg(test)]
