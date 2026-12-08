@@ -1,0 +1,14 @@
+version = 1
+name = "Feature"
+
+[[step]]
+saga = "decisions"
+
+[[step]]
+saga = "contract-build"
+
+[[step]]
+saga = "tdd-build"
+
+[[step]]
+saga = "commit"
