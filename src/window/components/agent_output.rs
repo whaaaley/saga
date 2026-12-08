@@ -43,23 +43,111 @@ pub enum Tone {
   Rejected,
 }
 
-// Who a line of the log came from: the agent's own text, a command it ran, or saga's answer to its verdict.
+// One command the agent ran, its lines exactly as reported and its exit code when it exited non-zero.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Kind {
-  Agent(String),
-  Tool(String),
-  Saga(String),
+pub struct Command {
+  pub lines: Vec<String>,
+  pub exit: Option<i32>,
 }
 
-// A `tool: ` line is a command the agent ran and a `saga: ` line saga's own, each without its prefix.
-pub fn kind(line: &str) -> Kind {
-  if let Some(command) = line.strip_prefix("tool: ") {
-    return Kind::Tool(String::from(command));
+// A piece of a round in the order the log holds it: a line of the agent's text, or a band of consecutive commands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item {
+  Agent(String),
+  Commands(Vec<Command>),
+}
+
+// One run of the step: its number in the log, when it started, its end and outcome once over, the tokens it reported,
+// what it printed and saga's answer to its verdict.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Round {
+  pub number: usize,
+  pub started: u64,
+  pub ended: Option<(u64, String)>,
+  pub tokens: Option<(u64, u64)>,
+  pub items: Vec<Item>,
+  pub result: Vec<String>,
+}
+
+// A round with nothing in it yet, numbered `number` and started at `started`.
+fn opened(number: usize, started: u64) -> Round {
+  Round {
+    number,
+    started,
+    ended: None,
+    tokens: None,
+    items: Vec::new(),
+    result: Vec::new(),
   }
-  if let Some(said) = line.strip_prefix("saga: ") {
-    return Kind::Saga(String::from(said));
+}
+
+// The log's lines split into rounds at each `run: started` line.
+pub fn rounds(lines: &[String]) -> Vec<Round> {
+  let mut rounds: Vec<Round> = Vec::new();
+  for line in lines {
+    if let Some(at) = line.strip_prefix("run: started ") {
+      rounds.push(opened(rounds.len() + 1, at.parse().unwrap_or_default()));
+      continue;
+    }
+    // A log written before saga marked each run's start holds one run, its lines a round with no start time.
+    if rounds.is_empty() {
+      rounds.push(opened(1, 0));
+    }
+    let Some(round) = rounds.last_mut() else { continue };
+    // Once a round has ended, what follows until the next start is the blank and head line saga writes between runs.
+    if round.ended.is_some() {
+      continue;
+    }
+    if let Some(ended) = line.strip_prefix("run: ended ") {
+      let (at, outcome) = ended.split_once(' ').unwrap_or((ended, ""));
+      round.ended = Some((at.parse().unwrap_or_default(), String::from(outcome)));
+    } else if let Some((new, cached)) = tokens(line) {
+      let (had_new, had_cached) = round.tokens.unwrap_or_default();
+      round.tokens = Some((had_new + new, had_cached + cached));
+    } else if let Some(said) = line.strip_prefix("saga: ") {
+      round.result.push(String::from(said));
+    } else if let Some(first) = line.strip_prefix("tool: ") {
+      let command = Command {
+        lines: vec![String::from(first)],
+        exit: None,
+      };
+      match round.items.last_mut() {
+        Some(Item::Commands(commands)) => commands.push(command),
+        _ => round.items.push(Item::Commands(vec![command])),
+      }
+    } else if let (Some(further), Some(Item::Commands(commands))) = (line.strip_prefix("tool+ "), round.items.last_mut())
+      && let Some(command) = commands.last_mut()
+    {
+      command.lines.push(String::from(further));
+    } else if let (Some(code), Some(Item::Commands(commands))) = (line.strip_prefix("tool exit "), round.items.last_mut())
+      && let Some(command) = commands.last_mut()
+    {
+      command.exit = code.parse().ok();
+    } else {
+      round.items.push(Item::Agent(line.clone()));
+    }
   }
-  Kind::Agent(String::from(line))
+  rounds
+}
+
+// The two counts of a `tokens: <new> <cached>` line.
+fn tokens(line: &str) -> Option<(u64, u64)> {
+  let (new, cached) = line.strip_prefix("tokens: ")?.split_once(' ')?;
+  // Only whole numbers in plain digits count, as saga's own accounting reads them, so `+1` stays the agent's text.
+  let digits = |count: &str| !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit());
+  if !digits(new) || !digits(cached) {
+    return None;
+  }
+  Some((new.parse().ok()?, cached.parse().ok()?))
+}
+
+// The local time of day of an epoch milliseconds, as `14:02`.
+pub fn clock(at: u64) -> String {
+  let seconds = (at / 1000) as libc::time_t;
+  // SAFETY: localtime_r writes only into the zeroed `tm` it is handed and reads the one time it is given.
+  let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+  unsafe { libc::localtime_r(&seconds, &mut tm) };
+  format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
 }
 
 // The run the output describes, or none when it printed nothing because no agent has run yet: a head line
@@ -132,13 +220,14 @@ pub fn top_bar_time(run: &AgentRun, seconds: u64, ago: &str) -> String {
   if run.running { elapsed(seconds) } else { format!("ended {}", ago) }
 }
 
-// The footer a run shows: only an ended run's, naming how it came out and saying its lines stay.
-pub fn footer(run: &AgentRun) -> Option<String> {
+// The footer a run shows: a running run's saying its lines stream in, an ended run's naming how it came out and
+// saying its lines stay.
+pub fn footer(run: &AgentRun) -> String {
   if run.running {
-    return None;
+    return String::from("Running. Lines stream in as the agent prints them.");
   }
   let ended = run.outcome.as_ref().map_or_else(|| String::from("Run ended."), |outcome| format!("Run ended: {}.", outcome));
-  Some(format!("{} Kept until the next agent run.", ended))
+  format!("{} Kept until the next agent run.", ended)
 }
 
 // How far the empty state's message sits in from each side of the sidebar.

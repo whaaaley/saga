@@ -13504,6 +13504,24 @@ mod agent_log {
   }
 
   #[test]
+  fn each_run_is_logged_with_its_start_under_its_head_and_its_end_and_outcome_last() {
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": ECHOING } }).to_string());
+    project.write("sagas/reviewed.toml", REVIEWED);
+    assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
+    project.saga(&["review"]);
+
+    let log = project.read(".saga/agents/reviewed.log");
+
+    let lines: Vec<&str> = log.lines().collect();
+    let started = lines.get(1).and_then(|line| line.strip_prefix("run: started ")).unwrap_or_else(|| panic!("{}", log));
+    let ended = lines.last().and_then(|line| line.strip_prefix("run: ended ")).unwrap_or_else(|| panic!("{}", log));
+    let (at, outcome) = ended.split_once(' ').unwrap_or_else(|| panic!("{}", log));
+    assert!(started.parse::<u64>().unwrap() <= at.parse::<u64>().unwrap(), "{}", log);
+    assert_eq!(outcome, "approved", "{}", log);
+  }
+
+  #[test]
   fn a_review_run_is_logged_as_the_reviewers_with_its_unlock_id_masked() {
     let project = Project::new();
     project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": ECHOING } }).to_string());
@@ -13806,7 +13824,7 @@ mod briefing_context {
     project.saga(&["review", "--context", "first line\nsecond line"]);
 
     let log = project.read(".saga/agents/reviewed.log");
-    let mut lines = log.lines().skip(1);
+    let mut lines = log.lines().skip(2);
     assert_eq!(lines.next(), Some("context: first line"), "{}", log);
     assert_eq!(lines.next(), Some("context: second line"), "{}", log);
   }
@@ -13829,7 +13847,7 @@ mod briefing_context {
     project.saga(&["review", "--context", "use the helper"]);
 
     assert_eq!(fenced(&project.read(".brief")), ["use the helper"], "{}", project.read(".brief"));
-    assert_eq!(project.read(".follow-up-log").lines().nth(1), Some("context: use the helper"), "{}", project.read(".follow-up-log"));
+    assert_eq!(project.read(".follow-up-log").lines().nth(2), Some("context: use the helper"), "{}", project.read(".follow-up-log"));
   }
 
   #[test]

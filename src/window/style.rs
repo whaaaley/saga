@@ -10,6 +10,8 @@ pub(crate) const MUTED: u32 = 0x9499a0;
 pub(crate) const LINE: u32 = 0x22272b;
 
 pub(crate) const SURFACE: u32 = 0x1c1f23;
+// The fill of the sidebar's command bands and result, matching the active step row's line over the background.
+pub(crate) const BAND: u32 = 0x191d20;
 
 pub(crate) const HOVERED: u32 = 0x16191c;
 // A toast that takes a click, under the pointer: lighter than its surface, where a hovered tab darkens.
