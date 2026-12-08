@@ -7,12 +7,14 @@ use crate::components::agent_output::{AgentRun, Command, Item, Round, Tone};
 use crate::components::diff;
 use crate::components::diff::Piece;
 use crate::components::diff_block;
+use crate::components::fade;
+use crate::components::fade::Fill;
 use crate::components::markdown;
 use crate::components::markdown::{Block, Part, Span, Style};
 use crate::components::scroll::Scroll;
 use crate::parse;
 use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
+use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, rgb};
 
 const MONO_SIZE: f32 = 12.;
 const SMALL_SIZE: f32 = 11.;
@@ -35,7 +37,7 @@ fn top_bar(run: Option<&AgentRun>, time: Option<String>) -> AnyElement {
   let mut bar = div().flex_none().flex().items_center().h(px(TOP_BAR_HEIGHT)).px(px(EDGE)).pt(px(1.)).border_b_1().border_color(rgb(LINE)).child(label);
   if let (Some(run), Some(time)) = (run, time) {
     let dot = div().flex_none().size(px(6.)).rounded_full().bg(rgb(if run.running { BLUE } else { GREEN }));
-    bar = bar.child(div().flex().items_center().gap_2().text_size(px(SMALL_SIZE)).text_color(rgb(MUTED)).child(dot).child(time));
+    bar = bar.child(div().flex().items_center().text_size(px(SMALL_SIZE)).text_color(rgb(MUTED)).child(dot).child(div().pl_2().child(time)));
   }
   bar.into_any_element()
 }
@@ -68,14 +70,20 @@ fn round_row(round: &Round) -> AnyElement {
   let rule = div().flex_1().flex().flex_col().pb(px(2.)).child(rule);
   // A round from a log written before saga marked each run's start has no time to show.
   let time = (round.started > 0).then(|| div().flex_none().text_color(rgb(MUTED)).child(agent_output::clock(round.started)));
-  let row = div().flex().items_center().gap(px(10.)).text_size(px(MONO_SIZE)).child(label).child(rule).children(time);
+  let row = div()
+    .flex()
+    .items_center()
+    .text_size(px(MONO_SIZE))
+    .child(div().pr(px(10.)).child(label))
+    .child(rule)
+    .children(time.map(|time| div().pl(px(10.)).child(time)));
   let row = if round.number > 1 { row.pt(px(ROUND_GAP)) } else { row };
-  row.px(px(EDGE)).pb_2().into_any_element()
+  row.px(px(EDGE)).into_any_element()
 }
 
 // A band of consecutive commands, edge to edge, each after a `$` with its further lines under it and a failure's exit.
-// The log's elements as they are drawn, top to bottom, each band, code block and diff padded 8px above and below inside
-// its own wrapper.
+// The log's elements as they are drawn, top to bottom: bands, code blocks, diffs and results flush against each other,
+// and each run of the agent's text padded 8px above and below inside its own wrapper, which spaces it from the bands around it.
 #[derive(Default)]
 struct Log {
   items: Vec<AnyElement>,
@@ -87,7 +95,13 @@ impl Log {
   }
 
   fn band(&mut self, band: AnyElement) {
-    self.push(div().py_2().child(band).into_any_element());
+    self.push(band);
+  }
+
+  fn text(&mut self, blocks: Vec<AnyElement>) {
+    if !blocks.is_empty() {
+      self.push(div().py_2().flex().flex_col().children(blocks).into_any_element());
+    }
   }
 }
 
@@ -95,9 +109,9 @@ impl Log {
 fn commands_band(commands: &[Command]) -> AnyElement {
   let rows = commands.iter().map(|command| {
     let lines = div().flex_1().min_w(px(0.)).flex().flex_col();
-    let lines = lines.children(command.lines.iter().map(|line| div().overflow_hidden().whitespace_nowrap().child(line.clone())));
+    let lines = lines.children(command.lines.iter().map(|line| fade::trailing(line.clone(), Fill { background: rgb(BAND), hovered: None })));
     let exit = command.exit.map(|code| div().flex_none().text_color(rgb(RED)).child(format!("exit {}", code)));
-    div().flex().items_start().gap_2().pt(px(3.)).pb(px(2.)).child(div().flex_none().text_color(rgb(MUTED)).child("$")).child(lines).children(exit)
+    div().flex().items_start().pt(px(3.)).pb(px(2.)).child(div().flex_none().pr_2().text_color(rgb(MUTED)).child("$")).child(lines).children(exit)
   });
   div().px(px(EDGE)).py_1().bg(rgb(BAND)).text_color(rgb(TEXT)).flex().flex_col().children(rows).into_any_element()
 }
@@ -113,19 +127,19 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   };
   let named = div().text_color(rgb(TEXT)).child("Result");
   let slash = div().text_color(rgb(MUTED)).child("/");
-  let verdict = div().flex().gap_2().font_weight(FontWeight::SEMIBOLD).child(named).child(slash).child(div().text_color(rgb(color)).child(outcome));
+  let verdict = div().flex().font_weight(FontWeight::SEMIBOLD).child(named).child(slash.px_2()).child(div().text_color(rgb(color)).child(outcome));
   let tokens = round.tokens.map(|(new, cached)| div().child(format!("{} +{} cached", parse::compact(new), parse::compact(cached))));
   let took = div().child(agent_output::elapsed(at.saturating_sub(round.started) / 1000));
-  let facts = div().flex().gap(px(14.)).text_color(rgb(MUTED)).children(tokens).child(took);
+  let facts = div().flex().text_color(rgb(MUTED)).children(tokens.map(|tokens| tokens.pr(px(14.)))).child(took);
   let bar = div().flex().items_center().justify_between().h(px(FOOT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
   let bar = bar.text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO));
   let bar = bar.child(verdict).child(facts);
   let lines = div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED)));
-  div().pt_2().child(div().bg(rgb(BAND)).child(bar).child(lines)).into_any_element()
+  div().bg(rgb(BAND)).child(bar).child(lines).into_any_element()
 }
 
 // A run of spans as one paragraph of text, each span one run in its style, so the line wraps as a whole.
-fn spans(spans: Vec<Span>, weight: FontWeight, base: u32) -> gpui::Div {
+pub(crate) fn spans(spans: Vec<Span>, weight: FontWeight, base: Rgba) -> gpui::Div {
   let mut text = String::new();
   let mut runs = Vec::new();
   for span in spans {
@@ -136,19 +150,19 @@ fn spans(spans: Vec<Span>, weight: FontWeight, base: u32) -> gpui::Div {
       Style::Plain => {}
       Style::Bold => {
         font.weight = FontWeight::SEMIBOLD;
-        color = TEXT;
+        color = rgb(TEXT);
       }
       Style::Italic => font.style = gpui::FontStyle::Italic,
       Style::Code => {
         font = gpui::font(MONO_FAMILY);
         font.features = FontFeatures::disable_ligatures();
-        color = TEXT;
+        color = rgb(TEXT);
       }
     }
     let run = gpui::TextRun {
       len: span.text.len(),
       font,
-      color: rgb(color).into(),
+      color: color.into(),
       background_color: None,
       underline: None,
       strikethrough: None,
@@ -169,13 +183,13 @@ fn block(block: Block) -> AnyElement {
       if written.is_empty() {
         return div().h(px(MONO_SIZE * LINE_RATIO / 2.)).into_any_element();
       }
-      spans(line, FontWeight::NORMAL, tone_color(&written, MUTED)).px(px(EDGE)).into_any_element()
+      spans(line, FontWeight::NORMAL, rgb(tone_color(&written, MUTED))).px(px(EDGE)).into_any_element()
     }
-    Block::Heading(line) => spans(line, FontWeight::SEMIBOLD, TEXT).px(px(EDGE)).pt_2().text_size(px(MONO_SIZE + 2.)).into_any_element(),
+    Block::Heading(line) => spans(line, FontWeight::SEMIBOLD, rgb(TEXT)).px(px(EDGE)).pt_2().text_size(px(MONO_SIZE + 2.)).into_any_element(),
     Block::Item { marker, spans: line } => {
-      let marker = div().flex_none().w(px(16.)).text_color(rgb(MUTED)).child(marker);
-      let text = spans(line, FontWeight::NORMAL, MUTED).flex_1().min_w(px(0.));
-      div().flex().gap_2().px(px(EDGE)).font_family(SANS_FAMILY).text_color(rgb(MUTED)).child(marker).child(text).into_any_element()
+      let marker = div().flex_none().w(px(24.)).pr_2().text_color(rgb(MUTED)).child(marker);
+      let text = spans(line, FontWeight::NORMAL, rgb(MUTED)).flex_1().min_w(px(0.));
+      div().flex().px(px(EDGE)).font_family(SANS_FAMILY).text_color(rgb(MUTED)).child(marker).child(text).into_any_element()
     }
     Block::Code(lines) => {
       let lines = lines.into_iter().map(|line| div().whitespace_nowrap().child(if line.is_empty() { String::from(" ") } else { line }));
@@ -198,7 +212,7 @@ fn agent_text(text: Vec<String>, into: &mut Log) {
     for piece in diff::split(&text) {
       match piece {
         Piece::Diff(rows) => into.band(diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE)),
-        Piece::Prose(prose) => markdown::blocks(&prose).into_iter().for_each(|drawn| into.push(block(drawn))),
+        Piece::Prose(prose) => into.text(markdown::blocks(&prose).into_iter().map(block).collect()),
       }
     }
   }
@@ -245,9 +259,8 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
   };
   let named = div()
     .flex()
-    .gap_1()
     .child(div().text_color(rgb(TEXT)).child(agent_output::agent_title(run)))
-    .child(div().text_color(rgb(MUTED)).child(format!("on step {}", run.step)));
+    .child(div().pl_1().text_color(rgb(MUTED)).child(format!("on step {}", run.step)));
   let head = div().flex_none().p(px(EDGE)).border_b_1().border_color(rgb(LINE)).child(named).child(div().text_color(rgb(MUTED)).child(run.goal.clone()));
   let mut log = Log::default();
   for round in agent_output::rounds(&run.lines) {

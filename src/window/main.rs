@@ -61,6 +61,7 @@ mod components {
   pub mod dialog;
   pub mod diff;
   pub mod diff_block;
+  pub mod fade;
   pub mod header;
   pub mod markdown;
   pub mod message;

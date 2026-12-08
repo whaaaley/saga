@@ -1,13 +1,16 @@
 // One chapter's row in the list, its group label, number, state icon, goal, rounds and mark, with any fix steps or
 // findings under it.
 
+use crate::components::fade;
+use crate::components::fade::Fill;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
 use crate::icons::{CHECKED_PATH, DECLINED_PATH, GATE_PATH, HELD_PATH, LOCK_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, UNCHECKED_PATH, WARNING_PATH};
 use crate::list_rows::ListRow;
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
-use crate::style::{AMBER, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style;
+use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, StyledText, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
@@ -17,10 +20,10 @@ const TOKENS_WIDTH: f32 = 168.;
 
 const DETAIL_INDENT: f32 = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 3.;
 
-// Text cut to its column with an ellipsis: the text needs a width of its own to truncate, since a flex item grows to its
-// text and is only clipped.
-pub fn clipped(text: impl Into<SharedString>) -> Div {
-  div().w_full().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(text.into())
+// Text cut to its column, trailing off into `background`: the text needs a width of its own to cut, since a flex item
+// grows to its text.
+pub fn clipped(text: impl Into<SharedString>, background: Rgba) -> Div {
+  fade::trailing(text.into(), Fill { background, hovered: None }).w_full()
 }
 
 // The active step's turning circle, at the shared timer's step.
@@ -107,6 +110,13 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>) -> AnyElement {
   if band_label.is_none() {
     leading = leading.child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).child(chapter_number));
   }
+  // The highlight marks a spinning step in the list body alone, never the band's copy of it.
+  let lit = band_label.is_none() && highlighted(&chapter.label);
+  let background = match (lit, band_label.is_some()) {
+    (true, _) => style::blend(rgb(BACKGROUND), rgb(LINE), 0.5),
+    (false, true) => style::band_shade(),
+    (false, false) => rgb(BACKGROUND),
+  };
   let mut line = div()
     .flex()
     .items_start()
@@ -114,7 +124,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>) -> AnyElement {
     .gap(px(COLUMN_GAP))
     .px(px(INSET))
     .py(px(6.))
-    .child(leading.child(clipped(chapter_label).font_weight(chapter_weight)))
+    .child(leading.child(clipped(chapter_label, background).font_weight(chapter_weight)))
     .child(
       div()
         .flex_none()
@@ -133,9 +143,8 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>) -> AnyElement {
     .child(div().flex_none().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(rounds))
     .child(tokens_column(chapter.tokens).opacity(shown))
     .child(div().flex_none().opacity(shown).child(mark_column(chapter.mark, chapter.running)));
-  // The highlight marks a spinning step in the list body alone, never the band's copy of it.
-  if band_label.is_none() && highlighted(&chapter.label) {
-    line = line.bg(Hsla::from(rgb(LINE)).opacity(0.5));
+  if lit {
+    line = line.bg(background);
   }
   line.into_any_element()
 }

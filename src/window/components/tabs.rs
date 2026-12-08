@@ -3,10 +3,14 @@
 
 use crate::animation;
 use crate::components::close_button;
+use crate::components::fade;
+use crate::components::fade::Fill;
 use crate::icons::{BELL_PATH, CHECKED_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, SPINNER_PATH, WARNING_PATH};
 use crate::style;
 use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg};
+use gpui::{
+  AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg,
+};
 use std::rc::Rc;
 
 pub enum TabState {
@@ -99,10 +103,10 @@ fn sidebar_toggle(toggle: SidebarToggle) -> AnyElement {
 
 pub fn tab_bar(input: TabBarInput) -> AnyElement {
   let TabBarInput { tabs, shown, on_show, on_close, sidebar } = input;
-  // Tabs share the window's width, each cutting its text with an ellipsis, and once each is down to its controls the bar scrolls sideways.
+  // Tabs share the window's width, each fading its text out at its edge, and once each is down to its controls the bar scrolls sideways.
   let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().px(px(style::EDGE)).h_full();
   for (index, tab) in tabs.into_iter().enumerate() {
-    // The name and detail are one line of text, so a narrow tab cuts them with a single ellipsis at the end rather than one each.
+    // The name and detail are one line of text, so a narrow tab fades them out once at the end rather than each.
     // Only the shown tab's name is white, so it stands out without a heavier weight changing its width.
     let label = format!("{}  {}", tab.name, tab.detail);
     let detail = HighlightStyle {
@@ -110,7 +114,18 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       ..HighlightStyle::default()
     };
     let text = StyledText::new(label.clone()).with_highlights([(tab.name.len()..label.len(), detail)]);
-    let name = div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_color(rgb(if index == shown { TEXT } else { MUTED })).child(text);
+    let fill = tab_fill(&TabFillInput {
+      shown: index == shown,
+      bell: matches!(tab.state, TabState::Bell),
+      step: animation::animation_step(),
+      since_ding: tab.since_ding,
+    });
+    let hovered = (index != shown).then(|| (SharedString::from("tab"), rgb(HOVERED)));
+    let behind = Fill {
+      background: fill.unwrap_or(rgb(style::BACKGROUND)),
+      hovered,
+    };
+    let name = fade::trailing(text, behind).text_color(rgb(if index == shown { TEXT } else { MUTED }));
     let close_picked = on_close.clone();
     // The X shows only while its tab is hovered, so a row of tabs reads as names until the pointer reaches one.
     let close = close_button::close_button(("close", index), move |window, cx| close_picked(index, window, cx))
@@ -127,12 +142,6 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       .child(name)
       .child(close)
       .on_click(move |_, window, cx| show_picked(index, window, cx));
-    let fill = tab_fill(&TabFillInput {
-      shown: index == shown,
-      bell: matches!(tab.state, TabState::Bell),
-      step: animation::animation_step(),
-      since_ding: tab.since_ding,
-    });
     if let Some(fill) = fill {
       button = button.bg(fill);
     }

@@ -661,7 +661,7 @@ fn added_and_removed_lines_take_their_colors_on_an_eight_percent_tint() {
 #[path = "../src/window/components/markdown.rs"]
 mod markdown;
 
-use markdown::{Block, Span, Style};
+use markdown::{Block, Part, Span, Style};
 
 fn plain(text: &str) -> Span {
   Span {
@@ -796,4 +796,35 @@ fn a_space_after_inline_code_ending_in_a_space_stays() {
 #[test]
 fn a_tab_inside_a_line_keeps_the_line_whole() {
   assert_eq!(line_spans("a\tb"), vec![plain("a\tb")]);
+}
+
+#[test]
+fn a_carriage_return_inside_a_line_keeps_the_line_whole() {
+  assert_eq!(line_spans("a\rb"), vec![plain("a\rb")]);
+}
+
+#[test]
+fn text_around_a_fence_split_by_carriage_returns_stays() {
+  let line = vec![String::from("before\r```\rcode\r```\rafter")];
+  let parts = markdown::fenced(&line);
+  let expected = vec![Part::Text(vec![String::from("before")]), Part::Fence(vec![String::from("code")]), Part::Text(vec![String::from("after")])];
+  assert_eq!(parts, expected);
+}
+
+#[test]
+fn a_blank_last_line_with_no_fence_after_it_stays() {
+  let lines = vec![String::from("a"), String::new()];
+  assert_eq!(markdown::fenced(&lines), vec![Part::Text(lines.clone())]);
+}
+
+#[test]
+fn a_lone_empty_line_stays() {
+  let lines = vec![String::new()];
+  assert_eq!(markdown::fenced(&lines), vec![Part::Text(lines.clone())]);
+}
+
+#[test]
+fn an_empty_line_after_a_closing_fence_stays() {
+  let lines: Vec<String> = ["```", "code", "```", ""].map(String::from).to_vec();
+  assert_eq!(markdown::fenced(&lines), vec![Part::Fence(vec![String::from("code")]), Part::Text(vec![String::new()])]);
 }

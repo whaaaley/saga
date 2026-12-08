@@ -67,17 +67,25 @@ pub fn fenced(lines: &[String]) -> Vec<Part> {
   let (source, children) = parsed(lines);
   let mut parts = Vec::new();
   let mut next = 0;
+  // A line starts at `next` at the very start of any lines, and after the line break that ends a fence, even an empty
+  // one at the end of the source.
+  let mut line_starts = !lines.is_empty();
+  // markdown-rs breaks lines at a carriage return as well, so the text around a fence is cut by offset, dropping the
+  // one line break on each side of it.
   for node in &children {
     let (Some(code), Some(at)) = (fence(&source, node), node.position()) else { continue };
-    let (first, last) = (at.start.line - 1, at.end.line - 1);
-    if first > next {
-      parts.push(Part::Text(lines[next..first].to_vec()));
+    let piece = &source[next..at.start.offset];
+    if !piece.is_empty() {
+      let piece = piece.strip_suffix(['\n', '\r']).unwrap_or(piece);
+      parts.push(Part::Text(piece.split('\n').map(String::from).collect()));
     }
     parts.push(Part::Fence(code));
-    next = last + 1;
+    let after = &source[at.end.offset..];
+    line_starts = after.starts_with(['\n', '\r']);
+    next = at.end.offset + usize::from(line_starts);
   }
-  if next < lines.len() {
-    parts.push(Part::Text(lines[next..].to_vec()));
+  if line_starts {
+    parts.push(Part::Text(source[next..].split('\n').map(String::from).collect()));
   }
   parts
 }
@@ -93,7 +101,7 @@ pub fn blocks(lines: &[String]) -> Vec<Block> {
       blocks.push(Block::Line(Vec::new()));
     }
     next = at.end.line + 1;
-    blocks.extend(drawn(&source, lines, node));
+    blocks.extend(drawn(&source, node));
   }
   for _ in next..=lines.len() {
     blocks.push(Block::Line(Vec::new()));
@@ -103,7 +111,7 @@ pub fn blocks(lines: &[String]) -> Vec<Block> {
 
 // One top-level node as blocks: a paragraph as one line per source line, a heading, each item of a list, a fence, and
 // any other node as the source lines it spans.
-fn drawn(source: &str, lines: &[String], node: &Node) -> Vec<Block> {
+fn drawn(source: &str, node: &Node) -> Vec<Block> {
   if let Some(code) = fence(source, node) {
     return vec![Block::Code(code)];
   }
@@ -115,10 +123,13 @@ fn drawn(source: &str, lines: &[String], node: &Node) -> Vec<Block> {
       let start = paragraph.children.first().and_then(Node::position);
       let end = paragraph.children.last().and_then(Node::position);
       if let (Some(start), Some(end)) = (start, end) {
-        // Columns count a tab as several, so the gaps are cut by byte offsets from each line's start.
-        let line_start = |line: usize| lines[..line - 1].iter().map(|earlier| earlier.len() + 1).sum::<usize>();
-        let before = &source[line_start(start.start.line)..start.start.offset];
-        let after = &source[end.end.offset..line_start(end.end.line) + lines[end.end.line - 1].len()];
+        // Columns count a tab as several and line numbers count a carriage return, so the gaps run by byte offset to the
+        // nearest line break.
+        let breaks = ['\n', '\r'];
+        let line_start = source[..start.start.offset].rfind(breaks).map_or(0, |at| at + 1);
+        let line_end = source[end.end.offset..].find(breaks).map_or(source.len(), |at| end.end.offset + at);
+        let before = &source[line_start..start.start.offset];
+        let after = &source[end.end.offset..line_end];
         if let (false, Some(spans)) = (before.is_empty(), parsed.first_mut()) {
           spans.insert(
             0,

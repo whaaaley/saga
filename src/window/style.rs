@@ -80,6 +80,11 @@ pub(crate) fn tabular_figures() -> FontFeatures {
   FontFeatures(Arc::new(vec![(String::from("tnum"), 1)]))
 }
 
+// The band darkens the list behind it by a quarter, so text cut in the band fades into this shade.
+pub(crate) fn band_shade() -> Rgba {
+  blend(gpui::rgb(BACKGROUND), gpui::rgb(0x000000), 0.25)
+}
+
 // The color `amount` of the way from `low` to `high`, landing on each end exactly at 0 and 1.
 pub(crate) fn blend(low: Rgba, high: Rgba, amount: f32) -> Rgba {
   let rest = 1. - amount;

@@ -1,11 +1,15 @@
 // The band under the list: the active chapter's gate and what it waits on, its findings and next step.
 
+use crate::components::agent_sidebar;
 use crate::components::chapter_row;
+use crate::components::markdown;
+use crate::components::markdown::{Block, Span, Style};
 use crate::components::scroll::Scroll;
 use crate::icons::{HELD_PATH, UNCHECKED_PATH};
 use crate::parse;
 use crate::parse::{ChapterLine, Current, Mark};
 use crate::sign_off;
+use crate::style;
 use crate::style::{AMBER, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb, svg};
 
@@ -43,6 +47,18 @@ pub struct BandInput<'a> {
   pub dropping: bool,
   // A chapter's drop waiting on the user, whose gate and next lines replace the active step's.
   pub dropping_chapter: Option<usize>,
+}
+
+// A band line as the spans its markdown draws, so a command in backticks shows in mono; a line markdown reads as
+// anything but one line, such as a goal starting with a list marker, stays plain.
+fn written(value: &str) -> Vec<Span> {
+  match markdown::blocks(&[String::from(value)]).as_slice() {
+    [Block::Line(spans)] => spans.clone(),
+    _ => vec![Span {
+      text: String::from(value),
+      style: Style::Plain,
+    }],
+  }
 }
 
 pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
@@ -98,6 +114,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       _ => (rgb(MUTED), rgb(TEXT)),
     };
     let number_color = if label == "held" { rgb(AMBER) } else { rgb(BLUE) };
+    let behind = style::band_shade();
     div()
       .w_full()
       .flex()
@@ -105,10 +122,10 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .gap(px(COLUMN_GAP))
       .px(px(INSET))
       .py(px(6.))
-      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)))))
+      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)), behind)))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
       .child(band_icon(&label, marked))
-      .child(div().flex_1().min_w(px(0.)).text_color(value_color).font_weight(weight).child(value))
+      .child(agent_sidebar::spans(written(&value), weight, value_color).flex_1().min_w(px(0.)))
       .into_any_element()
   });
   let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);
