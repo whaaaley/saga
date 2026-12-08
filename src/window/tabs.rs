@@ -265,13 +265,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec
       // A drop request takes the drop key in place of the accept key, since the two never wait at once.
       let dropping = matches!(&preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ") || line.starts_with("chapter drop requested: ")));
       let begins = !dropping && matches!(&saga_view, View::Saga { current: Some(current), .. } if current.waiting);
-      // A park request's key answers only the park the preview shows, never a change shown in its place.
-      let parking = !dropping && matches!(&preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("park requested: ")));
-      let kinds: &[&str] = match (begins, parking) {
-        (true, _) => &["begin"],
-        (false, true) => &["park"],
-        (false, false) => &["drop-chapter", "drop", "accept"],
-      };
+      let kinds: &[&str] = if begins { &["begin"] } else { &["drop-chapter", "drop", "accept"] };
       let accept_key = socket::saga_request(&requests, &saga.name, kinds);
       let waiting = SignOffs {
         target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),

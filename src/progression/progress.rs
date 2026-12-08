@@ -2,9 +2,6 @@ use crate::format::saga::{Entry, Saga};
 use crate::state::types::{Active, Attempt, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State, Superseded};
 use crate::trust::pin;
 
-// The most entries active at once, the second opening only beside a review, so the work stays mostly in order.
-pub(crate) const PARALLEL_LIMIT: usize = 2;
-
 // A rejected review's reason as findings: one per line starting `<k>. `, counting up from 1, or the whole reason as one.
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
   let lines: Vec<String> = reason.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect();
@@ -299,19 +296,20 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
     }
   }
   let reopened = fresh_active(saga, entry, passed.pins.len());
-  // The reopened entry takes the displaced one's place, or else stands beside the active ones.
+  // The reopened entry takes the displaced one's place, or else waits behind the active one until it is worked past.
   let primary_gone = stored.entry.as_ref().is_some_and(is_displaced) || stored.entry.is_none();
+  let mut paused: Vec<Active> = stored.paused.iter().filter(|active| !is_displaced(&active.entry)).cloned().collect();
   if primary_gone {
     list.insert(0, reopened);
   } else {
-    list.push(reopened);
+    paused.push(reopened);
   }
   let shrunk = State {
     passed: stored.passed.iter().enumerate().filter(|(index, _)| *index != position).map(|(_, kept)| kept.clone()).collect(),
     held: stored.held.iter().filter(|held| !is_displaced(&held.id)).cloned().collect(),
     rounds: stored.rounds.iter().filter(|record| !is_displaced(&record.id)).cloned().collect(),
     kept: stored.kept.iter().filter(|round| !is_displaced(&round.id)).cloned().collect(),
-    paused: stored.paused.iter().filter(|active| !is_displaced(&active.entry)).cloned().collect(),
+    paused,
     detached,
     entry: None,
     others: Vec::new(),
@@ -488,9 +486,13 @@ pub(crate) fn resume(saga: &Saga, state: State, id: &str, inner: usize) -> State
   let Some(place) = state.paused.iter().position(|paused| paused.entry == id && paused.inner == inner + 1) else {
     return state;
   };
+  let mut list = actives(&state);
+  // With another entry active, the resumed step waits behind it, ready, until that entry is worked past.
+  if !list.is_empty() {
+    return state;
+  }
   let mut paused = state.paused.clone();
   let opened = paused.remove(place);
-  let mut list = actives(&state);
   list.push(opened);
   let resumed = with_actives(State { paused, ..state }, list);
   if resumed.entry.is_none() {
@@ -586,9 +588,23 @@ pub(crate) fn open_next(saga: &Saga, state: State) -> State {
     return with_primary(saga, State { others, ..state }, Some(promoted));
   }
   let cleared = State { running: None, ..cleared(state) };
-  match next_met(saga, &cleared) {
-    Some(entry) => place(saga, cleared, entry, 0),
-    None => finish(cleared),
+  open_earliest(saga, &cleared).unwrap_or_else(|| finish(cleared))
+}
+
+// Makes active the earliest entry in file order that may go on: a paused entry no hold stops any longer, whose hold
+// passed or that reopened for appended steps while another entry was active, or an untouched entry whose needs are met.
+fn open_earliest(saga: &Saga, state: &State) -> Option<State> {
+  let place_of = |id: &str| saga.entries.iter().position(|entry| entry.id == id).unwrap_or(usize::MAX);
+  let stopped = |active: &Active| active.inner > 0 && state.held.iter().any(|held| held.id == active.entry && held.inner + 1 == active.inner);
+  let ready = in_file_order(saga, state.paused.iter().filter(|active| !stopped(active)).cloned().collect()).into_iter().next();
+  let met = next_met(saga, state);
+  match (ready, met) {
+    (Some(ready), met) if met.is_none_or(|entry| place_of(&ready.entry) < entry) => {
+      let paused = state.paused.iter().filter(|active| active.entry != ready.entry).cloned().collect();
+      Some(with_primary(saga, State { paused, others: Vec::new(), ..state.clone() }, Some(ready)))
+    }
+    (_, Some(entry)) => Some(place(saga, state.clone(), entry, 0)),
+    (_, None) => None,
   }
 }
 
@@ -597,21 +613,7 @@ pub(crate) fn wake(saga: &Saga, state: State) -> State {
   if !actives(&state).is_empty() {
     return state;
   }
-  match next_met(saga, &state) {
-    Some(entry) => place(saga, state, entry, 0),
-    None => state,
-  }
-}
-
-// Opens the earliest met entry beside the state's while a review is issued and fewer than PARALLEL_LIMIT are active.
-pub(crate) fn open_beside(saga: &Saga, state: State) -> State {
-  if actives(&state).len() >= PARALLEL_LIMIT {
-    return state;
-  }
-  let Some(entry) = next_met(saga, &state) else { return state };
-  let mut others = state.others.clone();
-  others.push(fresh_active(saga, entry, 0));
-  State { others, ..state }
+  open_earliest(saga, &state).unwrap_or(state)
 }
 
 pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {

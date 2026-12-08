@@ -1,7 +1,7 @@
 use crate::commands::{accept, advance, current, decide, decline, init, list, registry, resolve, shape, start, status, wait, window};
 use crate::format::lint;
 use crate::gates::outcome::Answer;
-use crate::gates::{drop, keys, park, restore, review};
+use crate::gates::{drop, keys, restore, review};
 use crate::output::texts::IN_CHECK;
 use crate::output::warn::WARNINGS;
 use crate::output::{print, warn};
@@ -44,7 +44,6 @@ mod gates {
   pub(crate) mod drop;
   pub(crate) mod keys;
   pub(crate) mod outcome;
-  pub(crate) mod park;
   pub(crate) mod process;
   pub(crate) mod restore;
   pub(crate) mod review;
@@ -68,7 +67,7 @@ mod state {
   pub(crate) mod types;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--step <n>] | review [--saga <name>] [--step <n>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] [--step <n>] <k> | decline [--saga <name>] [--step <n>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | park [--saga <name>] --reason <text> | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] | review [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -141,9 +140,7 @@ fn run(words: Vec<&str>) -> Outcome {
     ["decide", id, answer, "--key", key] if bare => decide::decide(id, answer, key),
     ["current"] => current::current(chosen),
     ["advance"] => advance::advance(chosen, None),
-    ["advance", "--step", number] => advance::advance(chosen, Some(number)),
     ["review"] => review::review(chosen, None),
-    ["review", "--step", number] => review::review(chosen, Some(number)),
     ["unlock", id, "approve"] if bare => keys::unlock(id, Answer::Approve),
     ["unlock", id, "reject", text] if bare => keys::unlock(id, Answer::Reject(text.to_string())),
     ["unlock", id, "escalate", text] if bare => keys::unlock(id, Answer::Escalate(text.to_string())),
@@ -154,7 +151,6 @@ fn run(words: Vec<&str>) -> Outcome {
     ["status", "--inputs"] => status::inputs(chosen),
     ["list"] if bare => list::list(),
     ["wait"] if bare => wait::wait(),
-    ["park", "--reason", reason] => park::request_park(chosen, reason),
     ["restore", name] => restore::request_restore(name, None),
     ["restore", "--run", run, name] => restore::request_restore(name, Some(run)),
     ["drop", flags @ ..] => drop::drop_flags(chosen, flags).map_or_else(|| Err(String::from(USAGE)), drop::drop_saga),
@@ -162,9 +158,7 @@ fn run(words: Vec<&str>) -> Outcome {
     ["move", number, side, target] => shape::move_entry(chosen, number, side, target),
     ["label", number, text] => shape::label(chosen, number, text),
     ["resolve", number] => resolve::resolve_finding(chosen, None, number),
-    ["resolve", "--step", chapter, number] => resolve::resolve_finding(chosen, Some(chapter), number),
     ["decline", number, reason] => decline::decline_finding(chosen, None, number, reason),
-    ["decline", "--step", chapter, number, reason] => decline::decline_finding(chosen, Some(chapter), number, reason),
     ["accept"] => accept::accept(chosen),
     _ => Err(String::from(USAGE)),
   }

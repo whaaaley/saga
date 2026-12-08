@@ -2,7 +2,7 @@ use crate::Outcome;
 use crate::format::include;
 use crate::format::saga::Saga;
 use crate::gates::keys::{NO_KEY_FOLDER, Proposal};
-use crate::gates::{drop, keys, outcome, park, review};
+use crate::gates::{drop, keys, outcome, review};
 use crate::output::print;
 use crate::output::texts::{ACCEPT_HINT, NO_SAGA};
 use crate::progression::progress;
@@ -121,11 +121,6 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
           Some(chapter) => println!("chapter drop requested: {}: {}", chapter, reason),
           None => println!("drop requested: {}", reason),
         }
-        print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));
-        return Ok(1);
-      }
-      if let Some((number, reason)) = park::pending_park(&name) {
-        println!("park requested: {}: {}", number, reason);
         print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));
         return Ok(1);
       }

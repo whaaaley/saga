@@ -267,7 +267,7 @@ impl SagaWindow {
         let lines = match &sign_off.waiting {
           Waiting::Changed(goals) => goals.clone(),
           Waiting::ChangedConfig { was, now } => vec![format!("agent_review was: {}", was), format!("agent_review now: {}", now)],
-          Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } | Waiting::Park { reason, .. } => vec![reason.clone()],
+          Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
           Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
           Waiting::Complete | Waiting::Begin => vec![tab.saga.clone()],
         };
@@ -730,11 +730,7 @@ impl SagaWindow {
       row: None,
       ringed: self.ring_on(&DialogTarget::Header),
       // Begin takes the waiting color, as a held step's own Accept does.
-      accent: if matches!(sign_off.waiting, Waiting::Begin | Waiting::Drop(_) | Waiting::DropChapter { .. } | Waiting::Park { .. }) {
-        AMBER
-      } else {
-        BLUE
-      },
+      accent: if matches!(sign_off.waiting, Waiting::Begin | Waiting::Drop(_) | Waiting::DropChapter { .. }) { AMBER } else { BLUE },
     })
   }
 
@@ -921,16 +917,6 @@ impl SagaWindow {
       taken.title = Some(format!("drop chapter {} asked: {}", number, reason));
       taken.row = Some(*row);
       rows.push((*row, taken));
-    }
-    // A park sits inline on the step it parks, naming why.
-    let park = match &waiting {
-      Some(Waiting::Park { number, reason }) => Some((*number, reason.clone())),
-      _ => None,
-    };
-    if let (Some((number, reason)), Some(mut taken)) = (&park, buttons.take_if(|_| park.is_some())) {
-      taken.title = Some(format!("park asked: {}", reason));
-      taken.row = Some(*number);
-      rows.push((*number, taken));
     }
     let begins = current.as_ref().is_some_and(|current| current.waiting);
     let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();

@@ -134,7 +134,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
     running: Some(attempt),
     ..state
   };
-  let (opened, held_steps, published) = keys::hold_user_gates(&name, &saga, progress::open_beside(&saga, issued));
+  let (opened, held_steps, published) = keys::hold_user_gates(&name, &saga, issued);
   if !held_steps.is_empty() {
     history::record(&keys::held_events(&held_steps));
   }

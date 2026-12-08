@@ -142,13 +142,12 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), 
     ),
   };
   let several = progress::actives(state).len() > 1;
-  let beside = several || progress::next_met(saga, state).is_some();
   // A builder step names what to do while its own attempt runs, since saga advance refuses until it decides.
   let running = state.running.as_ref().map(|attempt| attempt.gate);
   let next = match (&working.check, running) {
-    (Check::Build { .. }, Some(Gate::Build)) => String::from("work the other active step while the builder writes"),
+    (Check::Build { .. }, Some(Gate::Build)) => String::from("wait for the builder, saga runs the check once it finishes"),
     (Check::Build { .. }, Some(Gate::Check)) => String::from("wait for the check, saga passes the step once it holds"),
-    _ => next_action(working, open && state.fixing.is_none(), beside),
+    _ => next_action(working, open && state.fixing.is_none()),
   };
   let mut lines = hint_lines(&hint, &donts);
   lines.push(format!("next: {}", next));
@@ -158,9 +157,8 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), 
   print_named(lines, name)
 }
 
-// The chapter's own text for its state, or else saga's built-in one, a review going to the background when other work
-// can go on beside it.
-pub(crate) fn next_action(chapter: &Chapter, open: bool, beside: bool) -> String {
+// The chapter's own text for its state, or else saga's built-in one.
+pub(crate) fn next_action(chapter: &Chapter, open: bool) -> String {
   let texts = &chapter.texts;
   let (written, built_in) = match (&chapter.check, open) {
     (Check::Verdict {}, true) => (&texts.next_dirty, "fix each open finding, then run saga resolve <k> for it"),
@@ -168,7 +166,6 @@ pub(crate) fn next_action(chapter: &Chapter, open: bool, beside: bool) -> String
       &texts.next,
       "run saga advance now, which holds this step and puts Accept and Reject on its row in the window, then show the user the work and stop",
     ),
-    (Check::Verdict {}, false) if beside => (&texts.next_review, "run saga review in the background, then run saga current to work the other active step while the reviewer reads"),
     (Check::Verdict {}, false) => (&texts.next_review, "run saga review, which hands the work to your reviewer and waits for its unlock"),
     (Check::Build { .. }, _) => (&texts.next, "run saga advance, which hands this step to the builder and runs its check"),
     (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
