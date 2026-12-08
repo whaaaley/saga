@@ -2,6 +2,6 @@
   "saga": {
     "round_cap": 10,
     "agent_review": "codex exec resume 01a23122-ca7b-79c1-93fc-d1d85431e84f --skip-git-repo-check -c 'sandbox_mode=\"read-only\"' -",
-    "agent_build": "claude -p --resume b59c3149-d103-4b2e-ba20-12132e9cc35c --permission-mode acceptEdits --allowedTools 'Read' 'Edit' 'Write' 'Glob' 'Grep' 'Bash(cargo:*)' 'Bash(scripts/check:*)' 'Bash(git status:*)' 'Bash(git diff:*)' 'Bash(git log:*)' 'Bash(claude --help:*)' 'Bash(codex exec resume --help:*)' 'Bash(agy --help:*)'"
+    "agent_build": "claude -p --resume b59c3149-d103-4b2e-ba20-12132e9cc35c --permission-mode dontAsk --allowedTools 'Read' 'Glob' 'Grep' 'Edit(src/**)' 'Write(src/**)' 'Edit(tests/**)' 'Write(tests/**)' 'Bash(scripts/check lint)' 'Bash(scripts/check test)'"
   }
 }

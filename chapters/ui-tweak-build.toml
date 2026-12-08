@@ -1,0 +1,17 @@
+version = 1
+name = "UI tweak"
+
+[[step]]
+saga = "decisions"
+
+[[step]]
+saga = "tweak-build"
+
+[[step]]
+saga = "screens"
+
+[[step]]
+saga = "demo"
+
+[[step]]
+saga = "commit"
