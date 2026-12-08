@@ -11295,6 +11295,82 @@ mod token_counts {
   }
 }
 
+mod agent_output_kept {
+  use super::*;
+
+  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review one\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Review two\"\ncheck = { gate = \"agent_review\" }\n";
+
+  fn started() -> Project {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLAN);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project
+  }
+
+  #[test]
+  fn a_later_round_of_the_same_step_keeps_the_earlier_round_output() {
+    let project = started();
+    project.write(".during", "echo 'first round thoughts'");
+    project.review("reject\n1. a.rs:1 is wrong");
+    project.saga(&["resolve", "1"]);
+    project.write(".during", "echo 'second round thoughts'");
+
+    project.review("approve");
+
+    let log = project.saga(&["status", "--saga", "plan", "--agent-output"]).text;
+    assert!(log.contains("first round thoughts"), "{}", log);
+    assert!(log.contains("second round thoughts"), "{}", log);
+  }
+
+  #[test]
+  fn a_later_round_keeps_the_earlier_output_after_an_add_wrote_its_step_id() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review it\"\nneeds = []\ncheck = { gate = \"agent_review\" }\n");
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    let entry = "{ goal = \"Write two\", check = { gate = \"file_exists\", path = \"two\" } }";
+    project.write(".during", &format!("'{}' add --after 1 '{}' > /dev/null 2>&1; echo 'first round thoughts'", env!("CARGO_BIN_EXE_saga"), entry));
+    project.review("reject\n1. a.rs:1 is wrong");
+    project.saga(&["resolve", "1"]);
+    project.write(".during", "echo 'second round thoughts'");
+
+    project.review("approve");
+
+    let log = project.saga(&["status", "--saga", "plan", "--agent-output"]).text;
+    assert!(log.contains("first round thoughts") && log.contains("second round thoughts"), "{}", log);
+  }
+
+  #[test]
+  fn a_follow_up_keeps_the_first_run_output_after_it_wrote_its_step_id() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review it\"\nneeds = []\ncheck = { gate = \"agent_review\" }\n");
+    let entry = "{ goal = \"Write two\", check = { gate = \"file_exists\", path = \"two\" } }";
+    let add = format!("'{}' add --after 1 '{}' > /dev/null 2>&1", env!("CARGO_BIN_EXE_saga"), entry);
+    let first = format!("cat > /dev/null; touch first; {}; echo 'first run thoughts'", add);
+    let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); echo 'follow-up thoughts'; echo \"verdict $id: approve\"";
+    let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+
+    project.saga(&["review"]);
+
+    let log = project.saga(&["status", "--saga", "plan", "--agent-output"]).text;
+    assert!(log.contains("first run thoughts") && log.contains("follow-up thoughts"), "{}", log);
+  }
+
+  #[test]
+  fn a_run_of_the_next_step_starts_its_own_output() {
+    let project = started();
+    project.write(".during", "echo 'step one thoughts'");
+    project.review("approve");
+    project.write(".during", "echo 'step two thoughts'");
+
+    project.review("approve");
+
+    let log = project.saga(&["status", "--saga", "plan", "--agent-output"]).text;
+    assert!(!log.contains("step one thoughts"), "{}", log);
+  }
+}
+
 mod waiting_for_a_press {
   use super::*;
 
@@ -13447,7 +13523,7 @@ mod agent_log {
   }
 
   #[test]
-  fn the_next_agent_run_replaces_the_last_runs_lines() {
+  fn the_next_agent_run_of_the_same_step_keeps_the_last_runs_lines() {
     let project = built("cat > /dev/null; if [ -f tried ]; then echo second run; touch done.txt; else echo first run; touch tried; fi");
     assert_eq!(project.saga(&["advance"]).code, 1);
     let first = output(&project, "built").text;
@@ -13456,7 +13532,7 @@ mod agent_log {
     let second = output(&project, "built").text;
 
     assert!(first.contains("first run\n"), "{}", first);
-    assert!(second.contains("second run\n") && !second.contains("first run"), "{}", second);
+    assert!(second.contains("first run\n") && second.contains("second run\n"), "{}", second);
   }
 
   #[test]
@@ -13485,8 +13561,9 @@ mod agent_log {
 
     let run = output(&project, "reviewed");
 
-    assert!(run.text.contains("verdict <id>: approve\n"), "{}", run.text);
-    assert!(!run.text.contains("stale line"), "{}", run.text);
+    let follow_up = run.text.rsplit("reviewer step 1: Review it\n").next().unwrap_or_default();
+    assert!(follow_up.contains("verdict <id>: approve\n"), "{}", run.text);
+    assert!(!follow_up.contains("stale line"), "{}", run.text);
   }
 
   #[test]
