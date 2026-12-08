@@ -86,18 +86,22 @@ fn reviewing(name: &str) -> PathBuf {
     "#!/bin/sh",
     "echo \"$*\" >> \"$STUBS/calls.txt\"",
     "case \"$*\" in *resume*) test -e \"$STUBS/expired\" && exit 1 ;; esac",
+    "test -e \"$STUBS/broken\" && exit 3",
     "out=''",
     "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done",
     "cat > /dev/null",
     "printf 'approve\\n' > \"$out\"",
     "echo '{\"type\":\"thread.started\",\"thread_id\":\"t-1\"}'",
+    "echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"reading the diff\"}}'",
+    "echo 'thinking about it' >&2",
   ];
   executable(&root.join("bin/codex"), &codex.join("\n"));
   executable(&root.join("bin/saga"), "#!/bin/sh\ntest \"$1\" = verify-run && exit 0\necho \"$*\" >> \"$STUBS/unlocked.txt\"\n");
   root
 }
 
-fn review_in(root: &Path) {
+// Runs the review and returns what it printed on stdout and stderr together, as saga appends both to the agent log.
+fn review_in(root: &Path) -> String {
   let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/review");
   let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
   let mut child = Command::new("sh")
@@ -108,11 +112,15 @@ fn review_in(root: &Path) {
     .env("STUBS", root)
     .env("SAGA_REVIEW_DIR", root.join("session"))
     .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
     .spawn()
     .unwrap();
   use std::io::Write;
   child.stdin.take().unwrap().write_all(b"Review the work\nunlock id: abc\n").unwrap();
-  assert!(child.wait().unwrap().success());
+  let output = child.wait_with_output().unwrap();
+  assert!(output.status.success());
+  format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
 }
 
 fn calls(root: &Path) -> String {
@@ -128,6 +136,39 @@ fn the_first_review_starts_a_session_and_keeps_its_id() {
   assert!(!calls(&root).contains("resume"), "{}", calls(&root));
   assert_eq!(fs::read_to_string(root.join("session/codex.session")).unwrap().trim(), "t-1");
   assert_eq!(fs::read_to_string(root.join("unlocked.txt")).unwrap(), "unlock abc approve\n");
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_fresh_review_prints_the_reviewer_progress_for_the_agent_log() {
+  let root = reviewing("fresh-progress");
+
+  let printed = review_in(&root);
+
+  assert!(printed.contains("reading the diff"), "{}", printed);
+  assert!(printed.contains("thinking about it"), "{}", printed);
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_resumed_review_prints_the_reviewer_progress_for_the_agent_log() {
+  let root = reviewing("resumed-progress");
+  fs::write(root.join("session/codex.session"), "t-1\n").unwrap();
+
+  let printed = review_in(&root);
+
+  assert!(printed.contains("reading the diff"), "{}", printed);
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_failed_fresh_review_escalates_rather_than_stopping_the_script() {
+  let root = reviewing("broken");
+  fs::write(root.join("broken"), "").unwrap();
+
+  review_in(&root);
+
+  assert_eq!(fs::read_to_string(root.join("unlocked.txt")).unwrap(), "unlock abc escalate the reviewer gave no answer\n");
   let _ = fs::remove_dir_all(&root);
 }
 
