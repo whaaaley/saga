@@ -82,11 +82,6 @@ pub(crate) fn with_phase(state: State, hash: &str, gate: Gate, runner: Option<Id
   Some(with_actives(state, list))
 }
 
-// The state with the attempt `hash` names run by `runner`, wherever the attempt sits, or none once no attempt holds it.
-pub(crate) fn with_runner(state: State, hash: &str, runner: Option<Identity>) -> Option<State> {
-  with_attempt(state, hash, |attempt| attempt.runner = runner)
-}
-
 // Changes the attempt whose key hashes to `hash`, or gives None when no attempt carries it.
 pub(crate) fn with_attempt(state: State, hash: &str, change: impl FnOnce(&mut Attempt)) -> Option<State> {
   let mut list = actives(&state);
