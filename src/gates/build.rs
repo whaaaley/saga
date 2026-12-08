@@ -27,9 +27,9 @@ pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> Result<
   Ok(builder.to_string())
 }
 
-// The brief the builder reads: the step's goal, its chapter's label, its check as the `check:` line words it, and each
-// settled decision.
-pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter) -> String {
+// The brief the builder reads: the step's goal, its chapter's label, its check as the `check:` line words it, each
+// settled decision, the findings a fix step answers by their own numbers, and the working agent's context.
+pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter, fixed: &[String], context: Option<&str>) -> String {
   let mut lines = vec![format!("Build step {} of the saga {}: {}", at + 1, saga.name, working.goal)];
   let entry = saga.entries.iter().find(|entry| entry.first <= at && at < entry.first + entry.count);
   if let Some(label) = entry.and_then(|entry| entry.group.as_deref()) {
@@ -40,8 +40,18 @@ pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter) -> String {
     lines.push(String::from("Settled decisions the work follows:"));
     lines.extend(decisions.lines().map(String::from));
   }
+  if !fixed.is_empty() {
+    lines.push(String::from("Findings to fix:"));
+    lines.extend(fixed.iter().cloned());
+  }
+  if let Some(context) = context {
+    lines.push(String::from(CONTEXT_HEADING));
+    lines.extend(context.lines().map(String::from));
+  }
   format!("{}\n", lines.join("\n"))
 }
+
+pub(crate) const CONTEXT_HEADING: &str = "Context from the working agent:";
 
 // The failure a builder past BUILD_TIMEOUT counts, and its agent log's outcome.
 pub(crate) const BUILDER_TIMED_OUT: &str = "builder timed out";

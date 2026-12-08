@@ -63,8 +63,11 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
   }
 }
 
-pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome {
+pub(crate) fn review(chosen: Option<String>, selector: Option<&str>, context: Option<&str>) -> Outcome {
   use std::io::Write;
+  if context == Some("") {
+    return Err(String::from(crate::commands::advance::EMPTY_CONTEXT));
+  }
   let guard = store::lock()?;
   let Some(name) = shape::pick(chosen)? else {
     outcome::refuse_selector(selector)?;
@@ -106,7 +109,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
   let session = review_folder(&name)?;
   let goal = saga.chapter[state.at].goal.clone();
-  let mut log = Log::begin(&name, "reviewer", number, &goal, Some(&id));
+  let mut log = Log::begin(&name, "reviewer", number, &goal, Some(&id), context);
   let (mut child, mut gathered, mut at_end, mut readers) = launch(&reviewer, &session, &token, &log)?;
   let mut exited_at: Option<u64> = None;
   let mut output_ended = false;
@@ -147,7 +150,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
   keys::report_holds(&held_steps);
   drop(guard);
 
-  let brief = brief(&saga, number, &id, &settled);
+  let brief = brief(&saga, number, &id, &settled, context);
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(&[RELEASE, brief.as_bytes()].concat());
   }
@@ -184,7 +187,7 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
         // replaces it, so nothing it left behind lands in the new log.
         agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
         log.end("no verdict");
-        log = Log::begin(&name, "reviewer", number, &goal, Some(&id));
+        log = Log::begin(&name, "reviewer", number, &goal, Some(&id), context);
         token = keys::fresh_id()?;
         (child, gathered, at_end, readers) = launch(&reviewer, &session, &token, &log)?;
         // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
@@ -209,7 +212,13 @@ pub(crate) fn review(chosen: Option<String>, selector: Option<&str>) -> Outcome 
           runners::record_runner(&name, &runner)?;
         }
         drop(guard);
-        let follow_up = [String::from("Your reply had no verdict line saga could read, so resend your review."), verdict_instruction(&id), format!("unlock id: {}", id)];
+        let mut follow_up = vec![String::from("Your reply had no verdict line saga could read, so resend your review.")];
+        if let Some(context) = context {
+          follow_up.push(String::from(crate::gates::build::CONTEXT_HEADING));
+          follow_up.extend(context.lines().map(String::from));
+        }
+        follow_up.push(verdict_instruction(&id));
+        follow_up.push(format!("unlock id: {}", id));
         if let Some(mut released) = child.stdin.take() {
           let _ = released.write_all(&[RELEASE, format!("{}\n", follow_up.join("\n")).as_bytes()].concat());
         }
@@ -400,7 +409,7 @@ fn settled(state: &State) -> Result<Vec<String>, String> {
   Ok(lines)
 }
 
-pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) -> String {
+pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String], context: Option<&str>) -> String {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let mut lines = vec![
     format!("Review step {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
@@ -408,6 +417,10 @@ pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) ->
     String::from("Number each finding and open it with the path:line it concerns."),
   ];
   lines.extend(settled.iter().cloned());
+  if let Some(context) = context {
+    lines.push(String::from(crate::gates::build::CONTEXT_HEADING));
+    lines.extend(context.lines().map(String::from));
+  }
   lines.push(verdict_instruction(id));
   lines.push(format!("unlock id: {}", id));
   format!("{}\n", lines.join("\n"))

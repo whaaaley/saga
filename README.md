@@ -117,6 +117,9 @@ An agent builder gate is an `agent_build` step, `check = { gate = "agent_build",
 - A log saga cannot create or write adds one line to stderr starting `warning: ` and changes nothing else, the run and its outcome going on as without it.
 - `agent_build` is outside every pin, since a builder decides no pass, so changing it needs no accept.
 - saga feeds the brief on standard input to both `agent_review` and `agent_build`, so a command that keeps one session across steps reads it from there.
+- The working agent passes a run more context with `--context <text>` on `saga review` or on the `saga advance` that starts a builder, and saga writes the text into the brief under `Context from the working agent:`, each of its lines as one brief line, so it reaches the agent without editing the goal, the chapter label or `.saga/decisions.md`, which keep their own purpose.
+- saga writes that context into the agent log after the run's heading, each line as `context: <line>`, before any output, so the sidebar shows what the agent was told; a follow-up review run is briefed with the same context.
+- A builder briefed on a fix step reads that fix's findings under `Findings to fix:`, one `<k>. <finding>` per open finding of the review the fix answers, so the findings reach the builder the same way.
 - Only saga starts a builder or reviewer run: each run saga starts, a follow-up included, gets `SAGA_RUN_TOKEN` in its environment, a one-time token of 32 random hex digits whose SHA-256 the state keeps beside the running attempt and drops when the attempt ends, so no token outlives its run.
 - `saga verify-run` reads `SAGA_RUN_TOKEN` and exits 0, printing nothing, when its hash matches the running build or review of the active step of a saga in the project it runs in; otherwise it exits 2 with `no saga run started this agent: saga starts builder and reviewer runs from agent_build and agent_review steps`, so an agent started by hand, outside a step, or after its run ended is refused before it reads a brief.
 - This repository's `scripts/build` and `scripts/review` run `saga verify-run` first and exit 2 with its message when it refuses, so the run every agent does is one saga logged in `.saga/agents/<saga>.log`, recorded in its run record and shown in the window's sidebar.
@@ -309,6 +312,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 - `saga advance` runs the active step's check, and on a pass unlocks the next step and prints it, or prints `complete` after the last step, exiting 0.
 - `saga advance` on a failed check prints why and exits 1; on an agent review gate it runs nothing, prints `not yet: run saga review` and exits 1, counting nothing; once the saga is complete it prints `complete` and exits 0.
+- `saga advance --context <text>` briefs the builder of an `agent_build` step with `<text>` as the agent builder gate section states; on any other step it exits 2 with `step <n> starts no agent, so --context reaches no one`, running nothing, and an empty text exits 2 with `--context takes a nonempty text`.
 - `saga advance` runs its check under the gate's lock, so nothing can change that step's entry between its start and its outcome, and exits 2 naming the running gate when a check or review of that step's entry already runs.
 - A `user_review` step holds itself the moment it becomes active, in the same write as the `start`, pass or hold that reached it, so its Accept and Reject show at once and the agent only shows the user the work; the command that reached it prints `held step <n>: by user` after its own outcome, and the saga stops there, so the next `user` step is held only once the user answers this one.
 - `saga advance` on a `user_review` step still active, as in a state written before user steps held themselves, holds it at once and stops there, counting nothing.
@@ -331,6 +335,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - A check whose `saga advance` died is rejected with `check interrupted` by the next command that takes the lock, counting one failure as any failed check does.
 - That recovery stops the dead attempt's process group only while its runner is still alive, matched by pid, start time and boot id; once the runner has exited, its group id may belong to another process, so processes it left behind are not stopped.
 - It exits 2 when the active step is not an agent review gate, a gate of that step's entry already runs, or its findings are open.
+- `saga review --context <text>` briefs the reviewer with `<text>` as the agent builder gate section states; an empty text exits 2 with `--context takes a nonempty text`.
 
 ### `saga unlock`
 

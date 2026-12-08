@@ -13513,3 +13513,151 @@ mod verifying_runs {
     assert!(run.text.contains("usage"), "{}", run.text);
   }
 }
+
+mod briefing_context {
+  use super::*;
+
+  const SAGA: &str = env!("CARGO_BIN_EXE_saga");
+
+  const BUILT: &str = "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"agent_build\", run = \"test -f done.txt\" }\n";
+
+  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
+
+  const CHECKED: &str = "version = 1\nname = \"Checked\"\n\n[[step]]\ngoal = \"Run it\"\ncheck = { gate = \"command_succeed\", run = \"touch ran.txt\" }\n";
+
+  const FIX: &str = "version = 1\nname = \"Fix\"\n\n[[step]]\ngoal = \"Write the fix\"\ncheck = { gate = \"agent_build\", run = \"test -f fixed.txt\" }\n";
+
+  const FIXING: &str = "version = 1\nname = \"Fixing\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\non_dirty = \"fix\"\n";
+
+  fn with_builder(builder: &str, saga: &str) -> Project {
+    let project = Project::new();
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/built.toml", saga);
+    project.saga(&["start", "built"]);
+    project
+  }
+
+  fn with_briefed_reviewer() -> Project {
+    let project = Project::new();
+    project.write("scripts/review", &format!("#!/bin/sh\nid=$(tee .brief | sed -n 's/^unlock id: //p')\n'{}' unlock \"$id\" approve\n", SAGA));
+    project.write("sagas/reviewed.toml", REVIEWED);
+    project.saga(&["start", "reviewed"]);
+    project
+  }
+
+  #[test]
+  fn a_review_context_reaches_the_brief_under_its_own_heading() {
+    let project = with_briefed_reviewer();
+
+    let run = project.saga(&["review", "--context", "first line\nsecond line"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.read(".brief").contains("Context from the working agent:\nfirst line\nsecond line\n"), "{}", project.read(".brief"));
+  }
+
+  #[test]
+  fn a_review_context_is_recorded_in_the_agent_log_before_any_output() {
+    let project = with_briefed_reviewer();
+
+    project.saga(&["review", "--context", "first line\nsecond line"]);
+
+    let log = project.read(".saga/agents/reviewed.log");
+    let mut lines = log.lines().skip(1);
+    assert_eq!(lines.next(), Some("context: first line"), "{}", log);
+    assert_eq!(lines.next(), Some("context: second line"), "{}", log);
+  }
+
+  #[test]
+  fn a_follow_up_review_keeps_the_context_in_its_brief_and_its_log() {
+    let project = Project::new();
+    let reviewer = [
+      String::from("#!/bin/sh"),
+      String::from("id=$(tee .brief | sed -n 's/^unlock id: //p')"),
+      String::from("if [ ! -f .first ]; then touch .first; exit 0; fi"),
+      String::from("cp .saga/agents/reviewed.log .follow-up-log"),
+      format!("'{}' unlock \"$id\" approve", SAGA),
+    ]
+    .join("\n");
+    project.write("scripts/review", &reviewer);
+    project.write("sagas/reviewed.toml", REVIEWED);
+    project.saga(&["start", "reviewed"]);
+
+    project.saga(&["review", "--context", "use the helper"]);
+
+    assert!(project.read(".brief").contains("Context from the working agent:\nuse the helper\n"), "{}", project.read(".brief"));
+    assert_eq!(project.read(".follow-up-log").lines().nth(1), Some("context: use the helper"), "{}", project.read(".follow-up-log"));
+  }
+
+  #[test]
+  fn an_empty_review_context_exits_2_reviewing_nothing() {
+    let project = with_briefed_reviewer();
+
+    let run = project.saga(&["review", "--context", ""]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("--context takes a nonempty text"), "{}", run.text);
+    assert!(!project.root.join(".brief").exists());
+  }
+
+  #[test]
+  fn an_advance_context_reaches_the_builder_brief() {
+    let project = with_builder("cat > .brief; touch done.txt", BUILT);
+
+    let run = project.saga(&["advance", "--context", "use the helper"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.read(".brief").contains("Context from the working agent:\nuse the helper\n"), "{}", project.read(".brief"));
+  }
+
+  #[test]
+  fn an_advance_context_on_a_step_that_starts_no_agent_exits_2_running_nothing() {
+    let project = with_builder("cat > /dev/null", CHECKED);
+
+    let run = project.saga(&["advance", "--context", "use the helper"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("step 1 starts no agent, so --context reaches no one"), "{}", run.text);
+    assert!(!project.root.join("ran.txt").exists());
+  }
+
+  #[test]
+  fn an_empty_advance_context_exits_2_running_nothing() {
+    let project = with_builder("cat > .brief; touch done.txt", BUILT);
+
+    let run = project.saga(&["advance", "--context", ""]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("--context takes a nonempty text"), "{}", run.text);
+    assert!(!project.root.join(".brief").exists());
+  }
+
+  #[test]
+  fn a_fix_brief_keeps_each_open_finding_under_its_own_number() {
+    let project = with_builder("cat > .brief; touch fixed.txt", BUILT);
+    project.write("chapters/fix.toml", FIX);
+    project.write("sagas/fixing.toml", FIXING);
+    project.saga(&["start", "fixing"]);
+    project.write(".answer", "reject\n1. too long\n2. no test");
+    project.saga(&["review", "--saga", "fixing"]);
+    project.saga(&["resolve", "--saga", "fixing", "1"]);
+
+    project.saga(&["advance", "--saga", "fixing"]);
+
+    assert!(project.read(".brief").contains("Findings to fix:\n2. no test\n"), "{}", project.read(".brief"));
+  }
+
+  #[test]
+  fn a_builder_on_a_fix_step_reads_the_findings_it_fixes() {
+    let project = with_builder("cat > .brief; touch fixed.txt", BUILT);
+    project.write("chapters/fix.toml", FIX);
+    project.write("sagas/fixing.toml", FIXING);
+    project.saga(&["start", "fixing"]);
+    project.write(".answer", "reject\n1. too long\n2. no test");
+    project.saga(&["review", "--saga", "fixing"]);
+
+    project.saga(&["advance", "--saga", "fixing"]);
+
+    assert!(project.read(".brief").contains("Findings to fix:\n1. too long\n2. no test\n"), "{}", project.read(".brief"));
+  }
+}
