@@ -37,8 +37,6 @@ pub fn diff_block(rows: &[Row], inset: f32, sign_width: f32) -> AnyElement {
     }
   });
   div()
-    .mx(px(-inset))
-    .my_1()
     .py_1()
     .flex()
     .flex_col()

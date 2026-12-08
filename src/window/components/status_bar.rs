@@ -23,7 +23,7 @@ pub fn status_bar(event: Option<&(u64, String)>) -> AnyElement {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
     bar = bar
       .child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(BLUE)))
-      .child(div().flex_1().min_w(px(0.)).truncate().child(event.clone()))
+      .child(div().flex_1().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(event.clone()))
       .child(div().flex_none().text_color(rgb(MUTED)).child(parse::ago(now.saturating_sub(*at) / 1000)));
   } else {
     bar = bar.child(div().text_color(rgb(MUTED)).child("No events yet"));

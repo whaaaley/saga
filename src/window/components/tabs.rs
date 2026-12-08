@@ -110,7 +110,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       ..HighlightStyle::default()
     };
     let text = StyledText::new(label.clone()).with_highlights([(tab.name.len()..label.len(), detail)]);
-    let name = div().min_w(px(0.)).truncate().text_color(rgb(if index == shown { TEXT } else { MUTED })).child(text);
+    let name = div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_color(rgb(if index == shown { TEXT } else { MUTED })).child(text);
     let close_picked = on_close.clone();
     // The X shows only while its tab is hovered, so a row of tabs reads as names until the pointer reaches one.
     let close = close_button::close_button(("close", index), move |window, cx| close_picked(index, window, cx))

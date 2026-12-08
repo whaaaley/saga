@@ -32,7 +32,7 @@ pub struct SidebarInput<'a> {
 
 fn top_bar(run: Option<&AgentRun>, time: Option<String>) -> AnyElement {
   let label = div().flex_1().text_size(px(SMALL_SIZE)).text_color(rgb(MUTED)).child("AGENT OUTPUT");
-  let mut bar = div().flex_none().flex().items_center().h(px(TOP_BAR_HEIGHT)).px(px(EDGE)).border_b_1().border_color(rgb(LINE)).child(label);
+  let mut bar = div().flex_none().flex().items_center().h(px(TOP_BAR_HEIGHT)).px(px(EDGE)).pt(px(1.)).border_b_1().border_color(rgb(LINE)).child(label);
   if let (Some(run), Some(time)) = (run, time) {
     let dot = div().flex_none().size(px(6.)).rounded_full().bg(rgb(if run.running { BLUE } else { GREEN }));
     bar = bar.child(div().flex().items_center().gap_2().text_size(px(SMALL_SIZE)).text_color(rgb(MUTED)).child(dot).child(time));
@@ -53,30 +53,53 @@ fn tone_color(line: &str, quiet: u32) -> u32 {
 // One printed line in its tone's color, `quiet` standing in for plain prose.
 fn printed_line(line: String, quiet: u32) -> AnyElement {
   let color = tone_color(&line, quiet);
-  div().whitespace_normal().text_color(rgb(color)).child(if line.is_empty() { String::from(" ") } else { line }).into_any_element()
+  // A blank line takes half a line's height, as a blank line among the agent's text does.
+  if line.is_empty() {
+    return div().h(px(MONO_SIZE * LINE_RATIO / 2.)).into_any_element();
+  }
+  div().whitespace_normal().text_color(rgb(color)).child(line).into_any_element()
 }
 
 // A round's opening row: its number, a rule across the sidebar and when it started, further below a round before it.
 fn round_row(round: &Round) -> AnyElement {
   let label = div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(format!("Round {}", round.number));
   // The rule sits 1px above the box's middle, level with the label's capitals rather than its descenders.
-  let rule = div().flex_1().h(px(1.)).mb(px(2.)).bg(rgb(LINE));
+  let rule = div().w_full().h(px(1.)).bg(rgb(LINE));
+  let rule = div().flex_1().flex().flex_col().pb(px(2.)).child(rule);
   // A round from a log written before saga marked each run's start has no time to show.
   let time = (round.started > 0).then(|| div().flex_none().text_color(rgb(MUTED)).child(agent_output::clock(round.started)));
-  let row = div().flex().items_center().gap(px(10.)).text_size(px(SMALL_SIZE)).child(label).child(rule).children(time);
-  let row = if round.number > 1 { row.mt(px(ROUND_GAP)) } else { row };
-  row.mb_2().into_any_element()
+  let row = div().flex().items_center().gap(px(10.)).text_size(px(MONO_SIZE)).child(label).child(rule).children(time);
+  let row = if round.number > 1 { row.pt(px(ROUND_GAP)) } else { row };
+  row.px(px(EDGE)).pb_2().into_any_element()
 }
 
 // A band of consecutive commands, edge to edge, each after a `$` with its further lines under it and a failure's exit.
+// The log's elements as they are drawn, top to bottom, each band, code block and diff padded 8px above and below inside
+// its own wrapper.
+#[derive(Default)]
+struct Log {
+  items: Vec<AnyElement>,
+}
+
+impl Log {
+  fn push(&mut self, item: AnyElement) {
+    self.items.push(item);
+  }
+
+  fn band(&mut self, band: AnyElement) {
+    self.push(div().py_2().child(band).into_any_element());
+  }
+}
+
+// A round's commands as one full-width band.
 fn commands_band(commands: &[Command]) -> AnyElement {
   let rows = commands.iter().map(|command| {
     let lines = div().flex_1().min_w(px(0.)).flex().flex_col();
-    let lines = lines.children(command.lines.iter().map(|line| div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(line.clone())));
+    let lines = lines.children(command.lines.iter().map(|line| div().overflow_hidden().whitespace_nowrap().child(line.clone())));
     let exit = command.exit.map(|code| div().flex_none().text_color(rgb(RED)).child(format!("exit {}", code)));
     div().flex().items_start().gap_2().pt(px(3.)).pb(px(2.)).child(div().flex_none().text_color(rgb(MUTED)).child("$")).child(lines).children(exit)
   });
-  div().mt_1().mx(px(-EDGE)).px(px(EDGE)).py_1().bg(rgb(BAND)).text_color(rgb(TEXT)).flex().flex_col().children(rows).into_any_element()
+  div().px(px(EDGE)).py_1().bg(rgb(BAND)).text_color(rgb(TEXT)).flex().flex_col().children(rows).into_any_element()
 }
 
 // A round's result: a bar naming its verdict with its tokens then its duration, over saga's lines as printed.
@@ -95,10 +118,10 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let took = div().child(agent_output::elapsed(at.saturating_sub(round.started) / 1000));
   let facts = div().flex().gap(px(14.)).text_color(rgb(MUTED)).children(tokens).child(took);
   let bar = div().flex().items_center().justify_between().h(px(FOOT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
-  let bar = bar.text_size(px(SMALL_SIZE)).line_height(px(SMALL_SIZE * LINE_RATIO));
+  let bar = bar.text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO));
   let bar = bar.child(verdict).child(facts);
   let lines = div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED)));
-  div().mt_1().mx(px(-EDGE)).bg(rgb(BAND)).child(bar).child(lines).into_any_element()
+  div().pt_2().child(div().bg(rgb(BAND)).child(bar).child(lines)).into_any_element()
 }
 
 // A run of spans as one paragraph of text, each span one run in its style, so the line wraps as a whole.
@@ -118,6 +141,7 @@ fn spans(spans: Vec<Span>, weight: FontWeight, base: u32) -> gpui::Div {
       Style::Italic => font.style = gpui::FontStyle::Italic,
       Style::Code => {
         font = gpui::font(MONO_FAMILY);
+        font.features = FontFeatures::disable_ligatures();
         color = TEXT;
       }
     }
@@ -145,43 +169,43 @@ fn block(block: Block) -> AnyElement {
       if written.is_empty() {
         return div().h(px(MONO_SIZE * LINE_RATIO / 2.)).into_any_element();
       }
-      spans(line, FontWeight::NORMAL, tone_color(&written, MUTED)).into_any_element()
+      spans(line, FontWeight::NORMAL, tone_color(&written, MUTED)).px(px(EDGE)).into_any_element()
     }
-    Block::Heading(line) => spans(line, FontWeight::SEMIBOLD, TEXT).mt_2().text_size(px(MONO_SIZE + 2.)).into_any_element(),
+    Block::Heading(line) => spans(line, FontWeight::SEMIBOLD, TEXT).px(px(EDGE)).pt_2().text_size(px(MONO_SIZE + 2.)).into_any_element(),
     Block::Item { marker, spans: line } => {
       let marker = div().flex_none().w(px(16.)).text_color(rgb(MUTED)).child(marker);
       let text = spans(line, FontWeight::NORMAL, MUTED).flex_1().min_w(px(0.));
-      div().flex().gap_2().font_family(SANS_FAMILY).text_color(rgb(MUTED)).child(marker).child(text).into_any_element()
+      div().flex().gap_2().px(px(EDGE)).font_family(SANS_FAMILY).text_color(rgb(MUTED)).child(marker).child(text).into_any_element()
     }
     Block::Code(lines) => {
       let lines = lines.into_iter().map(|line| div().whitespace_nowrap().child(if line.is_empty() { String::from(" ") } else { line }));
-      div().my_1().mx(px(-EDGE)).px(px(EDGE)).py_2().bg(rgb(BAND)).text_color(rgb(TEXT)).flex().flex_col().children(lines).into_any_element()
+      div().px(px(EDGE)).py_2().bg(rgb(BAND)).text_color(rgb(TEXT)).flex().flex_col().children(lines).into_any_element()
     }
   }
 }
 
 // The agent's own lines, a diff among them drawn as a diff block and every other line exactly as printed.
-fn agent_text(text: Vec<String>, into: &mut Vec<AnyElement>) {
+fn agent_text(text: Vec<String>, into: &mut Log) {
   // Fences come first, so a fenced block holding diff lines stays one code block rather than a diff.
   for part in markdown::fenced(&text) {
     let text = match part {
       Part::Fence(code) => {
-        into.push(block(Block::Code(code)));
+        into.band(block(Block::Code(code)));
         continue;
       }
       Part::Text(text) => text,
     };
     for piece in diff::split(&text) {
       match piece {
-        Piece::Diff(rows) => into.push(diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE)),
-        Piece::Prose(prose) => into.extend(markdown::blocks(&prose).into_iter().map(block)),
+        Piece::Diff(rows) => into.band(diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE)),
+        Piece::Prose(prose) => markdown::blocks(&prose).into_iter().for_each(|drawn| into.push(block(drawn))),
       }
     }
   }
 }
 
 // One round as the sidebar draws it.
-fn round_view(round: Round, into: &mut Vec<AnyElement>) {
+fn round_view(round: Round, into: &mut Log) {
   into.push(round_row(&round));
   let mut text: Vec<String> = Vec::new();
   for item in &round.items {
@@ -189,7 +213,7 @@ fn round_view(round: Round, into: &mut Vec<AnyElement>) {
       Item::Agent(line) => text.push(line.clone()),
       Item::Commands(commands) => {
         agent_text(std::mem::take(&mut text), into);
-        into.push(commands_band(commands));
+        into.band(commands_band(commands));
       }
     }
   }
@@ -225,17 +249,17 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
     .child(div().text_color(rgb(TEXT)).child(agent_output::agent_title(run)))
     .child(div().text_color(rgb(MUTED)).child(format!("on step {}", run.step)));
   let head = div().flex_none().p(px(EDGE)).border_b_1().border_color(rgb(LINE)).child(named).child(div().text_color(rgb(MUTED)).child(run.goal.clone()));
-  let mut lines: Vec<AnyElement> = Vec::new();
+  let mut log = Log::default();
   for round in agent_output::rounds(&run.lines) {
-    round_view(round, &mut lines);
+    round_view(round, &mut log);
   }
+  let lines = log.items;
   // The newest line sits at the foot of the sidebar, so a short log reads from the bottom as a terminal does.
   let printed = div()
     .min_h_full()
     .flex()
     .flex_col()
     .justify_end()
-    .px(px(EDGE))
     .pt(px(EDGE))
     .font_family(MONO_FAMILY)
     .font_features(FontFeatures::disable_ligatures())

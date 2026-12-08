@@ -20,7 +20,7 @@ const DETAIL_INDENT: f32 = INSET + LABEL_WIDTH + NUMBER_WIDTH + ICON_SIZE + COLU
 // Text cut to its column with an ellipsis: the text needs a width of its own to truncate, since a flex item grows to its
 // text and is only clipped.
 pub fn clipped(text: impl Into<SharedString>) -> Div {
-  div().w_full().min_w(px(0.)).truncate().child(text.into())
+  div().w_full().min_w(px(0.)).overflow_hidden().whitespace_nowrap().child(text.into())
 }
 
 // The active step's turning circle, at the shared timer's step.

@@ -670,28 +670,36 @@ fn plain(text: &str) -> Span {
   }
 }
 
+// One line's spans as the sidebar draws them.
+fn line_spans(text: &str) -> Vec<Span> {
+  match markdown::blocks(&lines(text)).as_slice() {
+    [Block::Line(spans)] => spans.clone(),
+    other => panic!("{:?} is not one line", other),
+  }
+}
+
 fn styled(text: &str, style: Style) -> Span {
   Span { text: String::from(text), style }
 }
 
 #[test]
 fn double_stars_draw_their_text_bold_without_the_stars() {
-  assert_eq!(markdown::spans("a **bold** word"), vec![plain("a "), styled("bold", Style::Bold), plain(" word")]);
+  assert_eq!(line_spans("a **bold** word"), vec![plain("a "), styled("bold", Style::Bold), plain(" word")]);
 }
 
 #[test]
 fn single_stars_and_underscores_draw_their_text_italic() {
-  assert_eq!(markdown::spans("*one* and _two_"), vec![styled("one", Style::Italic), plain(" and "), styled("two", Style::Italic)]);
+  assert_eq!(line_spans("*one* and _two_"), vec![styled("one", Style::Italic), plain(" and "), styled("two", Style::Italic)]);
 }
 
 #[test]
 fn backticks_draw_their_text_as_code() {
-  assert_eq!(markdown::spans("run `cargo test` now"), vec![plain("run "), styled("cargo test", Style::Code), plain(" now")]);
+  assert_eq!(line_spans("run `cargo test` now"), vec![plain("run "), styled("cargo test", Style::Code), plain(" now")]);
 }
 
 #[test]
 fn a_marker_without_its_closing_pair_stays_the_text_it_is() {
-  assert_eq!(markdown::spans("a ** b and `c"), vec![plain("a ** b and `c")]);
+  assert_eq!(line_spans("a ** b and `c"), vec![plain("a ** b and `c")]);
 }
 
 #[test]
@@ -725,23 +733,67 @@ fn a_fenced_block_is_one_code_block_without_its_fence_lines() {
 }
 
 #[test]
-fn a_fence_never_closed_stays_lines_of_text() {
-  assert_eq!(markdown::blocks(&lines("```\ncode")), vec![Block::Line(vec![plain("```")]), Block::Line(vec![plain("code")])]);
+fn a_fence_never_closed_runs_to_the_end_as_code() {
+  assert_eq!(markdown::blocks(&lines("```\ncode\nmore")), vec![Block::Code(lines("code\nmore"))]);
+}
+
+#[test]
+fn a_link_draws_as_the_source_text_it_spans() {
+  assert_eq!(line_spans("see [docs](https://example.com) now"), vec![plain("see [docs](https://example.com) now")]);
+}
+
+#[test]
+fn a_blockquote_draws_as_the_source_text_it_spans() {
+  assert_eq!(markdown::blocks(&lines("> quoted")), vec![Block::Line(vec![plain("> quoted")])]);
+}
+
+#[test]
+fn lines_of_one_paragraph_stay_separate_lines() {
+  assert_eq!(markdown::blocks(&lines("first\nsecond")), vec![Block::Line(vec![plain("first")]), Block::Line(vec![plain("second")])]);
 }
 
 #[test]
 fn plain_text_keeps_every_character_as_written() {
   let line = "  spaced   out, 2 * 3 = 6 and a_b_c ";
-  assert_eq!(markdown::spans(line), vec![plain(line)]);
+  assert_eq!(line_spans(line), vec![plain(line)]);
 }
 
 #[test]
-fn double_stars_without_their_closing_pair_stay_whole() {
-  assert_eq!(markdown::spans("**bold*"), vec![plain("**bold*")]);
+fn double_stars_closed_by_one_star_read_as_commonmark_does() {
+  assert_eq!(line_spans("**bold*"), vec![plain("*"), styled("bold", Style::Italic)]);
 }
 
 #[test]
 fn a_fence_keeps_diff_lines_inside_it_as_its_own_lines() {
   let expected = vec![markdown::Part::Fence(lines("@@ -1 +1 @@\n-old\n+new"))];
   assert_eq!(markdown::fenced(&lines("```\n@@ -1 +1 @@\n-old\n+new\n```")), expected);
+}
+
+#[test]
+fn a_list_item_keeps_the_source_between_its_paragraphs() {
+  let expected = vec![Block::Item {
+    marker: String::from("-"),
+    spans: vec![plain("first\n\n  second")],
+  }];
+  assert_eq!(markdown::blocks(&lines("- first\n\n  second")), expected);
+}
+
+#[test]
+fn inline_code_keeps_the_spaces_inside_its_backticks() {
+  assert_eq!(line_spans("run ` a ` now"), vec![plain("run "), styled(" a ", Style::Code), plain(" now")]);
+}
+
+#[test]
+fn a_continuation_line_keeps_its_indent_once() {
+  assert_eq!(markdown::blocks(&lines("first\n  second")), vec![Block::Line(vec![plain("first")]), Block::Line(vec![plain("  second")])]);
+}
+
+#[test]
+fn a_space_after_inline_code_ending_in_a_space_stays() {
+  assert_eq!(line_spans("`a ` "), vec![styled("a ", Style::Code), plain(" ")]);
+}
+
+#[test]
+fn a_tab_inside_a_line_keeps_the_line_whole() {
+  assert_eq!(line_spans("a\tb"), vec![plain("a\tb")]);
 }
