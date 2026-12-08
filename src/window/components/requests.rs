@@ -2,7 +2,7 @@
 
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
-use crate::style::{LINE, MUTED, RED};
+use crate::style::{EDGE, LINE, MUTED, RED};
 use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, rgb};
 
 // The tallest a request's detail grows before it scrolls, so a detail listing hundreds of files never pushes the
@@ -17,7 +17,7 @@ pub struct RequestRow {
 }
 
 pub fn requests_strip(rows: Vec<RequestRow>, warnings: Vec<String>, failure: Option<String>) -> AnyElement {
-  let mut strip = div().flex().flex_col().flex_none().gap_2().px_3().py_2().border_b_1().border_color(rgb(LINE));
+  let mut strip = div().flex().flex_col().flex_none().gap_2().px(px(EDGE)).py_2().border_b_1().border_color(rgb(LINE));
   for (index, row) in rows.into_iter().enumerate() {
     let named = div().flex().flex_col().flex_1().min_w_0().child(format!("{}: {}", row.tool, row.title));
     let named = if row.detail.is_empty() {

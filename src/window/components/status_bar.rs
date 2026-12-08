@@ -1,7 +1,7 @@
 // The bar along the window's foot: the shown saga's last event and how long ago it happened.
 
 use crate::parse;
-use crate::style::{BLUE, FOOT_HEIGHT, LINE, LINE_RATIO, MUTED};
+use crate::style::{BLUE, EDGE, FOOT_HEIGHT, LINE, LINE_RATIO, MUTED};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px, rgb};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,7 +13,7 @@ pub fn status_bar(event: Option<&(u64, String)>) -> AnyElement {
     .items_center()
     .gap_2()
     .h(px(FOOT_HEIGHT))
-    .px_3()
+    .px(px(EDGE))
     .pt(px(1.))
     .text_size(px(11.))
     .line_height(px(11. * LINE_RATIO))

@@ -657,3 +657,91 @@ fn added_and_removed_lines_take_their_colors_on_an_eight_percent_tint() {
   assert_eq!((diff::color(Kind::Removed), diff::tint(Kind::Removed)), (0xF2555A, Some(0xF2555A14)));
   assert_eq!(diff::tint(Kind::Context), None);
 }
+
+#[path = "../src/window/components/markdown.rs"]
+mod markdown;
+
+use markdown::{Block, Span, Style};
+
+fn plain(text: &str) -> Span {
+  Span {
+    text: String::from(text),
+    style: Style::Plain,
+  }
+}
+
+fn styled(text: &str, style: Style) -> Span {
+  Span { text: String::from(text), style }
+}
+
+#[test]
+fn double_stars_draw_their_text_bold_without_the_stars() {
+  assert_eq!(markdown::spans("a **bold** word"), vec![plain("a "), styled("bold", Style::Bold), plain(" word")]);
+}
+
+#[test]
+fn single_stars_and_underscores_draw_their_text_italic() {
+  assert_eq!(markdown::spans("*one* and _two_"), vec![styled("one", Style::Italic), plain(" and "), styled("two", Style::Italic)]);
+}
+
+#[test]
+fn backticks_draw_their_text_as_code() {
+  assert_eq!(markdown::spans("run `cargo test` now"), vec![plain("run "), styled("cargo test", Style::Code), plain(" now")]);
+}
+
+#[test]
+fn a_marker_without_its_closing_pair_stays_the_text_it_is() {
+  assert_eq!(markdown::spans("a ** b and `c"), vec![plain("a ** b and `c")]);
+}
+
+#[test]
+fn a_line_opening_with_hashes_is_a_heading_without_them() {
+  assert_eq!(markdown::blocks(&lines("## Findings")), vec![Block::Heading(vec![plain("Findings")])]);
+}
+
+#[test]
+fn a_dash_star_or_numbered_line_is_a_list_item_keeping_its_marker() {
+  let expected = vec![
+    Block::Item {
+      marker: String::from("-"),
+      spans: vec![plain("one")],
+    },
+    Block::Item {
+      marker: String::from("*"),
+      spans: vec![plain("two")],
+    },
+    Block::Item {
+      marker: String::from("3."),
+      spans: vec![plain("three")],
+    },
+  ];
+  assert_eq!(markdown::blocks(&lines("- one\n* two\n3. three")), expected);
+}
+
+#[test]
+fn a_fenced_block_is_one_code_block_without_its_fence_lines() {
+  let expected = vec![Block::Line(vec![plain("before")]), Block::Code(vec![String::from("let a = **1**;"), String::new()]), Block::Line(vec![plain("after")])];
+  assert_eq!(markdown::blocks(&lines("before\n```rust\nlet a = **1**;\n\n```\nafter")), expected);
+}
+
+#[test]
+fn a_fence_never_closed_stays_lines_of_text() {
+  assert_eq!(markdown::blocks(&lines("```\ncode")), vec![Block::Line(vec![plain("```")]), Block::Line(vec![plain("code")])]);
+}
+
+#[test]
+fn plain_text_keeps_every_character_as_written() {
+  let line = "  spaced   out, 2 * 3 = 6 and a_b_c ";
+  assert_eq!(markdown::spans(line), vec![plain(line)]);
+}
+
+#[test]
+fn double_stars_without_their_closing_pair_stay_whole() {
+  assert_eq!(markdown::spans("**bold*"), vec![plain("**bold*")]);
+}
+
+#[test]
+fn a_fence_keeps_diff_lines_inside_it_as_its_own_lines() {
+  let expected = vec![markdown::Part::Fence(lines("@@ -1 +1 @@\n-old\n+new"))];
+  assert_eq!(markdown::fenced(&lines("```\n@@ -1 +1 @@\n-old\n+new\n```")), expected);
+}
