@@ -326,7 +326,7 @@ mod tests {
       wanted("/work/demo/.saga/agents", None),
       wanted("/home/state/saga/unlock/work/demo", None),
       wanted("/home/state/saga/unlock/work/demo/saga", None),
-      wanted("/home/state/parity/work/demo/requests", None),
+      wanted("/home/state/saga/unlock/work/demo/parity", None),
       wanted("/home/state/saga/work/demo/decided", None),
       wanted("/home/state/parity/work/demo/decided", None),
       wanted("/work/demo/sagas", Some("plan.toml")),
@@ -345,7 +345,8 @@ mod tests {
     let found = project_watches(&scratch.0, Path::new("/work/demo"), &[]);
 
     let tools: Vec<&Wanted> = found.iter().filter(|want| want.folder.starts_with(&unlock) && want.folder != unlock).collect();
-    assert_eq!(tools, vec![&Wanted { folder: unlock.join("saga"), name: None }, &Wanted { folder: unlock.join("crush"), name: None }]);
+    let expected = [unlock.join("saga"), unlock.join("parity"), unlock.join("crush")].map(|folder| Wanted { folder, name: None });
+    assert_eq!(tools, expected.iter().collect::<Vec<_>>());
   }
 
   // A fresh folder under the system temp folder, removed when dropped.
