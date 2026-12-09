@@ -901,12 +901,11 @@ impl SagaWindow {
   }
 
   fn shown_strip(&self) -> Vec<StripRow> {
-    let Some(project) = self.strip_project() else { return Vec::new() };
     let mut requests: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(folder, filed)| (folder.clone(), filed.clone())).collect();
     // A map iterates in no fixed order, so the rows are sorted by project or they reshuffle on every poll.
     requests.sort_by(|a, b| a.0.cmp(&b.0));
     let known: Vec<SagaTab> = self.tabs.tabs.iter().chain(&self.tabs.closed).cloned().collect();
-    socket::strip_rows(&requests, &known, &project)
+    socket::strip_rows(&requests, &known)
   }
 
   fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
