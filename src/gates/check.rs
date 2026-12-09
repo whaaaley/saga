@@ -3,10 +3,12 @@ use crate::gates;
 use crate::gates::keys;
 use crate::gates::outcome::{Answer, Applied};
 use crate::progression::{holding, passing, progress};
+use crate::state::agents::{self, Echo, Log};
 use crate::state::store;
 use crate::state::types::State;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 // A runner's shell waits for this line and runs nothing on any other line or at end of file.
 pub(crate) const RELEASE: &[u8] = b"go\n";
@@ -49,13 +51,11 @@ pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> Result<Lau
   let mut command = Command::new("sh");
   command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\" < /dev/null").as_str(), "sh", run]).process_group(0).stdin(Stdio::piped());
   command.env("SAGA_CHECK", "1").env("SAGA_STATE", checkpoint);
-  if output.is_some() {
-    command.stdout(Stdio::piped());
-  } else if quiet {
-    command.stdout(Stdio::null());
-  }
+  // A quiet check still pipes a compared output, which decides the check without reaching the terminal.
   if quiet {
-    command.stderr(Stdio::null());
+    command.stdout(if output.is_some() { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::null());
+  } else {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
   }
   let child = command.spawn().map_err(|error| format!("could not start the runner for `{}`: {}", run, error))?;
   Ok(Launched::Command { child })
@@ -71,8 +71,8 @@ pub(crate) fn discard(launched: Launched) {
 
 // Releases a check's runner and waits for it within CHECK_TIMEOUT, then answers its key with the result: approve on
 // an exit of 0, reject with the reason otherwise, and `check timed out` on a stopped check.
-pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
-  use std::io::{Read, Write};
+pub(crate) fn run_runner(launched: Launched, check: &Check, log: &Log) -> Answer {
+  use std::io::Write;
   let (mut child, run, output) = match (launched, check) {
     (Launched::Command { child }, Check::Command { run, output } | Check::Build { run, output }) => (child, run, output),
     (Launched::Path { .. }, Check::Exists { path }) if Path::new(path).is_file() => return Answer::Approve,
@@ -80,15 +80,25 @@ pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
     (Launched::Path { checkpoint }, Check::Updated { path }) => return updated_answer(path, &checkpoint),
     _ => return Answer::Reject(String::from("this step has no check saga runs")),
   };
+  let mut lines = run.lines();
+  log.note(&format!("tool: {}", lines.next().unwrap_or_default()));
+  for line in lines {
+    log.note(&format!("tool+ {}", line));
+  }
+  // Only a check with `output` keeps what it printed, to compare it once the check exits.
+  let printed = output.is_some().then(|| Arc::new(Mutex::new(Vec::new())));
+  // A check with `output` keeps its standard output off the terminal, which compares it rather than showing it.
+  let echo = output.is_none().then_some(Echo::Out);
+  let mut readers = Vec::new();
+  if let Some(stream) = child.stdout.take() {
+    readers.push(log.follow_tool(stream, printed.clone(), echo));
+  }
+  if let Some(stream) = child.stderr.take() {
+    readers.push(log.follow_tool(stream, None, Some(Echo::Err)));
+  }
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(RELEASE);
   }
-  let reader = child.stdout.take().map(|mut printed| {
-    std::thread::spawn(move || {
-      let mut bytes = Vec::new();
-      printed.read_to_end(&mut bytes).map(|_| bytes)
-    })
-  });
   let started = gates::process::now_millis();
   let status = loop {
     // The check is over once its command exits, so processes it left behind in its group, which would hold its output
@@ -107,13 +117,13 @@ pub(crate) fn run_runner(launched: Launched, check: &Check) -> Answer {
     }
     std::thread::sleep(std::time::Duration::from_millis(20));
   };
-  let printed = match reader.map(|handle| handle.join()) {
-    None => None,
-    Some(Ok(Ok(bytes))) => Some(bytes),
-    Some(_) => return Answer::Reject(format!("could not read the output of `{}`", run)),
-  };
+  agents::drain(readers, OUTPUT_GRACE);
+  let printed = printed.and_then(|printed| printed.lock().map(|mut bytes| std::mem::take(&mut *bytes)).ok());
   let Some(status) = status else { return Answer::Reject(String::from("check timed out")) };
   let met = status.success();
+  if !met {
+    log.note(&format!("tool exit {}", status.code().map_or_else(|| String::from("signal"), |code| code.to_string())));
+  }
   let exited = format!("`{}` exited with {}, expected 0", run, status);
   let (Some(wanted), Some(printed)) = (output, printed) else {
     return if met { Answer::Approve } else { Answer::Reject(exited) };

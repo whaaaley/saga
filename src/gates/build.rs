@@ -109,7 +109,7 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
       };
       store::write_state(name, &checking)?;
       drop(guard);
-      check::run_runner(launched, check)
+      check::run_runner(launched, check, &log)
     }
     Ok(Built::Moved) => {
       check::discard(launched);

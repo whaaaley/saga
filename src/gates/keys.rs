@@ -6,6 +6,7 @@ use crate::gates::outcome::{Answer, Unlocked};
 use crate::gates::{check, outcome, review};
 use crate::output::print;
 use crate::progression::{holding, progress};
+use crate::state::agents::Log;
 use crate::state::types::{Gate, Held, STATES, State};
 use crate::state::{runners, store};
 use crate::trust::request::{Asking, NO_REQUEST_FOLDER};
@@ -103,7 +104,7 @@ pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Outcome {
     Unlocked::Retry { name, id, launched, check } => {
       drop(guard);
       let pid = launched.pid();
-      let answer = check::run_runner(launched, &check);
+      let answer = check::run_runner(launched, &check, &Log::none());
       let guard = store::lock()?;
       if let Some(pid) = pid {
         runners::forget_runner(&guard, &name, pid);

@@ -5,6 +5,7 @@ use crate::format::saga::Check;
 use crate::gates::outcome::Answer;
 use crate::gates::{check, keys, outcome};
 use crate::progression::progress;
+use crate::state::agents::Log;
 use crate::state::types::{Gate, State};
 use crate::state::{runners, store};
 
@@ -41,7 +42,7 @@ fn advance_quietly(name: &str) -> Outcome {
   let (id, launched, _) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
   drop(guard);
   let pid = launched.pid();
-  let answer = check::run_runner(launched, &check);
+  let answer = check::run_runner(launched, &check, &Log::none());
 
   let guard = store::lock()?;
   if matches!(answer, Answer::Approve) {

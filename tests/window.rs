@@ -159,6 +159,15 @@ fn a_log_splits_into_one_numbered_round_per_run_started_line() {
 }
 
 #[test]
+fn each_round_keeps_the_kind_its_start_line_names() {
+  let lines = ["run: started 1000 reviewer", "run: ended 2000 rejected", "run: started 3000 check", "run: started 4000"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!(rounds.iter().map(|round| round.agent.as_deref()).collect::<Vec<_>>(), vec![Some("reviewer"), Some("check"), None]);
+}
+
+#[test]
 fn an_ended_round_takes_its_end_outcome_and_summed_tokens_and_a_running_one_has_none() {
   let rounds = agent_output::rounds(&two_rounds());
 

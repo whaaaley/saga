@@ -6,6 +6,7 @@ use crate::gates::outcome::{Answer, Target, Unlocked};
 use crate::gates::{agent_context, build, check, keys, outcome, review};
 use crate::output::{print, warn};
 use crate::progression::progress;
+use crate::state::agents::Log;
 use crate::state::types::{Gate, State};
 use crate::state::{history, runners, store};
 use crate::trust::pin;
@@ -66,13 +67,25 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
   };
   let target = target_of(&saga, &state);
   let advanced = target.entry.clone();
+  let state_step = state.at + 1;
+  let place = progress::place_of(&saga, state.at);
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
   let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None, false)?;
   drop(guard);
   let pid = launched.pid();
   let answer = match prepared {
     Some(prepared) => build::build_then_check(prepared, &name, &id, launched, &working.check)?,
-    None => check::run_runner(launched, &working.check),
+    None if !matches!(working.check, Check::Command { .. } | Check::Build { .. }) => check::run_runner(launched, &working.check, &Log::none()),
+    None => {
+      let log = Log::begin(&name, "check", state_step, &working.goal, None, None, place);
+      let answer = check::run_runner(launched, &working.check, &log);
+      log.end(match &answer {
+        Answer::Approve => "check passed",
+        Answer::Reject(why) if why == "check timed out" => "check timed out",
+        _ => "check failed",
+      });
+      answer
+    }
   };
   settle(store::lock()?, &name, &id, pid, answer, &advanced)
 }

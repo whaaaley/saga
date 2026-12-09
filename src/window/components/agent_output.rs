@@ -62,6 +62,8 @@ pub enum Item {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round {
   pub number: usize,
+  // The kind of run its start line names, such as `check`, none in a log written before saga named it.
+  pub agent: Option<String>,
   pub started: u64,
   pub ended: Option<(u64, String)>,
   pub tokens: Option<(u64, u64)>,
@@ -73,6 +75,7 @@ pub struct Round {
 fn opened(number: usize, started: u64) -> Round {
   Round {
     number,
+    agent: None,
     started,
     ended: None,
     tokens: None,
@@ -85,8 +88,11 @@ fn opened(number: usize, started: u64) -> Round {
 pub fn rounds(lines: &[String]) -> Vec<Round> {
   let mut rounds: Vec<Round> = Vec::new();
   for line in lines {
-    if let Some(at) = line.strip_prefix("run: started ") {
-      rounds.push(opened(rounds.len() + 1, at.parse().unwrap_or_default()));
+    if let Some(started) = line.strip_prefix("run: started ") {
+      let (at, agent) = started.split_once(' ').map_or((started, None), |(at, agent)| (at, Some(String::from(agent))));
+      let mut round = opened(rounds.len() + 1, at.parse().unwrap_or_default());
+      round.agent = agent;
+      rounds.push(round);
       continue;
     }
     // A log written before saga marked each run's start holds one run, its lines a round with no start time.

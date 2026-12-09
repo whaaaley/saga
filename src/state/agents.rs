@@ -144,7 +144,7 @@ impl Log {
         fs::File::create(log_path(name))?
       };
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
-      writeln!(file, "run: started {}", now_millis())?;
+      writeln!(file, "run: started {} {}", now_millis(), agent)?;
       for line in context.unwrap_or_default().lines() {
         writeln!(file, "context: {}", line)?;
       }
@@ -165,6 +165,11 @@ impl Log {
     // Each `tokens:` line the run prints counts toward the step at `place`, its entry and place in that entry.
     log.counted = place.map(|place| (String::from(name), place));
     log
+  }
+
+  // A log that records nothing, for a check whose run no log follows.
+  pub(crate) fn none() -> Log {
+    Log::over(PathBuf::new(), None, None, None)
   }
 
   // A log writing to `file` at `path`, whose end is recorded in `record` when it has one.
@@ -234,6 +239,57 @@ impl Log {
     })
   }
 
+  // Appends one line saga writes itself, such as a check's `tool:` line, warning once when the log cannot take it.
+  pub(crate) fn note(&self, line: &str) {
+    if let Some(problem) = self.append(line.as_bytes()) {
+      warn::warn(problem);
+    }
+  }
+
+  // Reads a check's output stream to its end on a thread of its own, appending each line as `tool+ <line>` as it
+  // arrives, copying the stream whole into `into`, and echoing it to the terminal stream `echo` names.
+  pub(crate) fn follow_tool<R: std::io::Read + Send + 'static>(&self, mut stream: R, into: Option<Arc<Mutex<Vec<u8>>>>, echo: Option<Echo>) -> std::thread::JoinHandle<()> {
+    let log = self.clone();
+    std::thread::spawn(move || {
+      let write = |line: &[u8]| {
+        let mut prefixed = b"tool+ ".to_vec();
+        prefixed.extend_from_slice(line);
+        if let Some(problem) = log.append(&prefixed) {
+          warn::warn(problem);
+        }
+      };
+      let mut pending = Vec::new();
+      let mut chunk = [0u8; 4096];
+      while let Ok(count) = stream.read(&mut chunk) {
+        if count == 0 {
+          break;
+        }
+        match echo {
+          Some(Echo::Out) => {
+            let _ = std::io::stdout().write_all(&chunk[..count]);
+          }
+          Some(Echo::Err) => {
+            let _ = std::io::stderr().write_all(&chunk[..count]);
+          }
+          None => {}
+        }
+        if let Some(into) = &into
+          && let Ok(mut held) = into.lock()
+        {
+          held.extend_from_slice(&chunk[..count]);
+        }
+        pending.extend_from_slice(&chunk[..count]);
+        while let Some(at) = pending.iter().position(|byte| *byte == b'\n') {
+          let line: Vec<u8> = pending.drain(..=at).collect();
+          write(&line[..line.len() - 1]);
+        }
+      }
+      if !pending.is_empty() {
+        write(&pending);
+      }
+    })
+  }
+
   // Marks the run over with its outcome, such as `approved` or `check failed`, and closes its file, keeping its lines
   // until the next run replaces them.
   pub(crate) fn end(&self, outcome: &str) {
@@ -252,6 +308,13 @@ impl Log {
       warn::warn(format!("cannot write {}: {}", record.display(), error));
     }
   }
+}
+
+// The terminal stream a check's output also goes to, as it did before saga logged it.
+#[derive(Clone, Copy)]
+pub(crate) enum Echo {
+  Out,
+  Err,
 }
 
 // Waits up to `grace` for each reader to finish, so a descendant that escaped the run's group and keeps its output
