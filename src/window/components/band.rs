@@ -10,7 +10,7 @@ use crate::parse;
 use crate::parse::{ChapterLine, Current, Mark};
 use crate::sign_off;
 use crate::style;
-use crate::style::{AMBER, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb, svg};
 
 // The band's row names as the user reads them, each row keyed by its short name.
@@ -120,7 +120,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .flex()
       .line_height(px(ICON_SIZE))
       .gap(px(COLUMN_GAP))
-      .px(px(INSET))
+      .px(px(EDGE))
       .py(px(6.))
       .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)), behind)))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))

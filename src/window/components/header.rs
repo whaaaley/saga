@@ -1,7 +1,7 @@
 // The saga's header: its passed count, name and state above a bar of one segment per chapter.
 
 use crate::parse::{ChapterLine, Label, Status};
-use crate::style::{AMBER, BLUE, GREEN, GROUP_GAP, INSET, LINE, MUTED, PULSE_LOW, RED, SEGMENT_GAP, TEXT};
+use crate::style::{AMBER, BLUE, EDGE, GREEN, GROUP_GAP, LINE, MUTED, PULSE_LOW, RED, SEGMENT_GAP, TEXT};
 use crate::{animation, parse, style};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, relative, rgb};
 
@@ -122,7 +122,7 @@ pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiti
     .flex()
     .flex_col()
     .gap(px(20.))
-    .px(px(INSET))
+    .px(px(EDGE))
     .pt(px(16.))
     .pb(px(20.))
     .child(div().flex().justify_between().items_end().child(title).child(side));

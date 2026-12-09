@@ -11,7 +11,7 @@ use crate::list_rows::{Header, ListRow};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
@@ -22,7 +22,7 @@ const TOKENS_WIDTH: f32 = 168.;
 // How far a chapter's needs and steps sit in from its header.
 const CHAPTER_INDENT: f32 = 24.;
 
-const DETAIL_INDENT: f32 = INSET + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 2.;
+const DETAIL_INDENT: f32 = EDGE + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 2.;
 
 // Text cut to its column, trailing off into `background`: the text needs a width of its own to cut, since a flex item
 // grows to its text.
@@ -101,8 +101,8 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
     .items_start()
     .line_height(px(ICON_SIZE))
     .gap(px(COLUMN_GAP))
-    .pl(px(INSET + indent))
-    .pr(px(INSET))
+    .pl(px(EDGE + indent))
+    .pr(px(EDGE))
     .py(px(6.))
     .children(leading)
     .child(
@@ -211,7 +211,7 @@ pub fn step_row(step: &Step) -> AnyElement {
   if step.label == StepLabel::Active {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
-  let inset = div().pl(px(DETAIL_INDENT)).pr(px(INSET)).py(px(2.));
+  let inset = div().pl(px(DETAIL_INDENT)).pr(px(EDGE)).py(px(2.));
   // A finding carries its own state icon, so a review with findings reads as issues being resolved.
   let path = match step.label {
     StepLabel::Open | StepLabel::Waiting => UNCHECKED_PATH,
@@ -238,7 +238,7 @@ fn header(header: &Header) -> AnyElement {
   let shown = if header.state == Label::Dropped { DROPPED_OPACITY } else { 1. };
   let kicker = div().text_size(px(SMALL_TEXT)).font_weight(FontWeight::SEMIBOLD).child(format!("CHAPTER {}", header.number));
   let label = div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(header.label.clone());
-  let block = div().flex().flex_col().gap_1().px(px(INSET)).pt_6().pb_1().text_color(color).opacity(shown);
+  let block = div().flex().flex_col().gap_1().px(px(EDGE)).pt_6().pb_1().text_color(color).opacity(shown);
   block.child(kicker).child(label).into_any_element()
 }
 
@@ -253,7 +253,7 @@ pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chapter
     ListRow::Step(chapter) => self::row(chapter, indent),
     ListRow::Detail(step) => step_row(step),
     ListRow::Buttons(number) => {
-      let inline = div().pl(px(DETAIL_INDENT)).pr(px(INSET)).pt(px(4.)).pb(px(8.));
+      let inline = div().pl(px(DETAIL_INDENT)).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
       match buttons.get(number) {
         Some(held) => inline.child(sign_off::band_buttons(held)).into_any_element(),
         None => inline.into_any_element(),

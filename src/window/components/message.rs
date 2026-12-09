@@ -3,7 +3,7 @@
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
 use crate::icons::WARNING_PATH;
-use crate::style::{INSET, LINE_RATIO, MONO_FAMILY, MUTED, RED, SURFACE};
+use crate::style::{EDGE, LINE_RATIO, MONO_FAMILY, MUTED, RED, SURFACE};
 use gpui::{AnyElement, FontFeatures, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, rgb, svg};
 
 // A refusal's lines as saga printed them, each kept whole with its leading spaces, so a parse error's pointer stays
@@ -34,7 +34,7 @@ pub fn refused(reason: &str) -> AnyElement {
     .items_center()
     .justify_center()
     .gap_4()
-    .px(px(INSET))
+    .px(px(EDGE))
     .child(svg().path(String::from(WARNING_PATH)).size(px(32.)).text_color(rgb(RED)))
     .child(printed)
     .into_any_element()
@@ -48,7 +48,7 @@ pub fn centered(path: &str, color: u32, message: String) -> AnyElement {
     .items_center()
     .justify_center()
     .gap_4()
-    .px(px(INSET))
+    .px(px(EDGE))
     .child(svg().path(String::from(path)).size(px(32.)).text_color(rgb(color)))
     .child(div().max_w(px(420.)).text_center().text_color(rgb(MUTED)).child(message))
     .into_any_element()

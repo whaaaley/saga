@@ -1262,11 +1262,47 @@ fn git(project: &Path, arguments: &[&str]) -> String {
   output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
 }
 
-// Each file in `folder` with the epoch millisecond it was last written, none when the folder cannot be read.
+// The image kinds a screenshot or design row may open, each with the bytes its file starts with, since a click hands the
+// file to the desktop's opener and a project could otherwise leave a script or launcher there under an image's name.
+const VIEWABLE: [(&str, &[u8]); 3] = [("png", b"\x89PNG\r\n\x1a\n"), ("jpg", b"\xff\xd8\xff"), ("jpeg", b"\xff\xd8\xff")];
+
+// The largest image a row opens, so a huge file never fills the window's memory.
+const SNAPSHOT_LIMIT: u64 = 64 * 1024 * 1024;
+
+// A private copy of `path` in the temporary folder, made only when the file opened without following a link is regular
+// and its bytes start as its image kind says, so the opener reads the bytes checked here and never a file swapped in
+// after; each copy gets a fresh name and stays until the system clears its temporary folder.
+fn image_snapshot(path: &Path) -> Option<PathBuf> {
+  use std::io::{Read, Write};
+  use std::os::unix::fs::OpenOptionsExt;
+  let kind = path.extension()?.to_string_lossy().to_lowercase();
+  let (_, magic) = VIEWABLE.iter().find(|(name, _)| *name == kind)?;
+  let mut source = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+  if !source.metadata().ok()?.file_type().is_file() {
+    return None;
+  }
+  let mut bytes = Vec::new();
+  Read::by_ref(&mut source).take(SNAPSHOT_LIMIT + 1).read_to_end(&mut bytes).ok()?;
+  if !bytes.starts_with(magic) || bytes.len() as u64 > SNAPSHOT_LIMIT {
+    return None;
+  }
+  let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+  let snapshot = env::temp_dir().join(format!("saga-open-{}-{}.{}", std::process::id(), stamp, kind));
+  let mut copy = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&snapshot).ok()?;
+  copy.write_all(&bytes).ok()?;
+  Some(snapshot)
+}
+
+// Each image in `folder`, symlinks left out, with the epoch millisecond it was last written, none when the
+// folder cannot be read.
 fn written_files(folder: &Path) -> Vec<(String, u64)> {
   let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
+  let viewable = |path: &Path| path.extension().is_some_and(|kind| VIEWABLE.iter().any(|(name, _)| *name == kind.to_string_lossy().to_lowercase()));
   let written = |entry: fs::DirEntry| {
-    let metadata = entry.metadata().ok().filter(fs::Metadata::is_file)?;
+    if !viewable(&entry.path()) {
+      return None;
+    }
+    let metadata = entry.metadata().ok().filter(|metadata| metadata.is_file() && metadata.len() <= SNAPSHOT_LIMIT)?;
     let modified = metadata.modified().ok()?;
     let at = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
     Some((entry.file_name().to_string_lossy().into_owned(), u64::try_from(at).ok()?))
@@ -1276,7 +1312,12 @@ fn written_files(folder: &Path) -> Vec<(String, u64)> {
 
 fn opener(path: PathBuf) -> Open {
   Rc::new(move |_, _| {
-    let _ = Command::new("xdg-open").arg(&path).spawn();
+    let path = path.clone();
+    std::thread::spawn(move || {
+      if let Some(snapshot) = image_snapshot(&path) {
+        let _ = Command::new("xdg-open").arg(snapshot).spawn();
+      }
+    });
   })
 }
 
