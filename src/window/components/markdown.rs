@@ -90,21 +90,19 @@ pub fn fenced(lines: &[String]) -> Vec<Part> {
   parts
 }
 
-// The agent's lines as blocks, each blank line between nodes kept as an empty line.
+// The agent's lines as blocks, each blank line between nodes kept as an empty line and none before or after them.
 pub fn blocks(lines: &[String]) -> Vec<Block> {
   let (source, children) = parsed(lines);
   let mut blocks = Vec::new();
-  let mut next = 1;
+  let mut next = None;
   for node in &children {
     let Some(at) = node.position() else { continue };
-    for _ in next..at.start.line {
+    // Only blank lines between nodes space the text, since the run's own padding already spaces its ends.
+    for _ in next.unwrap_or(at.start.line)..at.start.line {
       blocks.push(Block::Line(Vec::new()));
     }
-    next = at.end.line + 1;
+    next = Some(at.end.line + 1);
     blocks.extend(drawn(&source, node));
-  }
-  for _ in next..=lines.len() {
-    blocks.push(Block::Line(Vec::new()));
   }
   blocks
 }
