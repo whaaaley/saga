@@ -117,8 +117,11 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
   let binding = match proposed {
     Proposal::Clean => {
       if let Some(reason) = keys::pending_drop_reason(&name) {
-        match drop::pending_drop_number(&name).transpose()? {
-          Some(chapter) => println!("chapter drop requested: {}: {}", chapter, reason),
+        match drop::pending_drop_numbers(&name).transpose()? {
+          Some(mut chapters) => {
+            chapters.sort_unstable();
+            println!("chapter drop requested: {}: {}", chapters.iter().map(usize::to_string).collect::<Vec<_>>().join(", "), reason);
+          }
           None => println!("drop requested: {}", reason),
         }
         print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));

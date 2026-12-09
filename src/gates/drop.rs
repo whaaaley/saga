@@ -25,7 +25,8 @@ pub(crate) struct DropFlags {
   // The hash of the drop request's key, set only by the window's press through `saga decide`.
   pub(crate) hash: Option<String>,
   pub(crate) keep: bool,
-  pub(crate) chapter: Option<usize>,
+  // The `--chapter` list as written, read by `chapter_list` once the drop runs, so a malformed one gets its own refusal.
+  pub(crate) chapter: Option<String>,
 }
 
 // The drop's flags, its saga named by `--saga` when `chosen` holds it, or else by the last word.
@@ -50,7 +51,7 @@ pub(crate) fn drop_flags(chosen: Option<String>, words: &[&str]) -> Option<DropF
     match *flag {
       "--reason" => found.reason = Some(rest.next()?.to_string()),
       "--run" => found.run = Some(rest.next()?.to_string()),
-      "--chapter" => found.chapter = Some(rest.next()?.parse().ok()?),
+      "--chapter" => found.chapter = Some(rest.next()?.to_string()),
       _ => return None,
     }
   }
@@ -143,7 +144,7 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
     }
     keys::retire_drop_key(name);
     match flags.chapter {
-      Some(chapter) => println!("kept chapter {} of {}", chapter, name),
+      Some(list) => println!("kept {} of {}", chapters_named(&chapter_list(&list, name)?), name),
       None => println!("kept {}", name),
     }
     print::print_lines(print::hint_lines("saga current prints the active step's goal and next step", &[]));
@@ -161,8 +162,8 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
   if store::read_state(name).is_ok() {
     check::check_run(name, flags.run.as_deref())?;
   }
-  if let Some(chapter) = flags.chapter {
-    return drop_chapter(name, chapter, &reason, flags.hash.as_deref());
+  if let Some(list) = flags.chapter {
+    return drop_chapters(name, &chapter_list(&list, name)?, &reason, flags.hash.as_deref());
   }
   let found = discard(name, &reason)?;
   // A key given is always checked, so a stale press never drops a saga that has since become free to drop.
@@ -396,6 +397,42 @@ fn read_only_tree(folder: &Path) -> std::io::Result<()> {
   Ok(())
 }
 
+// The chapters a `--chapter` list names, in rising order with each once: numbers and `<a>-<b>` ranges joined by commas.
+// A range is checked against the chapters `name` holds before it is expanded, so a huge one refuses rather than fills memory.
+pub(crate) fn chapter_list(text: &str, name: &str) -> Result<Vec<usize>, String> {
+  let held = store::load(name).map_or(0, |(saga, _)| saga.entries.iter().filter(|entry| entry.group.is_some()).count());
+  let refused = || String::from("--chapter takes chapter numbers and ranges such as 3,5-7");
+  let number = |word: &str| word.bytes().all(|byte| byte.is_ascii_digit()).then(|| word.parse::<usize>().ok()).flatten().filter(|&found| found > 0);
+  let mut chapters = Vec::new();
+  for item in text.split(',') {
+    match item.split_once('-') {
+      Some((low, high)) => {
+        let (Some(low), Some(high)) = (number(low), number(high)) else { return Err(refused()) };
+        if low >= high {
+          return Err(refused());
+        }
+        if high > held {
+          return Err(format!("{} holds no chapter {}", name, low.max(held + 1)));
+        }
+        chapters.extend(low..=high);
+      }
+      None => chapters.push(number(item).ok_or_else(refused)?),
+    }
+  }
+  chapters.sort_unstable();
+  chapters.dedup();
+  Ok(chapters)
+}
+
+// `chapter 3`, or `chapters 2, 3` for several, as every chapter drop line names them.
+pub(crate) fn chapters_named(numbers: &[usize]) -> String {
+  let listed: Vec<String> = numbers.iter().map(usize::to_string).collect();
+  match numbers {
+    [_] => format!("chapter {}", listed[0]),
+    _ => format!("chapters {}", listed.join(", ")),
+  }
+}
+
 // The entries of chapter `number`, counted as `saga status` prints its `chapter <n>:` lines.
 fn chapter_entries(saga: &Saga, number: usize) -> Option<Vec<usize>> {
   let starts: Vec<usize> = saga.entries.iter().enumerate().filter(|(_, entry)| entry.group.is_some()).map(|(place, _)| place).collect();
@@ -410,41 +447,61 @@ pub(crate) fn chapter_number(saga: &Saga, id: &str) -> Option<usize> {
   Some(saga.entries[..=place].iter().filter(|entry| entry.group.is_some()).count())
 }
 
-// The number of the chapter a waiting chapter drop of `name` names, as the saga file now orders it.
-pub(crate) fn pending_drop_number(name: &str) -> Option<Result<usize, String>> {
-  let id = keys::pending_drop_chapter(name)?;
-  let found = store::load(name).ok().and_then(|(saga, _)| chapter_number(&saga, &id));
-  Some(found.ok_or(format!("the chapter drop request of {} is stale: its chapter is gone from the saga", name)))
+// The numbers of the chapters a waiting chapter drop of `name` names, as the saga file now numbers them, in the order
+// the request was asked in, which its binding follows.
+pub(crate) fn pending_drop_numbers(name: &str) -> Option<Result<Vec<usize>, String>> {
+  let ids = keys::pending_drop_chapters(name)?;
+  let stale = || format!("the chapter drop request of {} is stale: its chapter is gone from the saga", name);
+  let Ok((saga, _)) = store::load(name) else { return Some(Err(stale())) };
+  Some(ids.iter().map(|id| chapter_number(&saga, id).ok_or_else(stale)).collect())
 }
 
-fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> Outcome {
+fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>) -> Outcome {
   let (saga, state) = store::load(name)?;
   outcome::refuse_any(&state)?;
-  let Some(places) = chapter_entries(&saga, number) else {
-    return Err(format!("{} holds no chapter {}", name, number));
+  let mut chapters = Vec::new();
+  // A press binds the chapters in the order they were asked in, so each chapter's work stays tied to its own target
+  // however a move has since renumbered them.
+  let asked = match key {
+    Some(_) => pending_drop_numbers(name).transpose()?.unwrap_or_else(|| numbers.to_vec()),
+    None => numbers.to_vec(),
   };
-  let ids: Vec<String> = places.iter().map(|&place| saga.entries[place].id.clone()).collect();
-  let done = ids.iter().all(|id| progress::is_worked_past(&state, id) && !state.held.iter().any(|held| &held.id == id));
-  if done {
-    return Err(format!("chapter {} of {} is already done", number, name));
+  for &number in &asked {
+    let Some(places) = chapter_entries(&saga, number) else {
+      return Err(format!("{} holds no chapter {}", name, number));
+    };
+    let ids: Vec<String> = places.iter().map(|&place| saga.entries[place].id.clone()).collect();
+    let done = ids.iter().all(|id| progress::is_worked_past(&state, id) && !state.held.iter().any(|held| &held.id == id));
+    if done {
+      return Err(format!("chapter {} of {} is already done", number, name));
+    }
+    chapters.push((number, places, ids));
   }
+  let places: Vec<usize> = chapters.iter().flat_map(|(_, places, _)| places.iter().copied()).collect();
+  let ids: Vec<String> = chapters.iter().flat_map(|(_, _, ids)| ids.iter().cloned()).collect();
   for (place, entry) in saga.entries.iter().enumerate() {
     if places.contains(&place) || !entry.written || progress::is_dropped(&state, &entry.id) {
       continue;
     }
-    if let Some(need) = entry.needs.iter().find(|need| ids.contains(need)) {
-      return Err(format!("entry {} needs {}, which chapter {} holds", entry.id, need, number));
+    for need in &entry.needs {
+      if let Some((number, ..)) = chapters.iter().find(|(_, _, held)| held.contains(need)) {
+        return Err(format!("entry {} needs {}, which chapter {} holds", entry.id, need, number));
+      }
     }
   }
+  let firsts: Vec<String> = chapters.iter().map(|(_, _, ids)| ids[0].clone()).collect();
+  let named = chapters_named(numbers);
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   // The chapter's work binds the drop, never its number, which an add or move before it changes.
   let mut fields = vec![String::from("drop-chapter"), project, String::from(name), state.run.to_string(), String::from(reason), review::config_fingerprint()];
-  // Each entry's work binds it rather than its id, which a reshape stamps on an entry written without one.
-  fields.extend(places.iter().map(|&place| pin::fingerprint(&saga, place, saga.entries[place].count)));
+  // Each entry's work binds it rather than its id, which a reshape stamps on an entry written without one, each chapter's
+  // works in the order its target was asked in.
+  let work = |&place: &usize| pin::fingerprint(&saga, place, saga.entries[place].count);
+  fields.extend(chapters.iter().map(|(_, places, _)| places.iter().map(work).collect::<Vec<_>>().join(" ")));
   let binding = pin::hash_fields(&fields);
   let Some(key) = key else {
-    keys::publish_drop_key(name, &binding, reason, &state.run.to_string(), Some((number, &ids[0])))?;
-    println!("drop of chapter {} of {} waits for the user", number, name);
+    keys::publish_drop_key(name, &binding, reason, &state.run.to_string(), Some((&named, &firsts)))?;
+    println!("drop of {} of {} waits for the user", named, name);
     print::print_lines(print::hint_lines("the user drops it with the window's Drop or keeps it with Keep", &[]));
     return Ok(3);
   };
@@ -458,13 +515,15 @@ fn drop_chapter(name: &str, number: usize, reason: &str, key: Option<&str>) -> O
   let finishing: Vec<usize> = places.iter().copied().filter(|&place| !finished(&saga.entries[place].id)).collect();
   let (dropped, held_steps) = dropping::drop_entries(&saga, state, &ids, reason);
   let (next, published) = keys::publish_new_holds(name, &saga, dropped, before);
-  let mut events = vec![format!("Chapter {} dropped: {}", number, reason)];
+  let mut events: Vec<String> = numbers.iter().map(|number| format!("Chapter {} dropped: {}", number, reason)).collect();
   events.extend(finishing.iter().filter_map(|&place| history::milestone_passed(&saga, place)));
   events.extend(keys::held_events(&held_steps));
   history::record(&events);
   store::write_state(name, &next)?;
   keys::retire_drop_key(name);
-  println!("dropped chapter {} of {}", number, name);
+  for number in numbers {
+    println!("dropped chapter {} of {}", number, name);
+  }
   print::print_lines(print::hint_lines("saga current prints the active step's goal and next step", &[]));
   if !published {
     return Err(String::from(NO_KEY_FOLDER));

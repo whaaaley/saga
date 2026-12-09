@@ -1010,14 +1010,14 @@ impl SagaWindow {
     }
     // A chapter's drop sits inline on the chapter's first step, naming the chapter and why.
     let chapter_drop = match &waiting {
-      Some(Waiting::DropChapter { number, reason }) => status.chapters.iter().find_map(|line| {
-        line.group.as_ref().filter(|group| group.0 == *number)?;
-        Some((*number, line.number, reason.clone()))
+      Some(Waiting::DropChapter { numbers, reason }) => status.chapters.iter().find_map(|line| {
+        line.group.as_ref().filter(|group| numbers.first() == Some(&group.0))?;
+        Some((crate::sign_off::chapters_named(numbers), line.number, reason.clone()))
       }),
       _ => None,
     };
     if let (Some((number, row, reason)), Some(mut taken)) = (&chapter_drop, buttons.take_if(|_| chapter_drop.is_some())) {
-      taken.title = Some(format!("drop chapter {} asked: {}", number, reason));
+      taken.title = Some(format!("drop {} asked: {}", number, reason));
       taken.row = Some(*row);
       rows.push((*row, taken));
     }
@@ -1041,7 +1041,7 @@ impl SagaWindow {
       mark: parse::active_mark(&status, complete),
       failure,
       dropping: reason.is_some(),
-      dropping_chapter: chapter_drop.as_ref().map(|found| found.0),
+      dropping_chapter: chapter_drop.as_ref().map(|found| found.0.clone()),
     };
     // Begin sits beside the WAITING state itself, with no line above the bar.
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));

@@ -50,7 +50,7 @@ pub(crate) enum Waiting {
   // A changed reviewer command alone, its old and new command.
   ChangedConfig { was: String, now: String },
   Drop(String),
-  DropChapter { number: usize, reason: String },
+  DropChapter { numbers: Vec<usize>, reason: String },
   Held { number: usize, goal: String },
   // A check held by its failures, which the user retries or sends back to the agent.
   Failed { number: usize, goal: String },
@@ -101,7 +101,7 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
       let waiting = if let Some(asked) = asked("chapter drop requested: ") {
         let (number, reason) = asked.split_once(": ")?;
         Waiting::DropChapter {
-          number: number.parse().ok()?,
+          numbers: number.split(", ").map(str::parse).collect::<Result<_, _>>().ok()?,
           reason: String::from(reason),
         }
       } else if let Some(reason) = asked("drop requested: ") {
@@ -371,7 +371,7 @@ pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
     Waiting::ChangedConfig { .. } => String::from("CHANGED CONFIG"),
     Waiting::Drop(_) => String::from("DROP SAGA"),
-    Waiting::DropChapter { number, .. } => format!("DROP CHAPTER {}", number),
+    Waiting::DropChapter { numbers, .. } => format!("DROP {}", chapters_named(numbers).to_uppercase()),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
     Waiting::Failed { number, .. } => format!("FAILED STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
@@ -460,6 +460,15 @@ pub(crate) fn request_title(tool: &str) -> String {
   format!("REQUEST FROM {}", tool.to_uppercase())
 }
 
+// `chapter 3`, or `chapters 2, 3` for several, as saga names a chapter drop's chapters.
+pub(crate) fn chapters_named(numbers: &[usize]) -> String {
+  let listed: Vec<String> = numbers.iter().map(usize::to_string).collect();
+  match numbers {
+    [_] => format!("chapter {}", listed.join("")),
+    _ => format!("chapters {}", listed.join(", ")),
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -488,7 +497,7 @@ mod tests {
   #[test]
   fn ctrl_enter_takes_a_drop_before_any_held_row() {
     let drop = SignOffs {
-      target: Some(pair(Waiting::DropChapter { number: 3, reason: String::from("r") })),
+      target: Some(pair(Waiting::DropChapter { numbers: vec![3], reason: String::from("r") })),
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
       agent: None,
     };
@@ -1023,7 +1032,7 @@ mod tests {
 
     let expected = (
       Waiting::DropChapter {
-        number: 3,
+        numbers: vec![3],
         reason: String::from("no longer wanted"),
       },
       fixtures::args(&["decide", "k", "accept"]),

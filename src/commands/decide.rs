@@ -227,7 +227,8 @@ fn act(decision: &Decision) -> Outcome {
     }
     ("restore", answer) => restore::decide_restore(name, hash, answer == "accept"),
     (_, answer) => {
-      let chapter = drop::pending_drop_number(name).transpose()?;
+      let numbers = drop::pending_drop_numbers(name).transpose()?;
+      let chapter = numbers.map(|numbers| numbers.iter().map(usize::to_string).collect::<Vec<_>>().join(","));
       let flags = DropFlags {
         name: String::from(name),
         reason: keys::pending_drop_reason(name),
