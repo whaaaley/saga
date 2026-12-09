@@ -205,6 +205,12 @@ impl Line {
   }
 }
 
+// The requests of a batch the user saw in its dialog, in the batch's order, so one filed after it opened is never
+// pressed unseen.
+pub(crate) fn seen_only(batch: &[Filed], shown: &[String]) -> Vec<Filed> {
+  batch.iter().filter(|filed| shown.contains(&filed.id)).cloned().collect()
+}
+
 // Presses each request of a batch in order, one at a time, stopping at the first press that fails, and returns how many
 // passed.
 // The arguments a press on one request runs, before its own key is added from that request's key file.
@@ -550,6 +556,16 @@ mod tests {
 
     assert!(strip_rows(&before, &[]).iter().any(|row| line.holds(row)));
     assert!(line.holds(&rows[0]), "{:?}", rows);
+  }
+
+  #[test]
+  fn a_batch_presses_only_the_requests_its_dialog_showed() {
+    let shown = vec![String::from("a1"), String::from("a2")];
+    let now = vec![numbered("decide", "changed", "a2"), numbered("decide", "changed", "a3"), numbered("decide", "changed", "a1")];
+
+    let pressed: Vec<String> = seen_only(&now, &shown).iter().map(|filed| filed.id.clone()).collect();
+
+    assert_eq!(pressed, vec!["a2", "a1"]);
   }
 
   #[test]
