@@ -515,7 +515,9 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - Otherwise it exits 0 at once, printing nothing, when no request of the project waits on the user, so it is silent while the agent works.
 - Otherwise it watches the project's decided ledger, prints `waiting for the user's press` on standard output once it watches, and, once a decision not yet reported has finished, prints `the user pressed <answer> on the <kind> request of <saga>` and `hint: saga current --saga <saga> shows what to do next` on standard error, and exits 2; decisions already in the ledger when it started never wake it.
 - It exits 0 after `WAIT_TIMEOUT`, a constant in `src/commands/wait.rs`, with no press, so a forgotten hold leaves no process behind.
-- It takes no arguments; any argument exits 2 with the usage.
+- `saga wait --session <id>` waits the same way while holding the session's lock, `<id>` being the session id the hook reads, of letters, digits and dashes, any other id exiting 2 with `--session takes an id of letters, digits and dashes`; a second `saga wait --session` for the same session in the same project, while the first still waits, exits 0 at once printing nothing, so a session's every `Stop` adds no waiter beside the one already watching and one press wakes the session once.
+- The lock is a file under the project's saga state folder held only while its wait runs, so a session's next wait, once the last one ended, waits as before.
+- It takes no other argument; any other argument exits 2 with the usage.
 
 ### `saga window`
 
@@ -557,7 +559,7 @@ To have an agent see a saga through:
 - A mouse wheel scrolls the list and the band smoothly, a notch gliding to its place rather than jumping, and a trackpad scrolls them as it always does. A notch with Alt held glides `FAST_SCROLL` times as far, a constant in `src/window/components/scroll.rs`, over the same glide, while Shift and the wheel keep scrolling sideways and a trackpad ignores Alt.
 - A sidebar shows the shown saga's agent log, read with `saga status --saga <name> --agent-output` each time the window reads that saga, so a change to `.saga/agents/<saga>.log` shows within `WATCH_SETTLE`, as `.saga/design/sidebar-builder-streaming.png`, `sidebar-reviewer-streaming.png`, `sidebar-last-run-kept.png` and `sidebar-no-agent-yet.png` draw it:
   - the window is two columns: the left holds the tab bar, the header with its progress bar, the requests strip, the step list, the band, the toasts and the status bar, and the sidebar runs the window's whole height beside it, on the panel color `#0C0F11` with a 1px left border in the border color;
-  - its top bar, as tall as the tab bar so its bottom line continues the tab bar's, reads `AGENT OUTPUT` in small capitals at the left and, once an agent has run, a dot and a time at the right: a blue dot and how long the run has gone, as `48s` or `2m 14s`, while the output's second line reads `running`, and a green dot and `ended <n>m ago` once it reads `ended`, both times taken from that line;
+  - its top bar, as tall as the tab bar so its bottom line continues the tab bar's, reads `RUN LOG` in small capitals, since it shows every check, builder and reviewer run, at the left and, once an agent has run, a dot and a time at the right: a blue dot and how long the run has gone, as `48s` or `2m 14s`, while the output's second line reads `running`, and a green dot and `ended <n>m ago` once it reads `ended`, both times taken from that line;
   - under the top bar a row names the agent and the step, `Builder on step <n>` or `Reviewer on step <n>`, with the step's goal under it;
   - under that row the agent's lines run from the sidebar's foot upward, its prose in Inter and its commands, code, diffs and saga's lines in JetBrains Mono, each wrapped to the sidebar's width: a line starting `Read `, `Edit `, `Write ` or `Bash ` in the text color, a verdict line that approves in green, and every other line, the agent's prose and its commands' output, muted; the sidebar keeps the newest line in view as lines arrive, until the user scrolls it up, which holds its place, and scrolling back to the bottom follows the newest line again;
   - a unified diff among the agent's lines is drawn as a diff rather than as prose, by the diff component in `src/window/components/diff.rs`, which every place the window shows a diff uses:
@@ -667,7 +669,7 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
     "Stop": [{
       "hooks": [
         { "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }" },
-        { "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga wait > /dev/null" }
+        { "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga wait --session \"$(jq -r .session_id)\" > /dev/null" }
       ]
     }]
   }
@@ -676,11 +678,11 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
 
 - `SessionStart` runs on startup, resume, and after compaction, and puts the active step and its `next:` line back into the agent's context.
 - `Stop` refuses to let the agent stop while `saga status` exits 1, handing it the active step and its `next:` line as the reason, so the agent keeps working until no saga is in progress or the user interrupts it, and a step the agent cannot pass is held rather than looped on.
-- The second `Stop` command runs in the background with `asyncRewake`: when the agent stops while a request waits on the user, `saga wait` blocks until the user presses, then exits 2, which Claude Code turns into a message that wakes the same session with what the user decided; it never needs to know which session works which saga, since it runs in the session that stopped; its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
-- An agent started in a folder above the project, such as a workspace holding several, finds the project from the session's working directory instead of `$CLAUDE_PROJECT_DIR`, since `saga wait` watches the presses of the project it runs in; this `Stop` entry in the workspace's `.claude/settings.json` walks up from the `cwd` Claude Code passes the hook to the nearest folder holding `.saga/state`, and does nothing outside one:
+- The second `Stop` command runs in the background with `asyncRewake`: when the agent stops while a request waits on the user, `saga wait` blocks until the user presses, then exits 2, which Claude Code turns into a message that wakes the same session with what the user decided; it never needs to know which session works which saga, since it runs in the session that stopped, and `--session` keeps one waiter per session however many times the session stops; its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
+- An agent started in a folder above the project, such as a workspace holding several, finds the project from the session's working directory instead of `$CLAUDE_PROJECT_DIR`, since `saga wait` watches the presses of the project it runs in; this `Stop` entry in the workspace's `.claude/settings.json` walks up to the nearest folder holding `.saga/state` from the folder the session has worked in most, read from the `cwd` lines of its transcript, so a session that stops once inside another project's repository does not watch that project, and does nothing outside one:
 
 ```json
-{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "d=$(jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga wait > /dev/null" }
+{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "input=$(cat); s=$(printf %s \"$input\" | jq -r .session_id); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga wait --session \"$s\" > /dev/null" }
 ```
 - With the `auto_advance` feature on, a `PostToolUse` hook, finding the project from the hook's `cwd` as the workspace wake hook does, advances the agent's own command and file steps as soon as its work passes them, handing what `saga advance` printed to the agent as the hook's feedback:
 
