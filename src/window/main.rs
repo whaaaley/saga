@@ -388,7 +388,7 @@ impl SagaWindow {
     cx.notify();
   }
 
-  // Every sign-off pair the window draws, top to bottom: the requests strip's, then the header's, then each held row's.
+  // Every sign-off pair the window draws, top to bottom: the header's, then the requests strip's, then each held row's.
   fn focus_pairs(&self) -> Vec<(DialogTarget, bool)> {
     let strip: Vec<DialogTarget> = self.shown_strip().iter().map(strip_target).collect();
     let header = self.shown_sign_off().filter(|(_, sign_off)| sign_off::unheld(sign_off)).map(|(_, sign_off)| sign_off.reject.is_some());
@@ -969,7 +969,8 @@ impl SagaWindow {
     rows.collect()
   }
 
-  fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+  // A saga view takes the requests strip under its header; any other view leaves it for the column above.
+  fn body(&self, strip: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
     let (view, failure) = match self.shown_state() {
       Some(Project { view: Some(view), failure, .. }) => (view, failure),
       Some(_) => return div().flex_1().into_any_element(),
@@ -1042,7 +1043,7 @@ impl SagaWindow {
     };
     // Begin sits beside the WAITING state itself, with no line above the bar.
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));
-    saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), area, band::band_view(band, &self.band))
+    saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), strip.take(), area, band::band_view(band, &self.band))
   }
 
   // The shown saga's agent sidebar, following the newest line while it sat at the bottom; a saga showing a refusal or
@@ -1163,9 +1164,9 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &GoToActive, window, cx| this.place_list(true, window, cx)))
         .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)));
     }
-    if let Some(strip) = self.other_requests(cx) {
-      left = left.child(strip);
-    }
+    let mut strip = self.other_requests(cx);
+    let shown_body = self.body(&mut strip, cx);
+    left = left.children(strip);
     self.toasts.expire(std::time::Instant::now());
     let fade = self.toasts.next_fade();
     if let Some(at) = fade.filter(|at| self.toast_wake != Some(*at)) {
@@ -1176,7 +1177,7 @@ impl Render for SagaWindow {
       .detach();
     }
     self.toast_wake = fade;
-    let mut body = div().relative().flex_1().min_h_0().flex().flex_col().child(self.body(cx));
+    let mut body = div().relative().flex_1().min_h_0().flex().flex_col().child(shown_body);
     if !self.toasts.showing.is_empty() {
       body = body.child(self.toast_stack(cx));
     }
