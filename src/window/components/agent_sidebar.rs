@@ -65,7 +65,8 @@ fn printed_line(line: String, quiet: u32) -> AnyElement {
 
 // A round's opening row: its number, a rule across the sidebar and when it started, further below a round before it.
 fn round_row(round: &Round) -> AnyElement {
-  let label = div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(format!("Round {}", round.number));
+  let named = if round.agent.as_deref() == Some("check") { String::from("Check") } else { format!("Round {}", round.number) };
+  let label = div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(named);
   // The rule sits 1px above the box's middle, level with the label's capitals rather than its descenders.
   let rule = div().w_full().h(px(1.)).bg(rgb(LINE));
   let rule = div().flex_1().flex().flex_col().pb(px(2.)).child(rule);
@@ -122,8 +123,8 @@ fn commands_band(commands: &[Command]) -> AnyElement {
 fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let (at, outcome) = round.ended.clone().unwrap_or_default();
   let color = match outcome.as_str() {
-    "approved" => GREEN,
-    "rejected" | "escalated" => RED,
+    "approved" | "check passed" => GREEN,
+    "rejected" | "escalated" | "check failed" | "check timed out" => RED,
     _ => MUTED,
   };
   let named = div().text_color(rgb(TEXT)).child("Result");
@@ -229,6 +230,16 @@ fn round_view(round: Round, into: &mut Log) {
   for item in &round.items {
     match item {
       Item::Agent(line) => text.push(line.clone()),
+      // A check's command takes the band alone and what it printed follows on the sidebar's own background.
+      Item::Commands(commands) if round.agent.as_deref() == Some("check") => {
+        agent_text(std::mem::take(&mut text), into);
+        for command in commands {
+          let (run, printed) = command.lines.split_at(command.lines.len().min(1));
+          into.band(commands_band(&[Command { lines: run.to_vec(), exit: command.exit }]));
+          let printed = printed.iter().map(|line| printed_line(line.clone(), MUTED));
+          into.push(div().px(px(EDGE)).py_2().flex().flex_col().children(printed).into_any_element());
+        }
+      }
       Item::Commands(commands) => {
         agent_text(std::mem::take(&mut text), into);
         into.band(commands_band(commands));

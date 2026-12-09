@@ -13555,6 +13555,8 @@ mod agent_log {
     let started = lines.get(1).and_then(|line| line.strip_prefix("run: started ")).unwrap_or_else(|| panic!("{}", log));
     let ended = lines.last().and_then(|line| line.strip_prefix("run: ended ")).unwrap_or_else(|| panic!("{}", log));
     let (at, outcome) = ended.split_once(' ').unwrap_or_else(|| panic!("{}", log));
+    let (started, agent) = started.split_once(' ').unwrap_or_else(|| panic!("{}", log));
+    assert_eq!(agent, "reviewer", "{}", log);
     assert!(started.parse::<u64>().unwrap() <= at.parse::<u64>().unwrap(), "{}", log);
     assert_eq!(outcome, "approved", "{}", log);
   }
@@ -13647,6 +13649,90 @@ mod agent_log {
 
     assert!(!project.root.join(".saga/agents/built.log").exists());
     assert_eq!(output(&project, "built").text, "");
+  }
+
+  const THEN: &str = "\n\n[[step]]\ngoal = \"Then\"\ncheck = { gate = \"command_succeed\", run = \"false\" }\n";
+
+  fn checked(check: &str) -> Project {
+    started(&format!("version = 1\nname = \"Checked\"\n\n[[step]]\ngoal = \"Pass it\"\ncheck = {}{}", check, THEN), "checked")
+  }
+
+  #[test]
+  fn a_passing_command_check_is_logged_as_a_check_run_with_its_command_and_lines() {
+    let project = checked(r#"{ gate = "command_succeed", run = "echo checking; echo noted >&2" }"#);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let run = output(&project, "checked");
+
+    assert!(run.text.starts_with("check step 1: Pass it\nended "), "{}", run.text);
+    assert_eq!(ended(&run.text).2, "check passed", "{}", run.text);
+    assert!(run.text.contains("tool: echo checking; echo noted >&2\n"), "{}", run.text);
+    assert!(run.text.contains("tool+ checking\n"), "{}", run.text);
+    assert!(run.text.contains("tool+ noted\n"), "{}", run.text);
+    assert!(!run.text.contains("tool exit"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_running_check_reads_as_running_with_the_lines_printed_so_far() {
+    let saga = env!("CARGO_BIN_EXE_saga");
+    // The check waits, up to five seconds, until its line reaches the log before reading it back.
+    let ready = "for i in $(seq 100); do grep -Fxq 'tool+ first line' .saga/agents/checked.log 2>/dev/null && break; sleep 0.05; done";
+    let run = format!("echo first line; {}; '{}' status --saga checked --agent-output > mid.txt", ready, saga);
+    let project = checked(&format!("{{ gate = \"command_succeed\", run = {} }}", serde_json::to_string(&run).unwrap()));
+
+    project.saga(&["advance"]);
+
+    let mid = project.read("mid.txt");
+    assert!(mid.starts_with("check step 1: Pass it\nrunning "), "{}", mid);
+    assert!(mid.contains("tool+ first line\n"), "{}", mid);
+  }
+
+  #[test]
+  fn a_failing_command_check_logs_its_exit_code_and_a_failed_outcome() {
+    let project = checked(r#"{ gate = "command_succeed", run = "echo broke; exit 3" }"#);
+    assert_eq!(project.saga(&["advance"]).code, 1);
+
+    let run = output(&project, "checked");
+
+    assert_eq!(ended(&run.text).2, "check failed", "{}", run.text);
+    assert!(run.text.contains("tool+ broke\ntool exit 3\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_check_with_output_logs_its_output_but_keeps_it_off_the_terminal() {
+    let project = checked(r#"{ gate = "command_succeed", run = "echo secretish", output = "secretish" }"#);
+
+    let advanced = project.saga(&["advance"]);
+
+    assert!(!advanced.text.contains("secretish"), "{}", advanced.text);
+    assert!(output(&project, "checked").text.contains("tool+ secretish\n"));
+  }
+
+  #[test]
+  fn a_file_check_logs_nothing() {
+    let project = checked(r#"{ gate = "file_exists", path = "done.txt" }"#);
+    project.write("done.txt", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    assert_eq!(output(&project, "checked").text, "");
+  }
+
+  #[test]
+  fn a_check_after_a_builder_writes_into_the_builder_s_round() {
+    let project = built("cat > /dev/null; echo building; touch done.txt");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let run = output(&project, "built");
+
+    let log = project.read(".saga/agents/built.log");
+
+    assert_eq!(log.matches("run: started ").count(), 1, "{}", log);
+    assert_eq!(log.matches("run: ended ").count(), 1, "{}", log);
+    let check = log.find("tool: test -f done.txt\n").unwrap_or(usize::MAX);
+    assert!(log.find("building\n").is_some_and(|at| at < check), "{}", log);
+    assert!(log.find("run: ended ").is_some_and(|at| check < at), "{}", log);
+    assert!(run.text.starts_with("builder step 1: Write the file\nended "), "{}", run.text);
+    assert_eq!(ended(&run.text).2, "check passed", "{}", run.text);
   }
 }
 
