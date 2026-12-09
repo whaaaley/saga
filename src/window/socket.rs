@@ -179,7 +179,57 @@ pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Opt
 pub(crate) struct StripRow {
   pub(crate) project: PathBuf,
   pub(crate) filed: Filed,
+  pub(crate) requests: Vec<Filed>,
   pub(crate) labels: (&'static str, &'static str),
+}
+
+// One strip line's identity, its project, tool and kind, which stays while the requests on it are answered one by one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Line {
+  project: PathBuf,
+  tool: String,
+  kind: String,
+}
+
+impl Line {
+  pub(crate) fn of(project: &Path, filed: &Filed) -> Line {
+    Line {
+      project: project.to_path_buf(),
+      tool: filed.tool.clone(),
+      kind: filed.kind.clone(),
+    }
+  }
+
+  pub(crate) fn holds(&self, row: &StripRow) -> bool {
+    row.project == self.project && row.filed.tool == self.tool && row.filed.kind == self.kind
+  }
+}
+
+// Presses each request of a batch in order, one at a time, stopping at the first press that fails, and returns how many
+// passed.
+// The arguments a press on one request runs, before its own key is added from that request's key file.
+pub(crate) fn decide_command(filed: &Filed, accept: bool) -> Vec<String> {
+  let answer = if accept { "accept" } else { "reject" };
+  vec![String::from("decide"), filed.id.clone(), String::from(answer)]
+}
+
+pub(crate) fn run_batch<T>(batch: &[T], mut press: impl FnMut(&T) -> bool) -> usize {
+  batch.iter().take_while(|item| press(item)).count()
+}
+
+// Each press of a batch as it runs: its request, its command with that request's own key, and the window code issued for
+// that request alone, or none when any request's key cannot be read, so no batch runs part-keyed.
+pub(crate) fn batch_presses(home: &Path, project: &Path, batch: &[Filed], accept: bool, detection: &mut crate::detection::Detection) -> Option<Vec<(Filed, Vec<String>, String)>> {
+  let mut keyed = Vec::new();
+  for filed in batch {
+    keyed.push((filed, with_key_under(home, project, &filed.tool, decide_command(filed, accept))?));
+  }
+  let mut presses = Vec::new();
+  for (filed, command) in keyed {
+    let code = format!("{}\n", detection.issue(&filed.tool, &filed.id));
+    presses.push((filed.clone(), command, code));
+  }
+  Some(presses)
 }
 
 // The strip's rows: every other tool's request in every watched project, then saga's drop request of each saga with no
@@ -193,10 +243,20 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) 
       let row = |labels| StripRow {
         project: project.clone(),
         filed: request.clone(),
+        requests: vec![request.clone()],
         labels,
       };
       if request.tool != "saga" {
-        others.push(row(("Reject", "Accept")));
+        // A request joins the line of the first like request of its project, so a run of like requests folds into one.
+        let matches = |other: &&mut StripRow| &other.project == project && other.filed.tool == request.tool && other.filed.kind == request.kind;
+        let like = others.iter_mut().find(matches);
+        match like {
+          Some(line) => {
+            line.requests.push(request.clone());
+            line.labels = ("Reject all", "Accept all");
+          }
+          None => others.push(row(("Reject", "Accept"))),
+        }
       } else if request.tool == "saga" && request.kind == "drop" && !has_tab(project, &request.saga) && started(project, &request.saga) {
         drops.push(row(("Keep", "Drop")));
       } else if request.tool == "saga" && request.kind == "restore" && !started(project, &request.saga) {
@@ -225,8 +285,13 @@ pub(crate) fn request_folder(home: &Path, project: &Path, tool: &str) -> PathBuf
 
 // A pressed `decide` with its request's key added, read from the key file only now so no key sits in what a poll shows.
 pub(crate) fn with_key(project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
+  with_key_under(&state_home()?, project, tool, command)
+}
+
+// The same, reading the key under a given state folder.
+pub(crate) fn with_key_under(home: &Path, project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
   let ["decide", id, ..] = command.iter().map(String::as_str).collect::<Vec<_>>()[..] else { return Some(command) };
-  let folder = request_folder(&state_home()?, project, tool);
+  let folder = request_folder(home, project, tool);
   let key = fs::read_to_string(folder.join(format!("{}.key", id))).ok()?;
   let mut keyed = command.clone();
   keyed.extend([String::from("--key"), key.trim().to_string()]);
@@ -369,6 +434,7 @@ mod tests {
     let expected = StripRow {
       project,
       filed: filed("saga", "drop", "old"),
+      requests: vec![filed("saga", "drop", "old")],
       labels: ("Keep", "Drop"),
     };
     assert_eq!(rows, vec![expected]);
@@ -417,6 +483,103 @@ mod tests {
     let rows = strip_rows(&requests, &[tab("/a", "open"), tab("/a", "shut")]);
 
     assert!(rows.is_empty(), "{:?}", rows);
+  }
+
+  fn numbered(tool: &str, kind: &str, id: &str) -> Filed {
+    Filed {
+      id: String::from(id),
+      ..filed(tool, kind, "")
+    }
+  }
+
+  #[test]
+  fn two_requests_of_one_tool_and_kind_fold_into_one_line_with_accept_all() {
+    let requests = vec![(PathBuf::from("/a"), vec![numbered("decide", "changed", "a1"), numbered("decide", "changed", "a2")])];
+
+    let rows = strip_rows(&requests, &[]);
+
+    assert_eq!(rows.len(), 1, "{:?}", rows);
+    assert_eq!(rows[0].labels, ("Reject all", "Accept all"));
+    let ids: Vec<&str> = rows[0].requests.iter().map(|filed| filed.id.as_str()).collect();
+    assert_eq!(ids, vec!["a1", "a2"]);
+  }
+
+  #[test]
+  fn a_tool_and_kind_with_one_request_keeps_its_own_line() {
+    let requests = vec![(PathBuf::from("/a"), vec![numbered("decide", "changed", "a1"), numbered("decide", "unpinned", "a2")])];
+
+    let rows = strip_rows(&requests, &[]);
+
+    let labels: Vec<(&str, &str)> = rows.iter().map(|row| row.labels).collect();
+    assert_eq!(labels, vec![("Reject", "Accept"), ("Reject", "Accept")]);
+  }
+
+  #[test]
+  fn like_requests_of_two_projects_fold_apart() {
+    let a = vec![numbered("decide", "changed", "a1"), numbered("decide", "changed", "a2")];
+    let b = vec![numbered("decide", "changed", "b1"), numbered("decide", "changed", "b2")];
+    let requests = vec![(PathBuf::from("/a"), a), (PathBuf::from("/b"), b)];
+
+    let rows = strip_rows(&requests, &[]);
+
+    let groups: Vec<(PathBuf, Vec<&str>)> = rows.iter().map(|row| (row.project.clone(), row.requests.iter().map(|filed| filed.id.as_str()).collect())).collect();
+    assert_eq!(groups, vec![(PathBuf::from("/a"), vec!["a1", "a2"]), (PathBuf::from("/b"), vec!["b1", "b2"])]);
+  }
+
+  #[test]
+  fn a_batch_presses_each_request_in_order_and_stops_at_the_first_failure() {
+    let batch = ["a1", "a2", "a3"];
+    let mut pressed = Vec::new();
+
+    let done = run_batch(&batch, |id| {
+      pressed.push(*id);
+      *id != "a2"
+    });
+
+    assert_eq!(pressed, vec!["a1", "a2"]);
+    assert_eq!(done, 1);
+  }
+
+  #[test]
+  fn a_running_batch_keeps_its_line_once_its_first_request_is_answered() {
+    let before = vec![(PathBuf::from("/a"), vec![numbered("decide", "changed", "a1"), numbered("decide", "changed", "a2"), numbered("decide", "changed", "a3")])];
+    let line = Line::of(Path::new("/a"), &numbered("decide", "changed", "a1"));
+    let after = vec![(PathBuf::from("/a"), vec![numbered("decide", "changed", "a2"), numbered("decide", "changed", "a3")])];
+
+    let rows = strip_rows(&after, &[]);
+
+    assert!(strip_rows(&before, &[]).iter().any(|row| line.holds(row)));
+    assert!(line.holds(&rows[0]), "{:?}", rows);
+  }
+
+  #[test]
+  fn each_press_of_a_batch_carries_its_own_requests_key_and_window_code() {
+    let home = fixtures::socket_folder("batch-keys");
+    let folder = home.join("saga/unlock/work/demo/decide");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (id, key) in [("a1", "11"), ("a2", "22")] {
+      std::fs::write(folder.join(format!("{}.key", id)), format!("{}\n", key)).unwrap();
+    }
+    let batch = vec![numbered("decide", "changed", "a1"), numbered("decide", "changed", "a2")];
+    let mut detection = crate::detection::Detection::default();
+
+    let presses = batch_presses(&home, Path::new("/work/demo"), &batch, true, &mut detection);
+    let _ = std::fs::remove_dir_all(&home);
+
+    let presses = presses.expect("every key is readable");
+    let commands: Vec<Vec<String>> = presses.iter().map(|(_, command, _)| command.clone()).collect();
+    let keyed = |id: &str, key: &str| ["decide", id, "accept", "--key", key].map(String::from).to_vec();
+    assert_eq!(commands, vec![keyed("a1", "11"), keyed("a2", "22")]);
+    let decided = |id: &str, code: &str| crate::detection::Decided {
+      project: PathBuf::from("/work/demo"),
+      tool: String::from("decide"),
+      id: String::from(id),
+      answer: String::from("accept"),
+      window: String::from(code.trim()),
+    };
+    let records: Vec<crate::detection::Decided> = presses.iter().map(|(filed, _, code)| decided(&filed.id, code)).collect();
+    assert!(detection.review(&records).is_empty(), "each code vouches for its own request");
+    assert_ne!(presses[0].2, presses[1].2);
   }
 
   #[test]

@@ -85,6 +85,8 @@ pub struct Fact {
 pub struct SignOffDialog {
   pub title: String,
   pub lines: Vec<String>,
+  // The requests a folded line answers together, muted and scrolling under its summary.
+  pub listed: Vec<String>,
   // The held step under a chapter's label, muted.
   pub note: Option<String>,
   pub facts: Vec<Fact>,
@@ -110,7 +112,8 @@ fn ringed(focused: bool, accent: u32, shown: AnyElement) -> AnyElement {
 pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let title = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
   let note = shown.note.map(|note| div().text_color(rgb(MUTED)).child(note));
-  let waiting = div().flex().flex_col().gap(px(6.)).child(title).child(dialog_lines(shown.lines)).children(note);
+  let listed = (!shown.listed.is_empty()).then(|| listed_lines(shown.listed));
+  let waiting = div().flex().flex_col().gap(px(6.)).child(title).child(dialog_lines(shown.lines)).children(listed).children(note);
   let facts = (!shown.facts.is_empty()).then(|| facts_table(shown.facts));
   let mut row = div().flex().gap_2().child(ringed(shown.accept_focused, shown.buttons.accent, button(true, true, &shown.buttons)));
   if shown.buttons.rejectable {
@@ -126,6 +129,11 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
 // The tallest the dialog's lines grow before they scroll, so a request with hundreds of detail lines keeps the buttons
 // in the window.
 const LINES_HEIGHT: f32 = 320.;
+
+fn listed_lines(lines: Vec<String>) -> AnyElement {
+  let shown = lines.into_iter().map(|line| div().text_color(rgb(MUTED)).child(line));
+  div().id("dialog-listed").flex().flex_col().gap(px(4.)).max_h(px(LINES_HEIGHT)).overflow_y_scroll().children(shown).into_any_element()
+}
 
 fn dialog_lines(lines: Vec<String>) -> AnyElement {
   let shown = lines.into_iter().map(|line| div().text_color(rgb(TEXT)).child(line));
