@@ -194,9 +194,12 @@ pub(crate) fn focus_moved(focus: Focus, rejectable: bool) -> Focus {
 pub(crate) fn button_failure(run: &Run) -> Option<String> {
   match run {
     Run::Exited { code: 0, .. } => None,
+    // saga warns on stderr and prints its outcome on stdout, so the first line of either that is no warning names the
+    // failure, and only a press that printed nothing else shows its first line as it was.
     Run::Exited { stdout, stderr, .. } => {
-      let said = if stderr.trim().is_empty() { stdout } else { stderr };
-      Some(said.lines().next().unwrap_or_default().to_string())
+      let lines = || stderr.lines().chain(stdout.lines()).filter(|line| !line.trim().is_empty());
+      let failure = lines().find(|line| !line.starts_with("warning: ")).or_else(|| lines().next());
+      Some(failure.unwrap_or_default().to_string())
     }
     Run::Failed(reason) => Some(reason.clone()),
     Run::NotFound => Some(String::from("saga not found")),
@@ -1223,6 +1226,39 @@ mod tests {
       reject: None,
     };
     assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn a_failed_press_names_the_failure_past_any_warning_lines() {
+    let run = Run::Exited {
+      code: 1,
+      stdout: String::new(),
+      stderr: String::from("warning: registry not updated\nnot yet: check failed\n"),
+    };
+
+    assert_eq!(button_failure(&run), Some(String::from("not yet: check failed")));
+  }
+
+  #[test]
+  fn a_failed_press_with_only_warnings_on_stderr_names_its_failure_on_stdout() {
+    let run = Run::Exited {
+      code: 1,
+      stdout: String::from("not yet: check failed\n"),
+      stderr: String::from("warning: registry not updated\n"),
+    };
+
+    assert_eq!(button_failure(&run), Some(String::from("not yet: check failed")));
+  }
+
+  #[test]
+  fn a_failed_press_that_printed_only_warnings_names_the_first() {
+    let run = Run::Exited {
+      code: 1,
+      stdout: String::new(),
+      stderr: String::from("warning: a\nwarning: b\n"),
+    };
+
+    assert_eq!(button_failure(&run), Some(String::from("warning: a")));
   }
 
   #[test]
