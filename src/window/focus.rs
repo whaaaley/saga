@@ -3,13 +3,11 @@ use crate::sign_off::DialogTarget;
 // A button the Tab ring can land on: the target its pair signs off, and whether it is the pair's accept.
 pub(crate) type Ringed = (DialogTarget, bool);
 
-// The window's sign-off pairs top to bottom, each with whether it can be refused: the requests strip's above the list,
-// then the header's, then each held row's in list order.
+// The window's sign-off pairs top to bottom, each with whether it can be refused: the header's, then the requests
+// strip's under it, then each held row's in list order.
 pub(crate) fn drawn_pairs(strip: &[DialogTarget], header: Option<bool>, rows: &[(usize, bool)]) -> Vec<(DialogTarget, bool)> {
-  let mut pairs: Vec<(DialogTarget, bool)> = strip.iter().map(|target| (target.clone(), true)).collect();
-  if let Some(rejectable) = header {
-    pairs.push((DialogTarget::Header, rejectable));
-  }
+  let mut pairs: Vec<(DialogTarget, bool)> = header.map(|rejectable| (DialogTarget::Header, rejectable)).into_iter().collect();
+  pairs.extend(strip.iter().map(|target| (target.clone(), true)));
   pairs.extend(rows.iter().map(|(number, rejectable)| (DialogTarget::Row(*number), *rejectable)));
   pairs
 }
@@ -72,13 +70,13 @@ mod tests {
   }
 
   #[test]
-  fn the_pairs_run_from_the_requests_strip_through_the_header_to_the_held_rows() {
+  fn the_pairs_run_from_the_header_through_the_requests_strip_to_the_held_rows() {
     let request = DialogTarget::Request {
       project: PathBuf::from("/p"),
       tool: String::from("parity"),
       id: String::from("a1"),
     };
-    let expected = vec![(request.clone(), true), (DialogTarget::Header, false), (DialogTarget::Row(4), true), (DialogTarget::Row(9), false)];
+    let expected = vec![(DialogTarget::Header, false), (request.clone(), true), (DialogTarget::Row(4), true), (DialogTarget::Row(9), false)];
 
     assert_eq!(drawn_pairs(&[request], Some(false), &[(4, true), (9, false)]), expected);
   }
