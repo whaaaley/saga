@@ -39,8 +39,9 @@ impl Launched {
 
 // A command check's runner: a shell leading its own process group that runs the check only on reading the line `go`,
 // exiting without running it at end of file, as when saga dies before releasing it,
-// with SAGA_CHECK set so the check cannot change a saga, and SAGA_STATE naming the work checkpoint.
-pub(crate) fn launch(check: &Check, checkpoint: &str) -> Result<Launched, String> {
+// with SAGA_CHECK set so the check cannot change a saga, and SAGA_STATE naming the work checkpoint; a quiet runner
+// prints nothing, so a hook's failed check adds nothing to the agent's context.
+pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> Result<Launched, String> {
   use std::os::unix::process::CommandExt;
   let (Check::Command { run, output } | Check::Build { run, output }) = check else {
     return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
@@ -50,6 +51,11 @@ pub(crate) fn launch(check: &Check, checkpoint: &str) -> Result<Launched, String
   command.env("SAGA_CHECK", "1").env("SAGA_STATE", checkpoint);
   if output.is_some() {
     command.stdout(Stdio::piped());
+  } else if quiet {
+    command.stdout(Stdio::null());
+  }
+  if quiet {
+    command.stderr(Stdio::null());
   }
   let child = command.spawn().map_err(|error| format!("could not start the runner for `{}`: {}", run, error))?;
   Ok(Launched::Command { child })

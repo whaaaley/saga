@@ -1,4 +1,4 @@
-use crate::commands::{accept, advance, current, decide, decline, init, list, registry, resolve, shape, start, status, verify, wait, window};
+use crate::commands::{accept, advance, auto_advance, current, decide, decline, init, list, registry, resolve, shape, start, status, verify, wait, window};
 use crate::format::lint;
 use crate::gates::outcome::Answer;
 use crate::gates::{drop, keys, restore, review};
@@ -13,6 +13,7 @@ use std::process::exit;
 mod commands {
   pub(crate) mod accept;
   pub(crate) mod advance;
+  pub(crate) mod auto_advance;
   pub(crate) mod current;
   pub(crate) mod decide;
   pub(crate) mod decline;
@@ -71,7 +72,7 @@ mod state {
   pub(crate) mod types;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--context <text>] | review [--saga <name>] [--context <text>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | verify-run | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--context <text> | --auto] | review [--saga <name>] [--context <text>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait | verify-run | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -160,6 +161,7 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["decide", id, answer, "--key", key] if bare => decide::decide(id, answer, key),
     ["current"] => current::current(chosen),
     ["advance"] => advance::advance(chosen, None, None),
+    ["advance", "--auto"] => auto_advance::auto_advance(chosen),
     ["advance", "--context", context] => advance::advance(chosen, None, Some(context)),
     ["review"] => review::review(chosen, None, None),
     ["review", "--context", context] => review::review(chosen, None, Some(context)),

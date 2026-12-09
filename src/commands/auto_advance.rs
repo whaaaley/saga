@@ -1,0 +1,64 @@
+use crate::Outcome;
+use crate::commands::{advance, shape};
+use crate::features;
+use crate::format::saga::Check;
+use crate::gates::outcome::Answer;
+use crate::gates::{check, keys, outcome};
+use crate::progression::progress;
+use crate::state::types::{Gate, State};
+use crate::state::{runners, store};
+
+// `saga advance --auto`, as a harness hook runs it after each tool call: each in-progress saga, or the one `--saga`
+// names, whose active step is the agent's own command or file step and whose check passes now advances as
+// `saga advance` does, and every other case prints nothing, so a failed check counts nothing toward a hold.
+pub(crate) fn auto_advance(chosen: Option<String>) -> Outcome {
+  if !features::enabled(features::AUTO_ADVANCE)? {
+    return Ok(0);
+  }
+  let names = match chosen {
+    Some(name) => vec![shape::pick(Some(name))?.unwrap_or_default()],
+    None => store::started()?,
+  };
+  let named = names.into_iter().filter(|name| !name.is_empty());
+  for name in named {
+    advance_quietly(&name)?;
+  }
+  Ok(0)
+}
+
+// Runs the active step's check once, quietly, in an attempt issued under the store lock as `saga advance` issues one;
+// a pass settles it as `saga advance` does, and anything else withdraws the attempt, recording no failure.
+fn advance_quietly(name: &str) -> Outcome {
+  let guard = store::lock()?;
+  let Ok((saga, loaded)) = store::load(name) else { return Ok(0) };
+  let Ok(state) = outcome::select(&saga, loaded, None) else { return Ok(0) };
+  if !eligible(&saga.chapter[state.at].check, saga.chapter[state.at].by_user, &state) {
+    return Ok(0);
+  }
+  let check = saga.chapter[state.at].check.clone();
+  let target = advance::target_of(&saga, &state);
+  let advanced = target.entry.clone();
+  let (id, launched, _) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
+  drop(guard);
+  let pid = launched.pid();
+  let answer = check::run_runner(launched, &check);
+
+  let guard = store::lock()?;
+  if matches!(answer, Answer::Approve) {
+    return advance::settle(guard, name, &id, pid, answer, &advanced);
+  }
+  if let Some(pid) = pid {
+    runners::forget_runner(&guard, name, pid);
+  }
+  let stored = store::read_state(name)?;
+  store::write_state(name, &progress::without_attempt(stored, &keys::hash_key(&id)))?;
+  Ok(0)
+}
+
+// Whether a tool call may advance the step: a command or file check of the agent's own, outside any fix loop, with no
+// finding open and no attempt running.
+fn eligible(gate: &Check, by_user: bool, state: &State) -> bool {
+  let open = state.findings.iter().any(|finding| !finding.closed());
+  let agent_check = matches!(gate, Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. });
+  agent_check && !by_user && !state.complete && state.fixing.is_none() && !open && state.running.is_none() && state.entry.is_some()
+}

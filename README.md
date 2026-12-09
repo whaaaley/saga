@@ -156,8 +156,11 @@ An agent builder gate is an `agent_build` step, `check = { gate = "agent_build",
 - `saga.features` in the tools config turns each optional feature on or off outright, as `"features": { "builder": false }`, and each feature's code sits in its own module behind one switch point, so a feature turned off runs none of its code.
 - `builder`, on by default, turns on the agent builder gate: on, `saga advance` hands an `agent_build` step to the `agent_build` command as above; off, the working agent writes the step itself and `saga advance` runs only its check, as on a `command_succeed` step, so a saga written with `agent_build` steps runs either way without an edit.
 - With `builder` off, an `agent_build` step reads in `saga current` as a command step does, `next: work toward the goal, then run saga advance`, `saga advance` needs no `agent_build` command set, and `saga advance --context` on it exits 2 with `step <n> starts no agent, so --context reaches no one`.
-- A feature name saga does not know exits 2 at any command reading the tools config with `unknown feature <name> in <path>; known: builder, sidebar`, and a value other than `true` or `false` with `feature <name> in <path> takes true or false`.
+- A feature name saga does not know exits 2 at any command reading the tools config with `unknown feature <name> in <path>; known: auto_advance, builder, sidebar`, and a value other than `true` or `false` with `feature <name> in <path> takes true or false`.
 - `sidebar`, on by default, turns on the window's agent output sidebar, its toggle and Ctrl+B; off, `saga status --saga <name> --agent-output` prints the one line `sidebar off` and exits 0 without reading the agent log, and the window shows that project's sagas with no sidebar, no toggle, and Ctrl+B doing nothing.
+- `auto_advance`, off by default, turns on `saga advance --auto`, which a harness hook runs after each tool call so the agent never runs `saga advance` by hand on a step its own work passes: for each started saga in progress, or the one `--saga` names, whose active step is a `command_succeed` step, with or without `output`, or a `file_exists` or `file_updated` step, it runs that step's check and, when the check passes, advances exactly as `saga advance` does, printing what `saga advance` prints.
+- `saga advance --auto` prints nothing and exits 0 when the feature is off, when no saga is in progress, when the active step is any other gate, as an agent review, an agent build or a user step, whose check a tool call must never start, and when the check fails, which counts no failed advance toward the round cap, so a step is never held for checks the agent did not ask for.
+- `saga advance --auto` takes no `--context` and no `--chapter`, each exiting 2 with the usage.
 - Features are outside every pin, as `agent_build` is, since none decides a pass, so changing one needs no accept.
 
 A user gate is a `user_review` step, `check = { gate = "user_review" }`, and every step saga holds becomes one, whatever held it: the user's Accept or Reject in the window runs the unlock with a key only the window can read.
@@ -674,6 +677,14 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
 
 ```json
 { "type": "command", "asyncRewake": true, "timeout": 43200, "command": "d=$(jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga wait > /dev/null" }
+```
+- With the `auto_advance` feature on, a `PostToolUse` hook, finding the project from the hook's `cwd` as the workspace wake hook does, advances the agent's own command and file steps as soon as its work passes them, handing what `saga advance` printed to the agent as the hook's feedback:
+
+```json
+"PostToolUse": [{
+  "matcher": "Bash|Edit|Write",
+  "hooks": [{ "type": "command", "command": "d=$(jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" || exit 0; out=$(saga advance --auto 2>&1); [ -z \"$out\" ] || { echo \"$out\" >&2; exit 2; }" }]
+}]
 ```
 - On an agent review gate the `Stop` hook keeps the agent working, through any fixes after a rejected review and then asking for review again, until its reviewer approves or the step is held after the round cap failed advances, and a user gate is held at once, so the hook never waits on the user.
 

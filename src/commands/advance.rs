@@ -1,12 +1,12 @@
 use crate::Outcome;
 use crate::commands::{current, shape};
-use crate::format::saga::Check;
+use crate::format::saga::{Check, Saga};
 use crate::gates::keys::NO_KEY_FOLDER;
-use crate::gates::outcome::{Target, Unlocked};
+use crate::gates::outcome::{Answer, Target, Unlocked};
 use crate::gates::{agent_context, build, check, keys, outcome, review};
 use crate::output::{print, warn};
 use crate::progression::progress;
-use crate::state::types::Gate;
+use crate::state::types::{Gate, State};
 use crate::state::{history, runners, store};
 use crate::trust::pin;
 
@@ -64,28 +64,37 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     Some(index) => &chapter.steps[index],
     None => chapter,
   };
-  let target = Target {
-    entry: state.entry.clone().unwrap_or_default(),
-    inner: state.inner.unwrap_or_default(),
-    fixing: state.fixing,
-    work: state.worked.clone().unwrap_or_default(),
-    whole: pin::entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
-  };
+  let target = target_of(&saga, &state);
   let advanced = target.entry.clone();
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
-  let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None)?;
+  let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None, false)?;
   drop(guard);
   let pid = launched.pid();
   let answer = match prepared {
     Some(prepared) => build::build_then_check(prepared, &name, &id, launched, &working.check)?,
     None => check::run_runner(launched, &working.check),
   };
+  settle(store::lock()?, &name, &id, pid, answer, &advanced)
+}
 
-  let guard = store::lock()?;
+// The step a check's attempt was issued for, taken from the state the attempt is issued from.
+pub(crate) fn target_of(saga: &Saga, state: &State) -> Target {
+  Target {
+    entry: state.entry.clone().unwrap_or_default(),
+    inner: state.inner.unwrap_or_default(),
+    fixing: state.fixing,
+    work: state.worked.clone().unwrap_or_default(),
+    whole: pin::entry_whole(saga, &state.entry.clone().unwrap_or_default()),
+  }
+}
+
+// Applies a finished check's answer to its attempt under `guard` and prints what the advance did.
+pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answer, advanced: &str) -> Outcome {
+  let name = String::from(name);
   if let Some(pid) = pid {
     runners::forget_runner(&guard, &name, pid);
   }
-  let Unlocked::Applied { receipt, .. } = keys::unlock_key(&guard, &id, answer)? else {
+  let Unlocked::Applied { receipt, .. } = keys::unlock_key(&guard, id, answer)? else {
     return Err(String::from("the check's key opened no gate"));
   };
   outcome::acknowledge(&name, &receipt)?;
@@ -99,7 +108,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
   }
   // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
   match store::load(&name) {
-    Ok((fresh, after)) if receipt.waiter == 1 => print::print_guide(&fresh, &progress::focus(&fresh, after, &advanced), &name)?,
+    Ok((fresh, after)) if receipt.waiter == 1 => print::print_guide(&fresh, &progress::focus(&fresh, after, advanced), &name)?,
     Ok((fresh, after)) => print::print_saga(&fresh, &after, &name)?,
     Err(problem) => warn::warn(problem),
   }
