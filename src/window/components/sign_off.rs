@@ -3,7 +3,9 @@
 
 use crate::components::dialog;
 use crate::components::dialog::DIALOG_WIDTH;
-use crate::style::{BACKGROUND, LINE, MUTED, RED, TEXT};
+use crate::components::fade;
+use crate::components::fade::Fill;
+use crate::style::{BACKGROUND, LINE, MUTED, PANEL, RED, TEXT};
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
 use std::rc::Rc;
 
@@ -69,9 +71,23 @@ pub fn band_buttons(buttons: &SignOffButtons) -> AnyElement {
   row.children(buttons.rejectable.then(|| button(false, false, buttons))).into_any_element()
 }
 
+// Opens what a fact row names, as its screenshot or design.
+pub type Open = Rc<dyn Fn(&mut Window, &mut App)>;
+
+// One row of a chapter sign-off's facts, its value in `color` and opened on a click when `open` is set.
+pub struct Fact {
+  pub key: &'static str,
+  pub value: String,
+  pub color: u32,
+  pub open: Option<Open>,
+}
+
 pub struct SignOffDialog {
   pub title: String,
   pub lines: Vec<String>,
+  // The held step under a chapter's label, muted.
+  pub note: Option<String>,
+  pub facts: Vec<Fact>,
   // Whether Enter runs Accept rather than Reject.
   pub accept_focused: bool,
   pub buttons: SignOffButtons,
@@ -94,11 +110,35 @@ fn ringed(focused: bool, accent: u32, shown: AnyElement) -> AnyElement {
 pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let title = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
   let lines = shown.lines.into_iter().map(|line| div().text_color(rgb(TEXT)).child(line));
-  let waiting = div().flex().flex_col().gap(px(6.)).child(title).children(lines);
+  let note = shown.note.map(|note| div().text_color(rgb(MUTED)).child(note));
+  let waiting = div().flex().flex_col().gap(px(6.)).child(title).children(lines).children(note);
+  let facts = (!shown.facts.is_empty()).then(|| facts_table(shown.facts));
   let mut row = div().flex().gap_2().child(ringed(shown.accept_focused, shown.buttons.accent, button(true, true, &shown.buttons)));
   if shown.buttons.rejectable {
     row = row.child(ringed(!shown.accept_focused, shown.buttons.accent, button(false, true, &shown.buttons)));
   }
   let hint = div().flex().justify_center().text_size(px(12.)).text_color(rgb(MUTED)).child(shown.hint);
-  dialog::dialog("sign-off", DIALOG_WIDTH, vec![waiting.into_any_element(), row.into_any_element(), hint.into_any_element()])
+  let mut content = vec![waiting.into_any_element()];
+  content.extend(facts);
+  content.extend([row.into_any_element(), hint.into_any_element()]);
+  dialog::dialog("sign-off", DIALOG_WIDTH, content)
+}
+
+// The card's inset, which the facts table reaches past so it runs edge to edge.
+const CARD_INSET: f32 = 24.;
+const FACT_KEY_WIDTH: f32 = 108.;
+
+fn facts_table(facts: Vec<Fact>) -> AnyElement {
+  let rows = facts.into_iter().enumerate().map(|(index, fact)| {
+    let key = div().flex_none().w(px(FACT_KEY_WIDTH)).text_color(rgb(MUTED)).child(fact.key);
+    let text = fade::trailing(fact.value, Fill { background: rgb(PANEL), hovered: None });
+    let value = div().id(("fact", index)).flex_1().min_w_0().overflow_hidden().text_color(rgb(fact.color)).child(text);
+    let value = match fact.open {
+      Some(open) => value.cursor_pointer().on_click(move |_, window, cx| open(window, cx)),
+      None => value,
+    };
+    div().flex().child(key).child(value)
+  });
+  let table = div().mx(px(-CARD_INSET)).px(px(CARD_INSET)).py_3().flex().flex_col().gap(px(4.)).bg(rgb(PANEL));
+  table.children(rows).into_any_element()
 }

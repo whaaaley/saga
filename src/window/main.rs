@@ -4,7 +4,7 @@ use crate::components::band::BandInput;
 use crate::components::pill::Clicked;
 use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
-use crate::components::sign_off::{Pressed, SignOffButtons, SignOffDialog};
+use crate::components::sign_off::{Fact, Open, Pressed, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
@@ -20,6 +20,7 @@ use crate::layout::Layout;
 use crate::list_rows::{LazyList, ListRow, Placing};
 use crate::parse::{ChapterLine, Label, Mark, View};
 use crate::sign_off::{Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waited, Waiting};
+use crate::sign_off_facts::ChapterFacts;
 use crate::socket::{Filed, StripRow};
 use crate::sound::{HeardPoll, Notices, Polled};
 use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, RED, TEXT};
@@ -43,6 +44,7 @@ mod parse;
 mod projects;
 mod sidebar;
 mod sign_off;
+mod sign_off_facts;
 mod socket;
 mod sound;
 mod style;
@@ -84,7 +86,8 @@ use std::env;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::process::exit;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -154,6 +157,10 @@ struct SagaWindow {
   switcher: Option<usize>,
   // The sign-off dialog's target and focused button while it is open.
   signing: Option<(DialogTarget, Focus, Option<Opened>)>,
+  // The open dialog's chapter facts when it signs off a labeled chapter's held step, read once as it opened.
+  chapter_facts: Option<ChapterFacts>,
+  // Counts dialog openings, so a facts read started for an earlier opening fills no later one.
+  openings: u64,
   // The button Tab ringed while no dialog is open, cleared by a click, and the saga, run and sign-off it was ringed on,
   // as the dialog binds them, none for a request.
   ring: Option<Ringed>,
@@ -282,6 +289,8 @@ impl SagaWindow {
       return;
     }
     let opened = self.bound(&target);
+    self.openings += 1;
+    self.chapter_facts = self.read_chapter_facts(&target, cx);
     self.signing = Some((target, Focus::Accept, opened));
     self.showing_shortcuts = false;
     cx.notify();
@@ -311,6 +320,42 @@ impl SagaWindow {
         Some((sign_off::sign_off_title(&sign_off.waiting), lines, sign_off::button_labels(&sign_off.waiting), sign_off.reject.is_some()))
       }
     }
+  }
+
+  // A held user step's chapter facts from the polled status, none outside a labeled chapter; the rows read from git and
+  // `.saga` fill in off the main thread, so opening the dialog never waits on a process.
+  fn read_chapter_facts(&self, target: &DialogTarget, cx: &mut Context<Self>) -> Option<ChapterFacts> {
+    let (tab, sign_off) = self.dialog_sign_off(target)?;
+    let Waiting::Held { number, goal } = &sign_off.waiting else { return None };
+    let Some(View::Saga { status, .. }) = &self.states.get(&tab)?.view else { return None };
+    let held = status.chapters.iter().find(|line| line.number == *number)?;
+    if held.mark != Some(Mark::User) {
+      return None;
+    }
+    let (chapter, label) = sign_off_facts::chapter_of(&status.chapters, *number)?;
+    let project = tab.project.clone();
+    let opening = self.openings;
+    cx.spawn(async move |this, cx| {
+      let read = cx.background_executor().spawn(async move { project_facts(&project) }).await;
+      let _ = this.update(cx, |window: &mut SagaWindow, cx| {
+        let still = window.signing.is_some() && window.openings == opening;
+        if let (true, Some(facts)) = (still, window.chapter_facts.as_mut()) {
+          (facts.changed, facts.screenshot, facts.design) = read;
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+    Some(ChapterFacts {
+      number: chapter,
+      label,
+      step: format!("Step {}: {}", number, goal),
+      changed: None,
+      reviews: sign_off_facts::reviews(&status.chapters, chapter),
+      screenshot: None,
+      design: None,
+      on_accept: sign_off_facts::on_accept(&status.chapters, *number),
+    })
   }
 
   // The shown saga's sign-off a header or row target names.
@@ -1152,8 +1197,16 @@ impl Render for SagaWindow {
       shown = shown.child(switcher::switcher_dialog(rows, selected));
     }
     if let Some((target, focus, _)) = self.signing.clone()
-      && let Some((title, lines, labels, rejectable)) = self.dialog_view(&target)
+      && let Some((mut title, mut lines, labels, rejectable)) = self.dialog_view(&target)
     {
+      let mut note = None;
+      let mut facts = Vec::new();
+      if let Some(chapter) = self.chapter_facts.clone() {
+        title = format!("SIGN OFF ON CHAPTER {}", chapter.number);
+        lines = vec![chapter.label];
+        note = Some(chapter.step);
+        facts = fact_rows(chapter.changed, chapter.reviews, chapter.screenshot, chapter.design, chapter.on_accept);
+      }
       let window = cx.entity();
       let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.click_dialog(accept, cx)));
       let buttons = SignOffButtons {
@@ -1170,6 +1223,8 @@ impl Render for SagaWindow {
       let dialog = SignOffDialog {
         title,
         lines,
+        note,
+        facts,
         accept_focused: focus == Focus::Accept,
         buttons,
         hint: sign_off::dialog_hint(labels, focus),
@@ -1178,6 +1233,73 @@ impl Render for SagaWindow {
     }
     shown
   }
+}
+
+// The project's uncommitted change and newest screenshot and design written since its last commit.
+fn project_facts(project: &Path) -> (Option<String>, Option<PathBuf>, Option<PathBuf>) {
+  let since = git(project, &["log", "-1", "--format=%ct"]).trim().parse::<u64>().unwrap_or(0) * 1000;
+  let untracked: Vec<usize> = git(project, &["ls-files", "--others", "--exclude-standard", "-z"])
+    .split('\0')
+    .filter(|name| !name.is_empty())
+    .map(|name| fs::read(project.join(name)).map_or(0, |bytes| line_count(&bytes)))
+    .collect();
+  let newest_in = |folder: &str| {
+    let folder = project.join(".saga").join(folder);
+    sign_off_facts::newest(&written_files(&folder), since).map(|name| folder.join(name))
+  };
+  let changed = sign_off_facts::changed(sign_off_facts::shortstat(&git(project, &["diff", "--shortstat", "HEAD"])), &untracked);
+  (changed, newest_in("screens"), newest_in("design"))
+}
+
+// Its lines as git counts them, a last line without a newline included.
+fn line_count(bytes: &[u8]) -> usize {
+  let breaks = bytes.iter().filter(|byte| **byte == b'\n').count();
+  breaks + usize::from(bytes.last().is_some_and(|byte| *byte != b'\n'))
+}
+
+fn git(project: &Path, arguments: &[&str]) -> String {
+  let output = Command::new("git").arg("-C").arg(project).args(arguments).output();
+  output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
+}
+
+// Each file in `folder` with the epoch millisecond it was last written, none when the folder cannot be read.
+fn written_files(folder: &Path) -> Vec<(String, u64)> {
+  let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
+  let written = |entry: fs::DirEntry| {
+    let metadata = entry.metadata().ok().filter(fs::Metadata::is_file)?;
+    let modified = metadata.modified().ok()?;
+    let at = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+    Some((entry.file_name().to_string_lossy().into_owned(), u64::try_from(at).ok()?))
+  };
+  entries.filter_map(Result::ok).filter_map(written).collect()
+}
+
+fn opener(path: PathBuf) -> Open {
+  Rc::new(move |_, _| {
+    let _ = Command::new("xdg-open").arg(&path).spawn();
+  })
+}
+
+fn file_fact(key: &'static str, path: Option<PathBuf>) -> Option<Fact> {
+  let path = path?;
+  let value = path.file_name()?.to_string_lossy().into_owned();
+  Some(Fact {
+    key,
+    value,
+    color: BLUE,
+    open: Some(opener(path)),
+  })
+}
+
+// A chapter's fact rows in the design's order, each left out when it has nothing to say.
+fn fact_rows(changed: Option<String>, reviews: Option<String>, screenshot: Option<PathBuf>, design: Option<PathBuf>, on_accept: String) -> Vec<Fact> {
+  let plain = |key, value, color| Fact { key, value, color, open: None };
+  let mut rows: Vec<Fact> = changed.map(|value| plain("Changed", value, TEXT)).into_iter().collect();
+  rows.extend(reviews.map(|value| plain("Reviews", value, GREEN)));
+  rows.extend(file_fact("Screenshot", screenshot));
+  rows.extend(file_fact("Design", design));
+  rows.push(plain("On accept", on_accept, TEXT));
+  rows
 }
 
 // The request a strip row's pair decides.
@@ -1600,6 +1722,8 @@ fn main() {
           listing: Vec::new(),
           switcher: None,
           signing: None,
+          chapter_facts: None,
+          openings: 0,
           ring: None,
           ring_bound: None,
           pill: None,
