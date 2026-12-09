@@ -3,6 +3,7 @@
 
 use crate::components::fade;
 use crate::components::fade::Fill;
+use crate::components::shine;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
 use crate::icons::{CHECKED_PATH, DECLINED_PATH, GATE_PATH, HELD_PATH, LOCK_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, UNCHECKED_PATH, WARNING_PATH};
@@ -12,7 +13,7 @@ use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
 use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
-use gpui::{AnyElement, Div, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, StyledText, Transformation, div, percentage, px, rgb, svg};
+use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 
 // Wide enough for `999.9M +999.9B cached` in the small text, so no count runs into the rounds beside it.
@@ -163,17 +164,7 @@ const SMALL_DROP: f32 = (14. - SMALL_TEXT) * 0.363;
 // `running` walks a shine along the word while the gate's check or reviewer runs.
 fn mark_column(mark: Option<Mark>, running: bool) -> AnyElement {
   let word = mark.map(parse::mark_word).unwrap_or_default();
-  let step = animation::animation_step();
-  let lit = word.char_indices().filter(|_| running).map(|(index, letter)| {
-    let level = animation::shine_level(step, index, word.len());
-    let color = rgb(MUTED).blend(Rgba { a: level, ..rgb(0xffffff) });
-    let style = HighlightStyle {
-      color: Some(color.into()),
-      ..HighlightStyle::default()
-    };
-    (index..index + letter.len_utf8(), style)
-  });
-  let text = StyledText::new(word).with_highlights(lit.collect::<Vec<_>>());
+  let text = shine::shine(String::from(word), rgb(MUTED), running);
   let label = div().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(text);
   div()
     .flex_none()

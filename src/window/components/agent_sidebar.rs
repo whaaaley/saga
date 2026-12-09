@@ -12,6 +12,7 @@ use crate::components::fade::Fill;
 use crate::components::markdown;
 use crate::components::markdown::{Block, Part, Span, Style};
 use crate::components::scroll::Scroll;
+use crate::components::shine;
 use crate::parse;
 use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, rgb};
@@ -295,7 +296,7 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
     .border_color(rgb(LINE))
     .text_size(px(SMALL_SIZE))
     .text_color(rgb(MUTED))
-    .child(agent_output::footer(run));
+    .child(shine::shine(agent_output::footer(run), rgb(MUTED), run.running));
   // The log shrinks below its content's height, so long output scrolls rather than running under the footer.
   let log = scroll.area("agent-output", div().size_full().child(printed)).flex_1().min_h(px(0.));
   let shown = sidebar.child(head).children(failure).child(log).child(footer);

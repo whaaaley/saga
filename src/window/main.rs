@@ -69,6 +69,7 @@ mod components {
   pub mod requests;
   pub mod saga_view;
   pub mod scroll;
+  pub mod shine;
   pub mod shortcuts;
   pub mod sign_off;
   pub mod status_bar;
