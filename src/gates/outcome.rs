@@ -35,11 +35,11 @@ pub(crate) struct Target {
 
 // Starts the check's runner blocked, then writes the attempt that owns it in one state write, returning the
 // attempt's key, which only the caller holds.
-pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>) -> Result<(String, Launched, State), String> {
+pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>, quiet: bool) -> Result<(String, Launched, State), String> {
   let state = store::with_checkpoint(name, state)?;
   let checkpoint = state.checkpoint.clone().unwrap_or_default();
   let id = keys::fresh_id()?;
-  let launched = check::launch(check, &checkpoint)?;
+  let launched = check::launch(check, &checkpoint, quiet)?;
   let runner = match &launched {
     Launched::Command { child } => process::identity(child.id()),
     Launched::Path { .. } => None,
@@ -275,7 +275,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
       let mut consumed = state;
       consumed.held[place].key = String::new();
       let check = saga.chapter[index].check.clone();
-      let (id, launched, _) = issue(name, consumed, Gate::Retry, target, &check, Some(hash))?;
+      let (id, launched, _) = issue(name, consumed, Gate::Retry, target, &check, Some(hash), false)?;
       return Ok(Unlocked::Retry {
         name: String::from(name),
         id,

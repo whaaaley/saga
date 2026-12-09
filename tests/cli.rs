@@ -14152,7 +14152,7 @@ mod features {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
-    assert!(run.text.contains("; known: builder, sidebar"), "{}", run.text);
+    assert!(run.text.contains("; known: auto_advance, builder, sidebar"), "{}", run.text);
   }
 
   #[test]
@@ -14192,5 +14192,181 @@ mod features {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("feature builder in "), "{}", run.text);
     assert!(run.text.contains(" takes true or false"), "{}", run.text);
+  }
+}
+
+mod auto_advance {
+  use super::*;
+
+  const FILED: &str = "version = 1\nname = \"Filed\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"command_succeed\", run = \"test -f done.txt\" }\n\n[[step]]\ngoal = \"Write the next\"\ncheck = { gate = \"command_succeed\", run = \"test -f next.txt\" }\n";
+
+  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
+
+  const PRINTED: &str = "version = 1\nname = \"Printed\"\n\n[[step]]\ngoal = \"Print it\"\ncheck = { gate = \"command_succeed\", run = \"cat said.txt\", output = \"yes\" }\n\n[[step]]\ngoal = \"Then\"\ncheck = { gate = \"command_succeed\", run = \"false\" }\n";
+
+  const UPDATED: &str = "version = 1\nname = \"Updated\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_updated\", path = \"notes.md\" }\n\n[[step]]\ngoal = \"Then\"\ncheck = { gate = \"command_succeed\", run = \"false\" }\n";
+
+  const BUILT: &str = "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Build it\"\ncheck = { gate = \"agent_build\", run = \"true\" }\n";
+
+  const COUNTED: &str = "version = 1\nname = \"Counted\"\n\n[[step]]\ngoal = \"Count\"\ncheck = { gate = \"command_succeed\", run = \"echo run >> runs.txt\" }\n";
+
+  const NOISY: &str = "version = 1\nname = \"Noisy\"\n\n[[step]]\ngoal = \"Fail\"\ncheck = { gate = \"command_succeed\", run = \"echo out; echo err >&2; false\" }\n";
+
+  const SIGNED: &str = "version = 1\nname = \"Signed\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n";
+
+  fn status_line(project: &Project, saga: &str, number: usize) -> String {
+    let text = project.saga(&["status", "--saga", saga]).text;
+    let wanted = format!(" {}. ", number);
+    String::from(text.lines().find(|line| line.starts_with("  ") && line.contains(&wanted)).unwrap_or(""))
+  }
+
+  fn started(saga: &str, toml: &str, auto: bool) -> Project {
+    let project = Project::new();
+    let config = serde_json::json!({ "saga": { "agent_review": "touch .reviewed; cat > /dev/null", "agent_build": "touch .built; cat > /dev/null", "features": { "auto_advance": auto } } });
+    project.write("tools.config.json", &config.to_string());
+    project.write(&format!("sagas/{}.toml", saga), toml);
+    project.saga(&["start", saga]);
+    project
+  }
+
+  #[test]
+  fn with_the_feature_off_auto_advance_prints_nothing_and_passes_no_step() {
+    let project = started("filed", FILED, false);
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance", "--auto"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+    assert!(status_line(&project, "filed", 1).starts_with("  active"), "{}", status_line(&project, "filed", 1));
+  }
+
+  #[test]
+  fn with_the_feature_on_a_passing_command_step_advances_as_advance_does() {
+    let project = started("filed", FILED, true);
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance", "--auto"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("Filed: step 2 of 2\n"), "{}", run.text);
+    assert!(status_line(&project, "filed", 2).starts_with("  active"), "{}", status_line(&project, "filed", 2));
+  }
+
+  #[test]
+  fn a_failing_check_prints_nothing_and_counts_no_failed_advance() {
+    let project = started("filed", FILED, true);
+
+    let runs: Vec<Run> = (0..=HOLD_AFTER).map(|_| project.saga(&["advance", "--auto"])).collect();
+
+    assert!(runs.iter().all(|run| run.code == 0 && run.text.is_empty()), "{:?}", runs.iter().map(|run| &run.text).collect::<Vec<_>>());
+    assert!(status_line(&project, "filed", 1).starts_with("  active"), "{}", status_line(&project, "filed", 1));
+    assert_eq!(project.saga(&["advance"]).text.lines().next(), Some("not yet: `test -f done.txt` exited with exit status: 1, expected 0"));
+  }
+
+  #[test]
+  fn a_review_step_starts_no_reviewer() {
+    let project = started("reviewed", REVIEWED, true);
+
+    let run = project.saga(&["advance", "--auto"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+    assert!(!project.root.join(".reviewed").exists());
+  }
+
+  #[test]
+  fn a_passing_command_output_step_advances() {
+    let project = started("printed", PRINTED, true);
+    project.write("said.txt", "yes");
+
+    project.saga(&["advance", "--auto"]);
+
+    assert!(status_line(&project, "printed", 2).starts_with("  active"), "{}", status_line(&project, "printed", 2));
+  }
+
+  #[test]
+  fn a_passing_file_updated_step_advances() {
+    let project = started("updated", UPDATED, true);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    project.write("notes.md", "written");
+
+    project.saga(&["advance", "--auto"]);
+
+    assert!(status_line(&project, "updated", 2).starts_with("  active"), "{}", status_line(&project, "updated", 2));
+  }
+
+  #[test]
+  fn a_build_step_starts_no_builder() {
+    let project = started("built", BUILT, true);
+
+    let run = project.saga(&["advance", "--auto"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+    assert!(!project.root.join(".built").exists());
+  }
+
+  #[test]
+  fn a_user_step_is_left_untouched() {
+    let project = started("signed", SIGNED, true);
+    let before = project.saga(&["status", "--saga", "signed"]).text;
+
+    let run = project.saga(&["advance", "--auto"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+    assert_eq!(project.saga(&["status", "--saga", "signed"]).text, before);
+  }
+
+  #[test]
+  fn bare_auto_advance_passes_every_started_saga_whose_step_passes() {
+    let project = started("filed", FILED, true);
+    project.write("sagas/printed.toml", PRINTED);
+    project.saga(&["start", "printed"]);
+    project.write("done.txt", "");
+    project.write("said.txt", "yes");
+
+    project.saga(&["advance", "--auto"]);
+
+    assert!(status_line(&project, "filed", 2).starts_with("  active"), "{}", status_line(&project, "filed", 2));
+    assert!(status_line(&project, "printed", 2).starts_with("  active"), "{}", status_line(&project, "printed", 2));
+  }
+
+  #[test]
+  fn auto_advance_with_saga_passes_only_that_saga() {
+    let project = started("filed", FILED, true);
+    project.write("sagas/printed.toml", PRINTED);
+    project.saga(&["start", "printed"]);
+    project.write("done.txt", "");
+    project.write("said.txt", "yes");
+
+    project.saga(&["advance", "--saga", "printed", "--auto"]);
+
+    assert!(status_line(&project, "filed", 1).starts_with("  active"), "{}", status_line(&project, "filed", 1));
+    assert!(status_line(&project, "printed", 2).starts_with("  active"), "{}", status_line(&project, "printed", 2));
+  }
+
+  #[test]
+  fn a_passing_check_runs_once() {
+    let project = started("counted", COUNTED, true);
+
+    project.saga(&["advance", "--auto"]);
+
+    assert_eq!(fs::read_to_string(project.root.join("runs.txt")).unwrap(), "run\n");
+  }
+
+  #[test]
+  fn a_noisy_failing_check_prints_nothing() {
+    let project = started("noisy", NOISY, true);
+
+    let run = project.saga(&["advance", "--auto"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+  }
+
+  #[test]
+  fn auto_advance_with_context_exits_2() {
+    let project = started("filed", FILED, true);
+
+    let run = project.saga(&["advance", "--auto", "--context", "notes"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
   }
 }
