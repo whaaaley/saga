@@ -9009,7 +9009,7 @@ mod gates {
     fn the_reviewer_is_read_from_the_project_folder_not_the_user_config() {
       let project = started("reviewed", REVIEWED);
       project.write("config-home/saga/tools.config.json", "{ \"saga\": { \"agent_review\": \"cat > /dev/null; echo approve\" } }");
-      project.write("reply.txt", "verdict {id}: reject\n1. a.rs:1: wrong\n");
+      project.write("reply.txt", "{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"a.rs:1: wrong\"]}\n");
       replying(&project);
 
       let run = project.saga(&["review"]);
@@ -9087,7 +9087,7 @@ mod gates {
     #[test]
     fn a_printed_approve_passes_the_step() {
       let project = started("reviewed", REVIEWED);
-      project.write("reply.txt", "Looks right.\nverdict {id}: approve\n");
+      project.write("reply.txt", "Looks right.\n{\"verdict\": \"approve\", \"id\": \"{id}\"}\n");
       replying(&project);
 
       let run = project.saga(&["review"]);
@@ -9099,7 +9099,7 @@ mod gates {
     #[test]
     fn a_printed_reject_rejects_with_its_findings() {
       let project = started("reviewed", REVIEWED);
-      project.write("reply.txt", "Two problems.\nverdict {id}: reject\n1. src/a.rs:1: one\n2. src/b.rs:2: two\n");
+      project.write("reply.txt", "Two problems.\n{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"src/a.rs:1: one\", \"src/b.rs:2: two\"]}\n");
       replying(&project);
 
       let run = project.saga(&["review"]);
@@ -9112,7 +9112,8 @@ mod gates {
     #[test]
     fn the_last_printed_answer_is_the_one_applied() {
       let project = started("reviewed", REVIEWED);
-      project.write("reply.txt", "I will end with approve or reject.\nverdict {id}: reject\n1. a draft finding\nverdict {id}: approve\n");
+      let reply = "I will end with approve or reject.\n{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"a draft finding\"]}\nI changed my mind.\n{\"verdict\": \"approve\", \"id\": \"{id}\"}\n";
+      project.write("reply.txt", reply);
       replying(&project);
 
       let run = project.saga(&["review"]);
@@ -9124,7 +9125,7 @@ mod gates {
     #[test]
     fn a_printed_escalate_holds_the_step_with_its_reason() {
       let project = started("reviewed", REVIEWED);
-      project.write("reply.txt", "verdict {id}: escalate\nneeds a product call\n");
+      project.write("reply.txt", "{\"verdict\": \"escalate\", \"id\": \"{id}\", \"reason\": \"needs a product call\"}\n");
       replying(&project);
 
       let run = project.saga(&["review"]);
@@ -9136,7 +9137,7 @@ mod gates {
     #[test]
     fn a_reviewer_printing_no_verdict_is_asked_once_more_and_its_resent_verdict_applies() {
       let project = started("reviewed", REVIEWED);
-      let script = "if [ -e brief.txt ]; then cat > followup.txt; id=$(sed -n 's/^unlock id: //p' followup.txt); echo \"verdict $id: approve\"; else cat > brief.txt; echo thinking; fi\n";
+      let script = "if [ -e brief.txt ]; then cat > followup.txt; id=$(sed -n 's/^unlock id: //p' followup.txt); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; else cat > brief.txt; echo thinking; fi\n";
       project.write("scripts/forgetful", script);
       configure(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/forgetful\" } }");
 
@@ -9146,13 +9147,15 @@ mod gates {
       assert!(run.text.starts_with("passed step 1"), "{}", run.text);
       let id = |text: String| text.lines().find_map(|line| line.strip_prefix("unlock id: ").map(String::from));
       assert_eq!(id(project.read("followup.txt")), id(project.read("brief.txt")));
-      assert!(project.read("followup.txt").contains(": approve"), "{}", project.read("followup.txt"));
+      let followup = project.read("followup.txt");
+      let expected = format!("{{\"verdict\": \"approve\", \"id\": \"{}\"}}", id(followup.clone()).unwrap_or_default());
+      assert!(followup.contains(&expected), "{}", followup);
     }
 
     #[test]
     fn a_resent_verdict_applies_while_a_child_the_follow_up_left_holds_its_output_open() {
       let project = started("reviewed", REVIEWED);
-      let script = "if [ -e brief.txt ]; then id=$(sed -n 's/^unlock id: //p'); echo \"verdict $id: approve\"; sleep 30 & else cat > brief.txt; echo thinking; fi\n";
+      let script = "if [ -e brief.txt ]; then id=$(sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; sleep 30 & else cat > brief.txt; echo thinking; fi\n";
       project.write("scripts/lingering", script);
       configure(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/lingering\" } }");
       let begun = std::time::Instant::now();
@@ -9327,7 +9330,8 @@ mod gates {
     #[test]
     fn a_printed_answer_applies_while_an_escaped_child_still_holds_the_output() {
       let project = started("reviewed", REVIEWED);
-      configure(&project, "{ \"saga\": { \"agent_review\": \"id=$(sed -n 's/^unlock id: //p'); setsid sleep 30 & echo verdict $id: approve\" } }");
+      project.write("scripts/approve", "id=$(sed -n 's/^unlock id: //p'); setsid sleep 30 & printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"\n");
+      configure(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/approve\" } }");
       let begun = std::time::Instant::now();
 
       let run = project.saga(&["review"]);
@@ -11603,7 +11607,7 @@ mod agent_output_kept {
     let entry = "{ goal = \"Write two\", check = { gate = \"file_exists\", path = \"two\" } }";
     let add = format!("'{}' add --after 1 '{}' > /dev/null 2>&1", env!("CARGO_BIN_EXE_saga"), entry);
     let first = format!("cat > /dev/null; touch first; {}; echo 'first run thoughts'", add);
-    let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); echo 'follow-up thoughts'; echo \"verdict $id: approve\"";
+    let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); echo 'follow-up thoughts'; printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
     project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
@@ -13735,7 +13739,7 @@ mod agent_log {
   const BUILT: &str = "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"agent_build\", run = \"test -f done.txt\" }\n";
 
   // A reviewer that echoes its whole brief, the unlock id included, then approves with that id.
-  const ECHOING: &str = "brief=$(cat); printf '%s\\n' \"$brief\"; id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); echo \"verdict $id: approve\"";
+  const ECHOING: &str = "brief=$(cat); printf '%s\\n' \"$brief\"; id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
 
   fn started(contents: &str, name: &str) -> Project {
     let project = Project::new();
@@ -13836,7 +13840,7 @@ mod agent_log {
 
   #[test]
   fn a_rejecting_review_ends_rejected() {
-    let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); echo \"verdict $id: reject\"; echo '1. src/a.rs:1 a finding'";
+    let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [\"src/a.rs:1 a finding\"]}\\n' \"$id\"";
     let project = Project::new();
     project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
@@ -13882,7 +13886,7 @@ mod agent_log {
     assert!(run.text.starts_with("reviewer step 1: Review it\nended "), "{}", run.text);
     assert_eq!(ended(&run.text).2, "approved", "{}", run.text);
     assert!(run.text.contains("unlock id: <id>\n"), "{}", run.text);
-    assert!(run.text.contains("verdict <id>: approve\n"), "{}", run.text);
+    assert!(run.text.contains("{\"verdict\": \"approve\", \"id\": \"<id>\"}\n"), "{}", run.text);
     let leaked = run.text.lines().any(|line| line.strip_prefix("unlock id: ").is_some_and(|id| id != "<id>"));
     assert!(!leaked, "{}", run.text);
   }
@@ -13915,7 +13919,7 @@ mod agent_log {
   fn a_follow_up_log_takes_no_line_the_first_reviewer_run_left_behind() {
     // The first run answers nothing and leaves a descendant that prints after the follow-up has begun.
     let first = "cat > /dev/null; touch first; setsid sh -c 'sleep 1.5; echo stale line' & :";
-    let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); sleep 3; echo \"verdict $id: approve\"";
+    let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); sleep 3; printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
     let project = Project::new();
     project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
@@ -13927,14 +13931,14 @@ mod agent_log {
     let run = output(&project, "reviewed");
 
     let follow_up = run.text.rsplit("reviewer step 1: Review it\n").next().unwrap_or_default();
-    assert!(follow_up.contains("verdict <id>: approve\n"), "{}", run.text);
+    assert!(follow_up.contains("{\"verdict\": \"approve\", \"id\": \"<id>\"}\n"), "{}", run.text);
     assert!(!follow_up.contains("stale line"), "{}", run.text);
   }
 
   #[test]
   fn a_completed_review_keeps_what_the_reviewer_printed_on_stderr() {
     // The last stderr line has no newline, so it lands only once the stream ends, which a descendant holds off briefly.
-    let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf 'a complaint' >&2; setsid sh -c 'sleep 0.5' >/dev/null 2>&2 </dev/null & echo \"verdict $id: approve\"";
+    let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf 'a complaint' >&2; setsid sh -c 'sleep 0.5' >/dev/null 2>&2 </dev/null & printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let project = Project::new();
     project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);

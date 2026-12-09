@@ -1,6 +1,6 @@
 #!/bin/sh
 # The reviewer `saga review` starts: it hands the brief to one agent that may only read, keeping one session per saga
-# run, then presents the unlock id with the agent's answer, so the agent never holds the id or writes the saga's state.
+# run, then prints the agent's final reply for saga to read its answer from, so the agent never writes the saga's state.
 # usage: scripts/review --agent claude|codex|agy [--model <model>]
 set -eu
 
@@ -38,12 +38,10 @@ codex_run() {
 }
 
 input=$(cat)
-unlock=$(printf '%s\n' "$input" | sed -n 's/^unlock id: //p')
 {
   printf '%s\n' "$input" | grep -v '^unlock id: '
   echo
   echo "Do not edit scripts/review or the saga files."
-  echo "End your reply with your answer: a line holding only approve when nothing is wrong, a line holding only reject followed by your numbered findings, or a line holding only escalate followed by the reason only the user can decide."
 } >"$brief"
 
 dir="${SAGA_REVIEW_DIR:-.saga/review}"
@@ -65,7 +63,7 @@ case "$agent" in
     if [ -z "$id" ] || ! claude -p --resume "$id" "$@" <"$brief" >"$last" 2>/dev/null; then
       id=$(cat /proc/sys/kernel/random/uuid)
       printf '%s\n' "$id" >"$session"
-      claude -p --session-id "$id" "$@" <"$brief" >"$last"
+      claude -p --session-id "$id" "$@" <"$brief" >"$last" || true
     fi
     ;;
   codex)
@@ -82,26 +80,15 @@ case "$agent" in
     [ -n "$model" ] && set -- "$@" --model "$model"
     [ -n "$id" ] && set -- "$@" --conversation "$id"
     reply=$(mktemp)
-    agy -p "$(cat "$brief")" "$@" --output-format json >"$reply"
-    jq -r '.conversation_id // empty' "$reply" >"$session.new"
+    agy -p "$(cat "$brief")" "$@" --output-format json >"$reply" || true
+    jq -r '.conversation_id // empty' "$reply" >"$session.new" 2>/dev/null || true
     if [ -s "$session.new" ]; then mv "$session.new" "$session"; else rm -f "$session.new"; fi
-    jq -r '.response // empty' "$reply" >"$last"
+    jq -r '.response // empty' "$reply" >"$last" 2>/dev/null || true
     rm -f "$reply"
     ;;
 esac
 
-# The answer is the last line holding only approve, reject or escalate, and the lines after it are its text.
-answer=$(awk '/^(approve|reject|escalate)$/ { start = NR } { line[NR] = $0 } END { if (start) for (i = start; i <= NR; i++) print line[i] }' "$last")
-kind=$(printf '%s\n' "$answer" | head -n 1)
-text=$(printf '%s\n' "$answer" | tail -n +2)
-# Every line saga prints is marked as saga's own, so the agent log tells it from the reviewer's text, and the script
-# exits as saga unlock did.
-unlocked() {
-  { if saga unlock "$@" 2>&1; then echo 0 >"$events.status"; else echo $? >"$events.status"; fi; } | sed 's/^/saga: /'
-  exit "$(cat "$events.status")"
-}
-case "$kind" in
-  approve) unlocked "$unlock" approve ;;
-  reject | escalate) unlocked "$unlock" "$kind" "$text" ;;
-  *) unlocked "$unlock" escalate "the reviewer gave no answer" ;;
-esac
+# A failed agent run still ends the output with whatever reply it left, as every agent does, so saga's follow-up asks
+# again when it holds no answer.
+# The agent's final reply ends the output, so saga reads its JSON answer line with its own parser.
+cat "$last"
