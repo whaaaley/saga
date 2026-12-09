@@ -44,8 +44,6 @@ pub(crate) const MARK_SIZE: f32 = 14.;
 
 pub(crate) const MARK_COLUMN: f32 = 136.;
 
-pub(crate) const INSET: f32 = 32.;
-
 pub(crate) const LABEL_WIDTH: f32 = 200.;
 
 pub(crate) const COLUMN_GAP: f32 = 12.;
@@ -59,8 +57,8 @@ pub(crate) const GROUP_GAP: f32 = 10.;
 // The tab bar and the agent sidebar's top bar share one height, so the sidebar's bottom line continues the tab bar's.
 pub(crate) const TOP_BAR_HEIGHT: f32 = 48.;
 
-// Every bar and panel along the window's edges insets its text this far, so text in the status bar, tab bar, requests
-// strip and sidebar starts the same distance from its edge.
+// Every area of the window, its main content and band included, insets its text this far, so text in each starts the
+// same distance from its edge.
 pub(crate) const EDGE: f32 = 12.;
 
 // The status bar and the sidebar's footer share one height, so their top lines meet.
