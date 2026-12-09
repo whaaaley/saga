@@ -10,13 +10,16 @@ use crate::list_rows::{Header, ListRow};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BACKGROUND, BAND, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, GLYPH_SIZE, GREEN, ICON_SIZE, INSET, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, StyledText, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 
 // Wide enough for `999.9M +999.9B cached` in the small text, so no count runs into the rounds beside it.
 const TOKENS_WIDTH: f32 = 168.;
+
+// How far a chapter's needs and steps sit in from its header.
+const CHAPTER_INDENT: f32 = 24.;
 
 const DETAIL_INDENT: f32 = INSET + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 2.;
 
@@ -48,16 +51,17 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
 }
 
-pub fn row(chapter: &ChapterLine) -> AnyElement {
-  step_line(chapter, None)
+// `indent` insets the row's content past the inset, so its highlight still spans the list.
+pub fn row(chapter: &ChapterLine, indent: f32) -> AnyElement {
+  step_line(chapter, None, indent)
 }
 
 // A step's row as the band shows it: the list's own row, its chapter column naming the band's row instead.
 pub fn band_line(chapter: &ChapterLine, label: &str) -> AnyElement {
-  step_line(chapter, Some(label))
+  step_line(chapter, Some(label), 0.)
 }
 
-fn step_line(chapter: &ChapterLine, band_label: Option<&str>) -> AnyElement {
+fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> AnyElement {
   let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
   // A rejected step and a drop request name their state in the line under them, so the row itself stays plain.
   let explained = chapter.steps.iter().any(|step| matches!(step.label, StepLabel::Rejected | StepLabel::Asked));
@@ -96,7 +100,8 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>) -> AnyElement {
     .items_start()
     .line_height(px(ICON_SIZE))
     .gap(px(COLUMN_GAP))
-    .px(px(INSET))
+    .pl(px(INSET + indent))
+    .pr(px(INSET))
     .py(px(6.))
     .children(leading)
     .child(
@@ -203,7 +208,7 @@ pub fn step_row(step: &Step) -> AnyElement {
     StepLabel::Open => rgb(TEXT).into(),
     StepLabel::Fixed => rgb(GREEN).into(),
     StepLabel::Round | StepLabel::Declined => rgb(MUTED).into(),
-    StepLabel::Rejected | StepLabel::Asked => rgb(AMBER).into(),
+    StepLabel::Rejected | StepLabel::Asked | StepLabel::Waiting => rgb(AMBER).into(),
     StepLabel::Failed => rgb(RED).into(),
   };
   let shown = match step.label {
@@ -218,7 +223,7 @@ pub fn step_row(step: &Step) -> AnyElement {
   let inset = div().pl(px(DETAIL_INDENT)).pr(px(INSET)).py(px(2.));
   // A finding carries its own state icon, so a review with findings reads as issues being resolved.
   let path = match step.label {
-    StepLabel::Open => UNCHECKED_PATH,
+    StepLabel::Open | StepLabel::Waiting => UNCHECKED_PATH,
     StepLabel::Fixed => CHECKED_PATH,
     StepLabel::Declined => DECLINED_PATH,
     _ => return inset.child(goal).into_any_element(),
@@ -231,8 +236,8 @@ pub fn step_row(step: &Step) -> AnyElement {
   inset.flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
-// A chapter's header line above its steps: its number in the step-number column, its label lined up with the goals and
-// fading out before the chips naming what it needs, both colored as its steps are.
+// A chapter's header above its steps: `CHAPTER <n>` in small caps over its label, which wraps, both colored as its
+// steps are.
 fn header(header: &Header) -> AnyElement {
   let color = match header.state {
     Label::Passed => rgb(GREEN),
@@ -240,38 +245,21 @@ fn header(header: &Header) -> AnyElement {
     _ => rgb(MUTED),
   };
   let shown = if header.state == Label::Dropped { DROPPED_OPACITY } else { 1. };
-  let number = div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().child(header.number.to_string());
-  let label = fade::trailing(header.label.clone(), Fill { background: rgb(BACKGROUND), hovered: None }).flex_1();
-  let mut line = div().flex().items_center().gap(px(COLUMN_GAP)).px(px(INSET)).pt_4().pb_1().line_height(px(ICON_SIZE));
-  line = line.font_weight(FontWeight::SEMIBOLD).text_color(color).opacity(shown).child(number).child(div().flex_none().w(px(ICON_SIZE))).child(label);
-  if !header.needs.is_empty() {
-    let named = div().flex_none().text_size(px(SMALL_TEXT)).font_weight(FontWeight::NORMAL).text_color(rgb(MUTED)).child("needs");
-    line = line.child(named).children(header.needs.iter().map(|(name, state)| need_chip(name, state)));
-  }
-  line.into_any_element()
-}
-
-// One need's chip: a green dot once met, an amber dot and `held` while it holds a step, and a hollow dot otherwise.
-fn need_chip(name: &str, state: &Label) -> AnyElement {
-  // A need on an entry before any labeled chapter reads as its written id.
-  let name = name.strip_prefix("id:").unwrap_or(name);
-  let dot = div().flex_none().size(px(8.)).rounded_full();
-  let (dot, text, color) = match state {
-    Label::Passed => (dot.bg(rgb(GREEN)), String::from(name), rgb(TEXT)),
-    Label::Held => (dot.bg(rgb(AMBER)), format!("{} held", name), rgb(AMBER)),
-    _ => (dot.border_1().border_color(rgb(MUTED)), String::from(name), rgb(MUTED)),
-  };
-  let chip = div().flex_none().flex().items_center().gap_1().px_2().rounded(px(4.)).bg(rgb(BAND));
-  chip.text_size(px(SMALL_TEXT)).font_weight(FontWeight::NORMAL).text_color(color).child(dot).child(text).into_any_element()
+  let kicker = div().text_size(px(SMALL_TEXT)).font_weight(FontWeight::SEMIBOLD).child(format!("CHAPTER {}", header.number));
+  let label = div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(header.label.clone());
+  let block = div().flex().flex_col().gap_1().px(px(INSET)).pt_6().pb_1().text_color(color).opacity(shown);
+  block.child(kicker).child(label).into_any_element()
 }
 
 // One item of the list: a step's own row, the sign-off buttons under it, or one line under it.
-pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>) -> AnyElement {
+// `chaptered` steps every row but a header one indent in, under the chapter that heads it.
+pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chaptered: bool) -> AnyElement {
+  let indent = if chaptered { CHAPTER_INDENT } else { 0. };
   // The list lays each item out at its own content width, so the item fills the list's width for its goal to truncate
   // and its highlight to reach both edges.
   let drawn = match row {
     ListRow::Header(header) => self::header(header),
-    ListRow::Step(chapter) => self::row(chapter),
+    ListRow::Step(chapter) => self::row(chapter, indent),
     ListRow::Detail(step) => step_row(step),
     ListRow::Buttons(number) => {
       let inline = div().pl(px(DETAIL_INDENT)).pr(px(INSET)).pt(px(4.)).pb(px(8.));
@@ -281,7 +269,12 @@ pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>) -> AnyE
       }
     }
   };
-  div().w_full().child(drawn).into_any_element()
+  // A step's row insets its own content, so its highlight reaches the list's left edge.
+  let item = div().w_full().child(drawn);
+  if matches!(row, ListRow::Header(_) | ListRow::Step(_)) {
+    return item.into_any_element();
+  }
+  item.pl(px(indent)).into_any_element()
 }
 
 // Every spinning row, each active step, carries the line highlight, and no other row does.

@@ -70,6 +70,8 @@ pub(crate) enum StepLabel {
   Failed,
   // The drop a held sign-off asks the user to decide, named under its buttons.
   Asked,
+  // A chapter's need that holds a step for the user.
+  Waiting,
 }
 
 // One fix step `saga status` lists under the active chapter.
