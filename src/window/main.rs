@@ -306,7 +306,10 @@ impl SagaWindow {
           "restore" => ("Leave", "Restore"),
           _ => ("Reject", "Accept"),
         };
-        Some((sign_off::request_title(&filed.tool), vec![filed.title.clone()], labels, true))
+        // The strip shows a request on one line, so its dialog carries the detail beneath its title.
+        let mut lines = vec![filed.title.clone()];
+        lines.extend(filed.detail.lines().filter(|line| !line.trim().is_empty()).map(String::from));
+        Some((sign_off::request_title(&filed.tool), lines, labels, true))
       }
       _ => {
         let (tab, sign_off) = self.dialog_sign_off(target)?;
@@ -923,7 +926,6 @@ impl SagaWindow {
       RequestRow {
         tool,
         title: row.filed.title,
-        detail: row.filed.detail,
         buttons: SignOffButtons {
           rejectable: true,
           busy: self.others_pressing.is_some(),

@@ -109,9 +109,8 @@ fn ringed(focused: bool, accent: u32, shown: AnyElement) -> AnyElement {
 
 pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let title = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
-  let lines = shown.lines.into_iter().map(|line| div().text_color(rgb(TEXT)).child(line));
   let note = shown.note.map(|note| div().text_color(rgb(MUTED)).child(note));
-  let waiting = div().flex().flex_col().gap(px(6.)).child(title).children(lines).children(note);
+  let waiting = div().flex().flex_col().gap(px(6.)).child(title).child(dialog_lines(shown.lines)).children(note);
   let facts = (!shown.facts.is_empty()).then(|| facts_table(shown.facts));
   let mut row = div().flex().gap_2().child(ringed(shown.accept_focused, shown.buttons.accent, button(true, true, &shown.buttons)));
   if shown.buttons.rejectable {
@@ -122,6 +121,15 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   content.extend(facts);
   content.extend([row.into_any_element(), hint.into_any_element()]);
   dialog::dialog("sign-off", DIALOG_WIDTH, content)
+}
+
+// The tallest the dialog's lines grow before they scroll, so a request with hundreds of detail lines keeps the buttons
+// in the window.
+const LINES_HEIGHT: f32 = 320.;
+
+fn dialog_lines(lines: Vec<String>) -> AnyElement {
+  let shown = lines.into_iter().map(|line| div().text_color(rgb(TEXT)).child(line));
+  div().id("dialog-lines").flex().flex_col().gap(px(6.)).max_h(px(LINES_HEIGHT)).overflow_y_scroll().children(shown).into_any_element()
 }
 
 // The card's inset, which the facts table reaches past so it runs edge to edge.
@@ -141,4 +149,32 @@ fn facts_table(facts: Vec<Fact>) -> AnyElement {
   });
   let table = div().mx(px(-CARD_INSET)).px(px(CARD_INSET)).py_3().flex().flex_col().gap(px(4.)).bg(rgb(PANEL));
   table.children(rows).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use gpui::{AppContext, Bounds, Context, Pixels, Render, canvas, point, size};
+  use std::cell::RefCell;
+
+  #[gpui::test]
+  fn hundreds_of_dialog_lines_scroll_so_what_follows_them_stays_in_view(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let after: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
+    struct Shown(Rc<RefCell<Option<Bounds<Pixels>>>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let lines = (1..=300).map(|line| format!("detail line {}", line)).collect();
+        let after = self.0.clone();
+        let marker = div().h(px(10.)).child(canvas(move |bounds, _, _| *after.borrow_mut() = Some(bounds), |_, _, _, _| {}).size_full());
+        div().flex().flex_col().child(dialog_lines(lines)).child(marker)
+      }
+    }
+    let view = after.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(400.), px(10_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
+
+    let top = after.borrow().map(|bounds| f32::from(bounds.top()));
+
+    assert_eq!(top, Some(LINES_HEIGHT));
+  }
 }
