@@ -11523,6 +11523,94 @@ mod waiting_for_a_press {
     assert_eq!(run.code, 2, "{}", run.text);
   }
 
+  fn signed_and_requested(project: &Project) -> Request {
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    project.request("sign-off", "")
+  }
+
+  #[test]
+  fn a_second_wait_for_the_same_session_exits_0_at_once_and_one_press_wakes_the_session_once() {
+    let project = Project::new();
+    let sign_off = signed_and_requested(&project);
+    let mut first = project.spawn(&["wait", "--session", "s1"]);
+    ready(&mut first);
+
+    let second = finished(project.spawn(&["wait", "--session", "s1"]));
+    project.decide(&sign_off, "accept");
+    let woken = finished(first);
+
+    assert_eq!((second.code, second.text.as_str()), (0, ""), "{}", second.text);
+    assert_eq!(woken.code, 2, "{}", woken.text);
+  }
+
+  #[test]
+  fn waits_for_two_sessions_both_wake_on_a_press() {
+    let project = Project::new();
+    let sign_off = signed_and_requested(&project);
+    let mut first = project.spawn(&["wait", "--session", "s1"]);
+    ready(&mut first);
+    let mut second = project.spawn(&["wait", "--session", "s2"]);
+    ready(&mut second);
+
+    project.decide(&sign_off, "accept");
+
+    assert_eq!(finished(first).code, 2);
+    assert_eq!(finished(second).code, 2);
+  }
+
+  #[test]
+  fn a_session_s_next_wait_starts_once_its_last_wait_ended() {
+    let project = Project::new();
+    signed_and_requested(&project);
+    let mut first = project.spawn(&["wait", "--session", "s1"]);
+    ready(&mut first);
+    first.kill().unwrap();
+    first.wait().unwrap();
+
+    let mut next = project.spawn(&["wait", "--session", "s1"]);
+
+    ready(&mut next);
+    next.kill().unwrap();
+    next.wait().unwrap();
+  }
+
+  #[test]
+  fn one_session_s_waits_in_two_projects_under_one_state_home_both_wait() {
+    let first = Project::new();
+    signed_and_requested(&first);
+    let second = Project::new();
+    second.write("sagas/plan.toml", SIGNED);
+    let shared = first.state_home();
+    let in_shared = |args: &[&str]| second.command(args).env("XDG_STATE_HOME", &shared).output().unwrap();
+    in_shared(&["start", "plan"]);
+    let root = second.root.display().to_string();
+    let theirs = |request: &Request| request.toml.contains("kind = \"begin\"") && request.toml.contains(&root);
+    first.decide(&first.requests().into_iter().find(theirs).unwrap(), "accept");
+    in_shared(&["advance"]);
+    let mut here = first.spawn(&["wait", "--session", "s1"]);
+    ready(&mut here);
+
+    let mut waiting = second.command(&["wait", "--session", "s1"]);
+    let mut there = waiting.env("XDG_STATE_HOME", &shared).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+
+    ready(&mut there);
+    for mut child in [here, there] {
+      child.kill().unwrap();
+      child.wait().unwrap();
+    }
+  }
+
+  #[test]
+  fn a_session_id_holding_anything_but_letters_digits_and_dashes_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&["wait", "--session", "../x"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
   #[test]
   fn wait_with_an_argument_exits_2() {
     let project = Project::new();

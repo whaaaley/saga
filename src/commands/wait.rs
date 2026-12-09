@@ -19,8 +19,17 @@ pub(crate) fn mark_reported() {
   let _ = fs::write(state.join("reported"), ids.join("\n"));
 }
 
-pub(crate) fn wait() -> Outcome {
+// A session id names its lock file, so it may hold only letters, digits and dashes.
+pub(crate) fn wait(session: Option<&str>) -> Outcome {
   let state = request::project_state_folder().ok_or(NO_STATE_FOLDER)?;
+  // One session's waits share a lock held for the whole wait, so a second Stop of the same session adds no waiter.
+  let _held = match session {
+    Some(session) => match hold_session(&state, session)? {
+      Some(held) => Some(held),
+      None => return Ok(0),
+    },
+    None => None,
+  };
   let folder = state.join("decided");
   fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
   let watch = watch_folder(&folder)?;
@@ -49,6 +58,21 @@ pub(crate) fn wait() -> Outcome {
     }
     next_change(&watch, left);
   }
+}
+
+// Takes the session's wait lock without blocking, none when another wait of the session holds it.
+fn hold_session(state: &Path, session: &str) -> Result<Option<fs::File>, String> {
+  let named = !session.is_empty() && session.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+  if !named {
+    return Err(String::from("--session takes an id of letters, digits and dashes"));
+  }
+  let folder = state.join("waits");
+  fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
+  let path = folder.join(format!("{}.lock", session));
+  let file = fs::File::create(&path).map_err(|error| format!("cannot open {}: {}", path.display(), error))?;
+  // SAFETY: the descriptor belongs to `file`, which outlives the call.
+  let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+  Ok(locked.then_some(file))
 }
 
 // Whether a decision finished since the snapshot, printing what the user pressed when one has.
