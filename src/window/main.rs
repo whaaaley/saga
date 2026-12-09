@@ -90,6 +90,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::exit;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -187,6 +189,9 @@ struct SagaWindow {
   // printed when it failed, kept until the next poll.
   others: HashMap<PathBuf, Vec<Filed>>,
   others_pressing: Option<String>,
+  // The folded line a batch runs on, by its project, tool and kind, which outlive each request it answers, with its
+  // answer, how many presses passed so far and how many it holds, so the line reads its progress.
+  others_batch: Option<(socket::Line, bool, Arc<AtomicUsize>, usize)>,
   // The sign-offs the last read showed, none before the first read, so a new one opens its dialog once.
   waited: Option<HashSet<Waited>>,
   // Whether the user has the agent output sidebar shown, on at every start.
@@ -301,6 +306,13 @@ impl SagaWindow {
     match target {
       DialogTarget::Request { .. } => {
         let (_, filed) = sign_off::requested(&self.others, target)?;
+        let fold = self.fold_of(target);
+        if fold.len() > 1 {
+          // The first line is the line's summary and the rest its requests, which the dialog lists muted under it.
+          let mut lines = vec![format!("{} {}", fold.len(), filed.title)];
+          lines.extend(fold.iter().map(|filed| filed.title.clone()));
+          return Some((format!("{} REQUESTS FROM {}", fold.len(), filed.tool.to_uppercase()), lines, ("Reject all", "Accept all"), true));
+        }
         let labels = match filed.kind.as_str() {
           "drop" => ("Keep", "Drop"),
           "restore" => ("Leave", "Restore"),
@@ -543,6 +555,11 @@ impl SagaWindow {
     if self.others_pressing.is_some() {
       return;
     }
+    // A folded line's buttons open its dialog, which names every request the batch would answer before it runs.
+    if self.fold_of(target).len() > 1 {
+      self.open_dialog(target.clone(), cx);
+      return;
+    }
     if let Some((project, filed)) = sign_off::requested(&self.others, target).map(|(project, filed)| (project.clone(), filed.clone())) {
       self.press_other(project, filed, accept, cx);
     }
@@ -558,8 +575,13 @@ impl SagaWindow {
   fn press_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
     let Some((target, _, opened)) = self.signing.take() else { return };
     if let DialogTarget::Request { .. } = &target {
+      let fold = self.fold_of(&target);
       if let Some((project, filed)) = sign_off::requested(&self.others, &target).map(|(project, filed)| (project.clone(), filed.clone())) {
-        self.press_other(project, filed, accept, cx);
+        if fold.len() > 1 {
+          self.press_batch(project, fold, accept, cx);
+        } else {
+          self.press_other(project, filed, accept, cx);
+        }
       }
       cx.notify();
       return;
@@ -867,8 +889,7 @@ impl SagaWindow {
     if !socket::plain_tool(&filed.tool) {
       return;
     }
-    let answer = if accept { "accept" } else { "reject" };
-    let command = vec![String::from("decide"), filed.id.clone(), String::from(answer)];
+    let command = socket::decide_command(&filed, accept);
     let Some(command) = socket::with_key(&project, &filed.tool, command) else { return };
     self.others_pressing = Some(filed.id.clone());
     let tool = vec![PathBuf::from(&filed.tool)];
@@ -887,6 +908,72 @@ impl SagaWindow {
         window.others_failure = sign_off::tool_failure(&result, &tool_name);
         if let Some(failure) = &window.others_failure {
           window.toasts.push(toasts::failed_toast(label, &tool_name, &failed_in, failure), std::time::Instant::now());
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
+  }
+
+  // Every request of the strip line a target names, one for a line that folds nothing and none for a target off the strip.
+  fn fold_of(&self, target: &DialogTarget) -> Vec<Filed> {
+    let DialogTarget::Request { project, tool, id } = target else { return Vec::new() };
+    let line = self.shown_strip().into_iter().find(|row| &row.project == project && &row.filed.tool == tool && &row.filed.id == id);
+    line.map(|row| row.requests).unwrap_or_default()
+  }
+
+  // Answers every request of a folded line, one press after another off the window's thread, stopping at the first that
+  // fails with its failed toast, and redraws while it runs so the line reads its progress.
+  fn press_batch(&mut self, project: PathBuf, batch: Vec<Filed>, accept: bool, cx: &mut Context<Self>) {
+    let label = if accept { "Accept all" } else { "Reject all" };
+    let Some(first) = batch.first() else { return };
+    let presses = socket::state_home().and_then(|home| socket::batch_presses(&home, &project, &batch, accept, &mut self.detection));
+    // A key gone since the read presses nothing, so the user hears why rather than seeing the press do nothing.
+    let Some(presses) = presses else {
+      let failed = String::from("a request's key could not be read, so nothing was pressed");
+      self.toasts.push(toasts::failed_toast(label, &first.tool, &project, &failed), std::time::Instant::now());
+      cx.notify();
+      return;
+    };
+    let passed = Arc::new(AtomicUsize::new(0));
+    self.others_pressing = Some(first.id.clone());
+    self.others_batch = Some((socket::Line::of(&project, first), accept, passed.clone(), presses.len()));
+    let counted = passed.clone();
+    let run_in = project.clone();
+    let run = async move {
+      let mut failure = None;
+      socket::run_batch(&presses, |(filed, command, code)| {
+        let result = parse::run_with_input(&[PathBuf::from(&filed.tool)], &run_in, command, Some(code.clone()));
+        failure = sign_off::tool_failure(&result, &filed.tool).map(|failed| (filed.tool.clone(), failed));
+        if failure.is_none() {
+          counted.fetch_add(1, Ordering::SeqCst);
+        }
+        failure.is_none()
+      });
+      failure
+    };
+    cx.spawn(async move |this, cx| {
+      let task = cx.background_executor().spawn(run);
+      // A pass is counted off the window's thread, so the line redraws on the animation step until the batch ends.
+      let ticking = this.clone();
+      let ticks = cx.spawn(async move |cx| {
+        loop {
+          cx.background_executor().timer(ANIMATION_STEP).await;
+          if ticking.update(cx, |_, cx| cx.notify()).is_err() {
+            break;
+          }
+        }
+      });
+      let failure = task.await;
+      // Dropping the ticking task stops it.
+      drop(ticks);
+      let _ = this.update(cx, |window: &mut SagaWindow, cx| {
+        window.others_pressing = None;
+        window.others_batch = None;
+        window.others_failure = failure.as_ref().map(|(_, failed)| failed.clone());
+        if let Some((tool, failed)) = &failure {
+          window.toasts.push(toasts::failed_toast(label, tool, &project, failed), std::time::Instant::now());
         }
         cx.notify();
       });
@@ -922,9 +1009,19 @@ impl SagaWindow {
       let target = strip_target(&row);
       let ringed = self.ring_on(&target);
       let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_request(&target, accept, cx)));
+      let mut title = row.filed.title.clone();
+      if row.requests.len() > 1 {
+        title = format!("{} {}", row.requests.len(), title);
+      }
+      if let Some((line, accept, passed, total)) = &self.others_batch
+        && line.holds(&row)
+      {
+        let doing = if *accept { "accepting" } else { "rejecting" };
+        title = format!("{}, {} {} of {}", title, doing, passed.load(Ordering::SeqCst) + 1, total);
+      }
       RequestRow {
         tool,
-        title: row.filed.title,
+        title,
         buttons: SignOffButtons {
           rejectable: true,
           busy: self.others_pressing.is_some(),
@@ -1203,6 +1300,10 @@ impl Render for SagaWindow {
     {
       let mut note = None;
       let mut facts = Vec::new();
+      let mut listed = Vec::new();
+      if self.fold_of(&target).len() > 1 {
+        listed = lines.split_off(1);
+      }
       if let Some(chapter) = self.chapter_facts.clone() {
         title = format!("SIGN OFF ON CHAPTER {}", chapter.number);
         lines = vec![chapter.label];
@@ -1225,6 +1326,7 @@ impl Render for SagaWindow {
       let dialog = SignOffDialog {
         title,
         lines,
+        listed,
         note,
         facts,
         accept_focused: focus == Focus::Accept,
@@ -1782,6 +1884,7 @@ fn main() {
           failed_build: None,
           others: HashMap::new(),
           others_pressing: None,
+          others_batch: None,
           waited: None,
           sidebar_open: true,
           others_failure: None,
