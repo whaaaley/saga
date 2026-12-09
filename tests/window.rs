@@ -757,6 +757,18 @@ fn a_blockquote_draws_as_the_source_text_it_spans() {
 }
 
 #[test]
+fn blank_lines_before_or_after_the_text_add_no_space() {
+  assert_eq!(markdown::blocks(&lines("\nsaid\n\n")), vec![Block::Line(vec![plain("said")])]);
+}
+
+#[test]
+fn a_blank_line_between_paragraphs_stays_one_half_line() {
+  let expected = vec![Block::Line(vec![plain("one")]), Block::Line(Vec::new()), Block::Line(vec![plain("two")])];
+
+  assert_eq!(markdown::blocks(&lines("one\n\ntwo")), expected);
+}
+
+#[test]
 fn lines_of_one_paragraph_stay_separate_lines() {
   assert_eq!(markdown::blocks(&lines("first\nsecond")), vec![Block::Line(vec![plain("first")]), Block::Line(vec![plain("second")])]);
 }
