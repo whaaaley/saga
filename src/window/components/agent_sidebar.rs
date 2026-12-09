@@ -146,6 +146,7 @@ pub(crate) fn spans(spans: Vec<Span>, weight: FontWeight, base: Rgba) -> gpui::D
     let mut font = gpui::font(SANS_FAMILY);
     font.weight = weight;
     let mut color = base;
+    let mut fill = None;
     match span.style {
       Style::Plain => {}
       Style::Bold => {
@@ -157,13 +158,15 @@ pub(crate) fn spans(spans: Vec<Span>, weight: FontWeight, base: Rgba) -> gpui::D
         font = gpui::font(MONO_FAMILY);
         font.features = FontFeatures::disable_ligatures();
         color = rgb(TEXT);
+        // A text run cannot change size within a line, so inline code stands apart from the sans text by its fill.
+        fill = Some(rgb(LINE).into());
       }
     }
     let run = gpui::TextRun {
       len: span.text.len(),
       font,
       color: color.into(),
-      background_color: None,
+      background_color: fill,
       underline: None,
       strikethrough: None,
     };
