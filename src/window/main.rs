@@ -977,7 +977,8 @@ impl SagaWindow {
     let mut lazy = self.lazy.borrow_mut();
     lazy.sync(list_rows::list_rows(&status.chapters, &titled), begins);
     let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
-    let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons)).pb_2();
+    let chaptered = lazy.rows.iter().any(|row| matches!(row, list_rows::ListRow::Header(_)));
+    let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons, chaptered)).pb_2();
     let mut area = lazy.scroll.list_area(list).flex_1();
     if let Some(pill) = self.go_to(&status.chapters, &lazy, cx) {
       area = area.child(pill);
