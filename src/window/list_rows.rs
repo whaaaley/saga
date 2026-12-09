@@ -16,6 +16,8 @@ pub(crate) enum ListRow {
   Step(ChapterLine),
   Buttons(usize),
   Detail(Step),
+  // One line of a chapter's needs, drawn under its header's label rather than at a step's detail column.
+  Need(Step),
 }
 
 // A chapter's number, label and state.
@@ -125,7 +127,7 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
         state: state.clone(),
       };
       rows.push(ListRow::Header(header));
-      rows.extend(need_rows(chapters, &chapter.needs).into_iter().map(ListRow::Detail));
+      rows.extend(need_rows(chapters, &chapter.needs).into_iter().map(ListRow::Need));
     }
     let Some((number, title)) = buttons.iter().find(|(number, _)| *number == chapter.number) else {
       rows.push(ListRow::Step(chapter.clone()));
@@ -275,8 +277,8 @@ mod tests {
     ListRow::Header(Header { number, label, state })
   }
 
-  fn detail(label: StepLabel, goal: &str) -> ListRow {
-    ListRow::Detail(Step { label, goal: String::from(goal) })
+  fn need(label: StepLabel, goal: &str) -> ListRow {
+    ListRow::Need(Step { label, goal: String::from(goal) })
   }
 
   #[test]
@@ -292,10 +294,10 @@ mod tests {
     let at = rows.iter().position(|row| *row == header(&release)).unwrap_or(0);
     let expected = [
       header(&release),
-      detail(StepLabel::Round, "needs"),
-      detail(StepLabel::Fixed, "1 Markdown"),
-      detail(StepLabel::Waiting, "2 Sign-off, held for you"),
-      detail(StepLabel::Open, "3 Fade"),
+      need(StepLabel::Round, "needs"),
+      need(StepLabel::Fixed, "1 Markdown"),
+      need(StepLabel::Waiting, "2 Sign-off, held for you"),
+      need(StepLabel::Open, "3 Fade"),
       ListRow::Step(release.clone()),
     ];
     assert_eq!(rows[at..], expected[..]);
@@ -310,7 +312,7 @@ mod tests {
     let rows = list_rows(&[first, second, release.clone()], &[]);
 
     let at = rows.iter().position(|row| *row == header(&release)).unwrap_or(0);
-    assert_eq!(rows[at..], [header(&release), detail(StepLabel::Fixed, "needs 1, 2"), ListRow::Step(release.clone())][..]);
+    assert_eq!(rows[at..], [header(&release), need(StepLabel::Fixed, "needs 1, 2"), ListRow::Step(release.clone())][..]);
   }
 
   #[test]
@@ -332,7 +334,7 @@ mod tests {
     let rows = list_rows(&[setup, release.clone()], &[]);
 
     let at = rows.iter().position(|row| *row == header(&release)).unwrap_or(0);
-    assert_eq!(rows[at..], [header(&release), detail(StepLabel::Fixed, "needs setup, setup"), ListRow::Step(release.clone())][..]);
+    assert_eq!(rows[at..], [header(&release), need(StepLabel::Fixed, "needs setup, setup"), ListRow::Step(release.clone())][..]);
   }
 
   #[test]

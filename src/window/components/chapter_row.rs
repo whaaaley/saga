@@ -191,7 +191,7 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
 const STEP_LINE: f32 = 13. * LINE_RATIO;
 
 // A fix step drawn under the active row, past its label, number and icon columns, the running one highlighted.
-pub fn step_row(step: &Step) -> AnyElement {
+pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   let color: Hsla = match step.label {
     StepLabel::Done => rgb(GREEN).into(),
     StepLabel::Active => rgb(BLUE).into(),
@@ -211,7 +211,7 @@ pub fn step_row(step: &Step) -> AnyElement {
   if step.label == StepLabel::Active {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
-  let inset = div().pl(px(DETAIL_INDENT)).pr(px(EDGE)).py(px(2.));
+  let inset = div().pl(px(inset)).pr(px(EDGE)).py(px(2.));
   // A finding carries its own state icon, so a review with findings reads as issues being resolved.
   let path = match step.label {
     StepLabel::Open | StepLabel::Waiting => UNCHECKED_PATH,
@@ -251,21 +251,28 @@ pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chapter
   let drawn = match row {
     ListRow::Header(header) => self::header(header),
     ListRow::Step(chapter) => self::row(chapter, indent),
-    ListRow::Detail(step) => step_row(step),
+    ListRow::Detail(step) | ListRow::Need(step) => step_row(step, content_inset(row, chaptered)),
     ListRow::Buttons(number) => {
-      let inline = div().pl(px(DETAIL_INDENT)).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
+      let inline = div().pl(px(content_inset(row, chaptered))).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
       match buttons.get(number) {
         Some(held) => inline.child(sign_off::band_buttons(held)).into_any_element(),
         None => inline.into_any_element(),
       }
     }
   };
-  // A step's row insets its own content, so its highlight reaches the list's left edge.
-  let item = div().w_full().child(drawn);
-  if matches!(row, ListRow::Header(_) | ListRow::Step(_)) {
-    return item.into_any_element();
+  // Each row insets its own content, so a step's highlight reaches the list's left edge.
+  div().w_full().child(drawn).into_any_element()
+}
+
+// Where a list item's text starts from the list's left edge: a header's label and its needs at the edge, a step's number
+// and its detail lines past the chapter indent.
+pub(crate) fn content_inset(row: &ListRow, chaptered: bool) -> f32 {
+  let indent = if chaptered { CHAPTER_INDENT } else { 0. };
+  match row {
+    ListRow::Header(_) | ListRow::Need(_) => EDGE,
+    ListRow::Step(_) => EDGE + indent,
+    ListRow::Detail(_) | ListRow::Buttons(_) => DETAIL_INDENT + indent,
   }
-  item.pl(px(indent)).into_any_element()
 }
 
 // Every spinning row, each active step, carries the line highlight, and no other row does.
@@ -276,6 +283,29 @@ fn highlighted(label: &Label) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  use crate::list_rows::Header;
+  use crate::parse::StepLabel;
+
+  fn line(label: StepLabel) -> Step {
+    Step { label, goal: String::from("needs") }
+  }
+
+  #[test]
+  fn a_chapter_s_needs_start_under_its_header_s_label() {
+    let header = ListRow::Header(Header {
+      number: 1,
+      label: String::from("Release"),
+      state: Label::Locked,
+    });
+
+    assert_eq!(content_inset(&ListRow::Need(line(StepLabel::Round)), true), content_inset(&header, true));
+  }
+
+  #[test]
+  fn a_step_s_findings_keep_the_detail_column_past_the_chapter_indent() {
+    assert_eq!(content_inset(&ListRow::Detail(line(StepLabel::Open)), true), DETAIL_INDENT + CHAPTER_INDENT);
+  }
 
   #[test]
   fn the_active_row_is_highlighted() {
