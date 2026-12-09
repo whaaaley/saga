@@ -2317,6 +2317,29 @@ check = { gate = "agent_review" }
   }
 
   #[test]
+  fn a_complete_saga_whose_file_is_gone_warns_no_later_command() {
+    let project = Project::new();
+    project.write("sagas/done.toml", "version = 1\nname = \"Done\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
+    project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { gate = \"file_exists\", path = \"y\" }\n");
+    project.saga(&["start", "done"]);
+    project.write("x", "");
+    assert_eq!(project.saga(&["advance", "--saga", "done"]).code, 0);
+    project.saga(&["start", "two"]);
+    fs::remove_file(project.root.join("sagas/done.toml")).unwrap();
+
+    let current = project.saga(&["current", "--saga", "two"]);
+    let advance = project.saga(&["advance", "--saga", "two"]);
+
+    assert!(!current.text.contains("warning:"), "{}", current.text);
+    assert!(!advance.text.contains("warning:"), "{}", advance.text);
+    assert_eq!((current.code, advance.code), (0, 1), "{}{}", current.text, advance.text);
+    project.write("sagas/done.toml", "version = 1\nname = \"Done\"\n\n[[step]]\ngoal = \"Changed\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
+    let changed = project.saga(&["status", "--saga", "done"]);
+    assert_eq!(changed.code, 2, "{}", changed.text);
+    assert!(changed.text.contains("step 1"), "{}", changed.text);
+  }
+
+  #[test]
   fn a_next_line_quotes_a_saga_name_holding_shell_punctuation() {
     let project = Project::new();
     project.write("sagas/plan.toml", PLANNING);

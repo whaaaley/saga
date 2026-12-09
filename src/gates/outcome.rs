@@ -416,10 +416,20 @@ pub(crate) fn maintain() {
   drop::finish_drops();
   let Ok(names) = store::started() else { return };
   for name in names {
+    let read = store::read_state(&name);
+    // A complete saga whose file is gone holds no step or request left to keep, as saga list leaves it out.
+    if let Ok(stored) = &read
+      && stored.complete
+      && !std::path::Path::new(&stored.saga).exists()
+    {
+      // The command that caused these events already warned that it could not append them.
+      let _ = history::append_events(&name, stored);
+      continue;
+    }
     if let Err(problem) = keys::refresh_accept_request(&name) {
       warn::warn(problem);
     }
-    let Ok(stored) = store::read_state(&name) else { continue };
+    let Ok(stored) = read else { continue };
     // The command that caused these events already warned that it could not append them.
     let _ = history::append_events(&name, &stored);
     match recover(&name, stored) {
