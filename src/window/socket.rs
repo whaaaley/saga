@@ -119,12 +119,11 @@ pub(crate) fn requests_under(home: &Path, project: &Path) -> Vec<Filed> {
   if let Ok(tools) = fs::read_dir(home.join("saga/unlock").join(relative)) {
     for tool in tools.flatten() {
       let folder = tool.file_name().to_string_lossy().to_string();
-      if plain_tool(&folder) && folder != PARITY {
+      if plain_tool(&folder) {
         found.extend(requests_in(&tool.path(), &folder));
       }
     }
   }
-  found.extend(requests_in(&request_folder(home, project, PARITY), PARITY));
   found
 }
 
@@ -216,15 +215,12 @@ fn started(project: &Path, saga: &str) -> bool {
   project.join(".saga/state").join(format!("{}.toml", saga)).exists()
 }
 
-// parity files its requests in its own state folder rather than saga's unlock folder.
+// parity files its requests in saga's unlock folder but keeps its decided records in its own state folder.
 pub(crate) const PARITY: &str = "parity";
 
 // The folder `tool` files a project's requests in.
 pub(crate) fn request_folder(home: &Path, project: &Path, tool: &str) -> PathBuf {
   let relative = project.strip_prefix("/").unwrap_or(project);
-  if tool == PARITY {
-    return home.join(PARITY).join(relative).join("requests");
-  }
   home.join("saga/unlock").join(relative).join(tool)
 }
 
@@ -290,9 +286,9 @@ mod tests {
   use crate::version::SAGA_VERSION;
 
   #[test]
-  fn parity_requests_are_read_from_paritys_own_folder() {
+  fn parity_requests_are_read_from_sagas_unlock_folder_where_parity_files_them() {
     let home = fixtures::socket_folder("parity-requests");
-    let folder = home.join("parity/work/demo/requests");
+    let folder = home.join("saga/unlock/work/demo/parity");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
     std::fs::write(folder.join("ab12.toml"), "tool = \"parity\"\nkind = \"answer-changed\"\ntitle = \"a.ts changed\"\ndetail = \"was x\"\n").unwrap();
@@ -305,10 +301,10 @@ mod tests {
   }
 
   #[test]
-  fn a_parity_key_is_read_from_paritys_own_folder() {
+  fn a_parity_key_is_read_from_sagas_unlock_folder_as_any_tools_is() {
     let folder = request_folder(Path::new("/state"), Path::new("/work/demo"), "parity");
 
-    assert_eq!(folder, PathBuf::from("/state/parity/work/demo/requests"));
+    assert_eq!(folder, PathBuf::from("/state/saga/unlock/work/demo/parity"));
   }
 
   #[test]
@@ -321,7 +317,7 @@ mod tests {
   #[test]
   fn a_request_in_paritys_folder_naming_another_tool_is_left_out() {
     let home = fixtures::socket_folder("parity-other-tool");
-    let folder = home.join("parity/work/demo/requests");
+    let folder = home.join("saga/unlock/work/demo/parity");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
     std::fs::write(folder.join("ab12.toml"), "tool = \"saga\"\nkind = \"drop\"\n").unwrap();
