@@ -282,9 +282,9 @@ fn drop_record_path(name: &str) -> String {
 
 // Writes a fresh drop key for `binding`, of the whole saga or of one chapter, replacing any earlier request, so only
 // the drop the window shows runs; a chapter is recorded by its first entry's id, so a reorder never retargets it.
-pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapter: Option<(usize, &str)>) -> Result<(), String> {
-  let (bound, kind, title) = match chapter {
-    Some((number, id)) => (format!("{}\n{}\n{}\n{}", binding, reason, run, id), "drop-chapter", format!("{}: drop chapter {}", name, number)),
+pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapters: Option<(&str, &[String])>) -> Result<(), String> {
+  let (bound, kind, title) = match chapters {
+    Some((named, ids)) => (format!("{}\n{}\n{}\n{}", binding, reason, run, ids.join(" ")), "drop-chapter", format!("{}: drop {}", name, named)),
     None => (format!("{}\n{}\n{}", binding, reason, run), "drop", format!("{}: drop", name)),
   };
   let asking = Asking {
@@ -348,18 +348,22 @@ pub(crate) fn retire_restore_key(name: &str) {
 
 // Moves a waiting chapter drop to the id a reshape stamped on its chapter's entry, so the request still names it.
 pub(crate) fn restamp_drop_chapter(name: &str, stamped: &[(String, String)]) -> Result<(), String> {
-  let Some(id) = pending_drop_chapter(name) else { return Ok(()) };
-  let Some((_, stamp)) = stamped.iter().find(|(position, _)| *position == id) else { return Ok(()) };
+  let Some(ids) = pending_drop_chapters(name) else { return Ok(()) };
+  let stamp = |id: &String| stamped.iter().find(|(position, _)| position == id).map_or_else(|| id.clone(), |(_, stamp)| stamp.clone());
+  let restamped: Vec<String> = ids.iter().map(stamp).collect();
+  if restamped == ids {
+    return Ok(());
+  }
   let path = drop_record_path(name);
   let body = sign::unseal(Sealed::Drop, name, &fs::read(&path).map_err(|error| format!("cannot read {}: {}", path, error))?)?;
   let mut lines: Vec<String> = body.lines().map(String::from).collect();
-  lines[4] = stamp.clone();
+  lines[4] = restamped.join(" ");
   store::write_file(&path, &sign::sealed(Sealed::Drop, name, &format!("{}\n", lines.join("\n")))?)
 }
 
-// The first entry id of the chapter a waiting drop request names, none for a drop of the whole saga.
-pub(crate) fn pending_drop_chapter(name: &str) -> Option<String> {
-  pending_drop_line(name, 4)
+// The first entry id of each chapter a waiting drop request names, none for a drop of the whole saga.
+pub(crate) fn pending_drop_chapters(name: &str) -> Option<Vec<String>> {
+  pending_drop_line(name, 4).map(|line| line.split(' ').map(String::from).collect())
 }
 
 pub(crate) fn pending_drop_reason(name: &str) -> Option<String> {

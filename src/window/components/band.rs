@@ -46,7 +46,8 @@ pub struct BandInput<'a> {
   // A drop request waiting on the user, whose gate and next lines replace the active step's.
   pub dropping: bool,
   // A chapter's drop waiting on the user, whose gate and next lines replace the active step's.
-  pub dropping_chapter: Option<usize>,
+  // The chapters a waiting drop names, written `chapter 3` or `chapters 2, 3`.
+  pub dropping_chapter: Option<String>,
 }
 
 // A band line as the spans its markdown draws, so a command in backticks shows in mono; a line markdown reads as
@@ -79,10 +80,10 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       (String::from("next"), String::from("press Drop to discard the run, or Keep to carry on")),
     ];
   }
-  if let Some(number) = dropping_chapter {
+  if let Some(named) = &dropping_chapter {
     listed = vec![
-      (String::from("gate"), format!("drop of chapter {}; the drop key waits for your press", number)),
-      (String::from("next"), format!("press Drop to drop chapter {}, or Keep to carry on", number)),
+      (String::from("gate"), format!("drop of {}; the drop key waits for your press", named)),
+      (String::from("next"), format!("press Drop to drop {}, or Keep to carry on", named)),
     ];
   }
   let dropping = dropping || dropping_chapter.is_some();

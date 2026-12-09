@@ -11256,6 +11256,202 @@ mod dropping_a_chapter {
       assert!(line(&project, 4).starts_with("  active "), "{}", line(&project, 4));
     }
   }
+
+  mod several_at_once {
+    use super::*;
+
+    fn ask(project: &Project, list: &str) -> Run {
+      project.saga(&["drop", "--chapter", list, "--reason", "no longer wanted", "plan"])
+    }
+
+    #[test]
+    fn a_list_asks_once_and_one_drop_drops_every_chapter_listed() {
+      let project = planned(PLAN);
+      let asked = ask(&project, "2-3");
+
+      let run = project.decide(&project.drop_request(), "accept");
+
+      assert_eq!(asked.code, 3, "{}", asked.text);
+      assert!(asked.text.starts_with("drop of chapters 2, 3 of plan waits for the user\n"), "{}", asked.text);
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("dropped chapter 2 of plan\ndropped chapter 3 of plan\n"), "{}", run.text);
+      for number in [2, 3, 4] {
+        assert!(line(&project, number).starts_with("  dropped "), "{}", line(&project, number));
+      }
+      assert!(line(&project, 1).starts_with("  active "), "{}", line(&project, 1));
+    }
+
+    #[test]
+    fn keep_keeps_every_chapter_listed() {
+      let project = planned(PLAN);
+      ask(&project, "3,2");
+
+      let run = project.decide(&project.drop_request(), "reject");
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("kept chapters 2, 3 of plan\n"), "{}", run.text);
+      for number in [2, 3, 4] {
+        assert!(line(&project, number).starts_with("  locked "), "{}", line(&project, number));
+      }
+    }
+
+    #[test]
+    fn a_chapter_named_twice_counts_once() {
+      let project = planned(PLAN);
+
+      let asked = ask(&project, "3,2-3");
+
+      assert!(asked.text.starts_with("drop of chapters 2, 3 of plan waits for the user\n"), "{}", asked.text);
+    }
+
+    #[test]
+    fn the_accept_preview_names_every_chapter_listed() {
+      let project = planned(PLAN);
+      ask(&project, "2,3");
+
+      let run = project.saga(&["accept", "--saga", "plan"]);
+
+      assert_eq!(run.code, 1, "{}", run.text);
+      assert!(run.text.starts_with("chapter drop requested: 2, 3: no longer wanted\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_malformed_list_exits_2_asking_for_nothing() {
+      let project = planned(PLAN);
+
+      for list in ["", "2,", ",2", "3-2", "2-2", "0", "0-2", "2 ,3", "2;3", "a"] {
+        let run = ask(&project, list);
+        assert_eq!(run.code, 2, "{list}: {}", run.text);
+        assert!(run.text.starts_with("saga: --chapter takes chapter numbers and ranges such as 3,5-7\n"), "{list}: {}", run.text);
+      }
+      assert!(project.requests().is_empty(), "{:?}", project.requests());
+    }
+
+    #[test]
+    fn one_refused_chapter_refuses_the_whole_list() {
+      let project = planned(PLAN);
+
+      let run = ask(&project, "2,9");
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: plan holds no chapter 9\n"), "{}", run.text);
+      assert!(project.requests().is_empty(), "{:?}", project.requests());
+    }
+
+    #[test]
+    fn a_list_may_drop_a_chapter_with_the_chapter_needing_it() {
+      let project = planned(&PLAN.replace("id = \"last\"\n", "id = \"last\"\nneeds = [\"two\"]\n"));
+      let alone = ask(&project, "2");
+
+      let together = ask(&project, "2-3");
+      let run = project.decide(&project.drop_request(), "accept");
+
+      assert_eq!(alone.code, 2, "{}", alone.text);
+      assert_eq!(together.code, 3, "{}", together.text);
+      assert_eq!(run.code, 0, "{}", run.text);
+      for number in [2, 3, 4] {
+        assert!(line(&project, number).starts_with("  dropped "), "{}", line(&project, number));
+      }
+    }
+
+    #[test]
+    fn a_change_to_any_listed_chapter_stales_the_request() {
+      let project = planned(PLAN);
+      ask(&project, "2-3");
+      let request = project.drop_request();
+      project.write("sagas/plan.toml", &PLAN.replace("Write last", "Write the last"));
+
+      let run = project.decide(&request, "accept");
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      for number in [2, 3, 4] {
+        assert!(line(&project, number).starts_with("  locked "), "{}", line(&project, number));
+      }
+    }
+
+    #[test]
+    fn a_bulk_request_stands_through_an_add_and_drops_its_chapters_under_their_new_numbers() {
+      let project = planned(PLAN);
+      ask(&project, "2-3");
+      let request = project.drop_request();
+      let inserted = r#"{ label = "Inserted", goal = "Write inserted", check = { gate = "file_exists", path = "inserted" } }"#;
+      assert_eq!(project.saga(&["add", "--saga", "plan", "--before", "2", inserted]).code, 0);
+
+      let run = project.decide(&request, "accept");
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(run.text.starts_with("dropped chapter 3 of plan\ndropped chapter 4 of plan\n"), "{}", run.text);
+      assert!(line(&project, 2).starts_with("  locked  2. Write inserted"), "{}", line(&project, 2));
+      for number in [3, 4, 5] {
+        assert!(line(&project, number).starts_with("  dropped "), "{}", line(&project, number));
+      }
+    }
+
+    #[test]
+    fn a_range_past_the_last_chapter_refuses_before_it_is_expanded() {
+      let project = planned(PLAN);
+
+      let run = ask(&project, "2-18446744073709551615");
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: plan holds no chapter 4\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_move_that_reorders_the_listed_chapters_keeps_the_request() {
+      let project = planned(PLAN);
+      ask(&project, "2-3");
+      let request = project.drop_request();
+      assert_eq!(project.saga(&["move", "--saga", "plan", "4", "--before", "2"]).code, 0);
+
+      let run = project.decide(&request, "accept");
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      for number in [2, 3, 4] {
+        assert!(line(&project, number).starts_with("  dropped "), "{}", line(&project, number));
+      }
+    }
+
+    #[test]
+    fn swapping_two_listed_entries_stales_the_request() {
+      let project = planned(PLAN);
+      ask(&project, "2-3");
+      let request = project.drop_request();
+      let goals = PLAN.replace("Write two", "SWAP").replace("Write last", "Write two").replace("SWAP", "Write last");
+      let swapped = goals.replace("path = \"two\"", "path = \"SWAP\"").replace("path = \"last\"", "path = \"two\"").replace("path = \"SWAP\"", "path = \"last\"");
+      project.write("sagas/plan.toml", &swapped);
+
+      let run = project.decide(&request, "accept");
+
+      assert_eq!(run.code, 2, "{}", run.text);
+    }
+
+    #[test]
+    fn swapping_the_work_of_two_listed_chapters_stales_the_request() {
+      let entry = |id: &str, goal: &str| format!("\n[[step]]\nid = \"{id}\"\nlabel = \"{id}\"\ngoal = \"{goal}\"\ncheck = {{ gate = \"file_exists\", path = \"{goal}\" }}\n");
+      let plan = |second: &str, third: &str| format!("version = 1\nname = \"Plan\"\n{}{}{}", entry("a", "one"), entry("b", second), entry("c", third));
+      let project = planned(&plan("two", "three"));
+      ask(&project, "2,3");
+      let request = project.drop_request();
+      project.write("sagas/plan.toml", &plan("three", "two"));
+
+      let run = project.decide(&request, "accept");
+
+      assert_eq!(run.code, 2, "{}", run.text);
+    }
+
+    #[test]
+    fn the_history_records_one_line_per_chapter_dropped() {
+      let project = planned(PLAN);
+      ask(&project, "2-3");
+
+      project.decide(&project.drop_request(), "accept");
+
+      let history = project.read(".saga/history/plan.log");
+      assert!(history.contains("Chapter 2 dropped: no longer wanted"), "{}", history);
+      assert!(history.contains("Chapter 3 dropped: no longer wanted"), "{}", history);
+    }
+  }
 }
 
 mod token_counts {
