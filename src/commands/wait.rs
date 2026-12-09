@@ -70,9 +70,11 @@ fn hold_session(state: &Path, session: &str) -> Result<Option<fs::File>, String>
   fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
   let path = folder.join(format!("{}.lock", session));
   let file = fs::File::create(&path).map_err(|error| format!("cannot open {}: {}", path.display(), error))?;
-  // SAFETY: the descriptor belongs to `file`, which outlives the call.
-  let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-  Ok(locked.then_some(file))
+  match file.try_lock() {
+    Ok(()) => Ok(Some(file)),
+    Err(fs::TryLockError::WouldBlock) => Ok(None),
+    Err(fs::TryLockError::Error(error)) => Err(format!("cannot lock {}: {}", path.display(), error)),
+  }
 }
 
 // Whether a decision finished since the snapshot, printing what the user pressed when one has.
