@@ -90,8 +90,8 @@ pub struct SignOffDialog {
   // The held step under a chapter's label, muted.
   pub note: Option<String>,
   pub facts: Vec<Fact>,
-  // Whether Enter runs Accept rather than Reject.
-  pub accept_focused: bool,
+  // Which button Enter runs, Accept or Reject, or none before one is chosen.
+  pub focus: Option<bool>,
   pub buttons: SignOffButtons,
   pub hint: String,
 }
@@ -115,9 +115,9 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let listed = (!shown.listed.is_empty()).then(|| listed_lines(shown.listed));
   let waiting = div().flex().flex_col().gap(px(6.)).child(title).child(dialog_lines(shown.lines)).children(listed).children(note);
   let facts = (!shown.facts.is_empty()).then(|| facts_table(shown.facts));
-  let mut row = div().flex().gap_2().child(ringed(shown.accept_focused, shown.buttons.accent, button(true, true, &shown.buttons)));
+  let mut row = div().flex().gap_2().child(ringed(shown.focus == Some(true), shown.buttons.accent, button(true, true, &shown.buttons)));
   if shown.buttons.rejectable {
-    row = row.child(ringed(!shown.accept_focused, shown.buttons.accent, button(false, true, &shown.buttons)));
+    row = row.child(ringed(shown.focus == Some(false), shown.buttons.accent, button(false, true, &shown.buttons)));
   }
   let hint = div().flex().justify_center().text_size(px(12.)).text_color(rgb(MUTED)).child(shown.hint);
   let mut content = vec![waiting.into_any_element()];
