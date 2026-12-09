@@ -3659,6 +3659,20 @@ by = "user"
     }
 
     #[test]
+    fn rejecting_a_held_check_s_request_files_no_new_request_for_it() {
+      let project = Project::new();
+      let stuck = "version = 1\nname = \"Stuck\"\n\n[[step]]\ngoal = \"Pass the command\"\ncheck = { gate = \"command_succeed\", run = \"exit 1\" }\n";
+      project.write("sagas/stuck.toml", stuck);
+      project.saga(&["start", "stuck"]);
+      hold_by_failing(&project);
+
+      project.decide(&project.held_request(), "reject");
+
+      let left: Vec<Request> = project.requests().into_iter().filter(|request| request.toml.contains("kind = \"sign-off\"")).collect();
+      assert!(left.is_empty(), "{:?}", left);
+    }
+
+    #[test]
     fn status_names_the_failure_under_a_check_held_by_its_failures() {
       let project = Project::new();
       let stuck = "version = 1\nname = \"Stuck\"\n\n[[step]]\ngoal = \"Pass the command\"\ncheck = { gate = \"command_succeed\", run = \"exit 1\" }\n";

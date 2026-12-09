@@ -235,6 +235,13 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
   }
   let index = progress::held_index(&saga, &held);
   let number = state.attempts + 1;
+  // A held command check's request can offer Reject, which sends it back as Send back does, so no rejected check holds
+  // again and refiles its request.
+  let command_check = !saga.chapter[index].by_user && !matches!(saga.chapter[index].check, Check::Verdict {});
+  let answer = match answer {
+    Answer::Reject(_) if command_check => Answer::SendBack,
+    other => other,
+  };
   let (state, outcome, events, code, keyless) = match answer {
     Answer::Escalate(_) => return Err(String::from("a held step takes approve or reject")),
     Answer::SendBack if saga.chapter[index].by_user => return Err(String::from("a held user step takes approve or reject")),
