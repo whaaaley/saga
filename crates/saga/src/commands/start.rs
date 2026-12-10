@@ -1,4 +1,5 @@
 use crate::Outcome;
+use crate::Pressed;
 use crate::commands::accept;
 use crate::format::include;
 use crate::gates::keys::NO_KEY_FOLDER;
@@ -7,6 +8,7 @@ use crate::output::print;
 use crate::progression::progress;
 use crate::state::types::{Lifecycle, STATE_FOLDER, STATES, State};
 use crate::state::{history, runners, store};
+use crate::trust::stale::{self, Stale};
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -85,13 +87,13 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
 }
 
 // The user's Begin: makes a waiting run's first step active, recording the saga as the key was shown it.
-pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Outcome {
+pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
   let _lock = store::lock()?;
   store::check_started(name)?;
   check::check_run(name, Some(run))?;
   let stored = store::read_state(name)?;
   if !stored.waiting {
-    return Err(format!("{} has already begun", name));
+    return Err(stale::stale(Stale::Replaced, format!("{} has already begun", name)));
   }
   let saga = include::read_saga(&stored.saga)?;
   // One read of the tools config is both what the key is checked against and what the begun run records.
@@ -118,7 +120,7 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Outcome {
     print::print_chapter(&saga, &state, name)?;
   }
   if !published {
-    return Err(String::from(NO_KEY_FOLDER));
+    return Err(String::from(NO_KEY_FOLDER).into());
   }
   Ok(0)
 }

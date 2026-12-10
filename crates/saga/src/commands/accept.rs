@@ -1,4 +1,5 @@
 use crate::Outcome;
+use crate::Pressed;
 use crate::format::include;
 use crate::format::saga::Saga;
 use crate::gates::keys::{NO_KEY_FOLDER, Proposal};
@@ -9,6 +10,7 @@ use crate::progression::progress;
 use crate::state::store;
 use crate::state::types::State;
 use crate::trust::pin;
+use crate::trust::stale::{self, Failure, Stale};
 
 // The state an Accept records for a saga whose work changed, the entries that changed, and whether the tools config
 // changed, or the refusal an edit no Accept can record exits with.
@@ -100,16 +102,16 @@ pub(crate) fn accept(chosen: Option<String>) -> Outcome {
       several => return Err(format!("several sagas are started: {}; name one with --saga", several.join(", "))),
     },
   };
-  accept_with(&name, None)
+  accept_with(&name, None).map_err(String::from)
 }
 
 // The window's Accept on `name`'s accept request, recording the change the request showed.
-pub(crate) fn accept_change(name: &str, hash: &str) -> Outcome {
+pub(crate) fn accept_change(name: &str, hash: &str) -> Pressed {
   store::check_started(name)?;
   accept_with(name, Some(hash))
 }
 
-fn accept_with(name: &str, key: Option<&str>) -> Outcome {
+fn accept_with(name: &str, key: Option<&str>) -> Pressed {
   let _lock = store::lock()?;
   let name = String::from(name);
   let yes = key.is_some();
@@ -128,7 +130,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
         return Ok(1);
       }
       if yes {
-        return Err(String::from("accept request is stale: nothing changed"));
+        return Err(stale::stale(Stale::Shown, String::from("accept request is stale: nothing changed")));
       }
       println!("nothing to accept");
       print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));
@@ -136,7 +138,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
     }
     Proposal::Broken { binding } => {
       if yes {
-        return Err(format!("state for {} is broken: the window's Accept drops it", name));
+        return Err(format!("state for {} is broken: the window's Accept drops it", name).into());
       }
       keys::publish_accept_key(&name, &binding)?;
       println!("broken {}: drop and start again", name);
@@ -145,7 +147,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
     }
     Proposal::Changed { binding } => binding,
   };
-  let Some((saga, found)) = snapshot else { return Err(String::from("nothing to accept")) };
+  let Some((saga, found)) = snapshot else { return Err(Failure::from("nothing to accept")) };
   outcome::refuse_any(&found.state)?;
   let stored_reviewer = store::read_state(&name).map(|state| state.reviewer).unwrap_or_default();
   let reviewer = found.state.reviewer.clone();
@@ -185,7 +187,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
   }
   print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));
   if keyless {
-    return Err(String::from(NO_KEY_FOLDER));
+    return Err(String::from(NO_KEY_FOLDER).into());
   }
   Ok(if yes { 0 } else { 1 })
 }

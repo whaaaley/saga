@@ -1,3 +1,4 @@
+use crate::Pressed;
 use crate::commands::{accept, decide};
 use crate::format::include;
 use crate::format::saga::Saga;
@@ -8,6 +9,7 @@ use crate::progression::{dropping, progress};
 use crate::state::types::{Lifecycle, STATES};
 use crate::state::{history, runners, store};
 use crate::trust::sign::Sealed;
+use crate::trust::stale::{self, Failure, Stale};
 use crate::trust::{pin, request, sign};
 use crate::{Outcome, USAGE};
 use serde::{Deserialize, Serialize};
@@ -132,15 +134,15 @@ pub(crate) fn request_drop(name: &str, reason: &str) -> Result<(), String> {
   keys::publish_drop_key(name, &found.binding, reason, &found.run, None)
 }
 
-pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
+pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
   let _lock = store::lock()?;
   let name = flags.name.as_str();
   store::check_started(name)?;
   if flags.keep {
-    let Some(key) = flags.hash else { return Err(String::from(USAGE)) };
+    let Some(key) = flags.hash else { return Err(Failure::from(USAGE)) };
     keys::take_drop_key(name, &key, None)?;
     if store::read_state(name).is_ok_and(|stored| keys::pending_drop_run(name).is_some_and(|run| run != stored.run.to_string())) {
-      return Err(format!("that drop key is not {}'s current drop request: ask again", name));
+      return Err(stale::stale(Stale::Replaced, format!("that drop key is not {}'s current drop request: ask again", name)));
     }
     keys::retire_drop_key(name);
     match flags.chapter {
@@ -151,19 +153,19 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Outcome {
     return Ok(0);
   }
   let Some(reason) = flags.reason else {
-    return Err(String::from("saga drop takes --reason <text>: say why the saga is dropped"));
+    return Err(String::from("saga drop takes --reason <text>: say why the saga is dropped").into());
   };
   if reason.chars().any(char::is_control) {
-    return Err(String::from("a drop reason is one line: it holds no newline or other control character"));
+    return Err(String::from("a drop reason is one line: it holds no newline or other control character").into());
   }
   if runners::has_live_runners(name) {
-    return Err(format!("a check or review of {} is running; wait for it to finish", name));
+    return Err(format!("a check or review of {} is running; wait for it to finish", name).into());
   }
   if store::read_state(name).is_ok() {
     check::check_run(name, flags.run.as_deref())?;
   }
   if let Some(list) = flags.chapter {
-    return drop_chapters(name, &chapter_list(&list, name)?, &reason, flags.hash.as_deref());
+    return Ok(drop_chapters(name, &chapter_list(&list, name)?, &reason, flags.hash.as_deref())?);
   }
   let found = discard(name, &reason)?;
   // A key given is always checked, so a stale press never drops a saga that has since become free to drop.
@@ -449,9 +451,9 @@ pub(crate) fn chapter_number(saga: &Saga, id: &str) -> Option<usize> {
 
 // The numbers of the chapters a waiting chapter drop of `name` names, as the saga file now numbers them, in the order
 // the request was asked in, which its binding follows.
-pub(crate) fn pending_drop_numbers(name: &str) -> Option<Result<Vec<usize>, String>> {
+pub(crate) fn pending_drop_numbers(name: &str) -> Option<Result<Vec<usize>, Failure>> {
   let ids = keys::pending_drop_chapters(name)?;
-  let stale = || format!("the chapter drop request of {} is stale: its chapter is gone from the saga", name);
+  let stale = || stale::stale(Stale::Replaced, format!("the chapter drop request of {} is stale: its chapter is gone from the saga", name));
   let Ok((saga, _)) = store::load(name) else { return Some(Err(stale())) };
   Some(ids.iter().map(|id| chapter_number(&saga, id).ok_or_else(stale)).collect())
 }

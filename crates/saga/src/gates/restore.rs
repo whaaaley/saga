@@ -1,9 +1,11 @@
 use crate::Outcome;
+use crate::Pressed;
 use crate::gates::keys;
 use crate::output::{print, warn};
 use crate::state::types::State;
 use crate::state::{history, store};
 use crate::trust::sign::Sealed;
+use crate::trust::stale::{self, Stale};
 use crate::trust::{pin, sign};
 use serde::Deserialize;
 use std::fs;
@@ -71,12 +73,12 @@ pub(crate) fn request_restore(name: &str, run: Option<&str>) -> Outcome {
 }
 
 // The user's press on a restore request: Restore copies the kept state and history back, Leave restores nothing.
-pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Outcome {
+pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Pressed {
   let _lock = store::lock()?;
-  let (run, folder) = keys::pending_restore(name).ok_or(String::from("stale"))?;
+  let (run, folder) = keys::pending_restore(name).ok_or(stale::stale(Stale::Replaced, String::from("stale")))?;
   let folder = PathBuf::from(folder);
-  refuse_started(name).map_err(|_| String::from("stale"))?;
-  let binding = restore_binding(name, &folder, &run).map_err(|_| String::from("stale"))?;
+  refuse_started(name).map_err(|_| stale::stale(Stale::Replaced, String::from("stale")))?;
+  let binding = restore_binding(name, &folder, &run).map_err(|_| stale::stale(Stale::Replaced, String::from("stale")))?;
   keys::take_restore_key(name, hash, &binding)?;
   if !restore {
     keys::retire_restore_key(name);
@@ -87,7 +89,7 @@ pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Outcome {
   match fs::read(&history) {
     Ok(bytes) => store::write_file(&history::history_path(name), &String::from_utf8_lossy(&bytes))?,
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-    Err(error) => return Err(format!("cannot read {}: {}", history.display(), error)),
+    Err(error) => return Err(format!("cannot read {}: {}", history.display(), error).into()),
   }
   // The kept state is written through the store, so the state records this press and a cut-off recovery finds it done.
   let kept = folder.join("state.toml");
