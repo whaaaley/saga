@@ -11639,269 +11639,6 @@ mod agent_output_kept {
   }
 }
 
-mod waiting_for_a_press {
-  use super::*;
-
-  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Write one\"\ncheck = { gate = \"file_exists\", path = \"one\" }\n";
-
-  #[test]
-  fn wait_with_nothing_waiting_on_the_user_exits_0_at_once() {
-    let project = Project::new();
-    project.write("sagas/plan.toml", PLAN);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["current"]);
-
-    let run = project.saga(&["wait"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(run.text, "");
-  }
-
-  const SIGNED: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n";
-
-  // Reads `wait`'s ready line, then answers once it exits or after a bound, so a broken wait never stalls the suite.
-  fn ready(child: &mut Child) {
-    use std::io::BufRead;
-    let stdout = child.stdout.take().unwrap();
-    let (send, receive) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-      let mut line = String::new();
-      let _ = std::io::BufReader::new(stdout).read_line(&mut line);
-      let _ = send.send(line);
-    });
-    let Ok(line) = receive.recv_timeout(std::time::Duration::from_secs(10)) else {
-      child.kill().unwrap();
-      child.wait().unwrap();
-      panic!("saga wait printed no ready line");
-    };
-    assert_eq!(line, "waiting for the user's press\n");
-  }
-
-  fn finished(mut child: Child) -> Run {
-    for _ in 0..200 {
-      if child.try_wait().unwrap().is_some() {
-        return Run::from(child.wait_with_output().unwrap());
-      }
-      std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    child.kill().unwrap();
-    panic!("saga wait did not exit after the press");
-  }
-
-  #[test]
-  fn wait_wakes_on_a_new_press_and_not_on_an_earlier_decision() {
-    let project = Project::new();
-    project.write("sagas/plan.toml", SIGNED);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["advance"]);
-    let sign_off = project.request("sign-off", "");
-    let mut child = project.spawn(&["wait"]);
-    ready(&mut child);
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(child.try_wait().unwrap().is_none(), "wait woke on the earlier begin decision");
-
-    project.decide(&sign_off, "accept");
-
-    let run = finished(child);
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("the user pressed accept on the sign-off request of plan"), "{}", run.text);
-    assert!(run.text.contains("hint: saga current --saga plan shows what to do next"), "{}", run.text);
-  }
-
-  #[test]
-  fn wait_wakes_on_a_press_made_before_it_started_that_no_command_has_reported() {
-    let project = Project::new();
-    project.write("sagas/plan.toml", SIGNED);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["advance"]);
-    let sign_off = project.request("sign-off", "");
-    project.decide(&sign_off, "accept");
-
-    let run = finished(project.spawn(&["wait"]));
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("the user pressed accept on the sign-off request of plan"), "{}", run.text);
-  }
-
-  #[test]
-  fn wait_does_not_wake_on_a_press_a_later_command_already_reported() {
-    let project = Project::new();
-    project.write("sagas/plan.toml", SIGNED);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["advance"]);
-    let sign_off = project.request("sign-off", "");
-    project.decide(&sign_off, "accept");
-    project.saga(&["current"]);
-
-    let run = project.saga(&["wait"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-  }
-
-  #[test]
-  fn a_press_wakes_the_agent_once_even_when_no_command_reports_it() {
-    let project = Project::new();
-    project.write("sagas/plan.toml", SIGNED);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["advance"]);
-    let sign_off = project.request("sign-off", "");
-    project.decide(&sign_off, "accept");
-    assert_eq!(finished(project.spawn(&["wait"])).code, 2);
-
-    let run = finished(project.spawn(&["wait"]));
-
-    assert_eq!(run.code, 0, "{}", run.text);
-  }
-
-  #[test]
-  fn a_press_a_running_wait_woke_on_wakes_no_later_wait() {
-    let project = Project::new();
-    project.write("sagas/plan.toml", SIGNED);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["advance"]);
-    let sign_off = project.request("sign-off", "");
-    let mut child = project.spawn(&["wait"]);
-    ready(&mut child);
-    project.decide(&sign_off, "accept");
-    assert_eq!(finished(child).code, 2);
-
-    let run = finished(project.spawn(&["wait"]));
-
-    assert_eq!(run.code, 0, "{}", run.text);
-  }
-
-  #[test]
-  fn a_wake_that_cannot_record_its_press_warns() {
-    let project = Project::new();
-    project.write("sagas/plan.toml", SIGNED);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["advance"]);
-    let sign_off = project.request("sign-off", "");
-    project.decide(&sign_off, "accept");
-    let root = fs::canonicalize(&project.root).unwrap();
-    let state = project.state_home().join("saga").join(root.strip_prefix("/").unwrap());
-    let _ = fs::remove_file(state.join("reported"));
-    fs::create_dir_all(state.join("reported")).unwrap();
-
-    let run = finished(project.spawn(&["wait"]));
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("warning: "), "{}", run.text);
-  }
-
-  #[test]
-  fn a_window_read_between_the_press_and_the_wait_reports_nothing() {
-    let project = Project::new();
-    project.write("sagas/plan.toml", SIGNED);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["advance"]);
-    let sign_off = project.request("sign-off", "");
-    project.decide(&sign_off, "accept");
-    project.command(&["current", "--saga", "plan"]).env("SAGA_WINDOW", "1").output().unwrap();
-
-    let run = finished(project.spawn(&["wait"]));
-
-    assert_eq!(run.code, 2, "{}", run.text);
-  }
-
-  fn signed_and_requested(project: &Project) -> Request {
-    project.write("sagas/plan.toml", SIGNED);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["advance"]);
-    project.request("sign-off", "")
-  }
-
-  #[test]
-  fn a_second_wait_for_the_same_session_exits_0_at_once_and_one_press_wakes_the_session_once() {
-    let project = Project::new();
-    let sign_off = signed_and_requested(&project);
-    let mut first = project.spawn(&["wait", "--session", "s1"]);
-    ready(&mut first);
-
-    let second = finished(project.spawn(&["wait", "--session", "s1"]));
-    project.decide(&sign_off, "accept");
-    let woken = finished(first);
-
-    assert_eq!((second.code, second.text.as_str()), (0, ""), "{}", second.text);
-    assert_eq!(woken.code, 2, "{}", woken.text);
-  }
-
-  #[test]
-  fn waits_for_two_sessions_both_wake_on_a_press() {
-    let project = Project::new();
-    let sign_off = signed_and_requested(&project);
-    let mut first = project.spawn(&["wait", "--session", "s1"]);
-    ready(&mut first);
-    let mut second = project.spawn(&["wait", "--session", "s2"]);
-    ready(&mut second);
-
-    project.decide(&sign_off, "accept");
-
-    assert_eq!(finished(first).code, 2);
-    assert_eq!(finished(second).code, 2);
-  }
-
-  #[test]
-  fn a_session_s_next_wait_starts_once_its_last_wait_ended() {
-    let project = Project::new();
-    signed_and_requested(&project);
-    let mut first = project.spawn(&["wait", "--session", "s1"]);
-    ready(&mut first);
-    first.kill().unwrap();
-    first.wait().unwrap();
-
-    let mut next = project.spawn(&["wait", "--session", "s1"]);
-
-    ready(&mut next);
-    next.kill().unwrap();
-    next.wait().unwrap();
-  }
-
-  #[test]
-  fn one_session_s_waits_in_two_projects_under_one_state_home_both_wait() {
-    let first = Project::new();
-    signed_and_requested(&first);
-    let second = Project::new();
-    second.write("sagas/plan.toml", SIGNED);
-    let shared = first.state_home();
-    let in_shared = |args: &[&str]| second.command(args).env("XDG_STATE_HOME", &shared).output().unwrap();
-    in_shared(&["start", "plan"]);
-    let root = second.root.display().to_string();
-    let theirs = |request: &Request| request.toml.contains("kind = \"begin\"") && request.toml.contains(&root);
-    first.decide(&first.requests().into_iter().find(theirs).unwrap(), "accept");
-    in_shared(&["advance"]);
-    let mut here = first.spawn(&["wait", "--session", "s1"]);
-    ready(&mut here);
-
-    let mut waiting = second.command(&["wait", "--session", "s1"]);
-    let mut there = waiting.env("XDG_STATE_HOME", &shared).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-
-    ready(&mut there);
-    for mut child in [here, there] {
-      child.kill().unwrap();
-      child.wait().unwrap();
-    }
-  }
-
-  #[test]
-  fn a_session_id_holding_anything_but_letters_digits_and_dashes_exits_2() {
-    let project = Project::new();
-
-    let run = project.saga(&["wait", "--session", "../x"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-  }
-
-  #[test]
-  fn wait_with_an_argument_exits_2() {
-    let project = Project::new();
-
-    let run = project.saga(&["wait", "now"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-  }
-}
-
 mod one_entry_at_a_time {
   use super::*;
 
@@ -15097,17 +14834,236 @@ mod stale_accept {
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(project.requests().iter().all(|request| !request.toml.contains("kind = \"accept\"")), "{:?}", project.requests());
   }
+}
+
+mod the_press_stream {
+  use super::*;
+
+  fn stream(project: &Project) -> PathBuf {
+    let root = fs::canonicalize(&project.root).unwrap();
+    let folder = project.state_home().join("saga").join(root.strip_prefix("/").unwrap());
+    fs::create_dir_all(&folder).unwrap();
+    folder.join("presses.log")
+  }
+
+  // Appends one line as the window writes it.
+  fn press(project: &Project, line: &str) {
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().create(true).append(true).open(stream(project)).unwrap();
+    writeln!(file, "{}", line).unwrap();
+  }
+
+  const ACTED: &str = "1\tparity\tp-1\taccept\tKeep the header\taccept\tacted";
+
+  fn finished(mut child: Child) -> Run {
+    for _ in 0..200 {
+      if child.try_wait().unwrap().is_some() {
+        return Run::from(child.wait_with_output().unwrap());
+      }
+      std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    panic!("saga wait did not exit after the press");
+  }
+
+  // Waits for the ready line, so a press appended after it lands past the wait's starting point.
+  fn ready(child: &mut Child) {
+    use std::io::BufRead;
+    let stdout = child.stdout.take().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+      let mut line = String::new();
+      let _ = std::io::BufReader::new(stdout).read_line(&mut line);
+      let _ = send.send(line);
+    });
+    let line = receive.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default();
+    if line != "waiting for the user's press\n" {
+      child.kill().unwrap();
+      child.wait().unwrap();
+      panic!("saga wait printed {:?} rather than its ready line", line);
+    }
+  }
+
+  fn stop(mut child: Child) {
+    child.kill().unwrap();
+    child.wait().unwrap();
+  }
+
+  fn woken_by(project: &Project, line: &str) -> Run {
+    let mut child = project.spawn(&["wait", "--session", "s1"]);
+    ready(&mut child);
+    press(project, line);
+    finished(child)
+  }
 
   #[test]
-  fn wait_reports_a_press_that_changed_nothing_as_stale_rather_than_pressed() {
-    let project = changed();
-    let accept = project.accept_request();
-    project.write("sagas/plan.toml", PLAN);
-    assert_eq!(project.decide(&accept, "accept").code, 2);
+  fn a_press_of_any_tool_wakes_the_wait_naming_tool_kind_and_title() {
+    let project = Project::new();
 
-    let run = project.saga(&["wait"]);
+    let run = woken_by(&project, ACTED);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("the user pressed accept on the accept request of plan, which changed nothing: "), "{}", run.text);
+    assert!(run.text.contains("the user pressed accept on the accept request of parity: Keep the header\n"), "{}", run.text);
+    assert!(run.text.contains("hint: saga current shows what to do next"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_stale_press_says_it_was_stale() {
+    let project = Project::new();
+
+    let run = woken_by(&project, "1\tsaga\tq-2\tsign-off\tSign it\taccept\tstale");
+
+    assert!(run.text.contains("the user pressed accept on the sign-off request of saga: Sign it, which was stale\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_dismissed_dialog_says_it_was_dismissed() {
+    let project = Project::new();
+
+    let run = woken_by(&project, "1\tsaga\tq-2\tsign-off\tSign it\tdismiss\tdismissed");
+
+    assert!(run.text.contains(", which was dismissed\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_failed_press_names_its_reason() {
+    let project = Project::new();
+
+    let run = woken_by(&project, "1\tsaga\tq-2\tsign-off\tSign it\taccept\tfailed: no key");
+
+    assert!(run.text.contains(", which failed: no key\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_session_s_first_wait_skips_presses_from_before_it() {
+    let project = Project::new();
+    press(&project, ACTED);
+
+    let mut child = project.spawn(&["wait", "--session", "s1"]);
+
+    ready(&mut child);
+    stop(child);
+  }
+
+  #[test]
+  fn a_session_wakes_once_per_press_in_order_from_its_cursor() {
+    let project = Project::new();
+    assert_eq!(woken_by(&project, ACTED).code, 2);
+    press(&project, "2\tsaga\tq-1\tsign-off\tFirst\taccept\tacted");
+    press(&project, "3\tsaga\tq-2\tsign-off\tSecond\taccept\tacted");
+
+    let first = finished(project.spawn(&["wait", "--session", "s1"]));
+    let second = finished(project.spawn(&["wait", "--session", "s1"]));
+
+    assert!(first.text.contains(": First\n"), "{}", first.text);
+    assert!(second.text.contains(": Second\n"), "{}", second.text);
+  }
+
+  #[test]
+  fn a_malformed_cursor_exits_2_and_keeps_the_queued_press() {
+    let project = Project::new();
+    assert_eq!(woken_by(&project, ACTED).code, 2);
+    press(&project, "2\tsaga\tq-1\tsign-off\tQueued\taccept\tacted");
+    let cursor = stream(&project).with_file_name("waits").join("s1.cursor");
+    let kept = fs::read_to_string(&cursor).unwrap();
+    fs::write(&cursor, "garbage").unwrap();
+
+    let refused = project.saga(&["wait", "--session", "s1"]);
+    fs::write(&cursor, kept).unwrap();
+    let woken = finished(project.spawn(&["wait", "--session", "s1"]));
+
+    assert_eq!(refused.code, 2, "{}", refused.text);
+    assert!(woken.text.contains(": Queued\n"), "{}", woken.text);
+  }
+
+  #[test]
+  fn a_line_without_seven_fields_is_skipped_with_a_warning() {
+    let project = Project::new();
+    let mut child = project.spawn(&["wait", "--session", "s1"]);
+    ready(&mut child);
+
+    press(&project, "1\tsaga\tbroken");
+    press(&project, ACTED);
+
+    let run = finished(child);
+    assert!(run.text.contains("warning: "), "{}", run.text);
+    assert!(run.text.contains("of parity: Keep the header"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_second_wait_for_the_same_session_exits_0_at_once_and_one_press_wakes_the_session_once() {
+    let project = Project::new();
+    let mut first = project.spawn(&["wait", "--session", "s1"]);
+    ready(&mut first);
+
+    let second = finished(project.spawn(&["wait", "--session", "s1"]));
+    press(&project, ACTED);
+    let woken = finished(first);
+
+    assert_eq!((second.code, second.text.as_str()), (0, ""), "{}", second.text);
+    assert_eq!(woken.code, 2, "{}", woken.text);
+  }
+
+  #[test]
+  fn waits_for_two_sessions_both_wake_on_a_press() {
+    let project = Project::new();
+    let mut first = project.spawn(&["wait", "--session", "s1"]);
+    ready(&mut first);
+    let mut second = project.spawn(&["wait", "--session", "s2"]);
+    ready(&mut second);
+
+    press(&project, ACTED);
+
+    assert_eq!(finished(first).code, 2);
+    assert_eq!(finished(second).code, 2);
+  }
+
+  #[test]
+  fn a_session_s_next_wait_starts_once_its_last_wait_ended() {
+    let project = Project::new();
+    let mut first = project.spawn(&["wait", "--session", "s1"]);
+    ready(&mut first);
+    stop(first);
+
+    let mut next = project.spawn(&["wait", "--session", "s1"]);
+
+    ready(&mut next);
+    stop(next);
+  }
+
+  #[test]
+  fn a_session_id_holding_anything_but_letters_digits_and_dashes_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&["wait", "--session", "../x"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn wait_with_an_argument_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&["wait", "now"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn a_decision_with_no_stream_line_wakes_nothing() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n");
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    let sign_off = project.request("sign-off", "");
+    let mut child = project.spawn(&["wait", "--session", "s1"]);
+    ready(&mut child);
+
+    project.decide(&sign_off, "accept");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let still = child.try_wait().unwrap().is_none();
+    stop(child);
+    assert!(still, "wait woke on the decided ledger");
   }
 }
