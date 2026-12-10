@@ -289,6 +289,71 @@ pub(crate) fn request_folder(home: &Path, project: &Path, tool: &str) -> PathBuf
   home.join("saga/unlock").join(relative).join(tool)
 }
 
+// The press stream's line for a press: its time, then its tool, request id, kind, title, answer and outcome, joined by
+// tabs, a tab, carriage return or newline inside any field written as a space so the line keeps seven fields.
+pub(crate) fn press_line(millis: u128, fields: [&str; 6]) -> String {
+  let mut line = millis.to_string();
+  for field in fields {
+    line.push('\t');
+    line.extend(field.chars().map(|character| if matches!(character, '\t' | '\r' | '\n') { ' ' } else { character }));
+  }
+  line.push('\n');
+  line
+}
+
+// The press stream's line for a request's sign-off dialog closed without a press.
+pub(crate) fn dismissal_line(millis: u128, filed: &Filed) -> String {
+  press_line(millis, [&filed.tool, &filed.id, &filed.kind, &filed.title, "dismiss", "dismissed"])
+}
+
+// A press's outcome from its tool's run: `acted` on exit 0, `stale` on a stale-request refusal, else `failed: <reason>`.
+pub(crate) fn press_outcome(run: &crate::parse::Run) -> String {
+  match run {
+    crate::parse::Run::Exited { code: 0, .. } => String::from("acted"),
+    crate::parse::Run::Exited { code: 2, stderr, .. } if stderr.lines().next().is_some_and(|line| line.contains(" is stale")) => String::from("stale"),
+    crate::parse::Run::Exited { stderr, .. } => format!("failed: {}", stderr.lines().next().unwrap_or_default()),
+    crate::parse::Run::Failed(reason) => format!("failed: {}", reason),
+    crate::parse::Run::NotFound => String::from("failed: not found"),
+  }
+}
+
+// Appends one line to the project's press stream in saga's state folder for it, creating the file and folder.
+pub(crate) fn append_press(home: &Path, project: &Path, line: &str) -> std::io::Result<()> {
+  let folder = home.join("saga").join(project.strip_prefix("/").unwrap_or(project));
+  fs::create_dir_all(&folder)?;
+  // One write of the whole line in append mode, so two writers never interleave inside a line.
+  fs::OpenOptions::new().create(true).append(true).open(folder.join("presses.log"))?.write_all(line.as_bytes())
+}
+
+// The request a `decide` command answers, read before it runs, since a press that acts removes the request's files.
+pub(crate) fn pressed_request(project: &Path, command: &[String]) -> Option<Filed> {
+  let id = command.get(1)?;
+  project_requests(project).into_iter().find(|filed| filed.id == *id)
+}
+
+// Records a press in the project's press stream once its command has exited, warning on stderr when the line cannot
+// be written.
+pub(crate) fn record_press(project: &Path, filed: Option<&Filed>, command: &[String], run: &crate::parse::Run) {
+  let Some(home) = state_home() else { return };
+  let id = command.get(1).map_or("", String::as_str);
+  let answer = command.get(2).map_or("", String::as_str);
+  let (tool, kind, title) = filed.map_or(("", "", ""), |filed| (filed.tool.as_str(), filed.kind.as_str(), filed.title.as_str()));
+  let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis());
+  let line = press_line(millis, [tool, id, kind, title, answer, &press_outcome(run)]);
+  if let Err(error) = append_press(&home, project, &line) {
+    eprintln!("warning: cannot write the press stream for {}: {}", project.display(), error);
+  }
+}
+
+// Records a request's sign-off dialog closed without a press, warning on stderr when the line cannot be written.
+pub(crate) fn record_dismissal(project: &Path, filed: &Filed) {
+  let Some(home) = state_home() else { return };
+  let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis());
+  if let Err(error) = append_press(&home, project, &dismissal_line(millis, filed)) {
+    eprintln!("warning: cannot write the press stream for {}: {}", project.display(), error);
+  }
+}
+
 // A pressed `decide` with its request's key added, read from the key file only now so no key sits in what a poll shows.
 pub(crate) fn with_key(project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
   with_key_under(&state_home()?, project, tool, command)
@@ -354,6 +419,58 @@ mod tests {
   use super::*;
   use crate::fixtures;
   use crate::version::SAGA_VERSION;
+
+  fn refused(stderr: &str) -> crate::parse::Run {
+    let (stdout, stderr) = (String::new(), String::from(stderr));
+    crate::parse::Run::Exited { code: 2, stdout, stderr }
+  }
+
+  #[test]
+  fn a_press_line_holds_seven_tab_separated_fields() {
+    let fields = ["decide", "ab12", "accept", "a\tb\nc\rd", "accept", "acted"];
+
+    assert_eq!(press_line(5, fields), "5\tdecide\tab12\taccept\ta b c d\taccept\tacted\n");
+  }
+
+  #[test]
+  fn a_dismissed_dialog_records_its_request_with_answer_dismiss() {
+    let filed = Filed {
+      id: String::from("ab12"),
+      tool: String::from("decide"),
+      kind: String::from("accept"),
+      title: String::from("t"),
+      detail: String::new(),
+      saga: String::new(),
+    };
+
+    assert_eq!(dismissal_line(7, &filed), "7\tdecide\tab12\taccept\tt\tdismiss\tdismissed\n");
+  }
+
+  #[test]
+  fn a_tool_exiting_zero_acted() {
+    assert_eq!(press_outcome(&fixtures::exited(0, "")), "acted");
+  }
+
+  #[test]
+  fn a_stale_refusal_is_stale() {
+    assert_eq!(press_outcome(&refused("saga: request ab12 is stale: the window shows the current one\n")), "stale");
+  }
+
+  #[test]
+  fn any_other_refusal_failed_with_its_first_line() {
+    assert_eq!(press_outcome(&refused("saga: that key is not request ab12's\nhint: x\n")), "failed: saga: that key is not request ab12's");
+  }
+
+  #[test]
+  fn presses_append_to_the_projects_stream_in_sagas_state_folder() {
+    let home = fixtures::socket_folder("press-stream");
+
+    append_press(&home, Path::new("/work/demo"), "1\tsaga\ta\tsign-off\tt\taccept\tacted\n").unwrap();
+    append_press(&home, Path::new("/work/demo"), "2\tsaga\tb\tsign-off\tt\treject\tacted\n").unwrap();
+
+    let written = std::fs::read_to_string(home.join("saga/work/demo/presses.log")).unwrap_or_default();
+    assert_eq!(written, "1\tsaga\ta\tsign-off\tt\taccept\tacted\n2\tsaga\tb\tsign-off\tt\treject\tacted\n");
+  }
 
   #[test]
   fn parity_requests_are_read_from_sagas_unlock_folder_where_parity_files_them() {
