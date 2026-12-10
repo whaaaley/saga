@@ -163,6 +163,25 @@ pub(crate) fn moved(tabs: &SagaTabs, step: isize) -> SagaTabs {
   next
 }
 
+// Shows the first tab, or the last when `last`.
+pub(crate) fn ended(tabs: &SagaTabs, last: bool) -> SagaTabs {
+  let mut next = tabs.clone();
+  next.shown = if last { tabs.tabs.len().saturating_sub(1) } else { 0 };
+  next
+}
+
+// Moves the shown tab to the start of the bar, or its end when `last`, keeping it shown and the rest in their order.
+pub(crate) fn moved_to_end(tabs: &SagaTabs, last: bool) -> SagaTabs {
+  let mut next = tabs.clone();
+  if tabs.shown >= tabs.tabs.len() {
+    return next;
+  }
+  let tab = next.tabs.remove(tabs.shown);
+  next.shown = if last { next.tabs.len() } else { 0 };
+  next.tabs.insert(next.shown, tab);
+  next
+}
+
 // The sagas the switcher lists: the ones waiting to begin or in progress, by project folder name, then saga name, then full path.
 pub(crate) fn switcher_rows(listing: &[(SagaTab, Lifecycle)]) -> Vec<SagaTab> {
   let mut rows: Vec<SagaTab> = listing.iter().filter(|(_, lifecycle)| matches!(lifecycle, Lifecycle::Waiting | Lifecycle::InProgress)).map(|(tab, _)| tab.clone()).collect();
@@ -669,6 +688,25 @@ mod tests {
   #[test]
   fn moving_the_first_tab_left_swaps_it_with_the_last() {
     assert_eq!(moved(&fixtures::tabs(&["a", "b", "c"], 0), -1), fixtures::tabs(&["c", "b", "a"], 2));
+  }
+  #[test]
+  fn the_first_and_last_tab_keys_show_either_end() {
+    assert_eq!(ended(&fixtures::tabs(&["a", "b", "c"], 1), false), fixtures::tabs(&["a", "b", "c"], 0));
+    assert_eq!(ended(&fixtures::tabs(&["a", "b", "c"], 1), true), fixtures::tabs(&["a", "b", "c"], 2));
+  }
+
+  #[test]
+  fn moving_to_an_end_keeps_the_rest_in_order() {
+    assert_eq!(moved_to_end(&fixtures::tabs(&["a", "b", "c", "d"], 2), false), fixtures::tabs(&["c", "a", "b", "d"], 0));
+    assert_eq!(moved_to_end(&fixtures::tabs(&["a", "b", "c", "d"], 1), true), fixtures::tabs(&["a", "c", "d", "b"], 3));
+  }
+
+  #[test]
+  fn the_end_keys_leave_an_empty_bar_as_it_is() {
+    let empty = fixtures::tabs(&[], 0);
+
+    assert_eq!(ended(&empty, true), empty);
+    assert_eq!(moved_to_end(&empty, true), empty);
   }
 
   #[test]
