@@ -8,13 +8,14 @@ use crate::components::sign_off::{Fact, Open, Pressed, SignOffButtons, SignOffDi
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
-use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, message, pill, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher};
+use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, message, pill, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher};
 use crate::detection::Detection;
 use crate::focus::Ringed;
 use crate::go_to::Toward;
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH, TOAST_WARNING_PATH};
 use crate::keybindings::{
-  CloseShortcuts, CloseTab, GoToActive, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp, ToggleSidebar, ToggleSwitcher,
+  CloseShortcuts, CloseTab, GoToActive, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp, ToggleIssues, ToggleSidebar,
+  ToggleSwitcher,
 };
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, ListRow, Placing};
@@ -36,6 +37,7 @@ mod fixtures;
 mod focus;
 mod go_to;
 mod icons;
+mod issues;
 mod keybindings;
 mod layout;
 mod list_rows;
@@ -63,6 +65,7 @@ mod components {
   pub mod diff_block;
   pub mod fade;
   pub mod header;
+  pub mod issues_sidebar;
   pub mod message;
   pub mod pill;
   pub mod requests;
@@ -194,6 +197,9 @@ struct SagaWindow {
   waited: Option<HashSet<Waited>>,
   // Whether the user has the agent output sidebar shown, on at every start.
   sidebar_open: bool,
+  // Whether the user has the issues sidebar shown, on at every start, and each watched project's backlog.
+  issues_open: bool,
+  backlogs: HashMap<PathBuf, issues::Backlog>,
   others_failure: Option<String>,
   // The codes this window gave its presses, and each project whose decided records it has noted, held only in memory.
   detection: Detection,
@@ -845,18 +851,48 @@ impl SagaWindow {
       })
     });
     let toggled = window.clone();
+    let toggled_issues = window.clone();
     let on_close: Picked = Rc::new(move |index, _, cx| window.update(cx, |this, cx| this.close_tab(index, cx)));
     let sidebar = self.sidebar_available().then(|| SidebarToggle {
       open: self.sidebar_open,
       on_toggle: Rc::new(move |_, cx| toggled.update(cx, |this, cx| this.toggle_sidebar(cx))),
+    });
+    let issues = self.shown_backlog().is_some().then(|| SidebarToggle {
+      open: self.issues_open,
+      on_toggle: Rc::new(move |_, cx| toggled_issues.update(cx, |this, cx| this.toggle_issues(cx))),
     });
     components::tabs::tab_bar(TabBarInput {
       tabs,
       shown: self.tabs.shown,
       on_show,
       on_close,
+      issues,
       sidebar,
     })
+  }
+
+  // The shown tab's project's backlog, none while it prints `issues off`.
+  fn shown_backlog(&self) -> Option<&issues::Backlog> {
+    let tab = self.tabs.tabs.get(self.tabs.shown)?;
+    self.backlogs.get(&tab.project).filter(|backlog| backlog.issues.is_some())
+  }
+
+  fn toggle_issues(&mut self, cx: &mut Context<Self>) {
+    if self.shown_backlog().is_some() {
+      self.issues_open = !self.issues_open;
+      cx.notify();
+    }
+  }
+
+  fn issues_sidebar(&self) -> Option<AnyElement> {
+    let backlog = self.shown_backlog().filter(|_| self.issues_open)?;
+    let project = &self.tabs.tabs.get(self.tabs.shown)?.project;
+    let input = issues_sidebar::IssuesInput {
+      issues: backlog.issues.as_deref().unwrap_or_default(),
+      project,
+      failure: backlog.failure.as_deref(),
+    };
+    Some(issues_sidebar::issues_sidebar(input))
   }
 
   // The one switch point for the agent output sidebar: the shown saga's project has it on.
@@ -1214,7 +1250,9 @@ impl SagaWindow {
     if !self.sidebar_open || !self.sidebar_available() {
       return None;
     }
-    let (_, width) = agent_output::columns(f32::from(window.viewport_size().width));
+    // The run log shares what the issues sidebar leaves of the window, so the list keeps its share with both open.
+    let issues_width = if self.issues_open && self.shown_backlog().is_some() { issues_sidebar::ISSUES_SIDEBAR_WIDTH } else { 0. };
+    let (_, width) = agent_output::columns(f32::from(window.viewport_size().width) - issues_width);
     if width <= 0. {
       return None;
     }
@@ -1319,7 +1357,8 @@ impl Render for SagaWindow {
           this.select_step(None, cx);
           this.place_list(true, window, cx);
         }))
-        .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)));
+        .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+        .on_action(cx.listener(|this, _: &ToggleIssues, _, cx| this.toggle_issues(cx)));
     }
     let mut strip = self.other_requests(cx);
     let shown_body = self.body(&mut strip, cx);
@@ -1340,7 +1379,7 @@ impl Render for SagaWindow {
     }
     // The toasts sit in the left column's body, so they pin to its right edge, just left of the sidebar.
     left = left.child(body).child(self.status_bar());
-    shown = shown.relative().child(left).children(self.agent_sidebar(window));
+    shown = shown.relative().children(self.issues_sidebar()).child(left).children(self.agent_sidebar(window));
     if self.showing_shortcuts {
       shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), legend()));
     }
@@ -1876,7 +1915,14 @@ fn main() {
             }
             let sagas = polled_sagas.clone();
             let known = inputs.clone();
-            let (fresh, found) = cx.background_executor().spawn(async move { tabs::poll_with_inputs(&sagas, &reading, known, &selected) }).await;
+            let ((fresh, found), read_issues) = cx
+              .background_executor()
+              .spawn(async move {
+                let polled = tabs::poll_with_inputs(&sagas, &reading, known, &selected);
+                let read_issues: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &[String::from("issues")]))).collect();
+                (polled, read_issues)
+              })
+              .await;
             inputs = found;
             if let Some(home) = socket::state_home() {
               for ((project, _), _) in &fresh {
@@ -1890,6 +1936,11 @@ fn main() {
             let results: (Vec<Polled>, Vec<HeardPoll>) = open.iter().filter_map(|project| cache.get(project).cloned()).unzip();
             let everything = open.clone();
             let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+              for (project, run) in read_issues {
+                let backlog = issues::backlog_after(window.backlogs.get(&project), run);
+                window.backlogs.insert(project, backlog);
+              }
+              window.backlogs.retain(|project, _| open.contains(project));
               window.others = open.iter().map(|project| (project.clone(), socket::project_requests(project))).collect();
               window.detect(&open);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
@@ -1972,6 +2023,8 @@ fn main() {
           signing_shown: Vec::new(),
           waited: None,
           sidebar_open: true,
+          issues_open: true,
+          backlogs: HashMap::new(),
           others_failure: None,
           detection: Detection::default(),
           baselined: HashSet::new(),
