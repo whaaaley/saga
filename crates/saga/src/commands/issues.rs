@@ -1,6 +1,7 @@
 use crate::gates::{process, review};
 use crate::state::store;
 use serde_json::{Map, Value};
+use std::fs;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -16,7 +17,9 @@ const KEYS: [&str; 7] = ["id", "title", "status", "priority", "labels", "deps", 
 pub(crate) fn issues() -> Result<i32, String> {
   let path = Path::new("tools.config.json");
   let not_a_command = || format!("cannot read {}: saga.issues is not a command", path.display());
-  let tools = review::tools_config(path)?.unwrap_or_default();
+  // One read feeds both the command and the pin it is checked against, so a write between them runs nothing unaccepted.
+  let read = fs::read_to_string(path);
+  let tools = review::tools_config_of(path, &read)?.unwrap_or_default();
   let Some(setting) = tools.get("issues") else {
     println!("issues off");
     return Ok(0);
@@ -27,7 +30,7 @@ pub(crate) fn issues() -> Result<i32, String> {
     println!("issues off");
     return Ok(0);
   }
-  let config = review::config_fingerprint();
+  let config = review::fingerprint_of_config(path, &read);
   for name in &started {
     if store::read_state(name)?.config != config {
       return Err(String::from(review::CONFIG_CHANGED));
