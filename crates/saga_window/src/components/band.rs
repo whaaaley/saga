@@ -13,8 +13,8 @@ use crate::style;
 use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb, svg};
 
-// The band's values at the window's 14px text, their inline code 1px smaller.
-const BAND_TEXT: agent_sidebar::Sizes = agent_sidebar::Sizes { text: 14., code: 13. };
+// The band's values at the window's 14px text.
+const BAND_TEXT: f32 = 14.;
 
 // The band's row names as the user reads them, each row keyed by its short name.
 fn shown_label(label: &str) -> &str {
