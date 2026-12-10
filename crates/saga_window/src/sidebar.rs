@@ -14,9 +14,9 @@ pub(crate) fn agent_command(saga: &str, selected: Option<usize>) -> Vec<String> 
 }
 
 // The selection a click on step `clicked` leaves: an earlier step that ran an agent or check is selected, and the active
-// step's row clears the selection.
+// step's row or the selected row clicked again clears the selection.
 pub(crate) fn selection_after_click(selected: Option<usize>, clicked: usize, active: Option<usize>, ran: bool) -> Option<usize> {
-  if active == Some(clicked) {
+  if active == Some(clicked) || selected == Some(clicked) {
     return None;
   }
   if ran { Some(clicked) } else { selected }
@@ -74,6 +74,11 @@ mod tests {
   #[test]
   fn a_click_on_the_active_step_clears_the_selection() {
     assert_eq!(selection_after_click(Some(5), 7, Some(7), true), None);
+  }
+
+  #[test]
+  fn a_second_click_on_the_selected_step_clears_the_selection() {
+    assert_eq!(selection_after_click(Some(5), 5, Some(7), true), None);
   }
 
   #[test]
