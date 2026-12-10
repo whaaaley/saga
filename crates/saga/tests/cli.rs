@@ -11688,6 +11688,78 @@ mod waiting_for_a_press {
     panic!("saga wait did not exit after the press");
   }
 
+  // Files a request as another tool does, beside saga's own folder, returning its two files.
+  fn other_tool_request(project: &Project) -> [PathBuf; 2] {
+    let folder = project.request_folder().with_file_name("other");
+    fs::create_dir_all(&folder).unwrap();
+    let project_path = fs::canonicalize(&project.root).unwrap();
+    let toml = format!("tool = \"other\"\nproject = \"{}\"\nkind = \"change\"\ntitle = \"Pick a name\"\ndetail = \"\"\n", project_path.display());
+    let request = folder.join("0123456789abcdef.toml");
+    let key = folder.join("0123456789abcdef.key");
+    fs::write(&key, "00112233445566778899aabbccddeeff\n").unwrap();
+    fs::write(&request, toml).unwrap();
+    [request, key]
+  }
+
+  #[test]
+  fn wait_keeps_waiting_while_only_another_tools_request_waits_and_wakes_once_it_is_answered() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLAN);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["current"]);
+    let [request, key] = other_tool_request(&project);
+    let mut child = project.spawn(&["wait"]);
+    ready(&mut child);
+
+    fs::remove_file(&request).unwrap();
+    fs::remove_file(&key).unwrap();
+
+    let run = finished(child);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("the user answered the change request of other: Pick a name"), "{}", run.text);
+  }
+
+  #[test]
+  fn wait_wakes_when_a_request_filed_after_it_started_is_answered() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    fs::create_dir_all(project.request_folder().with_file_name("other")).unwrap();
+    let mut child = project.spawn(&["wait"]);
+    ready(&mut child);
+    let [request, key] = other_tool_request(&project);
+
+    fs::remove_file(&request).unwrap();
+    fs::remove_file(&key).unwrap();
+
+    let run = finished(child);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("the user answered "), "{}", run.text);
+    assert!(run.text.contains(" request of other"), "{}", run.text);
+  }
+
+  #[test]
+  fn wait_wakes_when_one_of_two_alike_requests_is_answered() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLAN);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["current"]);
+    let [request, key] = other_tool_request(&project);
+    let folder = request.parent().unwrap().to_path_buf();
+    fs::copy(&request, folder.join("fedcba9876543210.toml")).unwrap();
+    fs::copy(&key, folder.join("fedcba9876543210.key")).unwrap();
+    let mut child = project.spawn(&["wait"]);
+    ready(&mut child);
+
+    fs::remove_file(&request).unwrap();
+    fs::remove_file(&key).unwrap();
+
+    let run = finished(child);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("the user answered the change request of other: Pick a name"), "{}", run.text);
+  }
+
   #[test]
   fn wait_wakes_on_a_new_press_and_not_on_an_earlier_decision() {
     let project = Project::new();
@@ -15059,6 +15131,38 @@ mod stale_accept {
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(project.requests().iter().all(|request| !request.toml.contains("kind = \"accept\"")), "{:?}", project.requests());
+  }
+
+  #[test]
+  fn wait_wakes_when_putting_an_edit_back_withdraws_its_accept_request() {
+    let project = changed();
+    let mut child = project.spawn(&["wait"]);
+    waiting(&mut child);
+    project.write("sagas/plan.toml", PLAN);
+
+    assert_eq!(project.saga(&["current"]).code, 0);
+
+    let run = ended(child);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("the user answered the accept request of saga: plan: accept changes"), "{}", run.text);
+  }
+
+  fn waiting(child: &mut Child) {
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    assert_eq!(line, "waiting for the user's press\n");
+  }
+
+  fn ended(mut child: Child) -> Run {
+    for _ in 0..200 {
+      if child.try_wait().unwrap().is_some() {
+        return Run::from(child.wait_with_output().unwrap());
+      }
+      std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    panic!("saga wait did not exit once the request left");
   }
 
   #[test]
