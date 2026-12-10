@@ -125,7 +125,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .line_height(px(ICON_SIZE))
       .gap(px(COLUMN_GAP))
       .px(px(EDGE))
-      .py(px(6.))
+      .py_1()
       .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)), behind)))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
       .child(band_icon(&label, marked))
@@ -133,6 +133,6 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .into_any_element()
   });
   let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);
-  let content = div().w_full().flex().py(px(10.)).max_h_full().child(rows);
+  let content = div().w_full().flex().py_2().max_h_full().child(rows);
   scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(black().opacity(0.25)).border_t_1().border_color(rgb(LINE))
 }

@@ -11,7 +11,7 @@ fn mix(low: u32, high: u32, amount: f32) -> Rgba {
 
 fn segments(status: &Status, complete: bool) -> impl IntoElement {
   let segment = |chapter: &ChapterLine| -> AnyElement {
-    let bar = div().flex_1().h(px(6.)).rounded_full();
+    let bar = div().flex_1().h(px(4.)).rounded_full();
     match (complete, &chapter.label) {
       (true, _) => bar.bg(rgb(GREEN)).into_any_element(),
       (false, Label::Passed) => bar.bg(rgb(BLUE)).into_any_element(),
@@ -20,7 +20,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       (false, Label::Active) => bar.bg(mix(PULSE_LOW, BLUE, animation::pulse_level(animation::animation_step()))).into_any_element(),
     }
   };
-  let tick = |color: u32| div().flex_none().w(px(2.)).h(px(14.)).rounded_full().bg(rgb(color));
+  let tick = |color: u32| div().flex_none().w(px(2.)).h(px(16.)).rounded_full().bg(rgb(color));
   let gaps = segment_gaps(status);
   let shares = gap_shares(&gaps);
   let ends = milestone_ends(status);
@@ -34,7 +34,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
     if index > 0 {
       folded_part = folded_part.child(folded_gap());
     }
-    let block = div().flex_shrink(1.).w(px(40.)).min_w(px(4.)).h(px(6.)).rounded_full().bg(rgb(BLUE));
+    let block = div().flex_shrink(1.).w(px(40.)).min_w(px(4.)).h(px(4.)).rounded_full().bg(rgb(BLUE));
     folded_part = folded_part.child(block).child(folded_gap()).child(tick(BLUE));
   }
   let mut bar = div().flex().items_center().child(folded_part);

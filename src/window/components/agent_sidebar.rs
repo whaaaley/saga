@@ -41,7 +41,7 @@ fn top_bar(run: Option<&AgentRun>, time: Option<String>) -> AnyElement {
   let label = div().flex_1().text_size(px(SMALL_SIZE)).text_color(rgb(MUTED)).child("RUN LOG");
   let mut bar = div().flex_none().flex().items_center().h(px(TOP_BAR_HEIGHT)).px(px(EDGE)).pt(px(1.)).border_b_1().border_color(rgb(LINE)).child(label);
   if let (Some(run), Some(time)) = (run, time) {
-    let dot = div().flex_none().size(px(6.)).rounded_full().bg(rgb(if run.running { BLUE } else { GREEN }));
+    let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(if run.running { BLUE } else { GREEN }));
     bar = bar.child(div().flex().items_center().text_size(px(SMALL_SIZE)).text_color(rgb(MUTED)).child(dot).child(div().pl_2().child(time)));
   }
   bar.into_any_element()
@@ -120,7 +120,7 @@ fn commands_band(commands: &[Command]) -> AnyElement {
     let lines = div().flex_1().min_w(px(0.)).flex().flex_col();
     let lines = lines.children(command.lines.iter().map(|line| fade::trailing(line.clone(), Fill { background: rgb(BAND), hovered: None })));
     let exit = command.exit.map(|code| div().flex_none().text_color(rgb(RED)).child(format!("exit {}", code)));
-    div().flex().items_start().pt(px(3.)).pb(px(2.)).child(div().flex_none().pr_2().text_color(rgb(MUTED)).child("$")).child(lines).children(exit)
+    div().flex().items_start().py_1().child(div().flex_none().pr_2().text_color(rgb(MUTED)).child("$")).child(lines).children(exit)
   });
   div().px(px(EDGE)).py_1().bg(rgb(BAND)).text_color(rgb(TEXT)).flex().flex_col().children(rows).into_any_element()
 }
@@ -139,7 +139,7 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let verdict = div().flex().font_weight(FontWeight::SEMIBOLD).child(named).child(slash.px_2()).child(div().text_color(rgb(color)).child(outcome));
   let tokens = round.tokens.map(|(new, cached)| div().child(format!("{} +{} cached", parse::compact(new), parse::compact(cached))));
   let took = div().child(agent_output::elapsed(at.saturating_sub(round.started) / 1000));
-  let facts = div().flex().text_color(rgb(MUTED)).children(tokens.map(|tokens| tokens.pr(px(14.)))).child(took);
+  let facts = div().flex().text_color(rgb(MUTED)).children(tokens.map(|tokens| tokens.pr(px(16.)))).child(took);
   let bar = div().flex().items_center().justify_between().h(px(FOOT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
   let bar = bar.text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO));
   let bar = bar.child(verdict).child(facts);
@@ -159,7 +159,7 @@ pub(crate) struct Sizes {
 pub(crate) fn spans(spans: Vec<Span>, weight: FontWeight, base: Rgba, sizes: Sizes) -> gpui::Div {
   let piece = |span: Span| {
     if span.style == Style::Code {
-      let code = div().min_w(px(0.)).rounded(px(3.)).px(px(3.)).bg(rgb(LINE)).text_color(rgb(TEXT)).text_size(px(sizes.code));
+      let code = div().min_w(px(0.)).rounded(px(3.)).px(px(4.)).bg(rgb(LINE)).text_color(rgb(TEXT)).text_size(px(sizes.code));
       return code.font_family(MONO_FAMILY).font_features(FontFeatures::disable_ligatures()).child(span.text);
     }
     let text = div().whitespace_nowrap().font_family(SANS_FAMILY).font_weight(weight).text_color(base);

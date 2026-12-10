@@ -95,7 +95,7 @@ pub struct SidebarToggle {
 fn sidebar_toggle(toggle: SidebarToggle) -> AnyElement {
   let (path, color) = if toggle.open { (SIDEBAR_OPEN_PATH, TEXT) } else { (SIDEBAR_PATH, MUTED) };
   let on_toggle = toggle.on_toggle;
-  let icon = svg().path(String::from(path)).size(px(18.)).text_color(rgb(color));
+  let icon = svg().path(String::from(path)).size(px(16.)).text_color(rgb(color));
   let button = div().id("sidebar-toggle").flex_none().size(px(32.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer();
   let button = if toggle.open { button.bg(rgb(SURFACE)) } else { button.hover(|style| style.bg(rgb(HOVERED))) };
   button.child(icon).on_click(move |_, window, cx| on_toggle(window, cx)).into_any_element()
