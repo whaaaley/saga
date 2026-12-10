@@ -30,13 +30,17 @@ pub(crate) fn issues() -> Result<i32, String> {
     println!("issues off");
     return Ok(0);
   }
-  let config = review::fingerprint_of_config(path, &read);
+  // The command runs from copies of the script bytes the pin hashed, so a script swapped after this check never runs.
+  let pinned = review::pin_config(path, &read, Some(&review::copy_folder()?));
   for name in &started {
-    if store::read_state(name)?.config != config {
+    if store::read_state(name)?.config != pinned.fingerprint {
       return Err(String::from(review::CONFIG_CHANGED));
     }
   }
-  let printed = run(command)?;
+  let Some(command) = pinned.issues.filter(|_| !command.is_empty()) else {
+    return Err(String::from("cannot copy saga.issues' scripts into saga's state"));
+  };
+  let printed = run(&command)?;
   let issues = printed
     .lines()
     .enumerate()

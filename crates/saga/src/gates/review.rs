@@ -101,11 +101,16 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
   let config_path = Path::new("tools.config.json");
   let config_read = fs::read_to_string(config_path);
   // An unreadable config names its own problem before the comparison that would only say it changed.
-  let reviewer = reviewer_of(config_path, &config_read)?;
-  let config = fingerprint_of_config(config_path, &config_read);
+  reviewer_of(config_path, &config_read)?;
+  // The reviewer runs from copies of the script bytes the pin hashed, so a script swapped after this check never runs.
+  let pinned = pin_config(config_path, &config_read, Some(&copy_folder()?));
+  let config = pinned.fingerprint;
   if state.config != config {
     return Err(String::from(CONFIG_CHANGED));
   }
+  let Some(reviewer) = pinned.review else {
+    return Err(String::from("cannot copy the reviewer's scripts into saga's state"));
+  };
   let id = keys::fresh_id()?;
   let mut token = keys::fresh_id()?;
   // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
@@ -360,92 +365,178 @@ pub(crate) fn config_fingerprint() -> String {
 }
 
 pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>) -> String {
+  pin_config(path, read, None).fingerprint
+}
+
+// The pin over a config read, and the lines that run its reviewer and issues commands with every project script they
+// name swapped for the copy in `copies` of the bytes hashed, none when no copy folder is given.
+pub(crate) struct ConfigPin {
+  pub(crate) fingerprint: String,
+  pub(crate) review: Option<String>,
+  pub(crate) issues: Option<String>,
+}
+
+// Copies the hashed bytes into `copies` when given, so a script rewritten after the check runs nothing the pin missed.
+pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Option<&Path>) -> ConfigPin {
+  let mut review = None;
+  let mut issues = None;
   let fields = match tools_config_of(path, read) {
     // Only the reviewer decides a pass, so `round_cap` and every other key stay free to edit.
     Ok(Some(tools)) => {
       let reviewer = tools.get("agent_review").map(|reviewer| reviewer.to_string()).unwrap_or_default();
       let command = tools.get("agent_review").and_then(|reviewer| reviewer.as_str()).unwrap_or_default();
       let mut fields = vec![String::from("saga"), reviewer];
-      fields.extend(script_fields(command));
+      let pinned = pin_command(command, copies);
+      fields.extend(pinned.fields);
+      review = pinned.run;
       // The window runs the backlog command outside any agent's sandbox, so it is pinned once set; absent, it adds no
       // field, so a project without one keeps the pin it had.
-      if let Some(issues) = tools.get("issues") {
+      if let Some(setting) = tools.get("issues") {
         fields.push(String::from("issues"));
-        fields.push(issues.to_string());
-        fields.extend(script_fields(issues.as_str().unwrap_or_default()));
+        fields.push(setting.to_string());
+        let pinned = pin_command(setting.as_str().unwrap_or_default(), copies);
+        fields.extend(pinned.fields);
+        issues = pinned.run;
       }
       fields
     }
     Ok(None) => vec![String::from("none")],
     Err(problem) => vec![String::from("unreadable"), problem],
   };
-  pin::hash_fields(&fields)
+  let fingerprint = pin::hash_fields(&fields);
+  ConfigPin { fingerprint, review, issues }
 }
 
-// The project script each part of the reviewer command runs and its bytes' digest, so editing the script a command such
-// as `sh scripts/review` runs changes the pin as editing the command does; the script is a part's first word, or the
-// word after an interpreter, and a path outside the project is left out, since an installed tool updates on its own.
-fn script_fields(reviewer: &str) -> Vec<String> {
-  let Ok(project) = fs::canonicalize(".") else { return Vec::new() };
+// A command's pin fields, and the line running it from the copies when a copy folder is given and every copy was
+// written.
+struct PinnedCommand {
+  fields: Vec<String>,
+  run: Option<String>,
+}
+
+// The project script each part of the command runs and its bytes' digest, so editing the script a command such as
+// `sh scripts/review` runs changes the pin as editing the command does; the script is a part's first word, or the word
+// after an interpreter, and a path outside the project is left out, since an installed tool updates on its own.
+fn pin_command(command: &str, copies: Option<&Path>) -> PinnedCommand {
+  let Ok(project) = fs::canonicalize(".") else { return PinnedCommand { fields: Vec::new(), run: None } };
   let mut fields = Vec::new();
-  for words in shell_parts(reviewer) {
+  let mut swaps = Vec::new();
+  let mut copied = true;
+  for words in shell_parts(command) {
     let mut rest = words.iter();
     let Some(first) = rest.next() else { continue };
-    let named = Path::new(first).file_name().and_then(|name| name.to_str());
+    let named = Path::new(&first.text).file_name().and_then(|name| name.to_str());
     let script = match named {
-      Some(name) if INTERPRETERS.contains(name) => rest.find(|word| !word.starts_with('-')),
+      Some(name) if INTERPRETERS.contains(name) => rest.find(|word| !word.text.starts_with('-')),
       _ => Some(first),
     };
     let Some(script) = script else { continue };
-    let Ok(resolved) = fs::canonicalize(script) else { continue };
+    let Ok(resolved) = fs::canonicalize(&script.text) else { continue };
     if !resolved.starts_with(&project) || !resolved.is_file() {
       continue;
     }
     let Ok(bytes) = fs::read(&resolved) else { continue };
+    let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{:02x}", byte)).collect();
     fields.push(resolved.to_string_lossy().into_owned());
-    fields.push(Sha256::digest(&bytes).iter().map(|byte| format!("{:02x}", byte)).collect());
+    fields.push(digest.clone());
+    if let Some(folder) = copies {
+      match write_copy(folder, &digest, &bytes) {
+        Ok(copy) => swaps.push((script.span.clone(), copy)),
+        Err(_) => copied = false,
+      }
+    }
   }
-  fields
+  let run = copies.filter(|_| copied).map(|_| {
+    let mut line = command.to_string();
+    for (span, copy) in swaps.iter().rev() {
+      line.replace_range(span.clone(), &format!("'{}'", copy.to_string_lossy().replace('\'', "'\\''")));
+    }
+    line
+  });
+  PinnedCommand { fields, run }
+}
+
+// Writes the bytes to a file named by their digest in the copy folder, executable by the user alone, renamed into place
+// so a reader never sees half a copy.
+fn write_copy(folder: &Path, digest: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+  use std::io::Write;
+  use std::os::unix::fs::OpenOptionsExt;
+  fs::create_dir_all(folder)?;
+  let copy = folder.join(digest);
+  let partial = folder.join(format!("{}.{}", digest, std::process::id()));
+  let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o700).open(&partial)?;
+  file.write_all(bytes)?;
+  fs::rename(&partial, &copy)?;
+  Ok(copy)
+}
+
+// The folder in saga's own state for this project that holds the pinned scripts' copies, outside the project.
+pub(crate) fn copy_folder() -> Result<PathBuf, String> {
+  request::project_state_folder().map(|folder| folder.join("scripts")).ok_or_else(|| String::from(NO_KEY_FOLDER))
 }
 
 // The commands a shell line runs, each as its words: an unquoted `|`, `;` or `&` ends a command, a single- or
 // double-quoted run stays inside one word without its quotes, and a backslash outside single quotes keeps the next
 // character as written, so a script path holding a space or a separator stays one word.
-fn shell_parts(line: &str) -> Vec<Vec<String>> {
+// A word of a shell line and the bytes it spans as written, its quotes and backslashes included.
+struct Word {
+  text: String,
+  span: std::ops::Range<usize>,
+}
+
+fn shell_parts(line: &str) -> Vec<Vec<Word>> {
   let mut parts = vec![Vec::new()];
   let mut word = String::new();
-  let mut started = false;
+  let mut start = None;
+  let mut end = 0;
   let mut quote = None;
-  let mut characters = line.chars();
-  while let Some(character) = characters.next() {
+  let mut characters = line.char_indices();
+  while let Some((index, character)) = characters.next() {
+    let after = index + character.len_utf8();
     match (quote, character) {
-      (Some('\''), '\'') | (Some('"'), '"') => quote = None,
-      (Some('"'), '\\') | (None, '\\') => {
-        word.extend(characters.next());
-        started = true;
+      (Some('\''), '\'') | (Some('"'), '"') => {
+        quote = None;
+        end = after;
       }
-      (Some(_), _) => word.push(character),
+      (Some('"'), '\\') | (None, '\\') => {
+        start.get_or_insert(index);
+        end = after;
+        if let Some((next, escaped)) = characters.next() {
+          word.push(escaped);
+          end = next + escaped.len_utf8();
+        }
+      }
+      (Some(_), _) => {
+        word.push(character);
+        end = after;
+      }
       (None, '\'' | '"') => {
         quote = Some(character);
-        started = true;
+        start.get_or_insert(index);
+        end = after;
       }
       (None, _) if character.is_whitespace() || matches!(character, '|' | ';' | '&') => {
-        if started && let Some(part) = parts.last_mut() {
-          part.push(std::mem::take(&mut word));
+        if let Some(begun) = start.take()
+          && let Some(part) = parts.last_mut()
+        {
+          let text = std::mem::take(&mut word);
+          part.push(Word { text, span: begun..end });
         }
-        started = false;
         if !character.is_whitespace() {
           parts.push(Vec::new());
         }
       }
       (None, _) => {
         word.push(character);
-        started = true;
+        start.get_or_insert(index);
+        end = after;
       }
     }
   }
-  if started && let Some(part) = parts.last_mut() {
-    part.push(word);
+  if let Some(begun) = start
+    && let Some(part) = parts.last_mut()
+  {
+    part.push(Word { text: word, span: begun..end });
   }
   parts
 }
