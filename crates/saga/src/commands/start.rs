@@ -68,7 +68,9 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     keys::retire_begin_key(&name);
   }
   // A new run starts its reviewer on a fresh session.
-  let _ = fs::remove_dir_all(Path::new(".saga/review").join(&name));
+  if let Some(session) = review::session_folder(&name) {
+    let _ = fs::remove_dir_all(session);
+  }
   let _ = fs::remove_dir_all(Path::new(".saga/build").join(&name));
   crate::state::agents::remove(&name);
   // A new run supersedes any kept run's restore request, which could no longer restore over it.

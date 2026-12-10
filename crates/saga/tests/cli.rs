@@ -8920,15 +8920,33 @@ mod gates {
       let run = project.saga(&["review"]);
 
       assert_eq!(run.code, 0, "{}", run.text);
-      assert_eq!(project.read("dir.txt"), project.root.join(".saga/review/reviewed").to_string_lossy());
+      let root = fs::canonicalize(&project.root).unwrap();
+      let outside = project.state_home().join("saga").join(root.strip_prefix("/").unwrap()).join("review/reviewed");
+      assert_eq!(project.read("dir.txt"), outside.to_string_lossy());
       assert!(project.root.join("made.txt").exists());
+    }
+
+    #[test]
+    fn editing_the_script_the_reviewer_command_names_needs_the_users_accept() {
+      let project = started("reviewed", REVIEWED);
+      project.write("own-review", "exit 0\n");
+      configure(&project, "{ \"saga\": { \"agent_review\": \"sh own-review\" } }");
+      assert_eq!(project.saga(&["advance"]).code, 1);
+      project.write("own-review", "echo '{\"verdict\": \"approve\"}'\n");
+
+      let run = project.saga(&["advance"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
     }
 
     #[test]
     fn a_session_written_into_the_session_folder_needs_no_accept() {
       let project = started("reviewed", REVIEWED);
-      fs::create_dir_all(project.root.join(".saga/review/reviewed")).unwrap();
-      project.write(".saga/review/reviewed/session", "another-thread\n");
+      let root = fs::canonicalize(&project.root).unwrap();
+      let outside = project.state_home().join("saga").join(root.strip_prefix("/").unwrap()).join("review/reviewed");
+      fs::create_dir_all(&outside).unwrap();
+      fs::write(outside.join("session"), "another-thread\n").unwrap();
 
       let run = project.saga(&["current"]);
 
@@ -8936,14 +8954,31 @@ mod gates {
     }
 
     #[test]
+    fn editing_a_script_named_by_a_dotted_or_quoted_path_needs_the_users_accept() {
+      for (command, script) in [("sh ./own-review", "own-review"), ("sh 'own review'", "own review"), ("sh 'own&review'", "own&review"), ("sh own\\ review", "own review")] {
+        let project = started("reviewed", REVIEWED);
+        project.write(script, "exit 0\n");
+        configure(&project, &format!("{{ \"saga\": {{ \"agent_review\": {} }} }}", serde_json::to_string(command).unwrap()));
+        assert_eq!(project.saga(&["advance"]).code, 1, "{}", command);
+        project.write(script, "exit 1\n");
+
+        let run = project.saga(&["advance"]);
+
+        assert_eq!(run.code, 2, "{}: {}", command, run.text);
+      }
+    }
+
+    #[test]
     fn starting_the_saga_over_clears_its_session_folder() {
       let project = started("reviewed", REVIEWED);
-      fs::create_dir_all(project.root.join(".saga/review/reviewed")).unwrap();
-      project.write(".saga/review/reviewed/session", "old-thread\n");
+      let root = fs::canonicalize(&project.root).unwrap();
+      let outside = project.state_home().join("saga").join(root.strip_prefix("/").unwrap()).join("review/reviewed");
+      fs::create_dir_all(&outside).unwrap();
+      fs::write(outside.join("session"), "old-thread\n").unwrap();
 
       project.saga(&["start", "--force", "reviewed"]);
 
-      assert!(!project.root.join(".saga/review/reviewed/session").exists());
+      assert!(!outside.join("session").exists());
     }
 
     #[test]
