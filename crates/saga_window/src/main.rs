@@ -158,6 +158,8 @@ struct SagaWindow {
   switcher: Option<usize>,
   // The sign-off dialog's target and focused button while it is open.
   signing: Option<(DialogTarget, Focus, Option<Opened>)>,
+  // The request the open dialog showed as it opened, kept so a dismissal records it even once its files are gone.
+  signing_request: Option<(PathBuf, socket::Filed)>,
   // The open dialog's chapter facts when it signs off a labeled chapter's held step, read once as it opened.
   chapter_facts: Option<ChapterFacts>,
   // Counts dialog openings, so a facts read started for an earlier opening fills no later one.
@@ -262,10 +264,30 @@ impl SagaWindow {
   fn close_dialogs(&mut self, cx: &mut Context<Self>) {
     self.switcher = None;
     self.showing_shortcuts = false;
-    self.signing = None;
+    let open = self.signing.take().map(|(target, _, _)| target);
+    if sign_off::dismissal(open.as_ref()).is_some() {
+      self.record_dismissal(cx);
+    }
     // A sign-off that arrived behind the closed dialog opens now rather than at the next poll.
     self.open_new_sign_off(cx);
     cx.notify();
+  }
+
+  // The request a sign-off dialog shows, read as it opens.
+  fn shown_request(&self, target: &DialogTarget) -> Option<(PathBuf, socket::Filed)> {
+    if let DialogTarget::Request { .. } = target {
+      return sign_off::requested(&self.others, target).map(|(project, filed)| (project.clone(), filed.clone()));
+    }
+    let (tab, sign_off) = self.dialog_sign_off(target)?;
+    let run = self.runs.get(&tab).copied().unwrap_or_default();
+    let (_, command) = sign_off::press(&self.busy, &tab, run, &sign_off, true)?;
+    socket::pressed_request(&tab.project, &command).map(|filed| (tab.project, filed))
+  }
+
+  // Records the dialog's request as dismissed off the window's thread.
+  fn record_dismissal(&mut self, cx: &mut Context<Self>) {
+    let Some((project, filed)) = self.signing_request.take() else { return };
+    cx.background_executor().spawn(async move { socket::record_dismissal(&project, &filed) }).detach();
   }
 
   fn shown_sign_off(&self) -> Option<(SagaTab, SignOff)> {
@@ -304,6 +326,7 @@ impl SagaWindow {
     self.openings += 1;
     self.chapter_facts = self.read_chapter_facts(&target, cx);
     self.signing_shown = self.fold_of(&target).into_iter().map(|filed| filed.id).collect();
+    self.signing_request = self.shown_request(&target);
     self.signing = Some((target, sign_off::OPENING_FOCUS, opened));
     self.showing_shortcuts = false;
     cx.notify();
@@ -535,15 +558,17 @@ impl SagaWindow {
   }
 
   // A dialog whose target is gone, or no longer the run it was opened on, closes on the read that shows it.
-  fn close_stale_dialog(&mut self) {
+  fn close_stale_dialog(&mut self, cx: &mut Context<Self>) {
     let Some((target, _, opened)) = self.signing.clone() else { return };
     let stands = match (&target, self.dialog_sign_off(&target), opened) {
       (DialogTarget::Request { .. }, _, _) => self.dialog_view(&target).is_some(),
       (_, Some((tab, sign_off)), Some(opened)) => sign_off::still_bound(&opened, &tab, self.runs.get(&tab).copied().unwrap_or_default(), &sign_off),
       _ => false,
     };
+    // A request answered elsewhere closes its dialog, recorded as dismissed so an agent waiting on the project wakes.
     if !stands {
       self.signing = None;
+      self.record_dismissal(cx);
     }
   }
 
@@ -586,6 +611,7 @@ impl SagaWindow {
   // The command runs off the window's thread, bound to the saga and run it was pressed on whatever is shown meanwhile.
   fn press_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
     let Some((target, _, opened)) = self.signing.take() else { return };
+    self.signing_request = None;
     if let DialogTarget::Request { .. } = &target {
       let fold = self.fold_of(&target);
       if let Some((project, filed)) = sign_off::requested(&self.others, &target).map(|(project, filed)| (project.clone(), filed.clone())) {
@@ -619,7 +645,13 @@ impl SagaWindow {
     let input = self.press_code("saga", &command[1]);
     let waiting = sign_off.waiting.clone();
     cx.spawn(async move |this, cx| {
-      let result = cx.background_executor().spawn(async move { parse::run_with_input(&sagas, &project, &command, Some(input)) }).await;
+      let run = async move {
+        let filed = socket::pressed_request(&project, &command);
+        let result = parse::run_with_input(&sagas, &project, &command, Some(input));
+        socket::record_press(&project, filed.as_ref(), &command, &result);
+        result
+      };
+      let result = cx.background_executor().spawn(run).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         let (busy, failure) = sign_off::completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
         window.busy = busy;
@@ -989,7 +1021,13 @@ impl SagaWindow {
     };
     let (tool_name, failed_in) = (filed.tool.clone(), project.clone());
     cx.spawn(async move |this, cx| {
-      let result = cx.background_executor().spawn(async move { parse::run_with_input(&tool, &project, &command, Some(input)) }).await;
+      let run = async move {
+        let filed = socket::pressed_request(&project, &command);
+        let result = parse::run_with_input(&tool, &project, &command, Some(input));
+        socket::record_press(&project, filed.as_ref(), &command, &result);
+        result
+      };
+      let result = cx.background_executor().spawn(run).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         window.others_pressing = None;
         window.others_failure = sign_off::tool_failure(&result, &tool_name);
@@ -1032,6 +1070,7 @@ impl SagaWindow {
       let mut failure = None;
       socket::run_batch(&presses, |(filed, command, code)| {
         let result = parse::run_with_input(&[PathBuf::from(&filed.tool)], &run_in, command, Some(code.clone()));
+        socket::record_press(&run_in, Some(filed), command, &result);
         failure = sign_off::tool_failure(&result, &filed.tool).map(|failed| (filed.tool.clone(), failed));
         if failure.is_none() {
           counted.fetch_add(1, Ordering::SeqCst);
@@ -1968,7 +2007,7 @@ fn main() {
               window.detect(&open);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
               window.polled(results, open, started, cx);
-              window.close_stale_dialog();
+              window.close_stale_dialog(cx);
               // Projects sent during the poll join before any restart, so the new build is given them too; a request
               // arriving after this stays unanswered, and its sender sends it again to the new build.
               let (late, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
@@ -2025,6 +2064,7 @@ fn main() {
           listing: Vec::new(),
           switcher: None,
           signing: None,
+          signing_request: None,
           chapter_facts: None,
           openings: 0,
           ring: None,

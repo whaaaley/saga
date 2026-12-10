@@ -410,6 +410,12 @@ pub(crate) enum DialogTarget {
   Request { project: PathBuf, tool: String, id: String },
 }
 
+// The dialog Esc or a close button records as dismissed: the sign-off dialog that was open, if any, since another
+// dialog holds no request.
+pub(crate) fn dismissal(open: Option<&DialogTarget>) -> Option<DialogTarget> {
+  open.cloned()
+}
+
 // The strip request a target names, out of each project's filed requests.
 pub(crate) fn requested<'a>(requests: &'a HashMap<PathBuf, Vec<Filed>>, target: &DialogTarget) -> Option<(&'a PathBuf, &'a Filed)> {
   let DialogTarget::Request { project, tool, id } = target else { return None };
@@ -507,6 +513,15 @@ mod tests {
     }
   }
 
+  #[test]
+  fn a_sign_off_dialog_closed_without_a_press_is_dismissed() {
+    assert_eq!(dismissal(Some(&DialogTarget::Row(3))), Some(DialogTarget::Row(3)));
+  }
+
+  #[test]
+  fn closing_with_no_sign_off_dialog_open_dismisses_nothing() {
+    assert_eq!(dismissal(None), None);
+  }
   #[test]
   fn ctrl_enter_takes_changed_work_before_any_held_row() {
     let changed = SignOffs {
