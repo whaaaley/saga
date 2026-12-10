@@ -145,6 +145,8 @@ struct SagaWindow {
   empty: View,
   lazy: std::cell::RefCell<LazyList>,
   agent_pane: std::cell::RefCell<AgentPane>,
+  // The earlier step each tab's sidebar shows the kept runs of, in place of the run in progress.
+  selected: HashMap<SagaTab, usize>,
   // Whether placement has revealed its target and waits a frame for the list to measure it.
   revealing: bool,
   band: Scroll,
@@ -278,6 +280,7 @@ impl SagaWindow {
         target: shown.map(|(_, sign_off)| sign_off),
         rows,
         agent: None,
+        agent_step: None,
       };
       if let Some(target) = sign_off::keyboard_target(&sign_offs) {
         self.open_dialog(target, cx);
@@ -732,6 +735,44 @@ impl SagaWindow {
     self.failed_build = Some(inode);
   }
 
+  // Shows `step`'s kept runs in the shown tab's sidebar, or the run in progress for none, read at once off the window's
+  // thread so the sidebar changes on the click rather than on the next file change.
+  fn select_step(&mut self, step: Option<usize>, cx: &mut Context<Self>) {
+    let Some(tab) = self.tabs.tabs.get(self.tabs.shown).cloned() else { return };
+    match step {
+      Some(step) => self.selected.insert(tab.clone(), step),
+      None => self.selected.remove(&tab),
+    };
+    self.read_agent(tab, step, cx);
+  }
+
+  // Reads `tab`'s sidebar for `step`, or the run in progress for none, off the window's thread, keeping the result only
+  // while the tab still selects the same step.
+  fn read_agent(&mut self, tab: SagaTab, step: Option<usize>, cx: &mut Context<Self>) {
+    let command = sidebar::agent_command(&tab.saga, step);
+    let sagas = self.sagas.clone();
+    let project = tab.project.clone();
+    cx.spawn(async move |this, cx| {
+      let read = cx.background_executor().spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command)) }).await;
+      let _ = this.update(cx, |this, cx| {
+        if this.selected.get(&tab).copied() != step {
+          return;
+        }
+        let Some(state) = this.states.get_mut(&tab) else { return };
+        match read {
+          Ok(printed) => {
+            state.agent = if state.sidebar_off { None } else { agent_output::parse(&printed) };
+            state.agent_failure = None;
+          }
+          Err(problem) => state.agent_failure = Some(problem),
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
+  }
+
   fn shown_state(&self) -> Option<Project> {
     let tab = self.tabs.tabs.get(self.tabs.shown)?.clone();
     self.states.get(&tab).cloned()
@@ -1137,7 +1178,18 @@ impl SagaWindow {
     lazy.sync(listed, begins);
     let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
     let chaptered = lazy.rows.iter().any(|row| matches!(row, list_rows::ListRow::Header(_)));
-    let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons, chaptered)).pb_2();
+    let selected = self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.selected.get(tab).copied());
+    let active = (!complete).then(|| parse::active_number(&status, complete));
+    let entity = cx.entity().downgrade();
+    let pick: chapter_row::Pick = std::rc::Rc::new(move |number, ran, _, cx| {
+      let _ = entity.update(cx, |this, cx| {
+        let chosen = sidebar::selection_after_click(selected, number, active, ran);
+        if chosen != selected {
+          this.select_step(chosen, cx);
+        }
+      });
+    });
+    let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons, chaptered, selected, &pick)).pb_2();
     let mut area = lazy.scroll.list_area(list).flex_1();
     if let Some(pill) = self.go_to(&status.chapters, &lazy, cx) {
       area = area.child(pill);
@@ -1196,11 +1248,14 @@ impl SagaWindow {
       pane.lines = lines;
       window.on_next_frame(|window, _| window.refresh());
     }
+    let chosen = self.selected.get(tab).copied();
+    let none_kept = chosen.filter(|_| state.agent.is_none()).map(sidebar::no_kept_run);
     let input = SidebarInput {
       run: state.agent.as_ref(),
       failure: state.agent_failure.as_deref(),
       width,
       time,
+      none_kept,
     };
     Some(agent_sidebar::agent_sidebar(input, &pane.scroll))
   }
@@ -1273,7 +1328,10 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
         .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
         .on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)))
-        .on_action(cx.listener(|this, _: &GoToActive, window, cx| this.place_list(true, window, cx)))
+        .on_action(cx.listener(|this, _: &GoToActive, window, cx| {
+          this.select_step(None, cx);
+          this.place_list(true, window, cx);
+        }))
         .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)));
     }
     let mut strip = self.other_requests(cx);
@@ -1601,6 +1659,7 @@ impl SagaWindow {
     }
 
     self.busy = sign_off::released(&self.busy, started);
+    let mut cleared = Vec::new();
     for (tab, view, waiting) in views {
       let state = self.states.entry(tab.clone()).or_insert(Project {
         view: None,
@@ -1615,8 +1674,17 @@ impl SagaWindow {
       });
       state.sign_off = waiting.target;
       state.rows = waiting.rows;
+      // A selected step gone from the refreshed list clears its selection, so the sidebar follows the run in progress.
+      if let View::Saga { status, .. } = &view {
+        let steps: Vec<usize> = status.chapters.iter().map(|chapter| chapter.number).collect();
+        if sidebar::kept_selection(self.selected.get(&tab).copied(), &steps).is_none() && self.selected.remove(&tab).is_some() {
+          cleared.push(tab.clone());
+        }
+      }
+      // A read made for another selection than the tab's own now, as one a click overtook, is left unread.
+      let agent = waiting.agent.filter(|_| sidebar::read_applies(waiting.agent_step, self.selected.get(&tab).copied()));
       // A failed read keeps the lines last read, showing why above them.
-      match waiting.agent {
+      match agent {
         Some(Ok(printed)) => {
           state.sidebar_off = sidebar::turned_off(&printed);
           state.agent = if state.sidebar_off { None } else { agent_output::parse(&printed) };
@@ -1644,6 +1712,10 @@ impl SagaWindow {
         state.event = layout::next_event(state.event.take(), read);
       }
       state.view = Some(view);
+    }
+    // This poll read a cleared selection's step, so the run in progress is read at once rather than at the next change.
+    for tab in cleared {
+      self.read_agent(tab, None, cx);
     }
     self.open_new_sign_off(cx);
     cx.notify();
@@ -1790,9 +1862,9 @@ fn main() {
             let added = |window: &mut SagaWindow, _: &mut Context<SagaWindow>| {
               window.projects = socket::with_requested(&window.projects, asked.into_iter().flatten().collect());
               window.polls_started += 1;
-              (window.projects.clone(), window.polls_started)
+              (window.projects.clone(), window.polls_started, window.selected.clone())
             };
-            let Ok((given, started)) = this.update(cx, added) else { break };
+            let Ok((given, started, selected)) = this.update(cx, added) else { break };
             socket::answer(senders);
             let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
             let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| projects::listed_projects(&bytes)).unwrap_or_default();
@@ -1817,7 +1889,7 @@ fn main() {
             }
             let sagas = polled_sagas.clone();
             let known = inputs.clone();
-            let (fresh, found) = cx.background_executor().spawn(async move { tabs::poll_with_inputs(&sagas, &reading, known) }).await;
+            let (fresh, found) = cx.background_executor().spawn(async move { tabs::poll_with_inputs(&sagas, &reading, known, &selected) }).await;
             inputs = found;
             if let Some(home) = socket::state_home() {
               for ((project, _), _) in &fresh {
@@ -1882,6 +1954,7 @@ fn main() {
           empty: View::NoSaga,
           lazy: std::cell::RefCell::new(LazyList::new(false)),
           agent_pane: std::cell::RefCell::new(AgentPane::new()),
+          selected: HashMap::new(),
           revealing: false,
           band: Scroll::new(None, rgb(LINE)),
           place: None,

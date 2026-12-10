@@ -20,6 +20,12 @@ fn run_path(name: &str) -> PathBuf {
 
 // Each round's token count, one `<entry> <inner> <round> <new> <cached>` line per round that reported any, kept across
 // every run and keyed by the step's entry and place in it, so a count follows its step when steps are added or moved.
+// A step's kept runs and their record, by the step's entry id and its place in that entry, which follow the step as
+// steps are added or moved.
+fn kept_path(name: &str, entry: &str, inner: usize, kind: &str) -> PathBuf {
+  PathBuf::from(FOLDER).join(name).join(format!("{}-{}.{}", entry, inner, kind))
+}
+
 fn tokens_path(name: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(format!("{}.tokens", name))
 }
@@ -73,6 +79,16 @@ pub(crate) fn restamp_tokens(name: &str, stamped: &[(String, String)]) {
   if let Err(error) = recorded {
     warn::warn(format!("cannot write {}: {}", stamps_path(name).display(), error));
   }
+  // A step's kept runs move to the written id with its counts.
+  for (old, new) in stamped {
+    let Ok(listed) = fs::read_dir(PathBuf::from(FOLDER).join(name)) else { break };
+    for found in listed.flatten() {
+      let file = found.file_name().to_string_lossy().into_owned();
+      if let Some(rest) = file.strip_prefix(&format!("{}-", old)) {
+        let _ = fs::rename(found.path(), found.path().with_file_name(format!("{}-{}", new, rest)));
+      }
+    }
+  }
   let counts = tokens(name);
   let renamed = |entry: &String| stamped.iter().find(|(old, _)| old == entry).map_or_else(|| entry.clone(), |(_, new)| new.clone());
   let lines: Vec<String> = counts.iter().map(|(entry, inner, round, new, cached)| format!("{} {} {} {} {}\n", renamed(entry), inner, round, new, cached)).collect();
@@ -122,6 +138,8 @@ pub(crate) struct Log {
   // The saga and step a `tokens:` line counts toward, the lock keeping its stdout and stderr readers from racing.
   counted: Option<(String, (String, usize), usize)>,
   counting: Arc<Mutex<()>>,
+  // Where the run's step keeps its runs once it ends, none for a run with no step place.
+  kept: Option<(PathBuf, PathBuf)>,
 }
 
 impl Log {
@@ -165,6 +183,7 @@ impl Log {
     };
     let mut log = Log::over(log_path(name), Some(run_path(name)), file, mask);
     // Each `tokens:` line the run prints counts toward `round` of the step at `place`, its entry and place in that entry.
+    log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
     log.counted = place.map(|place| (String::from(name), place, round));
     log
   }
@@ -184,6 +203,7 @@ impl Log {
       warned: Arc::new(AtomicBool::new(false)),
       counted: None,
       counting: Arc::new(Mutex::new(())),
+      kept: None,
     }
   }
 
@@ -295,6 +315,17 @@ impl Log {
   // Marks the run over with its outcome, such as `approved` or `check failed`, and closes its file, keeping its lines
   // until the next run replaces them.
   pub(crate) fn end(&self, outcome: &str) {
+    self.close(outcome);
+    // The step keeps a copy of its runs, so the next step's run replacing the saga's log leaves them readable.
+    let Some((log, record)) = &self.kept else { return };
+    let made = log.parent().map_or(Ok(()), fs::create_dir_all);
+    let copied = made.and_then(|()| fs::copy(&self.path, log)).and_then(|_| self.record.as_ref().map_or(Ok(0), |from| fs::copy(from, record)));
+    if let Err(error) = copied {
+      warn::warn(format!("cannot write {}: {}", log.display(), error));
+    }
+  }
+
+  fn close(&self, outcome: &str) {
     let Ok(mut file) = self.file.lock() else { return };
     let Some(mut closing) = file.take() else { return };
     let at = now_millis();
@@ -340,6 +371,7 @@ pub(crate) fn remove(name: &str) {
   let _ = fs::remove_file(tokens_path(name));
   let _ = fs::remove_file(stamps_path(name));
   let _ = fs::remove_file(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)));
+  let _ = fs::remove_dir_all(PathBuf::from(FOLDER).join(name));
 }
 
 // The value of the run record's line starting `key `.
@@ -349,8 +381,8 @@ fn field<'a>(record: &'a str, key: &str) -> Option<&'a str> {
 
 // The run's state line: `running <started>` while its supervising saga process runs it, else `ended <started> <ended>`
 // and its outcome; a run whose supervisor died without ending it ended at its log's last write, with no outcome.
-fn state_line(name: &str) -> String {
-  let record = fs::read_to_string(run_path(name)).unwrap_or_default();
+fn state_line(record_path: &Path, log: &Path) -> String {
+  let record = fs::read_to_string(record_path).unwrap_or_default();
   let started = field(&record, "started").and_then(|at| at.parse::<u64>().ok()).unwrap_or_default();
   if let Some(ended) = field(&record, "ended") {
     let outcome = field(&record, "outcome").unwrap_or_default();
@@ -360,7 +392,7 @@ fn state_line(name: &str) -> String {
   if alive {
     return format!("running {}", started);
   }
-  let written = fs::metadata(log_path(name)).and_then(|found| found.modified()).ok();
+  let written = fs::metadata(log).and_then(|found| found.modified()).ok();
   let ended = written.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(started, |since| since.as_millis() as u64);
   format!("ended {} {}", started, ended)
 }
@@ -368,12 +400,21 @@ fn state_line(name: &str) -> String {
 // The log as `--agent-output` prints it: its head line, its state line, then every line the agent printed, or nothing
 // when no agent has run.
 pub(crate) fn output(name: &str) -> String {
-  let Ok(text) = fs::read_to_string(log_path(name)) else { return String::new() };
+  printed(&log_path(name), &run_path(name))
+}
+
+// A step's kept runs as `--agent-output --step` prints them, in the same format, or nothing when it kept none.
+pub(crate) fn kept_output(name: &str, entry: &str, inner: usize) -> String {
+  printed(&kept_path(name, entry, inner, "log"), &kept_path(name, entry, inner, "run"))
+}
+
+fn printed(log: &Path, record_path: &Path) -> String {
+  let Ok(text) = fs::read_to_string(log) else { return String::new() };
   let Some((first, rest)) = text.split_once('\n') else { return String::new() };
   // The head names the latest run, kept in its record, since a log holding several runs of a step starts with the first.
-  let record = fs::read_to_string(run_path(name)).unwrap_or_default();
+  let record = fs::read_to_string(record_path).unwrap_or_default();
   let head = field(&record, "head").unwrap_or(first);
-  format!("{}\n{}\n{}", head, state_line(name), rest)
+  format!("{}\n{}\n{}", head, state_line(record_path, log), rest)
 }
 
 #[cfg(test)]

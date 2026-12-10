@@ -250,7 +250,7 @@ pub(crate) fn agent_read(run: Run) -> Result<String, String> {
 }
 
 // Each project's poll, with every shown run's events read whole for the sounds.
-pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec<HeardPoll>) {
+pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<SagaTab, usize>) -> (Vec<Polled>, Vec<HeardPoll>) {
   let mut results = Vec::new();
   let mut heard = Vec::new();
   for project in projects {
@@ -277,6 +277,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec
         project: project.clone(),
         saga: saga.name.clone(),
       };
+      let chosen = selected.get(&tab).copied();
       heard_runs.push((RunKey { tab, run: saga.run }, events));
       if !sign_off::shown(&saga_view, &preview) {
         continue;
@@ -288,12 +289,13 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf]) -> (Vec<Polled>, Vec
       let begins = !dropping && matches!(&saga_view, View::Saga { current: Some(current), .. } if current.waiting);
       let kinds: &[&str] = if begins { &["begin"] } else { &["drop-chapter", "drop", "accept"] };
       let accept_key = socket::saga_request(&requests, &saga.name, kinds);
-      let agent_command = [String::from("status"), String::from("--saga"), saga.name.clone(), String::from("--agent-output")];
+      let agent_command = crate::sidebar::agent_command(&saga.name, chosen);
       let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command)));
       let waiting = SignOffs {
         target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),
         rows: sign_off::row_sign_offs(&saga_view, &preview, &key),
         agent,
+        agent_step: chosen,
       };
       views.push((saga, sign_off::previewed(saga_view, &preview), waiting));
     }
@@ -322,8 +324,8 @@ pub(crate) fn updated_inputs(inputs: Inputs, project: &Path, listed: &[String], 
 
 // Each project's poll beside its events, with every saga `saga list` names having its inputs read again, even one whose
 // view could not be drawn, so a saga broken by a missing include keeps watching for that include.
-pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: Inputs) -> (Vec<(Polled, HeardPoll)>, Inputs) {
-  let (results, heard) = poll(sagas, projects);
+pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: Inputs, selected: &HashMap<SagaTab, usize>) -> (Vec<(Polled, HeardPoll)>, Inputs) {
+  let (results, heard) = poll(sagas, projects, selected);
   let mut found = inputs;
   for (project, runs) in &heard {
     let Some(runs) = runs else { continue };
@@ -360,7 +362,7 @@ mod tests {
     std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
     std::fs::write(project.join("run.toml"), "name = \"Run\"\n").unwrap();
 
-    let (polled, _) = poll(&[], std::slice::from_ref(&project));
+    let (polled, _) = poll(&[], std::slice::from_ref(&project), &HashMap::new());
     let _ = std::fs::remove_dir_all(&project);
 
     assert_eq!(polled.len(), 1);

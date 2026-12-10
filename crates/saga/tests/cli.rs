@@ -13643,6 +13643,51 @@ mod agent_log {
     assert!(mid.contains("first line\n"), "{}", mid);
   }
 
+  const WRITE_ONE: &str = "[[step]]\ngoal = \"Write one\"\ncheck = { gate = \"agent_build\", run = \"test -f one.txt\" }\n";
+
+  const WRITE_TWO: &str = "[[step]]\ngoal = \"Write two\"\ncheck = { gate = \"agent_build\", run = \"test -f two.txt\" }\n";
+
+  fn twice() -> Project {
+    let project = started(&format!("version = 1\nname = \"Twice\"\n\n{}\n{}", WRITE_ONE, WRITE_TWO), "twice");
+    let builder = "cat > /dev/null; if [ -f one.txt ]; then echo writing two; touch two.txt; else echo writing one; touch one.txt; fi";
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } }).to_string());
+    project
+  }
+
+  #[test]
+  fn a_step_keeps_its_run_after_the_next_step_ran() {
+    let project = twice();
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+
+    let run = project.saga(&["status", "--saga", "twice", "--agent-output", "--step", "1"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("builder step 1: Write one\nended "), "{}", run.text);
+    assert!(run.text.contains("writing one\n"), "{}", run.text);
+    assert!(!run.text.contains("writing two"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_step_that_never_ran_prints_nothing() {
+    let project = twice();
+
+    let run = project.saga(&["status", "--saga", "twice", "--agent-output", "--step", "2"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, "");
+  }
+
+  #[test]
+  fn a_step_the_saga_does_not_hold_exits_2() {
+    let project = twice();
+
+    let run = project.saga(&["status", "--saga", "twice", "--agent-output", "--step", "9"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("no step 9 in twice"), "{}", run.text);
+  }
+
   // The state line of an ended run: its start and end in epoch milliseconds and its outcome.
   fn ended(text: &str) -> (u64, u64, String) {
     let line = text.lines().nth(1).and_then(|line| line.strip_prefix("ended ")).unwrap_or_default();
