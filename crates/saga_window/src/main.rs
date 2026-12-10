@@ -1264,14 +1264,11 @@ impl SagaWindow {
     let begins = current.as_ref().is_some_and(|current| current.waiting);
     let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
     let mut lazy = self.lazy.borrow_mut();
-    let times = self.shown_state().map(|state| state.times).unwrap_or_default();
-    let dropped: HashSet<usize> = status.chapters.iter().filter(|chapter| chapter.label == Label::Dropped).map(|chapter| chapter.number).collect();
     let mut listed = list_rows::list_rows(&status.chapters, &titled);
     for row in &mut listed {
       let list_rows::ListRow::Header(header) = row else { continue };
       let first = status.chapters.iter().find(|chapter| chapter.group.as_ref().is_some_and(|(number, ..)| *number == header.number));
-      let reached = first.filter(|chapter| chapter.label != Label::Locked && chapter.label != Label::Dropped);
-      header.began = reached.and_then(|chapter| layout::chapter_start(&times, chapter.number, &dropped));
+      header.began = first.and_then(|chapter| chapter.began);
       header.kind = status.kinds.iter().find(|(number, _)| *number == header.number).map(|(_, kind)| kind.clone());
     }
     lazy.sync(listed, begins);
@@ -1773,7 +1770,6 @@ impl SagaWindow {
       let state = self.states.entry(tab.clone()).or_insert(Project {
         view: None,
         event: None,
-        times: layout::RunTimes::default(),
         sign_off: None,
         rows: Vec::new(),
         failure: None,
@@ -1813,11 +1809,6 @@ impl SagaWindow {
       if matches!(view, View::Saga { .. }) {
         let history = tab.project.join(".saga/history").join(format!("{}.log", tab.saga));
         let read = fs::read_to_string(history);
-        match &read {
-          Ok(text) => state.times = layout::run_times(text),
-          Err(error) if error.kind() == std::io::ErrorKind::NotFound => state.times = layout::RunTimes::default(),
-          Err(_) => {}
-        }
         state.event = layout::next_event(state.event.take(), read);
       }
       state.view = Some(view);

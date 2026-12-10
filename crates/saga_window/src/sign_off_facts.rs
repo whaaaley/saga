@@ -99,6 +99,7 @@ mod tests {
       goal: format!("step {}", number),
       group: group.map(|group| (group, format!("chapter {}", group), Label::Active)),
       needs: Vec::new(),
+      began: None,
       rounds: 1,
       steps: (1..=fixed).map(finding).collect(),
       mark: Some(mark),
