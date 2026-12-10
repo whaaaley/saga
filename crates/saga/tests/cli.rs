@@ -14796,6 +14796,39 @@ mod issues {
   }
 
   #[test]
+  fn a_run_whose_saga_file_is_gone_blocks_no_issues_and_asks_the_user_to_drop_it() {
+    let project = Project::new();
+    project.write("backlog.jsonl", "{\"status\": \"open\", \"title\": \"Ship it\", \"id\": \"b-1\"}\n");
+    configured(&project, "cat backlog.jsonl");
+    project.write("sagas/gone.toml", ONE);
+    assert_eq!(project.saga(&["start", "gone"]).code, 0);
+    project.remove("sagas/gone.toml");
+    project.write("issues.sh", "cat backlog.jsonl\n\n");
+    assert_eq!(project.accept_yes(&["--saga", "one"]).code, 0);
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("{\"id\":\"b-1\",\"title\":\"Ship it\",\"status\":\"open\"}\n"), "{}", run.text);
+    let asked = project.requests().iter().any(|request| request.toml.contains("kind = \"drop\"") && request.toml.contains("gone"));
+    assert!(asked, "{:?}", project.requests().iter().map(|request| request.toml.clone()).collect::<Vec<_>>());
+  }
+
+  #[test]
+  fn with_every_run_s_saga_file_gone_a_changed_command_never_runs() {
+    let project = Project::new();
+    configured(&project, "exit 0");
+    project.remove("sagas/one.toml");
+    project.write("issues.sh", "touch ran\n");
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("issues off\n"), "{}", run.text);
+    assert!(!project.root.join("ran").exists());
+  }
+
+  #[test]
   fn with_no_issues_command_it_prints_issues_off() {
     let project = Project::new();
 

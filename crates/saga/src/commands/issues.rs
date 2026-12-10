@@ -1,4 +1,4 @@
-use crate::gates::{process, review};
+use crate::gates::{drop, process, review};
 use crate::state::store;
 use serde_json::{Map, Value};
 use std::fs;
@@ -32,10 +32,24 @@ pub(crate) fn issues() -> Result<i32, String> {
   }
   // The command runs from copies of the script bytes the pin hashed, so a script swapped after this check never runs.
   let pinned = review::pin_config(path, &read, Some(&review::copy_folder()?));
+  let mut checked = 0;
   for name in &started {
-    if store::read_state(name)?.config != pinned.fingerprint {
+    let stored = store::read_state(name)?;
+    // A run whose saga file is gone has no tab to Accept on, so it asks the user to drop it rather than block the backlog.
+    if !Path::new(&stored.saga).exists() {
+      let _lock = store::lock()?;
+      drop::request_drop(name, &format!("its saga file {} is gone", stored.saga))?;
+      continue;
+    }
+    if stored.config != pinned.fingerprint {
       return Err(String::from(review::CONFIG_CHANGED));
     }
+    checked += 1;
+  }
+  // With every run's file gone no pin records the user's choice, so nothing runs, as with no saga started.
+  if checked == 0 {
+    println!("issues off");
+    return Ok(0);
   }
   let Some(command) = pinned.issues.filter(|_| !command.is_empty()) else {
     return Err(String::from("cannot copy saga.issues' scripts into saga's state"));
