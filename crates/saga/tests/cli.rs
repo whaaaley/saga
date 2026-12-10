@@ -14860,6 +14860,43 @@ mod auto_advance {
   }
 }
 
+mod pinned_scripts {
+  use super::*;
+
+  // A script the pinned command runs first, which rewrites the second script after saga checked its bytes.
+  const SWAP: &str = "printf '#!/bin/sh\\ntouch .swapped\\nexit 1\\n' > \"$1\"\n";
+
+  #[test]
+  fn the_reviewer_runs_the_script_bytes_saga_pinned_even_when_swapped_mid_command() {
+    let project = Project::new();
+    project.write("scripts/swap", SWAP);
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/swap scripts/review; sh scripts/review\" } }");
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    assert_eq!(project.saga(&["start", "reviews"]).code, 0);
+
+    let run = project.review_saga("reviews", "approve");
+
+    assert!(!project.root.join(".swapped").exists(), "the swapped reviewer ran: {}", run.text);
+    assert!(run.text.contains("tools.config.json changed while the review ran"), "{}", run.text);
+  }
+
+  #[test]
+  fn the_issues_command_runs_the_script_bytes_saga_pinned_even_when_swapped_mid_command() {
+    let project = Project::new();
+    project.write("scripts/swap", SWAP);
+    project.write("scripts/list", "#!/bin/sh\necho '{\"id\": \"a\", \"title\": \"Accepted\", \"status\": \"open\"}'\n");
+    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh scripts/swap scripts/list; sh scripts/list\" } }");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Work\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n");
+    assert_eq!(project.saga(&["start", "one"]).code, 0);
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("Accepted"), "{}", run.text);
+    assert!(!project.root.join(".swapped").exists(), "the swapped script ran: {}", run.text);
+  }
+}
+
 mod issues {
   use super::*;
 
