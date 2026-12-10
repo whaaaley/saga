@@ -168,7 +168,10 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
     }
     if let Some(group) = &entry.group {
       labeled += 1;
-      println!("chapter {}: {}", labeled, group);
+      match &entry.kind {
+        Some((kind, color)) => println!("chapter {} / {} {}: {}", labeled, kind, color, group),
+        None => println!("chapter {}: {}", labeled, group),
+      }
       if entry.written && !entry.needs.is_empty() {
         let named: Vec<String> = entry
           .needs

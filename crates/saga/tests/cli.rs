@@ -15067,3 +15067,141 @@ mod the_press_stream {
     assert!(still, "wait woke on the decided ledger");
   }
 }
+
+mod chapter_kinds {
+  use super::*;
+
+  const KINDS: &str = "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"kinds\": { \"feature\": \"green\", \"bugfix\": \"red\" } } }";
+
+  fn with_chapter(kind_line: &str) -> Project {
+    let project = Project::new();
+    project.write("tools.config.json", KINDS);
+    let plan = format!(
+      "version = 1\nname = \"Plan\"\n\n[[step]]\nid = \"build\"\n{}goal = \"Write one\"\ncheck = {{ gate = \"file_exists\", path = \"one\" }}\n",
+      kind_line
+    );
+    project.write("sagas/plan.toml", &plan);
+    project
+  }
+
+  #[test]
+  fn a_labeled_chapter_with_a_kind_is_headed_with_its_kind_and_color() {
+    let project = with_chapter("label = \"Build it\"\nkind = \"feature\"\n");
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+
+    let run = project.saga(&["status", "--saga", "plan"]);
+
+    assert!(run.text.contains("\nchapter 1 / feature green: Build it\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_labeled_chapter_without_a_kind_is_headed_as_before() {
+    let project = with_chapter("label = \"Build it\"\n");
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+
+    let run = project.saga(&["status", "--saga", "plan"]);
+
+    assert!(run.text.contains("\nchapter 1: Build it\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_kind_the_tools_config_does_not_name_exits_2() {
+    let project = with_chapter("label = \"Build it\"\nkind = \"design\"\n");
+
+    let run = project.saga(&["start", "plan"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("entry build in "), "{}", run.text);
+    assert!(run.text.contains(" has kind design, which saga.kinds in tools.config.json does not name"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_kind_on_an_entry_with_no_label_exits_2() {
+    let project = with_chapter("kind = \"feature\"\n");
+
+    let run = project.saga(&["start", "plan"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains(" has a kind but no label"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_milestone_entry_with_a_kind_exits_2() {
+    let project = with_chapter("label = \"Build it\"\n");
+    let milestone = "[[step]]\nmilestone = \"Release\"\nkind = \"feature\"\n\n[[step]]\nid = \"build\"";
+    let plan = project.read("sagas/plan.toml").replace("[[step]]\nid = \"build\"", milestone);
+    project.write("sagas/plan.toml", &plan);
+
+    let run = project.saga(&["start", "plan"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("a milestone entry holds only its label"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_project_without_kinds_has_none() {
+    let project = with_chapter("label = \"Build it\"\nkind = \"feature\"\n");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/review\" } }");
+
+    let run = project.saga(&["start", "plan"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  fn refused_kinds(kinds: &str) -> Run {
+    let project = with_chapter("label = \"Build it\"\n");
+    project.write("tools.config.json", &format!("{{ \"saga\": {{ \"agent_review\": \"sh scripts/review\", \"kinds\": {} }} }}", kinds));
+    project.saga(&["start", "plan"])
+  }
+
+  #[test]
+  fn kinds_that_are_not_an_object_exit_2() {
+    let run = refused_kinds("[\"feature\"]");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.kinds"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_kind_name_of_anything_but_lowercase_letters_and_dashes_exits_2() {
+    let run = refused_kinds("{ \"Feature_1\": \"green\" }");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.kinds"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_kind_color_that_is_not_a_string_exits_2() {
+    let run = refused_kinds("{ \"feature\": 3 }");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.kinds"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_kind_color_outside_the_window_s_colors_exits_2() {
+    let run = refused_kinds("{ \"feature\": \"purple\" }");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.kinds"), "{}", run.text);
+  }
+
+  #[test]
+  fn every_window_color_names_a_kind() {
+    let run = refused_kinds("{ \"a\": \"blue\", \"b\": \"green\", \"c\": \"red\", \"d-e\": \"amber\", \"f\": \"muted\" }");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn changing_a_kind_s_color_needs_no_accept() {
+    let project = with_chapter("label = \"Build it\"\nkind = \"feature\"\n");
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"kinds\": { \"feature\": \"blue\" } } }");
+
+    let run = project.saga(&["status", "--saga", "plan"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("\nchapter 1 / feature blue: Build it\n"), "{}", run.text);
+  }
+}

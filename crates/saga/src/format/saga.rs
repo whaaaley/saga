@@ -29,6 +29,7 @@ pub(crate) struct Texts {
 pub(crate) struct ChapterEntry {
   pub(crate) id: Option<String>,
   pub(crate) label: Option<String>,
+  pub(crate) kind: Option<String>,
   // A label here makes the entry a milestone, which holds the entries after it; the old `true` flag reads too, so it
   // is refused by name.
   pub(crate) milestone: Option<toml::Value>,
@@ -74,6 +75,8 @@ pub(crate) struct Entry {
   pub(crate) first: usize,
   pub(crate) count: usize,
   pub(crate) group: Option<String>,
+  // The chapter's kind and the color the tools config gives it.
+  pub(crate) kind: Option<(String, String)>,
   // The label of the milestone this entry starts, such as a release, which holds it and the entries up to the next one.
   pub(crate) milestone: Option<String>,
   // The entries this one needs: its written `needs`, or else the entry before it, which a hold never blocks.
