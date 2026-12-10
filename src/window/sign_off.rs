@@ -79,8 +79,6 @@ pub(crate) struct SignOffs {
 pub(crate) enum Focus {
   Reject,
   Accept,
-  // A dialog that opened by itself rings neither button until Tab chooses one, so a stray Enter presses nothing.
-  Unchosen,
 }
 
 // Each request's pair of presses, as `saga decide` takes them, its key added only when pressed.
@@ -187,7 +185,6 @@ pub(crate) fn focus_moved(focus: Focus, rejectable: bool) -> Focus {
     (_, false) => Focus::Accept,
     (Focus::Accept, true) => Focus::Reject,
     (Focus::Reject, true) => Focus::Accept,
-    (Focus::Unchosen, true) => Focus::Accept,
   }
 }
 
@@ -453,25 +450,13 @@ pub(crate) fn header_own(waiting: &Waiting) -> bool {
   !matches!(waiting, Waiting::Held { .. } | Waiting::Failed { .. })
 }
 
-// The focus a dialog opens with: none chosen when it opened by itself, so an Enter meant for something else presses
-// nothing, else its affirmative button, as the press that raised it chose that sign-off.
-pub(crate) fn opening_focus(by_itself: bool) -> Focus {
-  if by_itself { Focus::Unchosen } else { Focus::Accept }
-}
-
-pub(crate) fn dialog_press(focus: Focus, clicked: Option<bool>) -> Option<bool> {
-  match (clicked, focus) {
-    (Some(accept), _) => Some(accept),
-    (None, Focus::Unchosen) => None,
-    (None, focus) => Some(focus == Focus::Accept),
-  }
-}
+// Every dialog opens on its affirmative button, whether it opened by itself or a press raised it, so Enter accepts.
+pub(crate) const OPENING_FOCUS: Focus = Focus::Accept;
 
 pub(crate) fn dialog_hint(labels: (&str, &str), focus: Focus) -> String {
   let focused = match focus {
     Focus::Accept => labels.1,
     Focus::Reject => labels.0,
-    Focus::Unchosen => return String::from("Tab and Shift+Tab choose, Esc closes"),
   };
   format!("Tab and Shift+Tab choose, Enter presses {}, Esc closes", focused)
 }
@@ -550,40 +535,8 @@ mod tests {
   }
 
   #[test]
-  fn enter_presses_the_focused_button_and_a_click_presses_the_clicked_one() {
-    assert_eq!(dialog_press(Focus::Accept, None), Some(true));
-    assert_eq!(dialog_press(Focus::Reject, None), Some(false));
-    assert_eq!(dialog_press(Focus::Accept, Some(false)), Some(false));
-    assert_eq!(dialog_press(Focus::Reject, Some(true)), Some(true));
-  }
-
-  #[test]
-  fn enter_presses_nothing_in_a_dialog_that_opened_by_itself_until_a_button_is_chosen() {
-    assert_eq!(dialog_press(Focus::Unchosen, None), None);
-    assert_eq!(dialog_press(Focus::Unchosen, Some(true)), Some(true));
-  }
-
-  #[test]
-  fn the_hint_of_a_dialog_that_opened_by_itself_asks_for_a_choice_first() {
-    assert_eq!(dialog_hint(("Reject", "Accept"), Focus::Unchosen), "Tab and Shift+Tab choose, Esc closes");
-  }
-
-  #[test]
-  fn a_dialog_that_opened_by_itself_presses_nothing_on_enter_until_tab_chooses_accept() {
-    let opened = opening_focus(true);
-
-    assert_eq!(dialog_press(opened, None), None);
-    assert_eq!(dialog_press(focus_moved(opened, true), None), Some(true));
-  }
-
-  #[test]
-  fn a_dialog_a_press_raised_opens_on_its_affirmative_button() {
-    assert_eq!(opening_focus(false), Focus::Accept);
-  }
-
-  #[test]
-  fn tab_in_a_dialog_that_opened_by_itself_chooses_accept() {
-    assert_eq!(focus_moved(Focus::Unchosen, true), Focus::Accept);
+  fn every_dialog_opens_on_its_affirmative_button() {
+    assert_eq!(OPENING_FOCUS, Focus::Accept);
   }
 
   #[test]
