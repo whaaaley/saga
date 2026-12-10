@@ -69,6 +69,9 @@ Work done outside a step passes no check and no review, so the saga reads comple
 Change a running saga's file only through `saga add`, `saga move` and `saga label`, never by hand
 A hand edit that removes or moves an active, passed or held entry leaves the state naming work the file lacks, so every command refuses the saga and its tab leaves the window
 
+Run `saga lint <saga>` after any hand edit of a started saga's file, before any other command, putting back each `error:` line it names or stopping for the user's Accept on a changed step
+Lint names every break at once with the refusal every command would give, where the next command stops at the first and the window shows only that refusal
+
 Stop and tell the user when `add` or `move` refuses a change at the active entry, asking for a chapter drop with `saga drop --chapter <n> --reason <text> <name>` where the active chapter should go, which the user settles with the window's Drop or Keep
 Only the user moves past an active entry, since the window has a Drop for a chapter but no way to move one, and a refusal routed around ends work nobody checked
 

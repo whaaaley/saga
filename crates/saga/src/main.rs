@@ -105,6 +105,8 @@ fn main() {
   let words: Vec<&str> = args.iter().map(|arg| arg.as_str()).collect();
 
   let is_window = matches!(words.as_slice(), ["window", ..]);
+  // Lint promises to write nothing, so it leaves the registry as it found it.
+  let is_lint = matches!(words.as_slice(), ["lint", ..]);
   // The window and hooks read list and status, so their refusals stay one line.
   let is_read = matches!(words.as_slice(), ["window", ..] | ["list", ..] | ["status", ..]);
   let outcome = match words.as_slice() {
@@ -132,7 +134,7 @@ fn main() {
     }
   };
   // Enrolling comes after the command's own output, so its one warning line never interrupts it.
-  let found_saga = !is_window && store::started().is_ok_and(|names| !names.is_empty());
+  let found_saga = !is_window && !is_lint && store::started().is_ok_and(|names| !names.is_empty());
   if found_saga && let Err(problem) = registry::enroll() {
     warn::warn(problem);
   }
