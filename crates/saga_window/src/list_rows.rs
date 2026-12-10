@@ -280,6 +280,7 @@ mod tests {
       goal: format!("step {}", number),
       group: None,
       needs: Vec::new(),
+      began: None,
       rounds: 1,
       steps: (1..=findings).map(finding).collect(),
       mark: None,

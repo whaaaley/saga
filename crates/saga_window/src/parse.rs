@@ -24,6 +24,8 @@ pub(crate) struct ChapterLine {
   // The entries the chapter this line starts needs, each as its `needs` line names it: a chapter number, or `id:` and
   // the written id of an entry before any labeled chapter.
   pub(crate) needs: Vec<String>,
+  // When the chapter this line starts began, from the `began` line `saga status` prints under its chapter line.
+  pub(crate) began: Option<u64>,
   // Its review rounds, 1 for a chapter worked in one round or not yet reviewed again.
   pub(crate) rounds: usize,
   pub(crate) steps: Vec<Step>,
@@ -298,6 +300,7 @@ pub(crate) fn parse_status(text: &str) -> Status {
   let mut milestones = Vec::new();
   let mut open: Option<usize> = None;
   let mut needs = Vec::new();
+  let mut began = None;
   let mut kinds = Vec::new();
   for line in lines {
     if line.starts_with("milestone ") {
@@ -310,6 +313,8 @@ pub(crate) fn parse_status(text: &str) -> Status {
         kinds.push((label.0, kind));
       }
       group = Some(label);
+    } else if let Some(at) = line.strip_prefix("    began ") {
+      began = at.parse().ok();
     } else if let Some(named) = line.strip_prefix("    needs ") {
       needs = named.split(", ").map(String::from).collect();
     } else if let Some(step) = parse_step_line(line) {
@@ -319,6 +324,7 @@ pub(crate) fn parse_status(text: &str) -> Status {
     } else if let Some(mut chapter) = parse_chapter_line(line) {
       chapter.group = group.take().map(|(number, label)| (number, label, Label::Locked));
       chapter.needs = std::mem::take(&mut needs);
+      chapter.began = began.take();
       chapters.push(chapter);
     }
   }
@@ -422,6 +428,7 @@ pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usi
     goal,
     group: None,
     needs: Vec::new(),
+    began: None,
     rounds,
     steps: Vec::new(),
     mark: None,
@@ -793,6 +800,7 @@ mod tests {
           goal: "Fold the plan".into(),
           group: None,
           needs: Vec::new(),
+          began: None,
           rounds: 1,
           steps: Vec::new(),
           mark: None,
@@ -805,6 +813,7 @@ mod tests {
           goal: "Review the plan".into(),
           group: None,
           needs: Vec::new(),
+          began: None,
           rounds: 1,
           steps: Vec::new(),
           mark: None,
@@ -817,6 +826,7 @@ mod tests {
           goal: "Commit the work".into(),
           group: None,
           needs: Vec::new(),
+          began: None,
           rounds: 1,
           steps: Vec::new(),
           mark: None,
@@ -842,6 +852,22 @@ mod tests {
     assert_eq!(format!("{:?}", chapters[1].label), "Held");
     assert_eq!(chapters[1].number, 2);
     assert_eq!(chapters[1].goal, "Show the user");
+  }
+
+  #[test]
+  fn a_chapter_takes_the_start_time_saga_status_prints_under_its_chapter_line() {
+    let chapters = parse_status("Plan\nchapter 1: Build\n    began 1796909281756\n  passed  1. Build it\n  active  2. Test it\n").chapters;
+
+    assert_eq!(chapters[0].began, Some(1796909281756));
+  }
+
+  #[test]
+  fn each_start_time_stays_on_its_own_chapter_s_first_step() {
+    let status = "Plan\nchapter 1: Build\n    began 100\n  passed  1. Build it\n  passed  2. Test it\nchapter 2: Ship\n    began 200\n  active  3. Ship it\nchapter 3: Land\n  locked  4. Land it\n";
+
+    let began: Vec<Option<u64>> = parse_status(status).chapters.iter().map(|chapter| chapter.began).collect();
+
+    assert_eq!(began, vec![Some(100), None, Some(200), None]);
   }
 
   #[test]
