@@ -1,0 +1,7 @@
+version = 1
+name = "Review"
+
+[[step]]
+goal = "Get the reviewer agent's approval of the work, fixing each finding it returns and marking it with saga resolve, until it approves"
+# Why: a second reader judges what no command can check.
+check = { gate = "agent_review" }

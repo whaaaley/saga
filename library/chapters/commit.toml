@@ -1,0 +1,9 @@
+version = 1
+name = "Commit"
+
+[[step]]
+goal = "Commit the work"
+# Why: a commit made since this step began records this work, while another saga's unfinished files in the same tree
+# stay theirs to commit.
+check = { gate = "command_succeed", run = "test \"$(git log -1 --format=%ct)\" -ge \"$(stat -c %Y \"$SAGA_STATE\")\"" }
+next = "commit the docs, tests and code of this work together as one commit, never a docs, test or feat commit alone, then run saga advance"
