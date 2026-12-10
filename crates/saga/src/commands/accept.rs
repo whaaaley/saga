@@ -179,10 +179,8 @@ fn accept_with(name: &str, key: Option<&str>) -> Outcome {
   }
   if found.config && !yes {
     println!("changed tools.config.json: saga.agent_review");
-    // A run started before saga recorded the reviewer command has none to show.
-    let was = if stored_reviewer.is_empty() { "not recorded when this run began" } else { &stored_reviewer };
     // Escaped, so a newline in a command cannot split its line and hide the rest of it from the dialog.
-    println!("was: {}", was.escape_debug());
+    println!("was: {}", stored_reviewer.escape_debug());
     println!("now: {}", reviewer.escape_debug());
   }
   print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));

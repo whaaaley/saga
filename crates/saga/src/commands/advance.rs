@@ -42,6 +42,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, conte
   }
 
   let chapter = &saga.chapter[state.at];
+  // A user step passes only on the user's press, so advance holds one it finds active rather than running a check.
   if state.fixing.is_none() && chapter.by_user {
     let (held, held_steps, published) = keys::hold_user_gates(&name, &saga, state);
     if !held_steps.is_empty() {

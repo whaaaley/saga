@@ -90,7 +90,6 @@ fn printable(what: &str, text: &str, path: &str) -> Result<(), String> {
 // Returns a saga file's name and its top-level entries, each included saga spliced in.
 // `open` holds the files being spliced right now, so a file meeting itself again is a cycle.
 pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spliced>), String> {
-  refuse_old_names(path, text)?;
   let file: SagaFile = toml::from_str(text).map_err(|error| format!("{} is not a valid saga: {}", path, error))?;
   if let Some(version) = file.version.filter(|version| *version != SAGA_VERSION) {
     return Err(format!("{} declares saga version {}, but this saga reads version {}: update the file first", path, version, SAGA_VERSION));
@@ -216,21 +215,6 @@ pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<V
   let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
   let (_, included_entries) = splice(&included_path, &included_text, inside)?;
   Ok(included_entries.into_iter().flat_map(|(_, _, _, _, chapters)| chapters).collect())
-}
-
-// A check written for the old names is refused by name rather than as an unknown field, so the move to gates is plain.
-fn refuse_old_names(path: &str, text: &str) -> Result<(), String> {
-  let Ok(file) = toml::from_str::<toml::Table>(text) else { return Ok(()) };
-  let Some(toml::Value::Array(steps)) = file.get("step") else { return Ok(()) };
-  for check in steps.iter().filter_map(|step| step.get("check")).filter_map(toml::Value::as_table) {
-    if check.contains_key("kind") {
-      return Err(format!("{}: kind is now gate: write check = {{ gate = \"<name>\", ... }}", path));
-    }
-    if check.contains_key("expect") {
-      return Err(format!("{}: expect is gone: write ! in run for a check that wants a failure", path));
-    }
-  }
-  Ok(())
 }
 
 // A gate's fix steps, each a command or file check, so no step waits on a reviewer or the user.

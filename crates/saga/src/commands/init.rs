@@ -9,27 +9,13 @@ include!(concat!(env!("OUT_DIR"), "/library.rs"));
 
 const AGENT_REVIEW_PROMPT: &str = "agent review command (the reviewer saga review runs, such as sh scripts/review --agent codex, which prints its progress for the window): ";
 
-// Moves an old `reviewer` key to `agent_review`, then asks for the command when none is set, writing the tools config
-// only when either changed it.
+// Asks for the agent review command when none is set, writing the tools config only when it changed.
 fn ask_agent_review() -> Result<(), String> {
   let path = "tools.config.json";
   let unreadable = |reason: &str| format!("cannot read {}: {}", path, reason);
-  let config = match fs::read_to_string(path) {
-    Ok(text) => serde_json::from_str::<serde_json::Value>(&text).map_err(|error| unreadable(&error.to_string()))?,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-    Err(error) => return Err(unreadable(&error.to_string())),
-  };
-  let serde_json::Value::Object(root) = config else { return Err(unreadable("it is not a JSON object")) };
-  let saga = match root.get("saga").cloned() {
-    None => serde_json::Map::new(),
-    Some(serde_json::Value::Object(saga)) => saga,
-    Some(_) => return Err(unreadable("saga is not an object")),
-  };
+  let saga = crate::gates::review::tools_config_of(Path::new(path), &fs::read_to_string(path))?.unwrap_or_default();
   if saga.get("agent_review").is_some_and(|value| !value.is_string()) {
     return Err(unreadable("saga.agent_review is not a string"));
-  }
-  if saga.contains_key("reviewer") {
-    return Err(unreadable("saga.reviewer is now saga.agent_review"));
   }
   let set = saga.get("agent_review").and_then(|value| value.as_str()).is_some_and(|command| !command.trim().is_empty());
   if set {
