@@ -8,7 +8,7 @@ use crate::components::sign_off::{Fact, Open, Pressed, SignOffButtons, SignOffDi
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
-use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, message, pill, requests, saga_view, shortcuts, status_bar, switcher};
+use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, message, pill, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher};
 use crate::detection::Detection;
 use crate::focus::Ringed;
 use crate::go_to::Toward;
@@ -68,6 +68,7 @@ mod components {
   pub mod requests;
   pub mod saga_view;
   pub mod scroll;
+  pub mod scroll_fade;
   pub mod section_heading;
   pub mod shine;
   pub mod shortcuts;
@@ -1184,7 +1185,7 @@ impl SagaWindow {
       });
     });
     let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons, chaptered, selected, &pick)).pb_2();
-    let mut area = lazy.scroll.list_area(list).flex_1();
+    let mut area = scroll_fade::scroll_fade(lazy.scroll.list_area(list), lazy.scroll.scrolled(), rgb(BACKGROUND)).flex_1();
     if let Some(pill) = self.go_to(&status.chapters, &lazy, cx) {
       area = area.child(pill);
     }
@@ -1938,7 +1939,7 @@ fn main() {
           agent_pane: std::cell::RefCell::new(AgentPane::new()),
           selected: HashMap::new(),
           revealing: false,
-          band: Scroll::new(None, rgb(LINE)),
+          band: Scroll::new(rgb(LINE)),
           place: None,
           height: 0.,
           focus,

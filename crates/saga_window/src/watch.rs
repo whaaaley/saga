@@ -275,6 +275,10 @@ impl Watcher {
     let now = std::time::Instant::now();
     let until_reread = self.reread_at.map_or(timeout, |at| at.saturating_duration_since(now).min(timeout));
     if !self.ready(until_reread) {
+      // A poll can return a little before its timeout, which would leave the reread not yet due.
+      if let Some(at) = self.reread_at.filter(|at| *at <= now + timeout) {
+        std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+      }
       return self.reread_unwatched();
     }
     let mut heard = self.drain();

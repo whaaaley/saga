@@ -3,9 +3,7 @@
 // target instead, and a notch during a glide extends that glide's target. Trackpad and touch
 // deltas, which arrive many to a gesture, pass through to GPUI unchanged.
 
-use gpui::{
-  App, Bounds, Div, ElementId, InteractiveElement, List, ListState, ParentElement, Pixels, Rgba, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, linear_color_stop, linear_gradient, point, px, relative,
-};
+use gpui::{App, Bounds, Div, ElementId, InteractiveElement, List, ListState, ParentElement, Pixels, Rgba, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, px};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -15,10 +13,6 @@ const WHEEL_TIME: Duration = Duration::from_millis(150);
 const FOLLOW_TIME: Duration = Duration::from_millis(300);
 // How many times as far a notch glides with Alt held, as in VS Code and Zed.
 pub const FAST_SCROLL: f32 = 5.;
-// The share of the view's height, from its top, that the gradient covers.
-pub const FADE_SHARE: f32 = 0.25;
-// How far the content scrolls before the gradient shows in full, so it fades out over the last of the way back to the top.
-const FADE_DISTANCE: f32 = 48.;
 const THUMB_INSET: f32 = 4.;
 
 #[derive(Clone, Copy)]
@@ -44,13 +38,7 @@ pub struct Scroll {
   track: Track,
   glide: Rc<Cell<Option<Glide>>>,
   shown: Rc<Cell<Option<f32>>>,
-  fade: Option<Rgba>,
   thumb: Rgba,
-}
-
-// The gradient's strength at a scroll distance: none at the top, rising evenly to full at the fade distance.
-fn fade_strength(scrolled: f32) -> f32 {
-  (scrolled / FADE_DISTANCE).clamp(0., 1.)
 }
 
 // The distance one notch glides, `FAST_SCROLL` times as far with Alt held.
@@ -65,22 +53,20 @@ fn ease_out(progress: f32) -> f32 {
 }
 
 impl Scroll {
-  // `fade` is the background a gradient fades the top to while content sits above the view.
-  pub fn new(fade: Option<Rgba>, thumb: Rgba) -> Scroll {
-    Scroll::tracking(Track::Div(ScrollHandle::new()), fade, thumb)
+  pub fn new(thumb: Rgba) -> Scroll {
+    Scroll::tracking(Track::Div(ScrollHandle::new()), thumb)
   }
 
   // A scroll over `state`'s list, drawn with `list_area`.
-  pub fn over_list(state: ListState, fade: Option<Rgba>, thumb: Rgba) -> Scroll {
-    Scroll::tracking(Track::List(state), fade, thumb)
+  pub fn over_list(state: ListState, thumb: Rgba) -> Scroll {
+    Scroll::tracking(Track::List(state), thumb)
   }
 
-  fn tracking(track: Track, fade: Option<Rgba>, thumb: Rgba) -> Scroll {
+  fn tracking(track: Track, thumb: Rgba) -> Scroll {
     Scroll {
       track,
       glide: Rc::new(Cell::new(None)),
       shown: Rc::new(Cell::new(None)),
-      fade,
       thumb,
     }
   }
@@ -151,18 +137,6 @@ impl Scroll {
   fn overlaid(&self, content: impl gpui::IntoElement) -> Div {
     let mut area = div().relative().min_h(px(0.)).child(content);
     let scrolled = self.scrolled();
-    match self.fade {
-      Some(background) if fade_strength(scrolled) > 0. => {
-        let shown = Rgba {
-          a: background.a * fade_strength(scrolled),
-          ..background
-        };
-        let clear = Rgba { a: 0., ..background };
-        let gradient = linear_gradient(180., linear_color_stop(shown, 0.), linear_color_stop(clear, 1.));
-        area = area.child(div().absolute().top_0().left_0().right_0().h(relative(FADE_SHARE)).bg(gradient));
-      }
-      _ => {}
-    }
     let overflow = self.overflow();
     if overflow > 0.5 {
       let height = f32::from(self.view().size.height);
@@ -263,21 +237,5 @@ mod tests {
   #[test]
   fn a_notch_without_alt_glides_its_own_distance() {
     assert_eq!(notch(40., false), 40.);
-  }
-
-  #[test]
-  fn the_gradient_is_gone_at_the_top() {
-    assert_eq!(fade_strength(0.), 0.);
-  }
-
-  #[test]
-  fn the_gradient_strengthens_evenly_as_the_list_leaves_the_top() {
-    assert_eq!(fade_strength(FADE_DISTANCE / 4.), 0.25);
-  }
-
-  #[test]
-  fn the_gradient_is_full_from_the_fade_distance_on() {
-    assert_eq!(fade_strength(FADE_DISTANCE), 1.);
-    assert_eq!(fade_strength(FADE_DISTANCE * 10.), 1.);
   }
 }
