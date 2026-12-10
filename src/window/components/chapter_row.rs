@@ -17,9 +17,6 @@ use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 
-// Wide enough for `999.9M +999.9B cached` in the small text, so no count runs into the rounds beside it.
-const TOKENS_WIDTH: f32 = 168.;
-
 // How far a chapter's needs and steps sit in from its header.
 const CHAPTER_INDENT: f32 = 24.;
 
@@ -121,7 +118,6 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
     .child(div().flex_none().opacity(shown).child(icon(chapter)))
     .child(text.opacity(shown))
     .child(div().flex_none().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(rounds))
-    .child(tokens_column(chapter.tokens).opacity(shown))
     .child(div().flex_none().opacity(shown).child(mark_column(chapter.mark, chapter.running)));
   if lit {
     line = line.bg(background);
@@ -130,14 +126,6 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
 }
 
 // The step's new tokens, then its cached ones dimmer, or an empty slot of the same width so the gates stay in line.
-fn tokens_column(tokens: Option<(u64, u64)>) -> Div {
-  let column = div().flex_none().w(px(TOKENS_WIDTH)).relative().top(px(SMALL_DROP)).flex().justify_end().gap_2().text_size(px(SMALL_TEXT));
-  let Some((new, cached)) = tokens else { return column };
-  column
-    .child(div().text_color(rgb(TEXT)).opacity(0.8).child(parse::compact(new)))
-    .child(div().text_color(rgb(MUTED)).opacity(0.7).child(format!("+{} cached", parse::compact(cached))))
-}
-
 // `size` is the shape's box, small at a row's end and at the state icons' size in the band.
 pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   let Some(mark) = mark else { return div().flex_none().size(px(ICON_SIZE)).into_any_element() };
@@ -189,6 +177,16 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
 
 // The line height of a fix step's or finding's text, so its icon can be placed against the first line.
 const STEP_LINE: f32 = 13. * LINE_RATIO;
+
+// A review round's heading, its tokens beside it as `<new> new, <cached> cached` in one dimmer tone.
+fn round_row(step: &Step, tokens: Option<(u64, u64)>, inset: f32) -> AnyElement {
+  let label = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(MUTED)).child(step.goal.clone());
+  let counts = tokens.map(|(new, cached)| {
+    let written = format!("{} new, {} cached", parse::compact(new), parse::compact(cached));
+    div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(MUTED)).opacity(0.6).child(written)
+  });
+  div().pl(px(inset)).pr(px(EDGE)).py_1().flex().items_center().gap_3().child(label).children(counts).into_any_element()
+}
 
 // A fix step drawn under the active row, past its label, number and icon columns, the running one highlighted.
 pub fn step_row(step: &Step, inset: f32) -> AnyElement {
@@ -260,6 +258,7 @@ pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chapter
     ListRow::Header(header) => self::header(header),
     ListRow::Step(chapter) => self::row(chapter, indent),
     ListRow::Detail(step) | ListRow::Need(step) => step_row(step, content_inset(row, chaptered)),
+    ListRow::Round(step, tokens) => round_row(step, *tokens, content_inset(row, chaptered)),
     ListRow::Buttons(number) => {
       let inline = div().pl(px(content_inset(row, chaptered))).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
       match buttons.get(number) {
@@ -279,7 +278,7 @@ pub(crate) fn content_inset(row: &ListRow, chaptered: bool) -> f32 {
   match row {
     ListRow::Header(_) | ListRow::Need(_) => EDGE,
     ListRow::Step(_) => EDGE + indent,
-    ListRow::Detail(_) | ListRow::Buttons(_) => DETAIL_INDENT + indent,
+    ListRow::Detail(_) | ListRow::Round(..) | ListRow::Buttons(_) => DETAIL_INDENT + indent,
   }
 }
 
