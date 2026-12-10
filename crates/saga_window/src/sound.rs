@@ -119,7 +119,7 @@ pub(crate) fn event_ding(event: &str) -> Option<Ding> {
 // Each listed run's events read this poll, `None` for a read that failed, exited 2 or was malformed: a run first seen
 // starts its cursor at its last event and plays nothing, a known run plays the strongest of its new events, and a failed
 // read keeps the cursor, so the next good read hears what was missed. One sound at most comes from the whole poll.
-pub(crate) fn listened(notices: &Notices, polls: &[HeardPoll]) -> (Notices, Option<Ding>) {
+pub(crate) fn listened(notices: &Notices, polls: &[HeardPoll], muted: &HashSet<PathBuf>) -> (Notices, Option<Ding>) {
   let mut found = notices.clone();
   found.dinged.clear();
   let mut ding = None;
@@ -129,7 +129,9 @@ pub(crate) fn listened(notices: &Notices, polls: &[HeardPoll]) -> (Notices, Opti
     found.cursors.retain(|key, _| key.tab.project != *project || reads.iter().any(|(read, _)| read == key));
     let (heard, sounded) = listened_project(&found, reads);
     found = heard;
-    ding = ding.max(sounded);
+    if !muted.contains(project) {
+      ding = ding.max(sounded);
+    }
   }
   (found, ding)
 }
@@ -153,6 +155,14 @@ fn listened_project(notices: &Notices, reads: &[EventsRead]) -> (Notices, Option
     found.cursors.insert(key.clone(), cursor);
   }
   (found, ding)
+}
+
+// Whether a project's sound is off after its `saga status --features` read, keeping the last answer when the read fails.
+pub(crate) fn muted_after(last: bool, run: &Run) -> bool {
+  match run {
+    Run::Exited { code: 0, stdout, .. } => stdout.lines().any(|line| line == "sound off"),
+    _ => last,
+  }
 }
 
 pub(crate) fn acknowledged(notices: &Notices, shown: &SagaTab) -> Notices {
@@ -323,60 +333,60 @@ mod tests {
 
   #[test]
   fn a_run_first_heard_starts_at_its_last_event_and_plays_nothing() {
-    let (found, ding) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write"), (2, "Saga complete")]))]));
+    let (found, ding) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write"), (2, "Saga complete")]))]), &HashSet::new());
 
     assert_eq!((found.cursors.get(&fixtures::plan_run(7)).copied(), ding), (Some(2), None));
   }
 
   #[test]
   fn a_known_run_plays_the_strongest_of_its_new_events_and_moves_its_cursor() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
 
-    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Step 2 passed: Test"), (3, "Step 3 held: Sign")]))]));
+    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Step 2 passed: Test"), (3, "Step 3 held: Sign")]))]), &HashSet::new());
 
     assert_eq!((found.cursors.get(&fixtures::plan_run(7)).copied(), ding), (Some(3), Some(Ding::Held)));
   }
 
   #[test]
   fn a_failed_events_read_keeps_the_cursor_so_the_next_read_hears_what_was_missed() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
-    let (kept, silent) = listened(&known, &heard_in(&[(fixtures::plan_run(7), None)]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
+    let (kept, silent) = listened(&known, &heard_in(&[(fixtures::plan_run(7), None)]), &HashSet::new());
 
-    let (_, ding) = listened(&kept, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Saga complete")]))]));
+    let (_, ding) = listened(&kept, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Saga complete")]))]), &HashSet::new());
 
     assert_eq!((kept.cursors, silent, ding), (known.cursors, None, Some(Ding::Saga)));
   }
 
   #[test]
   fn a_failed_listing_keeps_its_runs_cursors() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
 
-    let (kept, _) = listened(&known, &[(fixtures::pressed_tab().project, None)]);
+    let (kept, _) = listened(&known, &[(fixtures::pressed_tab().project, None)], &HashSet::new());
 
     assert_eq!(kept.cursors, known.cursors);
   }
 
   #[test]
   fn a_run_gone_from_a_listing_read_whole_is_forgotten() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
 
-    let (found, _) = listened(&known, &[(fixtures::pressed_tab().project, Some(Vec::new()))]);
+    let (found, _) = listened(&known, &[(fixtures::pressed_tab().project, Some(Vec::new()))], &HashSet::new());
 
     assert!(found.cursors.is_empty());
   }
 
   #[test]
   fn a_failed_first_read_leaves_the_run_unseen() {
-    let (found, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), None)]));
+    let (found, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), None)]), &HashSet::new());
 
     assert!(!found.cursors.contains_key(&fixtures::plan_run(7)));
   }
 
   #[test]
   fn a_restarted_run_is_a_first_sighting_and_its_old_cursor_goes() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]));
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
 
-    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(8), events(&[(1, "Saga restarted: plan"), (2, "Saga complete")]))]));
+    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(8), events(&[(1, "Saga restarted: plan"), (2, "Saga complete")]))]), &HashSet::new());
 
     assert_eq!((found.cursors.get(&fixtures::plan_run(8)).copied(), found.cursors.contains_key(&fixtures::plan_run(7)), ding), (Some(2), false, None));
   }
@@ -385,11 +395,45 @@ mod tests {
   fn two_runs_sounding_in_one_poll_play_the_strongest_once() {
     let other = RunKey { tab: fixtures::tab("/a", "other"), run: 3 };
     let first = [(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")])), (other.clone(), events(&[(1, "Step 1 passed: Write")]))];
-    let (known, _) = listened(&Notices::default(), &heard_in(&first));
+    let (known, _) = listened(&Notices::default(), &heard_in(&first), &HashSet::new());
 
-    let (_, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Chapter 1 passed: Build")])), (other, events(&[(2, "Step 2 passed: Test")]))]));
+    let second = [(fixtures::plan_run(7), events(&[(2, "Chapter 1 passed: Build")])), (other, events(&[(2, "Step 2 passed: Test")]))];
+    let (_, ding) = listened(&known, &heard_in(&second), &HashSet::new());
 
     assert_eq!(ding, Some(Ding::Chapter));
+  }
+
+  #[test]
+  fn a_project_with_sound_off_plays_nothing_while_its_tab_still_dings() {
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
+    let muted = HashSet::from([fixtures::plan_run(7).tab.project]);
+
+    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Step 2 passed: Test")]))]), &muted);
+
+    assert_eq!((ding, found.dinged, found.cursors.get(&fixtures::plan_run(7)).copied()), (None, vec![fixtures::plan_run(7).tab], Some(2)));
+  }
+
+  #[test]
+  fn a_features_read_saying_sound_off_mutes_the_project() {
+    assert!(muted_after(false, &fixtures::exited(0, "auto_advance off\nbuilder on\nsidebar on\nsound off\n")));
+  }
+
+  #[test]
+  fn a_failed_features_read_keeps_the_last_answer() {
+    assert!(muted_after(true, &fixtures::exited(2, "")));
+  }
+
+  #[test]
+  fn a_muted_project_never_outranks_an_audible_one() {
+    let other = RunKey { tab: fixtures::tab("/b", "other"), run: 3 };
+    let first = [(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")])), (other.clone(), events(&[(1, "Step 1 passed: Write")]))];
+    let (known, _) = listened(&Notices::default(), &heard_in(&first), &HashSet::new());
+    let muted = HashSet::from([fixtures::plan_run(7).tab.project]);
+
+    let second = [(fixtures::plan_run(7), events(&[(2, "Saga complete")])), (other, events(&[(2, "Step 2 passed: Test")]))];
+    let (_, ding) = listened(&known, &heard_in(&second), &muted);
+
+    assert_eq!(ding, Some(Ding::Step));
   }
 
   #[test]
