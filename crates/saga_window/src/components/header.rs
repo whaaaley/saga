@@ -1,7 +1,7 @@
 // The saga's header: its passed count, name and state above a bar of one segment per chapter.
 
 use crate::parse::{Label, Status};
-use crate::style::{AMBER, BLUE, EDGE, GREEN, GROUP_GAP, LINE, MUTED, PULSE_LOW, RED, SEGMENT_GAP, TEXT};
+use crate::style::{AMBER, BLUE, EDGE, GREEN, LINE, MILESTONE_DIM, MUTED, PULSE_LOW, RED, SEGMENT_GAP};
 use crate::{animation, parse, style};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, relative, rgb};
 
@@ -39,7 +39,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
   // The folded blocks never take more than FOLD_SHARE of the bar, so unfinished segments keep room in a narrow window.
   let mut folded_part = div().flex().flex_shrink(1.).min_w_0().max_w(relative(FOLD_SHARE)).items_center();
   // Gaps and blocks shrink to their floors together, so every block stays visible inside the cap.
-  let folded_gap = || div().flex_shrink(1.).w(px(GROUP_GAP)).min_w(px(2.));
+  let folded_gap = || div().flex_shrink(1.).w(px(SEGMENT_GAP)).min_w(px(2.));
   for (index, _) in blocks.iter().enumerate() {
     if index > 0 {
       folded_part = folded_part.child(folded_gap());
@@ -58,7 +58,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
     bar = bar.child(segment(track));
     let last = track.first + track.total - 1;
     if let Some(passed) = ends.get(&last) {
-      bar = bar.child(gap()).child(tick(if *passed { BLUE } else { TEXT }));
+      bar = bar.child(gap()).child(tick(if *passed { BLUE } else { MILESTONE_DIM }));
     }
   }
   bar
