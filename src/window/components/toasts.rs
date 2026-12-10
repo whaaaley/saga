@@ -28,7 +28,7 @@ pub fn toast_stack(cards: Vec<ToastCard>, top: f32, on_dismiss: Dismissed, on_ju
     let icon = svg().path(card.icon).size(px(GLYPH_SIZE)).flex_none().text_color(rgb(card.color));
     let head = div().flex().items_center().gap_2().child(icon).child(title).child(close);
     let body = div().text_size(px(13.)).line_height(px(13. * LINE_RATIO)).text_color(rgb(MUTED)).child(card.body);
-    let mut toast = div().id(("toast", id as usize)).occlude().flex().flex_col().py_3().px(px(14.)).rounded(px(6.)).bg(rgb(SURFACE));
+    let mut toast = div().id(("toast", id as usize)).occlude().flex().flex_col().py_3().px_4().rounded(px(6.)).bg(rgb(SURFACE));
     if card.jumps {
       let jump = on_jump.clone();
       toast = toast.cursor_pointer().hover(|style| style.bg(rgb(LIT))).on_click(move |_, window, cx| jump(id, window, cx));

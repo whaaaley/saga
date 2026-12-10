@@ -113,7 +113,7 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let title = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
   let note = shown.note.map(|note| div().text_color(rgb(MUTED)).child(note));
   let listed = (!shown.listed.is_empty()).then(|| listed_lines(shown.listed));
-  let waiting = div().flex().flex_col().gap(px(6.)).child(title).child(dialog_lines(shown.lines)).children(listed).children(note);
+  let waiting = div().flex().flex_col().gap_2().child(title).child(dialog_lines(shown.lines)).children(listed).children(note);
   let facts = (!shown.facts.is_empty()).then(|| facts_table(shown.facts));
   let mut row = div().flex().gap_2().child(ringed(shown.focus == Some(true), shown.buttons.accent, button(true, true, &shown.buttons)));
   if shown.buttons.rejectable {
@@ -137,7 +137,7 @@ fn listed_lines(lines: Vec<String>) -> AnyElement {
 
 fn dialog_lines(lines: Vec<String>) -> AnyElement {
   let shown = lines.into_iter().map(|line| div().text_color(rgb(TEXT)).child(line));
-  div().id("dialog-lines").flex().flex_col().gap(px(6.)).max_h(px(LINES_HEIGHT)).overflow_y_scroll().children(shown).into_any_element()
+  div().id("dialog-lines").flex().flex_col().gap_2().max_h(px(LINES_HEIGHT)).overflow_y_scroll().children(shown).into_any_element()
 }
 
 // The card's inset, which the facts table reaches past so it runs edge to edge.

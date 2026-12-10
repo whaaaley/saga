@@ -38,9 +38,9 @@ pub(crate) const LINE_RATIO: f32 = 24. / 14.;
 
 pub(crate) const ICON_SIZE: f32 = 24.;
 
-pub(crate) const GLYPH_SIZE: f32 = 18.;
+pub(crate) const GLYPH_SIZE: f32 = 20.;
 
-pub(crate) const MARK_SIZE: f32 = 14.;
+pub(crate) const MARK_SIZE: f32 = 16.;
 
 pub(crate) const MARK_COLUMN: f32 = 136.;
 
@@ -50,9 +50,9 @@ pub(crate) const COLUMN_GAP: f32 = 12.;
 
 pub(crate) const NUMBER_WIDTH: f32 = 20.;
 
-pub(crate) const SEGMENT_GAP: f32 = 3.;
+pub(crate) const SEGMENT_GAP: f32 = 4.;
 
-pub(crate) const GROUP_GAP: f32 = 10.;
+pub(crate) const GROUP_GAP: f32 = 12.;
 
 // The tab bar and the agent sidebar's top bar share one height, so the sidebar's bottom line continues the tab bar's.
 pub(crate) const TOP_BAR_HEIGHT: f32 = 48.;
@@ -62,7 +62,7 @@ pub(crate) const TOP_BAR_HEIGHT: f32 = 48.;
 pub(crate) const EDGE: f32 = 12.;
 
 // The status bar and the sidebar's footer share one height, so their top lines meet.
-pub(crate) const FOOT_HEIGHT: f32 = 34.;
+pub(crate) const FOOT_HEIGHT: f32 = 32.;
 
 // The agent sidebar's panel, darker than the list's surface.
 pub(crate) const PANEL: u32 = 0x0c0f11;

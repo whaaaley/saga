@@ -103,7 +103,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
     .gap(px(COLUMN_GAP))
     .pl(px(EDGE + indent))
     .pr(px(EDGE))
-    .py(px(6.))
+    .py_1()
     .children(leading)
     .child(
       div()
@@ -131,7 +131,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
 
 // The step's new tokens, then its cached ones dimmer, or an empty slot of the same width so the gates stay in line.
 fn tokens_column(tokens: Option<(u64, u64)>) -> Div {
-  let column = div().flex_none().w(px(TOKENS_WIDTH)).relative().top(px(SMALL_DROP)).flex().justify_end().gap(px(6.)).text_size(px(SMALL_TEXT));
+  let column = div().flex_none().w(px(TOKENS_WIDTH)).relative().top(px(SMALL_DROP)).flex().justify_end().gap_2().text_size(px(SMALL_TEXT));
   let Some((new, cached)) = tokens else { return column };
   column
     .child(div().text_color(rgb(TEXT)).opacity(0.8).child(parse::compact(new)))
@@ -211,7 +211,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   if step.label == StepLabel::Active {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
-  let inset = div().pl(px(inset)).pr(px(EDGE)).py(px(2.));
+  let inset = div().pl(px(inset)).pr(px(EDGE)).py_1();
   // A finding carries its own state icon, so a review with findings reads as issues being resolved.
   let path = match step.label {
     StepLabel::Open | StepLabel::Waiting => UNCHECKED_PATH,
