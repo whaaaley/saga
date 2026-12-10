@@ -7,7 +7,7 @@ use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::icons::{BELL_PATH, CHECKED_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, SPINNER_PATH, WARNING_PATH};
 use crate::style;
-use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT};
 use gpui::{
   AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg,
 };
@@ -69,7 +69,7 @@ pub fn tab_fill(input: &TabFillInput) -> Option<Rgba> {
 // A tab's shell, which the tab bar and the pill leading back to the active step both draw: a 32px row with 6px
 // corners holding an icon, text and any controls 8px apart.
 pub fn tab_frame(id: impl Into<ElementId>) -> Stateful<Div> {
-  div().id(id).flex().items_center().gap_2().h(px(32.)).rounded(px(6.))
+  div().id(id).flex().items_center().gap_2().h(px(32.)).line_height(px(14. * LINE_RATIO)).rounded(px(6.))
 }
 
 // Called with the index of the tab clicked; the bar calls each from any number of click listeners.

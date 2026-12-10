@@ -38,7 +38,7 @@ pub struct SidebarInput<'a> {
 }
 
 fn top_bar(run: Option<&AgentRun>, time: Option<String>) -> AnyElement {
-  let label = div().flex_1().text_size(px(SMALL_SIZE)).text_color(rgb(MUTED)).child("RUN LOG");
+  let label = div().flex_1().text_size(px(SMALL_SIZE)).line_height(px(SMALL_SIZE * LINE_RATIO)).text_color(rgb(MUTED)).child("RUN LOG");
   let mut bar = div().flex_none().flex().items_center().h(px(TOP_BAR_HEIGHT)).px(px(EDGE)).pt(px(1.)).border_b_1().border_color(rgb(LINE)).child(label);
   if let (Some(run), Some(time)) = (run, time) {
     let dot = div().flex_none().size(px(8.)).rounded_full().bg(rgb(if run.running { BLUE } else { GREEN }));
