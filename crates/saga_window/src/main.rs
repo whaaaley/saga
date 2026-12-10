@@ -14,8 +14,8 @@ use crate::focus::Ringed;
 use crate::go_to::Toward;
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH, TOAST_WARNING_PATH};
 use crate::keybindings::{
-  CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabFirst, MoveTabLast, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack,
-  SwitcherDown, SwitcherPick, SwitcherUp, ToggleIssues, ToggleSidebar, ToggleSwitcher,
+  CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp,
+  ToggleIssues, ToggleSidebar, ToggleSwitcher,
 };
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, ListRow, Placing};
@@ -1401,8 +1401,6 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_tabs(tabs::moved(&this.tabs, 1), cx)))
         .on_action(cx.listener(|this, _: &FirstTab, _, cx| this.show_tabs(tabs::ended(&this.tabs, false), cx)))
         .on_action(cx.listener(|this, _: &LastTab, _, cx| this.show_tabs(tabs::ended(&this.tabs, true), cx)))
-        .on_action(cx.listener(|this, _: &MoveTabFirst, _, cx| this.move_tabs(tabs::moved_to_end(&this.tabs, false), cx)))
-        .on_action(cx.listener(|this, _: &MoveTabLast, _, cx| this.move_tabs(tabs::moved_to_end(&this.tabs, true), cx)))
         .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_tab(this.tabs.shown, cx)))
         .on_action(cx.listener(|this, _: &PageDown, window, _| this.page(1., window)))
         .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))

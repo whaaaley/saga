@@ -13,8 +13,6 @@ actions!(
     MoveTabRight,
     FirstTab,
     LastTab,
-    MoveTabFirst,
-    MoveTabLast,
     CloseTab,
     PageDown,
     PageUp,
@@ -61,6 +59,8 @@ fn table() -> Vec<Entry> {
     entry("ctrl-pagedown", NextTab, None),
     entry("ctrl-shift-pageup", MoveTabLeft, None),
     entry("ctrl-shift-pagedown", MoveTabRight, None),
+    entry("ctrl-1", FirstTab, Some("Show the first tab")),
+    entry("ctrl-9", LastTab, Some("Show the last tab")),
     entry("ctrl-w", CloseTab, Some("Close the shown tab")),
     entry("ctrl-p", ToggleSwitcher, Some("Show a saga in progress")),
     entry("ctrl-enter", OpenSignOff, Some("Sign off what waits on you")),
@@ -143,6 +143,14 @@ mod tests {
   fn ctrl_j_glides_the_run_log_to_its_newest_line() {
     assert!(binds("ctrl-j", &JumpToLatest));
     assert_eq!(listed("Ctrl+J").as_deref(), Some("Glide the run log to its newest line"));
+  }
+
+  #[test]
+  fn ctrl_1_and_9_show_the_first_and_last_tab_as_chrome_does() {
+    assert!(binds("ctrl-1", &FirstTab));
+    assert!(binds("ctrl-9", &LastTab));
+    assert_eq!(listed("Ctrl+1").as_deref(), Some("Show the first tab"));
+    assert_eq!(listed("Ctrl+9").as_deref(), Some("Show the last tab"));
   }
 
   #[test]
