@@ -141,8 +141,9 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let bar = div().flex().items_center().justify_between().h(px(FOOT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
   let bar = bar.text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO));
   let bar = bar.child(verdict).child(facts);
-  let lines = div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED)));
-  div().bg(rgb(BAND)).child(bar).child(lines).into_any_element()
+  // A round with no saga lines, as a reviewer answering with its JSON line leaves, ends at its bar.
+  let lines = (!said.is_empty()).then(|| div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED))));
+  div().bg(rgb(BAND)).child(bar).children(lines).into_any_element()
 }
 
 // A run of spans as one paragraph of text, each span one run in its style, so the line wraps as a whole.
@@ -369,6 +370,24 @@ mod tests {
       items: Vec::new(),
       result: Vec::new(),
     }
+  }
+
+  #[gpui::test]
+  fn a_result_with_no_saga_lines_is_its_bar_alone(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let seen: Seen = Rc::new(RefCell::new(None));
+    struct Shown(Seen);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mut ended = round(2, Some("reviewer"));
+        ended.ended = Some((1_000, String::from("approved")));
+        div().flex().flex_col().child(result(&ended, Vec::new())).child(marker(self.0.clone()))
+      }
+    }
+    let view = seen.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
+
+    assert_eq!(seen.borrow().map(|bounds| f32::from(bounds.top())), Some(FOOT_HEIGHT));
   }
 
   #[test]

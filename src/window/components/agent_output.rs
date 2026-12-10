@@ -189,10 +189,11 @@ pub fn parse(output: &str) -> Option<AgentRun> {
 
 // How one line of the agent's output is drawn.
 pub fn tone(line: &str) -> Tone {
-  let verdict = line.trim().strip_prefix("verdict ");
-  if verdict.is_some_and(|rest| rest.ends_with(": approve")) {
+  let answer = serde_json::from_str::<serde_json::Value>(line.trim()).ok();
+  let verdict = answer.as_ref().and_then(|answer| answer.get("verdict")?.as_str());
+  if verdict == Some("approve") {
     Tone::Approved
-  } else if verdict.is_some_and(|rest| rest.ends_with(": reject") || rest.ends_with(": escalate")) {
+  } else if matches!(verdict, Some("reject" | "escalate")) {
     Tone::Rejected
   } else if ACTIONS.iter().any(|action| line.starts_with(action)) {
     Tone::Action
