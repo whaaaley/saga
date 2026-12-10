@@ -6,6 +6,20 @@ use crate::output::texts::{HAND_OFF, HELD_NEXT, SKILL_LINE};
 use crate::progression::progress;
 use crate::state::store;
 use crate::state::types::{Gate, Lifecycle, State};
+use std::fmt::Arguments;
+use std::io;
+use std::io::ErrorKind;
+
+// Writes to standard output, dropping the text once the reader has closed its end, so the command still finishes
+// its work and exits as it would; any other failure to write still panics as `print!` does.
+pub(crate) fn write(text: Arguments) {
+  use std::io::Write;
+  if let Err(error) = io::stdout().write_fmt(text)
+    && error.kind() != ErrorKind::BrokenPipe
+  {
+    panic!("failed printing to stdout: {}", error);
+  }
+}
 
 // Prints a saga's active chapter, its held chapters once only they are left, or `complete`.
 pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
