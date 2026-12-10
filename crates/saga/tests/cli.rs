@@ -2237,6 +2237,7 @@ check = { gate = "agent_review" }
     project.saga(&["start", "plan"]);
     project.saga(&["drop", "--reason", "first", "plan"]);
     let key = project.drop_request();
+    project.write("other", "true\n");
     project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
     let state = project.read(".saga/state/plan.toml");
 
@@ -6841,6 +6842,7 @@ mod fingerprints {
   fn a_changed_tools_config_stops_advance_until_accepted() {
     let project = Project::new();
     passed_step(&project);
+    project.write("other", "true\n");
     project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
 
     let run = project.saga(&["advance"]);
@@ -6882,6 +6884,7 @@ mod fingerprints {
     let project = Project::new();
     project.write("sagas/reviewed.toml", "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n");
     project.saga(&["start", "reviewed"]);
+    project.write("scripts/other-review", "true\n");
     project.write(".during", "echo '{ \"saga\": { \"agent_review\": \"sh scripts/other-review\" } }' > tools.config.json");
 
     let run = project.review("approve");
@@ -7144,6 +7147,7 @@ mod fingerprints {
   fn dropping_a_saga_whose_config_alone_changed_takes_the_accept_request() {
     let project = Project::new();
     passed_step(&project);
+    project.write("other", "true\n");
     project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
     let state = project.read(".saga/state/run.toml");
 
@@ -7211,6 +7215,7 @@ mod accept {
     let project = Project::new();
     passed_step(&project);
     let config = project.read("tools.config.json");
+    project.write("other", "true\n");
     project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
     project.saga(&["accept"]);
     let key = project.accept_request();
@@ -7226,17 +7231,20 @@ mod accept {
   fn a_changed_reviewer_with_a_newline_prints_on_one_line() {
     let project = Project::new();
     passed_step(&project);
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh evil\\nnow: sh safe\" } }");
+    project.write("evil", "true\n");
+    project.write("safe", "true\n");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh evil\\nsh safe\" } }");
 
     let run = project.saga(&["accept"]);
 
-    assert!(run.text.contains("now: sh evil\\nnow: sh safe\n"), "{}", run.text);
+    assert!(run.text.contains("now: sh evil\\nsh safe\n"), "{}", run.text);
   }
 
   #[test]
   fn a_second_preview_of_the_same_change_keeps_its_accept_key() {
     let project = Project::new();
     passed_step(&project);
+    project.write("other", "true\n");
     project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
     project.saga(&["accept"]);
     let key = project.accept_request();
@@ -7251,6 +7259,7 @@ mod accept {
   fn a_keyed_accept_after_the_config_changed_again_exits_2_as_stale() {
     let project = Project::new();
     passed_step(&project);
+    project.write("other", "true\n");
     project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
     project.saga(&["accept"]);
     let key = project.accept_request();
@@ -8867,6 +8876,8 @@ mod gates {
     fn init_writes_no_reviewer_into_the_project() {
       let project = Project::new();
       fs::remove_dir_all(project.root.join("scripts")).unwrap();
+      project.write("own.sh", "true\n");
+      project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh own.sh\" } }");
 
       let run = project.saga(&["init"]);
 
@@ -10536,6 +10547,7 @@ mod beginning {
     fn a_tools_config_edit_while_waiting_leaves_nothing_to_accept_and_begin_takes_it() {
       let project = Project::new();
       waiting(&project);
+      project.write("scripts/other-review", "true\n");
       project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/other-review\" } }");
 
       let preview = project.saga(&["accept", "--saga", "two"]);
@@ -11052,6 +11064,7 @@ mod dropping_a_chapter {
       let project = planned(PLAN);
       project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
       let key = project.drop_request();
+      project.write("scripts/other-review", "true\n");
       project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/other-review\" } }");
       let before = state(&project);
 
@@ -14803,7 +14816,8 @@ mod issues {
   #[test]
   fn with_no_saga_started_it_prints_issues_off_and_runs_nothing() {
     let project = Project::new();
-    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"touch ran\" } }");
+    project.write("ran.sh", "touch ran\n");
+    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh ran.sh\" } }");
 
     let run = project.saga(&["issues"]);
 
@@ -14816,7 +14830,8 @@ mod issues {
   fn a_changed_issues_command_runs_only_once_the_user_accepts_it() {
     let project = Project::new();
     configured(&project, "true");
-    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"touch ran\" } }");
+    project.write("ran.sh", "touch ran\n");
+    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh ran.sh\" } }");
 
     let run = project.saga(&["issues"]);
 
@@ -15282,7 +15297,7 @@ mod reviewer_pin_fails_closed {
   #[test]
   fn a_script_after_a_newline_is_pinned_as_after_a_semicolon() {
     let project = Project::new();
-    assert_eq!(reviewing_with(&project, "true\nsh r.sh").code, 0);
+    assert_eq!(reviewing_with(&project, "sh r.sh --first\nsh r.sh").code, 0);
     project.write("sagas/plan.toml", &format!("{}\n[[step]]\ngoal = \"Write two\"\ncheck = {{ gate = \"file_exists\", path = \"two\" }}\n", PLAN));
     project.write("one", "");
     assert_eq!(project.saga(&["advance"]).code, 0);
@@ -15308,36 +15323,32 @@ mod reviewer_pin_fails_closed {
   }
 
   #[test]
-  fn an_installed_command_with_flags_is_accepted() {
+  fn an_installed_command_is_refused_since_its_own_files_go_unpinned() {
     let project = Project::new();
 
-    let run = reviewing_with(&project, "codex exec resume --last -c 'sandbox_mode=\"read-only\"' -");
+    let run = reviewing_with(&project, "codex exec resume --last -");
 
-    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agent_review uses codex, which is not a project script"), "{}", run.text);
   }
 
   #[test]
-  fn a_script_created_after_start_needs_the_users_accept() {
+  fn a_missing_script_is_refused_rather_than_run_from_its_path_later() {
     let project = Project::new();
     project.write("sagas/plan.toml", PLAN);
     project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh later.sh" } }).to_string());
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.write("sagas/plan.toml", &format!("{}\n[[step]]\ngoal = \"Write two\"\ncheck = {{ gate = \"file_exists\", path = \"two\" }}\n", PLAN));
-    project.write("one", "");
-    assert_eq!(project.saga(&["advance"]).code, 0);
-    project.write("later.sh", "touch ran\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.saga(&["start", "plan"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
+    assert!(run.text.contains("saga.agent_review uses later.sh, which is not a project script"), "{}", run.text);
   }
 
   #[test]
   fn a_plain_script_command_is_accepted() {
     let project = Project::new();
 
-    let run = reviewing_with(&project, "sh r.sh --agent codex | cat; true");
+    let run = reviewing_with(&project, "sh r.sh --agent codex; ./r.sh");
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -15354,12 +15365,12 @@ mod reviewer_pin_fails_closed {
   #[test]
   fn every_construct_saga_cannot_read_for_its_script_exits_2_naming_it() {
     let cases = [
-      ("env sh r.sh", "env"),
-      ("/usr/bin/env sh r.sh", "env"),
-      ("exec sh r.sh", "exec"),
-      ("nice sh r.sh", "nice"),
-      ("timeout 9 sh r.sh", "timeout"),
-      ("cd . ; sh r.sh", "cd"),
+      ("env sh r.sh", "env, which is not a project script"),
+      ("/usr/bin/env sh r.sh", "/usr/bin/env, which is not a project script"),
+      ("exec sh r.sh", "exec, which is not a project script"),
+      ("nice sh r.sh", "nice, which is not a project script"),
+      ("timeout 9 sh r.sh", "timeout, which is not a project script"),
+      ("cd . ; sh r.sh", "cd, which is not a project script"),
       ("sh $SCRIPT", "$"),
       ("sh \"$SCRIPT\"", "$"),
       ("sh `echo r.sh`", "`"),
@@ -15368,15 +15379,20 @@ mod reviewer_pin_fails_closed {
       ("sh r.sh > out", ">"),
       ("sh < r.sh", "<"),
       ("sh -c 'sh r.sh'", "sh with a flag before its script"),
-      ("cat r.sh | sh", "r.sh, a project file it does not run as its script"),
-      ("true | sh", "sh with no script file"),
-      ("A=1 sh r.sh", "an assignment"),
-      ("eval sh r.sh", "eval"),
-      (". r.sh", "."),
-      ("xargs sh r.sh", "xargs"),
+      ("cat r.sh | sh", "cat, which is not a project script"),
+      ("true | sh", "true, which is not a project script"),
+      ("sh r.sh; sh", "sh with no script file"),
+      ("A=1 sh r.sh", "A=1, which is not a project script"),
+      ("eval sh r.sh", "eval, which is not a project script"),
+      (". r.sh", "., which is not a project script"),
+      ("xargs sh r.sh", "xargs, which is not a project script"),
       ("sh r.sh \\\n; true", "\\"),
       ("sh r*.sh", "*"),
-      ("awk 'BEGIN { system(\"sh r.sh\") }'", "inline code"),
+      ("awk 'BEGIN { system(\"sh r.sh\") }'", "awk, which is not a project script"),
+      ("git -c 'alias.x=!sh r.sh' x", "git, which is not a project script"),
+      ("make", "make, which is not a project script"),
+      ("sh r.sh | cat", "cat, which is not a project script"),
+      ("sh \"r\\.sh\"", "\\"),
     ];
     for (command, construct) in cases {
       let project = Project::new();
