@@ -12,8 +12,11 @@ case "${1:-}" in
     cargo test -p saga
     cargo test --workspace
     ;;
+  decisions)
+    decide check
+    ;;
   *)
-    echo "usage: scripts/check lint|test" >&2
+    echo "usage: scripts/check lint|test|decisions" >&2
     exit 2
     ;;
 esac
