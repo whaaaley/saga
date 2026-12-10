@@ -281,8 +281,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
       let chosen = selected.get(&tab).copied();
       heard_runs.push((RunKey { tab, run: saga.run }, events));
       let requests = socket::project_requests(project);
-      let asked = requests.iter().any(|filed| filed.tool == "saga" && filed.saga == saga.name);
-      if !sign_off::shown(&saga_view, &preview, asked) {
+      if !sign_off::shown(&saga_view, &preview, sign_off::waiting(&requests, &saga.name)) {
         continue;
       }
       let key = |number: usize| socket::held_request(&requests, &saga.name, number);

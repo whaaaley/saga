@@ -327,6 +327,12 @@ pub(crate) fn previewed(view: View, preview: &Run) -> View {
   }
 }
 
+// Whether the saga's drop waits on the user, which keeps its tab when saga refuses to read it, since a drop is the one
+// request such a tab draws buttons for, the strip keeping the rest.
+pub(crate) fn waiting(requests: &[Filed], name: &str) -> bool {
+  refused_drop(requests, name).is_some()
+}
+
 // The drop a saga saga refuses to read still waits on, from its request file alone, since every read of it refuses.
 pub(crate) fn refused_drop(requests: &[Filed], name: &str) -> Option<SignOff> {
   let filed = requests.iter().find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "drop")?;
@@ -782,6 +788,36 @@ mod tests {
     let refused = View::Refused(String::from("state for plan is broken"));
 
     assert!(!shown(&refused, &fixtures::exited(0, "nothing to accept\n"), false));
+  }
+
+  #[test]
+  fn a_refused_saga_waiting_on_a_drop_is_shown() {
+    let drop = Filed {
+      id: String::from("d1"),
+      tool: String::from("saga"),
+      kind: String::from("drop"),
+      title: String::from("demo: drop"),
+      detail: String::from("superseded"),
+      saga: String::from("demo"),
+    };
+    let refused = View::Refused(String::from("sagas/demo.toml is not a valid saga"));
+
+    assert!(shown(&refused, &fixtures::exited(2, ""), waiting(&[drop], "demo")));
+  }
+
+  #[test]
+  fn a_refused_saga_waiting_only_on_a_begin_is_left_out() {
+    let begin = Filed {
+      id: String::from("b1"),
+      tool: String::from("saga"),
+      kind: String::from("begin"),
+      title: String::from("demo: begin"),
+      detail: String::new(),
+      saga: String::from("demo"),
+    };
+    let refused = View::Refused(String::from("sagas/demo.toml is not a valid saga"));
+
+    assert!(!shown(&refused, &fixtures::exited(2, ""), waiting(&[begin], "demo")));
   }
 
   #[test]
