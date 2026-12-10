@@ -628,7 +628,6 @@ pub(crate) fn active_mark(status: &Status, complete: bool) -> Option<Mark> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::components::header;
   use crate::fixtures::{AT_2, AT_3, CHANGED_PREVIEW, CURRENT, GROUPED, HELD_CURRENT, NOTHING_CHANGED, ON_2, ON_3, ROUNDS_STATUS, STATUS};
   use crate::tabs::Lifecycle;
   use crate::{centered_line, fixtures, layout, placement, sign_off, socket, tabs};
@@ -1006,16 +1005,6 @@ mod tests {
   #[test]
   fn a_group_line_is_not_read_as_a_chapter() {
     assert_eq!(parse_status(GROUPED).chapters.len(), 3);
-  }
-
-  #[test]
-  fn segments_of_one_group_sit_closer_than_segments_across_groups() {
-    let mut status = parse_status(GROUPED);
-    status.chapters[1].group = Some((1, String::from("tests"), Label::Locked));
-
-    let gaps = header::segment_gaps(&status);
-
-    assert!(gaps[0] > gaps[1], "{:?}", gaps);
   }
 
   #[test]

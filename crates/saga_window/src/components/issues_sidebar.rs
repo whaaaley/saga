@@ -5,7 +5,7 @@ use crate::animation;
 use crate::icons::{CHECKED_PATH, LOCK_PATH, SPINNER_PATH, UNCHECKED_PATH};
 use crate::issues;
 use crate::issues::{DepLine, Issue, IssueStatus};
-use crate::style::{BLUE, EDGE, GLYPH_SIZE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{BLUE, EDGE, GLYPH_SIZE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT, first_line_icon_top};
 use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Transformation, div, percentage, px, rgb, svg};
 
 pub(crate) const ISSUES_SIDEBAR_WIDTH: f32 = 380.;
@@ -70,14 +70,16 @@ fn dep_line(line: DepLine, all: &[Issue]) -> AnyElement {
 
 fn issue_row(index: usize, issue: &Issue, all: &[Issue], project: &std::path::Path) -> AnyElement {
   let locked = issues::locked(issue, all);
-  let title = div().whitespace_normal().text_color(rgb(if locked { MUTED } else { TEXT })).child(issue.title.clone());
+  let title_color = rgb(if locked { MUTED } else { TEXT });
+  let title = div().whitespace_normal().text_size(px(14.)).line_height(px(14. * LINE_RATIO)).text_color(title_color).child(issue.title.clone());
   let meta = div().text_size(px(META_SIZE)).line_height(px(META_SIZE * LINE_RATIO)).text_color(rgb(MUTED)).child(meta(issue));
   let deps: Vec<AnyElement> = issues::dep_lines(issue, all).into_iter().map(|line| dep_line(line, all)).collect();
   let mut text = div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(3.)).child(title).child(meta);
   if !deps.is_empty() {
     text = text.child(div().flex().flex_col().gap_1().pt(px(6.)).children(deps));
   }
-  let mut row = div().id(("issue", index)).flex().items_start().gap_3().px(px(EDGE)).py_2().child(state_icon(Some(issue), all, GLYPH_SIZE)).child(text);
+  let icon = div().flex_none().mt(px(first_line_icon_top(14., GLYPH_SIZE))).child(state_icon(Some(issue), all, GLYPH_SIZE));
+  let mut row = div().id(("issue", index)).flex().items_start().gap_3().px(px(EDGE)).py_2().child(icon).child(text);
   if let Some(link) = issue.link.as_deref().and_then(|link| issues::openable(link, project)) {
     row = row.cursor_pointer().on_click(move |_, _, _| {
       // The link passes to xdg-open as one argument, never through a shell.
