@@ -71,6 +71,7 @@ mod components {
   pub mod requests;
   pub mod saga_view;
   pub mod scroll;
+  pub mod section_heading;
   pub mod shine;
   pub mod shortcuts;
   pub mod sign_off;
@@ -1131,7 +1132,14 @@ impl SagaWindow {
     let begins = current.as_ref().is_some_and(|current| current.waiting);
     let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
     let mut lazy = self.lazy.borrow_mut();
-    lazy.sync(list_rows::list_rows(&status.chapters, &titled), begins);
+    let passes = self.shown_state().map(|state| state.passes).unwrap_or_default();
+    let mut listed = list_rows::list_rows(&status.chapters, &titled);
+    for row in &mut listed {
+      let list_rows::ListRow::Header(header) = row else { continue };
+      let first = status.chapters.iter().find(|chapter| chapter.group.as_ref().is_some_and(|(number, ..)| *number == header.number));
+      header.began = first.and_then(|chapter| layout::chapter_began(&passes, chapter.number));
+    }
+    lazy.sync(listed, begins);
     let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
     let chaptered = lazy.rows.iter().any(|row| matches!(row, list_rows::ListRow::Header(_)));
     let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons, chaptered)).pb_2();
@@ -1603,6 +1611,7 @@ impl SagaWindow {
       let state = self.states.entry(tab.clone()).or_insert(Project {
         view: None,
         event: None,
+        passes: HashMap::new(),
         sign_off: None,
         rows: Vec::new(),
         failure: None,
@@ -1632,7 +1641,13 @@ impl SagaWindow {
       // Only a saga read whole speaks for its history, so a refusal or a missing saga keeps the last event.
       if matches!(view, View::Saga { .. }) {
         let history = tab.project.join(".saga/history").join(format!("{}.log", tab.saga));
-        state.event = layout::next_event(state.event.take(), fs::read_to_string(history));
+        let read = fs::read_to_string(history);
+        match &read {
+          Ok(text) => state.passes = layout::step_passes(text),
+          Err(error) if error.kind() == std::io::ErrorKind::NotFound => state.passes.clear(),
+          Err(_) => {}
+        }
+        state.event = layout::next_event(state.event.take(), read);
       }
       state.view = Some(view);
     }

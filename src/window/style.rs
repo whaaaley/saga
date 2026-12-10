@@ -93,3 +93,8 @@ pub(crate) fn blend(low: Rgba, high: Rgba, amount: f32) -> Rgba {
     a: 1.,
   }
 }
+
+// The space above every sidebar round after the first, wider than the lines within a round.
+pub const ROUND_GAP: f32 = 28.;
+// The space above a chapter's heading in the list, twice a round's, so a chapter reads as a larger break than a round.
+pub const CHAPTER_GAP: f32 = ROUND_GAP * 2.;

@@ -147,11 +147,15 @@ const FACT_KEY_WIDTH: f32 = 108.;
 fn facts_table(facts: Vec<Fact>) -> AnyElement {
   let rows = facts.into_iter().enumerate().map(|(index, fact)| {
     let key = div().flex_none().w(px(FACT_KEY_WIDTH)).text_color(rgb(MUTED)).child(fact.key);
-    let text = fade::trailing(fact.value, Fill { background: rgb(PANEL), hovered: None });
-    let value = div().id(("fact", index)).flex_1().min_w_0().overflow_hidden().text_color(rgb(fact.color)).child(text);
+    let value = div().id(("fact", index)).flex_1().min_w_0().overflow_hidden().text_color(rgb(fact.color));
+    // A file's path stays one line and fades at the edge, since a click opens the whole file, while any other fact, as
+    // the step On accept runs, wraps whole so the user reads all of it before pressing.
     let value = match fact.open {
-      Some(open) => value.cursor_pointer().on_click(move |_, window, cx| open(window, cx)),
-      None => value,
+      Some(open) => {
+        let path = fade::trailing(fact.value, Fill { background: rgb(PANEL), hovered: None });
+        value.child(path).cursor_pointer().on_click(move |_, window, cx| open(window, cx))
+      }
+      None => value.whitespace_normal().child(fact.value),
     };
     div().flex().child(key).child(value)
   });
@@ -164,6 +168,49 @@ mod tests {
   use super::*;
   use gpui::{AppContext, Bounds, Context, Pixels, Render, canvas, point, size};
   use std::cell::RefCell;
+
+  // How tall the facts table draws one fact holding `value` at a narrow width, by where a marker after it lands.
+  fn fact_height(cx: &mut gpui::TestAppContext, value: &str, opens: bool) -> Option<f32> {
+    let cx = cx.add_empty_window();
+    let after: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
+    struct Shown(Rc<RefCell<Option<Bounds<Pixels>>>>, String, bool);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let after = self.0.clone();
+        let open: Option<Open> = if self.2 { Some(Rc::new(|_: &mut Window, _: &mut gpui::App| {})) } else { None };
+        let fact = Fact {
+          key: "On accept",
+          value: self.1.clone(),
+          color: TEXT,
+          open,
+        };
+        let marker = div().h(px(10.)).child(canvas(move |bounds, _, _| *after.borrow_mut() = Some(bounds), |_, _, _, _| {}).size_full());
+        div().w(px(320.)).flex().flex_col().child(facts_table(vec![fact])).child(marker)
+      }
+    }
+    let view = after.clone();
+    let value = String::from(value);
+    cx.draw(point(px(0.), px(0.)), size(px(320.), px(2_000.)), move |_, cx| cx.new(|_| Shown(view, value, opens)).into_any_element());
+    after.borrow().map(|bounds| f32::from(bounds.top()))
+  }
+
+  const LONG: &str = "Review the implementation with the reviewer agent against the project's style guide too, fixing each finding";
+
+  #[gpui::test]
+  fn a_fact_that_opens_nothing_wraps_its_whole_text(cx: &mut gpui::TestAppContext) {
+    let short = fact_height(cx, "Commit", false);
+    let long = fact_height(cx, LONG, false);
+
+    assert!(long > short, "{:?} {:?}", long, short);
+  }
+
+  #[gpui::test]
+  fn a_fact_that_opens_a_file_stays_on_one_line(cx: &mut gpui::TestAppContext) {
+    let short = fact_height(cx, "a.png", true);
+    let long = fact_height(cx, LONG, true);
+
+    assert_eq!(long, short);
+  }
 
   #[gpui::test]
   fn hundreds_of_dialog_lines_scroll_so_what_follows_them_stays_in_view(cx: &mut gpui::TestAppContext) {
