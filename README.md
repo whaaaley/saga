@@ -35,6 +35,14 @@ The library's goals are generic on purpose: the labelled step says what is being
 Pick the include by the kind of work: `feature` for a whole feature with its contract and commit, `tdd` after a contract you wrote, `bugfix` for a reported bug, `tweak` for a small change, `ui-feature` and `ui-tweak` for work the user sees, and `plan` for a design decision.
 Writing the same work as a list of hand-made steps drops the reviews, so add an agent step after any step the library does not cover.
 
+This repository's own `chapters/` run every implementation through one reusable chapter, `chapters/check.toml`, so a check added there reaches every kind of work at once:
+
+- `check` holds one command gate per check, in order: `scripts/check lint` for format and lint, `scripts/check test` for the tests, and `scripts/check cov` for coverage.
+- `scripts/check cov` runs the workspace tests under `cargo llvm-cov` and fails, naming each `<path>:<line>`, when a line the working tree adds or changes against `HEAD` under a crate's `src/` runs in no test; a line in a file it reads as glue a test cannot mount, listed in `scripts/check`, counts for nothing, so a choice made there belongs in a tested function beside it.
+- `scripts/check cov` exits 2 with `cargo llvm-cov is not installed: cargo install cargo-llvm-cov` when the tool is missing, and passes when no such line changed.
+- `tdd-checked`, `bugfix-checked`, `tweak-checked`, `feature-checked`, `ui-tweak-checked` and `ui-feature-checked`, and each one's `-build` twin, are the chapters of the same names without `-checked`, with `check` included after their implementation step in place of its own lint and test check; work not yet started includes them, while a chapter already passed keeps the include it passed with, so its pins still match.
+- `ui-tweak-checked` and `ui-feature-checked` also hold, after `check`, a step whose goal is to drive each key binding or control the work changed in a running dev window, sign-off waiting on the user as before.
+
 ## Gates
 
 Every step is a gate: a lock that opens only on its key, and only the gate's opener can produce that key.
@@ -739,7 +747,7 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
     }],
     "Stop": [{
       "hooks": [
-        { "type": "command", "command": "[ \"$(jq -r .stop_hook_active)\" = true ] && exit 0; cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }" },
+        { "type": "command", "command": "[ \"$(jq -r .stop_hook_active)\" = true ] && exit 0; cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || { { saga current | grep -E '^([^ ]+.*: (step [0-9]|held)|running:|round:|finding:|held:|blocked:)'; echo 'next: run saga current for the goal and next step'; } >&2; exit 2; }" },
         { "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga wait --session \"$(jq -r .session_id)\" > /dev/null" }
       ]
     }]
@@ -748,7 +756,7 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
 ```
 
 - `SessionStart` runs on startup, resume, and after compaction, and puts the active step and its `next:` line back into the agent's context.
-- `Stop` refuses to let the agent stop while `saga status` exits 1, handing it the active step and its `next:` line as the reason, so the agent keeps working until no saga is in progress or the user interrupts it, and a step the agent cannot pass is held rather than looped on.
+- `Stop` refuses to let the agent stop while `saga status` exits 1, handing it only each saga's step line and its `running:`, `round:`, `finding:`, `held:` and `blocked:` lines, the verdicts the user follows, then a line sending it to `saga current` for the goal and next step, so the agent keeps working until no saga is in progress or the user interrupts it, and a step the agent cannot pass is held rather than looped on.
 - It refuses once per stop: when the hook's input carries `stop_hook_active` true, the agent is already continuing from this refusal, so the hook lets the stop through, since a step waiting on another tool's request keeps `saga status` at 1 and would otherwise block every stop.
 - The second `Stop` command runs in the background with `asyncRewake`: when the agent stops while a request waits on the user, `saga wait` blocks until the user presses, then exits 2, which Claude Code turns into a message that wakes the same session with what the user decided; it never needs to know which session works which saga, since it runs in the session that stopped, and `--session` keeps one waiter per session however many times the session stops; its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
 - An agent started in a folder above the project, such as a workspace holding several, finds the project from the session's working directory instead of `$CLAUDE_PROJECT_DIR`, since `saga wait` watches the presses of the project it runs in; this `Stop` entry in the workspace's `.claude/settings.json` walks up to the nearest folder holding `.saga/state` from the folder the session has worked in most, read from the `cwd` lines of its transcript, so a session that stops once inside another project's repository does not watch that project, and does nothing outside one:
@@ -761,7 +769,7 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
 
 ```json
 { "type": "command", "command": "input=$(cat); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga status > /dev/null 2>&1; [ $? -ne 1 ] || saga current" }
-{ "type": "command", "command": "input=$(cat); [ \"$(printf %s \"$input\" | jq -r .stop_hook_active)\" = true ] && exit 0; t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }" }
+{ "type": "command", "command": "input=$(cat); [ \"$(printf %s \"$input\" | jq -r .stop_hook_active)\" = true ] && exit 0; t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga status > /dev/null 2>&1; [ $? -ne 1 ] || { { saga current | grep -E '^([^ ]+.*: (step [0-9]|held)|running:|round:|finding:|held:|blocked:)'; echo 'next: run saga current for the goal and next step'; } >&2; exit 2; }" }
 ```
 
 - The first is the `SessionStart` entry and the second the first `Stop` entry; a new session's transcript holds no `cwd` line yet, so `SessionStart` falls back to the folder the session started in and stays silent above the project.

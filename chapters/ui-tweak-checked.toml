@@ -1,0 +1,22 @@
+version = 1
+name = "UI tweak"
+
+[[step]]
+saga = "decisions"
+
+[[step]]
+saga = "tweak-checked"
+
+[[step]]
+goal = "Drive each key binding or control the work changed in a running dev window, pressing every one and noting what it did"
+# Why: a binding a test pins can still collide with a key the desktop sends in its place.
+check = { gate = "file_updated", path = ".saga/live-check.md" }
+
+[[step]]
+saga = "screens"
+
+[[step]]
+saga = "demo"
+
+[[step]]
+saga = "commit"
