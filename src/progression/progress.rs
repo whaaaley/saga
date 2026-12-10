@@ -1,5 +1,5 @@
 use crate::format::saga::{Entry, Saga};
-use crate::state::types::{Active, Attempt, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State, Superseded};
+use crate::state::types::{Active, Attempt, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State};
 use crate::trust::pin;
 
 // A rejected review's reason as findings: one per line starting `<k>. `, counting up from 1, or the whole reason as one.
@@ -170,14 +170,6 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     }
   }
 
-  for superseded in &stored.superseded {
-    for id in [&superseded.id, &superseded.by] {
-      if !saga.entries.iter().any(|found| &found.id == id) {
-        return Err(format!("{} no longer holds the entry {} a superseded step names; restore it", stored.saga, id));
-      }
-    }
-  }
-
   // Each worked-past entry still holds the chapters that passed, or reopens for chapters appended to it.
   for (position, passed) in stored.passed.iter().enumerate() {
     let Some(entry) = saga.entries.iter().position(|found| found.id == passed.id) else {
@@ -224,7 +216,7 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     if open && entry.written && !entry.needs.is_empty() {
       let skipped: Vec<&str> = saga.entries[..place]
         .iter()
-        .filter(|earlier| !is_worked_past(&stored, &earlier.id) && !is_active(&stored, &earlier.id) && !is_paused(&stored, &earlier.id) && !is_dropped(&stored, &earlier.id) && !stored.parked.contains(&earlier.id))
+        .filter(|earlier| !is_worked_past(&stored, &earlier.id) && !is_active(&stored, &earlier.id) && !is_paused(&stored, &earlier.id) && !is_dropped(&stored, &earlier.id))
         .map(|earlier| earlier.id.as_str())
         .collect();
       if !skipped.is_empty() {
@@ -319,12 +311,9 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
     paused,
     detached,
     entry: None,
-    others: Vec::new(),
     ..stored.clone()
   };
-  let mut rest = list.into_iter();
-  let first = rest.next();
-  let reopened_state = set_primary(State { others: rest.collect(), ..shrunk }, first);
+  let reopened_state = set_primary(shrunk, list.into_iter().next());
   settle_for(saga, reopened_state, deciding)
 }
 
@@ -434,38 +423,14 @@ pub(crate) fn set_primary(state: State, active: Option<Active>) -> State {
   }
 }
 
-// The state with each active entry as listed, its own staying its own while listed, so no command's focus moves.
+// The state with the listed active entry as its one active entry, or none once the list is empty.
 pub(crate) fn with_actives(state: State, list: Vec<Active>) -> State {
-  let mut others = Vec::new();
-  let mut own = None;
-  for active in list {
-    if own.is_none() && state.entry.as_ref() == Some(&active.entry) {
-      own = Some(active);
-    } else {
-      others.push(active);
-    }
-  }
-  if own.is_none() && !others.is_empty() {
-    own = Some(others.remove(0));
-  }
-  set_primary(State { others, ..state }, own)
+  set_primary(state, list.into_iter().next())
 }
 
-// Every active entry, the state's own first, then the others as stored.
+// The saga's one active entry as a list, empty once none is active.
 pub(crate) fn actives(state: &State) -> Vec<Active> {
-  primary(state).into_iter().chain(state.others.iter().cloned()).collect()
-}
-
-// The state turned to work on the active entry `id`, every other active entry kept as it was.
-pub(crate) fn focus(saga: &Saga, state: State, id: &str) -> State {
-  if state.entry.as_deref() == Some(id) {
-    return state;
-  }
-  let Some(place) = state.others.iter().position(|other| other.entry == id) else { return state };
-  let mut others = state.others.clone();
-  let chosen = others.remove(place);
-  others.extend(primary(&state));
-  with_primary(saga, State { others, ..state }, Some(chosen))
+  primary(state).into_iter().collect()
 }
 
 pub(crate) fn is_worked_past(state: &State, id: &str) -> bool {
@@ -502,9 +467,6 @@ pub(crate) fn resume(saga: &Saga, state: State, id: &str, inner: usize) -> State
   let opened = paused.remove(place);
   list.push(opened);
   let resumed = with_actives(State { paused, ..state }, list);
-  if resumed.entry.is_none() {
-    return focus(saga, resumed, id);
-  }
   let worked = primary(&resumed);
   with_primary(saga, resumed, worked)
 }
@@ -534,8 +496,7 @@ pub(crate) fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> 
     let Some(need) = (if found.written { Some(written.clone()) } else { kept_need(saga, state, written) }) else {
       continue;
     };
-    let parked = !found.written && state.parked.contains(&need);
-    let why = if !is_worked_past(state, &need) && !parked {
+    let why = if !is_worked_past(state, &need) {
       "is not done yet"
     } else if found.written && state.held.iter().any(|held| held.id == need) {
       "holds a step waiting on the user"
@@ -586,14 +547,8 @@ pub(crate) fn next_met(saga: &Saga, state: &State) -> Option<usize> {
   })
 }
 
-// Once the state's own active entry is worked past, turns to the earliest other active entry, or with none left makes
-// the earliest met entry active, or else leaves none active.
+// Once the active entry is worked past, makes the earliest met entry active, or else leaves none active.
 pub(crate) fn open_next(saga: &Saga, state: State) -> State {
-  let mut others = in_file_order(saga, state.others.clone());
-  if !others.is_empty() {
-    let promoted = others.remove(0);
-    return with_primary(saga, State { others, ..state }, Some(promoted));
-  }
   let cleared = State { running: None, ..cleared(state) };
   open_earliest(saga, &cleared).unwrap_or_else(|| finish(cleared))
 }
@@ -611,7 +566,7 @@ fn open_earliest(saga: &Saga, state: &State) -> Option<State> {
   match (ready, met) {
     (Some(ready), met) if met.is_none_or(|entry| place_of(&ready.entry) < entry) => {
       let paused = state.paused.iter().filter(|active| active.entry != ready.entry).cloned().collect();
-      Some(with_primary(saga, State { paused, others: Vec::new(), ..state.clone() }, Some(ready)))
+      Some(with_primary(saga, State { paused, ..state.clone() }, Some(ready)))
     }
     (_, Some(entry)) => Some(place(saga, state.clone(), entry, 0)),
     (_, None) => None,
@@ -654,29 +609,4 @@ pub(crate) fn is_blocked(state: &State, entry: &Entry, waits: &[usize]) -> bool 
 pub(crate) fn needs_suffix(waits: &[usize]) -> String {
   let listed: Vec<String> = waits.iter().map(|index| (index + 1).to_string()).collect();
   format!(" (needs {})", listed.join(", "))
-}
-
-// Moves every held chapter of the entry the passed entry resolves into the superseded chapters.
-// Only a pass supersedes, so it runs after the chapter at `index` passes, and only for its entry's last chapter.
-pub(crate) fn supersede(saga: &Saga, index: usize, state: State) -> State {
-  let Some(entry) = saga.entries.iter().position(|found| found.first + found.count == index + 1) else { return state };
-  let Some(target) = saga.entries[entry].resolves.clone() else { return state };
-  let by = saga.entries[entry].id.clone();
-  let (resolved, held): (Vec<Held>, Vec<Held>) = state.held.iter().cloned().partition(|held| held.id == target);
-  let replaced = resolved.into_iter().map(|held| Superseded {
-    id: held.id,
-    inner: held.inner,
-    by: by.clone(),
-  });
-  // Steps waiting behind the target's held sign-off are resolved with it, so the target counts as worked past.
-  let (waited, paused): (Vec<Active>, Vec<Active>) = state.paused.iter().cloned().partition(|paused| paused.entry == target);
-  let mut superseded: Vec<Superseded> = state.superseded.iter().cloned().chain(replaced).collect();
-  let mut passed = state.passed.clone();
-  if let (Some(first), Some(place)) = (waited.first(), saga.entries.iter().position(|found| found.id == target)) {
-    superseded.extend((first.inner..saga.entries[place].count).map(|inner| Superseded { id: target.clone(), inner, by: by.clone() }));
-    if !is_worked_past(&state, &target) {
-      passed.push(passed_entry(saga, place));
-    }
-  }
-  State { held, superseded, paused, passed, ..state }
 }

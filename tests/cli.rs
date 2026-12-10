@@ -7286,147 +7286,18 @@ mod accept {
 mod resolves {
   use super::*;
 
-  fn held_then_resolving(resolves: &str) -> String {
-    format!(
-      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = {{ gate = \"user_review\" }}\n\n[[step]]\nid = \"later\"\ngoal = \"Write the fix file\"\ncheck = {{ gate = \"file_exists\", path = \"fix.txt\" }}\nresolves = \"{}\"\n",
-      resolves
-    )
-  }
-
   #[test]
-  fn the_held_step_stays_held_until_the_resolving_entry_passes() {
-    let project = Project::new();
-    project.write("sagas/fix.toml", &held_then_resolving("early"));
-    project.saga(&["start", "fix"]);
-    project.saga(&["advance"]);
-
-    let run = project.saga(&["status"]);
-
-    assert!(run.text.contains("held    1. Show the user"), "{}", run.text);
-  }
-
-  // Two steps only the user passes, then two entries needing nothing: a user step and an include resolving the first two.
-  const TWO_HELD_THEN_INCLUDE: &str = "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\nsaga = \"shows\"\n\n[[step]]\nid = \"other\"\nneeds = []\ngoal = \"Ask the user\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\nid = \"later\"\nneeds = []\nsaga = \"fixer\"\nresolves = \"early\"\n";
-
-  const SHOWS: &str = "version = 1\nname = \"Shows\"\n\n[[step]]\ngoal = \"Show the user one\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Show the user two\"\ncheck = { gate = \"user_review\" }\n";
-
-  const FIXER: &str =
-    "version = 1\nname = \"Fixer\"\n\n[[step]]\ngoal = \"Write the first fix\"\ncheck = { gate = \"file_exists\", path = \"one.txt\" }\n\n[[step]]\ngoal = \"Write the second fix\"\ncheck = { gate = \"file_exists\", path = \"two.txt\" }\n";
-
-  fn held_before_fixer(project: &Project) {
-    project.write("sagas/fix.toml", TWO_HELD_THEN_INCLUDE);
-    project.write("chapters/shows.toml", SHOWS);
-    project.write("chapters/fixer.toml", FIXER);
-    project.saga(&["start", "fix"]);
-    for _ in 0..3 {
-      project.saga(&["advance"]);
-    }
-    project.write("one.txt", "");
-    project.saga(&["advance"]);
-  }
-
-  #[test]
-  fn a_resolving_include_supersedes_nothing_until_its_last_step_passes() {
-    let project = Project::new();
-    held_before_fixer(&project);
-
-    let run = project.saga(&["status"]);
-
-    assert!(run.text.contains("held    1. Show the user one") && run.text.contains("locked  2. Show the user two"), "{}", run.text);
-  }
-
-  #[test]
-  fn holding_the_resolving_entry_supersedes_nothing() {
+  fn an_entry_holding_resolves_exits_2() {
     let project = Project::new();
     project.write(
       "sagas/fix.toml",
-      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Ask the user\"\ncheck = { gate = \"user_review\" }\nresolves = \"early\"\n",
-    );
-    project.saga(&["start", "fix"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
-
-    let run = project.saga(&["status"]);
-
-    assert!(run.text.contains("held    1. Show the user"), "{}", run.text);
-    assert!(!run.text.contains("superseded"), "{}", run.text);
-  }
-
-  #[test]
-  fn resolves_naming_a_position_makes_the_saga_invalid() {
-    let project = Project::new();
-    project.write(
-      "sagas/fix.toml",
-      "version = 1\nname = \"Fix\"\n\n[[step]]\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a\" }\n\n[[step]]\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b\" }\nresolves = \"@1\"\n",
+      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b\" }\nresolves = \"early\"\n",
     );
 
-    assert_eq!(project.saga(&["start", "fix"]).code, 2);
-  }
+    let run = project.saga(&["start", "fix"]);
 
-  #[test]
-  fn resolves_naming_an_unknown_id_makes_the_saga_invalid() {
-    let project = Project::new();
-    project.write("sagas/fix.toml", &held_then_resolving("missing"));
-
-    assert_eq!(project.saga(&["start", "fix"]).code, 2);
-  }
-
-  #[test]
-  fn resolves_naming_itself_makes_the_saga_invalid() {
-    let project = Project::new();
-    project.write("sagas/fix.toml", &held_then_resolving("later"));
-
-    assert_eq!(project.saga(&["start", "fix"]).code, 2);
-  }
-
-  #[test]
-  fn resolves_naming_a_later_entry_makes_the_saga_invalid() {
-    let project = Project::new();
-    project.write(
-      "sagas/fix.toml",
-      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a\" }\nresolves = \"later\"\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b\" }\n",
-    );
-
-    assert_eq!(project.saga(&["start", "fix"]).code, 2);
-  }
-
-  #[test]
-  fn resolves_naming_an_entry_with_nothing_held_changes_nothing() {
-    let project = Project::new();
-    project.write(
-      "sagas/fix.toml",
-      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b\" }\nresolves = \"early\"\n",
-    );
-    project.write("a", "");
-    project.write("b", "");
-    project.saga(&["start", "fix"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
-
-    let run = project.saga(&["status"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("passed  1. Write a\n"), "{}", run.text);
-  }
-
-  #[test]
-  fn adding_resolves_to_a_passed_entry_refuses_the_saga() {
-    let project = Project::new();
-    project.write(
-      "sagas/fix.toml",
-      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b\" }\n\n[[step]]\nid = \"last\"\ngoal = \"Write c\"\ncheck = { gate = \"file_exists\", path = \"c\" }\n",
-    );
-    project.write("a", "");
-    project.write("b", "");
-    project.saga(&["start", "fix"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
-    project.write(
-      "sagas/fix.toml",
-      "version = 1\nname = \"Fix\"\n\n[[step]]\nid = \"early\"\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a\" }\n\n[[step]]\nid = \"later\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b\" }\nresolves = \"early\"\n\n[[step]]\nid = \"last\"\ngoal = \"Write c\"\ncheck = { gate = \"file_exists\", path = \"c\" }\n",
-    );
-
-    assert_eq!(project.saga(&["current"]).code, 2);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("resolves"), "{}", run.text);
   }
 }
 

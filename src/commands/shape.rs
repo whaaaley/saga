@@ -5,7 +5,7 @@ use crate::output::texts::{EDITED, NO_DODGE, NO_SAGA};
 use crate::output::{print, warn};
 use crate::progression::progress;
 use crate::state::store;
-use crate::state::types::{Active, Attempt, Dropped, Held, Kept, Passed, Rounds, State, Superseded};
+use crate::state::types::{Active, Attempt, Dropped, Held, Kept, Passed, Rounds, State};
 use crate::trust::{pin, request};
 use crate::{Outcome, USAGE};
 use std::fs;
@@ -168,15 +168,6 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
       ..record.clone()
     })
     .collect();
-  let superseded = state
-    .superseded
-    .iter()
-    .map(|record| Superseded {
-      id: renamed(record.id.clone()),
-      by: renamed(record.by.clone()),
-      ..record.clone()
-    })
-    .collect();
   let kept = state
     .kept
     .iter()
@@ -196,23 +187,11 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     let whole = if unchanged { pin::entry_whole(&reshaped_saga, &entry) } else { attempt.whole.clone() };
     Attempt { whole, entry, ..attempt }
   };
-  let others = state
-    .others
-    .iter()
-    .cloned()
-    .map(|active| Active {
-      entry: renamed(active.entry.clone()),
-      running: active.running.map(restamp_attempt),
-      ..active
-    })
-    .collect();
   let restamped = State {
     passed,
     held,
     rounds,
     kept,
-    superseded,
-    others,
     paused: state
       .paused
       .iter()
@@ -223,7 +202,6 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
       })
       .collect(),
     dropped: state.dropped.iter().cloned().map(|dropped| Dropped { id: renamed(dropped.id.clone()), ..dropped }).collect(),
-    parked: state.parked.iter().cloned().map(renamed).collect(),
     running: state.running.clone().map(restamp_attempt),
     detached: state.detached.iter().cloned().map(restamp_attempt).collect(),
     entry: state.entry.clone().map(renamed),

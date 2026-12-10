@@ -11,22 +11,21 @@ use crate::state::types::{Gate, State};
 use crate::state::{history, runners, store};
 use crate::trust::pin;
 
-pub(crate) fn advance(chosen: Option<String>, selector: Option<&str>, context: Option<&str>) -> Outcome {
+pub(crate) fn advance(chosen: Option<String>, context: Option<&str>) -> Outcome {
   agent_context::refuse_context(context)?;
-  advance_locked(store::lock()?, chosen, selector, context)
+  advance_locked(store::lock()?, chosen, context)
 }
 
 // Advance under a lock its caller already holds, so a caller that checked the step first acts on that same step.
-pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selector: Option<&str>, context: Option<&str>) -> Outcome {
+pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, context: Option<&str>) -> Outcome {
   let Some(name) = shape::pick(chosen)? else {
     drop(guard);
-    outcome::refuse_selector(selector)?;
     current::print_waiting()?;
     return Ok(0);
   };
   let (saga, loaded) = store::load(&name)?;
   outcome::refuse_waiting(&name, &loaded)?;
-  let state = outcome::select(&saga, loaded, selector)?;
+  let state = loaded;
   if state.complete {
     print::print_saga(&saga, &state, &name)?;
     return Ok(0);
@@ -66,7 +65,6 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
     None => chapter,
   };
   let target = target_of(&saga, &state);
-  let advanced = target.entry.clone();
   let state_step = state.at + 1;
   let place = progress::place_of(&saga, state.at);
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
@@ -87,7 +85,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, selec
       answer
     }
   };
-  settle(store::lock()?, &name, &id, pid, answer, &advanced)
+  settle(store::lock()?, &name, &id, pid, answer)
 }
 
 // The step a check's attempt was issued for, taken from the state the attempt is issued from.
@@ -102,7 +100,7 @@ pub(crate) fn target_of(saga: &Saga, state: &State) -> Target {
 }
 
 // Applies a finished check's answer to its attempt under `guard` and prints what the advance did.
-pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answer, advanced: &str) -> Outcome {
+pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answer) -> Outcome {
   let name = String::from(name);
   if let Some(pid) = pid {
     runners::forget_runner(&guard, &name, pid);
@@ -121,7 +119,7 @@ pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32
   }
   // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
   match store::load(&name) {
-    Ok((fresh, after)) if receipt.waiter == 1 => print::print_guide(&fresh, &progress::focus(&fresh, after, advanced), &name)?,
+    Ok((fresh, after)) if receipt.waiter == 1 => print::print_guide(&fresh, &after, &name)?,
     Ok((fresh, after)) => print::print_saga(&fresh, &after, &name)?,
     Err(problem) => warn::warn(problem),
   }

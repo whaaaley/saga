@@ -58,8 +58,6 @@ pub(crate) struct State {
   pub(crate) held: Vec<Held>,
   #[serde(default)]
   pub(crate) rounds: Vec<Rounds>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) superseded: Vec<Superseded>,
   // The active chapter's findings from its last rejected review, each open until the worker resolves it.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) findings: Vec<Finding>,
@@ -71,9 +69,6 @@ pub(crate) struct State {
   pub(crate) running: Option<Attempt>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) receipts: Vec<Receipt>,
-  // Every other active entry, opened beside a review, each with its own progress and attempt.
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) others: Vec<Active>,
   // Attempts no active entry carries: held checks' retries, and any attempt of an entry appended chapters displaced,
   // kept until its opener answers so its waiter gets a cancellation.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -84,9 +79,6 @@ pub(crate) struct State {
   // An entry's next step set aside behind a held user step of the same entry, opened once the user passes that step.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) paused: Vec<Active>,
-  // Entries the user parked, which work needing them only by file order passes as if they were worked past.
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) parked: Vec<String>,
   // Events written with this state and not yet in the history, so a command cut off before appending them loses none.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) events: Vec<Event>,
@@ -143,9 +135,6 @@ pub(crate) struct Held {
   // How many failed advances held a check, or 0 for any other hold.
   #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
   pub(crate) failed: usize,
-  // Set only by the user's Park, so a check's failure text can never make a hold the agent may retry itself.
-  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-  pub(crate) parked: bool,
 }
 
 // A running process, known by its id, its start time and the boot it started in, so a reused id never matches.
@@ -240,14 +229,6 @@ pub(crate) struct Kept {
   pub(crate) inner: usize,
   pub(crate) round: usize,
   pub(crate) findings: Vec<Finding>,
-}
-
-// A held chapter no longer waiting on the user, since the entry `by` resolved it.
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
-pub(crate) struct Superseded {
-  pub(crate) id: String,
-  pub(crate) inner: usize,
-  pub(crate) by: String,
 }
 
 // A chapter worked past after more than one round: its entry, its place in that entry, and its rounds.
