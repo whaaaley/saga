@@ -1,7 +1,7 @@
-use crate::components::scroll_fade::FADE_HEIGHT;
+use crate::components::scroll_fade::fade_height;
 use crate::tabs::{Listed, SagaTab};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -92,7 +92,7 @@ pub(crate) fn ordered(saved: &[SagaTab], tabs: Vec<SagaTab>) -> Vec<SagaTab> {
 // Where a page scroll lands: the part of the view below the top gradient further on, so the row that sat at the view's
 // bottom stays in sight, held to the list's ends.
 pub(crate) fn paged(scrolled: f32, height: f32, overflow: f32, direction: f32) -> f32 {
-  (scrolled + direction * (height - FADE_HEIGHT).max(0.)).clamp(0., overflow)
+  (scrolled + direction * (height - fade_height(height))).clamp(0., overflow)
 }
 
 // The saved order after the shown tabs changed: each saved tab not shown keeps its place, as a registered project's while
@@ -135,26 +135,39 @@ pub(crate) fn last_event(history: &str) -> Option<(u64, String)> {
   Some((time, String::from(fields.next()?)))
 }
 
-// When each step of the current run passed, the run being the last line's, read once per history read.
-pub(crate) fn step_passes(history: &str) -> HashMap<usize, u64> {
-  let mut passes = HashMap::new();
-  let mut lines = history.lines().rev().filter(|line| !line.is_empty()).map(|line| line.splitn(4, ' ').collect::<Vec<_>>()).peekable();
-  let Some(run) = lines.peek().and_then(|fields| fields.first().copied()) else { return passes };
-  for fields in lines.take_while(|fields| fields.first() == Some(&run)) {
-    let [_, _, time, event] = fields[..] else { continue };
+// The current run's first event time and when each of its steps last passed, read once per history read.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct RunTimes {
+  first: Option<u64>,
+  passes: HashMap<usize, u64>,
+}
+
+pub(crate) fn run_times(history: &str) -> RunTimes {
+  let mut times = RunTimes::default();
+  let last = history.lines().rev().find(|line| !line.is_empty());
+  let Some(run) = last.and_then(|line| line.split(' ').next()) else { return times };
+  for line in history.lines() {
+    let [found, _, time, event] = line.splitn(4, ' ').collect::<Vec<_>>()[..] else { continue };
+    let Ok(time) = time.parse() else { continue };
+    if found != run {
+      continue;
+    }
+    times.first.get_or_insert(time);
     let Some(step) = event.strip_prefix("Step ").and_then(|rest| rest.split_once(" passed:")).and_then(|(step, _)| step.parse().ok()) else {
       continue;
     };
-    let Ok(time) = time.parse() else { continue };
-    passes.entry(step).or_insert(time);
+    times.passes.insert(step, time);
   }
-  passes
+  times
 }
 
-// When the chapter whose first step is `first` began: when the step before it passed, none for the first chapter or
-// one not reached yet.
-pub(crate) fn chapter_began(passes: &HashMap<usize, u64>, first: usize) -> Option<u64> {
-  passes.get(&first.checked_sub(1)?).copied()
+// When the chapter whose first step is `first` began: when the nearest earlier step not in `dropped` passed, or, with
+// none before it, when the run's first event was recorded; none for a chapter not reached yet.
+pub(crate) fn chapter_start(times: &RunTimes, first: usize, dropped: &HashSet<usize>) -> Option<u64> {
+  match (1..first).rev().find(|step| !dropped.contains(step)) {
+    Some(before) => times.passes.get(&before).copied(),
+    None => times.first,
+  }
 }
 
 #[cfg(test)]
@@ -174,29 +187,57 @@ mod tests {
   fn a_chapter_begins_when_the_step_before_its_first_passes() {
     let history = "7 1 100 Step 1 passed: One\n7 2 200 Step 2 passed: Two\n7 3 300 Chapter 1 passed: First\n";
 
-    assert_eq!(chapter_began(&step_passes(history), 3), Some(200));
+    assert_eq!(chapter_start(&run_times(history), 3, &HashSet::new()), Some(200));
   }
 
   #[test]
-  fn the_first_chapter_and_one_not_reached_have_no_time() {
-    let history = "7 1 100 Step 1 passed: One\n";
+  fn the_first_chapter_begins_with_the_run_s_first_event() {
+    let history = "7 1 50 Saga restarted: one\n7 2 100 Step 1 passed: One\n";
 
-    assert_eq!(chapter_began(&step_passes(history), 1), None);
-    assert_eq!(chapter_began(&step_passes(history), 5), None);
+    assert_eq!(chapter_start(&run_times(history), 1, &std::collections::HashSet::new()), Some(50));
+  }
+
+  #[test]
+  fn a_chapter_after_dropped_steps_begins_when_the_last_step_before_them_passed() {
+    let history = "7 1 50 Saga restarted: one\n7 2 100 Step 1 passed: One\n";
+    let dropped = std::collections::HashSet::from([2, 3]);
+
+    assert_eq!(chapter_start(&run_times(history), 4, &dropped), Some(100));
+  }
+
+  #[test]
+  fn the_first_chapter_of_a_restarted_saga_begins_with_the_latest_run_s_first_event() {
+    let history = "6 1 10 Saga restarted: one\n6 2 20 Step 1 passed: One\n7 1 50 Saga restarted: one\n";
+
+    assert_eq!(chapter_start(&run_times(history), 1, &std::collections::HashSet::new()), Some(50));
+  }
+
+  #[test]
+  fn a_chapter_reached_only_in_an_earlier_run_has_no_time() {
+    let history = "6 1 10 Saga restarted: one\n6 2 20 Step 1 passed: One\n7 1 50 Saga restarted: one\n";
+
+    assert_eq!(chapter_start(&run_times(history), 2, &std::collections::HashSet::new()), None);
+  }
+
+  #[test]
+  fn a_chapter_not_reached_has_no_time() {
+    let history = "7 1 50 Saga restarted: one\n7 2 100 Step 1 passed: One\n";
+
+    assert_eq!(chapter_start(&run_times(history), 5, &std::collections::HashSet::new()), None);
   }
 
   #[test]
   fn a_step_passed_again_in_a_later_run_gives_the_later_time() {
     let history = "6 4 100 Step 2 passed: Two\n7 4 900 Step 2 passed: Two\n";
 
-    assert_eq!(chapter_began(&step_passes(history), 3), Some(900));
+    assert_eq!(chapter_start(&run_times(history), 3, &HashSet::new()), Some(900));
   }
 
   #[test]
   fn a_pass_from_an_earlier_run_gives_no_time_in_the_run_after_it() {
     let history = "6 4 100 Step 2 passed: Two\n7 1 800 Saga restarted: gap\n7 2 900 Step 1 passed: One\n";
 
-    assert_eq!(chapter_began(&step_passes(history), 3), None);
+    assert_eq!(chapter_start(&run_times(history), 3, &HashSet::new()), None);
   }
 
   #[test]
@@ -275,18 +316,12 @@ mod tests {
 
   #[test]
   fn a_page_down_moves_the_view_less_its_top_gradient() {
-    assert_eq!(paged(100., 400., 1000., 1.), 100. + 400. - crate::components::scroll_fade::FADE_HEIGHT);
+    assert_eq!(paged(100., 400., 1000., 1.), 400.);
   }
 
   #[test]
   fn a_page_up_moves_back_the_same_distance() {
-    assert_eq!(paged(436., 400., 1000., -1.), 436. - (400. - crate::components::scroll_fade::FADE_HEIGHT));
-  }
-
-  #[test]
-  fn a_page_in_a_view_shorter_than_the_gradient_never_moves_backward() {
-    assert_eq!(paged(100., 40., 1000., 1.), 100.);
-    assert_eq!(paged(100., 40., 1000., -1.), 100.);
+    assert_eq!(paged(400., 400., 1000., -1.), 100.);
   }
 
   #[test]

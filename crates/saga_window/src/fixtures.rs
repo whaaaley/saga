@@ -222,6 +222,7 @@ pub(crate) fn held_view(chapters: Vec<ChapterLine>) -> View {
     name: "release".into(),
     chapters,
     milestones: Vec::new(),
+    kinds: Vec::new(),
   };
   View::Saga {
     status,

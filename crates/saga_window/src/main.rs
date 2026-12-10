@@ -1163,12 +1163,15 @@ impl SagaWindow {
     let begins = current.as_ref().is_some_and(|current| current.waiting);
     let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
     let mut lazy = self.lazy.borrow_mut();
-    let passes = self.shown_state().map(|state| state.passes).unwrap_or_default();
+    let times = self.shown_state().map(|state| state.times).unwrap_or_default();
+    let dropped: HashSet<usize> = status.chapters.iter().filter(|chapter| chapter.label == Label::Dropped).map(|chapter| chapter.number).collect();
     let mut listed = list_rows::list_rows(&status.chapters, &titled);
     for row in &mut listed {
       let list_rows::ListRow::Header(header) = row else { continue };
       let first = status.chapters.iter().find(|chapter| chapter.group.as_ref().is_some_and(|(number, ..)| *number == header.number));
-      header.began = first.and_then(|chapter| layout::chapter_began(&passes, chapter.number));
+      let reached = first.filter(|chapter| chapter.label != Label::Locked && chapter.label != Label::Dropped);
+      header.began = reached.and_then(|chapter| layout::chapter_start(&times, chapter.number, &dropped));
+      header.kind = status.kinds.iter().find(|(number, _)| *number == header.number).map(|(_, kind)| kind.clone());
     }
     lazy.sync(listed, begins);
     let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
@@ -1185,7 +1188,7 @@ impl SagaWindow {
       });
     });
     let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons, chaptered, selected, &pick)).pb_2();
-    let mut area = scroll_fade::scroll_fade(lazy.scroll.list_area(list), lazy.scroll.scrolled(), rgb(BACKGROUND)).flex_1();
+    let mut area = scroll_fade::scroll_fade(lazy.scroll.list_area(list), lazy.scroll.scrolled(), rgb(BACKGROUND), scroll_fade::fade_height(f32::from(lazy.scroll.view().size.height))).flex_1();
     if let Some(pill) = self.go_to(&status.chapters, &lazy, cx) {
       area = area.child(pill);
     }
@@ -1239,6 +1242,7 @@ impl SagaWindow {
       width,
       time,
       none_kept,
+      fade: scroll_fade::fade_height(f32::from(self.lazy.borrow().scroll.view().size.height)),
     };
     Some(agent_sidebar::agent_sidebar(input, &pane.log))
   }
@@ -1647,7 +1651,7 @@ impl SagaWindow {
       let state = self.states.entry(tab.clone()).or_insert(Project {
         view: None,
         event: None,
-        passes: HashMap::new(),
+        times: layout::RunTimes::default(),
         sign_off: None,
         rows: Vec::new(),
         failure: None,
@@ -1688,8 +1692,8 @@ impl SagaWindow {
         let history = tab.project.join(".saga/history").join(format!("{}.log", tab.saga));
         let read = fs::read_to_string(history);
         match &read {
-          Ok(text) => state.passes = layout::step_passes(text),
-          Err(error) if error.kind() == std::io::ErrorKind::NotFound => state.passes.clear(),
+          Ok(text) => state.times = layout::run_times(text),
+          Err(error) if error.kind() == std::io::ErrorKind::NotFound => state.times = layout::RunTimes::default(),
           Err(_) => {}
         }
         state.event = layout::next_event(state.event.take(), read);
