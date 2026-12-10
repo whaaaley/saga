@@ -8,7 +8,7 @@ use crate::gates::{check, outcome, review};
 use crate::output::print;
 use crate::progression::{holding, progress};
 use crate::state::agents::Log;
-use crate::state::types::{Gate, Held, STATES, State};
+use crate::state::types::{Attempt, Gate, Held, STATES, State};
 use crate::state::{runners, store};
 use crate::trust::request::{Asking, NO_REQUEST_FOLDER};
 use crate::trust::sign::Sealed;
@@ -73,6 +73,10 @@ pub(crate) fn unlock_hashed(_guard: &fs::File, hash: &str, answer: Answer) -> Re
   let hash = String::from(hash);
   for name in store::started()? {
     let Ok(stored) = store::read_state(&name) else { continue };
+    let balloted = progress::all_attempts(&stored).into_iter().find(|attempt| attempt.ballots.iter().any(|ballot| ballot.hash == hash));
+    if let Some(attempt) = balloted {
+      return record_ballot(&name, stored, &attempt.hash, &hash, &answer);
+    }
     if let Some(attempt) = progress::all_attempts(&stored).into_iter().find(|attempt| attempt.hash == hash) {
       let receipt = outcome::settle_attempt(&name, stored, attempt, answer)?;
       return Ok(Unlocked::Applied { name, receipt });
@@ -85,6 +89,26 @@ pub(crate) fn unlock_hashed(_guard: &fs::File, hash: &str, answer: Answer) -> Re
     }
   }
   Err(stale::stale(Stale::Replaced, String::from("no gate waits on that key")))
+}
+
+// Records one listed reviewer's answer on its ballot, refusing a second answer, so a reviewer never changes its vote.
+fn record_ballot(name: &str, stored: State, attempt: &str, hash: &str, answer: &Answer) -> Result<Unlocked, Failure> {
+  let encoded = review::encode_answer(answer);
+  let mut answered = false;
+  let vote = |found: &mut Attempt| {
+    for ballot in found.ballots.iter_mut().filter(|ballot| ballot.hash == hash) {
+      answered = ballot.answer.is_some();
+      ballot.answer.get_or_insert(encoded.clone());
+    }
+  };
+  let Some(voted) = progress::with_attempt(stored, attempt, vote) else {
+    return Err(stale::stale(Stale::Replaced, String::from("no gate waits on that key")));
+  };
+  if answered {
+    return Err(stale::stale(Stale::Replaced, String::from("that reviewer already answered")));
+  }
+  store::write_state(name, &voted)?;
+  Ok(Unlocked::Recorded)
 }
 
 // `saga unlock` as the reviewer runs it: a held step's key is the user's, answered only through the window's request.
@@ -103,6 +127,10 @@ pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Pressed {
   let guard = store::lock()?;
   let (name, receipt) = match unlock_hashed(&guard, hash, answer)? {
     Unlocked::Applied { name, receipt } | Unlocked::Replayed { name, receipt } => (name, receipt),
+    Unlocked::Recorded => {
+      println!("recorded the verdict");
+      return Ok(0);
+    }
     Unlocked::Retry { name, id, launched, check } => {
       drop(guard);
       let pid = launched.pid();

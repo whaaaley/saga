@@ -15530,3 +15530,184 @@ fn reviewer_script(project: &Project, body: &str) -> String {
   project.write("reviewer.sh", &format!("{}\n", body));
   String::from("sh reviewer.sh")
 }
+
+mod several_reviewers {
+  use super::*;
+
+  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
+
+  // Two reviewers, each printing the JSON line in `.answer-<k>`, approve when absent, and noting its session folder in `.dir-<k>`.
+  fn reviewed(project: &Project, config: &str) {
+    for k in ["1", "2"] {
+      let script = [
+        String::from("id=$(sed -n 's/^unlock id: //p')"),
+        format!("printf '%s' \"$SAGA_REVIEW_DIR\" > .dir-{}", k),
+        format!(
+          "if [ -f .answer-{k} ]; then sed \"s/ID/$id/\" .answer-{k}; else echo \"{{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}}\"; fi",
+          k = k
+        ),
+      ]
+      .join("\n");
+      project.write(&format!("scripts/r{}", k), &script);
+    }
+    project.write("tools.config.json", config);
+    project.write("sagas/reviewed.toml", REVIEWED);
+    assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
+  }
+
+  const TWO: &str = "{ \"saga\": { \"agent_review\": [\"sh scripts/r1\", \"sh scripts/r2\"] } }";
+
+  #[test]
+  fn every_reviewer_approving_passes_the_step() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("passed step 1"), "{}", run.text);
+  }
+
+  #[test]
+  fn one_reviewer_rejecting_rejects_with_its_findings_tagged() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\", \"src/b.rs:2: two\"]}\n");
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    let current = project.saga(&["current"]);
+    assert!(current.text.contains("finding: 1. [2] src/a.rs:1: one (open)"), "{}", current.text);
+    assert!(current.text.contains("finding: 2. [2] src/b.rs:2: two (open)"), "{}", current.text);
+  }
+
+  #[test]
+  fn findings_number_across_reviewers_in_list_order() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+    project.write(".answer-1", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
+    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/b.rs:2: two\"]}\n");
+
+    project.saga(&["review"]);
+
+    let current = project.saga(&["current"]);
+    assert!(current.text.contains("finding: 1. [1] src/a.rs:1: one (open)"), "{}", current.text);
+    assert!(current.text.contains("finding: 2. [2] src/b.rs:2: two (open)"), "{}", current.text);
+  }
+
+  #[test]
+  fn an_escalation_holds_the_step_over_a_rejection() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+    project.write(".answer-1", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
+    project.write(".answer-2", "{\"verdict\": \"escalate\", \"id\": \"ID\", \"reason\": \"ask the user\"}\n");
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("held step 1: [2] ask the user"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_silent_reviewer_never_lets_the_step_pass() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+    project.write(".answer-2", "no answer\n");
+
+    let run = project.saga(&["review"]);
+
+    assert!(run.text.contains("held step 1: [2] the reviewer gave no answer"), "{}", run.text);
+    let status = project.saga(&["status", "--saga", "reviewed"]);
+    assert!(status.text.contains("  held    1. Review it"), "{}", status.text);
+  }
+
+  #[test]
+  fn a_direct_unlock_records_its_verdict_and_leaves_the_step_to_the_combined_outcome() {
+    let project = Project::new();
+    let saga = env!("CARGO_BIN_EXE_saga");
+    let direct = [String::from("id=$(sed -n 's/^unlock id: //p')"), format!("'{}' unlock \"$id\" approve > .unlocked-1 2>&1", saga)].join("\n");
+    project.write("scripts/r1", &direct);
+    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
+    let second = [
+      String::from("id=$(sed -n 's/^unlock id: //p')"),
+      format!("'{}' status --saga reviewed > .status-during 2>&1", saga),
+      String::from("sed \"s/ID/$id/\" .answer-2"),
+    ]
+    .join("\n");
+    project.write("scripts/r2", &second);
+    project.write("tools.config.json", TWO);
+    project.write("sagas/reviewed.toml", REVIEWED);
+    assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    let during = fs::read_to_string(project.root.join(".status-during")).unwrap();
+    assert!(during.contains("  active  1. Review it"), "{}", during);
+    let current = project.saga(&["current"]);
+    assert!(current.text.contains("finding: 1. [2] src/a.rs:1: one (open)"), "{}", current.text);
+  }
+
+  #[test]
+  fn each_reviewer_keeps_its_own_session_folder() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+
+    project.saga(&["review"]);
+
+    let first = fs::read_to_string(project.root.join(".dir-1")).unwrap();
+    let second = fs::read_to_string(project.root.join(".dir-2")).unwrap();
+    assert!(first.ends_with("review/reviewed/1"), "{}", first);
+    assert!(second.ends_with("review/reviewed/2"), "{}", second);
+  }
+
+  #[test]
+  fn each_reviewer_heads_its_own_run_in_the_log() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
+
+    project.saga(&["review"]);
+
+    let log = fs::read_to_string(project.root.join(".saga/agents/reviewed.log")).unwrap();
+    assert!(log.contains("reviewer 1 step 1: Review it\n"), "{}", log);
+    assert!(log.contains("reviewer 2 step 1: Review it\n"), "{}", log);
+  }
+
+  #[test]
+  fn an_empty_list_is_refused_before_any_review() {
+    let project = Project::new();
+    reviewed(&project, "{ \"saga\": { \"agent_review\": [\"sh scripts/r1\"] } }");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": [] } }");
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agent_review must name at least one command"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_blank_command_in_the_list_is_refused() {
+    let project = Project::new();
+    reviewed(&project, "{ \"saga\": { \"agent_review\": [\"sh scripts/r1\"] } }");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": [\"sh scripts/r1\", \" \"] } }");
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agent_review must name at least one command"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_reordered_list_needs_the_user_s_accept() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": [\"sh scripts/r2\", \"sh scripts/r1\"] } }");
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("tools.config.json changed since saga start"), "{}", run.text);
+  }
+}

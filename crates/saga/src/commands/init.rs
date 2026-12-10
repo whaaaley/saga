@@ -14,10 +14,10 @@ fn ask_agent_review() -> Result<(), String> {
   let path = "tools.config.json";
   let unreadable = |reason: &str| format!("cannot read {}: {}", path, reason);
   let saga = crate::gates::review::tools_config_of(Path::new(path), &fs::read_to_string(path))?.unwrap_or_default();
-  if saga.get("agent_review").is_some_and(|value| !value.is_string()) {
-    return Err(unreadable("saga.agent_review is not a string"));
+  if saga.get("agent_review").is_some_and(|value| !value.is_string() && !value.is_array()) {
+    return Err(unreadable("saga.agent_review is neither a string nor a list"));
   }
-  let set = saga.get("agent_review").and_then(|value| value.as_str()).is_some_and(|command| !command.trim().is_empty());
+  let set = saga.get("agent_review").is_some_and(|value| value.is_array() || value.as_str().is_some_and(|command| !command.trim().is_empty()));
   if set {
     println!("kept {}", path);
     return Ok(());

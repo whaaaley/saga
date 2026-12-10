@@ -164,7 +164,7 @@ impl Log {
         fs::File::create(log_path(name))?
       };
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
-      writeln!(file, "run: started {} {}", now_millis(), agent)?;
+      writeln!(file, "run: started {} {}", now_millis(), agent.split(' ').next().unwrap_or(agent))?;
       for line in context.unwrap_or_default().lines() {
         writeln!(file, "context: {}", line)?;
       }

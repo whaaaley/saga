@@ -8,7 +8,7 @@ use crate::gates::{agent_context, check, keys, outcome};
 use crate::output::{print, warn};
 use crate::progression::{holding, passing, progress};
 use crate::state::agents::Log;
-use crate::state::types::{Attempt, Gate, Kept, Lifecycle, State};
+use crate::state::types::{Attempt, Ballot, Gate, Kept, Lifecycle, Receipt, State};
 use crate::state::{agents, history, runners, store};
 use crate::trust::{pin, request};
 use crate::{Outcome, gates};
@@ -68,7 +68,6 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
 }
 
 pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
-  use std::io::Write;
   agent_context::refuse_context(context)?;
   let fenced = agent_context::fence(context)?;
   let guard = store::lock()?;
@@ -108,28 +107,44 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
   if state.config != config {
     return Err(String::from(CONFIG_CHANGED));
   }
-  let Some(reviewer) = pinned.review else {
+  let Some(reviewers) = pinned.review else {
     return Err(String::from("cannot copy the reviewer's scripts into saga's state"));
   };
+  let listed = listed_reviewers(config_path, &config_read)?;
   let id = keys::fresh_id()?;
-  let mut token = keys::fresh_id()?;
+  // Each listed reviewer answers with its own key, kept on its ballot, while the attempt's own key stays with saga.
+  let ids = match listed {
+    true => reviewers.iter().map(|_| keys::fresh_id()).collect::<Result<Vec<String>, String>>()?,
+    false => vec![id.clone()],
+  };
+  let token = keys::fresh_id()?;
   // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
   let session = review_folder(&name)?;
+  let sessions = match listed {
+    true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<Result<Vec<PathBuf>, String>>()?,
+    false => vec![session],
+  };
+  let agents: Vec<String> = match listed {
+    true => (1..=reviewers.len()).map(|k| format!("reviewer {}", k)).collect(),
+    false => vec![String::from("reviewer")],
+  };
   let goal = saga.chapter[state.at].goal.clone();
   let place = progress::place_of(&saga, state.at);
   let round = state.rejected + 1;
-  let mut log = Log::begin(&name, "reviewer", number, &goal, Some(&id), context, place.clone().map(|(entry, inner)| (entry, inner, round)));
-  let (mut child, mut gathered, mut at_end, mut readers) = launch(&reviewer, &session, &token, &log)?;
-  let mut exited_at: Option<u64> = None;
-  let mut output_ended = false;
-  let mut answered = false;
-  let mut followed = false;
+  let counted = place.clone().map(|(entry, inner)| (entry, inner, round));
+  let log = Log::begin(&name, &agents[0], number, &goal, Some(&ids[0]), context, counted.clone());
+  let launched = launch(&reviewers[0], &sessions[0], &token, &log)?;
   let state = store::with_checkpoint(&name, state)?;
   let attempt_number = state.attempts + 1;
+  let attempt_hash = keys::hash_key(&id);
+  let ballots = match listed {
+    true => ids.iter().map(|found| Ballot { hash: keys::hash_key(found), answer: None }).collect(),
+    false => Vec::new(),
+  };
   let attempt = Attempt {
     number: attempt_number,
     gate: Gate::Review,
-    hash: keys::hash_key(&id),
+    hash: attempt_hash.clone(),
     entry: state.entry.clone().unwrap_or_default(),
     inner: state.inner.unwrap_or_default(),
     fixing: None,
@@ -138,9 +153,10 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     config,
     started: gates::process::now_millis(),
     supervisor: gates::process::own_identity()?,
-    runner: gates::process::identity(child.id()),
+    runner: gates::process::identity(launched.0.id()),
     token: Some(keys::hash_key(&token)),
     consumed: None,
+    ballots,
   };
   if let Some(runner) = &attempt.runner {
     runners::record_runner(&name, runner)?;
@@ -159,109 +175,65 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
   keys::report_holds(&held_steps);
   drop(guard);
 
-  let brief = brief(&saga, number, &id, &settled, &fenced);
-  if let Some(mut released) = child.stdin.take() {
-    let _ = released.write_all(&[RELEASE, brief.as_bytes()].concat());
-  }
-  let started = gates::process::now_millis();
-  let receipt = loop {
-    let exited = exited_at.is_none() && gates::process::exited_unreaped(child.id());
-    let Ok(now) = store::read_state(&name) else { return Err(String::from("the result was lost to a restart")) };
-    if now.run != run {
-      return Err(String::from("the result was lost to a restart"));
-    }
-    if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == attempt_number) {
-      break found.clone();
-    }
-    // The exited reviewer stays unreaped until its group is stopped, so its id cannot pass to another process first.
-    if exited {
-      reap(&store::lock()?, &name, &mut child);
-      exited_at = Some(gates::process::now_millis());
-    }
-
-    // A reviewer that exited without unlocking answers through what it printed, which saga presents with the id it holds
-    // once the output ends or OUTPUT_GRACE passes.
-    output_ended = output_ended || at_end.try_recv().is_ok();
-    let drained = output_ended || exited_at.is_some_and(|at| check::past_deadline(at, gates::process::now_millis(), OUTPUT_GRACE));
-    if !answered && exited_at.is_some() && drained {
-      answered = true;
-      let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
-      let answer = printed_answer(&output, &id);
-      // A reply with no verdict line goes back once to the same reviewer, whose resumed thread still holds the review,
-      // run and drained as the first run was.
-      if !followed && matches!(&answer, Answer::Escalate(reason) if reason == NO_ANSWER) {
-        followed = true;
-        answered = false;
-        // The first run's readers drain what it printed within OUTPUT_GRACE, then its log closes before the follow-up's
-        // replaces it, so nothing it left behind lands in the new log.
-        agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
-        log.end("no verdict");
-        log = Log::begin(&name, "reviewer", number, &goal, Some(&id), context, place.clone().map(|(entry, inner)| (entry, inner, round)));
-        token = keys::fresh_id()?;
-        (child, gathered, at_end, readers) = launch(&reviewer, &session, &token, &log)?;
-        // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
-        // supervisor dies stops the live run rather than the reaped one.
-        let guard = store::lock()?;
-        let now = store::read_state(&name).ok().filter(|now| now.run == run);
-        let runner = gates::process::identity(child.id());
-        let renew = |attempt: &mut Attempt| {
-          attempt.runner = runner;
-          attempt.token = Some(keys::hash_key(&token));
-        };
-        let Some(renamed) = now.and_then(|now| progress::with_attempt(now, &keys::hash_key(&id), renew)) else {
-          // The run or its attempt moved on meanwhile, so the follow-up never starts on work it was not briefed on.
-          gates::process::stop_group(child.id());
-          let _ = child.wait();
-          answered = true;
-          exited_at = Some(gates::process::now_millis());
-          continue;
-        };
-        store::write_state(&name, &renamed)?;
-        if let Some(runner) = gates::process::identity(child.id()) {
-          runners::record_runner(&name, &runner)?;
-        }
-        drop(guard);
-        let mut follow_up = vec![String::from("Your reply did not end with a JSON line saga could read, so resend your review.")];
-        follow_up.extend(agent_context::fence(context)?);
-        follow_up.push(verdict_instruction(&id));
-        follow_up.push(format!("unlock id: {}", id));
-        if let Some(mut released) = child.stdin.take() {
-          let _ = released.write_all(&[RELEASE, format!("{}\n", follow_up.join("\n")).as_bytes()].concat());
-        }
-        exited_at = None;
-        output_ended = false;
-        continue;
-      }
-      let guard = store::lock()?;
-      if let Ok(Unlocked::Applied { receipt, .. }) = keys::unlock_key(&guard, &id, answer) {
-        break receipt;
-      }
-      continue;
-    }
-    if check::past_deadline(started, gates::process::now_millis(), REVIEW_TIMEOUT) {
-      let guard = store::lock()?;
-      if exited_at.is_none() {
-        reap(&guard, &name, &mut child);
-      }
-      if let Ok(Unlocked::Applied { receipt, .. }) = keys::unlock_key(&guard, &id, Answer::Reject(String::from("review timed out"))) {
-        break receipt;
-      }
-      continue;
-    }
-    std::thread::sleep(std::time::Duration::from_millis(50));
+  let job = |k: usize| Reviewing {
+    name: &name,
+    run,
+    attempt: attempt_number,
+    attempt_hash: attempt_hash.clone(),
+    id: ids[k].clone(),
+    reviewer: &reviewers[k],
+    session: sessions[k].clone(),
+    brief: brief(&saga, number, &ids[k], &settled, &fenced),
+    agent: agents[k].clone(),
+    number,
+    goal: &goal,
+    context,
+    counted: counted.clone(),
+    ballot: if listed { Some(k) } else { None },
   };
-
-  let guard = store::lock()?;
-  // The review is over once its outcome lands, so a reviewer still running is stopped, and a drop that waited on the
-  // review finds no runner left when this command finishes it.
-  if exited_at.is_none() {
-    reap(&guard, &name, &mut child);
+  let mut settled_by = None;
+  let mut ended = run_reviewer(&job(0), log, launched)?;
+  for k in 1..reviewers.len() {
+    if matches!(ended, Ended::Settled(_)) {
+      break;
+    }
+    let token = keys::fresh_id()?;
+    let log = Log::begin(&name, &agents[k], number, &goal, Some(&ids[k]), context, counted.clone());
+    let mut launched = launch(&reviewers[k], &sessions[k], &token, &log)?;
+    // The attempt names this reviewer's runner and token under the lock before it is released, as a follow-up does.
+    let guard = store::lock()?;
+    let runner = gates::process::identity(launched.0.id());
+    let renew = |attempt: &mut Attempt| {
+      attempt.runner = runner;
+      attempt.token = Some(keys::hash_key(&token));
+    };
+    let now = store::read_state(&name).ok().filter(|now| now.run == run);
+    let Some(renamed) = now.and_then(|now| progress::with_attempt(now, &attempt_hash, renew)) else {
+      gates::process::stop_group(launched.0.id());
+      let _ = launched.0.wait();
+      drop(guard);
+      agents::drain(launched.3, OUTPUT_GRACE);
+      log.end("cancelled");
+      ended = Ended::Voted;
+      break;
+    };
+    store::write_state(&name, &renamed)?;
+    if let Some(runner) = gates::process::identity(launched.0.id()) {
+      runners::record_runner(&name, &runner)?;
+    }
+    drop(guard);
+    ended = run_reviewer(&job(k), log, launched)?;
   }
+  if let Ended::Settled(receipt) = ended {
+    settled_by = Some(receipt);
+  }
+  let guard = store::lock()?;
+  let receipt = match settled_by {
+    Some(receipt) => receipt,
+    None => settle_ballots(&guard, &name, run, attempt_number, &attempt_hash, &id)?,
+  };
   outcome::acknowledge(&name, &receipt)?;
   drop(guard);
-  // What the reviewer printed on either stream lands within OUTPUT_GRACE before the run reads as ended.
-  agents::drain(readers, OUTPUT_GRACE);
-  log.end(&receipt.answer);
   println!("{}", receipt.outcome);
   // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
   match store::load(&name) {
@@ -277,6 +249,228 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     return Err(String::from(NO_KEY_FOLDER));
   }
   Ok(receipt.waiter)
+}
+
+// One reviewer's run as saga starts it: its key, brief, session and log, and its ballot when the config lists several.
+struct Reviewing<'a> {
+  name: &'a str,
+  run: u64,
+  attempt: usize,
+  attempt_hash: String,
+  id: String,
+  reviewer: &'a str,
+  session: PathBuf,
+  brief: String,
+  agent: String,
+  number: usize,
+  goal: &'a str,
+  context: Option<&'a str>,
+  counted: Option<(String, usize, usize)>,
+  ballot: Option<usize>,
+}
+
+// How one reviewer's run ended: the attempt settled, or its answer recorded on its ballot.
+enum Ended {
+  Settled(Receipt),
+  Voted,
+}
+
+// Releases a launched reviewer with its brief and waits for its answer, by its own unlock or what it printed, asking
+// it once more when its reply holds no verdict line, then stops it and closes its log.
+fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> Result<Ended, String> {
+  use std::io::Write;
+  let (mut child, mut gathered, mut at_end, mut readers) = launched;
+  let mut exited_at: Option<u64> = None;
+  let mut output_ended = false;
+  let mut answered = false;
+  let mut followed = false;
+  if let Some(mut released) = child.stdin.take() {
+    let _ = released.write_all(&[RELEASE, job.brief.as_bytes()].concat());
+  }
+  let started = gates::process::now_millis();
+  let ended = loop {
+    let exited = exited_at.is_none() && gates::process::exited_unreaped(child.id());
+    let Ok(now) = store::read_state(job.name) else { return Err(String::from("the result was lost to a restart")) };
+    if now.run != job.run {
+      return Err(String::from("the result was lost to a restart"));
+    }
+    if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == job.attempt) {
+      break Ended::Settled(found.clone());
+    }
+    if job.ballot.is_some_and(|k| vote_of(&now, &job.attempt_hash, k).is_some()) {
+      break Ended::Voted;
+    }
+    // The exited reviewer stays unreaped until its group is stopped, so its id cannot pass to another process first.
+    if exited {
+      reap(&store::lock()?, job.name, &mut child);
+      exited_at = Some(gates::process::now_millis());
+    }
+
+    // A reviewer that exited without unlocking answers through what it printed, which saga presents with the id it holds
+    // once the output ends or OUTPUT_GRACE passes.
+    output_ended = output_ended || at_end.try_recv().is_ok();
+    let drained = output_ended || exited_at.is_some_and(|at| check::past_deadline(at, gates::process::now_millis(), OUTPUT_GRACE));
+    if !answered && exited_at.is_some() && drained {
+      answered = true;
+      let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
+      let answer = printed_answer(&output, &job.id);
+      // A reply with no verdict line goes back once to the same reviewer, whose resumed thread still holds the review.
+      if !followed && matches!(&answer, Answer::Escalate(reason) if reason == NO_ANSWER) {
+        followed = true;
+        answered = false;
+        agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
+        log.end("no verdict");
+        log = Log::begin(job.name, &job.agent, job.number, job.goal, Some(&job.id), job.context, job.counted.clone());
+        let token = keys::fresh_id()?;
+        (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &token, &log)?;
+        // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
+        // supervisor dies stops the live run rather than the reaped one.
+        let guard = store::lock()?;
+        let now = store::read_state(job.name).ok().filter(|now| now.run == job.run);
+        let runner = gates::process::identity(child.id());
+        let renew = |attempt: &mut Attempt| {
+          attempt.runner = runner;
+          attempt.token = Some(keys::hash_key(&token));
+        };
+        let Some(renamed) = now.and_then(|now| progress::with_attempt(now, &job.attempt_hash, renew)) else {
+          // The run or its attempt moved on meanwhile, so the follow-up never starts on work it was not briefed on.
+          gates::process::stop_group(child.id());
+          let _ = child.wait();
+          answered = true;
+          exited_at = Some(gates::process::now_millis());
+          continue;
+        };
+        store::write_state(job.name, &renamed)?;
+        if let Some(runner) = gates::process::identity(child.id()) {
+          runners::record_runner(job.name, &runner)?;
+        }
+        drop(guard);
+        let mut follow_up = vec![String::from("Your reply did not end with a JSON line saga could read, so resend your review.")];
+        follow_up.extend(agent_context::fence(job.context)?);
+        follow_up.push(verdict_instruction(&job.id));
+        follow_up.push(format!("unlock id: {}", job.id));
+        if let Some(mut released) = child.stdin.take() {
+          let _ = released.write_all(&[RELEASE, format!("{}\n", follow_up.join("\n")).as_bytes()].concat());
+        }
+        exited_at = None;
+        output_ended = false;
+        continue;
+      }
+      if let Some(ended) = present_answer(&job.id, answer)? {
+        break ended;
+      }
+      continue;
+    }
+    if check::past_deadline(started, gates::process::now_millis(), REVIEW_TIMEOUT) {
+      if exited_at.is_none() {
+        reap(&store::lock()?, job.name, &mut child);
+        exited_at = Some(gates::process::now_millis());
+      }
+      if let Some(ended) = present_answer(&job.id, Answer::Reject(String::from("review timed out")))? {
+        break ended;
+      }
+      continue;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+  };
+  // The review is over once its outcome lands, so a reviewer still running is stopped.
+  if exited_at.is_none() {
+    reap(&store::lock()?, job.name, &mut child);
+  }
+  // What the reviewer printed on either stream lands within OUTPUT_GRACE before the run reads as ended.
+  agents::drain(readers, OUTPUT_GRACE);
+  let outcome = match &ended {
+    Ended::Settled(receipt) => receipt.answer.clone(),
+    Ended::Voted => {
+      let now = store::read_state(job.name).ok();
+      let vote = now.and_then(|now| job.ballot.and_then(|k| vote_of(&now, &job.attempt_hash, k)));
+      String::from(match vote.map(|vote| decode_answer(&vote)) {
+        Some(Answer::Approve) => "approved",
+        Some(Answer::Reject(_)) => "rejected",
+        _ => "escalated",
+      })
+    }
+  };
+  log.end(&outcome);
+  Ok(ended)
+}
+
+// Presents an answer under the lock, as the attempt's settling or as a reviewer's recorded ballot.
+fn present_answer(id: &str, answer: Answer) -> Result<Option<Ended>, String> {
+  let guard = store::lock()?;
+  Ok(match keys::unlock_key(&guard, id, answer) {
+    Ok(Unlocked::Applied { receipt, .. }) => Some(Ended::Settled(receipt)),
+    Ok(Unlocked::Recorded) => Some(Ended::Voted),
+    _ => None,
+  })
+}
+
+// The answer recorded on ballot `k` of the attempt `hash`, none until that reviewer answered.
+fn vote_of(state: &State, hash: &str, k: usize) -> Option<String> {
+  let attempt = progress::all_attempts(state).into_iter().find(|attempt| attempt.hash == hash)?;
+  attempt.ballots.get(k)?.answer.clone()
+}
+
+// Settles the attempt with every ballot's combined answer, presented with the attempt's own key.
+fn settle_ballots(guard: &fs::File, name: &str, run: u64, number: usize, hash: &str, id: &str) -> Result<Receipt, String> {
+  let now = store::read_state(name)?;
+  if now.run != run {
+    return Err(String::from("the result was lost to a restart"));
+  }
+  if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == number) {
+    return Ok(found.clone());
+  }
+  let Some(attempt) = progress::all_attempts(&now).into_iter().find(|attempt| attempt.hash == hash) else {
+    return Err(String::from("the result was lost to a restart"));
+  };
+  let answers: Vec<Answer> = attempt.ballots.iter().map(|ballot| ballot.answer.as_deref().map_or_else(|| Answer::Escalate(String::from(NO_ANSWER)), decode_answer)).collect();
+  match keys::unlock_key(guard, id, combine(&answers)) {
+    Ok(Unlocked::Applied { receipt, .. }) => Ok(receipt),
+    _ => Err(String::from("the combined review opened no gate")),
+  }
+}
+
+// Every reviewer's answer as one: any escalation holds, else any rejection rejects with every finding tagged by its
+// reviewer and numbered across the list, else all approved.
+pub(crate) fn combine(answers: &[Answer]) -> Answer {
+  let tagged = |k: usize, text: &str| format!("[{}] {}", k + 1, text);
+  let escalation = |(k, answer): (usize, &Answer)| match answer {
+    Answer::Escalate(reason) => Some(tagged(k, reason)),
+    _ => None,
+  };
+  let escalations: Vec<String> = answers.iter().enumerate().filter_map(escalation).collect();
+  if !escalations.is_empty() {
+    return Answer::Escalate(escalations.join("; "));
+  }
+  let mut findings = Vec::new();
+  for (k, answer) in answers.iter().enumerate() {
+    if let Answer::Reject(text) = answer {
+      findings.extend(progress::split_findings(text).into_iter().map(|finding| tagged(k, &finding.text)));
+    }
+  }
+  if findings.is_empty() {
+    return Answer::Approve;
+  }
+  Answer::Reject(findings.iter().enumerate().map(|(index, finding)| format!("{}. {}", index + 1, finding)).collect::<Vec<String>>().join("\n"))
+}
+
+// An answer as one ballot string, its kind on the first line and its text after.
+pub(crate) fn encode_answer(answer: &Answer) -> String {
+  match answer {
+    Answer::Approve => String::from("approve"),
+    Answer::Reject(text) => format!("reject\n{}", text),
+    Answer::Escalate(reason) => format!("escalate\n{}", reason),
+    Answer::SendBack => String::from("send-back"),
+  }
+}
+
+fn decode_answer(text: &str) -> Answer {
+  let (kind, rest) = text.split_once('\n').unwrap_or((text, ""));
+  match kind {
+    "approve" => Answer::Approve,
+    "reject" => Answer::Reject(rest.to_string()),
+    _ => Answer::Escalate(rest.to_string()),
+  }
 }
 
 // The one JSON line a reviewer ends its reply with, every key but `verdict` and `id` read only for its own verdict.
@@ -344,9 +538,17 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Re
   if let Some(unknown) = tools.keys().find(|key| !SAGA_KEYS.contains(&key.as_str())) {
     return Err(unreadable(&format!("saga.{} is not a saga setting", unknown)));
   }
+  if let Some(serde_json::Value::Array(listed)) = tools.get("agent_review") {
+    let blank = |item: &serde_json::Value| item.as_str().is_none_or(|command| command.trim().is_empty());
+    if listed.is_empty() || listed.iter().any(blank) {
+      return Err(unreadable("saga.agent_review must name at least one command"));
+    }
+  }
   for key in ["agent_review", "issues"] {
-    if let Some(construct) = tools.get(key).and_then(serde_json::Value::as_str).and_then(unpinnable) {
-      return Err(unreadable(&format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct)));
+    for command in commands_of(tools.get(key)) {
+      if let Some(construct) = unpinnable(&command) {
+        return Err(unreadable(&format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct)));
+      }
     }
   }
   features::refuse_unknown(path, tools)?;
@@ -360,7 +562,11 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Re
 pub(crate) fn reviewer_command() -> String {
   let path = Path::new("tools.config.json");
   match tools_config_of(path, &fs::read_to_string(path)) {
-    Ok(Some(tools)) => tools.get("agent_review").and_then(|reviewer| reviewer.as_str()).unwrap_or_default().to_string(),
+    Ok(Some(tools)) => match tools.get("agent_review") {
+      Some(serde_json::Value::String(command)) => command.clone(),
+      Some(listed @ serde_json::Value::Array(_)) => listed.to_string(),
+      _ => String::new(),
+    },
     _ => String::new(),
   }
 }
@@ -378,7 +584,7 @@ pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>)
 // name swapped for the copy in `copies` of the bytes hashed, none when no copy folder is given.
 pub(crate) struct ConfigPin {
   pub(crate) fingerprint: String,
-  pub(crate) review: Option<String>,
+  pub(crate) review: Option<Vec<String>>,
   pub(crate) issues: Option<String>,
 }
 
@@ -390,11 +596,17 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
     // Only the reviewer decides a pass, so `round_cap` and every other key stay free to edit.
     Ok(Some(tools)) => {
       let reviewer = tools.get("agent_review").map(|reviewer| reviewer.to_string()).unwrap_or_default();
-      let command = tools.get("agent_review").and_then(|reviewer| reviewer.as_str()).unwrap_or_default();
       let mut fields = vec![String::from("saga"), reviewer];
-      let pinned = pin_command(command, copies);
-      fields.extend(pinned.fields);
-      review = pinned.run;
+      let mut runs = Some(Vec::new());
+      for command in commands_of(tools.get("agent_review")) {
+        let pinned = pin_command(&command, copies);
+        fields.extend(pinned.fields);
+        runs = runs.zip(pinned.run).map(|(mut runs, run)| {
+          runs.push(run);
+          runs
+        });
+      }
+      review = runs;
       // The window runs the backlog command outside any agent's sandbox, so it is pinned once set; absent, it adds no
       // field, so a project without one keeps the pin it had.
       if let Some(setting) = tools.get("issues") {
@@ -573,17 +785,34 @@ pub(crate) fn refuse_changed_config(state: &State) -> Result<(), String> {
   Err(String::from(CONFIG_CHANGED))
 }
 
+// The commands a setting names: a string's one command, or each string of a list, which `tools_config_of` already checked.
+fn commands_of(setting: Option<&serde_json::Value>) -> Vec<String> {
+  match setting {
+    Some(serde_json::Value::String(command)) => vec![command.clone()],
+    Some(serde_json::Value::Array(listed)) => listed.iter().filter_map(serde_json::Value::as_str).map(String::from).collect(),
+    _ => Vec::new(),
+  }
+}
+
 pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> Result<String, String> {
   let unset = format!("no agent review set: run saga init or add saga.agent_review to {}", path.display());
   let Some(tools) = tools_config_of(path, read)? else { return Err(unset) };
   let Some(reviewer) = tools.get("agent_review") else { return Err(unset) };
+  if reviewer.is_array() {
+    return Ok(reviewer.to_string());
+  }
   let Some(reviewer) = reviewer.as_str() else {
-    return Err(format!("cannot read {}: saga.agent_review is not a string", path.display()));
+    return Err(format!("cannot read {}: saga.agent_review is neither a string nor a list", path.display()));
   };
   if reviewer.trim().is_empty() {
     return Err(unset);
   }
   Ok(reviewer.to_string())
+}
+
+// Whether the tools config lists its reviewers, so each is tagged, keeps its own session and is logged by its place.
+fn listed_reviewers(path: &Path, read: &std::io::Result<String>) -> Result<bool, String> {
+  Ok(tools_config_of(path, read)?.is_some_and(|tools| tools.get("agent_review").is_some_and(serde_json::Value::is_array)))
 }
 
 // The failing advance that holds a step: the tools config's `saga.round_cap`, a whole number of at least 1, else
@@ -694,8 +923,12 @@ pub(crate) fn session_folder(name: &str) -> Option<PathBuf> {
 // The saga's reviewer session folder, created when missing, as an absolute path the reviewer reads wherever it runs.
 pub(crate) fn review_folder(name: &str) -> Result<PathBuf, String> {
   let folder = session_folder(name).ok_or(String::from("no folder for the reviewer session: set XDG_STATE_HOME or HOME"))?;
-  fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
-  Ok(folder)
+  create_folder(&folder)
+}
+
+fn create_folder(folder: &Path) -> Result<PathBuf, String> {
+  fs::create_dir_all(folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
+  Ok(folder.to_path_buf())
 }
 
 // The first construct in a command that runs code the pin never reads, none when every part runs a project script, as its
