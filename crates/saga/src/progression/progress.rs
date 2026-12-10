@@ -153,50 +153,25 @@ pub(crate) fn settle(saga: &Saga, stored: State) -> Result<State, String> {
 // work, which stay unaccepted in the state for the next command to refuse.
 pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> Result<State, String> {
   let list = actives(&stored);
-  for active in &list {
-    if !saga.entries.iter().any(|found| found.id == active.entry) {
-      return Err(format!("{} no longer holds the active entry {}; restore it", stored.saga, active.entry));
-    }
+  if let Some(problem) = list.iter().find_map(|active| missing_active(saga, &stored, active)) {
+    return Err(problem);
   }
-
-  // A held chapter stands in an entry worked past, or in an active or paused entry before its next chapter.
-  for held in &stored.held {
-    let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
-      return Err(format!("{} no longer holds the held entry {}; restore it", stored.saga, held.id));
-    };
-    let before_active = list.iter().chain(stored.paused.iter()).any(|active| active.entry == held.id && held.inner < active.inner);
-    if !(is_worked_past(&stored, &held.id) || before_active) || held.inner >= saga.entries[entry].count {
-      return Err(format!("the held step {} of entry {} no longer stands in worked-past work in {}; restore it", held.inner + 1, held.id, stored.saga));
-    }
+  if let Some(problem) = stored.held.iter().find_map(|held| held_break(saga, &stored, held)) {
+    return Err(problem);
   }
 
   // Each worked-past entry still holds the chapters that passed, or reopens for chapters appended to it.
   for (position, passed) in stored.passed.iter().enumerate() {
-    let Some(entry) = saga.entries.iter().position(|found| found.id == passed.id) else {
-      return Err(format!("{} no longer holds the passed entry {}; restore it in {}", stored.saga, passed.id, stored.saga));
-    };
-    let count = saga.entries[entry].count;
-    let now = pin::step_pins(saga, entry, count.min(passed.pins.len()));
-    if now == passed.pins && count == passed.pins.len() {
-      continue;
+    match passed_break(saga, &stored, passed) {
+      Passing::Kept => continue,
+      Passing::Changed(_) if deciding.is_some_and(|id| id != passed.id) => continue,
+      Passing::Changed(problem) => return Err(problem),
+      Passing::Appended(entry) => return reopen(saga, &stored, position, entry, deciding),
     }
-    let appended = count > passed.pins.len() && now == passed.pins;
-    if !appended && deciding.is_some_and(|id| id != passed.id) {
-      continue;
-    }
-    if !appended {
-      let changed = (0..passed.pins.len()).find(|&inner| now.get(inner) != passed.pins.get(inner)).unwrap_or(now.len());
-      let number = saga.entries[entry].first + changed + 1;
-      return Err(format!("step {} of the passed entry {} changed in {}; restore it", number, passed.id, stored.saga));
-    }
-    return reopen(saga, &stored, position, entry, deciding);
   }
 
-  for (place, entry) in saga.entries.iter().enumerate() {
-    let refused = entry.written && !is_dropped(&stored, &entry.id) && entry.needs.iter().any(|need| is_dropped(&stored, need));
-    if let Some(problem) = unmet(saga, &stored, place).filter(|_| refused) {
-      return Err(problem);
-    }
+  if let Some(problem) = (0..saga.entries.len()).find_map(|place| dropped_need(saga, &stored, place)) {
+    return Err(problem);
   }
 
   // An entry opened before its chapter's hold stopped it goes back to waiting, untouched, as the hold now requires.
@@ -209,44 +184,12 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return settle_for(saga, open_next(saga, with_actives(stored, kept)), deciding);
   }
 
-  for (place, entry) in saga.entries.iter().enumerate() {
-    let open = is_worked_past(&stored, &entry.id) || is_active(&stored, &entry.id);
-    // Written needs cannot hide untouched work inserted before an entry already opened. Entries already being
-    // worked, or set aside for the user, keep the parallel and held-work scheduling they opened under.
-    if open && entry.written && !entry.needs.is_empty() {
-      let skipped: Vec<&str> = saga.entries[..place]
-        .iter()
-        .filter(|earlier| !is_worked_past(&stored, &earlier.id) && !is_active(&stored, &earlier.id) && !is_paused(&stored, &earlier.id) && !is_dropped(&stored, &earlier.id))
-        .map(|earlier| earlier.id.as_str())
-        .collect();
-      if !skipped.is_empty() {
-        return Err(format!(
-          "entry {} needs {}, but opens ahead of earlier unfinished entries {}; put it after their work",
-          entry.id,
-          entry.needs.join(", "),
-          skipped.join(", ")
-        ));
-      }
-    }
-    let Some(problem) = unmet(saga, &stored, place).filter(|_| open) else { continue };
-    // An implicit need is only the file's order, so a passed entry put after unfinished work is a reorder to undo.
-    let reordered = !entry.written && is_worked_past(&stored, &entry.id);
-    let unfinished = entry.needs.iter().filter_map(|need| kept_need(saga, &stored, need)).find(|need| !is_worked_past(&stored, need));
-    if let Some(after) = unfinished.filter(|_| reordered) {
-      let moved = &entry.id;
-      return Err(format!("entry {moved} passed but {} now puts it after {after}, which is not done; put {moved} back before {after} in the file", stored.saga));
-    }
+  if let Some(problem) = (0..saga.entries.len()).find_map(|place| open_break(saga, &stored, place)) {
     return Err(problem);
   }
-
-  for active in list.iter().filter(|active| deciding.is_none_or(|id| id == active.entry)) {
-    let entry = saga.entries.iter().position(|found| found.id == active.entry).unwrap_or_default();
-    if active.inner >= saga.entries[entry].count {
-      return Err(format!("{} now ends before step {}", stored.saga, saga.entries[entry].first + active.inner + 1));
-    }
-    if active.worked != pin::fingerprint(saga, entry, active.inner + 1) {
-      return Err(format!("the active entry {} changed at or before its active step in {}; restore it", active.entry, stored.saga));
-    }
+  let deciding_on = |active: &&Active| deciding.is_none_or(|id| id == active.entry);
+  if let Some(problem) = list.iter().filter(deciding_on).find_map(|active| active_break(saga, &stored, active)) {
+    return Err(problem);
   }
 
   if stored.waiting {
@@ -269,6 +212,110 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return Ok(state);
   };
   Ok(with_primary(saga, stored, Some(first)))
+}
+
+// Every refusal `settle` would give for the file as it stands, one per broken entry rather than the first alone, so
+// `saga lint` names each break a hand edit made, through the same checks every command runs.
+pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
+  let list = actives(stored);
+  let mut found: Vec<String> = list.iter().filter_map(|active| missing_active(saga, stored, active)).collect();
+  found.extend(stored.held.iter().filter_map(|held| held_break(saga, stored, held)));
+  for (position, passed) in stored.passed.iter().enumerate() {
+    match passed_break(saga, stored, passed) {
+      Passing::Kept => {}
+      Passing::Changed(problem) => found.push(problem),
+      Passing::Appended(entry) => found.extend(reopen(saga, stored, position, entry, None).err()),
+    }
+  }
+  found.extend((0..saga.entries.len()).filter_map(|place| dropped_need(saga, stored, place)));
+  found.extend((0..saga.entries.len()).filter_map(|place| open_break(saga, stored, place)));
+  found.extend(list.iter().filter_map(|active| active_break(saga, stored, active)));
+  found
+}
+
+// How a worked-past entry stands against the file: as it passed, edited, or grown by chapters appended to it.
+enum Passing {
+  Kept,
+  Changed(String),
+  Appended(usize),
+}
+
+fn missing_active(saga: &Saga, stored: &State, active: &Active) -> Option<String> {
+  let gone = !saga.entries.iter().any(|found| found.id == active.entry);
+  gone.then(|| format!("{} no longer holds the active entry {}; restore it", stored.saga, active.entry))
+}
+
+// A held chapter stands in an entry worked past, or in an active or paused entry before its next chapter.
+fn held_break(saga: &Saga, stored: &State, held: &Held) -> Option<String> {
+  let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
+    return Some(format!("{} no longer holds the held entry {}; restore it", stored.saga, held.id));
+  };
+  let before_active = actives(stored).iter().chain(stored.paused.iter()).any(|active| active.entry == held.id && held.inner < active.inner);
+  let stands = (is_worked_past(stored, &held.id) || before_active) && held.inner < saga.entries[entry].count;
+  (!stands).then(|| format!("the held step {} of entry {} no longer stands in worked-past work in {}; restore it", held.inner + 1, held.id, stored.saga))
+}
+
+fn passed_break(saga: &Saga, stored: &State, passed: &Passed) -> Passing {
+  let Some(entry) = saga.entries.iter().position(|found| found.id == passed.id) else {
+    return Passing::Changed(format!("{} no longer holds the passed entry {}; restore it in {}", stored.saga, passed.id, stored.saga));
+  };
+  let count = saga.entries[entry].count;
+  let now = pin::step_pins(saga, entry, count.min(passed.pins.len()));
+  if now == passed.pins && count == passed.pins.len() {
+    return Passing::Kept;
+  }
+  if count > passed.pins.len() && now == passed.pins {
+    return Passing::Appended(entry);
+  }
+  let changed = (0..passed.pins.len()).find(|&inner| now.get(inner) != passed.pins.get(inner)).unwrap_or(now.len());
+  let number = saga.entries[entry].first + changed + 1;
+  Passing::Changed(format!("step {} of the passed entry {} changed in {}; restore it", number, passed.id, stored.saga))
+}
+
+fn dropped_need(saga: &Saga, stored: &State, place: usize) -> Option<String> {
+  let entry = &saga.entries[place];
+  let refused = entry.written && !is_dropped(stored, &entry.id) && entry.needs.iter().any(|need| is_dropped(stored, need));
+  unmet(saga, stored, place).filter(|_| refused)
+}
+
+fn open_break(saga: &Saga, stored: &State, place: usize) -> Option<String> {
+  let entry = &saga.entries[place];
+  let open = is_worked_past(stored, &entry.id) || is_active(stored, &entry.id);
+  // Written needs cannot hide untouched work inserted before an entry already opened. Entries already being
+  // worked, or set aside for the user, keep the parallel and held-work scheduling they opened under.
+  if open && entry.written && !entry.needs.is_empty() {
+    let skipped: Vec<&str> = saga.entries[..place]
+      .iter()
+      .filter(|earlier| !is_worked_past(stored, &earlier.id) && !is_active(stored, &earlier.id) && !is_paused(stored, &earlier.id) && !is_dropped(stored, &earlier.id))
+      .map(|earlier| earlier.id.as_str())
+      .collect();
+    if !skipped.is_empty() {
+      return Some(format!(
+        "entry {} needs {}, but opens ahead of earlier unfinished entries {}; put it after their work",
+        entry.id,
+        entry.needs.join(", "),
+        skipped.join(", ")
+      ));
+    }
+  }
+  let problem = unmet(saga, stored, place).filter(|_| open)?;
+  // An implicit need is only the file's order, so a passed entry put after unfinished work is a reorder to undo.
+  let reordered = !entry.written && is_worked_past(stored, &entry.id);
+  let unfinished = entry.needs.iter().filter_map(|need| kept_need(saga, stored, need)).find(|need| !is_worked_past(stored, need));
+  if let Some(after) = unfinished.filter(|_| reordered) {
+    let moved = &entry.id;
+    return Some(format!("entry {moved} passed but {} now puts it after {after}, which is not done; put {moved} back before {after} in the file", stored.saga));
+  }
+  Some(problem)
+}
+
+fn active_break(saga: &Saga, stored: &State, active: &Active) -> Option<String> {
+  let entry = saga.entries.iter().position(|found| found.id == active.entry)?;
+  if active.inner >= saga.entries[entry].count {
+    return Some(format!("{} now ends before step {}", stored.saga, saga.entries[entry].first + active.inner + 1));
+  }
+  let changed = active.worked != pin::fingerprint(saga, entry, active.inner + 1);
+  changed.then(|| format!("the active entry {} changed at or before its active step in {}; restore it", active.entry, stored.saga))
 }
 
 // Reopens the worked-past entry at `position` for the chapters appended to it, unless an entry that cannot start over

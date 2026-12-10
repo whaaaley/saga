@@ -2147,6 +2147,18 @@ check = { gate = "agent_review" }
   }
 
   #[test]
+  fn lint_leaves_a_cut_off_drop_for_the_next_command() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.saga(&["start", "plan"]);
+    cut_drop(&project, ".saga/state");
+
+    project.command(&["lint", "plan"]).output().unwrap();
+
+    assert!(fs::read_to_string(&records(&project)[0]).unwrap().contains("done = false"));
+  }
+
+  #[test]
   fn a_drop_cut_off_after_its_state_is_removed_finishes_at_the_next_command() {
     let project = Project::new();
     project.write("sagas/plan.toml", PLANNING);
@@ -5254,6 +5266,18 @@ mod registry {
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(fs::read(registry(&project)).unwrap(), format!("{}\0", absolute(&project)).into_bytes());
+  }
+
+  #[test]
+  fn lint_adds_no_project_to_the_registry() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+    fs::remove_file(registry(&project)).unwrap();
+
+    project.command(&["lint", "one"]).output().unwrap();
+
+    assert!(!registry(&project).exists());
   }
 
   #[test]
@@ -9717,6 +9741,53 @@ mod lint {
     assert_eq!(linted.code, 0, "{}", linted.stdout);
     assert!(!project.root.join("ran").exists());
     assert_eq!(project.read(".saga/state/one.toml"), state);
+  }
+
+  const THREE: &str = "version = 1\nname = \"Three\"\n\n[[step]]\nid = \"a\"\ngoal = \"First\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"b\"\ngoal = \"Second\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"c\"\ngoal = \"Third\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n";
+
+  // The refusal any command gives for the file as it stands, read before anything writes the accept request.
+  fn refusal(project: &Project) -> String {
+    let run = project.saga(&["current", "--saga", "three"]);
+    assert_eq!(run.code, 2, "{}", run.text);
+    String::from(run.text.lines().next().unwrap().trim_start_matches("saga: "))
+  }
+
+  #[test]
+  fn an_edit_breaking_a_need_prints_the_refusal_any_command_gives_and_exits_2() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE);
+    project.saga(&["start", "three"]);
+    project.saga(&["advance", "--saga", "three"]);
+    let added = "[[step]]\nid = \"x\"\ngoal = \"Added\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"b\"\nneeds = [\"x\"]";
+    project.write("sagas/three.toml", &THREE.replacen("[[step]]\nid = \"b\"", added, 1));
+    let state = project.read(".saga/state/three.toml");
+    let requests = project.key_files();
+
+    let linted = lint(&project, &["three"]);
+
+    assert_eq!(linted.code, 2, "{}{}", linted.stdout, linted.stderr);
+    assert_eq!(project.read(".saga/state/three.toml"), state);
+    assert_eq!(project.key_files(), requests);
+    assert!(linted.stdout.starts_with(&format!("error: {}\n", refusal(&project))), "{}", linted.stdout);
+  }
+
+  #[test]
+  fn an_edit_breaking_two_entries_names_both() {
+    let project = Project::new();
+    project.write("sagas/three.toml", THREE);
+    project.saga(&["start", "three"]);
+    project.saga(&["advance", "--saga", "three"]);
+    project.saga(&["advance", "--saga", "three"]);
+    let added = "[[step]]\nid = \"x\"\ngoal = \"Added\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"c\"\nneeds = [\"x\"]";
+    project.write("sagas/three.toml", &THREE.replace("goal = \"First\"", "goal = \"First, reworded\"").replacen("[[step]]\nid = \"c\"", added, 1));
+
+    let linted = lint(&project, &["three"]);
+
+    assert_eq!(linted.code, 2, "{}{}", linted.stdout, linted.stderr);
+    let errors: Vec<&str> = linted.stdout.lines().filter(|line| line.starts_with("error: ")).collect();
+    assert_eq!(errors.len(), 2, "{}", linted.stdout);
+    assert!(errors.iter().any(|line| line.starts_with("error: step 1 of the passed entry a changed in ")), "{}", linted.stdout);
+    assert!(errors.contains(&"error: entry c needs x, but opens ahead of earlier unfinished entries x; put it after their work"), "{}", linted.stdout);
   }
 
   #[test]

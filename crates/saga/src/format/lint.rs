@@ -3,6 +3,7 @@ use crate::commands::status;
 use crate::format::include;
 use crate::format::saga::Check;
 use crate::output::print;
+use crate::progression::progress;
 use crate::state::store;
 
 // Warns on each check an empty or untouched file would pass, exiting 1 when any does, leaving out the steps a run of
@@ -11,6 +12,9 @@ pub(crate) fn lint(name: &str) -> Outcome {
   let path = include::resolve_saga(name)?;
   let saga = include::read_saga(&path)?;
   // The state is settled against the file as every command reads it, so a step appended since is not yet passed.
+  // The state is read unsettled for its breaks, since settling refuses at the first, and settled for its passed steps.
+  let stored = store::read_state(&include::stem(&path)).ok().filter(|stored| stored.saga == path);
+  let errors = stored.as_ref().map(|stored| progress::breaks(&saga, stored)).unwrap_or_default();
   let passed = match store::load(&include::stem(&path)) {
     Ok((_, state)) if state.saga == path => status::passed_places(&saga, &state),
     _ => Vec::new(),
@@ -27,7 +31,15 @@ pub(crate) fn lint(name: &str) -> Outcome {
       }
     }
   }
-  let code = if warnings.is_empty() { 0 } else { 1 };
+  // A broken file stops the saga while a weak check only invites a weak pass, so a break outranks a warning.
+  let code = if !errors.is_empty() {
+    2
+  } else if warnings.is_empty() {
+    0
+  } else {
+    1
+  };
+  warnings.extend(errors.into_iter().map(|error| format!("error: {}", error)));
   // A newline in a path would split a warning, which is one line.
   let mut warnings: Vec<String> = warnings.into_iter().map(|warning| warning.replace('\n', " ")).collect();
   warnings.extend(print::hint_lines("saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it", &[]));
