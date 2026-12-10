@@ -8,7 +8,6 @@ pub(crate) enum Label {
   Active,
   Locked,
   Held,
-  Superseded,
   // A step of a chapter the user dropped, its goal carrying the note `(dropped: <reason>)`.
   Dropped,
   // An entry waiting on held chapters it needs, its goal carrying the note `needs <m>, <k>`.
@@ -348,9 +347,6 @@ pub(crate) fn chapter_heading(line: &str) -> Option<(usize, String)> {
 
 pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
   let rest = line.strip_prefix("  ")?;
-  if let Some(rest) = rest.strip_prefix("superseded ") {
-    return parse_superseded(rest);
-  }
   if let Some(rest) = rest.strip_prefix("dropped ") {
     let (number, written) = rest.split_once(". ")?;
     let (goal, _) = written.rsplit_once(" (")?;
@@ -408,14 +404,6 @@ pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usi
     running: false,
     tokens: None,
   })
-}
-
-// A superseded line ends ` (by <m>)`, which the window shows as the note `replaced by <m>`.
-pub(crate) fn parse_superseded(rest: &str) -> Option<ChapterLine> {
-  let (number, written) = rest.split_once(". ")?;
-  let (goal, by) = written.rsplit_once(" (by ")?;
-  let by = by.strip_suffix(')')?;
-  chapter_line(Label::Superseded, number, format!("{}  replaced by {}", goal, by), 1)
 }
 
 // A blocked line ends ` (needs <m>, <k>)`, which the window shows as the note `needs <m>, <k>`.

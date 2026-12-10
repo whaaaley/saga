@@ -45,7 +45,6 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
     Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Failed) => glyph(WARNING_PATH, rgb(RED).into()).into_any_element(),
     Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Asked) => glyph(UNCHECKED_PATH, rgb(AMBER).into()).into_any_element(),
     Label::Held => glyph(HELD_PATH, rgb(AMBER).into()).into_any_element(),
-    Label::Superseded => glyph(HELD_PATH, locked()).into_any_element(),
     Label::Dropped => glyph(HELD_PATH, rgb(TEXT).into()).into_any_element(),
     Label::Blocked => glyph(LOCK_PATH, locked()).into_any_element(),
     Label::Active => spinner(),
@@ -74,7 +73,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
     Label::Held if failed => (rgb(RED).into(), rgb(RED).into()),
     Label::Held if explained => (rgb(TEXT).into(), rgb(TEXT).into()),
     Label::Held => (rgb(AMBER).into(), rgb(AMBER).into()),
-    Label::Superseded | Label::Blocked => (locked(), locked()),
+    Label::Blocked => (locked(), locked()),
     Label::Dropped => (rgb(TEXT).into(), rgb(TEXT).into()),
   };
   let mut text = div().flex_1().min_w(px(0.)).text_color(goal).child(chapter.goal.clone());
@@ -346,10 +345,9 @@ mod tests {
   }
 
   #[test]
-  fn a_passed_held_locked_or_superseded_row_is_not_highlighted() {
+  fn a_passed_held_or_locked_row_is_not_highlighted() {
     assert!(!highlighted(&Label::Passed));
     assert!(!highlighted(&Label::Held));
     assert!(!highlighted(&Label::Locked));
-    assert!(!highlighted(&Label::Superseded));
   }
 }

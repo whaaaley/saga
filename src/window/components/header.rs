@@ -16,7 +16,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       (true, _) => bar.bg(rgb(GREEN)).into_any_element(),
       (false, Label::Passed) => bar.bg(rgb(BLUE)).into_any_element(),
       (false, Label::Held) => bar.bg(rgb(AMBER)).into_any_element(),
-      (false, Label::Locked | Label::Superseded | Label::Blocked | Label::Dropped) => bar.bg(rgb(LINE)).into_any_element(),
+      (false, Label::Locked | Label::Blocked | Label::Dropped) => bar.bg(rgb(LINE)).into_any_element(),
       (false, Label::Active) => bar.bg(mix(PULSE_LOW, BLUE, animation::pulse_level(animation::animation_step()))).into_any_element(),
     }
   };
