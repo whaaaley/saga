@@ -323,7 +323,7 @@ pub(crate) fn tools_config(path: &Path) -> Result<Option<serde_json::Map<String,
 
 // The `saga` object of one read of the tools config, so what is checked and what is used come from the same bytes.
 // Every key the tools config's `saga` object may hold, so any other is refused rather than ignored.
-const SAGA_KEYS: [&str; 4] = ["agent_review", "agent_build", "round_cap", "features"];
+const SAGA_KEYS: [&str; 5] = ["agent_review", "agent_build", "round_cap", "features", "issues"];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
   let text = match read {
@@ -367,6 +367,12 @@ pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>)
       let command = tools.get("agent_review").and_then(|reviewer| reviewer.as_str()).unwrap_or_default();
       let mut fields = vec![String::from("saga"), reviewer];
       fields.extend(script_fields(command));
+      // The window runs the backlog command outside any agent's sandbox, so it is pinned once set; absent, it adds no
+      // field, so a project without one keeps the pin it had.
+      if let Some(issues) = tools.get("issues") {
+        fields.push(String::from("issues"));
+        fields.push(issues.to_string());
+      }
       fields
     }
     Ok(None) => vec![String::from("none")],

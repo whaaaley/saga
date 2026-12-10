@@ -6122,12 +6122,13 @@ mod other_tools {
   // Every spawn the CLI makes, each written out whole: `sh` running the reviewer, the builder or a check's `run`, the
   // command the user wrote, as its `$1`, and saga's own two executables, so any other program or argument no longer
   // matches.
-  const SPAWNS: [&str; 5] = [
+  const SPAWNS: [&str; 6] = [
     "  let mut command = Command::new(\"sh\");\n  command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\"\").as_str(), \"sh\", reviewer])",
     "  let mut command = Command::new(\"sh\");\n  let build_dir = format!(\"{}/\", folder.display());\n  command.args([\"-c\", blocked.as_str(), \"sh\", builder])",
     "  let mut command = Command::new(\"sh\");\n  command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\" < /dev/null\").as_str(), \"sh\", run])",
     "  let mut found = Vec::new();\n  if let Ok(executable) = std::env::current_exe() {\n    found.push(executable.with_file_name(\"saga-window\"));\n  }\n  found.push(PathBuf::from(\"saga-window\"));\n  for program in found {\n    if let Ok(status) = Command::new(program)",
     "    let Ok(program) = std::env::current_exe() else { return };\n    let _ = Command::new(program)",
+    "  let mut command = Command::new(\"sh\");\n  command.args([\"-c\", issues])",
   ];
 
   // Whether every spawn in `text` is one of SPAWNS, reaching `Command` under no other name.
@@ -6138,7 +6139,7 @@ mod other_tools {
 
   #[test]
   fn a_spawn_of_a_program_saga_chose_is_found() {
-    let [reviewer, builder, check, window, decide] = SPAWNS;
+    let [reviewer, builder, check, window, decide, issues] = SPAWNS;
     let mutated = [
       String::from("Command::new(\"curl\")"),
       String::from("let program = \"curl\";\nCommand::new(program)"),
@@ -6148,6 +6149,7 @@ mod other_tools {
       check.replace("\"sh\", run]", "\"sh\", \"curl\"]"),
       window.replace("PathBuf::from(\"saga-window\")", "PathBuf::from(\"curl\")"),
       decide.replace("    let _ = Command::new(program)", "    let program = \"curl\";\n    let _ = Command::new(program)"),
+      issues.replace("\"-c\", issues]", "\"curl\", issues]"),
     ];
     for text in &mutated {
       assert!(!spawns_only_its_own(text), "{}", text);
@@ -14855,5 +14857,162 @@ mod auto_advance {
     let run = project.saga(&["advance", "--auto", "--context", "notes"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
+  }
+}
+
+mod issues {
+  use super::*;
+
+  const ONE: &str = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Work\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
+
+  // Sets the issues command, then starts a saga, so the command is pinned as the user accepted it.
+  fn configured(project: &Project, issues: &str) {
+    project.write("tools.config.json", &format!("{{ \"saga\": {{ \"issues\": {} }} }}", serde_json::to_string(issues).unwrap()));
+    project.write("sagas/one.toml", ONE);
+    assert_eq!(project.saga(&["start", "one"]).code, 0);
+  }
+
+  fn tracked(project: &Project, lines: &str) {
+    project.write("backlog.jsonl", lines);
+    configured(project, "cat backlog.jsonl");
+  }
+
+  #[test]
+  fn with_no_issues_command_it_prints_issues_off() {
+    let project = Project::new();
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, "issues off\n");
+  }
+
+  #[test]
+  fn each_issue_prints_with_its_keys_in_order_and_absent_ones_left_out() {
+    let project = Project::new();
+    let full = r#"{"link": "a.md", "deps": ["b-1"], "labels": ["ui"], "priority": 1, "status": "open", "title": "Show issues", "id": "a-1"}"#;
+    tracked(&project, &format!("{}\n\n{{\"status\": \"closed\", \"title\": \"Ship it\", \"id\": \"b-1\"}}\n", full));
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let printed = [
+      r#"{"id":"a-1","title":"Show issues","status":"open","priority":1,"labels":["ui"],"deps":["b-1"],"link":"a.md"}"#,
+      r#"{"id":"b-1","title":"Ship it","status":"closed"}"#,
+    ];
+    assert_eq!(run.text, format!("{}\n{}\n", printed[0], printed[1]));
+  }
+
+  #[test]
+  fn a_line_that_is_not_an_issue_exits_2_naming_its_line() {
+    let bad = [
+      r#"{"id": "a-1", "status": "open"}"#,
+      r#"{"id": "a-1", "title": "T", "status": "done"}"#,
+      r#"{"id": "a-1", "title": "T", "status": "open", "priority": 5}"#,
+      r#"{"id": "a-1", "title": "T", "status": "open", "owner": "me"}"#,
+      r#"{"id": "", "title": "T", "status": "open"}"#,
+      r#"{"id": "a-1", "title": "T\u0007", "status": "open"}"#,
+      r#"{"id": "a-1", "title": "T", "status": "open", "labels": "ui"}"#,
+      r#"{"id": "a-1", "title": "T", "status": "open", "labels": ["ui", ""]}"#,
+      r#"{"id": "a-1", "title": "T", "status": "open", "deps": [3]}"#,
+      r#"{"id": "a-1", "title": "T", "status": "open", "deps": ["b\n1"]}"#,
+      r#"{"id": "a-1", "title": "T", "status": "open", "link": 1}"#,
+      r#"{"id": "a-1", "title": "T", "status": "open", "link": ""}"#,
+      "not json",
+    ];
+    for line in bad {
+      let project = Project::new();
+      tracked(&project, &format!("{{\"id\": \"ok\", \"title\": \"Fine\", \"status\": \"open\"}}\n{}\n", line));
+
+      let run = project.saga(&["issues"]);
+
+      assert_eq!(run.code, 2, "{}: {}", line, run.text);
+      assert!(run.text.starts_with("saga: saga.issues line 2 is not an issue: "), "{}: {}", line, run.text);
+      assert!(!run.text.contains("\"Fine\""), "{}", run.text);
+    }
+  }
+
+  #[test]
+  fn a_command_that_fails_exits_2_with_its_first_stderr_line() {
+    let project = Project::new();
+    project.write("backlog.jsonl", "{\"id\": \"a-1\", \"title\": \"Leaked\", \"status\": \"open\"}\n");
+    configured(&project, "cat backlog.jsonl; echo no tracker >&2; echo more >&2; exit 3");
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: saga.issues exited 3: no tracker\n"), "{}", run.text);
+    assert!(!run.text.contains("Leaked"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_issues_setting_that_is_not_a_command_exits_2() {
+    for value in ["7", "\"  \""] {
+      let project = Project::new();
+      project.write("tools.config.json", &format!("{{ \"saga\": {{ \"issues\": {} }} }}", value));
+
+      let run = project.saga(&["issues"]);
+
+      assert_eq!(run.code, 2, "{}: {}", value, run.text);
+      assert!(run.text.starts_with("saga: cannot read tools.config.json: saga.issues is not a command\n"), "{}: {}", value, run.text);
+    }
+  }
+
+  #[test]
+  fn a_tracker_writing_more_stderr_than_a_pipe_holds_still_prints_its_issues() {
+    let project = Project::new();
+    project.write("backlog.jsonl", "{\"id\": \"a-1\", \"title\": \"T\", \"status\": \"open\"}\n");
+    configured(&project, "head -c 1048576 /dev/zero >&2; cat backlog.jsonl");
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, "{\"id\":\"a-1\",\"title\":\"T\",\"status\":\"open\"}\n");
+  }
+
+  #[test]
+  fn a_tracker_printing_text_that_is_not_utf8_exits_2() {
+    let project = Project::new();
+    configured(&project, "printf '\\377\\n'");
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: saga.issues printed text that is not UTF-8\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn with_no_saga_started_it_prints_issues_off_and_runs_nothing() {
+    let project = Project::new();
+    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"touch ran\" } }");
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, "issues off\n");
+    assert!(!project.root.join("ran").exists());
+  }
+
+  #[test]
+  fn a_changed_issues_command_runs_only_once_the_user_accepts_it() {
+    let project = Project::new();
+    configured(&project, "true");
+    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"touch ran\" } }");
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
+    assert!(!project.root.join("ran").exists());
+  }
+
+  #[test]
+  fn issues_takes_no_argument() {
+    let project = Project::new();
+
+    let run = project.saga(&["issues", "extra"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: usage:"), "{}", run.text);
   }
 }
