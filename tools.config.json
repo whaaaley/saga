@@ -2,6 +2,7 @@
   "saga": {
     "round_cap": 10,
     "agent_review": "sh scripts/review --agent codex",
-    "agent_build": "sh scripts/build --agent claude"
+    "agent_build": "sh scripts/build --agent claude",
+    "issues": "gh issue list --limit 200 --json number,title,state,labels,url | jq -c '.[] | {id: (\"#\" + (.number | tostring)), title, status: (if .state == \"OPEN\" then \"open\" else \"closed\" end), labels: [.labels[].name], link: .url} | if (.labels | length) == 0 then del(.labels) else . end'"
   }
 }

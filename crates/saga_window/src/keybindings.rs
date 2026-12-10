@@ -24,7 +24,8 @@ actions!(
     SignOffFocus,
     SignOffFocusBack,
     GoToActive,
-    ToggleSidebar
+    ToggleSidebar,
+    ToggleIssues
   ]
 );
 
@@ -59,7 +60,8 @@ fn table() -> Vec<Entry> {
     entry("ctrl-p", ToggleSwitcher, Some("Show a saga in progress")),
     entry("ctrl-enter", OpenSignOff, Some("Sign off what waits on you")),
     entry("ctrl-g", GoToActive, Some("Go to the active step")),
-    entry("ctrl-b", ToggleSidebar, Some("Show or hide the run log")),
+    entry("ctrl-b", ToggleIssues, Some("Show or hide the issues")),
+    entry("ctrl-r", ToggleSidebar, Some("Show or hide the run log")),
     entry("space", PageDown, Some("Scroll the list down a page")),
     entry("shift-space", PageUp, Some("Scroll the list up a page")),
     entry("ctrl-?", ShowShortcuts, Some("Show these shortcuts")),
@@ -112,10 +114,24 @@ mod tests {
     assert_eq!(shown_keys("shift-space"), "Shift+Space");
   }
 
-  #[test]
-  fn ctrl_b_shows_or_hides_the_sidebar() {
-    let listed = shortcuts().into_iter().find(|shortcut| shortcut.keys == "Ctrl+B").map(|shortcut| shortcut.action);
+  fn listed(keys: &str) -> Option<String> {
+    shortcuts().into_iter().find(|shortcut| shortcut.keys == keys).map(|shortcut| shortcut.action)
+  }
 
-    assert_eq!(listed.as_deref(), Some("Show or hide the run log"));
+  // Whether `keys` is bound to `action` in the table the window binds.
+  fn binds(keys: &str, action: &dyn gpui::Action) -> bool {
+    table().iter().any(|entry| entry.keys == keys && entry.binding.action().partial_eq(action))
+  }
+
+  #[test]
+  fn ctrl_b_shows_or_hides_the_issues_sidebar() {
+    assert!(binds("ctrl-b", &ToggleIssues));
+    assert_eq!(listed("Ctrl+B").as_deref(), Some("Show or hide the issues"));
+  }
+
+  #[test]
+  fn ctrl_r_shows_or_hides_the_run_log() {
+    assert!(binds("ctrl-r", &ToggleSidebar));
+    assert_eq!(listed("Ctrl+R").as_deref(), Some("Show or hide the run log"));
   }
 }

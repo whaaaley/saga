@@ -45,9 +45,13 @@ pub(crate) const ARROW_UP_PATH: &str = "arrow-up.svg";
 
 pub(crate) const ARROW_DOWN_PATH: &str = "arrow-down.svg";
 
+pub(crate) const ISSUES_PATH: &str = "issues.svg";
+
+pub(crate) const ISSUES_OPEN_PATH: &str = "issues-open.svg";
+
 // Each icon the window draws by its path, read from `assets/icons/`: Phosphor's own files, unchanged, and the spinner.
 // GPUI draws an SVG as a mask in the text color, so only each file's shapes matter, never its colors.
-pub(crate) const ICONS: [(&str, &[u8]); 22] = [
+pub(crate) const ICONS: [(&str, &[u8]); 24] = [
   (SPINNER_PATH, include_bytes!("../../../assets/icons/spinner.svg")),
   (CHECKED_PATH, include_bytes!("../../../assets/icons/check-circle-fill.svg")),
   (UNCHECKED_PATH, include_bytes!("../../../assets/icons/circle.svg")),
@@ -70,6 +74,8 @@ pub(crate) const ICONS: [(&str, &[u8]); 22] = [
   (CLOSE_PATH, include_bytes!("../../../assets/icons/x.svg")),
   (ARROW_UP_PATH, include_bytes!("../../../assets/icons/arrow-up.svg")),
   (ARROW_DOWN_PATH, include_bytes!("../../../assets/icons/arrow-down.svg")),
+  (ISSUES_PATH, include_bytes!("../../../assets/icons/sidebar.svg")),
+  (ISSUES_OPEN_PATH, include_bytes!("../../../assets/icons/sidebar-fill.svg")),
 ];
 
 pub(crate) const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.otf");

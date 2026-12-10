@@ -5,7 +5,7 @@ use crate::animation;
 use crate::components::close_button;
 use crate::components::fade;
 use crate::components::fade::Fill;
-use crate::icons::{BELL_PATH, CHECKED_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, SPINNER_PATH, WARNING_PATH};
+use crate::icons::{BELL_PATH, CHECKED_PATH, ISSUES_OPEN_PATH, ISSUES_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, SPINNER_PATH, WARNING_PATH};
 use crate::style;
 use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT};
 use gpui::{
@@ -80,6 +80,8 @@ pub struct TabBarInput {
   pub shown: usize,
   pub on_show: Picked,
   pub on_close: Picked,
+  // The issues toggle at the bar's left end, none while the shown saga's project has no backlog.
+  pub issues: Option<SidebarToggle>,
   // The sidebar toggle at the bar's right end, none while the shown saga's project turned the sidebar off.
   pub sidebar: Option<SidebarToggle>,
 }
@@ -91,20 +93,27 @@ pub struct SidebarToggle {
   pub on_toggle: Toggled,
 }
 
-// A filled icon while the sidebar is open and a muted outline while it is closed.
-fn sidebar_toggle(toggle: SidebarToggle) -> AnyElement {
-  let (path, color) = if toggle.open { (SIDEBAR_OPEN_PATH, TEXT) } else { (SIDEBAR_PATH, MUTED) };
+// A filled icon while its sidebar is open and a muted outline while it is closed, `paths` the open and closed icons.
+fn sidebar_toggle(id: &'static str, paths: (&str, &str), toggle: SidebarToggle) -> AnyElement {
+  let (path, color) = if toggle.open { (paths.0, TEXT) } else { (paths.1, MUTED) };
   let on_toggle = toggle.on_toggle;
   let icon = svg().path(String::from(path)).size(px(16.)).text_color(rgb(color));
-  let button = div().id("sidebar-toggle").flex_none().size(px(32.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer();
+  let button = div().id(id).flex_none().size(px(32.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer();
   let button = if toggle.open { button.bg(rgb(SURFACE)) } else { button.hover(|style| style.bg(rgb(HOVERED))) };
   button.child(icon).on_click(move |_, window, cx| on_toggle(window, cx)).into_any_element()
 }
 
 pub fn tab_bar(input: TabBarInput) -> AnyElement {
-  let TabBarInput { tabs, shown, on_show, on_close, sidebar } = input;
+  let TabBarInput {
+    tabs,
+    shown,
+    on_show,
+    on_close,
+    issues,
+    sidebar,
+  } = input;
   // Tabs share the window's width, each fading its text out at its edge, and once each is down to its controls the bar scrolls sideways.
-  let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().px(px(style::EDGE)).h_full();
+  let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().h_full();
   for (index, tab) in tabs.into_iter().enumerate() {
     // The name and detail are one line of text, so a narrow tab fades them out once at the end rather than each.
     // Only the shown tab's name is white, so it stands out without a heavier weight changing its width.
@@ -150,9 +159,12 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     }
     bar = bar.child(button);
   }
-  // The toggle sits outside the scrolling tabs, so overflowing tabs never push it out of view.
-  let row = div().flex().flex_none().w_full().items_center().gap_2().pr_3().h(px(TOP_BAR_HEIGHT)).border_b_1().border_color(rgb(LINE));
-  row.child(bar).children(sidebar.map(sidebar_toggle)).into_any_element()
+  // The toggles sit outside the scrolling tabs, so overflowing tabs never push them out of view, and the bar keeps the
+  // same 8px on every side of its 32px buttons.
+  let row = div().flex().flex_none().w_full().items_center().gap_2().px_2().h(px(TOP_BAR_HEIGHT)).border_b_1().border_color(rgb(LINE));
+  let issues = issues.map(|toggle| sidebar_toggle("issues-toggle", (ISSUES_OPEN_PATH, ISSUES_PATH), toggle));
+  let sidebar = sidebar.map(|toggle| sidebar_toggle("sidebar-toggle", (SIDEBAR_OPEN_PATH, SIDEBAR_PATH), toggle));
+  row.children(issues).child(bar).children(sidebar).into_any_element()
 }
 
 #[cfg(test)]
