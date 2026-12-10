@@ -114,10 +114,17 @@ fn prose_and_command_output_are_muted() {
 }
 
 #[test]
-fn a_verdict_that_approves_is_green_and_one_that_rejects_or_escalates_is_red() {
-  assert_eq!(agent_output::tone("verdict 7f3a: approve"), agent_output::Tone::Approved);
-  assert_eq!(agent_output::tone("verdict <id>: reject"), agent_output::Tone::Rejected);
-  assert_eq!(agent_output::tone("verdict <id>: escalate"), agent_output::Tone::Rejected);
+fn a_json_answer_that_approves_is_green_and_one_that_rejects_or_escalates_is_red() {
+  assert_eq!(agent_output::tone(r#"{"verdict":"approve","id":"<id>"}"#), agent_output::Tone::Approved);
+  assert_eq!(agent_output::tone(r#"{"verdict": "reject", "id": "<id>", "findings": ["src/a.rs:3: x"]}"#), agent_output::Tone::Rejected);
+  assert_eq!(agent_output::tone(r#"{"verdict":"escalate","id":"<id>","reason":"r"}"#), agent_output::Tone::Rejected);
+}
+
+#[test]
+fn a_line_that_is_not_one_json_answer_stays_prose() {
+  for line in [r#"I will end with {"verdict":"approve"}"#, r#"{"verdict":"maybe","id":"<id>"}"#, "verdict <id>: approve"] {
+    assert_eq!(agent_output::tone(line), agent_output::Tone::Prose, "{}", line);
+  }
 }
 
 // The lines of a log holding two review rounds of step 4, the second still running.
