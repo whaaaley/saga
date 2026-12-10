@@ -732,7 +732,7 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
     }],
     "Stop": [{
       "hooks": [
-        { "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }" },
+        { "type": "command", "command": "[ \"$(jq -r .stop_hook_active)\" = true ] && exit 0; cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }" },
         { "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga wait --session \"$(jq -r .session_id)\" > /dev/null" }
       ]
     }]
@@ -742,12 +742,22 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
 
 - `SessionStart` runs on startup, resume, and after compaction, and puts the active step and its `next:` line back into the agent's context.
 - `Stop` refuses to let the agent stop while `saga status` exits 1, handing it the active step and its `next:` line as the reason, so the agent keeps working until no saga is in progress or the user interrupts it, and a step the agent cannot pass is held rather than looped on.
+- It refuses once per stop: when the hook's input carries `stop_hook_active` true, the agent is already continuing from this refusal, so the hook lets the stop through, since a step waiting on another tool's request keeps `saga status` at 1 and would otherwise block every stop.
 - The second `Stop` command runs in the background with `asyncRewake`: when the agent stops while a request waits on the user, `saga wait` blocks until the user presses, then exits 2, which Claude Code turns into a message that wakes the same session with what the user decided; it never needs to know which session works which saga, since it runs in the session that stopped, and `--session` keeps one waiter per session however many times the session stops; its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
 - An agent started in a folder above the project, such as a workspace holding several, finds the project from the session's working directory instead of `$CLAUDE_PROJECT_DIR`, since `saga wait` watches the presses of the project it runs in; this `Stop` entry in the workspace's `.claude/settings.json` walks up to the nearest folder holding `.saga/state` from the folder the session has worked in most, read from the `cwd` lines of its transcript, so a session that stops once inside another project's repository does not watch that project, and does nothing outside one:
 
 ```json
 { "type": "command", "asyncRewake": true, "timeout": 43200, "command": "input=$(cat); s=$(printf %s \"$input\" | jq -r .session_id); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga wait --session \"$s\" > /dev/null" }
 ```
+
+- The other two hooks find the project the same way, the shared lookup ending in `cd "$d"` before each command, the `Stop` one also exiting 0 at once on `stop_hook_active`:
+
+```json
+{ "type": "command", "command": "input=$(cat); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga status > /dev/null 2>&1; [ $? -ne 1 ] || saga current" }
+{ "type": "command", "command": "input=$(cat); [ \"$(printf %s \"$input\" | jq -r .stop_hook_active)\" = true ] && exit 0; t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }" }
+```
+
+- The first is the `SessionStart` entry and the second the first `Stop` entry; a new session's transcript holds no `cwd` line yet, so `SessionStart` falls back to the folder the session started in and stays silent above the project.
 - With the `auto_advance` feature on, a `PostToolUse` hook, finding the project from the hook's `cwd` as the workspace wake hook does, advances the agent's own command and file steps as soon as its work passes them, handing what `saga advance` printed to the agent as the hook's feedback:
 
 ```json
