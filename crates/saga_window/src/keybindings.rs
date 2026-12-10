@@ -56,10 +56,11 @@ fn table() -> Vec<Entry> {
     entry("ctrl-l", NextTab, Some("Show the tab to the right")),
     entry("ctrl-shift-h", MoveTabLeft, Some("Move the shown tab left")),
     entry("ctrl-shift-l", MoveTabRight, Some("Move the shown tab right")),
-    entry("ctrl-pageup", FirstTab, Some("Show the first tab")),
-    entry("ctrl-pagedown", LastTab, Some("Show the last tab")),
-    entry("ctrl-shift-pageup", MoveTabFirst, Some("Move the shown tab first")),
-    entry("ctrl-shift-pagedown", MoveTabLast, Some("Move the shown tab last")),
+    // A desktop that turns Ctrl+H and Ctrl+L into tab keys for every app sends these instead, so both reach the tabs.
+    entry("ctrl-pageup", PreviousTab, None),
+    entry("ctrl-pagedown", NextTab, None),
+    entry("ctrl-shift-pageup", MoveTabLeft, None),
+    entry("ctrl-shift-pagedown", MoveTabRight, None),
     entry("ctrl-w", CloseTab, Some("Close the shown tab")),
     entry("ctrl-p", ToggleSwitcher, Some("Show a saga in progress")),
     entry("ctrl-enter", OpenSignOff, Some("Sign off what waits on you")),
@@ -143,19 +144,11 @@ mod tests {
   }
 
   #[test]
-  fn ctrl_page_up_and_down_show_the_first_and_last_tab() {
-    assert!(binds("ctrl-pageup", &FirstTab));
-    assert!(binds("ctrl-pagedown", &LastTab));
-    assert_eq!(listed("Ctrl+PageUp").as_deref(), Some("Show the first tab"));
-    assert_eq!(listed("Ctrl+PageDown").as_deref(), Some("Show the last tab"));
-  }
-
-  #[test]
-  fn ctrl_shift_page_up_and_down_move_the_shown_tab_to_either_end() {
-    assert!(binds("ctrl-shift-pageup", &MoveTabFirst));
-    assert!(binds("ctrl-shift-pagedown", &MoveTabLast));
-    assert_eq!(listed("Ctrl+Shift+PageUp").as_deref(), Some("Move the shown tab first"));
-    assert_eq!(listed("Ctrl+Shift+PageDown").as_deref(), Some("Move the shown tab last"));
+  fn ctrl_page_up_and_down_step_the_tabs_as_ctrl_h_and_l_do() {
+    assert!(binds("ctrl-pageup", &PreviousTab));
+    assert!(binds("ctrl-pagedown", &NextTab));
+    assert!(binds("ctrl-shift-pageup", &MoveTabLeft));
+    assert!(binds("ctrl-shift-pagedown", &MoveTabRight));
   }
 
   #[test]
