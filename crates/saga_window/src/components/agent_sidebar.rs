@@ -182,7 +182,7 @@ fn verdict_view(verdict: &Verdict) -> Option<AnyElement> {
       div().flex().items_start().child(number).child(div().flex_1().min_w(px(0.)).flex().flex_col().children(place).child(text))
     })),
   };
-  Some(div().px(px(EDGE)).py_2().bg(rgb(PANEL)).child(shown).into_any_element())
+  Some(div().px(px(EDGE)).py_2().bg(rgb(BAND)).child(shown).into_any_element())
 }
 
 // The agent's own lines, a diff among them drawn as a diff block and every other line exactly as printed.
