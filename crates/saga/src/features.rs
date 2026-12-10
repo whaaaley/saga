@@ -4,8 +4,9 @@ use std::path::Path;
 pub(crate) const AUTO_ADVANCE: &str = "auto_advance";
 pub(crate) const BUILDER: &str = "builder";
 pub(crate) const SIDEBAR: &str = "sidebar";
+pub(crate) const SOUND: &str = "sound";
 
-const KNOWN: [&str; 3] = [AUTO_ADVANCE, BUILDER, SIDEBAR];
+const KNOWN: [&str; 4] = [AUTO_ADVANCE, BUILDER, SIDEBAR, SOUND];
 
 // The features off until the tools config turns them on, every other being on until turned off.
 const OFF_BY_DEFAULT: [&str; 1] = [AUTO_ADVANCE];
@@ -68,4 +69,12 @@ pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serd
     }
   }
   Ok(())
+}
+
+// Prints each known feature as on or off, in name order, so the window reads the flags without reading the config.
+pub(crate) fn list() -> crate::Outcome {
+  for name in KNOWN {
+    println!("{} {}", name, if enabled(name)? { "on" } else { "off" });
+  }
+  Ok(0)
 }
