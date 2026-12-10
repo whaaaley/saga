@@ -35,3 +35,37 @@ pub(crate) fn refuse_unknown(path: &Path, tools: &serde_json::Map<String, serde_
   }
   Ok(())
 }
+
+// The window's colors a chapter kind may take.
+const KIND_COLORS: [&str; 5] = ["blue", "green", "red", "amber", "muted"];
+
+// The chapter kinds the tools config names, each with its color, none when it names none.
+pub(crate) fn kinds() -> Result<std::collections::HashMap<String, String>, String> {
+  let path = Path::new("tools.config.json");
+  // Only the kinds decide how a saga file reads, so any other fault in the config is left to the command that reads it.
+  let text = std::fs::read_to_string(path).unwrap_or_default();
+  let config: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+  let Some(tools) = config.get("saga").and_then(serde_json::Value::as_object) else { return Ok(Default::default()) };
+  refuse_bad_kinds(path, tools)?;
+  let Some(kinds) = tools.get("kinds").and_then(serde_json::Value::as_object) else { return Ok(Default::default()) };
+  Ok(kinds.iter().filter_map(|(kind, color)| Some((kind.clone(), String::from(color.as_str()?)))).collect())
+}
+
+// Refuses a `saga.kinds` that is not an object, a kind named with anything but lowercase letters and dashes, or a color
+// that is not one of the window's own.
+pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+  let Some(kinds) = tools.get("kinds") else { return Ok(()) };
+  let Some(kinds) = kinds.as_object() else {
+    return Err(format!("cannot read {}: saga.kinds is not an object", path.display()));
+  };
+  for (kind, color) in kinds {
+    let named = !kind.is_empty() && kind.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-');
+    if !named {
+      return Err(format!("cannot read {}: saga.kinds names {:?}, which is not lowercase letters and dashes", path.display(), kind));
+    }
+    if !color.as_str().is_some_and(|color| KIND_COLORS.contains(&color)) {
+      return Err(format!("cannot read {}: saga.kinds gives {} a color other than {}", path.display(), kind, KIND_COLORS.join(", ")));
+    }
+  }
+  Ok(())
+}

@@ -328,7 +328,7 @@ pub(crate) fn tools_config(path: &Path) -> Result<Option<serde_json::Map<String,
 
 // The `saga` object of one read of the tools config, so what is checked and what is used come from the same bytes.
 // Every key the tools config's `saga` object may hold, so any other is refused rather than ignored.
-const SAGA_KEYS: [&str; 5] = ["agent_review", "agent_build", "round_cap", "features", "issues"];
+const SAGA_KEYS: [&str; 6] = ["agent_review", "agent_build", "round_cap", "features", "issues", "kinds"];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
   let text = match read {
@@ -345,6 +345,7 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Re
     return Err(unreadable(&format!("saga.{} is not a saga setting", unknown)));
   }
   features::refuse_unknown(path, tools)?;
+  features::refuse_bad_kinds(path, tools)?;
   Ok(Some(tools.clone()))
 }
 
