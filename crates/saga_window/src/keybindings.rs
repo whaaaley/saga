@@ -70,6 +70,8 @@ fn table() -> Vec<Entry> {
     entry("ctrl-j", JumpToLatest, Some("Glide the run log to its newest line")),
     entry("space", PageDown, Some("Scroll the list down a page")),
     entry("shift-space", PageUp, Some("Scroll the list up a page")),
+    entry("pagedown", PageDown, None),
+    entry("pageup", PageUp, None),
     entry("ctrl-?", ShowShortcuts, Some("Show these shortcuts")),
     entry("ctrl-shift-/", ShowShortcuts, None),
     entry("escape", CloseShortcuts, Some("Close this dialog")),
@@ -149,6 +151,12 @@ mod tests {
     assert!(binds("ctrl-pagedown", &NextTab));
     assert!(binds("ctrl-shift-pageup", &MoveTabLeft));
     assert!(binds("ctrl-shift-pagedown", &MoveTabRight));
+  }
+
+  #[test]
+  fn page_up_and_down_scroll_the_list_as_space_does() {
+    assert!(binds("pagedown", &PageDown));
+    assert!(binds("pageup", &PageUp));
   }
 
   #[test]
