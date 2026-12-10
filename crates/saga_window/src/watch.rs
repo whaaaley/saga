@@ -6,6 +6,8 @@ use std::{env, fs};
 
 // How long the watcher gathers changes before reading, so one command's several writes cause one read.
 pub(crate) const WATCH_SETTLE: std::time::Duration = std::time::Duration::from_millis(50);
+// The longest a batch gathers after its first change, so a stream of writes still reads as it goes.
+pub(crate) const WATCH_SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 // A change the window wants to hear: any entry of `folder`, or only the one named `name` when set.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
@@ -266,8 +268,8 @@ impl Watcher {
     heard
   }
 
-  // Blocks up to `timeout` for a change, then gathers changes for `WATCH_SETTLE` and returns the projects they change,
-  // rearming any watch a folder's loss or arrival moved; empty when nothing changed in time.
+  // Blocks up to `timeout` for a change, then gathers changes for `WATCH_SETTLE`, at most `WATCH_SETTLE_LIMIT` in all,
+  // and returns the projects they change, rearming any watch a folder's loss or arrival moved; empty when nothing changed.
   pub(crate) fn wait(&mut self, timeout: std::time::Duration) -> Vec<PathBuf> {
     if !self.pending.is_empty() {
       return std::mem::take(&mut self.pending);
@@ -282,8 +284,12 @@ impl Watcher {
       return self.reread_unwatched();
     }
     let mut heard = self.drain();
-    while self.ready(WATCH_SETTLE) {
+    let limit = std::time::Instant::now() + WATCH_SETTLE_LIMIT;
+    while self.ready(WATCH_SETTLE.min(limit.saturating_duration_since(std::time::Instant::now()))) {
       heard.extend(self.drain());
+      if std::time::Instant::now() >= limit {
+        break;
+      }
     }
     // A report on an ancestor standing in for a missing folder may be that folder appearing, so it reads the project.
     let placements = self.placements();
@@ -494,6 +500,31 @@ mod tests {
 
     assert_eq!(watcher.wait(PATIENCE), vec![project]);
     assert_eq!(watcher.wait(std::time::Duration::from_millis(300)), Vec::<PathBuf>::new());
+  }
+
+  #[test]
+  fn a_steady_stream_of_writes_reads_within_the_settle_limit() {
+    let scratch = Scratch::new("stream");
+    let project = scratch.0.join("p");
+    fs::create_dir_all(project.join(".saga/agents")).unwrap();
+    let mut watcher = Watcher::new().unwrap();
+    watcher.set(&project, vec![wanted(project.join(".saga/agents"), None)]);
+    watcher.wait(PATIENCE);
+    let log = project.join(".saga/agents/plan.log");
+    let writer = std::thread::spawn(move || {
+      for index in 0..60 {
+        fs::write(&log, index.to_string()).unwrap();
+        std::thread::sleep(WATCH_SETTLE / 2);
+      }
+    });
+
+    let started = std::time::Instant::now();
+    let batch = watcher.wait(PATIENCE);
+    let took = started.elapsed();
+    writer.join().unwrap();
+
+    assert_eq!(batch, vec![project]);
+    assert!(took < WATCH_SETTLE_LIMIT * 3, "{:?}", took);
   }
 
   #[test]
