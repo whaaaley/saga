@@ -13,6 +13,9 @@ use crate::style;
 use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb, svg};
 
+// The band's values at the window's 14px text, their inline code 1px smaller.
+const BAND_TEXT: agent_sidebar::Sizes = agent_sidebar::Sizes { text: 14., code: 13. };
+
 // The band's row names as the user reads them, each row keyed by its short name.
 fn shown_label(label: &str) -> &str {
   match label {
@@ -126,7 +129,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)), behind)))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
       .child(band_icon(&label, marked))
-      .child(agent_sidebar::spans(written(&value), weight, value_color).flex_1().min_w(px(0.)))
+      .child(agent_sidebar::spans(written(&value), weight, value_color, BAND_TEXT).flex_1().min_w(px(0.)))
       .into_any_element()
   });
   let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);
