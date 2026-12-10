@@ -12249,6 +12249,24 @@ mod kept {
     }
 
     #[test]
+    fn a_restore_pressed_after_its_kept_state_changed_is_stale_and_spent() {
+      let project = Project::new();
+      dropped_run(&project);
+      assert_eq!(project.saga(&["restore", "run"]).code, 3);
+      let request = project.request("restore", "");
+      let kept = fs::read_dir(project.root.join(".saga/completed")).unwrap().flatten().next().unwrap().path().join("state.toml");
+      use std::os::unix::fs::PermissionsExt;
+      fs::set_permissions(&kept, fs::Permissions::from_mode(0o600)).unwrap();
+      fs::write(&kept, format!("{}\n", fs::read_to_string(&kept).unwrap())).unwrap();
+
+      let pressed = project.decide(&request, "accept");
+
+      assert_eq!(pressed.code, 2, "{}", pressed.text);
+      assert!(pressed.text.starts_with(&format!("saga: request {} is stale: the window shows the current one\n", request.id)), "{}", pressed.text);
+      assert!(!project.requests().iter().any(|left| left.id == request.id), "{:?}", project.requests());
+    }
+
+    #[test]
     fn restore_on_the_users_press_brings_the_run_back_with_its_passed_steps() {
       let project = Project::new();
       let run = dropped_run(&project);
@@ -12605,6 +12623,20 @@ mod trust {
 
       assert_eq!(run.code, 0, "{}", run.text);
       assert!(ledger(&project, &request).contains("window = \"0123abcd\""), "{}", ledger(&project, &request));
+    }
+
+    #[test]
+    fn a_sign_off_pressed_after_its_step_changed_is_stale_and_spent() {
+      let project = Project::new();
+      begun(&project);
+      let request = project.held_request();
+      project.write("sagas/signed.toml", &SIGNED.replace("Show the user", "Show the user the work"));
+
+      let pressed = project.decide(&request, "accept");
+
+      assert_eq!(pressed.code, 2, "{}", pressed.text);
+      assert!(pressed.text.starts_with(&format!("saga: request {} is stale: the window shows the current one\n", request.id)), "{}", pressed.text);
+      assert!(!project.requests().iter().any(|left| left.id == request.id), "{:?}", project.requests());
     }
 
     #[test]

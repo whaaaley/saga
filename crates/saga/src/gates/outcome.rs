@@ -6,6 +6,7 @@ use crate::output::warn;
 use crate::progression::{passing, progress};
 use crate::state::types::{Attempt, Gate, Receipt, State};
 use crate::state::{history, runners, store};
+use crate::trust::stale::{self, Failure, Stale};
 use crate::trust::{pin, request};
 
 // The answer an opener presents with a gate's key.
@@ -214,21 +215,21 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
 
 // A user key presented for a held chapter: approve passes it, or for a held check starts a fresh check attempt in the
 // same write that consumes the key, and reject keeps the hold with the user's reason under a fresh key.
-pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer) -> Result<Unlocked, String> {
+pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer) -> Result<Unlocked, Failure> {
   let saga = include::read_saga(&stored.saga)?;
   let state = progress::settle(&saga, stored)?;
   // Settling can displace an earlier hold, so the hold is found again by its key rather than by its old place.
   let Some(place) = state.held.iter().position(|held| held.key == hash) else {
-    return Err(String::from("no gate waits on that key"));
+    return Err(stale::stale(Stale::Replaced, String::from("no gate waits on that key")));
   };
   let held = state.held[place].clone();
   let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
-    return Err(format!("{} no longer holds the held entry {}; restore it", state.saga, held.id));
+    return Err(Failure::from(format!("{} no longer holds the held entry {}; restore it", state.saga, held.id)));
   };
   // An edit to any step this pin spans already exits 2 at every command as a passed step's change, so this check
   // catches only a key pressed from before the user accepted such a change, which re-keyed every held step.
   if pin::fingerprint(&saga, entry, held.inner + 1) != held.work {
-    return Err(format!("step {} changed since its key was issued; run saga accept", progress::held_index(&saga, &held) + 1));
+    return Err(stale::stale(Stale::Replaced, format!("step {} changed since its key was issued; run saga accept", progress::held_index(&saga, &held) + 1)));
   }
   let index = progress::held_index(&saga, &held);
   let number = state.attempts + 1;
@@ -240,8 +241,8 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
     other => other,
   };
   let (state, outcome, events, code, keyless) = match answer {
-    Answer::Escalate(_) => return Err(String::from("a held step takes approve or reject")),
-    Answer::SendBack if saga.chapter[index].by_user => return Err(String::from("a held user step takes approve or reject")),
+    Answer::Escalate(_) => return Err(Failure::from("a held step takes approve or reject")),
+    Answer::SendBack if saga.chapter[index].by_user => return Err(Failure::from("a held user step takes approve or reject")),
     // Sending a held check back reopens it to the agent with a fresh count, its key retired with the hold.
     Answer::SendBack => {
       request::retire_slot(name, &keys::held_slot(&held));

@@ -1,3 +1,4 @@
+use crate::Pressed;
 use crate::commands::{accept, start};
 use crate::format::include;
 use crate::gates::drop::DropFlags;
@@ -11,6 +12,7 @@ use crate::state::types::STATE_FOLDER;
 use crate::state::{runners, store};
 use crate::trust::request;
 use crate::trust::request::Decision;
+use crate::trust::stale::{self, Stale};
 use crate::{Outcome, USAGE};
 use std::fs;
 use std::path::Path;
@@ -39,21 +41,6 @@ fn stale(id: &str) -> String {
 // Whether a refusal from the act means the request no longer stands, rather than a write that failed and can finish.
 fn refused(message: &str) -> bool {
   !message.starts_with("cannot ")
-}
-
-// The refusals that mean what the request described has moved on, each a key or binding that no longer opens it.
-fn is_stale(message: &str) -> bool {
-  let moved = [
-    "stale",
-    "changed since Begin was shown",
-    "begin key is not",
-    "already begun",
-    "opens nothing",
-    "no gate waits",
-    "current drop request",
-    "changed since its key",
-  ];
-  moved.iter().any(|text| message.contains(text))
 }
 
 // Whether a sign-off request belongs to a held user step, which only Accept and Reject answer.
@@ -166,10 +153,10 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
   let outcome = if applied(&decision) { Ok(0) } else { act(&decision) };
   let spent = match &outcome {
     Ok(_) => true,
-    Err(message) => is_stale(message),
+    Err(failure) => failure.stale.is_some(),
   };
   // A refusal that leaves the request standing ends the decision, so it never replays, and keeps the request to press.
-  let ended = spent || outcome.as_ref().is_err_and(|message| refused(message));
+  let ended = spent || outcome.as_ref().is_err_and(|failure| refused(&failure.message));
   if ended {
     request::write_decision(&Decision { done: true, ..decision.clone() })?;
   }
@@ -178,8 +165,8 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
   }
   // An accept's refusal names what moved on, so the window's toast says why the press did nothing.
   match outcome {
-    Err(message) if is_stale(&message) && !message.starts_with("accept request is stale") => Err(stale(&decision.id)),
-    other => other,
+    Err(failure) if failure.stale == Some(Stale::Replaced) => Err(stale(&decision.id)),
+    other => other.map_err(String::from),
   }
 }
 
@@ -191,18 +178,18 @@ fn waits_for_run(decision: &Decision) -> bool {
   drops && !applied(decision) && running
 }
 
-fn act(decision: &Decision) -> Outcome {
+fn act(decision: &Decision) -> Pressed {
   let name = decision.saga.as_str();
   let hash = decision.hash.as_str();
   match (decision.kind.as_str(), decision.answer.as_str()) {
     ("begin", "accept") => {
-      let run = store::read_state(name).map(|state| state.run.to_string()).map_err(|_| String::from("stale"))?;
+      let run = store::read_state(name).map(|state| state.run.to_string()).map_err(|_| stale::stale(Stale::Replaced, String::from("stale")))?;
       start::begin(name, hash, &run)
     }
     ("begin", _) => {
       let _lock = store::lock()?;
       // A Reject answers only the plan the window showed, so a saga edited since reads as stale, as Begin would.
-      let stored = store::read_state(name).map_err(|_| String::from("stale"))?;
+      let stored = store::read_state(name).map_err(|_| stale::stale(Stale::Replaced, String::from("stale")))?;
       let saga = include::read_saga(&stored.saga)?;
       keys::take_begin_key(name, hash, &keys::begin_binding(name, &saga, &stored, &review::config_fingerprint()))?;
       keys::retire_begin_key(name);
@@ -217,7 +204,7 @@ fn act(decision: &Decision) -> Outcome {
       let _lock = store::lock()?;
       // A Reject answers only the change the window showed, so a change that moved on since reads as stale.
       let binding = match accept::proposal(name)?.0 {
-        Proposal::Clean => return Err(String::from("stale")),
+        Proposal::Clean => return Err(stale::stale(Stale::Replaced, String::from("stale"))),
         Proposal::Changed { binding } | Proposal::Broken { binding } => binding,
       };
       keys::take_accept_key(name, hash, &binding)?;

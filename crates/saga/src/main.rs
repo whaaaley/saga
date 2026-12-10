@@ -7,6 +7,7 @@ use crate::output::warn::WARNINGS;
 use crate::output::{print, warn};
 use crate::state::store;
 use crate::state::types::STATE_FOLDER;
+use crate::trust::stale::Failure;
 use std::path::Path;
 use std::process::exit;
 
@@ -40,6 +41,7 @@ mod trust {
   pub(crate) mod pin;
   pub(crate) mod request;
   pub(crate) mod sign;
+  pub(crate) mod stale;
 }
 mod gates {
   pub(crate) mod agent_context;
@@ -76,6 +78,9 @@ const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | c
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
+
+// A press's outcome, whose failure keeps whether the request it answered had moved on.
+type Pressed = Result<i32, Failure>;
 
 fn main() {
   let args: Vec<String> = std::env::args().skip(1).collect();
@@ -182,7 +187,7 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["verify-run"] if bare => verify::verify_run(),
     ["restore", name] => restore::request_restore(name, None),
     ["restore", "--run", run, name] => restore::request_restore(name, Some(run)),
-    ["drop", flags @ ..] => drop::drop_flags(chosen, flags).map_or_else(|| Err(String::from(USAGE)), drop::drop_saga),
+    ["drop", flags @ ..] => drop::drop_flags(chosen, flags).map_or_else(|| Err(String::from(USAGE)), |flags| drop::drop_saga(flags).map_err(String::from)),
     ["add", side, number, table] => shape::add(chosen, side, number, table),
     ["move", number, side, target] => shape::move_entry(chosen, number, side, target),
     ["label", number, text] => shape::label(chosen, number, text),

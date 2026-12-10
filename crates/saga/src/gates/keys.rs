@@ -1,4 +1,5 @@
 use crate::Outcome;
+use crate::Pressed;
 use crate::commands::accept;
 use crate::format::include;
 use crate::format::saga::Saga;
@@ -11,6 +12,7 @@ use crate::state::types::{Gate, Held, STATES, State};
 use crate::state::{runners, store};
 use crate::trust::request::{Asking, NO_REQUEST_FOLDER};
 use crate::trust::sign::Sealed;
+use crate::trust::stale::{self, Failure, Stale};
 use crate::trust::{pin, request, sign};
 use std::fs;
 
@@ -62,12 +64,12 @@ pub(crate) fn with_held_lines(outcome: String, held_steps: &[(usize, String)]) -
 // The one unlock function every gate goes through, under the lock its caller holds: it finds the pending attempt or
 // held chapter whose key hashes to the id's, applies its gate's outcome and leaves a receipt in one state write, or
 // replays the receipt an earlier unlock with that key left.
-pub(crate) fn unlock_key(guard: &fs::File, id: &str, answer: Answer) -> Result<Unlocked, String> {
+pub(crate) fn unlock_key(guard: &fs::File, id: &str, answer: Answer) -> Result<Unlocked, Failure> {
   unlock_hashed(guard, &hash_key(id), answer)
 }
 
 // Presents a key by its hash, as a decision the ledger records holds it, never the key itself.
-pub(crate) fn unlock_hashed(_guard: &fs::File, hash: &str, answer: Answer) -> Result<Unlocked, String> {
+pub(crate) fn unlock_hashed(_guard: &fs::File, hash: &str, answer: Answer) -> Result<Unlocked, Failure> {
   let hash = String::from(hash);
   for name in store::started()? {
     let Ok(stored) = store::read_state(&name) else { continue };
@@ -82,7 +84,7 @@ pub(crate) fn unlock_hashed(_guard: &fs::File, hash: &str, answer: Answer) -> Re
       return Ok(Unlocked::Replayed { name, receipt: receipt.clone() });
     }
   }
-  Err(String::from("no gate waits on that key"))
+  Err(stale::stale(Stale::Replaced, String::from("no gate waits on that key")))
 }
 
 // `saga unlock` as the reviewer runs it: a held step's key is the user's, answered only through the window's request.
@@ -93,11 +95,11 @@ pub(crate) fn unlock(id: &str, answer: Answer) -> Outcome {
       return Err(String::from("a held step takes the window's Accept"));
     }
   }
-  unlock_held(&hash, answer)
+  unlock_held(&hash, answer).map_err(String::from)
 }
 
 // Presents a key's hash under the lock and prints what it led to, for a reviewer's key or the window's press on a hold.
-pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Outcome {
+pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Pressed {
   let guard = store::lock()?;
   let (name, receipt) = match unlock_hashed(&guard, hash, answer)? {
     Unlocked::Applied { name, receipt } | Unlocked::Replayed { name, receipt } => (name, receipt),
@@ -110,7 +112,7 @@ pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Outcome {
         runners::forget_runner(&guard, &name, pid);
       }
       let Unlocked::Applied { receipt, .. } = unlock_key(&guard, &id, answer)? else {
-        return Err(String::from("the retry's key opened no gate"));
+        return Err(String::from("the retry's key opened no gate").into());
       };
       outcome::acknowledge(&name, &receipt)?;
       (name, receipt)
@@ -121,7 +123,7 @@ pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Outcome {
     print::print_after(&saga, &state, &name)?;
   }
   if receipt.keyless {
-    return Err(String::from(NO_KEY_FOLDER));
+    return Err(String::from(NO_KEY_FOLDER).into());
   }
   Ok(receipt.code)
 }
@@ -326,8 +328,8 @@ pub(crate) fn pending_restore(name: &str) -> Option<(String, String)> {
 
 // Checks the restore key whose hash is `given` against the request and `binding`, so a replaced or moved-on request
 // restores nothing.
-pub(crate) fn take_restore_key(name: &str, given: &str, binding: &str) -> Result<(), String> {
-  let opens_nothing = format!("that restore key is not {}'s current restore request: ask again", name);
+pub(crate) fn take_restore_key(name: &str, given: &str, binding: &str) -> Result<(), Failure> {
+  let opens_nothing = Failure::from(format!("that restore key is not {}'s current restore request: ask again", name));
   let Ok(bytes) = fs::read(restore_record_path(name)) else { return Err(opens_nothing) };
   let Ok(record) = sign::unseal(Sealed::Drop, name, &bytes) else { return Err(opens_nothing) };
   let mut lines = record.lines();
@@ -336,7 +338,7 @@ pub(crate) fn take_restore_key(name: &str, given: &str, binding: &str) -> Result
     return Err(opens_nothing);
   }
   if bound != binding {
-    return Err(format!("that restore key is stale: {} changed since the restore was asked", name));
+    return Err(stale::stale(Stale::Replaced, format!("that restore key is stale: {} changed since the restore was asked", name)));
   }
   Ok(())
 }
@@ -376,8 +378,8 @@ pub(crate) fn pending_drop_run(name: &str) -> Option<String> {
 
 // Checks the drop key `key` against the current request, and against `binding` when the drop is about to run, so a
 // key from a replaced request, another saga or project, or work that moved on drops nothing.
-pub(crate) fn take_drop_key(name: &str, given: &str, binding: Option<&str>) -> Result<(), String> {
-  let opens_nothing = format!("that drop key is not {}'s current drop request: ask again", name);
+pub(crate) fn take_drop_key(name: &str, given: &str, binding: Option<&str>) -> Result<(), Failure> {
+  let opens_nothing = stale::stale(Stale::Replaced, format!("that drop key is not {}'s current drop request: ask again", name));
   let Ok(bytes) = fs::read(drop_record_path(name)) else { return Err(opens_nothing) };
   let Ok(record) = sign::unseal(Sealed::Drop, name, &bytes) else { return Err(opens_nothing) };
   let mut lines = record.lines();
@@ -386,7 +388,7 @@ pub(crate) fn take_drop_key(name: &str, given: &str, binding: Option<&str>) -> R
     return Err(opens_nothing);
   }
   if binding.is_some_and(|binding| binding != bound) {
-    return Err(format!("that drop key is stale: {}, its reason, work or tools config changed since the drop was asked", name));
+    return Err(stale::stale(Stale::Replaced, format!("that drop key is stale: {}, its reason, work or tools config changed since the drop was asked", name)));
   }
   Ok(())
 }
@@ -407,8 +409,8 @@ fn publish_binding_key(name: &str, slot: &str, asking: Asking, record_path: &str
 // Checks the accept key whose hash is `given` against `binding`: refused when it opens nothing here, and refused as stale
 // when the change moved on since it was shown, writing a fresh key for the change as it now stands; the caller retires
 // the key once the change is recorded, so a press cut off between the two still finds it.
-pub(crate) fn take_accept_key(name: &str, given: &str, binding: &str) -> Result<(), String> {
-  let opens_nothing = String::from("that accept key opens nothing here: accept in the window");
+pub(crate) fn take_accept_key(name: &str, given: &str, binding: &str) -> Result<(), Failure> {
+  let opens_nothing = stale::stale(Stale::Replaced, String::from("that accept key opens nothing here: accept in the window"));
   let Ok(bytes) = fs::read(accept_record_path(name)) else { return Err(opens_nothing) };
   let Ok(record) = sign::unseal(Sealed::Accept, name, &bytes) else { return Err(opens_nothing) };
   let mut lines = record.lines();
@@ -417,14 +419,14 @@ pub(crate) fn take_accept_key(name: &str, given: &str, binding: &str) -> Result<
   let replaced = lines.next().filter(|moved| !moved.is_empty());
   if given != hash {
     return match replaced {
-      Some(moved) => Err(format!("accept request is stale: {} changed again", moved)),
+      Some(moved) => Err(stale::stale(Stale::Shown, format!("accept request is stale: {} changed again", moved))),
       None => Err(opens_nothing),
     };
   }
   if bound != binding {
     let moved = if config == Some(review::config_fingerprint().as_str()) { "the saga files" } else { "tools.config.json" };
     publish_accept_key(name, binding)?;
-    return Err(format!("accept request is stale: {} changed again", moved));
+    return Err(stale::stale(Stale::Shown, format!("accept request is stale: {} changed again", moved)));
   }
   Ok(())
 }
@@ -508,9 +510,9 @@ pub(crate) fn refresh_begin_key(name: &str, saga: &Saga, state: &State) -> Resul
 // Spends the begin key `key` for the run as it now stands, refusing a key that opens nothing and one shown before the
 // saga or tools config changed, which gets a fresh key for the plan as it now stands.
 // Checks the begin key whose hash is `given` against `binding`; the caller retires it once the run is begun.
-pub(crate) fn take_begin_key(name: &str, given: &str, binding: &str) -> Result<(), String> {
-  let opens_nothing = format!("that begin key is not {}'s", name);
-  let changed = format!("{} changed since Begin was shown: press Begin again", name);
+pub(crate) fn take_begin_key(name: &str, given: &str, binding: &str) -> Result<(), Failure> {
+  let opens_nothing = stale::stale(Stale::Replaced, format!("that begin key is not {}'s", name));
+  let changed = stale::stale(Stale::Replaced, format!("{} changed since Begin was shown: press Begin again", name));
   let Some((hash, bound, stale)) = begin_bound(name) else { return Err(opens_nothing) };
   let given = String::from(given);
   if stale.contains(&given) {
