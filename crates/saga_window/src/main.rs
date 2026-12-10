@@ -31,6 +31,7 @@ use crate::watch::Wanted;
 use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, white};
 
 mod animation;
+mod columns;
 mod detection;
 #[cfg(test)]
 mod fixtures;
@@ -1270,7 +1271,15 @@ impl SagaWindow {
         }
       });
     });
-    let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons, chaptered, selected, &pick)).pb_2();
+    // Each column is as wide as the widest text it holds, so the numbers and gates sit against the list's insets.
+    let numbers = status.chapters.iter().map(|chapter| chapter.number.to_string());
+    let words = status.chapters.iter().filter_map(|chapter| chapter.mark).map(|mark| String::from(parse::mark_word(mark)));
+    let columns = columns::Columns {
+      number: columns::widest(numbers, &|text| columns::measure(cx, text, 14., gpui::FontWeight::SEMIBOLD)),
+      key: 0.,
+      mark: columns::mark_column(columns::widest(words, &|text| columns::measure(cx, text, 12., gpui::FontWeight::NORMAL))),
+    };
+    let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons, chaptered, selected, &pick, columns)).pb_2();
     let mut area = scroll_fade::scroll_fade(lazy.scroll.list_area(list), lazy.scroll.scrolled(), rgb(BACKGROUND), scroll_fade::fade_height(f32::from(lazy.scroll.view().size.height))).flex_1();
     if let Some(pill) = self.go_to(&status.chapters, &lazy, cx) {
       area = area.child(pill);
@@ -1288,7 +1297,9 @@ impl SagaWindow {
     };
     // Begin sits beside the WAITING state itself, with no line above the bar.
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));
-    saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), strip.take(), area, band::band_view(band, &self.band))
+    let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);
+    let band = band::band_view(band, &self.band, columns, &key);
+    saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), strip.take(), area, band)
   }
 
   // The shown saga's agent sidebar, following the newest line while it sat at the bottom; a saga showing a refusal or

@@ -1,5 +1,7 @@
 // The band under the list: the active chapter's gate and what it waits on, its findings and next step.
 
+use crate::columns;
+use crate::columns::Columns;
 use crate::components::chapter_row;
 use crate::components::scroll::Scroll;
 use crate::icons::{HELD_PATH, UNCHECKED_PATH};
@@ -7,7 +9,7 @@ use crate::parse;
 use crate::parse::{ChapterLine, Current, Mark};
 use crate::sign_off;
 use crate::style;
-use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LINE, MUTED, RED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb, svg};
 
 // The band's values at the window's 14px text.
@@ -50,7 +52,8 @@ pub struct BandInput<'a> {
   pub dropping_chapter: Option<String>,
 }
 
-pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
+// `key` measures a key's width, so the key column is as wide as the longest key this band shows.
+pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn Fn(&str) -> f32) -> impl IntoElement {
   let BandInput {
     current,
     chapters,
@@ -84,6 +87,10 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
   }
   // Only the active step's row carries its number, and each other active step its own.
   let first = listed.first().filter(|(label, _)| label == "step").map(|_| active);
+  let columns = Columns {
+    key: columns::widest(listed.iter().map(|(label, _)| String::from(shown_label(label))), key),
+    ..columns
+  };
   let rows = sign_off::band_rows(listed, first).into_iter().map(|(label, shown_number, value)| {
     let (shown_number, value) = match value.split_once(". ") {
       Some((number, goal)) if label == "also active" || label == "held" => (String::from(number), String::from(goal)),
@@ -93,7 +100,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
     let is_step = matches!(label.as_str(), "step" | "also active" | "held");
     let listed_step = chapters.iter().find(|chapter| is_step && chapter.number.to_string() == shown_number);
     if let Some(chapter) = listed_step {
-      return chapter_row::band_line(chapter, shown_label(&label));
+      return chapter_row::band_line(chapter, shown_label(&label), columns);
     }
     let weight = if label == "step" { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
     let (label_color, value_color) = match label.as_str() {
@@ -111,8 +118,8 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .gap(px(COLUMN_GAP))
       .px(px(EDGE))
       .py_1()
-      .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)), behind)))
-      .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
+      .child(div().flex_none().w(px(columns.key)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)), behind)))
+      .child(div().flex_none().w(px(columns.number)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
       .child(band_icon(&label, marked))
       .child(div().flex_1().min_w(px(0.)).text_size(px(BAND_TEXT)).font_weight(weight).text_color(value_color).child(value))
       .into_any_element()

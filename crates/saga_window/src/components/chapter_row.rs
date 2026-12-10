@@ -1,6 +1,7 @@
 // One chapter's row in the list, its group label, number, state icon, goal and mark, with any fix steps or
 // findings under it.
 
+use crate::columns::{Columns, MARK_GAP};
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::section_heading;
@@ -12,7 +13,7 @@ use crate::list_rows::{Header, ListRow};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LABEL_WIDTH, LINE, LINE_RATIO, LIT, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE, LINE_RATIO, LIT, MARK_SIZE, MUTED, RED, TEXT};
 use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
@@ -24,7 +25,10 @@ pub type Pick = Rc<dyn Fn(usize, bool, &mut gpui::Window, &mut gpui::App)>;
 // How far a chapter's needs and steps sit in from its header.
 const CHAPTER_INDENT: f32 = 24.;
 
-const DETAIL_INDENT: f32 = EDGE + NUMBER_WIDTH + ICON_SIZE + COLUMN_GAP * 2.;
+// Where a step's detail lines start: past its number and icon columns.
+fn detail_indent(columns: Columns) -> f32 {
+  EDGE + columns.number + ICON_SIZE + COLUMN_GAP * 2.
+}
 
 // Text cut to its column, trailing off into `background`: the text needs a width of its own to cut, since a flex item
 // grows to its text.
@@ -54,8 +58,8 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
 }
 
 // `indent` insets the row's content past the inset, so its highlight still spans the list.
-pub fn row(chapter: &ChapterLine, indent: f32, selected: bool) -> AnyElement {
-  let line = step_line(chapter, None, indent);
+pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, columns: Columns) -> AnyElement {
+  let line = step_line(chapter, None, indent, columns);
   if !selected {
     return line;
   }
@@ -68,11 +72,11 @@ pub(crate) fn ran(chapter: &ChapterLine) -> bool {
 }
 
 // A step's row as the band shows it: the list's own row, its chapter column naming the band's row instead.
-pub fn band_line(chapter: &ChapterLine, label: &str) -> AnyElement {
-  step_line(chapter, Some(label), 0.)
+pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns) -> AnyElement {
+  step_line(chapter, Some(label), 0., columns)
 }
 
-fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> AnyElement {
+fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, columns: Columns) -> AnyElement {
   let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
   // A rejected step and a drop request name their state in the line under them, so the row itself stays plain.
   let explained = chapter.steps.iter().any(|step| matches!(step.label, StepLabel::Rejected | StepLabel::Asked));
@@ -95,7 +99,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
   // A dropped step fades whole, keeping its number, icon and gate.
   let shown = if chapter.label == Label::Dropped { DROPPED_OPACITY } else { 1. };
   // The band names its row in a label column, where the list names each chapter in a header above its steps.
-  let leading = band_label.map(|label| div().flex_none().w(px(LABEL_WIDTH)).h(px(ICON_SIZE)).text_color(rgb(MUTED)).child(clipped(String::from(label), style::band_shade())));
+  let leading = band_label.map(|label| div().flex_none().w(px(columns.key)).h(px(ICON_SIZE)).text_color(rgb(MUTED)).child(clipped(String::from(label), style::band_shade())));
   // The highlight marks a spinning step in the list body alone, never the band's copy of it.
   let lit = band_label.is_none() && highlighted(&chapter.label);
   let background = style::blend(rgb(BACKGROUND), rgb(LINE), 0.5);
@@ -111,7 +115,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
     .child(
       div()
         .flex_none()
-        .w(px(NUMBER_WIDTH))
+        .w(px(columns.number))
         .h(px(ICON_SIZE))
         .flex()
         .items_center()
@@ -123,7 +127,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
     )
     .child(div().flex_none().opacity(shown).child(icon(chapter)))
     .child(text.opacity(shown))
-    .child(div().flex_none().opacity(shown).child(mark_column(chapter.mark, chapter.running)));
+    .child(div().flex_none().opacity(shown).child(mark_column(chapter.mark, chapter.running, columns.mark)));
   if lit {
     line = line.bg(background);
   }
@@ -153,19 +157,20 @@ const SMALL_TEXT: f32 = 12.;
 // drops by that much to share the row's baseline.
 const SMALL_DROP: f32 = (14. - SMALL_TEXT) * 0.363;
 
-// A row's mark with its word beside it, in a column wide enough for either word so every mark lines up.
+// A row's mark with its word beside it, in a column as wide as the widest word, so every mark lines up and the
+// column ends at the list's right inset.
 // `running` walks a shine along the word while the gate's check or reviewer runs.
-fn mark_column(mark: Option<Mark>, running: bool) -> AnyElement {
+fn mark_column(mark: Option<Mark>, running: bool, width: f32) -> AnyElement {
   let word = mark.map(parse::mark_word).unwrap_or_default();
   let text = shine::shine(String::from(word), rgb(MUTED), running);
   let label = div().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(text);
   div()
     .flex_none()
-    .w(px(MARK_COLUMN))
+    .w(px(width))
     .h(px(ICON_SIZE))
     .flex()
     .items_center()
-    .gap_1()
+    .gap(px(MARK_GAP))
     .child(mark_glyph(mark, MARK_SIZE))
     .child(label)
     .into_any_element()
@@ -253,7 +258,7 @@ fn header_text(header: &Header, color: Rgba) -> AnyElement {
 // One item of the list: a step's own row, the sign-off buttons under it, or one line under it.
 // `chaptered` steps every row but a header one indent in, under the chapter that heads it.
 // A step row picks itself with `pick(number, ran)` on a click.
-pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chaptered: bool, selected: Option<usize>, pick: &Pick) -> AnyElement {
+pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chaptered: bool, selected: Option<usize>, pick: &Pick, columns: Columns) -> AnyElement {
   let indent = if chaptered { CHAPTER_INDENT } else { 0. };
   // The list lays each item out at its own content width, so the item fills the list's width for its goal to truncate
   // and its highlight to reach both edges.
@@ -263,14 +268,14 @@ pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chapter
       let (number, ran, pick) = (chapter.number, ran(chapter), pick.clone());
       div()
         .id(("step", number))
-        .child(self::row(chapter, indent, selected == Some(number)))
+        .child(self::row(chapter, indent, selected == Some(number), columns))
         .on_click(move |_, window, cx| pick(number, ran, window, cx))
         .into_any_element()
     }
-    ListRow::Detail(step) | ListRow::Need(step) => step_row(step, content_inset(row, chaptered)),
-    ListRow::Round(step, tokens) => round_row(step, *tokens, content_inset(row, chaptered)),
+    ListRow::Detail(step) | ListRow::Need(step) => step_row(step, content_inset(row, chaptered, columns)),
+    ListRow::Round(step, tokens) => round_row(step, *tokens, content_inset(row, chaptered, columns)),
     ListRow::Buttons(number) => {
-      let inline = div().pl(px(content_inset(row, chaptered))).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
+      let inline = div().pl(px(content_inset(row, chaptered, columns))).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
       match buttons.get(number) {
         Some(held) => inline.child(sign_off::band_buttons(held)).into_any_element(),
         None => inline.into_any_element(),
@@ -283,12 +288,12 @@ pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chapter
 
 // Where a list item's text starts from the list's left edge: a header's label and its needs at the edge, a step's number
 // and its detail lines past the chapter indent.
-pub(crate) fn content_inset(row: &ListRow, chaptered: bool) -> f32 {
+pub(crate) fn content_inset(row: &ListRow, chaptered: bool, columns: Columns) -> f32 {
   let indent = if chaptered { CHAPTER_INDENT } else { 0. };
   match row {
     ListRow::Header(_) | ListRow::Need(_) => EDGE,
     ListRow::Step(_) => EDGE + indent,
-    ListRow::Detail(_) | ListRow::Round(..) | ListRow::Buttons(_) => DETAIL_INDENT + indent,
+    ListRow::Detail(_) | ListRow::Round(..) | ListRow::Buttons(_) => detail_indent(columns) + indent,
   }
 }
 
@@ -327,6 +332,8 @@ mod tests {
     assert_eq!(top, Some(HEADING_GAP));
   }
 
+  const COLUMNS: Columns = Columns { number: 34., key: 90., mark: 120. };
+
   fn line(label: StepLabel) -> Step {
     Step { label, goal: String::from("needs") }
   }
@@ -341,12 +348,12 @@ mod tests {
       kind: None,
     });
 
-    assert_eq!(content_inset(&ListRow::Need(line(StepLabel::Round)), true), content_inset(&header, true));
+    assert_eq!(content_inset(&ListRow::Need(line(StepLabel::Round)), true, COLUMNS), content_inset(&header, true, COLUMNS));
   }
 
   #[test]
-  fn a_step_s_findings_keep_the_detail_column_past_the_chapter_indent() {
-    assert_eq!(content_inset(&ListRow::Detail(line(StepLabel::Open)), true), DETAIL_INDENT + CHAPTER_INDENT);
+  fn a_step_s_findings_start_past_its_measured_number_column_and_the_chapter_indent() {
+    assert_eq!(content_inset(&ListRow::Detail(line(StepLabel::Open)), true, COLUMNS), EDGE + 34. + ICON_SIZE + COLUMN_GAP * 2. + CHAPTER_INDENT);
   }
 
   #[test]

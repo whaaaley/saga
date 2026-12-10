@@ -49,13 +49,7 @@ pub(crate) const GLYPH_SIZE: f32 = 20.;
 
 pub(crate) const MARK_SIZE: f32 = 16.;
 
-pub(crate) const MARK_COLUMN: f32 = 136.;
-
-pub(crate) const LABEL_WIDTH: f32 = 200.;
-
 pub(crate) const COLUMN_GAP: f32 = 12.;
-
-pub(crate) const NUMBER_WIDTH: f32 = 20.;
 
 // The one gap in the header bar: between chapter tracks, and between a milestone tick and the tracks beside it.
 pub(crate) const SEGMENT_GAP: f32 = 6.;
