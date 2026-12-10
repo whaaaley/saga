@@ -344,6 +344,9 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Re
   if let Some(unknown) = tools.keys().find(|key| !SAGA_KEYS.contains(&key.as_str())) {
     return Err(unreadable(&format!("saga.{} is not a saga setting", unknown)));
   }
+  if let Some(construct) = tools.get("agent_review").and_then(serde_json::Value::as_str).and_then(unpinnable) {
+    return Err(unreadable(&format!("saga.agent_review uses {}, which saga cannot read for the script it runs", construct)));
+  }
   features::refuse_unknown(path, tools)?;
   features::refuse_bad_kinds(path, tools)?;
   Ok(Some(tools.clone()))
@@ -523,7 +526,8 @@ fn shell_parts(line: &str) -> Vec<Vec<Word>> {
           let text = std::mem::take(&mut word);
           part.push(Word { text, span: begun..end });
         }
-        if !character.is_whitespace() {
+        // A newline ends a command as `;` does, so a script on a later line is pinned like any other.
+        if !character.is_whitespace() || character == '\n' {
           parts.push(Vec::new());
         }
       }
@@ -677,6 +681,35 @@ pub(crate) fn review_folder(name: &str) -> Result<PathBuf, String> {
   let folder = session_folder(name).ok_or(String::from("no folder for the reviewer session: set XDG_STATE_HOME or HOME"))?;
   fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
   Ok(folder)
+}
+
+// Commands that run another command named after them, so the script a wrapped line runs is not its first word.
+const WRAPPERS: [&str; 5] = ["env", "exec", "nice", "timeout", "cd"];
+
+// The first construct in a command that hides the script it runs from the pin, none when every script is a part's first
+// word or the word after an interpreter: an expansion, a substitution, a group, a redirect, or a wrapper command.
+fn unpinnable(command: &str) -> Option<String> {
+  let mut quote = None;
+  let mut characters = command.chars();
+  while let Some(character) = characters.next() {
+    match (quote, character) {
+      (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+      (Some('\''), _) => {}
+      (Some(_) | None, '\\') => {
+        characters.next();
+      }
+      (Some(_) | None, '$' | '`') => return Some(character.to_string()),
+      (Some(_), _) => {}
+      (None, '\'' | '"') => quote = Some(character),
+      (None, '(' | ')' | '{' | '}' | '<' | '>') => return Some(character.to_string()),
+      (None, _) => {}
+    }
+  }
+  let first_words = shell_parts(command).into_iter().filter_map(|words| words.into_iter().next());
+  // A wrapper named by its path, as `/usr/bin/env`, hides the script as the bare name does.
+  first_words
+    .filter_map(|word| Path::new(&word.text).file_name().and_then(|name| name.to_str()).map(String::from))
+    .find(|name| WRAPPERS.contains(&name.as_str()))
 }
 
 #[cfg(test)]
