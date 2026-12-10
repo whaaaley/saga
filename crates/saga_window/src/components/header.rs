@@ -36,29 +36,37 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
   let ends = milestone_ends(status);
   let blocks = folded_blocks(status);
   let fold = blocks.last().copied().unwrap_or(0);
-  // The folded blocks never take more than FOLD_SHARE of the bar, so unfinished segments keep room in a narrow window.
-  let mut folded_part = div().flex().flex_shrink(1.).min_w_0().max_w(relative(FOLD_SHARE)).items_center();
-  // Gaps and blocks shrink to their floors together, so every block stays visible inside the cap.
-  let folded_gap = || div().flex_shrink(1.).w(px(SEGMENT_GAP)).min_w(px(2.));
+  // The folded blocks shrink toward half their resting width to keep within FOLD_SHARE of the bar, and past that floor
+  // the part outgrows the share rather than hide a passed milestone's block or tick.
+  // Every block at its floor, each with its gap and tick, and a gap between blocks, which the share never cuts below.
+  let floor = blocks.len() as f32 * (FOLDED_BLOCK / 2. + 2. * SEGMENT_GAP + 2.) - SEGMENT_GAP;
+  let mut folded_part = div().flex().flex_shrink(1.).max_w(relative(FOLD_SHARE)).min_w(px(floor.max(0.))).items_center();
+  // Only the blocks shrink inside the cap, so every tick keeps the bar's one gap on both sides.
+  let tick_gap = || div().flex_none().w(px(SEGMENT_GAP));
   for (index, _) in blocks.iter().enumerate() {
     if index > 0 {
-      folded_part = folded_part.child(folded_gap());
+      folded_part = folded_part.child(tick_gap());
     }
-    let block = div().flex_shrink(1.).w(px(40.)).min_w(px(4.)).h(px(4.)).rounded_full().bg(rgb(BLUE));
-    folded_part = folded_part.child(block).child(folded_gap()).child(tick(BLUE));
+    let block = div().flex_shrink(1.).w(px(FOLDED_BLOCK)).min_w(px(FOLDED_BLOCK / 2.)).h(px(4.)).rounded_full().bg(rgb(BLUE));
+    folded_part = folded_part.child(block).child(tick_gap()).child(tick(BLUE));
   }
   let shown: Vec<Track> = tracks(status).into_iter().filter(|track| track.first >= fold).collect();
   // Every gap together takes at most GAP_SHARE of the bar, so a saga of hundreds of chapters keeps its tracks visible.
   let gap = || div().flex_none().w(px(SEGMENT_GAP)).max_w(relative(GAP_SHARE / shown.len().max(1) as f32));
   let mut bar = div().flex().items_center().child(folded_part);
+  // A gap beside a tick keeps the bar's one gap whatever the chapter count, so every tick sits evenly between its tracks.
+  let mut after_tick = fold > 0;
   for (index, track) in shown.iter().enumerate() {
-    if index > 0 || fold > 0 {
+    if after_tick {
+      bar = bar.child(tick_gap());
+    } else if index > 0 {
       bar = bar.child(gap());
     }
     bar = bar.child(segment(track));
     let last = track.first + track.total - 1;
+    after_tick = ends.contains_key(&last);
     if let Some(passed) = ends.get(&last) {
-      bar = bar.child(gap()).child(tick(if *passed { BLUE } else { MILESTONE_DIM }));
+      bar = bar.child(tick_gap()).child(tick(if *passed { BLUE } else { MILESTONE_DIM }));
     }
   }
   bar
@@ -123,8 +131,11 @@ pub fn tracks(status: &Status) -> Vec<Track> {
 // The most of the bar's width every gap between tracks takes together.
 pub const GAP_SHARE: f32 = 0.25;
 
-// The most of the bar's width the passed milestones' blocks take together.
+// The most of the bar's width the passed milestones' blocks take together while they can still shrink.
 pub const FOLD_SHARE: f32 = 0.4;
+
+// A passed milestone's folded block at rest, its widest, shrinking to half that before the bar gives it less room.
+const FOLDED_BLOCK: f32 = 40.;
 
 // The header's state word and its color, a pending drop outranking every other state since its buttons decide the run.
 pub fn header_state(complete: bool, held: bool, dropping: bool, waiting: bool) -> (&'static str, u32) {
