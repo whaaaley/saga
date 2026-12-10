@@ -11,6 +11,23 @@ use crate::trust::stale::Failure;
 use std::path::Path;
 use std::process::exit;
 
+// Every print goes through `output::print::write`, so a reader that closed its end drops the rest of the output
+// rather than panicking the command partway through its work.
+macro_rules! println {
+  () => {
+    $crate::output::print::write(format_args!("\n"))
+  };
+  ($($arg:tt)*) => {
+    $crate::output::print::write(format_args!("{}\n", format_args!($($arg)*)))
+  };
+}
+
+macro_rules! print {
+  ($($arg:tt)*) => {
+    $crate::output::print::write(format_args!($($arg)*))
+  };
+}
+
 mod commands {
   pub(crate) mod accept;
   pub(crate) mod advance;

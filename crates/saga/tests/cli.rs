@@ -396,6 +396,21 @@ mod usage {
   }
 
   #[test]
+  fn output_to_a_closed_reader_ends_without_a_panic() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
+    project.saga(&["start", "one"]);
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+
+    let output = project.command(&["current"]).stdout(writer).stderr(Stdio::piped()).output().unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(101), "{}", stderr);
+    assert!(!stderr.contains("panicked"), "{}", stderr);
+  }
+
+  #[test]
   fn start_without_a_saga_exits_2() {
     let project = Project::new();
 
