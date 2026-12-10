@@ -77,3 +77,31 @@ The window runs each tool's own command for a press and records only what it ran
 It rejects reading the shared request folder to learn of other tools' presses, which was built and reverted.
 The window crate joins these files once its parity and decided-record reading is removed.
 '''
+
+[[decision]]
+id = "D-0005"
+title = "Checks an observer can see"
+files = ["crates/saga/src/format/saga.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "matches", value = "(?s)pub\\(crate\\) enum Check \\{\\s*Command \\{ run: String, output: Option<String> \\},\\s*Exists \\{ path: String \\},\\s*Updated \\{ path: String \\},\\s*Build \\{ run: String, output: Option<String> \\},\\s*Verdict \\{\\},\\s*\\}" },
+]
+body = '''
+A check is a command's exit status, a file's presence or a fresh write, or a reviewer's recorded verdict, never the working agent's own judgment, since an agent judging its own step passes itself.
+The check kinds are this closed set, so a new kind is a decision of its own.
+'''
+
+[[decision]]
+id = "D-0006"
+title = "TOML sagas"
+files = ["crates/saga/src/format/include.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "let file: SagaFile = toml::from_str(text)" },
+  { op = "not matches", value = "serde_json::from_str" },
+]
+body = '''
+A saga is a TOML file, since an array of tables reads as a list of steps and carries comments, where JSON carries neither as cleanly.
+'''
