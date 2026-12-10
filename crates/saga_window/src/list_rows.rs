@@ -1,9 +1,10 @@
 // The chapter list as the items the lazily laid out list draws, and the pure decisions about them.
 
-use crate::components::scroll::{FADE_SHARE, Scroll};
+use crate::components::scroll::Scroll;
+use crate::components::scroll_fade::FADE_HEIGHT;
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Step, StepLabel};
-use crate::style::{BACKGROUND, LINE};
+use crate::style::LINE;
 use gpui::{AnyElement, App, List, ListAlignment, ListState, Window, list, px, rgb};
 use std::ops::Range;
 use std::rc::Rc;
@@ -56,7 +57,7 @@ impl LazyList {
   pub(crate) fn new(from_top: bool) -> LazyList {
     let alignment = if from_top { ListAlignment::Top } else { ListAlignment::Bottom };
     let state = ListState::new(0, alignment, px(OVERDRAW));
-    let scroll = Scroll::over_list(state.clone(), Some(rgb(BACKGROUND)), rgb(LINE));
+    let scroll = Scroll::over_list(state.clone(), rgb(LINE));
     LazyList {
       from_top,
       state,
@@ -218,7 +219,7 @@ pub(crate) struct RowSpot {
 pub(crate) fn shown_at_rest(spot: RowSpot) -> bool {
   let RowSpot { top, size, view, scrolled, landing } = spot;
   let resting = top + scrolled - landing;
-  resting >= view * FADE_SHARE && resting + size <= view
+  resting >= FADE_HEIGHT.min(view) && resting + size <= view
 }
 
 // The range of `old` a poll replaced and how many items replace it, the rows both share at either end kept, so their

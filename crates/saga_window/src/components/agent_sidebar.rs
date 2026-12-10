@@ -10,6 +10,7 @@ use crate::components::diff_block;
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::scroll::Scroll;
+use crate::components::scroll_fade::scroll_fade;
 use crate::components::section_heading;
 use crate::components::shine;
 use crate::list_rows;
@@ -256,7 +257,7 @@ impl SidebarLog {
     let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
     state.set_follow_mode(FollowMode::Tail);
     SidebarLog {
-      scroll: Scroll::over_list(state.clone(), None, rgb(LINE)),
+      scroll: Scroll::over_list(state.clone(), rgb(LINE)),
       state,
       lines: Vec::new(),
       entries: Rc::new(Vec::new()),
@@ -286,7 +287,7 @@ impl SidebarLog {
 pub(crate) fn log_list(log: &SidebarLog, draw: impl Fn(&Entry) -> AnyElement + 'static) -> AnyElement {
   let entries = log.entries.clone();
   let shown = gpui::list(log.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| draw(&entries[index]));
-  log.scroll.list_area(shown.size_full()).size_full().into_any_element()
+  scroll_fade(log.scroll.list_area(shown.size_full()).size_full(), log.scroll.scrolled(), rgb(PANEL)).size_full().into_any_element()
 }
 
 pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {

@@ -1,4 +1,4 @@
-use crate::components::scroll::FADE_SHARE;
+use crate::components::scroll_fade::FADE_HEIGHT;
 use crate::tabs::{Listed, SagaTab};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -92,7 +92,7 @@ pub(crate) fn ordered(saved: &[SagaTab], tabs: Vec<SagaTab>) -> Vec<SagaTab> {
 // Where a page scroll lands: the part of the view below the top gradient further on, so the row that sat at the view's
 // bottom stays in sight, held to the list's ends.
 pub(crate) fn paged(scrolled: f32, height: f32, overflow: f32, direction: f32) -> f32 {
-  (scrolled + direction * height * (1. - FADE_SHARE)).clamp(0., overflow)
+  (scrolled + direction * (height - FADE_HEIGHT).max(0.)).clamp(0., overflow)
 }
 
 // The saved order after the shown tabs changed: each saved tab not shown keeps its place, as a registered project's while
@@ -275,12 +275,18 @@ mod tests {
 
   #[test]
   fn a_page_down_moves_the_view_less_its_top_gradient() {
-    assert_eq!(paged(100., 400., 1000., 1.), 400.);
+    assert_eq!(paged(100., 400., 1000., 1.), 100. + 400. - crate::components::scroll_fade::FADE_HEIGHT);
   }
 
   #[test]
   fn a_page_up_moves_back_the_same_distance() {
-    assert_eq!(paged(400., 400., 1000., -1.), 100.);
+    assert_eq!(paged(436., 400., 1000., -1.), 436. - (400. - crate::components::scroll_fade::FADE_HEIGHT));
+  }
+
+  #[test]
+  fn a_page_in_a_view_shorter_than_the_gradient_never_moves_backward() {
+    assert_eq!(paged(100., 40., 1000., 1.), 100.);
+    assert_eq!(paged(100., 40., 1000., -1.), 100.);
   }
 
   #[test]
