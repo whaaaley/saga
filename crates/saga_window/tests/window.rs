@@ -318,6 +318,24 @@ fn a_run_that_ended_stays_readable_with_its_lines_and_no_spinner() {
 }
 
 #[test]
+fn a_check_s_terminal_color_codes_are_dropped_from_its_lines() {
+  let output = "check step 4: Fix it\nended 1 2 check failed\ntool+ \u{1b}[31m-old\u{1b}(B\u{1b}[m\ntool+ \u{1b}[1;32m+new\u{1b}[0m\n";
+
+  let run = agent_output::parse(output).unwrap();
+
+  assert_eq!(run.lines, vec![String::from("tool+ -old"), String::from("tool+ +new")]);
+}
+
+#[test]
+fn a_hyperlink_s_escape_is_dropped_and_its_text_kept() {
+  let output = "check step 4: Fix it\nended 1 2 check failed\ntool+ \u{1b}]8;;https://a.test\u{1b}\\docs\u{1b}]8;;\u{7} end\n";
+
+  let run = agent_output::parse(output).unwrap();
+
+  assert_eq!(run.lines, vec![String::from("tool+ docs end")]);
+}
+
+#[test]
 fn no_output_means_no_agent_has_run_yet() {
   assert_eq!(agent_output::parse(""), None);
   assert!(agent_output::NO_AGENT_YET.starts_with("No agent has run yet."), "{}", agent_output::NO_AGENT_YET);
