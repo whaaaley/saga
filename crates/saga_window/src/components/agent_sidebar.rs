@@ -36,6 +36,8 @@ pub struct SidebarInput<'a> {
   pub time: Option<String>,
   // The line a selected step with no kept run shows in place of the log.
   pub none_kept: Option<String>,
+  // The list's gradient height, which the log's gradient takes so both are the same height.
+  pub fade: f32,
 }
 
 fn top_bar(run: Option<&AgentRun>, time: Option<String>) -> AnyElement {
@@ -76,7 +78,7 @@ fn round_title(round: &Round) -> String {
 fn round_row(round: &Round) -> AnyElement {
   // A round from a log written before saga marked each run's start has no time to show.
   let began = (round.started > 0).then_some(round.started);
-  let row = section_heading::section_heading(&round_title(round), began, MONO_SIZE, rgb(TEXT), rgb(MUTED));
+  let row = section_heading::section_heading(&round_title(round), None, began, rgb(TEXT), rgb(MUTED));
   let row = if round.number > 1 { row.pt(px(ROUND_GAP)) } else { row };
   row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
@@ -284,10 +286,10 @@ impl SidebarLog {
 }
 
 // The log's entries in the sidebar, each drawn by `draw`.
-pub(crate) fn log_list(log: &SidebarLog, draw: impl Fn(&Entry) -> AnyElement + 'static) -> AnyElement {
+pub(crate) fn log_list(log: &SidebarLog, fade: f32, draw: impl Fn(&Entry) -> AnyElement + 'static) -> AnyElement {
   let entries = log.entries.clone();
   let shown = gpui::list(log.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| draw(&entries[index]));
-  scroll_fade(log.scroll.list_area(shown.size_full()).size_full(), log.scroll.scrolled(), rgb(PANEL)).size_full().into_any_element()
+  scroll_fade(log.scroll.list_area(shown.size_full()).size_full(), log.scroll.scrolled(), rgb(PANEL), fade).size_full().into_any_element()
 }
 
 pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
@@ -330,7 +332,7 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
     .text_color(rgb(MUTED))
     .child(shine::shine(agent_output::footer(run), rgb(MUTED), run.running));
   // The log shrinks below its content's height, so long output scrolls rather than running under the footer.
-  let log = div().flex_1().min_h(px(0.)).child(log_list(log, draw));
+  let log = div().flex_1().min_h(px(0.)).child(log_list(log, input.fade, draw));
   let shown = sidebar.child(head).children(failure).child(log).child(footer);
   shown.into_any_element()
 }
@@ -439,7 +441,7 @@ mod tests {
           *drawn.borrow_mut() += 1;
           div().h(px(18.)).into_any_element()
         };
-        div().size_full().child(log_list(&self.0.borrow(), count))
+        div().size_full().child(log_list(&self.0.borrow(), 100., count))
       }
     }
     let log = Rc::new(RefCell::new(log));
@@ -454,7 +456,7 @@ mod tests {
     struct Shown(Rc<RefCell<SidebarLog>>);
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(log_list(&self.0.borrow(), |_| div().h(px(18.)).into_any_element()))
+        div().size_full().child(log_list(&self.0.borrow(), 100., |_| div().h(px(18.)).into_any_element()))
       }
     }
     let shown = log.clone();

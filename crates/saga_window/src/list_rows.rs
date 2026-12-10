@@ -1,7 +1,7 @@
 // The chapter list as the items the lazily laid out list draws, and the pure decisions about them.
 
 use crate::components::scroll::Scroll;
-use crate::components::scroll_fade::FADE_HEIGHT;
+use crate::components::scroll_fade::fade_height;
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Step, StepLabel};
 use crate::style::LINE;
@@ -31,6 +31,8 @@ pub(crate) struct Header {
   pub(crate) state: Label,
   // When the chapter's first step became active, in epoch milliseconds, none before it has.
   pub(crate) began: Option<u64>,
+  // The chapter's kind and the color its `chapter` line names, none for a chapter with no kind.
+  pub(crate) kind: Option<(String, String)>,
 }
 
 // The item holding step `number`'s own buttons, which sit below its row as an item of their own.
@@ -131,6 +133,7 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
         label: label.clone(),
         state: state.clone(),
         began: None,
+        kind: None,
       };
       rows.push(ListRow::Header(header));
       rows.extend(need_rows(chapters, &chapter.needs).into_iter().map(ListRow::Need));
@@ -219,7 +222,7 @@ pub(crate) struct RowSpot {
 pub(crate) fn shown_at_rest(spot: RowSpot) -> bool {
   let RowSpot { top, size, view, scrolled, landing } = spot;
   let resting = top + scrolled - landing;
-  resting >= FADE_HEIGHT.min(view) && resting + size <= view
+  resting >= fade_height(view) && resting + size <= view
 }
 
 // The range of `old` a poll replaced and how many items replace it, the rows both share at either end kept, so their
@@ -306,7 +309,13 @@ mod tests {
 
   fn header(line: &ChapterLine) -> ListRow {
     let Some((number, label, state)) = line.group.clone() else { panic!("ungrouped fixture") };
-    ListRow::Header(Header { number, label, state, began: None })
+    ListRow::Header(Header {
+      number,
+      label,
+      state,
+      began: None,
+      kind: None,
+    })
   }
 
   fn need(label: StepLabel, goal: &str) -> ListRow {

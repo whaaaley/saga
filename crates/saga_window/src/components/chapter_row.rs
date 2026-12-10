@@ -256,7 +256,7 @@ fn heading_block(text: AnyElement) -> Div {
 }
 
 fn header_text(header: &Header, color: Rgba) -> AnyElement {
-  let kicker = section_heading::section_heading(&format!("Chapter {}", header.number), header.began, SMALL_TEXT, color, rgb(MUTED));
+  let kicker = section_heading::section_heading(&format!("Chapter {}", header.number), header.kind.as_ref(), header.began, color, rgb(MUTED));
   let label = div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(header.label.clone());
   div().flex().flex_col().gap_1().child(kicker).child(label).into_any_element()
 }
@@ -349,6 +349,7 @@ mod tests {
       label: String::from("Release"),
       state: Label::Locked,
       began: None,
+      kind: None,
     });
 
     assert_eq!(content_inset(&ListRow::Need(line(StepLabel::Round)), true), content_inset(&header, true));

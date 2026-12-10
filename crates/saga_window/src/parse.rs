@@ -86,6 +86,8 @@ pub(crate) struct Status {
   pub(crate) chapters: Vec<ChapterLine>,
   // The index of the last step line of each milestone `status` heads, in order.
   pub(crate) milestones: Vec<usize>,
+  // Each chapter with a kind, its number mapped to the kind and the color its `chapter` line names.
+  pub(crate) kinds: Vec<(usize, (String, String))>,
 }
 
 #[derive(Debug, PartialEq, Default, Clone)]
@@ -296,6 +298,7 @@ pub(crate) fn parse_status(text: &str) -> Status {
   let mut milestones = Vec::new();
   let mut open: Option<usize> = None;
   let mut needs = Vec::new();
+  let mut kinds = Vec::new();
   for line in lines {
     if line.starts_with("milestone ") {
       if open.is_some_and(|start| start < chapters.len()) {
@@ -303,6 +306,9 @@ pub(crate) fn parse_status(text: &str) -> Status {
       }
       open = Some(chapters.len());
     } else if let Some(label) = chapter_heading(line) {
+      if let Some(kind) = chapter_kind(line) {
+        kinds.push((label.0, kind));
+      }
       group = Some(label);
     } else if let Some(named) = line.strip_prefix("    needs ") {
       needs = named.split(", ").map(String::from).collect();
@@ -327,7 +333,7 @@ pub(crate) fn parse_status(text: &str) -> Status {
       group.2 = state;
     }
   }
-  Status { name, chapters, milestones }
+  Status { name, chapters, milestones, kinds }
 }
 
 // A chapter is dropped once all its steps are, held once any step in it is held, passed once all are, active while one is, and locked otherwise.
@@ -348,9 +354,18 @@ pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Labe
 }
 
 // The number and label of a `chapter <k>: <label>` heading.
+// The kind and color a `chapter <k> / <kind> <color>: <label>` line names, none for a chapter with no kind.
+pub(crate) fn chapter_kind(line: &str) -> Option<(String, String)> {
+  let (head, _) = line.strip_prefix("chapter ")?.split_once(": ")?;
+  let (_, kind) = head.split_once(" / ")?;
+  let (kind, color) = kind.split_once(' ')?;
+  Some((String::from(kind), String::from(color)))
+}
+
 pub(crate) fn chapter_heading(line: &str) -> Option<(usize, String)> {
   let rest = line.strip_prefix("chapter ")?;
-  let (number, label) = rest.split_once(": ")?;
+  let (head, label) = rest.split_once(": ")?;
+  let number = head.split_once(" / ").map_or(head, |(number, _)| number);
   Some((number.parse().ok()?, String::from(label)))
 }
 
@@ -618,6 +633,19 @@ mod tests {
   use crate::tabs::Lifecycle;
   use crate::{centered_line, fixtures, layout, placement, sign_off, socket, tabs};
   use std::env;
+
+  #[test]
+  fn a_chapter_heading_with_a_kind_names_its_number_label_kind_and_color() {
+    let line = "chapter 36 / bugfix red: The window never showed parity's saga";
+
+    assert_eq!(chapter_heading(line), Some((36, String::from("The window never showed parity's saga"))));
+    assert_eq!(chapter_kind(line), Some((String::from("bugfix"), String::from("red"))));
+  }
+
+  #[test]
+  fn a_chapter_heading_without_a_kind_names_none() {
+    assert_eq!(chapter_kind("chapter 37: No knowledge of external tools"), None);
+  }
 
   #[test]
   fn list_lines_read_as_each_saga_and_its_state() {

@@ -226,7 +226,8 @@ pub(crate) struct Project {
   // The last line of the saga's history, with its time in epoch milliseconds.
   pub(crate) event: Option<(u64, String)>,
   // When each step of the saga's current run passed, as its history was last read whole.
-  pub(crate) passes: HashMap<usize, u64>,
+  // The shown run's first event and step passes from its history as last read, which each chapter's start time comes from.
+  pub(crate) times: crate::layout::RunTimes,
   pub(crate) sign_off: Option<SignOff>,
   pub(crate) rows: Vec<(usize, SignOff)>,
   // The first line a failed sign-off button printed, shown until the saga's next poll.
