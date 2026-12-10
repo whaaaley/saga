@@ -27,6 +27,7 @@ It rejects keeping a refusal that names the old format until nobody uses it, whi
 id = "D-0002"
 title = "Inline code by ratio"
 files = ["crates/saga_window/src/**"]
+superseded_by = "D-0003"
 decided_by = "Dustin"
 date = 2026-12-10
 claims = [
@@ -36,4 +37,21 @@ claims = [
 body = '''
 Inline code everywhere, the bottom band and the sidebar included, draws at CODE_RATIO of the text around it, rounded, since 13px mono beside 14px text read larger than the text.
 It replaces drawing inline code 1px smaller than its text.
+'''
+
+[[decision]]
+id = "D-0003"
+title = "Agent text draws as printed"
+files = ["crates/saga_window/**", "Cargo.toml", "README.md"]
+supersedes = "D-0002"
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "not matches", value = "(?i)markdown" },
+  { op = "not matches", value = "CODE_RATIO" },
+]
+body = '''
+The window draws the agent's text and the band's lines as the plain lines they are, in mono, with no inline styles, headings, lists or code boxes, since parsing every line as rich text slowed the window and misdrew free-form output.
+Rich rendering of the agent's text may return later only behind a feature flag, once its design is settled; until then nothing in the window names or parses it.
+It replaces drawing inline code at a ratio of its text.
 '''

@@ -1,9 +1,6 @@
 // The band under the list: the active chapter's gate and what it waits on, its findings and next step.
 
-use crate::components::agent_sidebar;
 use crate::components::chapter_row;
-use crate::components::markdown;
-use crate::components::markdown::{Block, Span, Style};
 use crate::components::scroll::Scroll;
 use crate::icons::{HELD_PATH, UNCHECKED_PATH};
 use crate::parse;
@@ -51,18 +48,6 @@ pub struct BandInput<'a> {
   // A chapter's drop waiting on the user, whose gate and next lines replace the active step's.
   // The chapters a waiting drop names, written `chapter 3` or `chapters 2, 3`.
   pub dropping_chapter: Option<String>,
-}
-
-// A band line as the spans its markdown draws, so a command in backticks shows in mono; a line markdown reads as
-// anything but one line, such as a goal starting with a list marker, stays plain.
-fn written(value: &str) -> Vec<Span> {
-  match markdown::blocks(&[String::from(value)]).as_slice() {
-    [Block::Line(spans)] => spans.clone(),
-    _ => vec![Span {
-      text: String::from(value),
-      style: Style::Plain,
-    }],
-  }
 }
 
 pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
@@ -129,7 +114,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll) -> impl IntoElement {
       .child(div().flex_none().w(px(LABEL_WIDTH)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)), behind)))
       .child(div().flex_none().w(px(NUMBER_WIDTH)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
       .child(band_icon(&label, marked))
-      .child(agent_sidebar::spans(written(&value), weight, value_color, BAND_TEXT).flex_1().min_w(px(0.)))
+      .child(div().flex_1().min_w(px(0.)).text_size(px(BAND_TEXT)).font_weight(weight).text_color(value_color).child(value))
       .into_any_element()
   });
   let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);

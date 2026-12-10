@@ -63,7 +63,6 @@ mod components {
   pub mod diff_block;
   pub mod fade;
   pub mod header;
-  pub mod markdown;
   pub mod message;
   pub mod pill;
   pub mod requests;
