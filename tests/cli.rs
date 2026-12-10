@@ -11603,6 +11603,57 @@ mod waiting_for_a_press {
   }
 
   #[test]
+  fn a_press_wakes_the_agent_once_even_when_no_command_reports_it() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    let sign_off = project.request("sign-off", "");
+    project.decide(&sign_off, "accept");
+    assert_eq!(finished(project.spawn(&["wait"])).code, 2);
+
+    let run = finished(project.spawn(&["wait"]));
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_press_a_running_wait_woke_on_wakes_no_later_wait() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    let sign_off = project.request("sign-off", "");
+    let mut child = project.spawn(&["wait"]);
+    ready(&mut child);
+    project.decide(&sign_off, "accept");
+    assert_eq!(finished(child).code, 2);
+
+    let run = finished(project.spawn(&["wait"]));
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_wake_that_cannot_record_its_press_warns() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.saga(&["advance"]);
+    let sign_off = project.request("sign-off", "");
+    project.decide(&sign_off, "accept");
+    let root = fs::canonicalize(&project.root).unwrap();
+    let state = project.state_home().join("saga").join(root.strip_prefix("/").unwrap());
+    let _ = fs::remove_file(state.join("reported"));
+    fs::create_dir_all(state.join("reported")).unwrap();
+
+    let run = finished(project.spawn(&["wait"]));
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("warning: "), "{}", run.text);
+  }
+
+  #[test]
   fn a_window_read_between_the_press_and_the_wait_reports_nothing() {
     let project = Project::new();
     project.write("sagas/plan.toml", SIGNED);
