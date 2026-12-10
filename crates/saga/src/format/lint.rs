@@ -8,7 +8,7 @@ use crate::state::store;
 // Warns on each check an empty or untouched file would pass, exiting 1 when any does, leaving out the steps a run of
 // the saga passed, since a passed step can no longer be edited.
 pub(crate) fn lint(name: &str) -> Outcome {
-  let path = include::resolve("sagas", name);
+  let path = include::resolve_saga(name)?;
   let saga = include::read_saga(&path)?;
   // The state is settled against the file as every command reads it, so a step appended since is not yet passed.
   let passed = match store::load(&include::stem(&path)) {

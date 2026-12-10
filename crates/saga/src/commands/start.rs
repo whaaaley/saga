@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn start(argument: &str, force: bool) -> Outcome {
-  let path = include::resolve("sagas", argument);
+  let path = include::resolve_saga(argument)?;
   let name = include::stem(&path);
   if name.chars().any(|letter| letter.is_whitespace()) {
     return Err(format!("the saga name `{}` holds whitespace; rename {}", name, path));
