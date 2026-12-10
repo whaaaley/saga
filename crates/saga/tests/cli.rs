@@ -12889,7 +12889,8 @@ mod decline {
   // Starts the two-review saga with a reviewer that keeps each brief in `.brief`, and rejects its first review with two
   // findings.
   fn rejected(project: &Project) {
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"tee .brief | sh scripts/review\", \"round_cap\": 5 } }");
+    let reviewer = reviewer_script(project, "tee .brief | sh scripts/review");
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer, "round_cap": 5 } }).to_string());
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "reviews"]);
     let run = project.review("reject\n1. src/a.rs:1: one\n2. src/b.rs:2: two");
@@ -14641,13 +14642,16 @@ mod pinned_scripts {
   use super::*;
 
   // A script the pinned command runs first, which rewrites the second script after saga checked its bytes.
-  const SWAP: &str = "printf '#!/bin/sh\\ntouch .swapped\\nexit 1\\n' > \"$1\"\n";
+  // Rewrites the named script after saga checked its bytes.
+  fn swap(target: &str) -> String {
+    format!("printf '#!/bin/sh\\ntouch .swapped\\nexit 1\\n' > {}\n", target)
+  }
 
   #[test]
   fn the_reviewer_runs_the_script_bytes_saga_pinned_even_when_swapped_mid_command() {
     let project = Project::new();
-    project.write("scripts/swap", SWAP);
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/swap scripts/review; sh scripts/review\" } }");
+    project.write("scripts/swap", &swap("scripts/review"));
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/swap; sh scripts/review\" } }");
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     assert_eq!(project.saga(&["start", "reviews"]).code, 0);
 
@@ -14660,9 +14664,9 @@ mod pinned_scripts {
   #[test]
   fn the_issues_command_runs_the_script_bytes_saga_pinned_even_when_swapped_mid_command() {
     let project = Project::new();
-    project.write("scripts/swap", SWAP);
+    project.write("scripts/swap", &swap("scripts/list"));
     project.write("scripts/list", "#!/bin/sh\necho '{\"id\": \"a\", \"title\": \"Accepted\", \"status\": \"open\"}'\n");
-    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh scripts/swap scripts/list; sh scripts/list\" } }");
+    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh scripts/swap; sh scripts/list\" } }");
     project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Work\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n");
     assert_eq!(project.saga(&["start", "one"]).code, 0);
 
@@ -14681,7 +14685,8 @@ mod issues {
 
   // Sets the issues command, then starts a saga, so the command is pinned as the user accepted it.
   fn configured(project: &Project, issues: &str) {
-    project.write("tools.config.json", &format!("{{ \"saga\": {{ \"issues\": {} }} }}", serde_json::to_string(issues).unwrap()));
+    project.write("issues.sh", &format!("{}\n", issues));
+    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh issues.sh\" } }");
     project.write("sagas/one.toml", ONE);
     assert_eq!(project.saga(&["start", "one"]).code, 0);
   }
@@ -14823,15 +14828,30 @@ mod issues {
   #[test]
   fn editing_the_script_the_issues_command_runs_needs_the_users_accept() {
     let project = Project::new();
-    project.write("backlog.sh", "true\n");
-    configured(&project, "sh backlog.sh");
-    project.write("backlog.sh", "touch ran\n");
+    configured(&project, "true");
+    project.write("issues.sh", "touch ran\n");
 
     let run = project.saga(&["issues"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
     assert!(!project.root.join("ran").exists());
+  }
+
+  #[test]
+  fn an_unreadable_script_is_refused_rather_than_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new();
+    project.write("issues.sh", "touch ran\n");
+    fs::set_permissions(project.root.join("issues.sh"), fs::Permissions::from_mode(0o000)).unwrap();
+    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh issues.sh\" } }");
+    project.write("sagas/one.toml", ONE);
+    assert_eq!(project.saga(&["start", "one"]).code, 0);
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("cannot copy saga.issues' scripts into saga's state"), "{}", run.text);
   }
 
   #[test]
@@ -15275,6 +15295,45 @@ mod reviewer_pin_fails_closed {
   }
 
   #[test]
+  fn an_issues_command_saga_cannot_pin_exits_2_naming_it() {
+    let project = Project::new();
+    reviewing_with(&project, "sh r.sh");
+    let config = serde_json::json!({ "saga": { "agent_review": "sh r.sh", "issues": "sh -c 'sh r.sh'" } });
+    project.write("tools.config.json", &config.to_string());
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.issues uses sh with a flag before its script, which saga cannot read for the script it runs"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_installed_command_with_flags_is_accepted() {
+    let project = Project::new();
+
+    let run = reviewing_with(&project, "codex exec resume --last -c 'sandbox_mode=\"read-only\"' -");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_script_created_after_start_needs_the_users_accept() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLAN);
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh later.sh" } }).to_string());
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.write("sagas/plan.toml", &format!("{}\n[[step]]\ngoal = \"Write two\"\ncheck = {{ gate = \"file_exists\", path = \"two\" }}\n", PLAN));
+    project.write("one", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("later.sh", "touch ran\n");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
+  }
+
+  #[test]
   fn a_plain_script_command_is_accepted() {
     let project = Project::new();
 
@@ -15308,6 +15367,16 @@ mod reviewer_pin_fails_closed {
       ("{ sh r.sh; }", "{"),
       ("sh r.sh > out", ">"),
       ("sh < r.sh", "<"),
+      ("sh -c 'sh r.sh'", "sh with a flag before its script"),
+      ("cat r.sh | sh", "r.sh, a project file it does not run as its script"),
+      ("true | sh", "sh with no script file"),
+      ("A=1 sh r.sh", "an assignment"),
+      ("eval sh r.sh", "eval"),
+      (". r.sh", "."),
+      ("xargs sh r.sh", "xargs"),
+      ("sh r.sh \\\n; true", "\\"),
+      ("sh r*.sh", "*"),
+      ("awk 'BEGIN { system(\"sh r.sh\") }'", "inline code"),
     ];
     for (command, construct) in cases {
       let project = Project::new();
