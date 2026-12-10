@@ -6042,8 +6042,13 @@ mod history {
 mod init {
   use super::*;
 
-  // The library file `<folder>/<name>.toml` as the repository holds it.
+  // The library file `<folder>/<name>.toml` as the repository's `library/` holds it.
   fn library_file(path: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library").join(path)).unwrap()
+  }
+
+  // A file of saga's own workflows, which `saga init` never copies.
+  fn own_file(path: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap()
   }
 
@@ -6051,7 +6056,7 @@ mod init {
   fn library_paths() -> Vec<String> {
     let mut paths = Vec::new();
     for folder in ["chapters", "sagas"] {
-      let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(folder))
+      let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library").join(folder))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.ends_with(".toml"))
@@ -6060,6 +6065,18 @@ mod init {
       paths.extend(names.into_iter().map(|name| format!("{}/{}", folder, name)));
     }
     paths
+  }
+
+  #[test]
+  fn init_copies_only_the_onboarding_saga_and_the_primitive_chapters() {
+    let project = Project::new();
+
+    let run = project.saga(&["init"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(library_paths(), ["chapters/commit.toml", "chapters/review.toml", "chapters/tdd.toml", "chapters/tweak.toml", "sagas/onboarding.toml"]);
+    assert!(!project.root.join("chapters/feature.toml").exists(), "{}", run.text);
+    assert!(!project.root.join("sagas/release.toml").exists(), "{}", run.text);
   }
 
   #[test]
@@ -6243,7 +6260,7 @@ mod init {
       assert_eq!(run.code, 2, "{}: {}", bad, run.text);
       assert!(run.text.contains("cannot read tools.config.json: "), "{}: {}", bad, run.text);
       assert_eq!(project.read("tools.config.json"), bad);
-      assert!(project.root.join("sagas/release.toml").exists(), "{}", bad);
+      assert!(project.root.join("sagas/onboarding.toml").exists(), "{}", bad);
     }
   }
 
@@ -6271,36 +6288,23 @@ mod init {
   }
 
   #[test]
-  fn every_library_saga_is_built_from_labeled_chapter_includes_and_starts() {
+  fn every_library_saga_starts() {
     let sagas: Vec<String> = library_paths().iter().filter_map(|path| path.strip_prefix("sagas/")?.strip_suffix(".toml").map(String::from)).collect();
     for name in &sagas {
       let name = name.as_str();
       let project = Project::new();
       project.saga(&["init"]);
-      let text = project.read(&format!("sagas/{}.toml", name));
-      let entries: Vec<&str> = text.split("[[step]]").skip(1).collect();
 
       let run = project.saga(&["start", name]);
 
       assert_eq!(run.code, 0, "{}: {}", name, run.text);
-      assert!(!entries.is_empty(), "{}", name);
-      assert!(entries.iter().all(|entry| entry.contains("label = ") && entry.contains("saga = ") && !entry.contains("goal = ")), "{}", name);
     }
-  }
-
-  #[test]
-  fn init_writes_the_decisions_chapter() {
-    let project = Project::new();
-
-    project.saga(&["init"]);
-
-    assert!(project.read("chapters/decisions.toml").contains(".saga/decisions.md"));
   }
 
   #[test]
   fn the_decisions_gate_passes_only_on_a_fresh_file_holding_text() {
     let project = Project::new();
-    project.saga(&["init"]);
+    project.write("chapters/decisions.toml", &own_file("chapters/decisions.toml"));
     project.write(".saga/decisions.md", "none\n");
     project.write("sagas/decide.toml", "version = 1\nname = \"Decide\"\n\n[[step]]\nsaga = \"decisions\"\n");
     project.saga(&["start", "decide"]);
@@ -6321,7 +6325,7 @@ mod init {
   #[test]
   fn each_composed_chapter_starts_with_the_decisions_check() {
     for name in ["feature", "bugfix", "ui-feature", "ui-tweak"] {
-      let text = library_file(&format!("chapters/{}.toml", name));
+      let text = own_file(&format!("chapters/{}.toml", name));
       let first = text.find("[[step]]").map(|at| &text[at..]).unwrap_or("");
 
       assert!(first.starts_with("[[step]]\nsaga = \"decisions\""), "{}: {}", name, first);
@@ -6344,13 +6348,13 @@ mod init {
   fn init_failing_on_a_later_file_keeps_the_ones_it_wrote_before() {
     let project = Project::new();
     fs::create_dir_all(project.root.join("chapters")).unwrap();
-    std::os::unix::fs::symlink(project.root.join("missing/parent/commit.toml"), project.root.join("chapters/commit.toml")).unwrap();
+    std::os::unix::fs::symlink(project.root.join("missing/parent/tweak.toml"), project.root.join("chapters/tweak.toml")).unwrap();
 
     let run = project.saga(&["init"]);
 
     assert_eq!(run.code, 2);
-    assert!(run.text.contains("chapters/commit.toml"), "{}", run.text);
-    assert_eq!(project.read("chapters/bugfix.toml"), library_file("chapters/bugfix.toml"));
+    assert!(run.text.contains("chapters/tweak.toml"), "{}", run.text);
+    assert_eq!(project.read("chapters/commit.toml"), library_file("chapters/commit.toml"));
   }
 
   #[test]
@@ -6368,13 +6372,13 @@ mod init {
   #[test]
   fn init_keeps_a_saga_already_there_untouched() {
     let project = Project::new();
-    project.write("sagas/release.toml", "edited by the project");
+    project.write("sagas/onboarding.toml", "edited by the project");
 
     let run = project.saga(&["init"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("kept sagas/release.toml\n"), "{}", run.text);
-    assert_eq!(project.read("sagas/release.toml"), "edited by the project");
+    assert!(run.text.contains("kept sagas/onboarding.toml\n"), "{}", run.text);
+    assert_eq!(project.read("sagas/onboarding.toml"), "edited by the project");
   }
 
   #[test]
@@ -7909,9 +7913,9 @@ mod hints {
   }
 
   #[test]
-  fn the_library_demo_step_is_held_for_the_user_once_started() {
+  fn the_demo_step_is_held_for_the_user_once_started() {
     let project = Project::new();
-    project.saga(&["init"]);
+    project.write("chapters/demo.toml", &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../chapters/demo.toml")).unwrap());
     project.saga(&["start", "chapters/demo.toml"]);
 
     let run = project.saga(&["current"]);

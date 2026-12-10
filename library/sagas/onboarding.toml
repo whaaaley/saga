@@ -1,0 +1,29 @@
+version = 1
+name = "Onboarding"
+
+[[step]]
+label = "Set saga up"
+goal = "Write scripts/check for this project's stack, where scripts/check lint checks format and lint and compiles the tests and scripts/check test runs them, until both pass"
+# Why: every primitive chapter gates on scripts/check, so it must work before any other saga runs.
+check = { gate = "command_succeed", run = "scripts/check lint && scripts/check test" }
+
+[[step]]
+goal = "Get the reviewer agent's approval of scripts/check, fixing each finding it returns and marking it with saga resolve, until it approves"
+# Why: a check that passes on nothing would pass every later step too.
+check = { gate = "agent_review" }
+
+[[step]]
+label = "A first saga"
+goal = "Ask the user for a first piece of work, then write it as a saga in sagas/, with a labeled step naming the work and includes of the chapters in chapters/, until saga lint finds no weak check in it"
+# Why: the user's own work, built from the primitives, is how the project learns to compose sagas.
+check = { gate = "command_succeed", run = "f=$(ls -t sagas/*.toml | grep -v sagas/onboarding.toml | head -1) && test -n \"$f\" && test \"$f\" -nt \"$SAGA_STATE\" && saga lint \"$f\"" }
+
+[[step]]
+goal = "Get the reviewer agent's approval of the new saga, fixing each finding it returns and marking it with saga resolve, until it approves"
+# Why: a second reader checks the saga asks for the work the user described.
+check = { gate = "agent_review" }
+
+[[step]]
+goal = "Show the user the new saga, then run saga advance and wait for the user's sign-off"
+# Why: only the user says the saga describes the work they want.
+check = { gate = "user_review" }

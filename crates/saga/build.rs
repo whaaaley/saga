@@ -1,4 +1,4 @@
-// Writes the library saga init copies, every file in chapters/ then every file in sagas/, each in name order, so a
+// Writes the library saga init copies, every file in library/chapters/ then every file in library/sagas/, each in name order, so a
 // file added to either folder is embedded with no list to keep.
 
 use std::env;
@@ -8,7 +8,7 @@ use std::path::Path;
 
 fn main() {
   let manifest = env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
-  let root = Path::new(&manifest).join("../..");
+  let root = Path::new(&manifest).join("../../library");
   let mut entries = String::new();
   let mut count = 0;
   for folder in ["chapters", "sagas"] {
