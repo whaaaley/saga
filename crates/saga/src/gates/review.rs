@@ -344,8 +344,10 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Re
   if let Some(unknown) = tools.keys().find(|key| !SAGA_KEYS.contains(&key.as_str())) {
     return Err(unreadable(&format!("saga.{} is not a saga setting", unknown)));
   }
-  if let Some(construct) = tools.get("agent_review").and_then(serde_json::Value::as_str).and_then(unpinnable) {
-    return Err(unreadable(&format!("saga.agent_review uses {}, which saga cannot read for the script it runs", construct)));
+  for key in ["agent_review", "issues"] {
+    if let Some(construct) = tools.get(key).and_then(serde_json::Value::as_str).and_then(unpinnable) {
+      return Err(unreadable(&format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct)));
+    }
   }
   features::refuse_unknown(path, tools)?;
   features::refuse_bad_kinds(path, tools)?;
@@ -435,11 +437,24 @@ fn pin_command(command: &str, copies: Option<&Path>) -> PinnedCommand {
       _ => Some(first),
     };
     let Some(script) = script else { continue };
-    let Ok(resolved) = fs::canonicalize(&script.text) else { continue };
+    // A script not there yet is pinned as missing, so creating it later needs the user's Accept.
+    let Ok(resolved) = fs::canonicalize(&script.text) else {
+      if named.is_some_and(|name| INTERPRETERS.contains(name)) || script.text.contains('/') {
+        fields.push(script.text.clone());
+        fields.push(String::from("missing"));
+      }
+      continue;
+    };
     if !resolved.starts_with(&project) || !resolved.is_file() {
       continue;
     }
-    let Ok(bytes) = fs::read(&resolved) else { continue };
+    // An unreadable script is pinned as such and leaves no line to run, so the caller refuses rather than runs it unpinned.
+    let Ok(bytes) = fs::read(&resolved) else {
+      fields.push(resolved.to_string_lossy().into_owned());
+      fields.push(String::from("unreadable"));
+      copied = false;
+      continue;
+    };
     let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{:02x}", byte)).collect();
     fields.push(resolved.to_string_lossy().into_owned());
     fields.push(digest.clone());
@@ -683,33 +698,62 @@ pub(crate) fn review_folder(name: &str) -> Result<PathBuf, String> {
   Ok(folder)
 }
 
-// Commands that run another command named after them, so the script a wrapped line runs is not its first word.
-const WRAPPERS: [&str; 5] = ["env", "exec", "nice", "timeout", "cd"];
+// Shell words that run another command, or code, named after them, so the script such a part runs is not its first word.
+const WRAPPERS: [&str; 34] = [
+  "env", "exec", "nice", "timeout", "cd", "eval", "source", ".", "command", "builtin", "xargs", "sudo", "nohup", "setsid", "time", "stdbuf", "ionice", "chrt", "taskset", "flock", "if", "then", "else", "elif", "fi", "while", "until", "for",
+  "do", "done", "case", "esac", "function", "!",
+];
 
-// The first construct in a command that hides the script it runs from the pin, none when every script is a part's first
-// word or the word after an interpreter: an expansion, a substitution, a group, a redirect, or a wrapper command.
+// The first construct in a command that runs code the pin never reads, none when every part runs either its first word or
+// the project script after an interpreter, so the check fails closed: an expansion, an escape, a group, a redirect, a glob,
+// an assignment, a wrapper, inline code, an interpreter with no script file, or a project file a part reads but does not run.
 fn unpinnable(command: &str) -> Option<String> {
   let mut quote = None;
-  let mut characters = command.chars();
+  let mut characters = command.chars().peekable();
   while let Some(character) = characters.next() {
     match (quote, character) {
       (Some('\''), '\'') | (Some('"'), '"') => quote = None,
       (Some('\''), _) => {}
+      // An escaped newline joins two lines in the shell, where saga splits commands on it.
+      (Some(_) | None, '\\') if characters.peek() == Some(&'\n') => return Some(character.to_string()),
       (Some(_) | None, '\\') => {
         characters.next();
       }
       (Some(_) | None, '$' | '`') => return Some(character.to_string()),
       (Some(_), _) => {}
       (None, '\'' | '"') => quote = Some(character),
-      (None, '(' | ')' | '{' | '}' | '<' | '>') => return Some(character.to_string()),
+      (None, '(' | ')' | '{' | '}' | '<' | '>' | '*' | '?' | '[' | ']' | '~' | '#') => return Some(character.to_string()),
       (None, _) => {}
     }
   }
-  let first_words = shell_parts(command).into_iter().filter_map(|words| words.into_iter().next());
-  // A wrapper named by its path, as `/usr/bin/env`, hides the script as the bare name does.
-  first_words
-    .filter_map(|word| Path::new(&word.text).file_name().and_then(|name| name.to_str()).map(String::from))
-    .find(|name| WRAPPERS.contains(&name.as_str()))
+  let project = fs::canonicalize(".").ok()?;
+  let in_project = |text: &str| fs::canonicalize(text).is_ok_and(|resolved| resolved.starts_with(&project) && resolved.is_file());
+  for words in shell_parts(command) {
+    let Some(first) = words.first() else { continue };
+    if first.text.contains('=') {
+      return Some(String::from("an assignment"));
+    }
+    // A wrapper named by its path, as `/usr/bin/env`, hides the script as the bare name does.
+    let name = Path::new(&first.text).file_name().and_then(|name| name.to_str()).unwrap_or(&first.text).to_string();
+    if WRAPPERS.contains(&name.as_str()) {
+      return Some(name);
+    }
+    if words.iter().any(|word| word.text.contains(char::is_whitespace) && word.text.contains([';', '|', '&', '(', ')', '{', '}', '<', '>', '\n'])) {
+      return Some(String::from("inline code"));
+    }
+    let mut script = 0;
+    if INTERPRETERS.contains(name.as_str()) {
+      match words.get(1) {
+        Some(word) if word.text.starts_with('-') => return Some(format!("{} with a flag before its script", name)),
+        Some(_) => script = 1,
+        None => return Some(format!("{} with no script file", name)),
+      }
+    }
+    if let Some(read) = words.iter().enumerate().find(|(place, word)| *place != script && in_project(&word.text)) {
+      return Some(format!("{}, a project file it does not run as its script", read.1.text));
+    }
+  }
+  None
 }
 
 #[cfg(test)]

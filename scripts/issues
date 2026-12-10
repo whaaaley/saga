@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+gh issue list --limit 200 --json number,title,state,labels,url | jq -c '.[] | {id: ("#" + (.number | tostring)), title, status: (if .state == "OPEN" then "open" else "closed" end), labels: [.labels[].name], link: .url} | if (.labels | length) == 0 then del(.labels) else . end'
