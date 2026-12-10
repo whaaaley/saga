@@ -34,10 +34,6 @@ pub enum Tone {
   Action,
   // The agent's prose and its commands' output, muted.
   Prose,
-  // A verdict line that approves, in green.
-  Approved,
-  // A verdict line that rejects or escalates, in red.
-  Rejected,
 }
 
 // One command the agent ran, its lines exactly as reported and its exit code when it exited non-zero.
@@ -66,6 +62,23 @@ pub struct Round {
   pub tokens: Option<(u64, u64)>,
   pub items: Vec<Item>,
   pub result: Vec<String>,
+  // The answer of the round's last verdict line, which the sidebar draws under its result bar.
+  pub verdict: Option<Verdict>,
+}
+
+// A reviewer's answer as its JSON verdict line gives it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verdict {
+  Approve,
+  Reject(Vec<Finding>),
+  Escalate(String),
+}
+
+// One finding of a reject, the `<path>:<line>` it opens with set apart when it opens with one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Finding {
+  pub place: Option<String>,
+  pub text: String,
 }
 
 // A round with nothing in it yet, numbered `number` and started at `started`.
@@ -78,6 +91,7 @@ fn opened(number: usize, started: u64) -> Round {
     tokens: None,
     items: Vec::new(),
     result: Vec::new(),
+    verdict: None,
   }
 }
 
@@ -107,6 +121,8 @@ pub fn rounds(lines: &[String]) -> Vec<Round> {
     } else if let Some((new, cached)) = tokens(line) {
       let (had_new, had_cached) = round.tokens.unwrap_or_default();
       round.tokens = Some((had_new + new, had_cached + cached));
+    } else if let Some(answer) = verdict(line) {
+      round.verdict = Some(answer);
     } else if let Some(said) = line.strip_prefix("saga: ") {
       round.result.push(String::from(said));
     } else if let Some(first) = line.strip_prefix("tool: ") {
@@ -131,6 +147,37 @@ pub fn rounds(lines: &[String]) -> Vec<Round> {
     }
   }
   rounds
+}
+
+// The answer a line gives when it is one JSON object with a verdict saga knows, as a reviewer ends its reply.
+fn verdict(line: &str) -> Option<Verdict> {
+  let answer: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+  match answer.get("verdict")?.as_str()? {
+    "approve" => Some(Verdict::Approve),
+    "escalate" => Some(Verdict::Escalate(String::from(answer.get("reason").and_then(|reason| reason.as_str()).unwrap_or_default()))),
+    "reject" => {
+      let findings = answer.get("findings")?.as_array()?.iter().filter_map(|finding| finding.as_str()).map(finding);
+      Some(Verdict::Reject(findings.collect()))
+    }
+    _ => None,
+  }
+}
+
+// A finding with the `<path>:<line>` it opens with set apart, when its first word is one, a colon after it dropped.
+fn finding(text: &str) -> Finding {
+  let (head, rest) = text.split_once(' ').unwrap_or((text, ""));
+  let place = head.strip_suffix(':').unwrap_or(head);
+  if let Some((path, line)) = place.rsplit_once(':')
+    && !path.is_empty()
+    && !line.is_empty()
+    && line.bytes().all(|byte| byte.is_ascii_digit())
+  {
+    return Finding {
+      place: Some(String::from(place)),
+      text: String::from(rest.trim_start()),
+    };
+  }
+  Finding { place: None, text: String::from(text) }
 }
 
 // The two counts of a `tokens: <new> <cached>` line.
@@ -186,17 +233,7 @@ pub fn parse(output: &str) -> Option<AgentRun> {
 
 // How one line of the agent's output is drawn.
 pub fn tone(line: &str) -> Tone {
-  let answer = serde_json::from_str::<serde_json::Value>(line.trim()).ok();
-  let verdict = answer.as_ref().and_then(|answer| answer.get("verdict")?.as_str());
-  if verdict == Some("approve") {
-    Tone::Approved
-  } else if matches!(verdict, Some("reject" | "escalate")) {
-    Tone::Rejected
-  } else if ACTIONS.iter().any(|action| line.starts_with(action)) {
-    Tone::Action
-  } else {
-    Tone::Prose
-  }
+  if ACTIONS.iter().any(|action| line.starts_with(action)) { Tone::Action } else { Tone::Prose }
 }
 
 // Seconds from the run's start while it runs, or from its end once it ended, to `now` in epoch milliseconds.
