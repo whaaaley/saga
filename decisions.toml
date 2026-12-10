@@ -1,0 +1,24 @@
+version = 2
+ignore = [".git/**", ".saga/**", "target/**", "PLAN.md", "TODO.md"]
+
+[[decision]]
+id = "D-0001"
+title = "No legacy handling"
+files = ["crates/*/src/**"]
+except = ["crates/*/src/**/tests.rs", "crates/*/src/fixtures.rs"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "not matches", value = "(?i)older[ ](saga|version|format)" },
+  { op = "not matches", value = "(?i)previous[ ](saga|version|format)" },
+  { op = "not matches", value = "(?i)legacy" },
+  { op = "not matches", value = "(?i)backwards?[ -]compat" },
+  { op = "not matches", value = "(?i)deprecat" },
+  { op = "not matches", value = "(?i)migrat(e|ion)" },
+  { op = "not matches", value = "(?i)no longer (written|used|supported)" },
+]
+body = '''
+saga reads only the files and state the current version writes, with no code that detects, converts or explains what an earlier version left behind, since breaking changes are fine and every such path is a branch no current input reaches.
+Old input fails as unknown or unreadable, and the fix is a new saga with the old one dropped.
+It rejects keeping a refusal that names the old format until nobody uses it, which no one ever checks.
+'''
