@@ -6084,6 +6084,86 @@ mod history {
   }
 }
 
+mod other_tools {
+  use super::*;
+
+  // Every file under `dir`, recursively.
+  fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(next) = open.pop() {
+      for entry in fs::read_dir(&next).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+          open.push(path);
+        } else {
+          found.push(path);
+        }
+      }
+    }
+    found
+  }
+
+  // Every spawn the CLI makes, each written out whole: `sh` running the reviewer, the builder or a check's `run`, the
+  // command the user wrote, as its `$1`, and saga's own two executables, so any other program or argument no longer
+  // matches.
+  const SPAWNS: [&str; 5] = [
+    "  let mut command = Command::new(\"sh\");\n  command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\"\").as_str(), \"sh\", reviewer])",
+    "  let mut command = Command::new(\"sh\");\n  let build_dir = format!(\"{}/\", folder.display());\n  command.args([\"-c\", blocked.as_str(), \"sh\", builder])",
+    "  let mut command = Command::new(\"sh\");\n  command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\" < /dev/null\").as_str(), \"sh\", run])",
+    "  let mut found = Vec::new();\n  if let Ok(executable) = std::env::current_exe() {\n    found.push(executable.with_file_name(\"saga-window\"));\n  }\n  found.push(PathBuf::from(\"saga-window\"));\n  for program in found {\n    if let Ok(status) = Command::new(program)",
+    "    let Ok(program) = std::env::current_exe() else { return };\n    let _ = Command::new(program)",
+  ];
+
+  // Whether every spawn in `text` is one of SPAWNS, reaching `Command` under no other name.
+  fn spawns_only_its_own(text: &str) -> bool {
+    let known = SPAWNS.iter().map(|spawn| text.matches(spawn).count()).sum::<usize>();
+    !text.contains("Command as") && text.matches("Command::new(").count() == known
+  }
+
+  #[test]
+  fn a_spawn_of_a_program_saga_chose_is_found() {
+    let [reviewer, builder, check, window, decide] = SPAWNS;
+    let mutated = [
+      String::from("Command::new(\"curl\")"),
+      String::from("let program = \"curl\";\nCommand::new(program)"),
+      String::from("use std::process::Command as Run;"),
+      reviewer.replace("\"sh\", reviewer]", "\"sh\", \"curl\"]"),
+      builder.replace("blocked.as_str()", "\"curl x\""),
+      check.replace("\"sh\", run]", "\"sh\", \"curl\"]"),
+      window.replace("PathBuf::from(\"saga-window\")", "PathBuf::from(\"curl\")"),
+      decide.replace("    let _ = Command::new(program)", "    let program = \"curl\";\n    let _ = Command::new(program)"),
+    ];
+    for text in &mutated {
+      assert!(!spawns_only_its_own(text), "{}", text);
+    }
+    assert!(spawns_only_its_own(&SPAWNS.join("\n")));
+  }
+
+  #[test]
+  fn the_cli_spawns_only_sh_itself_and_its_window() {
+    for path in files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
+      let text = fs::read_to_string(&path).unwrap();
+
+      assert!(spawns_only_its_own(&text), "{}", path.display());
+    }
+  }
+
+  #[test]
+  fn the_cli_and_its_readme_name_no_other_tool() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut read = files(&root.join("crates/saga/src"));
+    read.push(root.join("README.md"));
+
+    for path in read {
+      let text = fs::read_to_string(&path).unwrap().to_lowercase();
+      for tool in ["parity", "acpx"] {
+        assert!(!text.contains(tool), "{} names {}", path.display(), tool);
+      }
+    }
+  }
+}
+
 mod init {
   use super::*;
 
