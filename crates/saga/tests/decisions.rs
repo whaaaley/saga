@@ -64,14 +64,23 @@ fn every_file_a_decision_governs_holds_its_claims() {
     let claims = decision.get("claims").and_then(|claims| claims.as_array()).cloned().unwrap_or_default();
     for claim in claims.iter().map(|claim| claim.as_table().unwrap()) {
       let op = claim["op"].as_str().unwrap();
-      assert_eq!(op, "not matches", "{} holds a claim op this test cannot check", id);
-      let pattern = Regex::new(claim["value"].as_str().unwrap()).unwrap();
+      let value = claim["value"].as_str().unwrap();
+      // A contains claim is a matches claim on its text taken literally, as decide reads it.
+      let pattern = match op {
+        "contains" | "not contains" => Regex::new(&regex::escape(value)).unwrap(),
+        "matches" | "not matches" => Regex::new(&format!("(?m){}", value)).unwrap(),
+        _ => panic!("{} holds a claim op this test cannot check: {}", id, op),
+      };
       let checked = paths.iter().filter(|path| governed.iter().any(|glob| glob.is_match(path)) && !excepted.iter().any(|glob| glob.is_match(path)));
-      for path in checked {
-        let Ok(text) = fs::read_to_string(root.join(path)) else { continue };
-        if let Some(found) = pattern.find(&text) {
-          broken.push(format!("{} {}: {:?} matches {:?}", id, path, pattern.as_str(), found.as_str()));
+      let texts: Vec<(&String, String)> = checked.filter_map(|path| fs::read_to_string(root.join(path)).ok().map(|text| (path, text))).collect();
+      if op.starts_with("not ") {
+        for (path, text) in &texts {
+          if let Some(found) = pattern.find(text) {
+            broken.push(format!("{} {}: {:?} matches {:?}", id, path, pattern.as_str(), found.as_str()));
+          }
         }
+      } else if !texts.iter().any(|(_, text)| pattern.is_match(text)) {
+        broken.push(format!("{}: no governed file holds {:?}", id, value));
       }
     }
   }
