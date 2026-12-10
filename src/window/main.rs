@@ -282,14 +282,13 @@ impl SagaWindow {
         agent: None,
       };
       if let Some(target) = sign_off::keyboard_target(&sign_offs) {
-        self.open_dialog(target, false, cx);
+        self.open_dialog(target, cx);
       }
     }
   }
 
-  // Opens the dialog for its target, focused on its affirmative button when a press raised it and on neither when it
-  // opened by itself.
-  fn open_dialog(&mut self, target: DialogTarget, by_itself: bool, cx: &mut Context<Self>) {
+  // Opens the dialog for its target, focused on its affirmative button.
+  fn open_dialog(&mut self, target: DialogTarget, cx: &mut Context<Self>) {
     let busy = match &target {
       DialogTarget::Request { .. } => self.others_pressing.is_some(),
       _ => self.dialog_sign_off(&target).is_some_and(|(tab, _)| self.busy.contains_key(&tab)),
@@ -301,7 +300,7 @@ impl SagaWindow {
     self.openings += 1;
     self.chapter_facts = self.read_chapter_facts(&target, cx);
     self.signing_shown = self.fold_of(&target).into_iter().map(|filed| filed.id).collect();
-    self.signing = Some((target, sign_off::opening_focus(by_itself), opened));
+    self.signing = Some((target, sign_off::OPENING_FOCUS, opened));
     self.showing_shortcuts = false;
     cx.notify();
   }
@@ -524,9 +523,7 @@ impl SagaWindow {
   fn confirm(&mut self, cx: &mut Context<Self>) {
     match self.signing.clone() {
       Some((_, focus, _)) => {
-        if let Some(accept) = sign_off::dialog_press(focus, None) {
-          self.press_dialog(accept, cx);
-        }
+        self.press_dialog(focus == Focus::Accept, cx);
       }
       None if self.switcher.is_none() && self.ring.is_some() => self.press_ringed(cx),
       None => self.pick_switched(cx),
@@ -566,7 +563,7 @@ impl SagaWindow {
     }
     // A folded line's buttons open its dialog, which names every request the batch would answer before it runs.
     if self.fold_of(target).len() > 1 {
-      self.open_dialog(target.clone(), false, cx);
+      self.open_dialog(target.clone(), cx);
       return;
     }
     if let Some((project, filed)) = sign_off::requested(&self.others, target).map(|(project, filed)| (project.clone(), filed.clone())) {
@@ -576,10 +573,10 @@ impl SagaWindow {
   }
 
   fn click_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
-    let Some((_, focus, _)) = self.signing.clone() else { return };
-    if let Some(accept) = sign_off::dialog_press(focus, Some(accept)) {
-      self.press_dialog(accept, cx);
+    if self.signing.is_none() {
+      return;
     }
+    self.press_dialog(accept, cx);
   }
 
   // The command runs off the window's thread, bound to the saga and run it was pressed on whatever is shown meanwhile.
@@ -1351,7 +1348,6 @@ impl Render for SagaWindow {
         focus: match focus {
           Focus::Accept => Some(true),
           Focus::Reject => Some(false),
-          Focus::Unchosen => None,
         },
         buttons,
         hint: sign_off::dialog_hint(labels, focus),
@@ -1699,7 +1695,7 @@ impl SagaWindow {
       if let Some(index) = opened.tab.as_ref().and_then(|tab| self.tabs.tabs.iter().position(|shown| shown == tab)) {
         self.tabs.shown = index;
       }
-      self.open_dialog(opened.target.clone(), true, cx);
+      self.open_dialog(opened.target.clone(), cx);
       if self.signing.is_some() {
         seen.insert(opened);
       }
