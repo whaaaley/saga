@@ -1,10 +1,9 @@
 use crate::Outcome;
-use crate::format::include;
 use crate::output::warn;
 use crate::trust::request;
 use crate::trust::sign::NO_STATE_FOLDER;
-use std::collections::HashSet;
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -12,43 +11,11 @@ use std::time::{Duration, Instant};
 // A hold left unanswered this long ends the wait, so a forgotten request leaves no process behind.
 const WAIT_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
 
-// Records every decision in the ledger as reported to the agent, so a later wait wakes only on presses made since.
-pub(crate) fn mark_reported() {
-  let Some(state) = request::project_state_folder() else { return };
-  let finished = ledger_ids(&state.join("decided")).into_iter().filter(|id| request::read_decision(id).is_some_and(|decision| decision.done));
-  let ids: Vec<String> = finished.collect();
-  if let Err(problem) = record_reported(&state, &ids) {
-    warn::warn(problem);
-  }
-}
+const STREAM: &str = "presses.log";
 
-// Adds `ids` to the decisions reported to the agent under the project's report lock, keeping every id already there,
-// so a wake and a command reporting at once never drop each other's ids.
-fn record_reported(state: &Path, ids: &[String]) -> Result<(), String> {
-  if ids.is_empty() {
-    return Ok(());
-  }
-  let lock_path = state.join("reported.lock");
-  let lock = fs::File::create(&lock_path).map_err(|error| format!("cannot open {}: {}", lock_path.display(), error))?;
-  lock.lock().map_err(|error| format!("cannot lock {}: {}", lock_path.display(), error))?;
-  let path = state.join("reported");
-  let text = match fs::read_to_string(&path) {
-    Ok(text) => text,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-    Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
-  };
-  let mut all: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(String::from).collect();
-  let known: HashSet<String> = all.iter().cloned().collect();
-  all.extend(ids.iter().filter(|id| !known.contains(*id)).cloned());
-  // The list is renamed into place whole, so a wait reading it never sees half of it.
-  let partial = state.join("reported.partial");
-  fs::write(&partial, all.join("\n")).map_err(|error| format!("cannot write {}: {}", partial.display(), error))?;
-  fs::rename(&partial, &path).map_err(|error| format!("cannot write {}: {}", path.display(), error))
-}
-
-// A session id names its lock file, so it may hold only letters, digits and dashes.
 pub(crate) fn wait(session: Option<&str>) -> Outcome {
   let state = request::project_state_folder().ok_or(NO_STATE_FOLDER)?;
+  fs::create_dir_all(&state).map_err(|error| format!("cannot create {}: {}", state.display(), error))?;
   // One session's waits share a lock held for the whole wait, so a second Stop of the same session adds no waiter.
   let _held = match session {
     Some(session) => match hold_session(&state, session)? {
@@ -57,27 +24,39 @@ pub(crate) fn wait(session: Option<&str>) -> Outcome {
     },
     None => None,
   };
-  let folder = state.join("decided");
-  fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
-  let watch = watch_folder(&folder)?;
-  // Earlier means reported to the agent by a command it ran, so a press made before this wait started, as while the
-  // agent was still finishing its turn, still wakes it.
-  let earlier: HashSet<String> = fs::read_to_string(state.join("reported")).unwrap_or_default().lines().map(String::from).collect();
-  let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
-  // A press finishing after the snapshot retires its request, so the requests are read first and the ledger after, and
-  // a press finishing after either read is still caught by the ledger read or the watch.
-  let pending = request::filed_requests().iter().any(|(_, file)| file.project == project);
-  if woken(&folder, &earlier) {
-    return Ok(2);
-  }
-  if !pending {
-    return Ok(0);
-  }
-  println!("waiting for the user's press");
+  // The watch is placed before the stream's end is read, so a press landing between the two still wakes the wait.
+  let watch = watch_folder(&state)?;
+  let stream = state.join(STREAM);
+  let cursor_path = session.map(|session| state.join("waits").join(format!("{}.cursor", session)));
+  let mut cursor = match &cursor_path {
+    Some(path) => match fs::read_to_string(path) {
+      Ok(text) => text.trim().parse::<u64>().map_err(|_| format!("{} holds no byte offset", path.display()))?,
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        let end = stream_end(&stream);
+        save_cursor(path, end);
+        end
+      }
+      Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
+    },
+    None => stream_end(&stream),
+  };
   let deadline = Instant::now() + WAIT_TIMEOUT;
+  let mut announced = false;
   loop {
-    if woken(&folder, &earlier) {
+    if let Some(press) = next_press(&stream, &mut cursor) {
+      if let Some(path) = &cursor_path {
+        save_cursor(path, cursor);
+      }
+      eprintln!("{}", press);
+      eprintln!("hint: saga current shows what to do next");
       return Ok(2);
+    }
+    if let Some(path) = &cursor_path {
+      save_cursor(path, cursor);
+    }
+    if !announced {
+      println!("waiting for the user's press");
+      announced = true;
     }
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
@@ -87,8 +66,49 @@ pub(crate) fn wait(session: Option<&str>) -> Outcome {
   }
 }
 
+fn stream_end(stream: &Path) -> u64 {
+  fs::metadata(stream).map(|metadata| metadata.len()).unwrap_or(0)
+}
+
+fn save_cursor(path: &Path, cursor: u64) {
+  let partial = path.with_extension("cursor.partial");
+  let saved = fs::write(&partial, cursor.to_string()).and_then(|()| fs::rename(&partial, path));
+  if let Err(error) = saved {
+    warn::warn(format!("cannot write {}: {}", path.display(), error));
+  }
+}
+
+// Reads complete lines past `cursor`, moving it past each, and returns the first press as the agent is told it,
+// skipping with a warning any line that does not hold seven fields.
+fn next_press(stream: &Path, cursor: &mut u64) -> Option<String> {
+  let mut file = fs::File::open(stream).ok()?;
+  file.seek(SeekFrom::Start(*cursor)).ok()?;
+  let mut bytes = Vec::new();
+  file.read_to_end(&mut bytes).ok()?;
+  let mut start = 0;
+  while let Some(offset) = bytes[start..].iter().position(|&byte| byte == b'\n') {
+    let line = String::from_utf8_lossy(&bytes[start..start + offset]).into_owned();
+    start += offset + 1;
+    *cursor += u64::try_from(offset + 1).unwrap_or(u64::MAX);
+    let fields: Vec<&str> = line.split('\t').collect();
+    let [_, tool, _, kind, title, answer, outcome] = fields.as_slice() else {
+      warn::warn(format!("skipped a press stream line without seven fields: {}", line));
+      continue;
+    };
+    let pressed = format!("the user pressed {} on the {} request of {}: {}", answer, kind, tool, title);
+    return Some(match *outcome {
+      "acted" => pressed,
+      "stale" => format!("{}, which was stale", pressed),
+      "dismissed" => format!("{}, which was dismissed", pressed),
+      failed => format!("{}, which {}", pressed, failed),
+    });
+  }
+  None
+}
+
 // Takes the session's wait lock without blocking, none when another wait of the session holds it.
 fn hold_session(state: &Path, session: &str) -> Result<Option<fs::File>, String> {
+  // A session id names its lock and cursor files, so it may hold only letters, digits and dashes.
   let named = !session.is_empty() && session.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
   if !named {
     return Err(String::from("--session takes an id of letters, digits and dashes"));
@@ -104,50 +124,25 @@ fn hold_session(state: &Path, session: &str) -> Result<Option<fs::File>, String>
   }
 }
 
-// Whether a decision finished since the snapshot, printing what the user pressed when one has.
-fn woken(folder: &Path, earlier: &HashSet<String>) -> bool {
-  let fresh = ledger_ids(folder).into_iter().filter(|id| !earlier.contains(id)).filter_map(|id| request::read_decision(&id));
-  let Some(decision) = fresh.into_iter().find(|decision| decision.done) else { return false };
-  // The wake itself reports the press, so an agent that answers it without running a reporting command is not woken
-  // by the same press at its next stop.
-  if let Some(state) = folder.parent()
-    && let Err(problem) = record_reported(state, std::slice::from_ref(&decision.id))
-  {
-    warn::warn(problem);
-  }
-  let pressed = format!("the user pressed {} on the {} request of {}", decision.answer, decision.kind, decision.saga);
-  if decision.stale.is_empty() {
-    eprintln!("{}", pressed);
-  } else {
-    eprintln!("{}, which changed nothing: {}", pressed, decision.stale);
-  }
-  eprintln!("hint: saga current --saga {} shows what to do next", decision.saga);
-  true
-}
-
-fn ledger_ids(folder: &Path) -> HashSet<String> {
-  let Ok(entries) = fs::read_dir(folder) else { return HashSet::new() };
-  entries.flatten().map(|entry| include::stem(&entry.path().to_string_lossy())).collect()
-}
-
 fn watch_folder(folder: &Path) -> Result<OwnedFd, String> {
   // SAFETY: inotify_init1 takes only flags and returns a new descriptor or -1.
   let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
   if raw < 0 {
-    return Err(String::from("cannot watch the decided ledger"));
+    return Err(String::from("cannot watch the press stream"));
   }
   // SAFETY: raw is a fresh descriptor this function alone owns.
   let fd = unsafe { OwnedFd::from_raw_fd(raw) };
   let path = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()).map_err(|error| error.to_string())?;
+  let events = libc::IN_MODIFY | libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE;
   // SAFETY: fd is open and path is a NUL-terminated string that outlives the call.
-  let added = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) };
+  let added = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), events) };
   if added < 0 {
     return Err(format!("cannot watch {}", folder.display()));
   }
   Ok(fd)
 }
 
-// Blocks until the ledger changes or `left` runs out, draining the events, since the ledger is read again either way.
+// Blocks until the state folder changes or `left` runs out, draining the events, since the stream is read again either way.
 fn next_change(fd: &OwnedFd, left: Duration) {
   let mut poll = libc::pollfd {
     fd: fd.as_raw_fd(),
