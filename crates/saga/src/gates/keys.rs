@@ -447,10 +447,9 @@ fn accept_record(name: &str) -> Option<(String, String)> {
 // an earlier form of the change and removing one whose change was put back.
 pub(crate) fn refresh_accept_request(name: &str) -> Result<(), String> {
   match accept::proposal(name)?.0 {
+    // A request can outlive its record, as when another saga build removed the record, so a clean saga retires both.
     Proposal::Clean => {
-      if accept_binding(name).is_some() {
-        retire_accept_key(name);
-      }
+      retire_accept_key(name);
       Ok(())
     }
     Proposal::Changed { binding } | Proposal::Broken { binding } => publish_accept_key(name, &binding),

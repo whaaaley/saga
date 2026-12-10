@@ -135,6 +135,7 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
         kind: request.kind,
         window,
         done: false,
+        stale: String::new(),
       };
       request::write_decision(&decision)?;
       decision
@@ -158,7 +159,11 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
   // A refusal that leaves the request standing ends the decision, so it never replays, and keeps the request to press.
   let ended = spent || outcome.as_ref().is_err_and(|failure| refused(&failure.message));
   if ended {
-    request::write_decision(&Decision { done: true, ..decision.clone() })?;
+    let stale = match &outcome {
+      Err(failure) if failure.stale.is_some() => failure.message.clone(),
+      _ => String::new(),
+    };
+    request::write_decision(&Decision { done: true, stale, ..decision.clone() })?;
   }
   if spent && let Err(problem) = request::remove_request(id) {
     warn::warn(problem);

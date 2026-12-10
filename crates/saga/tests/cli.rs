@@ -15016,3 +15016,47 @@ mod issues {
     assert!(run.text.starts_with("saga: usage:"), "{}", run.text);
   }
 }
+
+mod stale_accept {
+  use super::*;
+
+  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Write one\"\ncheck = { gate = \"file_exists\", path = \"one\" }\n\n[[step]]\ngoal = \"Write two\"\ncheck = { gate = \"file_exists\", path = \"two\" }\n";
+
+  // Starts the plan, passes its first step, then edits that passed step so an accept request is filed for it.
+  fn changed() -> Project {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLAN);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project.write("one", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/plan.toml", &PLAN.replace("Write one", "Write one again"));
+    assert_eq!(project.saga(&["current"]).code, 2);
+    project.accept_request();
+    project
+  }
+
+  #[test]
+  fn an_accept_request_whose_change_was_put_back_is_removed_even_with_its_record_gone() {
+    let project = changed();
+    fs::remove_file(project.root.join(".saga/state/plan.accept")).unwrap();
+    project.write("sagas/plan.toml", PLAN);
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.requests().iter().all(|request| !request.toml.contains("kind = \"accept\"")), "{:?}", project.requests());
+  }
+
+  #[test]
+  fn wait_reports_a_press_that_changed_nothing_as_stale_rather_than_pressed() {
+    let project = changed();
+    let accept = project.accept_request();
+    project.write("sagas/plan.toml", PLAN);
+    assert_eq!(project.decide(&accept, "accept").code, 2);
+
+    let run = project.saga(&["wait"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("the user pressed accept on the accept request of plan, which changed nothing: "), "{}", run.text);
+  }
+}
