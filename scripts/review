@@ -58,7 +58,8 @@ fi
 # A session that cannot resume, as an expired one, is replaced by a fresh one.
 case "$agent" in
   claude)
-    set -- --permission-mode dontAsk --allowedTools Read Glob Grep
+    # No setting source or MCP server is loaded, so no inherited allow rule widens the read-only tool set.
+    set -- --setting-sources '' --strict-mcp-config --tools Read,Glob,Grep --permission-mode dontAsk --allowedTools Read Glob Grep
     [ -n "$model" ] && set -- "$@" --model "$model"
     if [ -z "$id" ] || ! claude -p --resume "$id" "$@" <"$brief" >"$last" 2>/dev/null; then
       id=$(cat /proc/sys/kernel/random/uuid)
@@ -78,9 +79,10 @@ case "$agent" in
   agy)
     set -- --mode plan
     [ -n "$model" ] && set -- "$@" --model "$model"
-    [ -n "$id" ] && set -- "$@" --conversation "$id"
     reply=$(mktemp)
-    agy -p "$(cat "$brief")" "$@" --output-format json >"$reply" || true
+    if [ -z "$id" ] || ! agy -p "$(cat "$brief")" "$@" --conversation "$id" --output-format json >"$reply"; then
+      agy -p "$(cat "$brief")" "$@" --output-format json >"$reply" || true
+    fi
     jq -r '.conversation_id // empty' "$reply" >"$session.new" 2>/dev/null || true
     if [ -s "$session.new" ]; then mv "$session.new" "$session"; else rm -f "$session.new"; fi
     jq -r '.response // empty' "$reply" >"$last" 2>/dev/null || true
