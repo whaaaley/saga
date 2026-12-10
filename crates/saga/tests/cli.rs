@@ -6077,14 +6077,14 @@ mod init {
 
   // The library file `<folder>/<name>.toml` as the repository holds it.
   fn library_file(path: &str) -> String {
-    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap()
   }
 
   // Every library file's path, the chapters in name order and then the sagas in name order.
   fn library_paths() -> Vec<String> {
     let mut paths = Vec::new();
     for folder in ["chapters", "sagas"] {
-      let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
+      let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(folder))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.ends_with(".toml"))

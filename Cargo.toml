@@ -1,31 +1,20 @@
-[package]
-name = "saga"
+[workspace]
+resolver = "2"
+members = ["crates/saga", "crates/saga_format", "crates/saga_window"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 
-[dependencies]
-gpui = { version = "=0.3.12", package = "gpui-pre", optional = true }
-gpui_platform = { version = "=0.3.12", package = "gpui-pre-platform", features = ["font-kit", "wayland", "x11"], optional = true }
+[workspace.dependencies]
+gpui = { version = "=0.3.12", package = "gpui-pre" }
+gpui_platform = { version = "=0.3.12", package = "gpui-pre-platform", features = ["font-kit", "wayland", "x11"] }
 hmac = "0.13.0"
 libc = "0.2.191"
-markdown = { version = "1.0.0", optional = true }
+markdown = "1.0.0"
+saga_format = { path = "crates/saga_format" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"
 toml = "1.2.3"
 toml_edit = "0.25.21"
-
-[features]
-window = ["dep:gpui", "dep:gpui_platform", "dep:markdown"]
-
-[[bin]]
-name = "saga"
-path = "src/main.rs"
-
-[[bin]]
-name = "saga-window"
-path = "src/window/main.rs"
-required-features = ["window"]
-
-[dev-dependencies]
-gpui = { version = "=0.3.12", package = "gpui-pre", features = ["test-support"] }

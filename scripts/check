@@ -4,13 +4,13 @@ set -euo pipefail
 
 case "${1:-}" in
   lint)
-    cargo fmt --check
-    cargo clippy --all-targets --all-features -- -D warnings
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets -- -D warnings
     ;;
   test)
     # The CLI builds and passes on its own, so the window is never needed to compile or test it.
-    cargo test
-    cargo test --all-features
+    cargo test -p saga
+    cargo test --workspace
     ;;
   *)
     echo "usage: scripts/check lint|test" >&2

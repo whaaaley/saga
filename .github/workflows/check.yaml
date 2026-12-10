@@ -29,7 +29,7 @@ jobs:
       - name: Set up Rust
         run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
 
-      # The window feature builds gpui against Wayland, X11 and fontconfig, so --all-features needs their headers.
+      # The window crate builds gpui against Wayland, X11 and fontconfig, so a workspace build needs their headers.
       - name: Install window libraries
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev
 

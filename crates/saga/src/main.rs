@@ -32,9 +32,9 @@ mod features;
 mod format {
   pub(crate) mod include;
   pub(crate) mod lint;
-  pub(crate) mod projects;
+  pub(crate) use saga_format::projects;
   pub(crate) mod saga;
-  pub(crate) mod version;
+  pub(crate) use saga_format::version;
 }
 mod trust {
   pub(crate) mod pin;

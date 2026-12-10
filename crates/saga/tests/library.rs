@@ -45,7 +45,7 @@ fn untangled(name: &str) -> PathBuf {
 }
 
 fn replay_check() -> String {
-  let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("chapters/untangle-replay.toml");
+  let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../chapters/untangle-replay.toml");
   let chapter: toml::Value = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
   chapter["step"][0]["check"]["run"].as_str().unwrap().to_string()
 }
@@ -114,7 +114,7 @@ fn reviewing(name: &str) -> PathBuf {
 // Runs the review and returns what it printed on stdout, then stderr, as saga appends both to the agent log,
 // checking it exited as the stub saga's unlock did, the code in `unlock-exit` or 0.
 fn review_in(root: &Path) -> String {
-  let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/review");
+  let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/review");
   let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
   let mut child = Command::new("sh")
     .arg(script)
@@ -240,7 +240,7 @@ fn a_failed_claude_run_still_ends_the_output_with_its_reply() {
   let root = reviewing("claude-failed");
   executable(&root.join("bin/claude"), "#!/bin/sh\ncat > /dev/null\necho '{\"verdict\": \"approve\", \"id\": \"abc\"}'\nexit 1\n");
   let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
-  let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/review");
+  let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/review");
   let mut child = Command::new("sh")
     .arg(script)
     .args(["--agent", "claude"])

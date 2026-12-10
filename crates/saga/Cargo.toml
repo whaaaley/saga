@@ -1,0 +1,18 @@
+[package]
+name = "saga"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "saga"
+path = "src/main.rs"
+
+[dependencies]
+hmac.workspace = true
+libc.workspace = true
+saga_format.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+toml_edit.workspace = true

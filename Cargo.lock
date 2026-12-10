@@ -4857,16 +4857,35 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 name = "saga"
 version = "0.1.0"
 dependencies = [
- "gpui-pre",
- "gpui-pre-platform",
  "hmac 0.13.0",
  "libc",
- "markdown",
+ "saga_format",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.25.21+spec-1.1.0",
+]
+
+[[package]]
+name = "saga_format"
+version = "0.1.0"
+dependencies = [
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "saga_window"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "gpui-pre-platform",
+ "libc",
+ "markdown",
+ "saga_format",
+ "serde",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]

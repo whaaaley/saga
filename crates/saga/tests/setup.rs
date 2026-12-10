@@ -1,7 +1,7 @@
 use std::fs;
 
 fn setup_doc() -> String {
-  fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/setup.md")).unwrap()
+  fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/setup.md")).unwrap()
 }
 
 fn sections(doc: &str) -> Vec<(String, String)> {

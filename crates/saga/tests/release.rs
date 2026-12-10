@@ -43,7 +43,7 @@ fn run_git(root: &Path, args: &[&str]) -> String {
 fn the_release_tags_the_checked_commit_not_the_newest_one() {
   let root = repository();
   let checked = git(&root, &["rev-parse", "HEAD~1"]);
-  let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/ci/create-release.sh");
+  let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ci/create-release.sh");
   let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap_or_default());
 
   let ran = Command::new("bash")
