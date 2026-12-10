@@ -31,8 +31,8 @@ pub(crate) struct ChapterLine {
   pub(crate) mark: Option<Mark>,
   // Whether its check or reviewer runs right now, from `saga current`'s `running:` line for the active step.
   pub(crate) running: bool,
-  // Its agent runs' token counts, new then cached, from `saga status --tokens`, or none when it reported none.
-  pub(crate) tokens: Option<(u64, u64)>,
+  // Each review round's token counts, its round then new and cached, from `saga status --tokens`, in round order.
+  pub(crate) tokens: Vec<(usize, (u64, u64))>,
 }
 
 // Who opens a chapter's gate: saga running its check, the saga's reviewer, or the user.
@@ -217,11 +217,18 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
   }
 }
 
-// Each line of `saga status --tokens` is a step's number, then its new and its cached token counts.
-pub(crate) fn parse_tokens(text: &str) -> Vec<(usize, (u64, u64))> {
+// The tokens a step's `round <k>` heading reported, or none when that round reported none.
+pub(crate) fn round_tokens(chapter: &ChapterLine, heading: &str) -> Option<(u64, u64)> {
+  let round: usize = heading.strip_prefix("round ")?.parse().ok()?;
+  chapter.tokens.iter().find(|(number, _)| *number == round).map(|(_, counts)| *counts)
+}
+
+// Each line of `saga status --tokens` is a step's number, its round, then that round's new and cached token counts.
+pub(crate) fn parse_tokens(text: &str) -> Vec<(usize, usize, (u64, u64))> {
   let read = |line: &str| {
-    let mut words = line.split(' ');
-    Some((words.next()?.parse().ok()?, (words.next()?.parse().ok()?, words.next()?.parse().ok()?)))
+    let words: Vec<&str> = line.split(' ').collect();
+    let [step, round, new, cached] = words[..] else { return None };
+    Some((step.parse().ok()?, round.parse().ok()?, (new.parse().ok()?, cached.parse().ok()?)))
   };
   text.lines().filter_map(read).collect()
 }
@@ -232,7 +239,9 @@ pub(crate) fn with_tokens(view: View, tokens: Run) -> View {
   if let Ok((_, text)) = output(tokens) {
     let counted = parse_tokens(&text);
     for chapter in &mut status.chapters {
-      chapter.tokens = counted.iter().find(|(number, _)| *number == chapter.number).map(|(_, counts)| *counts);
+      let mut rounds: Vec<(usize, (u64, u64))> = counted.iter().filter(|(number, ..)| *number == chapter.number).map(|(_, round, counts)| (*round, *counts)).collect();
+      rounds.sort_by_key(|(round, _)| *round);
+      chapter.tokens = rounds;
     }
   }
   View::Saga { status, current, complete, held }
@@ -402,7 +411,7 @@ pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usi
     steps: Vec::new(),
     mark: None,
     running: false,
-    tokens: None,
+    tokens: Vec::new(),
   })
 }
 
@@ -650,8 +659,46 @@ mod tests {
   }
 
   #[test]
-  fn token_lines_read_each_count_by_step_number() {
-    assert_eq!(parse_tokens("2 4000 100000\nbad\n5 1 2\n"), vec![(2, (4000, 100000)), (5, (1, 2))]);
+  fn token_lines_read_each_count_by_step_and_round() {
+    assert_eq!(parse_tokens("2 1 4000 100000\nbad\n2 4000 100000\n5 2 1 2\n"), vec![(2, 1, (4000, 100000)), (5, 2, (1, 2))]);
+  }
+
+  #[test]
+  fn a_view_gives_each_chapter_its_rounds_counts_in_round_order() {
+    let status = Run::Exited {
+      code: 1,
+      stdout: String::from("Saga\n  passed  1. Review (2 rounds)\n  active  2. Build\n"),
+      stderr: String::new(),
+    };
+    let current = Run::Exited {
+      code: 0,
+      stdout: String::from("Saga: step 2 of 2\ngoal: Build\n"),
+      stderr: String::new(),
+    };
+    let marks = Run::Exited {
+      code: 1,
+      stdout: String::new(),
+      stderr: String::new(),
+    };
+    let tokens = Run::Exited {
+      code: 1,
+      stdout: String::from("1 2 20 200\n1 1 10 100\n"),
+      stderr: String::new(),
+    };
+
+    let View::Saga { status, .. } = with_tokens(view(status, current, marks), tokens) else { panic!("no saga view") };
+
+    assert_eq!(status.chapters[0].tokens, vec![(1, (10, 100)), (2, (20, 200))]);
+    assert_eq!(status.chapters[1].tokens, vec![]);
+  }
+
+  #[test]
+  fn a_round_heading_carries_its_own_rounds_count() {
+    let mut line = chapter_line(Label::Passed, "4", String::from("Review it"), 3).expect("a line");
+    line.tokens = vec![(1, (6_000, 1_200_000)), (3, (2_000, 632_000))];
+
+    let found = [round_tokens(&line, "round 1"), round_tokens(&line, "round 2"), round_tokens(&line, "round 3")];
+    assert_eq!(found, [Some((6_000, 1_200_000)), None, Some((2_000, 632_000))]);
   }
 
   #[test]
@@ -723,7 +770,7 @@ mod tests {
           steps: Vec::new(),
           mark: None,
           running: false,
-          tokens: None,
+          tokens: Vec::new(),
         },
         ChapterLine {
           label: Label::Active,
@@ -735,7 +782,7 @@ mod tests {
           steps: Vec::new(),
           mark: None,
           running: false,
-          tokens: None,
+          tokens: Vec::new(),
         },
         ChapterLine {
           label: Label::Locked,
@@ -747,7 +794,7 @@ mod tests {
           steps: Vec::new(),
           mark: None,
           running: false,
-          tokens: None,
+          tokens: Vec::new(),
         },
       ]
     );
@@ -893,6 +940,11 @@ mod tests {
     assert_eq!(status.chapters[0].steps[0].goal, "not yet");
     assert_eq!(status.chapters[1].steps[0].label, StepLabel::Failed);
     assert_eq!(status.chapters[1].steps[0].goal, "3 times: `exit 1` exited with 1");
+  }
+
+  #[test]
+  fn a_chapter_whose_steps_all_passed_or_dropped_is_passed() {
+    assert_eq!(chapter_state([Label::Passed, Label::Dropped].into_iter()), Label::Passed);
   }
 
   #[test]

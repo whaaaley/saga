@@ -213,7 +213,7 @@ pub(crate) fn chapter(label: Label, steps: usize) -> ChapterLine {
     steps: vec![step; steps],
     mark: None,
     running: false,
-    tokens: None,
+    tokens: Vec::new(),
   }
 }
 

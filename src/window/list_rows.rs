@@ -16,6 +16,8 @@ pub(crate) enum ListRow {
   Step(ChapterLine),
   Buttons(usize),
   Detail(Step),
+  // A review round's heading under its step, with the tokens that round reported.
+  Round(Step, Option<(u64, u64)>),
   // One line of a chapter's needs, drawn under its header's label rather than at a step's detail column.
   Need(Step),
 }
@@ -134,7 +136,7 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
     }
     let Some((number, title)) = buttons.iter().find(|(number, _)| *number == chapter.number) else {
       rows.push(ListRow::Step(chapter.clone()));
-      rows.extend(chapter.steps.iter().cloned().map(ListRow::Detail));
+      rows.extend(details(chapter));
       continue;
     };
     // A titled request, as a drop's, draws its step as held, naming what it decides under its buttons.
@@ -150,8 +152,34 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
       continue;
     }
     rows.extend([ListRow::Step(chapter.clone()), ListRow::Buttons(*number)]);
-    rows.extend(chapter.steps.iter().cloned().map(ListRow::Detail));
+    rows.extend(details(chapter));
   }
+  rows
+}
+
+// The lines under a step's row, each round heading carrying its own round's tokens, and a heading of its own for a
+// round that reported tokens but kept no findings, placed in round order.
+fn details(chapter: &ChapterLine) -> Vec<ListRow> {
+  let heading = |round: usize| Step {
+    label: StepLabel::Round,
+    goal: format!("round {}", round),
+  };
+  let numbered = |step: &Step| step.goal.strip_prefix("round ").and_then(|round| round.parse::<usize>().ok());
+  let headed: Vec<usize> = chapter.steps.iter().filter(|step| step.label == StepLabel::Round).filter_map(numbered).collect();
+  let mut unheaded = chapter.tokens.iter().filter(|(round, _)| !headed.contains(round)).peekable();
+  let mut rows = Vec::new();
+  for step in &chapter.steps {
+    if step.label != StepLabel::Round {
+      rows.push(ListRow::Detail(step.clone()));
+      continue;
+    }
+    let round = numbered(step).unwrap_or(usize::MAX);
+    while let Some((earlier, counts)) = unheaded.next_if(|(earlier, _)| *earlier < round) {
+      rows.push(ListRow::Round(heading(*earlier), Some(*counts)));
+    }
+    rows.push(ListRow::Round(step.clone(), parse::round_tokens(chapter, &step.goal)));
+  }
+  rows.extend(unheaded.map(|(round, counts)| ListRow::Round(heading(*round), Some(*counts))));
   rows
 }
 
@@ -252,7 +280,7 @@ mod tests {
       steps: (1..=findings).map(finding).collect(),
       mark: None,
       running: false,
-      tokens: None,
+      tokens: Vec::new(),
     }
   }
 
@@ -282,6 +310,30 @@ mod tests {
 
   fn need(label: StepLabel, goal: &str) -> ListRow {
     ListRow::Need(Step { label, goal: String::from(goal) })
+  }
+
+  #[test]
+  fn a_round_that_reported_tokens_but_kept_no_findings_gets_its_own_heading() {
+    let mut clean = parse::chapter_line(Label::Passed, "1", String::from("Review it"), 1).expect("a line");
+    clean.tokens = vec![(1, (6_000, 1_200_000))];
+    let mut later = parse::chapter_line(Label::Passed, "2", String::from("Review again"), 3).expect("a line");
+    later.steps = vec![Step {
+      label: StepLabel::Round,
+      goal: String::from("round 2"),
+    }];
+    later.tokens = vec![(1, (1, 2)), (2, (3, 4)), (3, (5, 6))];
+
+    let rounds = |chapter: &ChapterLine| -> Vec<(String, Option<(u64, u64)>)> {
+      let round = |row: ListRow| match row {
+        ListRow::Round(step, tokens) => Some((step.goal, tokens)),
+        _ => None,
+      };
+      details(chapter).into_iter().filter_map(round).collect()
+    };
+
+    assert_eq!(rounds(&clean), vec![(String::from("round 1"), Some((6_000, 1_200_000)))]);
+    let expected = vec![(String::from("round 1"), Some((1, 2))), (String::from("round 2"), Some((3, 4))), (String::from("round 3"), Some((5, 6)))];
+    assert_eq!(rounds(&later), expected);
   }
 
   #[test]

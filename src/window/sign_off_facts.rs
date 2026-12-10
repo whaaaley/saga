@@ -103,7 +103,7 @@ mod tests {
       steps: (1..=fixed).map(finding).collect(),
       mark: Some(mark),
       running: false,
-      tokens: None,
+      tokens: Vec::new(),
     }
   }
 
