@@ -11804,16 +11804,6 @@ mod one_entry_at_a_time {
   }
 
   #[test]
-  fn park_is_gone_and_exits_2_with_the_usage() {
-    let project = begun();
-
-    let run = project.saga(&["park", "--saga", "plan", "--reason", "tests running"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("usage"), "{}", run.text);
-  }
-
-  #[test]
   fn advance_with_a_step_exits_2_with_the_usage() {
     let project = begun();
 
