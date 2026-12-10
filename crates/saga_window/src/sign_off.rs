@@ -327,6 +327,17 @@ pub(crate) fn previewed(view: View, preview: &Run) -> View {
   }
 }
 
+// The drop a saga saga refuses to read still waits on, from its request file alone, since every read of it refuses.
+pub(crate) fn refused_drop(requests: &[Filed], name: &str) -> Option<SignOff> {
+  let filed = requests.iter().find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "drop")?;
+  let (accept, reject) = decide(&filed.id, "accept", "reject");
+  Some(SignOff {
+    waiting: Waiting::Drop(filed.detail.clone()),
+    accept,
+    reject,
+  })
+}
+
 // The line naming what a sign-off on the saga's header decides: only a complete saga's, since changed work refuses
 // every read and shows its Accept under that refusal instead.
 pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
@@ -340,10 +351,10 @@ pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
 }
 
 // A saga saga refuses is left out of the window, unless the refusal is work changed outside saga that the user can
-// accept, which shows with its Accept under the refusal.
-pub(crate) fn shown(view: &View, preview: &Run) -> bool {
+// accept, which shows with its Accept under the refusal, or a request of the saga's waits on the user.
+pub(crate) fn shown(view: &View, preview: &Run, waiting: bool) -> bool {
   let changed = matches!(preview, Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("changed ")));
-  changed || !matches!(view, View::Refused(_))
+  changed || waiting || !matches!(view, View::Refused(_))
 }
 
 // The Reject and Accept buttons' words: a drop request's keep and drop, every other sign-off's reject and accept.
@@ -763,14 +774,37 @@ mod tests {
   fn a_refused_saga_with_changes_to_accept_is_shown() {
     let refused = View::Refused(String::from("tools.config.json changed since saga start"));
 
-    assert!(shown(&refused, &fixtures::exited(1, "changed tools.config.json\n")));
+    assert!(shown(&refused, &fixtures::exited(1, "changed tools.config.json\n"), false));
   }
 
   #[test]
   fn a_refused_saga_with_nothing_to_accept_is_left_out() {
     let refused = View::Refused(String::from("state for plan is broken"));
 
-    assert!(!shown(&refused, &fixtures::exited(0, "nothing to accept\n")));
+    assert!(!shown(&refused, &fixtures::exited(0, "nothing to accept\n"), false));
+  }
+
+  #[test]
+  fn a_refused_saga_takes_its_waiting_drop_from_the_request() {
+    let filed = Filed {
+      id: String::from("d1"),
+      tool: String::from("saga"),
+      kind: String::from("drop"),
+      title: String::from("exp: drop"),
+      detail: String::from("superseded"),
+      saga: String::from("exp"),
+    };
+
+    let found = refused_drop(&[filed], "exp").map(|sign_off| sign_off.waiting);
+
+    assert_eq!(found, Some(Waiting::Drop(String::from("superseded"))));
+  }
+
+  #[test]
+  fn a_refused_saga_with_a_request_waiting_is_shown() {
+    let refused = View::Refused(String::from("cannot read chapters/exp-witness.toml: No such file or directory (os error 2)"));
+
+    assert!(shown(&refused, &fixtures::exited(2, ""), true));
   }
 
   fn waiting_view() -> View {

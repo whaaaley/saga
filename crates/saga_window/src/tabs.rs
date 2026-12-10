@@ -280,10 +280,11 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
       };
       let chosen = selected.get(&tab).copied();
       heard_runs.push((RunKey { tab, run: saga.run }, events));
-      if !sign_off::shown(&saga_view, &preview) {
+      let requests = socket::project_requests(project);
+      let asked = requests.iter().any(|filed| filed.tool == "saga" && filed.saga == saga.name);
+      if !sign_off::shown(&saga_view, &preview, asked) {
         continue;
       }
-      let requests = socket::project_requests(project);
       let key = |number: usize| socket::held_request(&requests, &saga.name, number);
       // A drop request takes the drop key in place of the accept key, since the two never wait at once.
       let dropping = matches!(&preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ") || line.starts_with("chapter drop requested: ")));
@@ -293,7 +294,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
       let agent_command = crate::sidebar::agent_command(&saga.name, chosen);
       let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command)));
       let waiting = SignOffs {
-        target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()),
+        target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()).or_else(|| sign_off::refused_drop(&requests, &saga.name)),
         rows: sign_off::row_sign_offs(&saga_view, &preview, &key),
         agent,
         agent_step: chosen,
