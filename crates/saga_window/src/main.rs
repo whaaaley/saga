@@ -14,8 +14,8 @@ use crate::focus::Ringed;
 use crate::go_to::Toward;
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH, TOAST_WARNING_PATH};
 use crate::keybindings::{
-  CloseShortcuts, CloseTab, GoToActive, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp, ToggleIssues, ToggleSidebar,
-  ToggleSwitcher,
+  CloseShortcuts, CloseTab, GoToActive, JumpToLatest, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp, ToggleIssues,
+  ToggleSidebar, ToggleSwitcher,
 };
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, ListRow, Placing};
@@ -895,6 +895,12 @@ impl SagaWindow {
     Some(issues_sidebar::issues_sidebar(input))
   }
 
+  // Glides the run log to its newest line, from where it follows new lines again.
+  fn glide_to_latest(&self, window: &mut Window) {
+    let pane = self.agent_pane.borrow();
+    pane.log.scroll.glide(pane.log.latest(), window);
+  }
+
   // The one switch point for the agent output sidebar: the shown saga's project has it on.
   fn sidebar_available(&self) -> bool {
     self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.states.get(tab)).is_some_and(|state| !state.sidebar_off)
@@ -1246,7 +1252,7 @@ impl SagaWindow {
 
   // The shown saga's agent sidebar, following the newest line while it sat at the bottom; a saga showing a refusal or
   // waiting to begin shows none, nor does a window too narrow for one.
-  fn agent_sidebar(&self, window: &mut Window) -> Option<AnyElement> {
+  fn agent_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
     if !self.sidebar_open || !self.sidebar_available() {
       return None;
     }
@@ -1274,12 +1280,16 @@ impl SagaWindow {
     pane.log.sync(state.agent.as_ref().map_or(&[], |run| run.lines.as_slice()));
     let chosen = self.selected.get(tab).copied();
     let none_kept = chosen.filter(|_| state.agent.is_none()).map(sidebar::no_kept_run);
+    let entity = cx.entity();
+    let clicked: Clicked = Rc::new(move |_, shown, cx| entity.update(cx, |this, _| this.glide_to_latest(shown)));
+    let latest = (state.agent.is_some() && !pane.log.at_latest()).then(|| pill::latest_pill(clicked));
     let input = SidebarInput {
       run: state.agent.as_ref(),
       failure: state.agent_failure.as_deref(),
       width,
       time,
       none_kept,
+      latest,
       fade: scroll_fade::fade_height(f32::from(self.lazy.borrow().scroll.view().size.height)),
     };
     Some(agent_sidebar::agent_sidebar(input, &pane.log))
@@ -1358,7 +1368,8 @@ impl Render for SagaWindow {
           this.place_list(true, window, cx);
         }))
         .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-        .on_action(cx.listener(|this, _: &ToggleIssues, _, cx| this.toggle_issues(cx)));
+        .on_action(cx.listener(|this, _: &ToggleIssues, _, cx| this.toggle_issues(cx)))
+        .on_action(cx.listener(|this, _: &JumpToLatest, window, _| this.glide_to_latest(window)));
     }
     let mut strip = self.other_requests(cx);
     let shown_body = self.body(&mut strip, cx);
@@ -1379,7 +1390,7 @@ impl Render for SagaWindow {
     }
     // The toasts sit in the left column's body, so they pin to its right edge, just left of the sidebar.
     left = left.child(body).child(self.status_bar());
-    shown = shown.relative().children(self.issues_sidebar()).child(left).children(self.agent_sidebar(window));
+    shown = shown.relative().children(self.issues_sidebar()).child(left).children(self.agent_sidebar(window, cx));
     if self.showing_shortcuts {
       shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), legend()));
     }

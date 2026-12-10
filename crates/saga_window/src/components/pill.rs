@@ -26,10 +26,28 @@ pub fn go_to_face(label: String, toward: Toward) -> GoToFace {
   }
 }
 
+// The run log's pill, which leads down to its newest line.
+pub fn latest_face() -> GoToFace {
+  GoToFace {
+    icon: ARROW_DOWN_PATH,
+    name: String::from("Latest"),
+    detail: String::from("Ctrl+J"),
+  }
+}
+
 // The pill over the list's foot that leads back to the row the list centers, `toward` it.
 pub fn go_to_pill(label: String, toward: Toward, clicked: Clicked) -> AnyElement {
-  let face = go_to_face(label, toward);
-  let pill = tabs::tab_frame("go-to-pill")
+  pill("go-to-pill", go_to_face(label, toward), clicked)
+}
+
+// The pill over the run log's foot that glides it to its newest line.
+pub fn latest_pill(clicked: Clicked) -> AnyElement {
+  pill("latest-pill", latest_face(), clicked)
+}
+
+// A pill drawn as a tab, centered over its area's foot.
+fn pill(id: &'static str, face: GoToFace, clicked: Clicked) -> AnyElement {
+  let pill = tabs::tab_frame(id)
     .px_2()
     .bg(rgb(SURFACE))
     .cursor_pointer()
@@ -49,5 +67,12 @@ mod tests {
     let face = go_to_face(String::from("Active step 11"), Toward::Down);
 
     assert_eq!((face.icon, face.name.as_str(), face.detail.as_str()), (ARROW_DOWN_PATH, "Active step 11", "Ctrl+G"));
+  }
+
+  #[test]
+  fn the_run_logs_pill_points_down_to_the_latest_line_with_its_shortcut() {
+    let face = latest_face();
+
+    assert_eq!((face.icon, face.name.as_str(), face.detail.as_str()), (ARROW_DOWN_PATH, "Latest", "Ctrl+J"));
   }
 }

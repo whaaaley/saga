@@ -25,7 +25,8 @@ actions!(
     SignOffFocusBack,
     GoToActive,
     ToggleSidebar,
-    ToggleIssues
+    ToggleIssues,
+    JumpToLatest
   ]
 );
 
@@ -62,6 +63,7 @@ fn table() -> Vec<Entry> {
     entry("ctrl-g", GoToActive, Some("Go to the active step")),
     entry("ctrl-b", ToggleIssues, Some("Show or hide the issues")),
     entry("ctrl-r", ToggleSidebar, Some("Show or hide the run log")),
+    entry("ctrl-j", JumpToLatest, Some("Glide the run log to its newest line")),
     entry("space", PageDown, Some("Scroll the list down a page")),
     entry("shift-space", PageUp, Some("Scroll the list up a page")),
     entry("ctrl-?", ShowShortcuts, Some("Show these shortcuts")),
@@ -127,6 +129,12 @@ mod tests {
   fn ctrl_b_shows_or_hides_the_issues_sidebar() {
     assert!(binds("ctrl-b", &ToggleIssues));
     assert_eq!(listed("Ctrl+B").as_deref(), Some("Show or hide the issues"));
+  }
+
+  #[test]
+  fn ctrl_j_glides_the_run_log_to_its_newest_line() {
+    assert!(binds("ctrl-j", &JumpToLatest));
+    assert_eq!(listed("Ctrl+J").as_deref(), Some("Glide the run log to its newest line"));
   }
 
   #[test]
