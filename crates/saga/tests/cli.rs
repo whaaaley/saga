@@ -15007,6 +15007,20 @@ mod issues {
   }
 
   #[test]
+  fn editing_the_script_the_issues_command_runs_needs_the_users_accept() {
+    let project = Project::new();
+    project.write("backlog.sh", "true\n");
+    configured(&project, "sh backlog.sh");
+    project.write("backlog.sh", "touch ran\n");
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
+    assert!(!project.root.join("ran").exists());
+  }
+
+  #[test]
   fn issues_takes_no_argument() {
     let project = Project::new();
 

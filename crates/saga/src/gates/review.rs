@@ -372,6 +372,7 @@ pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>)
       if let Some(issues) = tools.get("issues") {
         fields.push(String::from("issues"));
         fields.push(issues.to_string());
+        fields.extend(script_fields(issues.as_str().unwrap_or_default()));
       }
       fields
     }
