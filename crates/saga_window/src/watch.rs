@@ -104,6 +104,22 @@ pub(crate) struct Watcher {
   watches: HashMap<i32, PathBuf>,
   // Projects whose watch was placed after their last read, so the next wait reads them for a change made in between.
   pending: Vec<PathBuf>,
+  // Places one watch, returning its descriptor or -1, as inotify_add_watch does.
+  place: Place,
+  // Folders whose watch could not be placed, as when the user's inotify watches run out, each warned about once.
+  unwatched: Vec<PathBuf>,
+  // When the projects reading an unwatched folder are next read, so a change there still shows.
+  reread_at: Option<std::time::Instant>,
+}
+
+// How often a project with a folder the watcher could not watch is read anyway.
+pub(crate) const UNWATCHED_REREAD: std::time::Duration = std::time::Duration::from_secs(2);
+
+type Place = fn(i32, &std::ffi::CStr, u32) -> i32;
+
+fn add_watch(fd: i32, path: &std::ffi::CStr, mask: u32) -> i32 {
+  // SAFETY: `path` is a valid NUL-terminated string for the length of the call.
+  unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) }
 }
 
 // Every write, creation, removal or rename inside a folder, and the folder's own loss, which ends its watch; opening and
@@ -126,6 +142,9 @@ impl Watcher {
       wanted: Vec::new(),
       watches: HashMap::new(),
       pending: Vec::new(),
+      place: add_watch,
+      unwatched: Vec::new(),
+      reread_at: None,
     })
   }
 
@@ -164,20 +183,33 @@ impl Watcher {
     }
     let mut moved = Vec::new();
     let before: Vec<PathBuf> = self.watches.values().cloned().collect();
+    let mut unwatched = Vec::new();
     for folder in &placements {
-      if self.watches.values().any(|found| found == folder) {
+      if self.watches.values().any(|found| found == folder) || unwatched.contains(folder) {
         continue;
       }
       let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()) else { continue };
-      // SAFETY: `path` is a valid NUL-terminated string for the length of the call.
-      let watch = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), WATCH_MASK) };
+      let watch = (self.place)(fd, &path, WATCH_MASK);
       if watch >= 0 {
         self.watches.insert(watch, folder.clone());
+        continue;
       }
+      if !self.unwatched.contains(folder) {
+        let reason = std::io::Error::last_os_error();
+        eprintln!("warning: cannot watch {}: {}; reading it every {}s instead", folder.display(), reason, UNWATCHED_REREAD.as_secs());
+      }
+      unwatched.push(folder.clone());
+    }
+    self.unwatched = unwatched;
+    if self.unwatched.is_empty() {
+      self.reread_at = None;
+    } else if self.reread_at.is_none() {
+      self.reread_at = Some(std::time::Instant::now() + UNWATCHED_REREAD);
     }
     // Every subscriber of a newly placed folder is read, not only the project that asked for it.
     for ((project, _), folder) in self.wanted.iter().zip(&placements) {
-      if !before.contains(folder) && !moved.contains(project) {
+      let placed = !before.contains(folder) && !self.unwatched.contains(folder);
+      if placed && !moved.contains(project) {
         moved.push(project.clone());
       }
     }
@@ -240,8 +272,10 @@ impl Watcher {
     if !self.pending.is_empty() {
       return std::mem::take(&mut self.pending);
     }
-    if !self.ready(timeout) {
-      return Vec::new();
+    let now = std::time::Instant::now();
+    let until_reread = self.reread_at.map_or(timeout, |at| at.saturating_duration_since(now).min(timeout));
+    if !self.ready(until_reread) {
+      return self.reread_unwatched();
     }
     let mut heard = self.drain();
     while self.ready(WATCH_SETTLE) {
@@ -258,12 +292,30 @@ impl Watcher {
       }
     }
     let mut changed = changed_projects(&self.wanted, &reports);
-    for project in self.rearm() {
+    for project in self.rearm().into_iter().chain(self.reread_unwatched()) {
       if !changed.contains(&project) {
         changed.push(project);
       }
     }
     changed
+  }
+
+  // Once the slow timer comes due, retries every watch that could not be placed and returns each project reading an
+  // unwatched folder, whose changes no report would bring.
+  fn reread_unwatched(&mut self) -> Vec<PathBuf> {
+    let due = self.reread_at.is_some_and(|at| std::time::Instant::now() >= at);
+    if !due {
+      return Vec::new();
+    }
+    self.reread_at = None;
+    let mut found = self.rearm();
+    let placements = self.placements();
+    for ((project, _), folder) in self.wanted.iter().zip(&placements) {
+      if self.unwatched.contains(folder) && !found.contains(project) {
+        found.push(project.clone());
+      }
+    }
+    found
   }
 }
 
@@ -389,6 +441,38 @@ mod tests {
     fs::write(project.join(".saga/state/plan.toml"), "x").unwrap();
 
     assert!(heard_project(&mut watcher, &project));
+  }
+
+  #[test]
+  fn a_folder_whose_watch_cannot_be_placed_is_still_read_on_a_slow_timer() {
+    let scratch = Scratch::new("unwatched");
+    let project = scratch.0.join("p");
+    let state = project.join(".saga/state");
+    fs::create_dir_all(&state).unwrap();
+    let mut watcher = Watcher::new().unwrap();
+    watcher.place = |_, _, _| -1;
+    watcher.set(&project, vec![wanted(&state, None)]);
+    let _ = watcher.wait(PATIENCE);
+
+    let heard = heard_project(&mut watcher, &project);
+
+    assert!(heard);
+  }
+
+  #[test]
+  fn a_folder_whose_watch_cannot_be_placed_waits_for_the_slow_timer_when_set_again() {
+    let scratch = Scratch::new("unwatched-again");
+    let project = scratch.0.join("p");
+    let state = project.join(".saga/state");
+    fs::create_dir_all(&state).unwrap();
+    let mut watcher = Watcher::new().unwrap();
+    watcher.place = |_, _, _| -1;
+    watcher.set(&project, vec![wanted(&state, None)]);
+    let _ = watcher.wait(PATIENCE);
+
+    watcher.set(&project, vec![wanted(&state, None)]);
+
+    assert!(watcher.wait(std::time::Duration::from_millis(100)).is_empty());
   }
 
   #[test]
