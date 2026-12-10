@@ -113,17 +113,74 @@ fn prose_and_command_output_are_muted() {
 }
 
 #[test]
-fn a_json_answer_that_approves_is_green_and_one_that_rejects_or_escalates_is_red() {
-  assert_eq!(agent_output::tone(r#"{"verdict":"approve","id":"<id>"}"#), agent_output::Tone::Approved);
-  assert_eq!(agent_output::tone(r#"{"verdict": "reject", "id": "<id>", "findings": ["src/a.rs:3: x"]}"#), agent_output::Tone::Rejected);
-  assert_eq!(agent_output::tone(r#"{"verdict":"escalate","id":"<id>","reason":"r"}"#), agent_output::Tone::Rejected);
+fn a_json_answer_is_no_tone_of_its_own_but_left_to_the_round() {
+  assert_eq!(agent_output::tone(r#"{"verdict":"approve","id":"<id>"}"#), agent_output::Tone::Prose);
 }
 
 #[test]
-fn a_line_that_is_not_one_json_answer_stays_prose() {
-  for line in [r#"I will end with {"verdict":"approve"}"#, r#"{"verdict":"maybe","id":"<id>"}"#, "verdict <id>: approve"] {
-    assert_eq!(agent_output::tone(line), agent_output::Tone::Prose, "{}", line);
-  }
+fn a_reviewers_verdict_line_is_never_its_text_however_often_printed() {
+  let answer = r#"{"verdict":"approve","id":"<id>"}"#;
+  let lines = ["run: started 1000 reviewer", "Looks right.", answer, answer, "run: ended 2000 approved"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!(rounds[0].items, vec![agent_output::Item::Agent(String::from("Looks right."))]);
+  assert_eq!(rounds[0].verdict, Some(agent_output::Verdict::Approve));
+}
+
+#[test]
+fn a_reject_lists_each_finding_with_the_path_and_line_it_opens_with_set_apart() {
+  let answer = r#"{"verdict":"reject","id":"<id>","findings":["src/a.rs:3: Rename it.","Covers too little."]}"#;
+  let lines = ["run: started 1000 reviewer", answer, answer, "run: ended 2000 rejected"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  let findings = vec![
+    agent_output::Finding {
+      place: Some(String::from("src/a.rs:3")),
+      text: String::from("Rename it."),
+    },
+    agent_output::Finding {
+      place: None,
+      text: String::from("Covers too little."),
+    },
+  ];
+  assert_eq!((rounds[0].items.clone(), rounds[0].verdict.clone()), (Vec::new(), Some(agent_output::Verdict::Reject(findings))));
+}
+
+#[test]
+fn a_findings_path_and_line_is_set_apart_with_a_space_after_it_as_with_a_colon() {
+  let answer = r#"{"verdict":"reject","id":"<id>","findings":["src/a.rs:1 a finding"]}"#;
+  let lines = ["run: started 1000 reviewer", answer].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  let finding = agent_output::Finding {
+    place: Some(String::from("src/a.rs:1")),
+    text: String::from("a finding"),
+  };
+  assert_eq!(rounds[0].verdict, Some(agent_output::Verdict::Reject(vec![finding])));
+}
+
+#[test]
+fn the_last_verdict_line_of_a_round_is_the_one_drawn() {
+  let first = r#"{"verdict":"reject","id":"<id>","findings":["a"]}"#;
+  let last = r#"{"verdict":"escalate","id":"<id>","reason":"Only the user can pick."}"#;
+  let lines = ["run: started 1000 reviewer", first, last, last].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  let escalated = Some(agent_output::Verdict::Escalate(String::from("Only the user can pick.")));
+  assert_eq!((rounds[0].items.clone(), rounds[0].verdict.clone()), (Vec::new(), escalated));
+}
+
+#[test]
+fn a_line_that_is_not_one_verdict_object_stays_the_agents_text() {
+  let lines = ["run: started 1000 reviewer", r#"I end with {"verdict":"approve"}"#, r#"{"verdict":"maybe","id":"<id>"}"#].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!((rounds[0].items.len(), rounds[0].verdict.clone()), (2, None));
 }
 
 // The lines of a log holding two review rounds of step 4, the second still running.

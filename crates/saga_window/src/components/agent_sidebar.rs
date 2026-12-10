@@ -3,7 +3,7 @@
 // Mono, and once the run ended a footer level with the status bar.
 
 use crate::components::agent_output;
-use crate::components::agent_output::{AgentRun, Command, Item, Round, Tone};
+use crate::components::agent_output::{AgentRun, Command, Item, Round, Tone, Verdict};
 use crate::components::diff;
 use crate::components::diff::{Piece, Row};
 use crate::components::diff_block;
@@ -55,8 +55,6 @@ fn tone_color(line: &str, quiet: u32) -> u32 {
   match agent_output::tone(line) {
     Tone::Action => TEXT,
     Tone::Prose => quiet,
-    Tone::Approved => GREEN,
-    Tone::Rejected => RED,
   }
 }
 
@@ -113,6 +111,7 @@ impl Log {
     let head = Round {
       items: Vec::new(),
       result: Vec::new(),
+      verdict: None,
       ended: None,
       tokens: None,
       ..round.clone()
@@ -166,7 +165,22 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let bar = bar.child(verdict).child(facts);
   // A round with no saga lines, as a reviewer answering with its JSON line leaves, ends at its bar.
   let lines = (!said.is_empty()).then(|| div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED))));
-  div().bg(rgb(BAND)).child(bar).children(lines).into_any_element()
+  div().bg(rgb(BAND)).child(bar).children(lines).children(round.verdict.as_ref().and_then(verdict_view)).into_any_element()
+}
+
+// What a round's verdict draws under its bar: a reject's numbered findings, an escalate's reason, an approve nothing.
+fn verdict_view(verdict: &Verdict) -> Option<AnyElement> {
+  let shown = match verdict {
+    Verdict::Approve => return None,
+    Verdict::Escalate(reason) => div().text_color(rgb(MUTED)).whitespace_normal().child(reason.clone()),
+    Verdict::Reject(findings) => div().flex().flex_col().gap_2().children(findings.iter().enumerate().map(|(index, finding)| {
+      let number = div().flex_none().pr_2().text_color(rgb(RED)).child(format!("{}.", index + 1));
+      let place = finding.place.clone().map(|place| div().text_color(rgb(TEXT)).child(place));
+      let text = div().whitespace_normal().text_color(rgb(MUTED)).child(finding.text.clone());
+      div().flex().items_start().child(number).child(div().flex_1().min_w(px(0.)).flex().flex_col().children(place).child(text))
+    })),
+  };
+  Some(div().px(px(EDGE)).py_2().bg(rgb(PANEL)).child(shown).into_any_element())
 }
 
 // The agent's own lines, a diff among them drawn as a diff block and every other line exactly as printed.
@@ -360,6 +374,7 @@ mod tests {
       tokens: None,
       items: Vec::new(),
       result: Vec::new(),
+      verdict: None,
     }
   }
 
