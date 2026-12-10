@@ -109,22 +109,17 @@ fn legend() -> Vec<(AnyElement, String)> {
   ]
 }
 
-// The agent sidebar's scroll for the shown tab, with the end it last laid out at, so new lines follow the newest one
-// while the view sat at the bottom and leave a view scrolled up where it is.
+// The agent sidebar's log for the shown tab, kept across frames so its lines are parsed and laid out only once they change.
 struct AgentPane {
   tab: Option<SagaTab>,
-  scroll: Scroll,
-  end: f32,
-  lines: usize,
+  log: agent_sidebar::SidebarLog,
 }
 
 impl AgentPane {
   fn new() -> AgentPane {
     AgentPane {
       tab: None,
-      scroll: Scroll::new(None, rgb(LINE)),
-      end: 0.,
-      lines: 0,
+      log: agent_sidebar::SidebarLog::new(),
     }
   }
 }
@@ -1235,19 +1230,7 @@ impl SagaWindow {
     if pane.tab.as_ref() != Some(tab) {
       *pane = AgentPane { tab: Some(tab.clone()), ..AgentPane::new() };
     }
-    let end = pane.scroll.overflow();
-    let at = pane.scroll.scrolled();
-    let target = agent_output::scrolled(at, pane.end, end);
-    if target != at {
-      pane.scroll.jump(target);
-    }
-    pane.end = end;
-    // New lines are laid out next frame, so one more frame follows them to the bottom.
-    let lines = state.agent.as_ref().map_or(0, |run| run.lines.len());
-    if lines != pane.lines {
-      pane.lines = lines;
-      window.on_next_frame(|window, _| window.refresh());
-    }
+    pane.log.sync(state.agent.as_ref().map_or(&[], |run| run.lines.as_slice()));
     let chosen = self.selected.get(tab).copied();
     let none_kept = chosen.filter(|_| state.agent.is_none()).map(sidebar::no_kept_run);
     let input = SidebarInput {
@@ -1257,7 +1240,7 @@ impl SagaWindow {
       time,
       none_kept,
     };
-    Some(agent_sidebar::agent_sidebar(input, &pane.scroll))
+    Some(agent_sidebar::agent_sidebar(input, &pane.log))
   }
 }
 

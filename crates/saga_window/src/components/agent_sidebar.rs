@@ -5,7 +5,7 @@
 use crate::components::agent_output;
 use crate::components::agent_output::{AgentRun, Command, Item, Round, Tone};
 use crate::components::diff;
-use crate::components::diff::Piece;
+use crate::components::diff::{Piece, Row};
 use crate::components::diff_block;
 use crate::components::fade;
 use crate::components::fade::Fill;
@@ -14,9 +14,11 @@ use crate::components::markdown::{Block, Part, Span, Style};
 use crate::components::scroll::Scroll;
 use crate::components::section_heading;
 use crate::components::shine;
+use crate::list_rows;
 use crate::parse;
 use crate::style::{BAND, BLUE, CODE_RATIO, EDGE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, ROUND_GAP, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, rgb};
+use gpui::{AnyElement, FollowMode, FontFeatures, FontWeight, IntoElement, ListAlignment, ListState, ParentElement, Rgba, Styled, div, px, rgb};
+use std::rc::Rc;
 
 // The space a round's row keeps below it, before whatever the round printed first.
 const ROUND_FOOT: f32 = 8.;
@@ -80,36 +82,62 @@ fn round_row(round: &Round) -> AnyElement {
   row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
 
-// A band of consecutive commands, edge to edge, each after a `$` with its further lines under it and a failure's exit.
-// The log's elements as they are drawn, top to bottom: bands, code blocks, diffs and results flush against each other,
-// and each run of the agent's text padded 8px above and below inside its own wrapper, which spaces it from the bands around it,
-// except right under a round's row, whose own foot spaces it.
+// One line of text in the log: a block of the agent's markdown, or a line a check printed.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Text {
+  Block(Block),
+  Printed(String),
+}
+
+// One item of the log as the lazily laid out list draws it, top to bottom: bands, code blocks, diffs and results
+// flush against each other, and each run of text padded 8px above its first line and below its last, which spaces it
+// from the bands around it, except right under a round's row, whose own foot spaces it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Entry {
+  // A round's heading, holding none of its lines, so output arriving under it leaves the entry unchanged.
+  Round(Round),
+  Commands(Vec<Command>),
+  Code(Vec<String>),
+  Diff(Vec<Row>),
+  Text { text: Text, top: bool, bottom: bool },
+  Result(Round),
+}
+
 #[derive(Default)]
 struct Log {
-  items: Vec<AnyElement>,
-  // Whether the last item is a round's row, whose own foot already spaces what follows it.
+  entries: Vec<Entry>,
+  // Whether the last entry is a round's row, whose own foot already spaces what follows it.
   after_round: bool,
 }
 
 impl Log {
-  fn push(&mut self, item: AnyElement) {
-    self.items.push(item);
+  fn push(&mut self, entry: Entry) {
+    self.entries.push(entry);
     self.after_round = false;
   }
 
-  fn round(&mut self, row: AnyElement) {
-    self.push(row);
+  fn round(&mut self, round: &Round) {
+    let head = Round {
+      items: Vec::new(),
+      result: Vec::new(),
+      ended: None,
+      tokens: None,
+      ..round.clone()
+    };
+    self.push(Entry::Round(head));
     self.after_round = true;
   }
 
-  fn band(&mut self, band: AnyElement) {
-    self.push(band);
-  }
-
-  fn text(&mut self, blocks: Vec<AnyElement>) {
-    if !blocks.is_empty() {
-      let shown = if self.after_round { div().pb_2() } else { div().py_2() };
-      self.push(shown.flex().flex_col().children(blocks).into_any_element());
+  // A run of text, its first line padded above unless `under_round` lets a round's foot space it.
+  fn text(&mut self, texts: Vec<Text>, under_round: bool) {
+    let top = !(under_round && self.after_round);
+    let last = texts.len().saturating_sub(1);
+    for (index, text) in texts.into_iter().enumerate() {
+      self.push(Entry::Text {
+        text,
+        top: index == 0 && top,
+        bottom: index == last,
+      });
     }
   }
 }
@@ -229,15 +257,15 @@ fn agent_text(text: Vec<String>, into: &mut Log) {
   for part in markdown::fenced(&text) {
     let text = match part {
       Part::Fence(code) => {
-        into.band(block(Block::Code(code)));
+        into.push(Entry::Code(code));
         continue;
       }
       Part::Text(text) => text,
     };
     for piece in diff::split(&text) {
       match piece {
-        Piece::Diff(rows) => into.band(diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE)),
-        Piece::Prose(prose) => into.text(markdown::blocks(&prose).into_iter().map(block).collect()),
+        Piece::Diff(rows) => into.push(Entry::Diff(rows)),
+        Piece::Prose(prose) => into.text(markdown::blocks(&prose).into_iter().map(Text::Block).collect(), true),
       }
     }
   }
@@ -245,7 +273,7 @@ fn agent_text(text: Vec<String>, into: &mut Log) {
 
 // One round as the sidebar draws it.
 fn round_view(round: Round, into: &mut Log) {
-  into.round(round_row(&round));
+  into.round(&round);
   let mut text: Vec<String> = Vec::new();
   for item in &round.items {
     match item {
@@ -255,24 +283,107 @@ fn round_view(round: Round, into: &mut Log) {
         agent_text(std::mem::take(&mut text), into);
         for command in commands {
           let (run, printed) = command.lines.split_at(command.lines.len().min(1));
-          into.band(commands_band(&[Command { lines: run.to_vec(), exit: command.exit }]));
-          let printed = printed.iter().map(|line| printed_line(line.clone(), MUTED));
-          into.push(div().px(px(EDGE)).py_2().flex().flex_col().children(printed).into_any_element());
+          into.push(Entry::Commands(vec![Command { lines: run.to_vec(), exit: command.exit }]));
+          into.text(printed.iter().cloned().map(Text::Printed).collect(), false);
         }
       }
       Item::Commands(commands) => {
         agent_text(std::mem::take(&mut text), into);
-        into.band(commands_band(commands));
+        into.push(Entry::Commands(commands.clone()));
       }
     }
   }
   agent_text(text, into);
   if round.ended.is_some() {
-    into.push(result(&round, round.result.clone()));
+    into.push(Entry::Result(round));
   }
 }
 
-pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
+// The log's lines as the entries the sidebar draws.
+pub(crate) fn entries(lines: &[String]) -> Vec<Entry> {
+  let mut log = Log::default();
+  for round in agent_output::rounds(lines) {
+    round_view(round, &mut log);
+  }
+  log.entries
+}
+
+// One entry drawn in the log's mono text, which each entry carries itself since the list lays it out apart.
+pub(crate) fn draw(entry: &Entry) -> AnyElement {
+  let drawn = match entry.clone() {
+    Entry::Round(round) => round_row(&round),
+    Entry::Commands(commands) => commands_band(&commands),
+    Entry::Code(lines) => block(Block::Code(lines)),
+    Entry::Diff(rows) => diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE),
+    Entry::Result(round) => result(&round, round.result.clone()),
+    Entry::Text { text, top, bottom } => {
+      let shown = match text {
+        Text::Block(found) => block(found),
+        Text::Printed(line) => div().px(px(EDGE)).child(printed_line(line, MUTED)).into_any_element(),
+      };
+      let padded = if top { div().pt_2() } else { div() };
+      let padded = if bottom { padded.pb_2() } else { padded };
+      padded.child(shown).into_any_element()
+    }
+  };
+  let text = div().font_family(MONO_FAMILY).font_features(FontFeatures::disable_ligatures()).text_size(px(MONO_SIZE));
+  text.line_height(px(MONO_SIZE * LINE_RATIO)).text_color(rgb(TEXT)).child(drawn).into_any_element()
+}
+
+// How far past its view the log lays entries out, so a glide or notch meets entries already measured.
+const OVERDRAW: f32 = 400.;
+
+// The height an entry not yet laid out is taken to have, one line, until it is measured.
+const ENTRY_ESTIMATE: f32 = MONO_SIZE * LINE_RATIO;
+
+// The log as the lazily laid out list draws it: its lines as last read, their entries, and the scroll over them, the
+// newest entry held at the foot while the view sits there.
+pub(crate) struct SidebarLog {
+  state: ListState,
+  pub(crate) scroll: Scroll,
+  lines: Vec<String>,
+  pub(crate) entries: Rc<Vec<Entry>>,
+}
+
+impl SidebarLog {
+  pub(crate) fn new() -> SidebarLog {
+    let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
+    state.set_follow_mode(FollowMode::Tail);
+    SidebarLog {
+      scroll: Scroll::over_list(state.clone(), None, rgb(LINE)),
+      state,
+      lines: Vec::new(),
+      entries: Rc::new(Vec::new()),
+    }
+  }
+
+  // Takes the lines a read printed, laying out again only the entries that changed.
+  pub(crate) fn sync(&mut self, lines: &[String]) {
+    if lines == self.lines.as_slice() {
+      return;
+    }
+    let entries = entries(lines);
+    let (range, count) = list_rows::changed_range(&self.entries, &entries);
+    let first = self.entries.is_empty();
+    self.state.splice(range, count);
+    // Seeding heights marks every entry unmeasured, so only a log's first load is seeded and later output keeps the
+    // measured entries, its new entries measured as they come into view at the foot.
+    if first {
+      let _ = self.state.clone().with_uniform_item_height(px(ENTRY_ESTIMATE));
+    }
+    self.lines = lines.to_vec();
+    self.entries = Rc::new(entries);
+  }
+}
+
+// The log's entries in the sidebar, each drawn by `draw`.
+pub(crate) fn log_list(log: &SidebarLog, draw: impl Fn(&Entry) -> AnyElement + 'static) -> AnyElement {
+  let entries = log.entries.clone();
+  let shown = gpui::list(log.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| draw(&entries[index]));
+  log.scroll.list_area(shown.size_full()).size_full().into_any_element()
+}
+
+pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
   let sidebar = div()
     .flex_none()
     .w(px(input.width))
@@ -298,24 +409,6 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
     .child(div().text_color(rgb(TEXT)).child(agent_output::agent_title(run)))
     .child(div().pl_1().text_color(rgb(MUTED)).child(format!("on step {}", run.step)));
   let head = div().flex_none().p(px(EDGE)).border_b_1().border_color(rgb(LINE)).child(named).child(div().text_color(rgb(MUTED)).child(run.goal.clone()));
-  let mut log = Log::default();
-  for round in agent_output::rounds(&run.lines) {
-    round_view(round, &mut log);
-  }
-  let lines = log.items;
-  // The newest line sits at the foot of the sidebar, so a short log reads from the bottom as a terminal does.
-  let printed = div()
-    .min_h_full()
-    .flex()
-    .flex_col()
-    .justify_end()
-    .pt(px(EDGE))
-    .font_family(MONO_FAMILY)
-    .font_features(FontFeatures::disable_ligatures())
-    .text_size(px(MONO_SIZE))
-    .line_height(px(MONO_SIZE * LINE_RATIO))
-    .text_color(rgb(TEXT))
-    .children(lines);
   let footer = div()
     .flex_none()
     .flex()
@@ -330,7 +423,7 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
     .text_color(rgb(MUTED))
     .child(shine::shine(agent_output::footer(run), rgb(MUTED), run.running));
   // The log shrinks below its content's height, so long output scrolls rather than running under the footer.
-  let log = scroll.area("agent-output", div().size_full().child(printed)).flex_1().min_h(px(0.));
+  let log = div().flex_1().min_h(px(0.)).child(log_list(log, draw));
   let shown = sidebar.child(head).children(failure).child(log).child(footer);
   shown.into_any_element()
 }
@@ -349,32 +442,6 @@ mod tests {
   }
 
   // Where `after` puts a marker drawn right under round 2's row.
-  fn under_round(cx: &mut gpui::TestAppContext, after: fn(&mut Log, AnyElement)) -> Option<f32> {
-    let cx = cx.add_empty_window();
-    let seen: Seen = Rc::new(RefCell::new(None));
-    struct Shown(Seen, fn(&mut Log, AnyElement));
-    impl Render for Shown {
-      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let round = Round {
-          number: 2,
-          agent: None,
-          started: 0,
-          ended: None,
-          tokens: None,
-          items: Vec::new(),
-          result: Vec::new(),
-        };
-        let mut log = Log::default();
-        log.round(round_row(&round));
-        (self.1)(&mut log, marker(self.0.clone()));
-        div().flex().flex_col().text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO)).children(log.items)
-      }
-    }
-    let view = seen.clone();
-    cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, cx| cx.new(|_| Shown(view, after)).into_any_element());
-    seen.borrow().map(|bounds| f32::from(bounds.top()))
-  }
-
   fn round(number: usize, agent: Option<&str>) -> Round {
     Round {
       number,
@@ -451,14 +518,115 @@ mod tests {
     assert_eq!(round_title(&round(3, Some("check"))), "CHECK");
   }
 
-  #[gpui::test]
-  fn a_round_rows_own_padding_spaces_it_from_what_follows_so_text_and_a_band_sit_alike(cx: &mut gpui::TestAppContext) {
-    let text = under_round(cx, |log, marker| log.text(vec![marker]));
-    let band = under_round(cx, |log, marker| log.band(marker));
+  #[test]
+  fn text_right_under_a_round_takes_no_top_padding_since_the_round_s_foot_spaces_it() {
+    let lines: Vec<String> = ["reviewer step 3: Review", "run: started 1 reviewer", "first", "second"].map(String::from).to_vec();
 
-    assert_eq!(text, band);
-    // Layout rounds the row's line to the pixel grid, so the gap is checked to within a pixel.
-    let foot = band.map(|top| top - ROUND_GAP - MONO_SIZE * LINE_RATIO);
-    assert!(foot.is_some_and(|foot| (foot - ROUND_FOOT).abs() < 1.), "{:?}", foot);
+    let found = entries(&lines);
+
+    let text: Vec<(bool, bool)> = found
+      .iter()
+      .filter_map(|entry| match entry {
+        Entry::Text { top, bottom, .. } => Some((*top, *bottom)),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(text.first().map(|first| first.0), Some(false), "{:?}", found);
+    assert_eq!(text.last().map(|last| last.1), Some(true), "{:?}", found);
+  }
+
+  #[test]
+  fn a_log_s_entries_are_built_again_only_when_its_lines_change() {
+    let lines: Vec<String> = ["reviewer step 3: Review", "run: started 1 reviewer", "said"].map(String::from).to_vec();
+    let mut more = lines.clone();
+    more.push(String::from("then more"));
+    let mut log = SidebarLog::new();
+    log.sync(&lines);
+    let first = log.entries.clone();
+
+    log.sync(&lines);
+    let same = log.entries.clone();
+    log.sync(&more);
+    let changed = log.entries.clone();
+    log.sync(&more);
+
+    assert!(Rc::ptr_eq(&first, &same));
+    assert_eq!(*changed, entries(&more));
+    assert!(Rc::ptr_eq(&changed, &log.entries));
+  }
+
+  #[gpui::test]
+  fn the_log_draws_only_entries_near_its_view(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let mut lines: Vec<String> = ["reviewer step 3: Review", "run: started 1 reviewer"].map(String::from).to_vec();
+    lines.extend((0..2_000).map(|line| format!("line {}", line)));
+    let mut log = SidebarLog::new();
+    log.sync(&lines);
+    let total = log.entries.len();
+    let drawn = Rc::new(RefCell::new(0usize));
+    struct Shown(Rc<RefCell<SidebarLog>>, Rc<RefCell<usize>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let drawn = self.1.clone();
+        let count = move |_: &Entry| {
+          *drawn.borrow_mut() += 1;
+          div().h(px(18.)).into_any_element()
+        };
+        div().size_full().child(log_list(&self.0.borrow(), count))
+      }
+    }
+    let log = Rc::new(RefCell::new(log));
+    let view = (log.clone(), drawn.clone());
+    cx.draw(point(px(0.), px(0.)), size(px(300.), px(400.)), move |_, cx| cx.new(|_| Shown(view.0, view.1)).into_any_element());
+
+    let count = *drawn.borrow();
+    assert!(count > 0 && count < total / 10, "drew {} of {}", count, total);
+  }
+
+  fn draw_log(cx: &mut gpui::VisualTestContext, log: &Rc<RefCell<SidebarLog>>) {
+    struct Shown(Rc<RefCell<SidebarLog>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(log_list(&self.0.borrow(), |_| div().h(px(18.)).into_any_element()))
+      }
+    }
+    let shown = log.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(300.), px(400.)), move |_, cx| cx.new(|_| Shown(shown)).into_any_element());
+  }
+
+  fn numbered(count: usize) -> Vec<String> {
+    let mut lines: Vec<String> = ["reviewer step 3: Review", "run: started 1 reviewer"].map(String::from).to_vec();
+    lines.extend((0..count).map(|line| format!("line {}", line)));
+    lines
+  }
+
+  #[gpui::test]
+  fn a_log_at_its_foot_follows_the_newest_line(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&numbered(200));
+    draw_log(cx, &log);
+
+    log.borrow_mut().sync(&numbered(260));
+    draw_log(cx, &log);
+
+    let scroll = log.borrow().scroll.clone();
+    assert!(scroll.overflow() - scroll.scrolled() < 1., "{} of {}", scroll.scrolled(), scroll.overflow());
+  }
+
+  #[gpui::test]
+  fn a_log_scrolled_up_holds_its_place_as_lines_arrive(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&numbered(200));
+    draw_log(cx, &log);
+    log.borrow().scroll.jump(360.);
+    draw_log(cx, &log);
+    let held = log.borrow().state.logical_scroll_top().item_ix;
+
+    log.borrow_mut().sync(&numbered(260));
+    draw_log(cx, &log);
+
+    assert_eq!(log.borrow().state.logical_scroll_top().item_ix, held);
   }
 }

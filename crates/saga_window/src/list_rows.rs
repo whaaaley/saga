@@ -223,7 +223,7 @@ pub(crate) fn shown_at_rest(spot: RowSpot) -> bool {
 
 // The range of `old` a poll replaced and how many items replace it, the rows both share at either end kept, so their
 // measured heights stay.
-pub(crate) fn changed_range(old: &[ListRow], new: &[ListRow]) -> (Range<usize>, usize) {
+pub(crate) fn changed_range<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>, usize) {
   let kept = old.iter().zip(new).take_while(|(was, now)| was == now).count();
   let shorter = old.len().min(new.len()) - kept;
   let tail = old.iter().rev().zip(new.iter().rev()).take(shorter).take_while(|(was, now)| was == now).count();
