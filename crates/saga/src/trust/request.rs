@@ -169,6 +169,9 @@ pub(crate) struct Decision {
   #[serde(default)]
   pub(crate) window: String,
   pub(crate) done: bool,
+  // Why the press changed nothing, as it printed, when it was refused as stale; empty for a press that acted.
+  #[serde(default)]
+  pub(crate) stale: String,
 }
 
 fn ledger_folder() -> Option<PathBuf> {

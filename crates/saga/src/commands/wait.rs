@@ -115,7 +115,12 @@ fn woken(folder: &Path, earlier: &HashSet<String>) -> bool {
   {
     warn::warn(problem);
   }
-  eprintln!("the user pressed {} on the {} request of {}", decision.answer, decision.kind, decision.saga);
+  let pressed = format!("the user pressed {} on the {} request of {}", decision.answer, decision.kind, decision.saga);
+  if decision.stale.is_empty() {
+    eprintln!("{}", pressed);
+  } else {
+    eprintln!("{}, which changed nothing: {}", pressed, decision.stale);
+  }
   eprintln!("hint: saga current --saga {} shows what to do next", decision.saga);
   true
 }
