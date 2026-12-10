@@ -5,7 +5,7 @@ use crate::components::dialog;
 use crate::components::dialog::DIALOG_WIDTH;
 use crate::components::fade;
 use crate::components::fade::Fill;
-use crate::style::{BACKGROUND, LINE, MUTED, PANEL, RED, TEXT};
+use crate::style::{BACKGROUND, LINE, LINE_RATIO, MUTED, PANEL, RED, TEXT};
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
 use std::rc::Rc;
 
@@ -43,7 +43,11 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
     shown.bg(rgb(LINE)).text_color(rgb(TEXT))
   };
   shown = shown.font_weight(FontWeight::SEMIBOLD);
-  shown = if large { shown.w_full().h(px(44.)).text_size(px(15.)) } else { shown.h(px(28.)).px_3().text_size(px(13.)) };
+  shown = if large {
+    shown.w_full().h(px(44.)).text_size(px(15.)).line_height(px(15. * LINE_RATIO))
+  } else {
+    shown.h(px(28.)).px_3().text_size(px(13.)).line_height(px(13. * LINE_RATIO))
+  };
   if buttons.busy {
     return shown.opacity(0.5).into_any_element();
   }
