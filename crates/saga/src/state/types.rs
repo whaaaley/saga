@@ -169,6 +169,18 @@ pub(crate) struct Attempt {
   // The user key a held check's retry consumed, kept for its receipt.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) consumed: Option<String>,
+  // One ballot per reviewer when the tools config lists several, so each answer is recorded and only their combined
+  // outcome, presented with the attempt's own key, settles the step.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) ballots: Vec<Ballot>,
+}
+
+// One listed reviewer's key hash and its answer once given, as `review::encode_answer` writes it.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Ballot {
+  pub(crate) hash: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) answer: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Copy)]

@@ -23,6 +23,8 @@ pub(crate) enum Unlocked {
   Applied { name: String, receipt: Receipt },
   Replayed { name: String, receipt: Receipt },
   Retry { name: String, id: String, launched: Launched, check: Check },
+  // A listed reviewer's answer, recorded on its ballot for the combined outcome to settle.
+  Recorded,
 }
 
 // The chapter or fix step an attempt decides, and the work fingerprint it was issued for.
@@ -66,6 +68,7 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
     runner,
     token: None,
     consumed,
+    ballots: Vec::new(),
   };
   let issued = match gate {
     Gate::Retry => {
