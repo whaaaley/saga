@@ -12,10 +12,14 @@ use crate::list_rows::{Header, ListRow};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BACKGROUND, BLUE, CHAPTER_GAP, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, CHAPTER_GAP, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, LINE_RATIO, LIT, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
-use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
+use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
+use std::rc::Rc;
+
+// What a click on a step row calls with the step's number and whether it ran a run saga could keep.
+pub type Pick = Rc<dyn Fn(usize, bool, &mut gpui::Window, &mut gpui::App)>;
 
 // How far a chapter's needs and steps sit in from its header.
 const CHAPTER_INDENT: f32 = 24.;
@@ -50,8 +54,17 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
 }
 
 // `indent` insets the row's content past the inset, so its highlight still spans the list.
-pub fn row(chapter: &ChapterLine, indent: f32) -> AnyElement {
-  step_line(chapter, None, indent)
+pub fn row(chapter: &ChapterLine, indent: f32, selected: bool) -> AnyElement {
+  let line = step_line(chapter, None, indent);
+  if !selected {
+    return line;
+  }
+  div().bg(rgb(LIT)).child(line).into_any_element()
+}
+
+// Whether a step row ran a builder, reviewer or check whose run saga could have kept.
+pub(crate) fn ran(chapter: &ChapterLine) -> bool {
+  matches!(chapter.mark, Some(Mark::Check | Mark::Review | Mark::Build)) && chapter.label != Label::Locked
 }
 
 // A step's row as the band shows it: the list's own row, its chapter column naming the band's row instead.
@@ -250,13 +263,21 @@ fn header_text(header: &Header, color: Rgba) -> AnyElement {
 
 // One item of the list: a step's own row, the sign-off buttons under it, or one line under it.
 // `chaptered` steps every row but a header one indent in, under the chapter that heads it.
-pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chaptered: bool) -> AnyElement {
+// A step row picks itself with `pick(number, ran)` on a click.
+pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chaptered: bool, selected: Option<usize>, pick: &Pick) -> AnyElement {
   let indent = if chaptered { CHAPTER_INDENT } else { 0. };
   // The list lays each item out at its own content width, so the item fills the list's width for its goal to truncate
   // and its highlight to reach both edges.
   let drawn = match row {
     ListRow::Header(header) => self::header(header),
-    ListRow::Step(chapter) => self::row(chapter, indent),
+    ListRow::Step(chapter) => {
+      let (number, ran, pick) = (chapter.number, ran(chapter), pick.clone());
+      div()
+        .id(("step", number))
+        .child(self::row(chapter, indent, selected == Some(number)))
+        .on_click(move |_, window, cx| pick(number, ran, window, cx))
+        .into_any_element()
+    }
     ListRow::Detail(step) | ListRow::Need(step) => step_row(step, content_inset(row, chaptered)),
     ListRow::Round(step, tokens) => round_row(step, *tokens, content_inset(row, chaptered)),
     ListRow::Buttons(number) => {

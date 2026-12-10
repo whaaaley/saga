@@ -73,6 +73,8 @@ pub(crate) struct SignOffs {
   pub(crate) rows: Vec<(usize, SignOff)>,
   // The saga's agent log as `--agent-output` printed it, or the first line of its stderr, read with the same poll.
   pub(crate) agent: Option<Result<String, String>>,
+  // The step whose kept runs that read asked for, none for the run in progress.
+  pub(crate) agent_step: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -494,6 +496,7 @@ mod tests {
       target: Some(pair(Waiting::Changed(vec![String::from("Plan")]))),
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
       agent: None,
+      agent_step: None,
     };
 
     assert_eq!(keyboard_target(&changed), Some(DialogTarget::Header));
@@ -505,6 +508,7 @@ mod tests {
       target: Some(pair(Waiting::DropChapter { numbers: vec![3], reason: String::from("r") })),
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
       agent: None,
+      agent_step: None,
     };
 
     assert_eq!(keyboard_target(&drop), Some(DialogTarget::Header));
@@ -517,6 +521,7 @@ mod tests {
       target: Some(pair(Waiting::Complete)),
       rows,
       agent: None,
+      agent_step: None,
     };
 
     assert_eq!(keyboard_target(&held), Some(DialogTarget::Row(7)));
@@ -528,6 +533,7 @@ mod tests {
       target: Some(pair(Waiting::Begin)),
       rows: Vec::new(),
       agent: None,
+      agent_step: None,
     };
 
     assert_eq!(keyboard_target(&begin), Some(DialogTarget::Header));

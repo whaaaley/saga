@@ -100,14 +100,23 @@ pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
 }
 
 // Prints the named saga's agent log as it stands, or nothing when no builder or reviewer has run in this run.
-pub(crate) fn agent_output(chosen: Option<String>) -> Outcome {
+pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcome {
   let Some(name) = chosen else { return Err(String::from(USAGE)) };
   store::check_started(&name)?;
   if !crate::features::enabled(crate::features::SIDEBAR)? {
     println!("sidebar off");
     return Ok(0);
   }
-  print!("{}", crate::state::agents::output(&name));
+  let Some(step) = step else {
+    print!("{}", agents::output(&name));
+    return Ok(0);
+  };
+  let (saga, _) = store::load(&name)?;
+  let place = step.parse::<usize>().ok().and_then(|number| progress::place_of(&saga, number.checked_sub(1)?));
+  let Some((entry, inner)) = place else {
+    return Err(format!("no step {} in {}", step, name));
+  };
+  print!("{}", agents::kept_output(&name, &entry, inner));
   Ok(0)
 }
 

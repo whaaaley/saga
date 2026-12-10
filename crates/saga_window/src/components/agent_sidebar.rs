@@ -35,6 +35,8 @@ pub struct SidebarInput<'a> {
   pub width: f32,
   // How long the run has gone on, or when it ended, for the top bar's right side.
   pub time: Option<String>,
+  // The line a selected step with no kept run shows in place of the log.
+  pub none_kept: Option<String>,
 }
 
 fn top_bar(run: Option<&AgentRun>, time: Option<String>) -> AnyElement {
@@ -294,8 +296,9 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
   let sidebar = sidebar.child(top_bar(input.run, input.time));
   let failure = input.failure.map(|failure| div().px(px(EDGE)).pt(px(EDGE)).text_color(rgb(RED)).child(String::from(failure)));
   let Some(run) = input.run else {
+    let said = input.none_kept.unwrap_or_else(|| String::from(agent_output::NO_AGENT_YET));
     // The message wraps to a width of its own, since a bare text in a flex row grows to its length and runs past the edge.
-    let message = div().w(px(agent_output::empty_text_width(input.width))).whitespace_normal().text_center().child(agent_output::NO_AGENT_YET);
+    let message = div().w(px(agent_output::empty_text_width(input.width))).whitespace_normal().text_center().child(said);
     let empty = div().flex_1().min_h(px(0.)).flex().items_center().justify_center().text_color(rgb(MUTED)).child(message);
     return sidebar.children(failure).child(empty).into_any_element();
   };
