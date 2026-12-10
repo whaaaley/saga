@@ -36,7 +36,6 @@ pub(crate) struct ChapterEntry {
   pub(crate) check: Option<WrittenCheck>,
   pub(crate) saga: Option<String>,
   pub(crate) on_dirty: Option<String>,
-  pub(crate) resolves: Option<String>,
   pub(crate) needs: Option<Vec<String>>,
   #[serde(flatten)]
   pub(crate) texts: Texts,
@@ -77,8 +76,6 @@ pub(crate) struct Entry {
   pub(crate) group: Option<String>,
   // The label of the milestone this entry starts, such as a release, which holds it and the entries up to the next one.
   pub(crate) milestone: Option<String>,
-  // The id of an earlier entry whose held chapters this entry's passing supersedes.
-  pub(crate) resolves: Option<String>,
   // The entries this one needs: its written `needs`, or else the entry before it, which a hold never blocks.
   pub(crate) needs: Vec<String>,
   pub(crate) written: bool,

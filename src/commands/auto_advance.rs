@@ -32,13 +32,12 @@ pub(crate) fn auto_advance(chosen: Option<String>) -> Outcome {
 fn advance_quietly(name: &str) -> Outcome {
   let guard = store::lock()?;
   let Ok((saga, loaded)) = store::load(name) else { return Ok(0) };
-  let Ok(state) = outcome::select(&saga, loaded, None) else { return Ok(0) };
+  let state = loaded;
   if !eligible(&saga.chapter[state.at].check, saga.chapter[state.at].by_user, &state) {
     return Ok(0);
   }
   let check = saga.chapter[state.at].check.clone();
   let target = advance::target_of(&saga, &state);
-  let advanced = target.entry.clone();
   let (id, launched, _) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
   drop(guard);
   let pid = launched.pid();
@@ -46,7 +45,7 @@ fn advance_quietly(name: &str) -> Outcome {
 
   let guard = store::lock()?;
   if matches!(answer, Answer::Approve) {
-    return advance::settle(guard, name, &id, pid, answer, &advanced);
+    return advance::settle(guard, name, &id, pid, answer);
   }
   if let Some(pid) = pid {
     runners::forget_runner(&guard, name, pid);

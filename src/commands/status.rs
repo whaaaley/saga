@@ -1,5 +1,5 @@
 use crate::format::include;
-use crate::format::saga::{Chapter, Check, Entry, Saga};
+use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::router;
 use crate::output::texts::NO_SAGA;
 use crate::progression::progress;
@@ -151,7 +151,6 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
   for (place, entry) in saga.entries.iter().enumerate() {
     let active = list.iter().find(|active| active.entry == entry.id);
     let blocked = progress::is_blocked(state, entry, &waits[place]);
-    let focused = active.map(|found| progress::focus(saga, state.clone(), &found.entry));
     if let Some(label) = &entry.milestone {
       milestones += 1;
       println!("milestone {}: {}", milestones, label);
@@ -176,12 +175,6 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
         println!("  dropped {}. {} ({})", index + 1, chapter.goal, dropped.reason);
         continue;
       }
-      let replaced = state.superseded.iter().find(|record| progress::index_of(saga, &record.id, record.inner) == Some(index));
-      if let Some(record) = replaced {
-        let by = saga.entries.iter().find(|found| found.id == record.by).map_or(0, |found| found.first + found.count);
-        println!("  superseded {}. {} (by {})", index + 1, chapter.goal, by);
-        continue;
-      }
       let inner = index - entry.first;
       let label = match active {
         _ if held.contains(&index) => "held",
@@ -190,13 +183,11 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
         None if blocked => "blocked",
         _ => "locked",
       };
-      let shown = focused.as_ref().unwrap_or(state);
       let needs = if label == "blocked" { progress::needs_suffix(&waits[place]) } else { String::new() };
-      let rounds = round_suffix(saga, shown, index, label);
-      let resolves = resolves_suffix(saga, state, entry, index);
-      println!("  {:<7} {}. {}{}{}{}", label, index + 1, chapter.goal, rounds, resolves, needs);
+      let rounds = round_suffix(saga, state, index, label);
+      println!("  {:<7} {}. {}{}{}", label, index + 1, chapter.goal, rounds, needs);
       if label == "active" {
-        print_steps(chapter, shown);
+        print_steps(chapter, state);
       }
       // A held step the user rejected, or a check held by its failures, names why under it; a review's last round
       // already lists what held it.
@@ -211,8 +202,8 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
       for round in state.kept.iter().filter(|round| progress::index_of(saga, &round.id, round.inner) == Some(index)) {
         print_round(round.round, &round.findings);
       }
-      if label == "active" && !shown.findings.is_empty() {
-        print_round(shown.rejected, &shown.findings);
+      if label == "active" && !state.findings.is_empty() {
+        print_round(state.rejected, &state.findings);
       }
     }
   }
@@ -248,26 +239,6 @@ pub(crate) fn round_suffix(saga: &Saga, state: &State, index: usize, label: &str
     None if forced => String::from(" (1 rounds)"),
     None => String::new(),
   }
-}
-
-// ` (resolves <n>, ...)` on a resolving entry's last chapter, naming the chapters its passing superseded.
-pub(crate) fn resolves_suffix(saga: &Saga, state: &State, entry: &Entry, index: usize) -> String {
-  if index + 1 != entry.first + entry.count {
-    return String::new();
-  }
-  let mut numbers: Vec<usize> = state
-    .superseded
-    .iter()
-    .filter(|record| record.by == entry.id)
-    .filter_map(|record| progress::index_of(saga, &record.id, record.inner))
-    .map(|found| found + 1)
-    .collect();
-  if numbers.is_empty() {
-    return String::new();
-  }
-  numbers.sort();
-  let listed: Vec<String> = numbers.iter().map(|number| number.to_string()).collect();
-  format!(" (resolves {})", listed.join(", "))
 }
 
 // Whether text ends in ` (round <k>)` or ` (<k> rounds)`, as a round suffix does.

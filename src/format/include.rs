@@ -42,7 +42,7 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
   let (name, spliced) = splice(path, text, Vec::new())?;
   let mut chapter = Vec::new();
   let mut entries = Vec::new();
-  for (index, (id, group, milestone, resolves, written, chapters)) in spliced.into_iter().enumerate() {
+  for (index, (id, group, milestone, written, chapters)) in spliced.into_iter().enumerate() {
     let id = match id {
       Some(written) if written.starts_with('@') => return Err(format!("the id {} in {} starts with @, which saga keeps for positions", written, path)),
       Some(written) => written,
@@ -50,16 +50,6 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
     };
     if entries.iter().any(|entry: &Entry| entry.id == id) {
       return Err(format!("the id {} appears twice in {}", id, path));
-    }
-    if let Some(target) = &resolves
-      && target.starts_with('@')
-    {
-      return Err(format!("the entry {} in {} resolves {}, a position; give the entry it resolves an id and name that", id, path, target));
-    }
-    if let Some(target) = &resolves
-      && !entries.iter().any(|entry: &Entry| &entry.id == target)
-    {
-      return Err(format!("the entry {} in {} resolves {}, which names no earlier entry", id, path, target));
     }
     for need in written.iter().flatten() {
       let earlier = !need.starts_with('@') && entries.iter().any(|entry: &Entry| &entry.id == need);
@@ -77,7 +67,6 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
       count: chapters.len(),
       group,
       milestone,
-      resolves,
       needs,
       written: written.is_some(),
     });
@@ -88,7 +77,7 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
 
 // One top-level entry as spliced: its written id, the label of the group it starts, the label of the milestone it starts,
 // and its chapters.
-pub(crate) type Spliced = (Option<String>, Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Vec<Chapter>);
+pub(crate) type Spliced = (Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Vec<Chapter>);
 
 // Status prints each name, label and goal on one line the window parses, so a control character could forge a row.
 fn printable(what: &str, text: &str, path: &str) -> Result<(), String> {
@@ -169,7 +158,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
           return Err(format!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
         }
         let chapters = spliced_chapters(&included, inside.clone())?;
-        entries.push((entry.id, entry.label, milestone.take(), entry.resolves, entry.needs, chapters));
+        entries.push((entry.id, entry.label, milestone.take(), entry.needs, chapters));
       }
       (None, Some(goal), Some(check)) => {
         let is_agent = matches!(check, Check::Verdict {}) && !by_user;
@@ -190,7 +179,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
           next_review: entry.texts.next_review.or(file.texts.next_review.clone()),
           next_dirty: entry.texts.next_dirty.or(file.texts.next_dirty.clone()),
         };
-        entries.push((entry.id, entry.label, milestone.take(), entry.resolves, entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
+        entries.push((entry.id, entry.label, milestone.take(), entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
       }
       _ => return Err(format!("step {} of {} must hold either saga, or goal and check", number, path)),
     }
@@ -208,7 +197,7 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
     return Err(format!("step {} of {}: milestone is a label now: write milestone = \"<label>\" on its own entry before the chapters it holds", number, path));
   };
   let texts = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
-  let others = [&entry.id, &entry.label, &entry.goal, &entry.saga, &entry.on_dirty, &entry.resolves];
+  let others = [&entry.id, &entry.label, &entry.goal, &entry.saga, &entry.on_dirty];
   let alone = others.iter().all(|other| other.is_none()) && texts.iter().all(|text| text.is_none()) && entry.check.is_none() && entry.needs.is_none();
   if !alone {
     return Err(format!("step {} of {}: a milestone entry holds only its label", number, path));
@@ -226,7 +215,7 @@ pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<V
   tried(&included_path);
   let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
   let (_, included_entries) = splice(&included_path, &included_text, inside)?;
-  Ok(included_entries.into_iter().flat_map(|(_, _, _, _, _, chapters)| chapters).collect())
+  Ok(included_entries.into_iter().flat_map(|(_, _, _, _, chapters)| chapters).collect())
 }
 
 // A check written for the old names is refused by name rather than as an unknown field, so the move to gates is plain.

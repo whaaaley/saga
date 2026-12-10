@@ -5,7 +5,7 @@ use crate::state::types::{Finding, State};
 use crate::state::{history, store};
 
 // Marks one of the active step's findings declined with the agent's reason, closing it unfixed.
-pub(crate) fn decline_finding(chosen: Option<String>, selector: Option<&str>, number: &str, reason: &str) -> Outcome {
+pub(crate) fn decline_finding(chosen: Option<String>, number: &str, reason: &str) -> Outcome {
   let reason = reason.trim();
   if reason.is_empty() {
     return Err(String::from("a decline needs its reason"));
@@ -14,7 +14,7 @@ pub(crate) fn decline_finding(chosen: Option<String>, selector: Option<&str>, nu
   if reason.chars().any(char::is_control) {
     return Err(String::from("a decline reason must be one line with no control characters"));
   }
-  let (_guard, name, saga, state, place) = resolve::open_finding(chosen, selector, number)?;
+  let (_guard, name, saga, state, place) = resolve::open_finding(chosen, number)?;
   let mut findings = state.findings.clone();
   findings[place].declined = Some(String::from(reason));
   let declined = State { findings, ..state };

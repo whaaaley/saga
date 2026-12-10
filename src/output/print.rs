@@ -15,12 +15,7 @@ pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> Result<(), S
       print_waiting_guide(name)?;
     }
     Lifecycle::InProgress => {
-      for (index, active) in progress::in_file_order(saga, progress::actives(state)).into_iter().enumerate() {
-        if index > 0 {
-          println!();
-        }
-        print_chapter(saga, &progress::focus(saga, state.clone(), &active.entry), name)?;
-      }
+      print_chapter(saga, state, name)?;
     }
     Lifecycle::Held => print_held(saga, state, name)?,
     Lifecycle::Complete => println!("complete"),

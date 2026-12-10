@@ -4,7 +4,7 @@ use crate::gates::check::Launched;
 use crate::gates::{check, drop, keys, process, review};
 use crate::output::warn;
 use crate::progression::{passing, progress};
-use crate::state::types::{Active, Attempt, Gate, Receipt, State};
+use crate::state::types::{Attempt, Gate, Receipt, State};
 use crate::state::{history, runners, store};
 use crate::trust::{pin, request};
 
@@ -114,7 +114,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
   if !standing_active {
     return cancel(name, cleared, &attempt, hashes);
   }
-  let state = if attempt.gate == Gate::Retry { settled } else { progress::focus(&saga, settled, &attempt.entry) };
+  let state = settled;
   let moved = state.inner != Some(attempt.inner) || state.fixing != attempt.fixing;
   if attempt.gate != Gate::Retry && moved {
     return cancel(name, cleared, &attempt, hashes);
@@ -204,10 +204,7 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
     Answer::Approve => Ok(passing::pass_held(saga, state, place)),
     Answer::Reject(why) | Answer::Escalate(why) => {
       let mut kept = state;
-      // A parked step keeps its reason, so the agent can retry it again once the long run finishes.
-      if !kept.held[place].parked {
-        kept.held[place].reason = why.clone();
-      }
+      kept.held[place].reason = why.clone();
       let published = keys::publish_key(name, saga, &mut kept.held[place]);
       Ok((kept, format!("not yet: {}", why), Vec::new(), 1, 1, !published))
     }
@@ -259,8 +256,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
         complete: false,
         ..state
       };
-      let opened = progress::with_actives(reset, list);
-      let reopened = if opened.entry.is_none() { progress::focus(&saga, opened, &held.id) } else { opened };
+      let reopened = progress::with_actives(reset, list);
       let event = format!("Step {} sent back to the agent", index + 1);
       (reopened, format!("sent back step {}", index + 1), vec![event], 0, false)
     }
@@ -360,35 +356,6 @@ pub(crate) fn refuse_any(state: &State) -> Result<(), String> {
 pub(crate) fn running_message(state: &State, attempt: &Attempt, of: &str) -> String {
   let index = include::read_saga(&state.saga).ok().and_then(|saga| progress::index_of(&saga, &attempt.entry, attempt.inner)).unwrap_or(attempt.inner);
   format!("a {} of step {}{} is running; wait for it to finish", gate_word(attempt.gate), index + 1, of)
-}
-
-// A `--chapter` naming any chapter where no chapter is active names one that is not.
-pub(crate) fn refuse_selector(selector: Option<&str>) -> Result<(), String> {
-  match selector {
-    Some(number) => Err(format!("step {} is not active", number)),
-    None => Ok(()),
-  }
-}
-
-// The state turned to the active chapter `--chapter` names, or without it to the earliest one with nothing running.
-pub(crate) fn select(saga: &Saga, state: State, selector: Option<&str>) -> Result<State, String> {
-  let list = progress::in_file_order(saga, progress::actives(&state));
-  let place = |active: &Active| progress::index_of(saga, &active.entry, active.inner).unwrap_or_default();
-  if let Some(number) = selector {
-    let wanted: usize = number.parse().map_err(|_| format!("{} is not a step number", number))?;
-    let Some(found) = list.iter().find(|active| place(active) + 1 == wanted) else {
-      return Err(format!("step {} is not active", wanted));
-    };
-    return Ok(progress::focus(saga, state.clone(), &found.entry));
-  }
-  if list.len() < 2 {
-    return Ok(state);
-  }
-  if let Some(idle) = list.iter().find(|active| active.running.is_none()) {
-    return Ok(progress::focus(saga, state.clone(), &idle.entry));
-  }
-  let numbers: Vec<String> = list.iter().map(|active| (place(active) + 1).to_string()).collect();
-  Err(format!("every active step's check or review runs: steps {}", numbers.join(", ")))
 }
 
 // Rejects an attempt whose supervising saga is gone, stopping its runner first, so a crashed check or review never

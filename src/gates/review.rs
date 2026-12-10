@@ -64,18 +64,17 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
   }
 }
 
-pub(crate) fn review(chosen: Option<String>, selector: Option<&str>, context: Option<&str>) -> Outcome {
+pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
   use std::io::Write;
   agent_context::refuse_context(context)?;
   let fenced = agent_context::fence(context)?;
   let guard = store::lock()?;
   let Some(name) = shape::pick(chosen)? else {
-    outcome::refuse_selector(selector)?;
     return Err(String::from("no saga is in progress"));
   };
   let (saga, loaded) = store::load(&name)?;
   outcome::refuse_waiting(&name, &loaded)?;
-  let state = outcome::select(&saga, loaded, selector)?;
+  let state = loaded;
   if state.complete {
     return Err(String::from("the saga has no active step"));
   }

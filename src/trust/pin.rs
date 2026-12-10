@@ -5,9 +5,6 @@ use crate::gates::{keys, router};
 // can pass for a field boundary.
 pub(crate) fn fingerprint(saga: &Saga, entry: usize, count: usize) -> String {
   let mut fields = Vec::new();
-  if let Some(target) = &saga.entries[entry].resolves {
-    fields.push(format!("resolves {}", target));
-  }
   for chapter in saga.chapter.iter().skip(saga.entries[entry].first).take(count) {
     // The count closes the steps, so a chapter moved into or out of a gate never hashes like its neighbor.
     chapter_fields(chapter, &mut fields, !chapter.steps.is_empty());
@@ -15,18 +12,13 @@ pub(crate) fn fingerprint(saga: &Saga, entry: usize, count: usize) -> String {
   hash_fields(&fields)
 }
 
-// One pin per step of an entry's first `count` steps, each over that step's own fields alone, the first also over the
-// entry's `resolves`, so a passed step's pin changes only when that step does.
+// One pin per step of an entry's first `count` steps, each over that step's own fields alone, so a passed step's pin
+// changes only when that step does.
 pub(crate) fn step_pins(saga: &Saga, entry: usize, count: usize) -> Vec<String> {
   let first = saga.entries[entry].first;
   (0..count)
     .map(|inner| {
       let mut fields = Vec::new();
-      if inner == 0
-        && let Some(target) = &saga.entries[entry].resolves
-      {
-        fields.push(format!("resolves {}", target));
-      }
       chapter_fields(&saga.chapter[first + inner], &mut fields, true);
       hash_fields(&fields)
     })
