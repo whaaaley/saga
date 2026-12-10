@@ -437,17 +437,17 @@ fn pin_command(command: &str, copies: Option<&Path>) -> PinnedCommand {
       _ => Some(first),
     };
     let Some(script) = script else { continue };
-    // A script not there yet is pinned as missing, so creating it later needs the user's Accept.
-    let Ok(resolved) = fs::canonicalize(&script.text) else {
-      if named.is_some_and(|name| INTERPRETERS.contains(name)) || script.text.contains('/') {
-        fields.push(script.text.clone());
-        fields.push(String::from("missing"));
-      }
+    // A script gone since the config was checked is pinned as missing and leaves no line to run, so it is never run from
+    // whatever lands at its path later.
+    let Ok(resolved) = fs::canonicalize(&script.text).map_err(|_| ()).and_then(|resolved| match resolved.starts_with(&project) && resolved.is_file() {
+      true => Ok(resolved),
+      false => Err(()),
+    }) else {
+      fields.push(script.text.clone());
+      fields.push(String::from("missing"));
+      copied = false;
       continue;
     };
-    if !resolved.starts_with(&project) || !resolved.is_file() {
-      continue;
-    }
     // An unreadable script is pinned as such and leaves no line to run, so the caller refuses rather than runs it unpinned.
     let Ok(bytes) = fs::read(&resolved) else {
       fields.push(resolved.to_string_lossy().into_owned());
@@ -698,15 +698,9 @@ pub(crate) fn review_folder(name: &str) -> Result<PathBuf, String> {
   Ok(folder)
 }
 
-// Shell words that run another command, or code, named after them, so the script such a part runs is not its first word.
-const WRAPPERS: [&str; 34] = [
-  "env", "exec", "nice", "timeout", "cd", "eval", "source", ".", "command", "builtin", "xargs", "sudo", "nohup", "setsid", "time", "stdbuf", "ionice", "chrt", "taskset", "flock", "if", "then", "else", "elif", "fi", "while", "until", "for",
-  "do", "done", "case", "esac", "function", "!",
-];
-
-// The first construct in a command that runs code the pin never reads, none when every part runs either its first word or
-// the project script after an interpreter, so the check fails closed: an expansion, an escape, a group, a redirect, a glob,
-// an assignment, a wrapper, inline code, an interpreter with no script file, or a project file a part reads but does not run.
+// The first construct in a command that runs code the pin never reads, none when every part runs a project script, as its
+// first word or after an interpreter, so the check fails closed: an installed tool reads files and runs code its own way,
+// which no pin sees, so it goes inside a project script.
 fn unpinnable(command: &str) -> Option<String> {
   let mut quote = None;
   let mut characters = command.chars().peekable();
@@ -714,9 +708,11 @@ fn unpinnable(command: &str) -> Option<String> {
     match (quote, character) {
       (Some('\''), '\'') | (Some('"'), '"') => quote = None,
       (Some('\''), _) => {}
-      // An escaped newline joins two lines in the shell, where saga splits commands on it.
-      (Some(_) | None, '\\') if characters.peek() == Some(&'\n') => return Some(character.to_string()),
-      (Some(_) | None, '\\') => {
+      // The shell keeps a backslash inside double quotes and joins lines at an escaped newline, where saga's splitter does
+      // neither.
+      (Some(_), '\\') => return Some(character.to_string()),
+      (None, '\\') if characters.peek() == Some(&'\n') => return Some(character.to_string()),
+      (None, '\\') => {
         characters.next();
       }
       (Some(_) | None, '$' | '`') => return Some(character.to_string()),
@@ -730,24 +726,17 @@ fn unpinnable(command: &str) -> Option<String> {
   let in_project = |text: &str| fs::canonicalize(text).is_ok_and(|resolved| resolved.starts_with(&project) && resolved.is_file());
   for words in shell_parts(command) {
     let Some(first) = words.first() else { continue };
-    if first.text.contains('=') {
-      return Some(String::from("an assignment"));
-    }
-    // A wrapper named by its path, as `/usr/bin/env`, hides the script as the bare name does.
     let name = Path::new(&first.text).file_name().and_then(|name| name.to_str()).unwrap_or(&first.text).to_string();
-    if WRAPPERS.contains(&name.as_str()) {
-      return Some(name);
-    }
-    if words.iter().any(|word| word.text.contains(char::is_whitespace) && word.text.contains([';', '|', '&', '(', ')', '{', '}', '<', '>', '\n'])) {
-      return Some(String::from("inline code"));
-    }
-    let mut script = 0;
-    if INTERPRETERS.contains(name.as_str()) {
-      match words.get(1) {
+    let script = match INTERPRETERS.contains(name.as_str()) {
+      true => match words.get(1) {
         Some(word) if word.text.starts_with('-') => return Some(format!("{} with a flag before its script", name)),
-        Some(_) => script = 1,
+        Some(_) => 1,
         None => return Some(format!("{} with no script file", name)),
-      }
+      },
+      false => 0,
+    };
+    if !in_project(&words[script].text) {
+      return Some(format!("{}, which is not a project script", words[script].text));
     }
     if let Some(read) = words.iter().enumerate().find(|(place, word)| *place != script && in_project(&word.text)) {
       return Some(format!("{}, a project file it does not run as its script", read.1.text));

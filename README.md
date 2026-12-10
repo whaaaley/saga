@@ -76,7 +76,7 @@ An agent review gate is an `agent_review` step, `check = { gate = "agent_review"
 ```json
 {
   "saga": {
-    "agent_review": "claude -p"
+    "agent_review": "sh scripts/review"
   }
 }
 ```
@@ -104,7 +104,7 @@ An agent builder gate is an `agent_build` step, `check = { gate = "agent_build",
 ```json
 {
   "saga": {
-    "agent_review": "claude -p",
+    "agent_review": "sh scripts/review",
     "agent_build": "opencode run \"$(cat)\""
   }
 }
@@ -230,8 +230,8 @@ saga keeps passed work honest in three parts, all in `crates/saga/src/trust/`: i
 | each active or held step | its goal and check, and those of the steps before it in its entry, as they stood when it became active or was held | as it becomes active or is held | every command exits 2 naming it and writes an accept request, any attempt on it ends counting nothing, and a hold's request is replaced by one bound to the new text |
 | the reviewer | the `agent_review` command in `tools.config.json`, the `issues` command when one is set, and the project script each command in either runs: its first word, or the word after an interpreter such as `sh`, read as the shell reads quotes, escapes and the separators `\|`, `;`, `&` and a newline, its bytes hashed when it resolves to a file inside the project, and run from a copy of those same bytes in `scripts/` of saga's state folder for the project, so a script rewritten after the check never runs, which means such a script cannot find files beside it through `$0` | at `saga start`, and at each accepted change | every command exits 2 with `tools.config.json changed since saga start: the user accepts it in the window`, and writes an accept request |
 
-- saga refuses an `agent_review` or `issues` command it cannot read for the script it runs, failing closed so no command shape leaves a script unpinned: a part must run its first word, or the project script right after an interpreter such as `sh`, and saga refuses anything else, `$`, a backtick or an escaped newline anywhere, a parenthesis, brace, redirect, glob, `~` or `#` outside quotes, an assignment, a wrapper or builtin that runs another command such as `env`, `exec`, `eval`, `.`, `xargs` or `sudo`, quoted inline code, an interpreter with a flag before its script or no script, and a project file a part names without running it; each exits 2 at any command reading the tools config with `cannot read <path>: saga.<key> uses <construct>, which saga cannot read for the script it runs`, so an inline command goes into a project script named as `sh <script>`.
-- A pinned script saga cannot read is pinned as unreadable and never run, and one not there yet is pinned as missing, so creating it later needs the user's Accept.
+- saga refuses an `agent_review` or `issues` command whose every part does not run a project script, as `scripts/review` or after an interpreter such as `sh scripts/review`, failing closed since an installed tool such as `codex`, `gh` or `make` reads files and runs code its own way, which no pin sees, so the tool goes inside the script; it also refuses `$`, a backtick, a backslash inside quotes or an escaped newline, a parenthesis, brace, redirect, glob, `~` or `#` outside quotes, an interpreter with a flag before its script or no script, and a project file a part names without running it; each exits 2 at any command reading the tools config with `cannot read <path>: saga.<key> uses <construct>, which saga cannot read for the script it runs`.
+- A pinned script saga cannot read, or one gone since the check, is pinned as unreadable or missing and never run.
 - Pending work stays free to edit, and `round_cap` is not pinned, since neither decided a pass.
 - Every pin is SHA-256 over length-prefixed fields, so no text inside one field can pass for a field boundary.
 - Putting an edit back clears its refusal and its request with nothing to press, whatever else saga keeps for that request, so an accept request never stands once every pin matches.
