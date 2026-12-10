@@ -230,10 +230,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
     StepLabel::Declined => DECLINED_PATH,
     _ => return inset.child(goal).into_any_element(),
   };
-  // The icon centers on the first line's lowercase letters, which sit below the line's middle by the baseline's drop
-  // less half the x-height.
-  let x_middle = STEP_LINE / 2. + 13. * (0.363 - 0.546 / 2.);
-  let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px((x_middle - MARK_SIZE / 2.).round())).text_color(color);
+  let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(style::first_line_icon_top(13., MARK_SIZE))).text_color(color);
   // The goal shrinks below its text's width, so a long finding wraps rather than running past the window.
   inset.flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }

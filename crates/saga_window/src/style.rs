@@ -36,6 +36,13 @@ pub(crate) const AMBER: u32 = 0xfbbf24;
 // Every line's height over its font size, so wrapped text reads with the same spacing at any size.
 pub(crate) const LINE_RATIO: f32 = 24. / 14.;
 
+// The top margin that centers an icon of `icon` px on the first line of text at `size` px, on its lowercase letters,
+// which sit below the line's middle by the baseline's drop less half the x-height.
+pub(crate) fn first_line_icon_top(size: f32, icon: f32) -> f32 {
+  let x_middle = size * LINE_RATIO / 2. + size * (0.363 - 0.546 / 2.);
+  (x_middle - icon / 2.).round()
+}
+
 pub(crate) const ICON_SIZE: f32 = 24.;
 
 pub(crate) const GLYPH_SIZE: f32 = 20.;

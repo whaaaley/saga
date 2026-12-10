@@ -1,6 +1,6 @@
 // The saga's header: its passed count, name and state above a bar of one segment per chapter.
 
-use crate::parse::{ChapterLine, Label, Status};
+use crate::parse::{Label, Status};
 use crate::style::{AMBER, BLUE, EDGE, GREEN, GROUP_GAP, LINE, MUTED, PULSE_LOW, RED, SEGMENT_GAP, TEXT};
 use crate::{animation, parse, style};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, relative, rgb};
@@ -10,19 +10,29 @@ fn mix(low: u32, high: u32, amount: f32) -> Rgba {
 }
 
 fn segments(status: &Status, complete: bool) -> impl IntoElement {
-  let segment = |chapter: &ChapterLine| -> AnyElement {
-    let bar = div().flex_1().h(px(4.)).rounded_full();
-    match (complete, &chapter.label) {
-      (true, _) => bar.bg(rgb(GREEN)).into_any_element(),
-      (false, Label::Passed) => bar.bg(rgb(BLUE)).into_any_element(),
-      (false, Label::Held) => bar.bg(rgb(AMBER)).into_any_element(),
-      (false, Label::Locked | Label::Blocked | Label::Dropped) => bar.bg(rgb(LINE)).into_any_element(),
-      (false, Label::Active) => bar.bg(mix(PULSE_LOW, BLUE, animation::pulse_level(animation::animation_step()))).into_any_element(),
-    }
+  let segment = |track: &Track| -> AnyElement {
+    let share = |count: usize| relative(count as f32 / track.total.max(1) as f32);
+    let fill = if complete {
+      rgb(GREEN)
+    } else if track.active {
+      mix(PULSE_LOW, BLUE, animation::pulse_level(animation::animation_step()))
+    } else {
+      rgb(BLUE)
+    };
+    let filled = if complete { relative(1.) } else { share(track.passed) };
+    div()
+      .flex_1()
+      .min_w(px(1.))
+      .flex()
+      .h(px(4.))
+      .rounded_full()
+      .overflow_hidden()
+      .bg(rgb(LINE))
+      .child(div().h_full().w(filled).bg(fill))
+      .child(div().h_full().w(if complete { relative(0.) } else { share(track.held) }).bg(rgb(AMBER)))
+      .into_any_element()
   };
   let tick = |color: u32| div().flex_none().w(px(2.)).h(px(16.)).rounded_full().bg(rgb(color));
-  let gaps = segment_gaps(status);
-  let shares = gap_shares(&gaps);
   let ends = milestone_ends(status);
   let blocks = folded_blocks(status);
   let fold = blocks.last().copied().unwrap_or(0);
@@ -37,16 +47,18 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
     let block = div().flex_shrink(1.).w(px(40.)).min_w(px(4.)).h(px(4.)).rounded_full().bg(rgb(BLUE));
     folded_part = folded_part.child(block).child(folded_gap()).child(tick(BLUE));
   }
+  let shown: Vec<Track> = tracks(status).into_iter().filter(|track| track.first >= fold).collect();
+  // Every gap together takes at most GAP_SHARE of the bar, so a saga of hundreds of chapters keeps its tracks visible.
+  let gap = || div().flex_none().w(px(SEGMENT_GAP)).max_w(relative(GAP_SHARE / shown.len().max(1) as f32));
   let mut bar = div().flex().items_center().child(folded_part);
-  for (index, chapter) in status.chapters.iter().enumerate().skip(fold) {
-    if chapter.label != Label::Dropped {
-      if index > 0 {
-        bar = bar.child(div().w(px(gaps[index - 1])).max_w(relative(shares[index - 1])));
-      }
-      bar = bar.child(segment(chapter));
+  for (index, track) in shown.iter().enumerate() {
+    if index > 0 || fold > 0 {
+      bar = bar.child(gap());
     }
-    if let Some(passed) = ends.get(&index) {
-      bar = bar.child(div().flex_none().w(px(GROUP_GAP))).child(tick(if *passed { BLUE } else { TEXT }));
+    bar = bar.child(segment(track));
+    let last = track.first + track.total - 1;
+    if let Some(passed) = ends.get(&last) {
+      bar = bar.child(gap()).child(tick(if *passed { BLUE } else { TEXT }));
     }
   }
   bar
@@ -75,22 +87,44 @@ pub fn folded_blocks(status: &Status) -> Vec<usize> {
   ends
 }
 
-// The most of the bar's width every gap takes together, so the segments keep the rest at any window width.
+// One chapter's track in the bar: its steps passed, held and in all, whether it holds the active step, and the index
+// of its first step, which milestone ends and folding count from.
+#[derive(Default)]
+pub struct Track {
+  pub passed: usize,
+  pub held: usize,
+  pub total: usize,
+  pub active: bool,
+  pub first: usize,
+}
+
+// The bar's tracks, one per chapter, the steps before the first labeled chapter one of their own, a dropped chapter none.
+pub fn tracks(status: &Status) -> Vec<Track> {
+  let mut found: Vec<Track> = Vec::new();
+  for (index, step) in status.chapters.iter().enumerate() {
+    if index == 0 || step.group.is_some() {
+      found.push(Track { first: index, ..Track::default() });
+    }
+    if let Some(track) = found.last_mut() {
+      track.total += 1;
+      match step.label {
+        Label::Passed => track.passed += 1,
+        Label::Held => track.held += 1,
+        Label::Active => track.active = true,
+        _ => {}
+      }
+    }
+  }
+  let dropped = |track: &Track| status.chapters[track.first..track.first + track.total].iter().all(|step| step.label == Label::Dropped);
+  found.retain(|track| !dropped(track));
+  found
+}
+
+// The most of the bar's width every gap between tracks takes together.
 pub const GAP_SHARE: f32 = 0.25;
 
 // The most of the bar's width the passed milestones' blocks take together.
 pub const FOLD_SHARE: f32 = 0.4;
-
-// The gap before each segment after the first, wider where a new group starts.
-pub fn segment_gaps(status: &Status) -> Vec<f32> {
-  status.chapters.iter().skip(1).map(|chapter| if chapter.group.is_some() { GROUP_GAP } else { SEGMENT_GAP }).collect()
-}
-
-// The most of the bar's width each gap takes, its part of the gaps' share, so they shrink together once they would fill it.
-pub fn gap_shares(gaps: &[f32]) -> Vec<f32> {
-  let total: f32 = gaps.iter().sum();
-  gaps.iter().map(|gap| GAP_SHARE * gap / total).collect()
-}
 
 // The header's state word and its color, a pending drop outranking every other state since its buttons decide the run.
 pub fn header_state(complete: bool, held: bool, dropping: bool, waiting: bool) -> (&'static str, u32) {
@@ -140,14 +174,35 @@ mod tests {
     "Plan\nmilestone 1: Release\nchapter 1: Build\n  passed  1. Build it\nchapter 2: Ship\n  passed  2. Ship it\nmilestone 2: Again\nchapter 3: Next\n  active  3. Grow it\nchapter 4: Ship again\n  locked  4. Ship again\n";
 
   #[test]
-  fn the_gaps_of_a_long_saga_stay_within_their_share_of_the_bar() {
-    let heading = |number: usize| if number % 10 == 1 { format!("chapter {}: Part\n", number) } else { String::new() };
-    let lines: Vec<String> = (1..=400).map(|number| format!("{}  locked  {}. Do it", heading(number), number)).collect();
-    let status = parse::parse_status(&format!("Long\n{}\n", lines.join("\n")));
+  fn each_chapter_is_one_track_filled_by_its_passed_steps() {
+    let status = parse::parse_status("Plan\nchapter 1: Build\n  passed  1. A\n  active  2. B\nchapter 2: Ship\n  locked  3. C\n");
 
-    let total: f32 = gap_shares(&segment_gaps(&status)).iter().sum();
+    let fills: Vec<(usize, usize, usize, bool, usize)> = tracks(&status).iter().map(|track| (track.passed, track.held, track.total, track.active, track.first)).collect();
 
-    assert!(total <= GAP_SHARE + 1e-4, "{}", total);
+    assert_eq!(fills, [(1, 0, 2, true, 0), (0, 0, 1, false, 2)]);
+  }
+
+  #[test]
+  fn the_steps_before_the_first_chapter_form_one_track() {
+    let status = parse::parse_status("Plan\n  passed  1. A\n  passed  2. B\nchapter 1: Build\n  active  3. C\n");
+
+    assert_eq!(tracks(&status).iter().map(|track| track.total).collect::<Vec<_>>(), [2, 1]);
+  }
+
+  #[test]
+  fn a_held_step_counts_toward_its_chapter_held_fill() {
+    let status = parse::parse_status("Plan\nchapter 1: Build\n  passed  1. A\n  held    2. B\n  locked  3. C\n");
+
+    let fills: Vec<(usize, usize, usize, bool)> = tracks(&status).iter().map(|track| (track.passed, track.held, track.total, track.active)).collect();
+
+    assert_eq!(fills, [(1, 1, 3, false)]);
+  }
+
+  #[test]
+  fn a_dropped_chapter_draws_no_track() {
+    let status = parse::parse_status("Plan\nchapter 1: Build\n  dropped 1. A (gone)\nchapter 2: Ship\n  active  2. B\n");
+
+    assert_eq!(tracks(&status).iter().map(|track| track.first).collect::<Vec<_>>(), [1]);
   }
 
   #[test]
