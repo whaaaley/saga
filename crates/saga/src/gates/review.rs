@@ -10,11 +10,14 @@ use crate::progression::{holding, passing, progress};
 use crate::state::agents::Log;
 use crate::state::types::{Attempt, Gate, Kept, Lifecycle, State};
 use crate::state::{agents, history, runners, store};
-use crate::trust::pin;
+use crate::trust::{pin, request};
 use crate::{Outcome, gates};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 
 // The failing advance that brings a step's count to this holds it when the tools config sets no `saga.round_cap`, so a
 // step the agent cannot pass is never looped on.
@@ -359,12 +362,89 @@ pub(crate) fn config_fingerprint() -> String {
 pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>) -> String {
   let fields = match tools_config_of(path, read) {
     // Only the reviewer decides a pass, so `round_cap` and every other key stay free to edit.
-    Ok(Some(tools)) => vec![String::from("saga"), tools.get("agent_review").map(|reviewer| reviewer.to_string()).unwrap_or_default()],
+    Ok(Some(tools)) => {
+      let reviewer = tools.get("agent_review").map(|reviewer| reviewer.to_string()).unwrap_or_default();
+      let command = tools.get("agent_review").and_then(|reviewer| reviewer.as_str()).unwrap_or_default();
+      let mut fields = vec![String::from("saga"), reviewer];
+      fields.extend(script_fields(command));
+      fields
+    }
     Ok(None) => vec![String::from("none")],
     Err(problem) => vec![String::from("unreadable"), problem],
   };
   pin::hash_fields(&fields)
 }
+
+// The project script each part of the reviewer command runs and its bytes' digest, so editing the script a command such
+// as `sh scripts/review` runs changes the pin as editing the command does; the script is a part's first word, or the
+// word after an interpreter, and a path outside the project is left out, since an installed tool updates on its own.
+fn script_fields(reviewer: &str) -> Vec<String> {
+  let Ok(project) = fs::canonicalize(".") else { return Vec::new() };
+  let mut fields = Vec::new();
+  for words in shell_parts(reviewer) {
+    let mut rest = words.iter();
+    let Some(first) = rest.next() else { continue };
+    let named = Path::new(first).file_name().and_then(|name| name.to_str());
+    let script = match named {
+      Some(name) if INTERPRETERS.contains(name) => rest.find(|word| !word.starts_with('-')),
+      _ => Some(first),
+    };
+    let Some(script) = script else { continue };
+    let Ok(resolved) = fs::canonicalize(script) else { continue };
+    if !resolved.starts_with(&project) || !resolved.is_file() {
+      continue;
+    }
+    let Ok(bytes) = fs::read(&resolved) else { continue };
+    fields.push(resolved.to_string_lossy().into_owned());
+    fields.push(Sha256::digest(&bytes).iter().map(|byte| format!("{:02x}", byte)).collect());
+  }
+  fields
+}
+
+// The commands a shell line runs, each as its words: an unquoted `|`, `;` or `&` ends a command, a single- or
+// double-quoted run stays inside one word without its quotes, and a backslash outside single quotes keeps the next
+// character as written, so a script path holding a space or a separator stays one word.
+fn shell_parts(line: &str) -> Vec<Vec<String>> {
+  let mut parts = vec![Vec::new()];
+  let mut word = String::new();
+  let mut started = false;
+  let mut quote = None;
+  let mut characters = line.chars();
+  while let Some(character) = characters.next() {
+    match (quote, character) {
+      (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+      (Some('"'), '\\') | (None, '\\') => {
+        word.extend(characters.next());
+        started = true;
+      }
+      (Some(_), _) => word.push(character),
+      (None, '\'' | '"') => {
+        quote = Some(character);
+        started = true;
+      }
+      (None, _) if character.is_whitespace() || matches!(character, '|' | ';' | '&') => {
+        if started && let Some(part) = parts.last_mut() {
+          part.push(std::mem::take(&mut word));
+        }
+        started = false;
+        if !character.is_whitespace() {
+          parts.push(Vec::new());
+        }
+      }
+      (None, _) => {
+        word.push(character);
+        started = true;
+      }
+    }
+  }
+  if started && let Some(part) = parts.last_mut() {
+    part.push(word);
+  }
+  parts
+}
+
+// The programs that run a script named after them, so the script, not the program, is what the pin covers.
+static INTERPRETERS: LazyLock<HashSet<&str>> = LazyLock::new(|| ["sh", "bash", "dash", "zsh", "python", "python3", "node", "deno", "perl", "ruby"].into_iter().collect());
 
 pub(crate) const CONFIG_CHANGED: &str = "tools.config.json changed since saga start: the user accepts it in the window";
 
@@ -487,9 +567,15 @@ fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
   runners::forget_runner(guard, name, child.id());
 }
 
+// The saga's reviewer session folder, in saga's own state folder outside the project, so the agent under review cannot
+// point the reviewer at another thread by writing a file in its tree.
+pub(crate) fn session_folder(name: &str) -> Option<PathBuf> {
+  Some(request::project_state_folder()?.join("review").join(name))
+}
+
 // The saga's reviewer session folder, created when missing, as an absolute path the reviewer reads wherever it runs.
 pub(crate) fn review_folder(name: &str) -> Result<PathBuf, String> {
-  let folder = std::env::current_dir().map_err(|error| error.to_string())?.join(".saga/review").join(name);
+  let folder = session_folder(name).ok_or(String::from("no folder for the reviewer session: set XDG_STATE_HOME or HOME"))?;
   fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
   Ok(folder)
 }
