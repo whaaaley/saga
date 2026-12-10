@@ -3,8 +3,9 @@ use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::router;
 use crate::output::texts::NO_SAGA;
 use crate::progression::progress;
+use crate::state::agents::Count;
 use crate::state::types::{Finding, Lifecycle, State};
-use crate::state::{history, store};
+use crate::state::{agents, history, store};
 use crate::{Outcome, USAGE};
 use std::fs;
 
@@ -35,11 +36,12 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
     if view == View::Marks {
       print_marks(&saga, name);
     } else if view == View::Tokens {
-      let counted = crate::state::agents::tokens(name);
-      let mut numbered: Vec<(usize, u64, u64)> = counted.into_iter().filter_map(|(entry, inner, new, cached)| Some((progress::index_of(&saga, &entry, inner)? + 1, new, cached))).collect();
+      let counted = agents::tokens(name);
+      let numbering = |(entry, inner, round, new, cached): Count| Some((progress::index_of(&saga, &entry, inner)? + 1, round, new, cached));
+      let mut numbered: Vec<(usize, usize, u64, u64)> = counted.into_iter().filter_map(numbering).collect();
       numbered.sort_unstable();
-      for (step, new, cached) in numbered {
-        println!("{} {} {}", step, new, cached);
+      for (step, round, new, cached) in numbered {
+        println!("{} {} {} {}", step, round, new, cached);
       }
     } else {
       if index > 0 {

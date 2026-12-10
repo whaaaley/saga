@@ -56,7 +56,8 @@ pub(crate) struct Prepared {
   builder: String,
   brief: String,
   step: usize,
-  place: Option<(String, usize)>,
+  // The step's entry, its place in that entry and its round under way, which the builder's tokens count toward.
+  counted: Option<(String, usize, usize)>,
   goal: String,
   context: Option<String>,
 }
@@ -82,7 +83,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State, context: Option<&str>) -> Resu
     builder,
     brief,
     step: state.at + 1,
-    place: progress::place_of(saga, state.at),
+    counted: progress::place_of(saga, state.at).map(|(entry, inner)| (entry, inner, state.rejected + 1)),
     goal: working.goal.clone(),
     context: context.map(String::from),
   };
@@ -94,7 +95,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State, context: Option<&str>) -> Resu
 pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check) -> Result<Answer, String> {
   let hash = keys::hash_key(id);
   let pid = launched.pid();
-  let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.context.as_deref(), prepared.place.clone());
+  let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.context.as_deref(), prepared.counted.clone());
   let moved = format!("step {} changed while the builder ran", prepared.step);
   let answer = match run_builder(&prepared.builder, prepared.brief, name, &hash, &log) {
     Ok(Built::Exited) => {

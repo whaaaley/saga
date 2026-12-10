@@ -18,8 +18,8 @@ fn run_path(name: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(format!("{}.run", name))
 }
 
-// Each step's token count, one `<entry> <inner> <new> <cached>` line per step that reported any, kept across every run
-// and keyed by the step's entry and place in it, so a count follows its step when steps are added or moved.
+// Each round's token count, one `<entry> <inner> <round> <new> <cached>` line per round that reported any, kept across
+// every run and keyed by the step's entry and place in it, so a count follows its step when steps are added or moved.
 fn tokens_path(name: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(format!("{}.tokens", name))
 }
@@ -31,8 +31,9 @@ pub(crate) fn token_line(text: &str) -> Option<(u64, u64)> {
   Some((count(new)?, count(cached)?))
 }
 
-// One step's token count: its entry, its place in that entry, then its new and its cached tokens.
-pub(crate) type Count = (String, usize, u64, u64);
+// One round's token count: its step's entry, the step's place in that entry, the round, then its new and its cached
+// tokens.
+pub(crate) type Count = (String, usize, usize, u64, u64);
 
 // The saga's token counts by step.
 pub(crate) fn tokens(name: &str) -> Vec<Count> {
@@ -40,7 +41,7 @@ pub(crate) fn tokens(name: &str) -> Vec<Count> {
   let read = |line: &str| {
     let mut parts = line.split(' ');
     let entry = String::from(parts.next()?);
-    Some((entry, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+    Some((entry, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
   };
   text.lines().filter_map(read).collect()
 }
@@ -74,7 +75,7 @@ pub(crate) fn restamp_tokens(name: &str, stamped: &[(String, String)]) {
   }
   let counts = tokens(name);
   let renamed = |entry: &String| stamped.iter().find(|(old, _)| old == entry).map_or_else(|| entry.clone(), |(_, new)| new.clone());
-  let lines: Vec<String> = counts.iter().map(|(entry, inner, new, cached)| format!("{} {} {} {}\n", renamed(entry), inner, new, cached)).collect();
+  let lines: Vec<String> = counts.iter().map(|(entry, inner, round, new, cached)| format!("{} {} {} {} {}\n", renamed(entry), inner, round, new, cached)).collect();
   if lines.is_empty() {
     return;
   }
@@ -90,18 +91,18 @@ fn restamped(name: &str, entry: &str) -> String {
   renames.fold(String::from(entry), |id, (old, new)| if id == old { String::from(new) } else { id })
 }
 
-fn add_tokens(name: &str, (entry, inner): &(String, usize), new: u64, cached: u64) -> std::io::Result<()> {
+fn add_tokens(name: &str, (entry, inner): &(String, usize), round: usize, new: u64, cached: u64) -> std::io::Result<()> {
   let _held = counts_lock(name)?;
   let entry = &restamped(name, entry);
   let mut counts = tokens(name);
-  match counts.iter_mut().find(|count| &count.0 == entry && count.1 == *inner) {
+  match counts.iter_mut().find(|count| &count.0 == entry && count.1 == *inner && count.2 == round) {
     Some(count) => {
-      count.2 += new;
-      count.3 += cached;
+      count.3 += new;
+      count.4 += cached;
     }
-    None => counts.push((entry.clone(), *inner, new, cached)),
+    None => counts.push((entry.clone(), *inner, round, new, cached)),
   }
-  let lines: Vec<String> = counts.iter().map(|(entry, inner, new, cached)| format!("{} {} {} {}\n", entry, inner, new, cached)).collect();
+  let lines: Vec<String> = counts.iter().map(|(entry, inner, round, new, cached)| format!("{} {} {} {} {}\n", entry, inner, round, new, cached)).collect();
   fs::write(tokens_path(name), lines.concat())
 }
 
@@ -119,16 +120,17 @@ pub(crate) struct Log {
   mask: Option<String>,
   warned: Arc<AtomicBool>,
   // The saga and step a `tokens:` line counts toward, the lock keeping its stdout and stderr readers from racing.
-  counted: Option<(String, (String, usize))>,
+  counted: Option<(String, (String, usize), usize)>,
   counting: Arc<Mutex<()>>,
 }
 
 impl Log {
   // Empties the saga's log and heads it with `<agent> step <n>: <goal>` as a run starts; a log that cannot be written
   // warns once and records nothing, the run going on without it.
-  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, context: Option<&str>, place: Option<(String, usize)>) -> Log {
+  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, context: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
     // A run captures its step's id as it starts, so an id a shape command wrote since then replaces it here.
-    let place = place.map(|(entry, inner)| (restamped(name, &entry), inner));
+    let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
+    let round = counted.map_or(1, |(_, _, round)| round);
     let written = place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner));
     let record = fs::read_to_string(run_path(name)).unwrap_or_default();
     // Another run of the same step adds to its log, so an earlier round's output stays beside the new one; the last
@@ -162,8 +164,8 @@ impl Log {
       }
     };
     let mut log = Log::over(log_path(name), Some(run_path(name)), file, mask);
-    // Each `tokens:` line the run prints counts toward the step at `place`, its entry and place in that entry.
-    log.counted = place.map(|place| (String::from(name), place));
+    // Each `tokens:` line the run prints counts toward `round` of the step at `place`, its entry and place in that entry.
+    log.counted = place.map(|place| (String::from(name), place, round));
     log
   }
 
@@ -195,9 +197,9 @@ impl Log {
     let Ok(mut file) = self.file.lock() else { return None };
     let file = file.as_mut()?;
     // Counting under the open log's lock stops a run whose log has closed adding to counts a restart cleared.
-    if let (Some((name, place)), Some((new, cached))) = (&self.counted, token_line(&text))
+    if let (Some((name, place, round)), Some((new, cached))) = (&self.counted, token_line(&text))
       && let Ok(_held) = self.counting.lock()
-      && let Err(error) = add_tokens(name, place, new, cached)
+      && let Err(error) = add_tokens(name, place, *round, new, cached)
     {
       warn::warn(format!("cannot write {}: {}", tokens_path(name).display(), error));
     }
