@@ -1,5 +1,6 @@
 use crate::Outcome;
 use crate::format::include;
+use crate::output::warn;
 use crate::trust::request;
 use crate::trust::sign::NO_STATE_FOLDER;
 use std::collections::HashSet;
@@ -16,7 +17,33 @@ pub(crate) fn mark_reported() {
   let Some(state) = request::project_state_folder() else { return };
   let finished = ledger_ids(&state.join("decided")).into_iter().filter(|id| request::read_decision(id).is_some_and(|decision| decision.done));
   let ids: Vec<String> = finished.collect();
-  let _ = fs::write(state.join("reported"), ids.join("\n"));
+  if let Err(problem) = record_reported(&state, &ids) {
+    warn::warn(problem);
+  }
+}
+
+// Adds `ids` to the decisions reported to the agent under the project's report lock, keeping every id already there,
+// so a wake and a command reporting at once never drop each other's ids.
+fn record_reported(state: &Path, ids: &[String]) -> Result<(), String> {
+  if ids.is_empty() {
+    return Ok(());
+  }
+  let lock_path = state.join("reported.lock");
+  let lock = fs::File::create(&lock_path).map_err(|error| format!("cannot open {}: {}", lock_path.display(), error))?;
+  lock.lock().map_err(|error| format!("cannot lock {}: {}", lock_path.display(), error))?;
+  let path = state.join("reported");
+  let text = match fs::read_to_string(&path) {
+    Ok(text) => text,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+    Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
+  };
+  let mut all: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(String::from).collect();
+  let known: HashSet<String> = all.iter().cloned().collect();
+  all.extend(ids.iter().filter(|id| !known.contains(*id)).cloned());
+  // The list is renamed into place whole, so a wait reading it never sees half of it.
+  let partial = state.join("reported.partial");
+  fs::write(&partial, all.join("\n")).map_err(|error| format!("cannot write {}: {}", partial.display(), error))?;
+  fs::rename(&partial, &path).map_err(|error| format!("cannot write {}: {}", path.display(), error))
 }
 
 // A session id names its lock file, so it may hold only letters, digits and dashes.
@@ -81,6 +108,13 @@ fn hold_session(state: &Path, session: &str) -> Result<Option<fs::File>, String>
 fn woken(folder: &Path, earlier: &HashSet<String>) -> bool {
   let fresh = ledger_ids(folder).into_iter().filter(|id| !earlier.contains(id)).filter_map(|id| request::read_decision(&id));
   let Some(decision) = fresh.into_iter().find(|decision| decision.done) else { return false };
+  // The wake itself reports the press, so an agent that answers it without running a reporting command is not woken
+  // by the same press at its next stop.
+  if let Some(state) = folder.parent()
+    && let Err(problem) = record_reported(state, std::slice::from_ref(&decision.id))
+  {
+    warn::warn(problem);
+  }
   eprintln!("the user pressed {} on the {} request of {}", decision.answer, decision.kind, decision.saga);
   eprintln!("hint: saga current --saga {} shows what to do next", decision.saga);
   true
