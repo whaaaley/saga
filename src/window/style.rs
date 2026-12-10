@@ -98,3 +98,5 @@ pub(crate) fn blend(low: Rgba, high: Rgba, amount: f32) -> Rgba {
 pub const ROUND_GAP: f32 = 28.;
 // The space above a chapter's heading in the list, twice a round's, so a chapter reads as a larger break than a round.
 pub const CHAPTER_GAP: f32 = ROUND_GAP * 2.;
+// Inline code beside text larger than body size, as GitHub draws code at 85% of its text.
+pub const CODE_RATIO: f32 = 0.85;

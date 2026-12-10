@@ -15,13 +15,15 @@ use crate::components::scroll::Scroll;
 use crate::components::section_heading;
 use crate::components::shine;
 use crate::parse;
-use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, ROUND_GAP, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{BAND, BLUE, CODE_RATIO, EDGE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, ROUND_GAP, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, rgb};
 
 // The space a round's row keeps below it, before whatever the round printed first.
 const ROUND_FOOT: f32 = 8.;
 
 const MONO_SIZE: f32 = 12.;
+// The agent's prose, its inline code 1px smaller.
+const PROSE: Sizes = Sizes { text: MONO_SIZE, code: MONO_SIZE - 1. };
 const SMALL_SIZE: f32 = 11.;
 // A monospace character's width as a share of its size, for the diff's one-character sign column.
 const MONO_ADVANCE: f32 = 0.6;
@@ -146,42 +148,55 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   div().bg(rgb(BAND)).child(bar).children(lines).into_any_element()
 }
 
-// A run of spans as one paragraph of text, each span one run in its style, so the line wraps as a whole.
-pub(crate) fn spans(spans: Vec<Span>, weight: FontWeight, base: Rgba) -> gpui::Div {
-  let mut text = String::new();
-  let mut runs = Vec::new();
+// The sizes a paragraph of spans draws at: its text's, and its inline code's.
+pub(crate) struct Sizes {
+  pub(crate) text: f32,
+  pub(crate) code: f32,
+}
+
+// A run of spans as one paragraph wrapping between words, each inline code span a rounded box of its own, since a text
+// run can change neither its size nor the shape of its fill.
+pub(crate) fn spans(spans: Vec<Span>, weight: FontWeight, base: Rgba, sizes: Sizes) -> gpui::Div {
+  let piece = |span: Span| {
+    if span.style == Style::Code {
+      let code = div().min_w(px(0.)).rounded(px(3.)).px(px(3.)).bg(rgb(LINE)).text_color(rgb(TEXT)).text_size(px(sizes.code));
+      return code.font_family(MONO_FAMILY).font_features(FontFeatures::disable_ligatures()).child(span.text);
+    }
+    let text = div().whitespace_nowrap().font_family(SANS_FAMILY).font_weight(weight).text_color(base);
+    let text = match span.style {
+      Style::Bold => text.font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)),
+      Style::Italic => text.italic(),
+      _ => text,
+    };
+    text.child(span.text)
+  };
+  // A word never shrinks, but one wider than the paragraph, as a long command, wraps inside its code box.
+  let word = |pieces: Vec<Span>| div().max_w_full().flex().flex_none().items_center().children(pieces.into_iter().map(piece));
+  let line = px(sizes.text * LINE_RATIO);
+  div().w_full().flex().flex_wrap().items_center().text_size(px(sizes.text)).line_height(line).children(words(spans).into_iter().map(word))
+}
+
+// The spans cut into words, each ending at a space, so a word whose styles change within it stays whole.
+fn words(spans: Vec<Span>) -> Vec<Vec<Span>> {
+  let mut words = Vec::new();
+  let mut word = Vec::new();
   for span in spans {
-    let mut font = gpui::font(SANS_FAMILY);
-    font.weight = weight;
-    let mut color = base;
-    let mut fill = None;
-    match span.style {
-      Style::Plain => {}
-      Style::Bold => {
-        font.weight = FontWeight::SEMIBOLD;
-        color = rgb(TEXT);
-      }
-      Style::Italic => font.style = gpui::FontStyle::Italic,
-      Style::Code => {
-        font = gpui::font(MONO_FAMILY);
-        font.features = FontFeatures::disable_ligatures();
-        color = rgb(TEXT);
-        // A text run cannot change size within a line, so inline code stands apart from the sans text by its fill.
-        fill = Some(rgb(LINE).into());
+    // Inline code joins the word around it, since its own spaces belong to the code.
+    if span.style == Style::Code {
+      word.push(span);
+      continue;
+    }
+    for part in span.text.split_inclusive(' ') {
+      word.push(Span { text: String::from(part), style: span.style });
+      if part.ends_with(' ') {
+        words.push(std::mem::take(&mut word));
       }
     }
-    let run = gpui::TextRun {
-      len: span.text.len(),
-      font,
-      color: color.into(),
-      background_color: fill,
-      underline: None,
-      strikethrough: None,
-    };
-    runs.push(run);
-    text.push_str(&span.text);
   }
-  div().w_full().child(gpui::StyledText::new(text).with_runs(runs))
+  if !word.is_empty() {
+    words.push(word);
+  }
+  words
 }
 
 // One block of the agent's text in the sans font: a heading brighter and larger, a list item hanging under its
@@ -194,12 +209,18 @@ fn block(block: Block) -> AnyElement {
       if written.is_empty() {
         return div().h(px(MONO_SIZE * LINE_RATIO / 2.)).into_any_element();
       }
-      spans(line, FontWeight::NORMAL, rgb(tone_color(&written, MUTED))).px(px(EDGE)).into_any_element()
+      spans(line, FontWeight::NORMAL, rgb(tone_color(&written, MUTED)), PROSE).px(px(EDGE)).into_any_element()
     }
-    Block::Heading(line) => spans(line, FontWeight::SEMIBOLD, rgb(TEXT)).px(px(EDGE)).pt_2().text_size(px(MONO_SIZE + 2.)).into_any_element(),
+    Block::Heading(line) => {
+      let sizes = Sizes {
+        text: MONO_SIZE + 2.,
+        code: ((MONO_SIZE + 2.) * CODE_RATIO).round(),
+      };
+      spans(line, FontWeight::SEMIBOLD, rgb(TEXT), sizes).px(px(EDGE)).pt_2().into_any_element()
+    }
     Block::Item { marker, spans: line } => {
       let marker = div().flex_none().w(px(24.)).pr_2().text_color(rgb(MUTED)).child(marker);
-      let text = spans(line, FontWeight::NORMAL, rgb(MUTED)).flex_1().min_w(px(0.));
+      let text = spans(line, FontWeight::NORMAL, rgb(MUTED), PROSE).flex_1().min_w(px(0.));
       div().flex().px(px(EDGE)).font_family(SANS_FAMILY).text_color(rgb(MUTED)).child(marker).child(text).into_any_element()
     }
     Block::Code(lines) => {
@@ -388,6 +409,46 @@ mod tests {
     cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
     assert_eq!(seen.borrow().map(|bounds| f32::from(bounds.top())), Some(FOOT_HEIGHT));
+  }
+
+  fn span(text: &str, style: Style) -> Span {
+    Span { text: String::from(text), style }
+  }
+
+  #[gpui::test]
+  fn inline_code_wider_than_its_paragraph_wraps_inside_it(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let seen: Seen = Rc::new(RefCell::new(None));
+    struct Shown(Seen);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let line = vec![span("cargo test --features window --bin saga-window agent_sidebar", Style::Code)];
+        div().w(px(120.)).flex().flex_col().child(spans(line, FontWeight::NORMAL, rgb(MUTED), PROSE)).child(marker(self.0.clone()))
+      }
+    }
+    let view = seen.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
+
+    let top = seen.borrow().map(|bounds| f32::from(bounds.top()));
+    assert!(top.is_some_and(|top| top >= 2. * MONO_SIZE * LINE_RATIO), "{:?}", top);
+  }
+
+  #[test]
+  fn a_word_whose_style_changes_within_it_stays_one_word() {
+    let line = vec![span("un", Style::Plain), span("break", Style::Bold), span("able more", Style::Plain)];
+
+    let cut = words(line);
+
+    assert_eq!(cut, vec![vec![span("un", Style::Plain), span("break", Style::Bold), span("able ", Style::Plain)], vec![span("more", Style::Plain)]]);
+  }
+
+  #[test]
+  fn inline_code_keeps_its_spaces_and_joins_the_word_around_it() {
+    let line = vec![span("run ", Style::Plain), span("cargo test", Style::Code), span(". Then", Style::Plain)];
+
+    let cut = words(line);
+
+    assert_eq!(cut, vec![vec![span("run ", Style::Plain)], vec![span("cargo test", Style::Code), span(". ", Style::Plain)], vec![span("Then", Style::Plain)]]);
   }
 
   #[test]
