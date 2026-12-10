@@ -227,8 +227,46 @@ pub fn parse(output: &str) -> Option<AgentRun> {
     started,
     ended,
     outcome,
-    lines: lines.map(String::from).collect(),
+    lines: lines.map(plain).collect(),
   })
+}
+
+// A printed line without the terminal escapes it carries, as a colored diff's, and without other control characters,
+// since the window draws neither and either drawn as text breaks the line's look and height.
+fn plain(line: &str) -> String {
+  let mut kept = String::with_capacity(line.len());
+  let mut chars = line.chars();
+  while let Some(char) = chars.next() {
+    match char {
+      '\u{1b}' => match chars.next() {
+        // A control sequence runs to its final byte, in `@` through `~`.
+        Some('[') => {
+          let _ = chars.by_ref().find(|byte| ('@'..='~').contains(byte));
+        }
+        // An operating system command, as a hyperlink, runs to a bell or to the string terminator `ESC \\`.
+        Some(']') => {
+          while let Some(byte) = chars.next() {
+            if byte == '\u{7}' {
+              break;
+            }
+            if byte == '\u{1b}' {
+              chars.next();
+              break;
+            }
+          }
+        }
+        // A character set choice names its set in the one character after it.
+        Some('(' | ')') => {
+          chars.next();
+        }
+        _ => {}
+      },
+      '\t' => kept.push(char),
+      control if control.is_control() => {}
+      shown => kept.push(shown),
+    }
+  }
+  kept
 }
 
 // How one line of the agent's output is drawn.
