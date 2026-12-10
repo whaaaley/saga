@@ -1,0 +1,12 @@
+version = 1
+name = "Plan check"
+
+[[step]]
+goal = "Check the plan against the decision log, today split between PLAN.md's log and decisions.toml: write into .saga/plan-check.md each decision the plan touches, by its number or id and title, and how the plan keeps it, revising the plan wherever it would break one, then run decide check"
+# Why: a plan that breaks a settled decision is caught while it is a paragraph, before a build has to be reverted.
+check = { gate = "command_succeed", run = "test .saga/plan-check.md -nt \"$SAGA_STATE\" && grep -q . .saga/plan-check.md && decide check" }
+
+[[step]]
+goal = "Review .saga/plan-check.md and PLAN.md with the reviewer agent, checking every decision the plan touches is listed and kept, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a decision the plan breaks without listing it is the one the check above would miss.
+check = { gate = "agent_review" }

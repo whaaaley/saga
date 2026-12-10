@@ -4850,6 +4850,7 @@ version = "0.1.0"
 dependencies = [
  "hmac 0.13.0",
  "libc",
+ "regex",
  "saga_format",
  "serde",
  "serde_json",
