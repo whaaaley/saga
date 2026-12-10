@@ -22,3 +22,18 @@ saga reads only the files and state the current version writes, with no code tha
 Old input fails as unknown or unreadable, and the fix is a new saga with the old one dropped.
 It rejects keeping a refusal that names the old format until nobody uses it, which no one ever checks.
 '''
+
+[[decision]]
+id = "D-0002"
+title = "Inline code by ratio"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "not matches", value = "MONO_SIZE - 1\\." },
+  { op = "not matches", value = "code: 13\\." },
+]
+body = '''
+Inline code everywhere, the bottom band and the sidebar included, draws at CODE_RATIO of the text around it, rounded, since 13px mono beside 14px text read larger than the text.
+It replaces drawing inline code 1px smaller than its text.
+'''

@@ -22,8 +22,6 @@ use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ParentElement, Rgb
 const ROUND_FOOT: f32 = 8.;
 
 const MONO_SIZE: f32 = 12.;
-// The agent's prose, its inline code 1px smaller.
-const PROSE: Sizes = Sizes { text: MONO_SIZE, code: MONO_SIZE - 1. };
 const SMALL_SIZE: f32 = 11.;
 // A monospace character's width as a share of its size, for the diff's one-character sign column.
 const MONO_ADVANCE: f32 = 0.6;
@@ -150,18 +148,17 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   div().bg(rgb(BAND)).child(bar).children(lines).into_any_element()
 }
 
-// The sizes a paragraph of spans draws at: its text's, and its inline code's.
-pub(crate) struct Sizes {
-  pub(crate) text: f32,
-  pub(crate) code: f32,
+// The size inline code draws at beside text of `size`.
+pub(crate) fn code_size(size: f32) -> f32 {
+  (size * CODE_RATIO).round()
 }
 
-// A run of spans as one paragraph wrapping between words, each inline code span a rounded box of its own, since a text
-// run can change neither its size nor the shape of its fill.
-pub(crate) fn spans(spans: Vec<Span>, weight: FontWeight, base: Rgba, sizes: Sizes) -> gpui::Div {
+// A run of spans at `size` as one paragraph wrapping between words, each inline code span a rounded box of its own,
+// since a text run can change neither its size nor the shape of its fill.
+pub(crate) fn spans(spans: Vec<Span>, weight: FontWeight, base: Rgba, size: f32) -> gpui::Div {
   let piece = |span: Span| {
     if span.style == Style::Code {
-      let code = div().min_w(px(0.)).rounded(px(3.)).px(px(4.)).bg(rgb(LINE)).text_color(rgb(TEXT)).text_size(px(sizes.code));
+      let code = div().min_w(px(0.)).rounded(px(3.)).px(px(4.)).bg(rgb(LINE)).text_color(rgb(TEXT)).text_size(px(code_size(size)));
       return code.font_family(MONO_FAMILY).font_features(FontFeatures::disable_ligatures()).child(span.text);
     }
     let text = div().whitespace_nowrap().font_family(SANS_FAMILY).font_weight(weight).text_color(base);
@@ -174,8 +171,8 @@ pub(crate) fn spans(spans: Vec<Span>, weight: FontWeight, base: Rgba, sizes: Siz
   };
   // A word never shrinks, but one wider than the paragraph, as a long command, wraps inside its code box.
   let word = |pieces: Vec<Span>| div().max_w_full().flex().flex_none().items_center().children(pieces.into_iter().map(piece));
-  let line = px(sizes.text * LINE_RATIO);
-  div().w_full().flex().flex_wrap().items_center().text_size(px(sizes.text)).line_height(line).children(words(spans).into_iter().map(word))
+  let line = px(size * LINE_RATIO);
+  div().w_full().flex().flex_wrap().items_center().text_size(px(size)).line_height(line).children(words(spans).into_iter().map(word))
 }
 
 // The spans cut into words, each ending at a space, so a word whose styles change within it stays whole.
@@ -211,18 +208,12 @@ fn block(block: Block) -> AnyElement {
       if written.is_empty() {
         return div().h(px(MONO_SIZE * LINE_RATIO / 2.)).into_any_element();
       }
-      spans(line, FontWeight::NORMAL, rgb(tone_color(&written, MUTED)), PROSE).px(px(EDGE)).into_any_element()
+      spans(line, FontWeight::NORMAL, rgb(tone_color(&written, MUTED)), MONO_SIZE).px(px(EDGE)).into_any_element()
     }
-    Block::Heading(line) => {
-      let sizes = Sizes {
-        text: MONO_SIZE + 2.,
-        code: ((MONO_SIZE + 2.) * CODE_RATIO).round(),
-      };
-      spans(line, FontWeight::SEMIBOLD, rgb(TEXT), sizes).px(px(EDGE)).pt_2().into_any_element()
-    }
+    Block::Heading(line) => spans(line, FontWeight::SEMIBOLD, rgb(TEXT), MONO_SIZE + 2.).px(px(EDGE)).pt_2().into_any_element(),
     Block::Item { marker, spans: line } => {
       let marker = div().flex_none().w(px(24.)).pr_2().text_color(rgb(MUTED)).child(marker);
-      let text = spans(line, FontWeight::NORMAL, rgb(MUTED), PROSE).flex_1().min_w(px(0.));
+      let text = spans(line, FontWeight::NORMAL, rgb(MUTED), MONO_SIZE).flex_1().min_w(px(0.));
       div().flex().px(px(EDGE)).font_family(SANS_FAMILY).text_color(rgb(MUTED)).child(marker).child(text).into_any_element()
     }
     Block::Code(lines) => {
@@ -426,7 +417,7 @@ mod tests {
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let line = vec![span("cargo test --features window --bin saga-window agent_sidebar", Style::Code)];
-        div().w(px(120.)).flex().flex_col().child(spans(line, FontWeight::NORMAL, rgb(MUTED), PROSE)).child(marker(self.0.clone()))
+        div().w(px(120.)).flex().flex_col().child(spans(line, FontWeight::NORMAL, rgb(MUTED), MONO_SIZE)).child(marker(self.0.clone()))
       }
     }
     let view = seen.clone();
