@@ -338,7 +338,7 @@ mod tests {
 
   #[test]
   fn a_chapter_whose_entry_writes_needs_lists_them_under_its_header_as_a_round_lists_findings() {
-    let met = grouped(1, "Markdown", Label::Passed, &[]);
+    let met = grouped(1, "Contract", Label::Passed, &[]);
     let held = grouped(2, "Sign-off", Label::Held, &[]);
     let coming = grouped(3, "Fade", Label::Locked, &[]);
     let release = grouped(4, "Release", Label::Locked, &["1", "2", "3"]);
@@ -350,7 +350,7 @@ mod tests {
     let expected = [
       header(&release),
       need(StepLabel::Round, "needs"),
-      need(StepLabel::Fixed, "1 Markdown"),
+      need(StepLabel::Fixed, "1 Contract"),
       need(StepLabel::Waiting, "2 Sign-off, held for you"),
       need(StepLabel::Open, "3 Fade"),
       ListRow::Step(release.clone()),
@@ -360,7 +360,7 @@ mod tests {
 
   #[test]
   fn a_chapter_whose_needs_have_all_passed_folds_them_to_one_line() {
-    let first = grouped(1, "Markdown", Label::Passed, &[]);
+    let first = grouped(1, "Contract", Label::Passed, &[]);
     let second = grouped(2, "Sign-off", Label::Passed, &[]);
     let release = grouped(3, "Release", Label::Active, &["1", "2"]);
 
@@ -372,7 +372,7 @@ mod tests {
 
   #[test]
   fn a_chapter_with_implicit_needs_lists_none() {
-    let first = grouped(1, "Markdown", Label::Passed, &[]);
+    let first = grouped(1, "Contract", Label::Passed, &[]);
     let second = grouped(2, "Release", Label::Active, &[]);
 
     let rows = list_rows(&[first, second.clone()], &[]);
