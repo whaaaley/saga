@@ -351,6 +351,20 @@ pub(crate) fn start_watcher(sets: std::sync::mpsc::Receiver<(PathBuf, Vec<Wanted
   std::sync::Arc::new(std::sync::Mutex::new(batches))
 }
 
+// Every batch of changed projects queued since the last poll as one, blocking for the first, or `None` once the watcher
+// is gone; the watcher sends a batch per change and per idle tick, so reading one per poll falls behind busy agents.
+pub(crate) fn next_batches(batches: &std::sync::mpsc::Receiver<Vec<PathBuf>>) -> Option<Vec<PathBuf>> {
+  let mut merged = batches.recv().ok()?;
+  for batch in batches.try_iter() {
+    for project in batch {
+      if !merged.contains(&project) {
+        merged.push(project);
+      }
+    }
+  }
+  Some(merged)
+}
+
 // The folders the window watches for itself: the registry's, so a newly registered project joins, and its executable's,
 // so a new build replaces it.
 pub(crate) fn window_folders() -> Vec<PathBuf> {
@@ -362,6 +376,16 @@ pub(crate) fn window_folders() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn every_batch_queued_during_a_poll_is_read_as_one() {
+    let (sender, batches) = std::sync::mpsc::channel();
+    for batch in [vec![PathBuf::from("/a")], Vec::new(), vec![PathBuf::from("/b"), PathBuf::from("/a")]] {
+      sender.send(batch).unwrap();
+    }
+    assert_eq!(next_batches(&batches), Some(vec![PathBuf::from("/a"), PathBuf::from("/b")]));
+    assert!(batches.try_recv().is_err());
+  }
 
   fn wanted(folder: impl AsRef<Path>, name: Option<&str>) -> Wanted {
     Wanted {

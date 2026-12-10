@@ -1655,7 +1655,7 @@ fn placement(before: Option<&View>, after: &View) -> Option<bool> {
 // as it did before the window watched files.
 async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Vec<PathBuf>>>>, cx: &mut gpui::AsyncApp) -> Option<Vec<PathBuf>> {
   let receiver = batches.clone();
-  let batch = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| found.recv().ok()) }).await;
+  let batch = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| watch::next_batches(&found)) }).await;
   if batch.is_none() {
     cx.background_executor().timer(Duration::from_secs(1)).await;
   }
