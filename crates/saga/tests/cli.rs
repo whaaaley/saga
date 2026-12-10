@@ -14362,6 +14362,44 @@ mod features {
   }
 
   #[test]
+  fn features_lists_every_known_feature_on_or_off_in_name_order() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "sound": false } }));
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, "auto_advance off\nbuilder on\nsidebar on\nsound off\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn sound_is_on_by_default() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review" }));
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert!(run.text.contains("sound on\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn features_with_an_unreadable_config_exits_2() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "sound": "no" } }));
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("feature sound in "), "{}", run.text);
+  }
+
+  #[test]
+  fn features_with_another_flag_exits_2_with_the_usage() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review" }));
+
+    let run = project.saga(&["status", "--features", "--marks"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("usage"), "{}", run.text);
+  }
+
+  #[test]
   fn with_the_sidebar_on_the_agent_output_reads_the_log() {
     let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review" }));
 
@@ -14378,7 +14416,7 @@ mod features {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
-    assert!(run.text.contains("; known: auto_advance, builder, sidebar"), "{}", run.text);
+    assert!(run.text.contains("; known: auto_advance, builder, sidebar, sound"), "{}", run.text);
   }
 
   #[test]
