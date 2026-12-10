@@ -3,6 +3,7 @@
 
 use crate::parse::Run;
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -54,6 +55,9 @@ pub(crate) fn locked(issue: &Issue, issues: &[Issue]) -> bool {
   issue.deps.iter().any(|dep| !closed(dep))
 }
 
+// The most dependency lines one issue draws, so a backlog of shared dependencies never lays out without end.
+pub(crate) const DEP_CAP: usize = 200;
+
 // One dependency line under an issue: its depth below the issue, from 0, its id, and the issue it names when the
 // backlog lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,28 +67,32 @@ pub(crate) struct DepLine {
   pub found: Option<Issue>,
 }
 
-// The dependency lines under an issue, every level, an issue already in its own chain drawn once more without its own.
+// The dependency lines under an issue, every level, at most `DEP_CAP`: each issue's own dependencies are drawn the
+// first time it shows in the row, and an issue shown before is drawn again without its own, so a cycle or a shared
+// dependency ends.
 pub(crate) fn dep_lines(issue: &Issue, issues: &[Issue]) -> Vec<DepLine> {
   let mut lines = Vec::new();
-  let mut chain = vec![issue.id.clone()];
-  add_deps(issue, issues, 0, &mut chain, &mut lines);
+  let mut expanded = HashSet::from([issue.id.clone()]);
+  add_deps(issue, issues, 0, &mut expanded, &mut lines);
   lines
 }
 
-// One issue's dependencies at `depth`, each followed by its own unless it is already in `chain`.
-fn add_deps(issue: &Issue, issues: &[Issue], depth: usize, chain: &mut Vec<String>, lines: &mut Vec<DepLine>) {
+// One issue's dependencies at `depth`, each followed by its own unless it was expanded before, stopping at the cap.
+fn add_deps(issue: &Issue, issues: &[Issue], depth: usize, expanded: &mut HashSet<String>, lines: &mut Vec<DepLine>) {
   for dep in &issue.deps {
+    if lines.len() >= DEP_CAP {
+      return;
+    }
     let found = issues.iter().find(|other| &other.id == dep).cloned();
-    let repeated = chain.contains(dep);
     lines.push(DepLine {
       depth,
       id: dep.clone(),
       found: found.clone(),
     });
-    if let (Some(found), false) = (found, repeated) {
-      chain.push(dep.clone());
-      add_deps(&found, issues, depth + 1, chain, lines);
-      chain.pop();
+    if let Some(found) = found
+      && expanded.insert(dep.clone())
+    {
+      add_deps(&found, issues, depth + 1, expanded, lines);
     }
   }
 }
@@ -282,6 +290,45 @@ mod tests {
       found: None,
     };
     assert_eq!(lines, vec![gone]);
+  }
+
+  #[test]
+  fn a_dependency_two_issues_share_draws_its_own_dependencies_only_the_first_time() {
+    let backlog = [
+      issue("a", IssueStatus::Open, None, &["b", "c"]),
+      issue("b", IssueStatus::Open, None, &["d"]),
+      issue("c", IssueStatus::Open, None, &["d"]),
+      issue("d", IssueStatus::Open, None, &["e"]),
+      issue("e", IssueStatus::Open, None, &[]),
+    ];
+
+    let lines = dep_lines(&backlog[0], &backlog);
+
+    let shape: Vec<(usize, &str)> = lines.iter().map(|line| (line.depth, line.id.as_str())).collect();
+    assert_eq!(shape, vec![(0, "b"), (1, "d"), (2, "e"), (0, "c"), (1, "d")]);
+  }
+
+  #[test]
+  fn an_issue_draws_at_most_the_cap_of_dependency_lines() {
+    let names: Vec<String> = (0..DEP_CAP + 50).map(|index| format!("d{}", index)).collect();
+    let deps: Vec<&str> = names.iter().map(String::as_str).collect();
+    let backlog = [issue("a", IssueStatus::Open, None, &deps)];
+
+    let lines = dep_lines(&backlog[0], &backlog);
+
+    assert_eq!(lines.len(), DEP_CAP);
+  }
+
+  #[test]
+  fn nested_dependencies_draw_at_most_the_cap_of_lines_in_all() {
+    let names: Vec<String> = (0..DEP_CAP).map(|index| format!("d{}", index)).collect();
+    let deps: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut backlog = vec![issue("a", IssueStatus::Open, None, &["b", "c"]), issue("b", IssueStatus::Open, None, &deps[..DEP_CAP / 2 + 20])];
+    backlog.push(issue("c", IssueStatus::Open, None, &deps[DEP_CAP / 2 - 20..]));
+
+    let lines = dep_lines(&backlog[0], &backlog);
+
+    assert_eq!(lines.len(), DEP_CAP);
   }
 
   #[test]
