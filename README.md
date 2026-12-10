@@ -248,7 +248,7 @@ Every decision only the user makes is a request: a step's sign-off, an accepted 
 
 - Each press makes a fresh code of 32 random hex digits, kept only in the window's memory, and writes it and a newline to `decide`'s standard input, never its arguments or environment, which the same account can read through `/proc` while the press runs.
 - `saga decide` reads its first line from standard input when that is not a terminal, ended by a newline or the end of input, and exits 2 with `the window code must be one line of at most 128 hex digits` when the line runs past 128 bytes or holds anything but hex digits, writing nothing; an empty line or a terminal records no code.
-- Each signed decided record, `$XDG_STATE_HOME/saga/<project>/decided/<id>.toml` and parity's `$XDG_STATE_HOME/parity/<project>/decided/<id>.toml`, gains `window`, the code its press was given or empty.
+- Each signed decided record, `$XDG_STATE_HOME/saga/<project>/decided/<id>.toml`, gains `window`, the code its press was given or empty.
 - The window notes the ids already in every decided folder of the projects it watches as it opens or starts watching a project, taking each record's id from its file name rather than its text, and lists each record whose id is new since then and whose `window` is not the code it issued for that same tool and request, a code vouching for one record only, as `<tool>: <id> <answer> not from the window`, under the requests strip, so a record rewritten by a recovery keeps the verdict its id first got.
 - Each record the window finds not from the window also shows as a toast at the top right of the window's left column, just left of the agent sidebar, under the saga's header and progress bar, titled `Decided outside the window` with `<tool>, <project>: <answer> on <id> was written without a window press`, stacked newest at the top; the window raises no desktop notification.
 - A failed press shows a red toast titled `<label> failed` with `<tool>, <project>: <error>`.
@@ -258,12 +258,16 @@ Every decision only the user makes is a request: a step's sign-off, an accepted 
 - A click on a `Step waiting for you` toast shows the tab of the saga it names, opening it again when it was closed, and glides the list to that saga's first held step, as Ctrl+G glides it, so the step's Accept and Reject are in view; the toast closes on that click, and a hovered toast lights its surface to show it takes the click, while the other toasts take no click but their close button.
 - Every toast fades on its own `TOAST_FADE`, in `crates/saga_window/src/toasts.rs`, after it shows, the window waking for it even while nothing else changes, and its close button takes it down sooner.
 
+### Other tools
+
+saga knows no other tool: it names none, reads no other tool's state, requests or decided records, and assumes no other tool is installed, so every agent it starts, the `agent_review` and `agent_build` commands, comes from the tools config, while a step's own check runs what its saga file writes.
+
 ### Prevention
 
-saga and parity write no agent settings, so the user installs these in each agent harness, as Claude Code's `permissions.deny` in its settings:
+saga writes no agent settings, so the user installs these in each agent harness, such as a `permissions.deny` list in its settings:
 
-- `Read` of `~/.local/state/saga/unlock/**/*.key`, or `$XDG_STATE_HOME/saga/unlock/**/*.key` where it is set, which covers saga's keys and parity's, which parity files in the same folder.
-- `Bash(saga decide:*)` and `Bash(parity decide:*)`.
+- `Read` of `~/.local/state/saga/unlock/**/*.key`, or `$XDG_STATE_HOME/saga/unlock/**/*.key` where it is set.
+- `Bash(saga decide:*)`.
 
 ## Background
 
