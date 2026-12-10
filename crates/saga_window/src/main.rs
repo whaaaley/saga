@@ -144,6 +144,8 @@ struct SagaWindow {
   agent_pane: std::cell::RefCell<AgentPane>,
   // The earlier step each tab's sidebar shows the kept runs of, in place of the run in progress.
   selected: HashMap<SagaTab, usize>,
+  // Each tab's earlier steps' runs as read, for the run they were read in, empty while a read is under way or found none.
+  past_runs: HashMap<SagaTab, (u64, HashMap<usize, String>)>,
   // Whether placement has revealed its target and waits a frame for the list to measure it.
   revealing: bool,
   band: Scroll,
@@ -800,6 +802,54 @@ impl SagaWindow {
     cx.notify();
   }
 
+  // Reads each earlier step of every tab's active chapter not yet read, once, off the window's thread, so a tab switched to
+  // already holds its past runs.
+  fn read_past(&mut self, cx: &mut Context<Self>) {
+    for tab in self.tabs.tabs.clone() {
+      self.read_tab_past(tab, cx);
+    }
+  }
+
+  fn read_tab_past(&mut self, tab: SagaTab, cx: &mut Context<Self>) {
+    // A project with its sidebar off reads no agent output at all.
+    let shown = self.states.get(&tab).filter(|state| !state.sidebar_off).and_then(|state| state.view.as_ref());
+    let Some(View::Saga { status, complete, .. }) = shown else { return };
+    let past = sidebar::past_steps(&status.chapters, parse::active_number(status, *complete));
+    let run = self.runs.get(&tab).copied().unwrap_or_default();
+    let kept = self.past_runs.entry(tab.clone()).or_default();
+    if kept.0 != run {
+      *kept = (run, HashMap::new());
+    }
+    for step in sidebar::unread(&past, &kept.1) {
+      kept.1.insert(step, String::new());
+      let command = sidebar::agent_command(&tab.saga, Some(step));
+      let (sagas, project, tab) = (self.sagas.clone(), tab.project.clone(), tab.clone());
+      cx.spawn(async move |this, cx| {
+        let read = cx.background_executor().spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command)) }).await;
+        let _ = this.update(cx, |this, cx| {
+          let Ok(printed) = read else { return };
+          if let Some((kept_run, kept)) = this.past_runs.get_mut(&tab)
+            && *kept_run == run
+          {
+            kept.insert(step, printed);
+            cx.notify();
+          }
+        });
+      })
+      .detach();
+    }
+  }
+
+  // The shown tab's earlier steps' runs the sidebar draws above the run in progress, oldest first, none while a step is
+  // selected.
+  fn past_shown(&self, tab: &SagaTab, chapters: &[ChapterLine], active: usize) -> Vec<agent_output::AgentRun> {
+    if self.selected.contains_key(tab) {
+      return Vec::new();
+    }
+    let Some((_, kept)) = self.past_runs.get(tab) else { return Vec::new() };
+    sidebar::past_steps(chapters, active).iter().filter_map(|step| kept.get(step)).filter_map(|printed| agent_output::parse(printed)).collect()
+  }
+
   fn shown_state(&self) -> Option<Project> {
     let tab = self.tabs.tabs.get(self.tabs.shown)?.clone();
     self.states.get(&tab).cloned()
@@ -1283,7 +1333,7 @@ impl SagaWindow {
     }
     let tab = self.tabs.tabs.get(self.tabs.shown)?;
     let state = self.states.get(tab)?;
-    let View::Saga { current, .. } = state.view.as_ref()? else { return None };
+    let View::Saga { current, status, complete, .. } = state.view.as_ref()? else { return None };
     if current.as_ref().is_some_and(|current| current.waiting) {
       return None;
     }
@@ -1296,7 +1346,8 @@ impl SagaWindow {
     if pane.tab.as_ref() != Some(tab) {
       *pane = AgentPane { tab: Some(tab.clone()), ..AgentPane::new() };
     }
-    pane.log.sync(state.agent.as_ref().map_or(&[], |run| run.lines.as_slice()));
+    let past = self.past_shown(tab, &status.chapters, parse::active_number(status, *complete));
+    pane.log.sync(&past, state.agent.as_ref().map_or(&[], |run| run.lines.as_slice()));
     let chosen = self.selected.get(tab).copied();
     let none_kept = chosen.filter(|_| state.agent.is_none()).map(sidebar::no_kept_run);
     let entity = cx.entity();
@@ -1775,6 +1826,7 @@ impl SagaWindow {
     for tab in cleared {
       self.read_agent(tab, None, cx);
     }
+    self.read_past(cx);
     self.open_new_sign_off(cx);
     cx.notify();
   }
@@ -2034,6 +2086,7 @@ fn main() {
           lazy: std::cell::RefCell::new(LazyList::new(false)),
           agent_pane: std::cell::RefCell::new(AgentPane::new()),
           selected: HashMap::new(),
+          past_runs: HashMap::new(),
           revealing: false,
           band: Scroll::new(rgb(LINE)),
           place: None,

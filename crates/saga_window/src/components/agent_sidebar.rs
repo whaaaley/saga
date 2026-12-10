@@ -15,7 +15,7 @@ use crate::components::section_heading;
 use crate::components::shine;
 use crate::list_rows;
 use crate::parse;
-use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, FollowMode, FontFeatures, FontWeight, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
 use std::rc::Rc;
 
@@ -94,6 +94,10 @@ pub(crate) enum Entry {
   Diff(Vec<Row>),
   Text { line: String, top: bool, bottom: bool },
   Result(Round),
+  // An earlier step's run, headed by which agent ran which step.
+  Heading(String),
+  // An entry of an earlier step's run, drawn dimmed under the live run's strength.
+  Faded(Box<Entry>),
 }
 
 #[derive(Default)]
@@ -237,9 +241,30 @@ pub(crate) fn entries(lines: &[String]) -> Vec<Entry> {
   log.entries
 }
 
+// How strongly an earlier step's run draws, dimmed so the live run reads at full strength below it.
+pub(crate) const PAST_RUN_OPACITY: f32 = 0.45;
+
+// The earlier steps' runs as the log's first entries, oldest first, each under its heading and dimmed.
+pub(crate) fn past_entries(past: &[AgentRun]) -> Vec<Entry> {
+  let mut found = Vec::new();
+  for run in past {
+    found.push(Entry::Faded(Box::new(Entry::Heading(format!("{} on step {}", agent_output::agent_title(run), run.step)))));
+    found.extend(entries(&run.lines).into_iter().map(|entry| Entry::Faded(Box::new(entry))));
+  }
+  found
+}
+
+// An earlier step's run's heading, in the sidebar's own heading type rather than the log's mono text.
+fn past_heading(title: String) -> AnyElement {
+  let heading = div().px(px(EDGE)).pt(px(HEADING_GAP)).font_family(SANS_FAMILY).text_size(px(14.));
+  heading.font_weight(FontWeight::SEMIBOLD).child(title).into_any_element()
+}
+
 // One entry drawn in the log's mono text, which each entry carries itself since the list lays it out apart.
 pub(crate) fn draw(entry: &Entry) -> AnyElement {
   let drawn = match entry.clone() {
+    Entry::Faded(inner) => return div().opacity(PAST_RUN_OPACITY).child(draw(&inner)).into_any_element(),
+    Entry::Heading(title) => past_heading(title),
     Entry::Round(round) => round_row(&round),
     Entry::Commands(commands) => commands_band(&commands),
     Entry::Diff(rows) => diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE),
@@ -267,6 +292,8 @@ pub(crate) struct SidebarLog {
   state: ListState,
   pub(crate) scroll: Scroll,
   lines: Vec<String>,
+  // The earlier steps whose runs head the log, so a change to them lays the log out again.
+  past: Vec<usize>,
   pub(crate) entries: Rc<Vec<Entry>>,
 }
 
@@ -278,16 +305,19 @@ impl SidebarLog {
       scroll: Scroll::over_list(state.clone(), rgb(LINE)),
       state,
       lines: Vec::new(),
+      past: Vec::new(),
       entries: Rc::new(Vec::new()),
     }
   }
 
-  // Takes the lines a read printed, laying out again only the entries that changed.
-  pub(crate) fn sync(&mut self, lines: &[String]) {
-    if lines == self.lines.as_slice() {
+  // Takes the earlier steps' runs to draw above the lines a read printed, laying out again only what changed.
+  pub(crate) fn sync(&mut self, past: &[AgentRun], lines: &[String]) {
+    let steps: Vec<usize> = past.iter().map(|run| run.step).collect();
+    if lines == self.lines.as_slice() && steps == self.past {
       return;
     }
-    let entries = entries(lines);
+    let mut entries = past_entries(past);
+    entries.extend(self::entries(lines));
     let (range, count) = list_rows::changed_range(&self.entries, &entries);
     let first = self.entries.is_empty();
     self.state.splice(range, count);
@@ -297,6 +327,7 @@ impl SidebarLog {
       let _ = self.state.clone().with_uniform_item_height(px(ENTRY_ESTIMATE));
     }
     self.lines = lines.to_vec();
+    self.past = steps;
     self.entries = Rc::new(entries);
   }
 
@@ -437,14 +468,14 @@ mod tests {
     let mut more = lines.clone();
     more.push(String::from("then more"));
     let mut log = SidebarLog::new();
-    log.sync(&lines);
+    log.sync(&[], &lines);
     let first = log.entries.clone();
 
-    log.sync(&lines);
+    log.sync(&[], &lines);
     let same = log.entries.clone();
-    log.sync(&more);
+    log.sync(&[], &more);
     let changed = log.entries.clone();
-    log.sync(&more);
+    log.sync(&[], &more);
 
     assert!(Rc::ptr_eq(&first, &same));
     assert_eq!(*changed, entries(&more));
@@ -457,7 +488,7 @@ mod tests {
     let mut lines: Vec<String> = ["reviewer step 3: Review", "run: started 1 reviewer"].map(String::from).to_vec();
     lines.extend((0..2_000).map(|line| format!("line {}", line)));
     let mut log = SidebarLog::new();
-    log.sync(&lines);
+    log.sync(&[], &lines);
     let total = log.entries.len();
     let drawn = Rc::new(RefCell::new(0usize));
     struct Shown(Rc<RefCell<SidebarLog>>, Rc<RefCell<usize>>);
@@ -500,10 +531,10 @@ mod tests {
   fn a_log_at_its_foot_follows_the_newest_line(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let log = Rc::new(RefCell::new(SidebarLog::new()));
-    log.borrow_mut().sync(&numbered(200));
+    log.borrow_mut().sync(&[], &numbered(200));
     draw_log(cx, &log);
 
-    log.borrow_mut().sync(&numbered(260));
+    log.borrow_mut().sync(&[], &numbered(260));
     draw_log(cx, &log);
 
     let scroll = log.borrow().scroll.clone();
@@ -514,7 +545,7 @@ mod tests {
   fn a_log_scrolled_up_is_not_at_its_latest_line_and_one_at_its_foot_is(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let log = Rc::new(RefCell::new(SidebarLog::new()));
-    log.borrow_mut().sync(&numbered(200));
+    log.borrow_mut().sync(&[], &numbered(200));
     draw_log(cx, &log);
     let at_foot = log.borrow().at_latest();
     log.borrow().scroll.jump(360.);
@@ -527,7 +558,7 @@ mod tests {
   fn moving_to_latest_returns_to_the_newest_line_and_follows_new_ones(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let log = Rc::new(RefCell::new(SidebarLog::new()));
-    log.borrow_mut().sync(&numbered(200));
+    log.borrow_mut().sync(&[], &numbered(200));
     draw_log(cx, &log);
     log.borrow().scroll.jump(360.);
     draw_log(cx, &log);
@@ -536,7 +567,7 @@ mod tests {
     log.borrow().scroll.jump(latest);
     draw_log(cx, &log);
     let returned = log.borrow().at_latest();
-    log.borrow_mut().sync(&numbered(260));
+    log.borrow_mut().sync(&[], &numbered(260));
     draw_log(cx, &log);
 
     assert_eq!((returned, log.borrow().at_latest()), (true, true));
@@ -546,13 +577,13 @@ mod tests {
   fn a_log_scrolled_up_holds_its_place_as_lines_arrive(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let log = Rc::new(RefCell::new(SidebarLog::new()));
-    log.borrow_mut().sync(&numbered(200));
+    log.borrow_mut().sync(&[], &numbered(200));
     draw_log(cx, &log);
     log.borrow().scroll.jump(360.);
     draw_log(cx, &log);
     let held = log.borrow().state.logical_scroll_top().item_ix;
 
-    log.borrow_mut().sync(&numbered(260));
+    log.borrow_mut().sync(&[], &numbered(260));
     draw_log(cx, &log);
 
     assert_eq!(log.borrow().state.logical_scroll_top().item_ix, held);

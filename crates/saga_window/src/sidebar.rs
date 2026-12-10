@@ -37,9 +37,32 @@ pub(crate) fn no_kept_run(step: usize) -> String {
   format!("No run kept for step {}: it ran before saga kept each step's run.", step)
 }
 
+// The earlier steps of the chapter holding `active` whose runs the sidebar draws above the run in progress, oldest first.
+pub(crate) fn past_steps(chapters: &[crate::parse::ChapterLine], active: usize) -> Vec<usize> {
+  let mut found = Vec::new();
+  for line in chapters {
+    if line.group.is_some() {
+      found.clear();
+    }
+    if line.number == active {
+      return found;
+    }
+    if crate::components::chapter_row::ran(line) {
+      found.push(line.number);
+    }
+  }
+  Vec::new()
+}
+
+// Which of `past` the window has not read yet, since a passed step's runs never change.
+pub(crate) fn unread(past: &[usize], kept: &std::collections::HashMap<usize, String>) -> Vec<usize> {
+  past.iter().copied().filter(|step| !kept.contains_key(step)).collect()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::fixtures;
 
   #[test]
   fn a_project_with_the_sidebar_off_reads_as_turned_off() {
@@ -104,5 +127,31 @@ mod tests {
   #[test]
   fn a_step_with_no_kept_run_says_why() {
     assert_eq!(no_kept_run(3), "No run kept for step 3: it ran before saga kept each step's run.");
+  }
+
+  fn chapters(status: &str, marks: &str) -> Vec<crate::parse::ChapterLine> {
+    let shown = crate::parse::view(fixtures::exited(1, status), fixtures::exited(0, ""), fixtures::exited(1, marks));
+    let crate::parse::View::Saga { status, .. } = shown else { panic!("{:?}", shown) };
+    status.chapters
+  }
+
+  const TWO_CHAPTERS: &str = "Saga\nchapter 1: First\n  passed  1. Plan\n  passed  2. Build\nchapter 2: Second\n  passed  3. Write\n  passed  4. Build\n  passed  5. Review\n  passed  6. Sign\n  active  7. Commit\n";
+  const MARKS: &str = "Saga 1 command_succeed\nSaga 2 agent_build\nSaga 3 command_succeed\nSaga 4 agent_build\nSaga 5 agent_review\nSaga 6 user_review\nSaga 7 command_succeed\n";
+
+  #[test]
+  fn the_past_runs_are_the_earlier_steps_of_the_active_chapter_that_ran_oldest_first() {
+    assert_eq!(past_steps(&chapters(TWO_CHAPTERS, MARKS), 7), vec![3, 4, 5]);
+  }
+
+  #[test]
+  fn the_first_step_of_a_chapter_has_no_past_runs() {
+    assert_eq!(past_steps(&chapters(TWO_CHAPTERS, MARKS), 3), Vec::<usize>::new());
+  }
+
+  #[test]
+  fn a_past_step_already_read_is_not_read_again() {
+    let kept = std::collections::HashMap::from([(3, String::from("check step 3: Write\n"))]);
+
+    assert_eq!(unread(&[3, 4], &kept), vec![4]);
   }
 }
