@@ -4,5 +4,22 @@
     "agent_review": "sh scripts/review --agent codex",
     "agent_build": "sh scripts/build --agent claude",
     "issues": "sh scripts/issues"
+  },
+  "loc": {
+    "folders": [
+      {
+        "root": "crates",
+        "folder": "saga"
+      },
+      {
+        "root": "crates",
+        "folder": "saga_window"
+      },
+      {
+        "root": "crates",
+        "folder": "saga_format"
+      }
+    ],
+    "target": 5000
   }
 }
