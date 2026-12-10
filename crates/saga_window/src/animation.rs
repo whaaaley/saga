@@ -127,7 +127,7 @@ mod tests {
 
   #[test]
   fn no_window_component_animates_on_every_frame() {
-    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = Vec::new();
     let mut folders = vec![folder];
     while let Some(next) = folders.pop() {

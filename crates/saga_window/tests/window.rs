@@ -1,8 +1,7 @@
-#![cfg(feature = "window")]
-
+use std::path::Path;
 use std::process::Command;
 
-#[path = "../src/window/style.rs"]
+#[path = "../src/style.rs"]
 #[allow(dead_code)]
 mod style;
 
@@ -36,7 +35,7 @@ fn font_families(font: &[u8]) -> Vec<String> {
 
 #[test]
 fn the_bundled_monospace_font_is_the_family_the_window_draws_code_in() {
-  let font = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+  let font = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
   let families = font_families(font);
 
@@ -62,7 +61,7 @@ fn a_project_that_is_not_a_directory_exits_2() {
   assert_eq!(ended.code, Some(2));
 }
 
-#[path = "../src/window/components/agent_output.rs"]
+#[path = "../src/components/agent_output.rs"]
 mod agent_output;
 
 const RUNNING: &str = "builder step 3: Write the file\nrunning 1000\nfirst line\nsecond line\n";
@@ -391,7 +390,7 @@ impl Runtime {
   }
 
   fn saga(&self, args: &[&str]) -> Ended {
-    self.run(Command::new(env!("CARGO_BIN_EXE_saga")).args(args))
+    self.run(Command::new(Path::new(env!("CARGO_BIN_EXE_saga-window")).with_file_name("saga")).args(args))
   }
 
   // Runs with no display in its own process group under the deadline, with standard error written to a file, so
@@ -549,7 +548,7 @@ fn saga_window_forwards_through_the_running_window_and_exits_0() {
   assert_eq!(listening.received(), format!("{}\0", absolute(".")).into_bytes());
 }
 
-#[path = "../src/window/components/diff.rs"]
+#[path = "../src/components/diff.rs"]
 mod diff;
 
 use diff::{Kind, Piece, Row};
@@ -674,7 +673,7 @@ fn added_and_removed_lines_take_their_colors_on_an_eight_percent_tint() {
   assert_eq!(diff::tint(Kind::Context), None);
 }
 
-#[path = "../src/window/components/markdown.rs"]
+#[path = "../src/components/markdown.rs"]
 mod markdown;
 
 use markdown::{Block, Part, Span, Style};

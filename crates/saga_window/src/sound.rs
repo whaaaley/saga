@@ -175,10 +175,10 @@ pub(crate) fn ding_command() -> Vec<String> {
 
 pub(crate) fn sound(ding: Ding) -> &'static [u8] {
   match ding {
-    Ding::Step => include_bytes!("../../assets/sounds/step.wav"),
-    Ding::Chapter => include_bytes!("../../assets/sounds/chapter.wav"),
-    Ding::Saga => include_bytes!("../../assets/sounds/saga.wav"),
-    Ding::Held => include_bytes!("../../assets/sounds/held.wav"),
+    Ding::Step => include_bytes!("../../../assets/sounds/step.wav"),
+    Ding::Chapter => include_bytes!("../../../assets/sounds/chapter.wav"),
+    Ding::Saga => include_bytes!("../../../assets/sounds/saga.wav"),
+    Ding::Held => include_bytes!("../../../assets/sounds/held.wav"),
   }
 }
 

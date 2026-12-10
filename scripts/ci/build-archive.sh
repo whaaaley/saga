@@ -4,7 +4,7 @@ set -euo pipefail
 # Builds both binaries and packs them with every license they carry, since the window embeds Inter and Phosphor's
 # icons, whose licenses must travel with each copy.
 
-cargo build --release --features window
+cargo build --release --workspace
 staging=$(mktemp -d)
 cp target/release/saga target/release/saga-window "$staging/"
 cp LICENSE "$staging/LICENSE"

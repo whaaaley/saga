@@ -190,7 +190,7 @@ pub(crate) fn two_polls(first: Option<Seen>, second: Option<Seen>) -> Notices {
 }
 
 pub(crate) fn bundled(name: &str) -> Vec<u8> {
-  let Ok(bytes) = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sounds").join(name)) else {
+  let Ok(bytes) = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sounds").join(name)) else {
     panic!("assets/sounds/{name} is missing")
   };
   assert!(!bytes.is_empty(), "assets/sounds/{name} is empty");

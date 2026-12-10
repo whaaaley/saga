@@ -1,6 +1,6 @@
 #!/bin/sh
 # The builder `saga advance` starts on an agent_build step: it hands the brief on standard input to one agent, keeping
-# one session per saga run; only claude is held to src/, tests/ and README.md and the two checks, while codex and agy
+# one session per saga run; only claude is held to crates/ and README.md and the two checks, while codex and agy
 # can edit the whole project and run any command, since neither CLI limits paths or commands before it acts.
 # usage: scripts/build --agent claude|codex|agy [--model <model>]
 set -eu
@@ -22,7 +22,7 @@ status=0
 {
   cat
   echo
-  echo "Edit only files under src/ and tests/, and README.md."
+  echo "Edit only files under crates/, and README.md."
   echo "Run each check as exactly scripts/check lint or scripts/check test, alone, with no cd, pipe, redirect or &&, since only those exact commands are allowed."
 } >"$brief"
 
@@ -38,7 +38,7 @@ fi
 
 case "$agent" in
   claude)
-    set -- --permission-mode dontAsk --allowedTools Read Glob Grep 'Edit(src/**)' 'Edit(tests/**)' 'Edit(README.md)' 'Bash(scripts/check lint)' 'Bash(scripts/check test)'
+    set -- --permission-mode dontAsk --allowedTools Read Glob Grep 'Edit(crates/**)' 'Edit(README.md)' 'Bash(scripts/check lint)' 'Bash(scripts/check test)'
     [ -n "$model" ] && set -- "$@" --model "$model"
     if [ -n "$id" ]; then
       claude -p --resume "$id" "$@" <"$brief" || status=$?

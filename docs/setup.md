@@ -21,7 +21,7 @@ Each script keeps its agent's session in `SAGA_REVIEW_DIR` or `SAGA_BUILD_DIR`, 
 
 What each agent CLI enforces on its own differs:
 
-- Claude Code refuses a tool outside the list `scripts/build` passes before it runs, so it edits only `src/`, `tests/` and `README.md`.
+- Claude Code refuses a tool outside the list `scripts/build` passes before it runs, so it edits only `crates/` and `README.md`.
 - Codex in its `workspace-write` sandbox can write anywhere in the project, and in `read-only` it writes nothing.
 - Antigravity limits no paths or commands before acting.
 

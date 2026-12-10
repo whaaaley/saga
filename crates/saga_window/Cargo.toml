@@ -1,0 +1,21 @@
+[package]
+name = "saga_window"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "saga-window"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+libc.workspace = true
+markdown.workspace = true
+saga_format.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

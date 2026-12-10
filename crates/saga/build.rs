@@ -7,11 +7,12 @@ use std::fs;
 use std::path::Path;
 
 fn main() {
-  let root = env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+  let manifest = env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+  let root = Path::new(&manifest).join("../..");
   let mut entries = String::new();
   let mut count = 0;
   for folder in ["chapters", "sagas"] {
-    println!("cargo:rerun-if-changed={}", folder);
+    println!("cargo:rerun-if-changed={}", root.join(folder).display());
     let mut names: Vec<String> = fs::read_dir(Path::new(&root).join(folder))
       .expect("the library folder exists")
       .map(|entry| entry.expect("the library folder lists").file_name().to_string_lossy().into_owned())

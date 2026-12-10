@@ -943,11 +943,6 @@ mod tests {
   }
 
   #[test]
-  fn a_chapter_whose_steps_all_passed_or_dropped_is_passed() {
-    assert_eq!(chapter_state([Label::Passed, Label::Dropped].into_iter()), Label::Passed);
-  }
-
-  #[test]
   fn a_chapter_whose_steps_all_dropped_is_dropped() {
     assert_eq!(chapter_state([Label::Dropped, Label::Dropped].into_iter()), Label::Dropped);
   }

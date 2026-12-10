@@ -40,8 +40,7 @@ mod keybindings;
 mod layout;
 mod list_rows;
 mod parse;
-#[path = "../format/projects.rs"]
-mod projects;
+use saga_format::projects;
 mod sidebar;
 mod sign_off;
 mod sign_off_facts;
@@ -50,8 +49,7 @@ mod sound;
 mod style;
 mod tabs;
 mod toasts;
-#[path = "../format/version.rs"]
-mod version;
+use saga_format::version;
 mod watch;
 
 mod components {
