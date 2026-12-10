@@ -334,14 +334,22 @@ pub(crate) fn pressed_request(project: &Path, command: &[String]) -> Option<File
 // Records a press in the project's press stream once its command has exited, warning on stderr when the line cannot
 // be written.
 pub(crate) fn record_press(project: &Path, filed: Option<&Filed>, command: &[String], run: &crate::parse::Run) {
+  let Some((id, answer)) = pressed(command) else { return };
   let Some(home) = state_home() else { return };
-  let id = command.get(1).map_or("", String::as_str);
-  let answer = command.get(2).map_or("", String::as_str);
   let (tool, kind, title) = filed.map_or(("", "", ""), |filed| (filed.tool.as_str(), filed.kind.as_str(), filed.title.as_str()));
   let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis());
   let line = press_line(millis, [tool, id, kind, title, answer, &press_outcome(run)]);
   if let Err(error) = append_press(&home, project, &line) {
     eprintln!("warning: cannot write the press stream for {}: {}", project.display(), error);
+  }
+}
+
+// The request id and answer a command presses, when it answers a request as `decide <id> <answer>`, so a command that
+// answers none, as the drop closing a complete saga, is no press.
+pub(crate) fn pressed(command: &[String]) -> Option<(&str, &str)> {
+  match command {
+    [verb, id, answer, ..] if verb == "decide" => Some((id, answer)),
+    _ => None,
   }
 }
 
@@ -444,6 +452,20 @@ mod tests {
     };
 
     assert_eq!(dismissal_line(7, &filed), "7\tdecide\tab12\taccept\tt\tdismiss\tdismissed\n");
+  }
+
+  #[test]
+  fn a_decide_command_presses_its_request_with_its_answer() {
+    let command: Vec<String> = ["decide", "ab12", "accept", "--key", "k"].map(String::from).to_vec();
+
+    assert_eq!(pressed(&command), Some(("ab12", "accept")));
+  }
+
+  #[test]
+  fn the_drop_closing_a_complete_saga_is_no_press() {
+    let command: Vec<String> = ["drop", "--reason", "complete", "--run", "4", "demo"].map(String::from).to_vec();
+
+    assert_eq!(pressed(&command), None);
   }
 
   #[test]
