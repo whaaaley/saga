@@ -1,0 +1,15 @@
+version = 1
+name = "Tweak"
+
+[[step]]
+goal = "Make the small change, adding no command, flag or contract, until format and lint pass, the check chapter after it running the tests and coverage"
+# Why: a small change still has to keep every check holding.
+check = { gate = "command_succeed", run = "scripts/check lint" }
+
+[[step]]
+saga = "check"
+
+[[step]]
+goal = "Review the change with the reviewer agent against the project's style guide too, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+# Why: a second reader catches a small change with a side effect the checks miss.
+check = { gate = "agent_review" }

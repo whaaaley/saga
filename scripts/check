@@ -12,11 +12,54 @@ case "${1:-}" in
     cargo test -p saga
     cargo test --workspace
     ;;
+  cov)
+    # Files a test cannot mount, so a line changed there counts for nothing and its choices belong in tested code.
+    glue="crates/saga_window/src/main.rs"
+    report=$(mktemp)
+    trap 'rm -f "$report"' EXIT
+    if ! ran=$(cargo llvm-cov --workspace --lcov --output-path "$report" 2>&1); then
+      if ! command -v cargo >/dev/null || [[ $ran == *"no such command"* ]]; then
+        echo "cargo llvm-cov is not installed: cargo install cargo-llvm-cov" >&2
+        exit 2
+      fi
+      echo "$ran" >&2
+      exit 1
+    fi
+    changed=$(
+      git diff -U0 HEAD -- 'crates/*/src/*.rs' | awk '
+        /^\+\+\+ b\// { file = substr($0, 7) }
+        /^@@/ { split($3, at, ","); count = (at[2] == "") ? 1 : at[2]; for (i = 0; i < count; i++) print file ":" substr(at[1], 2) + i }'
+      git ls-files --others --exclude-standard -- 'crates/*/src/*.rs' | while read -r file; do awk -v file="$file" '{ print file ":" NR }' "$file"; done
+    )
+    root=$(pwd)
+    uncovered=$(
+      awk -v root="$root/" -v glue=" $glue " '
+        FNR == NR { changed[$0] = 1; next }
+        /^SF:/ { file = substr($0, 4); sub("^" root, "", file) }
+        /^DA:/ { split(substr($0, 4), da, ","); key = file ":" da[1]; if (da[2] == 0 && key in changed && index(glue, " " file " ") == 0) print key }' <(echo "$changed") "$report"
+      # The report names every compiled file holding a function body, so a changed file it omits that holds one was
+      # compiled into no test, and each of its changed lines holding code counts as uncovered; a file of declarations
+      # alone, a trait's bodiless methods included, has no code a test could run, so it is never named and never counts.
+      reported=$(sed -n "s|^SF:$root/||p" "$report")
+      while IFS=: read -r file line; do
+        [[ -z $file || " $glue " == *" $file "* ]] && continue
+        grep -qxF "$file" <<<"$reported" && continue
+        sed -e 's|//.*||' -e 's/"\([^"\\]\|\\.\)*"//g' "$file" | tr '\n' ' ' | sed 's/\[[^]]*\]//g' | grep -qE '(^|[^[:alnum:]_])fn[[:space:]][^;{]*\{' || continue
+        text=$(sed -n "${line}p" "$file")
+        [[ $text =~ ^[[:space:]]*(//.*)?$ ]] || echo "$file:$line"
+      done <<<"$changed"
+    )
+    if [[ -n $uncovered ]]; then
+      echo "$uncovered"
+      echo "changed lines no test runs: cover each in a test, or move a choice made in glue into a tested function" >&2
+      exit 1
+    fi
+    ;;
   decisions)
     decide check
     ;;
   *)
-    echo "usage: scripts/check lint|test|decisions" >&2
+    echo "usage: scripts/check lint|test|cov|decisions" >&2
     exit 2
     ;;
 esac
