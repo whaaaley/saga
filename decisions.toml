@@ -58,3 +58,22 @@ The window draws the agent's text and the band's lines as the plain lines they a
 Rich rendering of the agent's text may return later only behind a feature flag, once its design is settled; until then nothing in the window names or parses it.
 It replaces drawing inline code at a ratio of its text.
 '''
+
+[[decision]]
+id = "D-0004"
+title = "No knowledge of external tools"
+files = ["crates/saga/src/**", "crates/saga_format/src/**", "README.md"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "not matches", value = "(?i)\\bparity\\b" },
+  { op = "not matches", value = "(?i)\\bcrush\\b" },
+  { op = "not matches", value = "decide (check|decide)" },
+  { op = "not matches", value = "(?s)request_folder\\(\\)[^\\n]{0,80}\\n?[^\\n]{0,80}\\.parent\\(\\)" },
+]
+body = '''
+saga assumes nothing about which tools a user runs: no code or README text names another tool, and saga reads no other tool's state, requests or decided records, whatever folder they sit in.
+The window runs each tool's own command for a press and records only what it ran, so one press pipeline serves every tool without saga knowing any of them.
+It rejects reading the shared request folder to learn of other tools' presses, which was built and reverted.
+The window crate joins these files once its parity and decided-record reading is removed.
+'''
