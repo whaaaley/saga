@@ -12,7 +12,7 @@ use crate::list_rows::{Header, ListRow};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BACKGROUND, BLUE, CHAPTER_GAP, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, LINE_RATIO, LIT, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LABEL_WIDTH, LINE, LINE_RATIO, LIT, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
@@ -252,7 +252,7 @@ fn header(header: &Header) -> AnyElement {
 
 // The space a chapter heading keeps around its text.
 fn heading_block(text: AnyElement) -> Div {
-  div().px(px(EDGE)).pt(px(CHAPTER_GAP)).pb_1().child(text)
+  div().px(px(EDGE)).pt(px(HEADING_GAP)).pb_1().child(text)
 }
 
 fn header_text(header: &Header, color: Rgba) -> AnyElement {
@@ -335,7 +335,7 @@ mod tests {
 
     let top = text.borrow().map(|bounds| f32::from(bounds.top()));
 
-    assert_eq!(top, Some(CHAPTER_GAP));
+    assert_eq!(top, Some(HEADING_GAP));
   }
 
   fn line(label: StepLabel) -> Step {
