@@ -15,7 +15,7 @@ use crate::components::section_heading;
 use crate::components::shine;
 use crate::list_rows;
 use crate::parse;
-use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, ROUND_GAP, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, FollowMode, FontFeatures, FontWeight, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
 use std::rc::Rc;
 
@@ -79,7 +79,7 @@ fn round_row(round: &Round) -> AnyElement {
   // A round from a log written before saga marked each run's start has no time to show.
   let began = (round.started > 0).then_some(round.started);
   let row = section_heading::section_heading(&round_title(round), None, began, rgb(TEXT), rgb(MUTED));
-  let row = if round.number > 1 { row.pt(px(ROUND_GAP)) } else { row };
+  let row = if round.number > 1 { row.pt(px(HEADING_GAP)) } else { row };
   row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
 
