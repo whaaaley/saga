@@ -93,7 +93,7 @@ fn main() {
     // Linting reads only the saga file, so it skips the layout check too.
     ["lint", saga] => lint::lint(saga),
     ["lint", ..] => Err(String::from(USAGE)),
-    _ => store::refuse_old_layout().and_then(|()| run(words)),
+    _ => run(words),
   };
 
   let code = match outcome {

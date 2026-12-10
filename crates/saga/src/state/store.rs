@@ -6,7 +6,7 @@ use crate::output::texts::NO_SAGA;
 use crate::output::warn;
 use crate::progression::progress;
 use crate::state::history;
-use crate::state::types::{CHECKPOINTS, LOCK_FILE, OLD_STATE, STATE_FOLDER, STATES, State};
+use crate::state::types::{CHECKPOINTS, LOCK_FILE, STATE_FOLDER, STATES, State};
 use crate::trust::sign::Sealed;
 use crate::trust::{request, sign};
 use std::fs;
@@ -61,14 +61,6 @@ pub(crate) fn running_names() -> Result<Vec<String>, String> {
     }
   }
   Ok(names)
-}
-
-// The layout before one state per saga is never read or moved, so a project still holding it stops every command.
-pub(crate) fn refuse_old_layout() -> Result<(), String> {
-  if Path::new(OLD_STATE).exists() {
-    return Err(format!("{} was written by an older saga: delete it and start the saga again", OLD_STATE));
-  }
-  Ok(())
 }
 
 pub(crate) fn state_path(name: &str) -> String {

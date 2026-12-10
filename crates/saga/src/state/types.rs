@@ -4,9 +4,6 @@ pub(crate) const STATE_FOLDER: &str = ".saga";
 
 pub(crate) const STATES: &str = ".saga/state";
 
-// Where one saga ran before a project could run many, moved under its name by the first command that finds it.
-pub(crate) const OLD_STATE: &str = ".saga/state.toml";
-
 pub(crate) const LOCK_FILE: &str = ".saga/lock";
 
 pub(crate) const CHECKPOINTS: &str = ".saga/checkpoints";

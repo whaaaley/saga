@@ -319,6 +319,9 @@ pub(crate) fn tools_config(path: &Path) -> Result<Option<serde_json::Map<String,
 }
 
 // The `saga` object of one read of the tools config, so what is checked and what is used come from the same bytes.
+// Every key the tools config's `saga` object may hold, so any other is refused rather than ignored.
+const SAGA_KEYS: [&str; 4] = ["agent_review", "agent_build", "round_cap", "features"];
+
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
   let text = match read {
     Ok(text) => text,
@@ -330,6 +333,9 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Re
   let Some(config) = config.as_object() else { return Err(unreadable("it is not a JSON object")) };
   let Some(tools) = config.get("saga") else { return Ok(None) };
   let Some(tools) = tools.as_object() else { return Err(unreadable("saga is not an object")) };
+  if let Some(unknown) = tools.keys().find(|key| !SAGA_KEYS.contains(&key.as_str())) {
+    return Err(unreadable(&format!("saga.{} is not a saga setting", unknown)));
+  }
   features::refuse_unknown(path, tools)?;
   Ok(Some(tools.clone()))
 }
@@ -372,9 +378,6 @@ pub(crate) fn refuse_changed_config(state: &State) -> Result<(), String> {
 pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> Result<String, String> {
   let unset = format!("no agent review set: run saga init or add saga.agent_review to {}", path.display());
   let Some(tools) = tools_config_of(path, read)? else { return Err(unset) };
-  if tools.contains_key("reviewer") {
-    return Err(format!("cannot read {}: saga.reviewer is now saga.agent_review", path.display()));
-  }
   let Some(reviewer) = tools.get("agent_review") else { return Err(unset) };
   let Some(reviewer) = reviewer.as_str() else {
     return Err(format!("cannot read {}: saga.agent_review is not a string", path.display()));

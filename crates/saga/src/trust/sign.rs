@@ -73,13 +73,11 @@ pub(crate) fn sealed(kind: Sealed, name: &str, body: &str) -> Result<String, Str
   Ok(format!("{}{}\n{}", SEAL_PREFIX, tag, body))
 }
 
-// A state's body once its seal checks, refusing a state with no seal as written by an older saga and one whose seal
-// fails as changed outside saga.
+// A state's body once its seal checks, refusing one with no seal or a failing one as changed outside saga.
 pub(crate) fn unseal(kind: Sealed, name: &str, bytes: &[u8]) -> Result<String, String> {
-  let older = format!("state for {} was written by an older saga: the user drops it in the window and starts it again", name);
   let changed = format!("state for {} was changed outside saga: the user drops it in the window and starts it again", name);
   let Ok(text) = std::str::from_utf8(bytes) else { return Err(changed) };
-  let Some(rest) = text.strip_prefix(SEAL_PREFIX) else { return Err(older) };
+  let Some(rest) = text.strip_prefix(SEAL_PREFIX) else { return Err(changed) };
   let Some((tag, body)) = rest.split_once('\n') else { return Err(changed) };
   let Some(expected) = (0..tag.len()).step_by(2).map(|at| tag.get(at..at + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok())).collect::<Option<Vec<u8>>>() else {
     return Err(changed);

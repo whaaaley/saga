@@ -1419,8 +1419,6 @@ check = { gate = "agent_review" }
     state
   }
 
-  const OLD_STATE: &str = "saga = \"sagas/plan.toml\"\nrun = 1\nchapter = 1\ncomplete = false\n\n[verdict]\nclean = false\nreason = \"keep\"\n";
-
   #[test]
   fn start_writes_the_state_under_the_saga_name() {
     let project = Project::new();
@@ -2349,22 +2347,6 @@ check = { gate = "agent_review" }
     let run = project.saga(&["start", "sagas/a;b.toml"]);
 
     assert!(run.text.contains("saga advance --saga 'a;b'"), "{}", run.text);
-  }
-
-  #[test]
-  fn an_old_state_file_stops_every_command_naming_what_to_do_and_is_kept() {
-    for command in [vec!["current"], vec!["status"], vec!["list"], vec!["advance"], vec!["start", "plan"]] {
-      let project = Project::new();
-      project.write("sagas/plan.toml", PLANNING);
-      project.write(".saga/state.toml", OLD_STATE);
-
-      let run = project.saga(&command);
-
-      assert_eq!(run.code, 2, "{:?}: {}", command, run.text);
-      assert!(run.text.contains(".saga/state.toml was written by an older saga: delete it and start the saga again"), "{:?}: {}", command, run.text);
-      assert_eq!(project.read(".saga/state.toml"), OLD_STATE);
-      assert!(!project.root.join(".saga/state/plan.toml").exists(), "{:?}", command);
-    }
   }
 
   #[test]
@@ -3305,21 +3287,6 @@ check = { gate = "agent_review" }
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(project.saga(&["current"]).text.contains("goal: Then this\n"));
-  }
-
-  #[test]
-  fn a_state_from_an_older_saga_exits_2_naming_the_drop_and_writing_nothing() {
-    let project = Project::new();
-    project.write("sagas/three.toml", THREE_PASSING);
-    let old = "saga = \"sagas/three.toml\"\nrun = 1\nchapter = 1\ncomplete = false\n";
-    project.write(".saga/state/three.toml", old);
-
-    let run = project.saga(&["current"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("state for three was written by an older saga: the user drops it in the window and starts it again"), "{}", run.text);
-    assert_eq!(project.read(".saga/state/three.toml"), old);
-    assert_eq!(project.read("sagas/three.toml"), THREE_PASSING);
   }
 }
 
@@ -6251,19 +6218,6 @@ mod init {
   }
 
   #[test]
-  fn init_refuses_the_old_reviewer_key_and_changes_nothing() {
-    let project = Project::new();
-    let config = "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }";
-    project.write("tools.config.json", config);
-
-    let run = init_answering(&project, "");
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("cannot read tools.config.json: saga.reviewer is now saga.agent_review"), "{}", run.text);
-    assert_eq!(project.read("tools.config.json"), config);
-  }
-
-  #[test]
   fn an_unanswered_prompt_leaves_an_existing_config_byte_for_byte() {
     for answer in ["\n", ""] {
       let project = Project::new();
@@ -6280,7 +6234,7 @@ mod init {
 
   #[test]
   fn an_unreadable_config_exits_2_after_the_library_and_changes_nothing() {
-    for bad in ["{ not json", "[1, 2]", "{ \"saga\": { \"reviewer\": 1 } }"] {
+    for bad in ["{ not json", "[1, 2]", "{ \"saga\": { \"reviewer\": \"a\", \"agent_review\": \"b\" } }"] {
       let project = Project::new();
       project.write("tools.config.json", bad);
 
@@ -6291,19 +6245,6 @@ mod init {
       assert_eq!(project.read("tools.config.json"), bad);
       assert!(project.root.join("sagas/release.toml").exists(), "{}", bad);
     }
-  }
-
-  #[test]
-  fn both_keys_exit_2_and_change_nothing() {
-    let project = Project::new();
-    let both = "{ \"saga\": { \"reviewer\": \"a\", \"agent_review\": \"b\" } }";
-    project.write("tools.config.json", both);
-
-    let run = init_answering(&project, "");
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("cannot read tools.config.json: saga.reviewer is now saga.agent_review"), "{}", run.text);
-    assert_eq!(project.read("tools.config.json"), both);
   }
 
   #[test]
@@ -8942,17 +8883,6 @@ mod gates {
     fn replying(project: &Project) {
       project.write("scripts/reply", "id=$(sed -n 's/^unlock id: //p')\nsed \"s/{id}/$id/g\" reply.txt\n");
       configure(project, "{ \"saga\": { \"agent_review\": \"sh scripts/reply\" } }");
-    }
-
-    #[test]
-    fn the_old_reviewer_key_is_refused_by_name() {
-      let project = started("reviewed", REVIEWED);
-      configure(&project, "{ \"saga\": { \"reviewer\": \"sh scripts/review\" } }");
-
-      let run = project.saga(&["review"]);
-
-      assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.contains("saga.reviewer is now saga.agent_review"), "{}", run.text);
     }
 
     #[test]
@@ -13504,39 +13434,6 @@ mod gate_router {
     let run = project.saga(&["start", "one"]);
     assert_eq!(run.code, 0, "{}", run.text);
     project
-  }
-
-  #[test]
-  fn a_check_holding_kind_exits_2_naming_the_move_to_gate() {
-    let project = Project::new();
-    project.write("sagas/one.toml", &one_step(r#"{ kind = "command", run = "true" }"#));
-
-    let run = project.saga(&["start", "one"]);
-
-    assert_eq!(run.code, 2);
-    assert!(run.text.contains("sagas/one.toml: kind is now gate: write check = { gate = \"<name>\", ... }"), "{}", run.text);
-  }
-
-  #[test]
-  fn a_check_holding_kind_written_after_start_exits_2_at_any_command() {
-    let project = started(r#"{ gate = "command_succeed", run = "true" }"#);
-    project.write("sagas/one.toml", &one_step(r#"{ kind = "command", run = "true" }"#));
-
-    let run = project.saga(&["current"]);
-
-    assert_eq!(run.code, 2);
-    assert!(run.text.contains("kind is now gate"), "{}", run.text);
-  }
-
-  #[test]
-  fn a_check_holding_expect_exits_2_naming_the_move_to_a_negated_run() {
-    let project = Project::new();
-    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "false", expect = "fail" }"#));
-
-    let run = project.saga(&["start", "one"]);
-
-    assert_eq!(run.code, 2);
-    assert!(run.text.contains("sagas/one.toml: expect is gone: write ! in run for a check that wants a failure"), "{}", run.text);
   }
 
   #[test]
