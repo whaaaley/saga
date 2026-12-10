@@ -67,6 +67,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, conte
   let target = target_of(&saga, &state);
   let state_step = state.at + 1;
   let place = progress::place_of(&saga, state.at);
+  let round = state.rejected + 1;
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
   let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None, false)?;
   drop(guard);
@@ -75,7 +76,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, conte
     Some(prepared) => build::build_then_check(prepared, &name, &id, launched, &working.check)?,
     None if !matches!(working.check, Check::Command { .. } | Check::Build { .. }) => check::run_runner(launched, &working.check, &Log::none()),
     None => {
-      let log = Log::begin(&name, "check", state_step, &working.goal, None, None, place);
+      let log = Log::begin(&name, "check", state_step, &working.goal, None, None, place.map(|(entry, inner)| (entry, inner, round)));
       let answer = check::run_runner(launched, &working.check, &log);
       log.end(match &answer {
         Answer::Approve => "check passed",

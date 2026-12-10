@@ -11344,7 +11344,7 @@ mod token_counts {
   }
 
   #[test]
-  fn every_round_of_a_step_adds_its_reported_tokens() {
+  fn each_round_of_a_step_keeps_its_own_tokens() {
     let project = reviewing();
     project.write(".during", "echo 'tokens: 1000 20000'; echo 'tokens: 500 0'");
     project.review("reject\n1. a.rs:1 is wrong");
@@ -11354,7 +11354,32 @@ mod token_counts {
     project.review("approve");
 
     let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
-    assert_eq!(run.text, "2 4000 100000\n");
+    assert_eq!(run.text, "2 1 1500 20000\n2 2 2500 80000\n");
+  }
+
+  #[test]
+  fn a_follow_up_adds_its_tokens_to_the_round_it_follows() {
+    let project = reviewing();
+    let script = "if [ -e brief.txt ]; then cat > followup.txt; echo 'tokens: 5 50'; id=$(sed -n 's/^unlock id: //p' followup.txt); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; else cat > brief.txt; echo 'tokens: 10 100'; echo thinking; fi\n";
+    project.write("scripts/forgetful", script);
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/forgetful\" } }");
+    project.accept_yes(&[]);
+
+    assert_eq!(project.saga(&["review"]).code, 0);
+
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 15 150\n");
+  }
+
+  #[test]
+  fn a_round_after_one_that_reported_no_tokens_keeps_its_own_number() {
+    let project = reviewing();
+    project.review("reject\n1. a.rs:1 is wrong");
+    project.saga(&["resolve", "1"]);
+    project.write(".during", "echo 'tokens: 7 70'");
+
+    project.review("approve");
+
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 2 7 70\n");
   }
 
   #[test]
@@ -11383,7 +11408,7 @@ mod token_counts {
     project.review("approve");
 
     let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
-    assert_eq!(run.text, "1 30 40\n2 1 2\n");
+    assert_eq!(run.text, "1 1 30 40\n2 1 1 2\n");
   }
 
   #[test]
@@ -11398,7 +11423,7 @@ mod token_counts {
     let added = project.saga(&["add", "--before", "1", "{ goal = \"Write zero\", check = { gate = \"file_exists\", path = \"zero\" } }"]);
 
     assert_eq!(added.code, 0, "{}", added.text);
-    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 8 9\n");
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 8 9\n");
   }
 
   #[test]
@@ -11413,7 +11438,7 @@ mod token_counts {
 
     project.review("approve");
 
-    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "1 4 5\n", "{}", project.read("added.txt"));
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "1 1 4 5\n", "{}", project.read("added.txt"));
   }
 
   #[test]
@@ -13246,7 +13271,7 @@ mod building {
 
     project.saga(&["advance"]);
 
-    assert_eq!(project.saga(&["status", "--saga", "built", "--tokens"]).text, "1 600 7000\n");
+    assert_eq!(project.saga(&["status", "--saga", "built", "--tokens"]).text, "1 1 600 7000\n");
   }
 
   #[test]
