@@ -1,4 +1,3 @@
-use crate::socket::PARITY;
 use crate::{projects, socket};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,8 +24,8 @@ pub(crate) enum Heard {
   Overflow,
 }
 
-// Every change a project's reads depend on: its own folders, its requests and decided folders under the state home, and
-// each input its sagas read.
+// Every change a project's reads depend on: its own folders, its requests under the state home, and each input its
+// sagas read.
 // Every tool's request folder is watched, and the folder holding them all, so a tool filing its first request wakes the
 // read that then watches its folder too.
 pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -> Vec<Wanted> {
@@ -38,7 +37,7 @@ pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -
       entries
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|tool| socket::plain_tool(tool) && tool != "saga" && tool != PARITY)
+        .filter(|tool| socket::plain_tool(tool) && tool != "saga")
         .collect()
     })
     .unwrap_or_default();
@@ -50,9 +49,6 @@ pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -
     folder(project.join(".saga/agents")),
     folder(unlock.clone()),
     folder(socket::request_folder(home, project, "saga")),
-    folder(socket::request_folder(home, project, "parity")),
-    folder(home.join("saga").join(relative).join("decided")),
-    folder(home.join("parity").join(relative).join("decided")),
   ];
   for tool in tools {
     found.push(folder(unlock.join(tool)));
@@ -402,7 +398,7 @@ mod tests {
   }
 
   #[test]
-  fn a_project_watches_its_folders_requests_decided_records_and_inputs() {
+  fn a_project_watches_its_folders_requests_and_inputs() {
     let found = project_watches(Path::new("/home/state"), Path::new("/work/demo"), &[PathBuf::from("/work/demo/sagas/plan.toml")]);
 
     let expected = vec![
@@ -412,9 +408,6 @@ mod tests {
       wanted("/work/demo/.saga/agents", None),
       wanted("/home/state/saga/unlock/work/demo", None),
       wanted("/home/state/saga/unlock/work/demo/saga", None),
-      wanted("/home/state/saga/unlock/work/demo/parity", None),
-      wanted("/home/state/saga/work/demo/decided", None),
-      wanted("/home/state/parity/work/demo/decided", None),
       wanted("/work/demo/sagas", Some("plan.toml")),
     ];
     assert_eq!(found, expected);
@@ -424,14 +417,14 @@ mod tests {
   fn a_project_watches_every_other_tools_request_folder_it_finds() {
     let scratch = Scratch::new("tools");
     let unlock = scratch.0.join("saga/unlock/work/demo");
-    for tool in ["crush", "saga", "Not A Tool"] {
+    for tool in ["crush", "parity", "saga", "Not A Tool"] {
       fs::create_dir_all(unlock.join(tool)).unwrap();
     }
 
     let found = project_watches(&scratch.0, Path::new("/work/demo"), &[]);
 
     let tools: Vec<&Wanted> = found.iter().filter(|want| want.folder.starts_with(&unlock) && want.folder != unlock).collect();
-    let expected = [unlock.join("saga"), unlock.join("parity"), unlock.join("crush")].map(|folder| Wanted { folder, name: None });
+    let expected = [unlock.join("saga"), unlock.join("crush"), unlock.join("parity")].map(|folder| Wanted { folder, name: None });
     assert_eq!(tools, expected.iter().collect::<Vec<_>>());
   }
 

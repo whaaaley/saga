@@ -931,14 +931,22 @@ mod tests {
   }
 
   #[test]
-  fn a_registered_project_with_no_started_saga_left_is_skipped() {
+  fn a_registered_project_with_no_started_saga_left_is_still_watched_for_its_requests() {
     let folder = fixtures::socket_folder("finished");
     let dropped = folder.join("dropped");
     std::fs::create_dir_all(dropped.join(".saga/state")).unwrap();
-    let gone = folder.join("gone");
 
-    let found = socket::watched(&[], vec![dropped, gone]);
+    let found = socket::watched(&[], vec![dropped.clone()]);
     let _ = std::fs::remove_dir_all(&folder);
+
+    assert_eq!(found, vec![dropped]);
+  }
+
+  #[test]
+  fn a_registered_project_whose_folder_is_gone_is_skipped() {
+    let folder = fixtures::socket_folder("gone");
+
+    let found = socket::watched(&[], vec![folder.join("gone")]);
 
     assert!(found.is_empty(), "{:?}", found);
   }

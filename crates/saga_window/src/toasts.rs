@@ -1,4 +1,3 @@
-use crate::detection::Decided;
 use crate::sound::{Notices, ProjectPoll};
 use crate::tabs;
 use crate::tabs::{Lifecycle, SagaTab};
@@ -13,7 +12,6 @@ pub(crate) const TOAST_TOP: f32 = 104.;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum ToastKind {
-  Outside,
   Failed,
   Waiting,
   ChapterDone,
@@ -27,16 +25,6 @@ pub(crate) struct Toast {
   pub(crate) body: String,
   // The saga an activity toast is about, so two sagas whose names read alike keep a toast each.
   pub(crate) about: Option<SagaTab>,
-}
-
-// The toast for a decided record no press of this window made.
-pub(crate) fn outside_toast(record: &Decided) -> Toast {
-  Toast {
-    kind: ToastKind::Outside,
-    title: String::from("Decided outside the window"),
-    body: format!("{}, {}: {} on {} was written without a window press", record.tool, tabs::tab_name(&record.project), record.answer, record.id),
-    about: None,
-  }
 }
 
 // The toast for a press whose command failed, naming what was pressed and the command's error.
@@ -305,22 +293,6 @@ mod tests {
   }
 
   #[test]
-  fn a_record_not_from_the_window_names_its_tool_project_answer_and_id() {
-    let record = Decided {
-      project: PathBuf::from("/work/viewport"),
-      tool: String::from("parity"),
-      id: String::from("ada1970b"),
-      answer: String::from("accept"),
-      window: String::new(),
-    };
-
-    let toast = outside_toast(&record);
-
-    assert_eq!(toast.title, "Decided outside the window");
-    assert_eq!(toast.body, "parity, viewport: accept on ada1970b was written without a window press");
-  }
-
-  #[test]
   fn a_failed_press_names_its_label_tool_project_and_error() {
     let toast = failed_toast("Drop", "saga", Path::new("/work/crush"), "no saga named crush-0-2 is started");
 
@@ -408,10 +380,10 @@ mod tests {
   }
 
   #[test]
-  fn failed_outside_and_waiting_toasts_fade_at_toast_fade() {
+  fn failed_and_waiting_toasts_fade_at_toast_fade() {
     let mut toasts = Toasts::default();
     let shown = Instant::now();
-    for kind in [ToastKind::Failed, ToastKind::Outside, ToastKind::Waiting] {
+    for kind in [ToastKind::Failed, ToastKind::Waiting] {
       toasts.push(of_kind(kind), shown);
     }
 
@@ -419,7 +391,7 @@ mod tests {
     let before_fade = toasts.showing.len();
     toasts.expire(shown + TOAST_FADE);
 
-    assert_eq!((before_fade, toasts.showing.len()), (3, 0));
+    assert_eq!((before_fade, toasts.showing.len()), (2, 0));
   }
 
   #[test]
@@ -434,7 +406,7 @@ mod tests {
 
   #[test]
   fn a_click_on_any_other_toast_jumps_nowhere() {
-    for kind in [ToastKind::Outside, ToastKind::Failed, ToastKind::ChapterDone, ToastKind::SagaComplete] {
+    for kind in [ToastKind::Failed, ToastKind::ChapterDone, ToastKind::SagaComplete] {
       let toast = Toast { about: Some(tab("ship")), ..of_kind(kind) };
 
       assert_eq!(jump_target(&toast), None);

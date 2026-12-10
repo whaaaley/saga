@@ -223,19 +223,10 @@ pub(crate) fn run_batch<T>(batch: &[T], mut press: impl FnMut(&T) -> bool) -> us
   batch.iter().take_while(|item| press(item)).count()
 }
 
-// Each press of a batch as it runs: its request, its command with that request's own key, and the window code issued for
-// that request alone, or none when any request's key cannot be read, so no batch runs part-keyed.
-pub(crate) fn batch_presses(home: &Path, project: &Path, batch: &[Filed], accept: bool, detection: &mut crate::detection::Detection) -> Option<Vec<(Filed, Vec<String>, String)>> {
-  let mut keyed = Vec::new();
-  for filed in batch {
-    keyed.push((filed, with_key_under(home, project, &filed.tool, decide_command(filed, accept))?));
-  }
-  let mut presses = Vec::new();
-  for (filed, command) in keyed {
-    let code = format!("{}\n", detection.issue(&filed.tool, &filed.id));
-    presses.push((filed.clone(), command, code));
-  }
-  Some(presses)
+// Each press of a batch as it runs: its request and its command with that request's own key, or none when any request's
+// key cannot be read, so no batch runs part-keyed.
+pub(crate) fn batch_presses(home: &Path, project: &Path, batch: &[Filed], accept: bool) -> Option<Vec<(Filed, Vec<String>)>> {
+  batch.iter().map(|filed| Some((filed.clone(), with_key_under(home, project, &filed.tool, decide_command(filed, accept))?))).collect()
 }
 
 // The strip's rows: every other tool's request in every watched project, then saga's drop request of each saga with no
@@ -279,9 +270,6 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) 
 fn started(project: &Path, saga: &str) -> bool {
   project.join(".saga/state").join(format!("{}.toml", saga)).exists()
 }
-
-// parity files its requests in saga's unlock folder but keeps its decided records in its own state folder.
-pub(crate) const PARITY: &str = "parity";
 
 // The folder `tool` files a project's requests in.
 pub(crate) fn request_folder(home: &Path, project: &Path, tool: &str) -> PathBuf {
@@ -377,9 +365,10 @@ pub(crate) fn with_key_under(home: &Path, project: &Path, tool: &str, command: V
   Some(keyed)
 }
 
-// The projects to watch: every one given or sent, then each registered one holding a started saga, once.
+// The projects to watch: every one given or sent, then each registered one still on disk, once, so a registered project
+// with no started saga still shows its requests and a saga started there later.
 pub(crate) fn watched(given: &[PathBuf], registered: Vec<PathBuf>) -> Vec<PathBuf> {
-  with_requested(given, registered.into_iter().filter(|project| !given.contains(project) && holds_started_saga(project)).collect())
+  with_requested(given, registered.into_iter().filter(|project| !given.contains(project) && project.is_dir()).collect())
 }
 
 // Whether any saga started in a project declares the current version, so a project holding only sagas written for
@@ -391,11 +380,6 @@ pub(crate) fn holds_current_saga(project: &Path) -> bool {
     let started = path.extension().is_some_and(|extension| extension == "toml");
     started && path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|name| version::declares_current_version(project, name))
   })
-}
-
-pub(crate) fn holds_started_saga(project: &Path) -> bool {
-  let Ok(entries) = fs::read_dir(project.join(".saga/state")) else { return false };
-  entries.flatten().any(|entry| entry.path().extension().is_some_and(|extension| extension == "toml"))
 }
 
 // Hands each request the socket receives to the window, reading each under a bound so a stuck sender never stops the rest.
@@ -708,7 +692,7 @@ mod tests {
   }
 
   #[test]
-  fn each_press_of_a_batch_carries_its_own_requests_key_and_window_code() {
+  fn each_press_of_a_batch_carries_its_own_requests_key() {
     let home = fixtures::socket_folder("batch-keys");
     let folder = home.join("saga/unlock/work/demo/decide");
     std::fs::create_dir_all(&folder).unwrap();
@@ -716,25 +700,14 @@ mod tests {
       std::fs::write(folder.join(format!("{}.key", id)), format!("{}\n", key)).unwrap();
     }
     let batch = vec![numbered("decide", "changed", "a1"), numbered("decide", "changed", "a2")];
-    let mut detection = crate::detection::Detection::default();
 
-    let presses = batch_presses(&home, Path::new("/work/demo"), &batch, true, &mut detection);
+    let presses = batch_presses(&home, Path::new("/work/demo"), &batch, true);
     let _ = std::fs::remove_dir_all(&home);
 
     let presses = presses.expect("every key is readable");
-    let commands: Vec<Vec<String>> = presses.iter().map(|(_, command, _)| command.clone()).collect();
+    let commands: Vec<Vec<String>> = presses.iter().map(|(_, command)| command.clone()).collect();
     let keyed = |id: &str, key: &str| ["decide", id, "accept", "--key", key].map(String::from).to_vec();
     assert_eq!(commands, vec![keyed("a1", "11"), keyed("a2", "22")]);
-    let decided = |id: &str, code: &str| crate::detection::Decided {
-      project: PathBuf::from("/work/demo"),
-      tool: String::from("decide"),
-      id: String::from(id),
-      answer: String::from("accept"),
-      window: String::from(code.trim()),
-    };
-    let records: Vec<crate::detection::Decided> = presses.iter().map(|(filed, _, code)| decided(&filed.id, code)).collect();
-    assert!(detection.review(&records).is_empty(), "each code vouches for its own request");
-    assert_ne!(presses[0].2, presses[1].2);
   }
 
   #[test]
