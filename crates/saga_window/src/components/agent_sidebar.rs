@@ -36,6 +36,8 @@ pub struct SidebarInput<'a> {
   pub time: Option<String>,
   // The line a selected step with no kept run shows in place of the log.
   pub none_kept: Option<String>,
+  // The pill gliding the log to its newest line, shown while the log is scrolled up from it.
+  pub latest: Option<AnyElement>,
   // The list's gradient height, which the log's gradient takes so both are the same height.
   pub fade: f32,
 }
@@ -297,6 +299,16 @@ impl SidebarLog {
     self.lines = lines.to_vec();
     self.entries = Rc::new(entries);
   }
+
+  // Whether the view sits at the newest line, where the Latest pill goes.
+  pub(crate) fn at_latest(&self) -> bool {
+    self.scroll.overflow() - self.scroll.scrolled() < 1.
+  }
+
+  // Where the view sits at the newest line, the place the Latest pill glides to.
+  pub(crate) fn latest(&self) -> f32 {
+    self.scroll.overflow()
+  }
 }
 
 // The log's entries in the sidebar, each drawn by `draw`.
@@ -346,7 +358,7 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
     .text_color(rgb(MUTED))
     .child(shine::shine(agent_output::footer(run), rgb(MUTED), run.running));
   // The log shrinks below its content's height, so long output scrolls rather than running under the footer.
-  let log = div().flex_1().min_h(px(0.)).child(log_list(log, input.fade, draw));
+  let log = div().relative().flex_1().min_h(px(0.)).child(log_list(log, input.fade, draw)).children(input.latest);
   let shown = sidebar.child(head).children(failure).child(log).child(footer);
   shown.into_any_element()
 }
@@ -496,6 +508,38 @@ mod tests {
 
     let scroll = log.borrow().scroll.clone();
     assert!(scroll.overflow() - scroll.scrolled() < 1., "{} of {}", scroll.scrolled(), scroll.overflow());
+  }
+
+  #[gpui::test]
+  fn a_log_scrolled_up_is_not_at_its_latest_line_and_one_at_its_foot_is(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&numbered(200));
+    draw_log(cx, &log);
+    let at_foot = log.borrow().at_latest();
+    log.borrow().scroll.jump(360.);
+    draw_log(cx, &log);
+
+    assert_eq!((at_foot, log.borrow().at_latest()), (true, false));
+  }
+
+  #[gpui::test]
+  fn moving_to_latest_returns_to_the_newest_line_and_follows_new_ones(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&numbered(200));
+    draw_log(cx, &log);
+    log.borrow().scroll.jump(360.);
+    draw_log(cx, &log);
+
+    let latest = log.borrow().latest();
+    log.borrow().scroll.jump(latest);
+    draw_log(cx, &log);
+    let returned = log.borrow().at_latest();
+    log.borrow_mut().sync(&numbered(260));
+    draw_log(cx, &log);
+
+    assert_eq!((returned, log.borrow().at_latest()), (true, true));
   }
 
   #[gpui::test]
