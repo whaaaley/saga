@@ -1,5 +1,8 @@
 version = 2
+unclaimed = []
 ignore = [".git/**", ".saga/**", "target/**", "PLAN.md", "TODO.md"]
+
+[keys]
 
 [[decision]]
 id = "D-0001"
