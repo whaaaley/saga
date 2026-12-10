@@ -12,17 +12,19 @@ use crate::components::fade::Fill;
 use crate::components::markdown;
 use crate::components::markdown::{Block, Part, Span, Style};
 use crate::components::scroll::Scroll;
+use crate::components::section_heading;
 use crate::components::shine;
 use crate::parse;
-use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, ROUND_GAP, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, rgb};
+
+// The space a round's row keeps below it, before whatever the round printed first.
+const ROUND_FOOT: f32 = 8.;
 
 const MONO_SIZE: f32 = 12.;
 const SMALL_SIZE: f32 = 11.;
 // A monospace character's width as a share of its size, for the diff's one-character sign column.
 const MONO_ADVANCE: f32 = 0.6;
-// The space above every round after the first, wider than the lines within a round.
-const ROUND_GAP: f32 = 28.;
 
 pub struct SidebarInput<'a> {
   pub run: Option<&'a AgentRun>,
@@ -63,37 +65,39 @@ fn printed_line(line: String, quiet: u32) -> AnyElement {
   div().whitespace_normal().text_color(rgb(color)).child(line).into_any_element()
 }
 
-// A round's opening row: its number, a rule across the sidebar and when it started, further below a round before it.
+fn round_title(round: &Round) -> String {
+  if round.agent.as_deref() == Some("check") { String::from("CHECK") } else { format!("ROUND {}", round.number) }
+}
+
+// A round's opening row, the chapter heading's component at the sidebar's size, further below a round before it.
 fn round_row(round: &Round) -> AnyElement {
-  let named = if round.agent.as_deref() == Some("check") { String::from("Check") } else { format!("Round {}", round.number) };
-  let label = div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(named);
-  // The rule sits 1px above the box's middle, level with the label's capitals rather than its descenders.
-  let rule = div().w_full().h(px(1.)).bg(rgb(LINE));
-  let rule = div().flex_1().flex().flex_col().pb(px(2.)).child(rule);
   // A round from a log written before saga marked each run's start has no time to show.
-  let time = (round.started > 0).then(|| div().flex_none().text_color(rgb(MUTED)).child(agent_output::clock(round.started)));
-  let row = div()
-    .flex()
-    .items_center()
-    .text_size(px(MONO_SIZE))
-    .child(div().pr(px(10.)).child(label))
-    .child(rule)
-    .children(time.map(|time| div().pl(px(10.)).child(time)));
+  let began = (round.started > 0).then_some(round.started);
+  let row = section_heading::section_heading(&round_title(round), began, MONO_SIZE, rgb(TEXT), rgb(MUTED));
   let row = if round.number > 1 { row.pt(px(ROUND_GAP)) } else { row };
-  row.px(px(EDGE)).into_any_element()
+  row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
 
 // A band of consecutive commands, edge to edge, each after a `$` with its further lines under it and a failure's exit.
 // The log's elements as they are drawn, top to bottom: bands, code blocks, diffs and results flush against each other,
-// and each run of the agent's text padded 8px above and below inside its own wrapper, which spaces it from the bands around it.
+// and each run of the agent's text padded 8px above and below inside its own wrapper, which spaces it from the bands around it,
+// except right under a round's row, whose own foot spaces it.
 #[derive(Default)]
 struct Log {
   items: Vec<AnyElement>,
+  // Whether the last item is a round's row, whose own foot already spaces what follows it.
+  after_round: bool,
 }
 
 impl Log {
   fn push(&mut self, item: AnyElement) {
     self.items.push(item);
+    self.after_round = false;
+  }
+
+  fn round(&mut self, row: AnyElement) {
+    self.push(row);
+    self.after_round = true;
   }
 
   fn band(&mut self, band: AnyElement) {
@@ -102,7 +106,8 @@ impl Log {
 
   fn text(&mut self, blocks: Vec<AnyElement>) {
     if !blocks.is_empty() {
-      self.push(div().py_2().flex().flex_col().children(blocks).into_any_element());
+      let shown = if self.after_round { div().pb_2() } else { div().py_2() };
+      self.push(shown.flex().flex_col().children(blocks).into_any_element());
     }
   }
 }
@@ -225,7 +230,7 @@ fn agent_text(text: Vec<String>, into: &mut Log) {
 
 // One round as the sidebar draws it.
 fn round_view(round: Round, into: &mut Log) {
-  into.push(round_row(&round));
+  into.round(round_row(&round));
   let mut text: Vec<String> = Vec::new();
   for item in &round.items {
     match item {
@@ -312,4 +317,74 @@ pub fn agent_sidebar(input: SidebarInput, scroll: &Scroll) -> AnyElement {
   let log = scroll.area("agent-output", div().size_full().child(printed)).flex_1().min_h(px(0.));
   let shown = sidebar.child(head).children(failure).child(log).child(footer);
   shown.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use gpui::{AppContext, Bounds, Context, Pixels, Render, Window, canvas, point, size};
+  use std::cell::RefCell;
+  use std::rc::Rc;
+
+  type Seen = Rc<RefCell<Option<Bounds<Pixels>>>>;
+
+  fn marker(seen: Seen) -> AnyElement {
+    div().h(px(10.)).child(canvas(move |bounds, _, _| *seen.borrow_mut() = Some(bounds), |_, _, _, _| {}).size_full()).into_any_element()
+  }
+
+  // Where `after` puts a marker drawn right under round 2's row.
+  fn under_round(cx: &mut gpui::TestAppContext, after: fn(&mut Log, AnyElement)) -> Option<f32> {
+    let cx = cx.add_empty_window();
+    let seen: Seen = Rc::new(RefCell::new(None));
+    struct Shown(Seen, fn(&mut Log, AnyElement));
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let round = Round {
+          number: 2,
+          agent: None,
+          started: 0,
+          ended: None,
+          tokens: None,
+          items: Vec::new(),
+          result: Vec::new(),
+        };
+        let mut log = Log::default();
+        log.round(round_row(&round));
+        (self.1)(&mut log, marker(self.0.clone()));
+        div().flex().flex_col().text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO)).children(log.items)
+      }
+    }
+    let view = seen.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, cx| cx.new(|_| Shown(view, after)).into_any_element());
+    seen.borrow().map(|bounds| f32::from(bounds.top()))
+  }
+
+  fn round(number: usize, agent: Option<&str>) -> Round {
+    Round {
+      number,
+      agent: agent.map(String::from),
+      started: 0,
+      ended: None,
+      tokens: None,
+      items: Vec::new(),
+      result: Vec::new(),
+    }
+  }
+
+  #[test]
+  fn a_round_is_titled_in_capitals_as_a_chapter_is() {
+    assert_eq!(round_title(&round(2, Some("reviewer"))), "ROUND 2");
+    assert_eq!(round_title(&round(3, Some("check"))), "CHECK");
+  }
+
+  #[gpui::test]
+  fn a_round_rows_own_padding_spaces_it_from_what_follows_so_text_and_a_band_sit_alike(cx: &mut gpui::TestAppContext) {
+    let text = under_round(cx, |log, marker| log.text(vec![marker]));
+    let band = under_round(cx, |log, marker| log.band(marker));
+
+    assert_eq!(text, band);
+    // Layout rounds the row's line to the pixel grid, so the gap is checked to within a pixel.
+    let foot = band.map(|top| top - ROUND_GAP - MONO_SIZE * LINE_RATIO);
+    assert!(foot.is_some_and(|foot| (foot - ROUND_FOOT).abs() < 1.), "{:?}", foot);
+  }
 }

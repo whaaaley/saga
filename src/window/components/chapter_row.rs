@@ -3,6 +3,7 @@
 
 use crate::components::fade;
 use crate::components::fade::Fill;
+use crate::components::section_heading;
 use crate::components::shine;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
@@ -11,7 +12,7 @@ use crate::list_rows::{Header, ListRow};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, CHAPTER_GAP, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LABEL_WIDTH, LINE, LINE_RATIO, MARK_COLUMN, MARK_SIZE, MUTED, NUMBER_WIDTH, RED, TEXT};
 use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
@@ -227,7 +228,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   inset.flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
-// A chapter's header above its steps: `CHAPTER <n>` in small caps over its label, which wraps, both colored as its
+// A chapter's header above its steps: the shared heading over its label, which wraps, both colored as its
 // steps are.
 fn header(header: &Header) -> AnyElement {
   let color = match header.state {
@@ -236,10 +237,18 @@ fn header(header: &Header) -> AnyElement {
     _ => rgb(MUTED),
   };
   let shown = if header.state == Label::Dropped { DROPPED_OPACITY } else { 1. };
-  let kicker = div().text_size(px(SMALL_TEXT)).font_weight(FontWeight::SEMIBOLD).child(format!("CHAPTER {}", header.number));
+  heading_block(header_text(header, color)).text_color(color).opacity(shown).into_any_element()
+}
+
+// The space a chapter heading keeps around its text.
+fn heading_block(text: AnyElement) -> Div {
+  div().px(px(EDGE)).pt(px(CHAPTER_GAP)).pb_1().child(text)
+}
+
+fn header_text(header: &Header, color: Rgba) -> AnyElement {
+  let kicker = section_heading::section_heading(&format!("Chapter {}", header.number), header.began, SMALL_TEXT, color, rgb(MUTED));
   let label = div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(header.label.clone());
-  let block = div().flex().flex_col().gap_1().px(px(EDGE)).pt_6().pb_1().text_color(color).opacity(shown);
-  block.child(kicker).child(label).into_any_element()
+  div().flex().flex_col().gap_1().child(kicker).child(label).into_any_element()
 }
 
 // One item of the list: a step's own row, the sign-off buttons under it, or one line under it.
@@ -286,6 +295,29 @@ mod tests {
 
   use crate::list_rows::Header;
   use crate::parse::StepLabel;
+  use gpui::{AppContext, Bounds, Context, Pixels, Render, Window, canvas, point, size};
+  use std::cell::RefCell;
+  use std::rc::Rc;
+
+  #[gpui::test]
+  fn a_chapter_heading_sits_twice_a_sidebar_rounds_gap_below_the_row_above_it(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let text: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
+    struct Shown(Rc<RefCell<Option<Bounds<Pixels>>>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let text = self.0.clone();
+        let marker = div().h(px(10.)).child(canvas(move |bounds, _, _| *text.borrow_mut() = Some(bounds), |_, _, _, _| {}).size_full());
+        div().flex().flex_col().child(heading_block(marker.into_any_element()))
+      }
+    }
+    let view = text.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(600.), px(2_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
+
+    let top = text.borrow().map(|bounds| f32::from(bounds.top()));
+
+    assert_eq!(top, Some(CHAPTER_GAP));
+  }
 
   fn line(label: StepLabel) -> Step {
     Step { label, goal: String::from("needs") }
@@ -297,6 +329,7 @@ mod tests {
       number: 1,
       label: String::from("Release"),
       state: Label::Locked,
+      began: None,
     });
 
     assert_eq!(content_inset(&ListRow::Need(line(StepLabel::Round)), true), content_inset(&header, true));

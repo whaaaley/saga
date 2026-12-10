@@ -26,6 +26,8 @@ pub(crate) struct Header {
   pub(crate) number: usize,
   pub(crate) label: String,
   pub(crate) state: Label,
+  // When the chapter's first step became active, in epoch milliseconds, none before it has.
+  pub(crate) began: Option<u64>,
 }
 
 // The item holding step `number`'s own buttons, which sit below its row as an item of their own.
@@ -125,6 +127,7 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
         number: *number,
         label: label.clone(),
         state: state.clone(),
+        began: None,
       };
       rows.push(ListRow::Header(header));
       rows.extend(need_rows(chapters, &chapter.needs).into_iter().map(ListRow::Need));
@@ -274,7 +277,7 @@ mod tests {
 
   fn header(line: &ChapterLine) -> ListRow {
     let Some((number, label, state)) = line.group.clone() else { panic!("ungrouped fixture") };
-    ListRow::Header(Header { number, label, state })
+    ListRow::Header(Header { number, label, state, began: None })
   }
 
   fn need(label: StepLabel, goal: &str) -> ListRow {

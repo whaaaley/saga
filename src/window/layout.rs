@@ -1,6 +1,7 @@
 use crate::components::scroll::FADE_SHARE;
 use crate::tabs::{Listed, SagaTab};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -134,6 +135,28 @@ pub(crate) fn last_event(history: &str) -> Option<(u64, String)> {
   Some((time, String::from(fields.next()?)))
 }
 
+// When each step of the current run passed, the run being the last line's, read once per history read.
+pub(crate) fn step_passes(history: &str) -> HashMap<usize, u64> {
+  let mut passes = HashMap::new();
+  let mut lines = history.lines().rev().filter(|line| !line.is_empty()).map(|line| line.splitn(4, ' ').collect::<Vec<_>>()).peekable();
+  let Some(run) = lines.peek().and_then(|fields| fields.first().copied()) else { return passes };
+  for fields in lines.take_while(|fields| fields.first() == Some(&run)) {
+    let [_, _, time, event] = fields[..] else { continue };
+    let Some(step) = event.strip_prefix("Step ").and_then(|rest| rest.split_once(" passed:")).and_then(|(step, _)| step.parse().ok()) else {
+      continue;
+    };
+    let Ok(time) = time.parse() else { continue };
+    passes.entry(step).or_insert(time);
+  }
+  passes
+}
+
+// When the chapter whose first step is `first` began: when the step before it passed, none for the first chapter or
+// one not reached yet.
+pub(crate) fn chapter_began(passes: &HashMap<usize, u64>, first: usize) -> Option<u64> {
+  passes.get(&first.checked_sub(1)?).copied()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -145,6 +168,35 @@ mod tests {
     let history = "7 1 100 Chapter 1 passed: Write it\n7 2 200 Saga complete\n";
 
     assert_eq!(last_event(history), Some((200, String::from("Saga complete"))));
+  }
+
+  #[test]
+  fn a_chapter_begins_when_the_step_before_its_first_passes() {
+    let history = "7 1 100 Step 1 passed: One\n7 2 200 Step 2 passed: Two\n7 3 300 Chapter 1 passed: First\n";
+
+    assert_eq!(chapter_began(&step_passes(history), 3), Some(200));
+  }
+
+  #[test]
+  fn the_first_chapter_and_one_not_reached_have_no_time() {
+    let history = "7 1 100 Step 1 passed: One\n";
+
+    assert_eq!(chapter_began(&step_passes(history), 1), None);
+    assert_eq!(chapter_began(&step_passes(history), 5), None);
+  }
+
+  #[test]
+  fn a_step_passed_again_in_a_later_run_gives_the_later_time() {
+    let history = "6 4 100 Step 2 passed: Two\n7 4 900 Step 2 passed: Two\n";
+
+    assert_eq!(chapter_began(&step_passes(history), 3), Some(900));
+  }
+
+  #[test]
+  fn a_pass_from_an_earlier_run_gives_no_time_in_the_run_after_it() {
+    let history = "6 4 100 Step 2 passed: Two\n7 1 800 Saga restarted: gap\n7 2 900 Step 1 passed: One\n";
+
+    assert_eq!(chapter_began(&step_passes(history), 3), None);
   }
 
   #[test]
