@@ -177,7 +177,7 @@ A user gate is a `user_review` step, `check = { gate = "user_review" }`, and eve
 
 ## Dependencies
 
-A top-level entry may name the entries it needs, as a GitHub Actions job does; on main a held step stops the whole saga, and only the `trial/parallel` branch runs an entry past a hold it does not need:
+A top-level entry may name the entries it needs, as a GitHub Actions job does, while a held step still stops the whole saga:
 
 ```toml
 [[step]]
@@ -206,7 +206,6 @@ saga = "screens"
 ### One entry at a time
 
 - A saga has at most one active entry: no entry opens beside a review or a pass, and none opens at all while a step is held, so the agent always works a single step, and `saga current` prints one block per running saga.
-- Running entries side by side, and parking a step, live on the branch `trial/parallel` until main is stable, and come back behind a feature switch.
 - `advance`, `review` and `resolve` act on the active step, and `--step <n>` exits 2 with the usage.
 - While the active entry's check or review runs, `advance`, `review` and `resolve`, and `add --before`, `move` or `label` naming it or an entry it needs, exit 2 with `a check of step <n> is running; wait for it to finish`, or `a review of step <n>` for a review, while `add --after` it goes on, since an entry added after another changes none of its steps; `start`, `drop` and `accept` refuse while any check or review of the saga runs.
 - A held step's retry runs one at a time per held step.
@@ -459,7 +458,6 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 - `entry <id> needs <need>, which chapter <n> holds` is refused only for an entry outside every chapter listed, so a list may drop a chapter together with the chapter whose entry needs it.
 - The bulk request is bound as a chapter's is, to every listed chapter's first entry and the pins of all their entries, so a change to any of them stales the whole request; Drop drops every chapter listed, in one state write, printing `dropped chapter <n> of <name>` for each in rising order, and Keep keeps them all, printing `kept chapters <n>, <m> of <name>`.
 - The window draws a bulk request as a chapter drop on the first listed chapter's first step row, its amber line reading `drop chapters <n>, <m> asked: <reason>`, the sign-off dialog titled `DROP CHAPTERS <n>, <m>`, and the history records one `Chapter <n> dropped: <reason>` line per chapter.
-- `saga park` is gone, moved to the branch `trial/parallel`: it exits 2 with the usage.
 - `saga drop --run <id>` acts only on run `<id>`, the id `saga list` printed, and otherwise exits 2 with `<name> was restarted since run <id>; it acts on no other run`, dropping nothing; a request is bound to its run, so a press after a restart exits 2 as stale.
 
 ### `saga add`
