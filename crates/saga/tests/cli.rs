@@ -9168,7 +9168,8 @@ mod gates {
     #[test]
     fn a_reviewer_printing_no_verdict_twice_is_run_twice_then_escalates() {
       let project = started("reviewed", REVIEWED);
-      configure(&project, "{ \"saga\": { \"agent_review\": \"cat > /dev/null; echo run >> runs.txt; echo thinking\" } }");
+      let reviewer = reviewer_script(&project, "cat > /dev/null; echo run >> runs.txt; echo thinking");
+      configure(&project, &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
 
       let run = project.saga(&["review"]);
 
@@ -9179,7 +9180,8 @@ mod gates {
     #[test]
     fn a_reviewer_printing_no_answer_escalates_for_the_user() {
       let project = started("reviewed", REVIEWED);
-      configure(&project, "{ \"saga\": { \"agent_review\": \"cat > /dev/null; echo thinking\" } }");
+      let reviewer = reviewer_script(&project, "cat > /dev/null; echo thinking");
+      configure(&project, &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
 
       let run = project.saga(&["review"]);
 
@@ -11616,7 +11618,7 @@ mod agent_output_kept {
     let first = format!("cat > /dev/null; touch first; {}; echo 'first run thoughts'", add);
     let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); echo 'follow-up thoughts'; printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, &reviewer) } }).to_string());
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
 
     project.saga(&["review"]);
@@ -13671,7 +13673,7 @@ mod agent_log {
   fn a_rejecting_review_ends_rejected() {
     let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [\"src/a.rs:1 a finding\"]}\\n' \"$id\"";
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, reviewer) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     project.saga(&["review"]);
@@ -13684,7 +13686,7 @@ mod agent_log {
   #[test]
   fn each_run_is_logged_with_its_start_under_its_head_and_its_end_and_outcome_last() {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": ECHOING } }).to_string());
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, ECHOING) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     project.saga(&["review"]);
@@ -13704,7 +13706,7 @@ mod agent_log {
   #[test]
   fn a_review_run_is_logged_as_the_reviewers_with_its_unlock_id_masked() {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": ECHOING } }).to_string());
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, ECHOING) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     let reviewed = project.saga(&["review"]);
@@ -13751,7 +13753,7 @@ mod agent_log {
     let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); sleep 3; printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, &reviewer) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     let reviewed = project.saga(&["review"]);
@@ -13769,7 +13771,7 @@ mod agent_log {
     // The last stderr line has no newline, so it lands only once the stream ends, which a descendant holds off briefly.
     let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf 'a complaint' >&2; setsid sh -c 'sleep 0.5' >/dev/null 2>&2 </dev/null & printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, reviewer) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     let reviewed = project.saga(&["review"]);
@@ -14486,7 +14488,7 @@ mod auto_advance {
 
   fn started(saga: &str, toml: &str, auto: bool) -> Project {
     let project = Project::new();
-    let config = serde_json::json!({ "saga": { "agent_review": "touch .reviewed; cat > /dev/null", "agent_build": "touch .built; cat > /dev/null", "features": { "auto_advance": auto } } });
+    let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "touch .reviewed; cat > /dev/null"), "agent_build": "touch .built; cat > /dev/null", "features": { "auto_advance": auto } } });
     project.write("tools.config.json", &config.to_string());
     project.write(&format!("sagas/{}.toml", saga), toml);
     project.saga(&["start", saga]);
@@ -15242,4 +15244,85 @@ mod chapter_kinds {
     assert_eq!(run.code, 1, "{}", run.text);
     assert!(run.text.contains("\nchapter 1 / feature blue: Build it\n"), "{}", run.text);
   }
+}
+
+mod reviewer_pin_fails_closed {
+  use super::*;
+
+  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Write one\"\ncheck = { gate = \"file_exists\", path = \"one\" }\n";
+
+  fn reviewing_with(project: &Project, command: &str) -> Run {
+    project.write("r.sh", "true\n");
+    project.write("sagas/plan.toml", PLAN);
+    let config = serde_json::json!({ "saga": { "agent_review": command } });
+    project.write("tools.config.json", &config.to_string());
+    project.saga(&["start", "plan"])
+  }
+
+  #[test]
+  fn a_script_after_a_newline_is_pinned_as_after_a_semicolon() {
+    let project = Project::new();
+    assert_eq!(reviewing_with(&project, "true\nsh r.sh").code, 0);
+    project.write("sagas/plan.toml", &format!("{}\n[[step]]\ngoal = \"Write two\"\ncheck = {{ gate = \"file_exists\", path = \"two\" }}\n", PLAN));
+    project.write("one", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("r.sh", "touch ran\n");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_plain_script_command_is_accepted() {
+    let project = Project::new();
+
+    let run = reviewing_with(&project, "sh r.sh --agent codex | cat; true");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_single_quoted_dollar_is_plain_text() {
+    let project = Project::new();
+
+    let run = reviewing_with(&project, "sh r.sh '$HOME'");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn every_construct_saga_cannot_read_for_its_script_exits_2_naming_it() {
+    let cases = [
+      ("env sh r.sh", "env"),
+      ("/usr/bin/env sh r.sh", "env"),
+      ("exec sh r.sh", "exec"),
+      ("nice sh r.sh", "nice"),
+      ("timeout 9 sh r.sh", "timeout"),
+      ("cd . ; sh r.sh", "cd"),
+      ("sh $SCRIPT", "$"),
+      ("sh \"$SCRIPT\"", "$"),
+      ("sh `echo r.sh`", "`"),
+      ("(sh r.sh)", "("),
+      ("{ sh r.sh; }", "{"),
+      ("sh r.sh > out", ">"),
+      ("sh < r.sh", "<"),
+    ];
+    for (command, construct) in cases {
+      let project = Project::new();
+
+      let run = reviewing_with(&project, command);
+
+      assert_eq!(run.code, 2, "{}: {}", command, run.text);
+      let named = format!("saga.agent_review uses {}, which saga cannot read for the script it runs", construct);
+      assert!(run.text.contains(&named), "{}: {}", command, run.text);
+    }
+  }
+}
+
+// Writes an inline reviewer into a project script, since saga refuses an agent_review whose script it cannot pin.
+fn reviewer_script(project: &Project, body: &str) -> String {
+  project.write("reviewer.sh", &format!("{}\n", body));
+  String::from("sh reviewer.sh")
 }
