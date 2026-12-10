@@ -9,10 +9,9 @@ use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
 use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, message, pill, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher};
-use crate::detection::Detection;
 use crate::focus::Ringed;
 use crate::go_to::Toward;
-use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH, TOAST_WARNING_PATH};
+use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH};
 use crate::keybindings::{
   CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp,
   ToggleIssues, ToggleSidebar, ToggleSwitcher,
@@ -32,7 +31,6 @@ use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, Ren
 
 mod animation;
 mod columns;
-mod detection;
 #[cfg(test)]
 mod fixtures;
 mod focus;
@@ -206,11 +204,6 @@ struct SagaWindow {
   // Each project whose `saga status --features` read last said its sound is off.
   muted: HashSet<PathBuf>,
   others_failure: Option<String>,
-  // The codes this window gave its presses, and each project whose decided records it has noted, held only in memory.
-  detection: Detection,
-  baselined: HashSet<PathBuf>,
-  // Each decided record written since the window watched that no press of the window made, by project.
-  not_from_window: HashMap<PathBuf, Vec<String>>,
   toasts: Toasts,
   // The fade the window has a timer set for, so each render sets at most one.
   toast_wake: Option<std::time::Instant>,
@@ -643,12 +636,11 @@ impl SagaWindow {
     self.busy = busy;
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
-    let input = self.press_code("saga", &command[1]);
     let waiting = sign_off.waiting.clone();
     cx.spawn(async move |this, cx| {
       let run = async move {
         let filed = socket::pressed_request(&project, &command);
-        let result = parse::run_with_input(&sagas, &project, &command, Some(input));
+        let result = parse::run_with_input(&sagas, &project, &command, None);
         socket::record_press(&project, filed.as_ref(), &command, &result);
         result
       };
@@ -677,7 +669,6 @@ impl SagaWindow {
       .iter()
       .map(|(id, toast, _)| {
         let (icon, color) = match toast.kind {
-          ToastKind::Outside => (TOAST_WARNING_PATH, AMBER),
           ToastKind::Failed => (TOAST_FAILED_PATH, RED),
           ToastKind::Waiting => (TOAST_WAITING_PATH, AMBER),
           ToastKind::ChapterDone => (TOAST_CHAPTER_PATH, GREEN),
@@ -979,28 +970,6 @@ impl SagaWindow {
     })
   }
 
-  // A fresh code for one press, as its decide's standard input.
-  fn press_code(&mut self, tool: &str, id: &str) -> String {
-    format!("{}\n", self.detection.issue(tool, id))
-  }
-
-  // Notes each newly watched project's decided records, then lists and notifies each new record no press here made.
-  fn detect(&mut self, open: &[PathBuf]) {
-    let Some(state_home) = socket::state_home() else { return };
-    for project in open {
-      let records = detection::read_decided(&state_home, project);
-      if self.baselined.insert(project.clone()) {
-        self.detection.baseline(&records);
-        continue;
-      }
-      for record in self.detection.review(&records) {
-        let line = format!("{}: {} {} not from the window", record.tool, record.id, record.answer);
-        self.toasts.push(toasts::outside_toast(&record), std::time::Instant::now());
-        self.not_from_window.entry(project.clone()).or_default().push(line);
-      }
-    }
-  }
-
   // Runs the pressed tool's own `decide` from the project's root, as the request contract says, never saga's.
   fn press_other(&mut self, project: PathBuf, filed: Filed, accept: bool, cx: &mut Context<Self>) {
     if self.others_pressing.is_some() {
@@ -1013,7 +982,6 @@ impl SagaWindow {
     let Some(command) = socket::with_key(&project, &filed.tool, command) else { return };
     self.others_pressing = Some(filed.id.clone());
     let tool = vec![PathBuf::from(&filed.tool)];
-    let input = self.press_code(&filed.tool, &filed.id);
     let label = match (filed.kind.as_str(), accept) {
       ("drop", true) => "Drop",
       ("drop", false) => "Keep",
@@ -1024,7 +992,7 @@ impl SagaWindow {
     cx.spawn(async move |this, cx| {
       let run = async move {
         let filed = socket::pressed_request(&project, &command);
-        let result = parse::run_with_input(&tool, &project, &command, Some(input));
+        let result = parse::run_with_input(&tool, &project, &command, None);
         socket::record_press(&project, filed.as_ref(), &command, &result);
         result
       };
@@ -1054,7 +1022,7 @@ impl SagaWindow {
   fn press_batch(&mut self, project: PathBuf, batch: Vec<Filed>, accept: bool, cx: &mut Context<Self>) {
     let label = if accept { "Accept all" } else { "Reject all" };
     let Some(first) = batch.first() else { return };
-    let presses = socket::state_home().and_then(|home| socket::batch_presses(&home, &project, &batch, accept, &mut self.detection));
+    let presses = socket::state_home().and_then(|home| socket::batch_presses(&home, &project, &batch, accept));
     // A key gone since the read presses nothing, so the user hears why rather than seeing the press do nothing.
     let Some(presses) = presses else {
       let failed = String::from("a request's key could not be read, so nothing was pressed");
@@ -1069,8 +1037,8 @@ impl SagaWindow {
     let run_in = project.clone();
     let run = async move {
       let mut failure = None;
-      socket::run_batch(&presses, |(filed, command, code)| {
-        let result = parse::run_with_input(&[PathBuf::from(&filed.tool)], &run_in, command, Some(code.clone()));
+      socket::run_batch(&presses, |(filed, command)| {
+        let result = parse::run_with_input(&[PathBuf::from(&filed.tool)], &run_in, command, None);
         socket::record_press(&run_in, Some(filed), command, &result);
         failure = sign_off::tool_failure(&result, &filed.tool).map(|failed| (filed.tool.clone(), failed));
         if failure.is_none() {
@@ -1124,9 +1092,8 @@ impl SagaWindow {
 
   fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
     let project = self.strip_project()?;
-    let warnings = self.not_from_window.get(&project).cloned().unwrap_or_default();
     let strip = self.shown_strip();
-    if strip.is_empty() && warnings.is_empty() {
+    if strip.is_empty() {
       return None;
     }
     let rows = strip.into_iter().enumerate().map(|(index, row)| {
@@ -1162,7 +1129,7 @@ impl SagaWindow {
         },
       }
     });
-    Some(requests::requests_strip(rows.collect(), warnings, self.others_failure.clone()))
+    Some(requests::requests_strip(rows.collect(), self.others_failure.clone()))
   }
 
   fn row_buttons(&self, cx: &mut Context<Self>) -> Vec<(usize, SignOffButtons)> {
@@ -2017,7 +1984,6 @@ fn main() {
               }
               window.muted.retain(|project| open.contains(project));
               window.others = open.iter().map(|project| (project.clone(), socket::project_requests(project))).collect();
-              window.detect(&open);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
               window.polled(results, open, started, cx);
               window.close_stale_dialog(cx);
@@ -2103,9 +2069,6 @@ fn main() {
           backlogs: HashMap::new(),
           muted: HashSet::new(),
           others_failure: None,
-          detection: Detection::default(),
-          baselined: HashSet::new(),
-          not_from_window: HashMap::new(),
           toasts: Toasts::default(),
           toast_wake: None,
         }
