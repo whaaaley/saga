@@ -200,6 +200,8 @@ struct SagaWindow {
   // Whether the user has the issues sidebar shown, on at every start, and each watched project's backlog.
   issues_open: bool,
   backlogs: HashMap<PathBuf, issues::Backlog>,
+  // Each project whose `saga status --features` read last said its sound is off.
+  muted: HashSet<PathBuf>,
   others_failure: Option<String>,
   // The codes this window gave its presses, and each project whose decided records it has noted, held only in memory.
   detection: Detection,
@@ -1685,7 +1687,7 @@ impl SagaWindow {
     for toast in toasts::activity_toasts(&self.notices, &notice_polls, shown.as_ref()) {
       self.toasts.push(toast, std::time::Instant::now());
     }
-    let (listening, ding) = sound::listened(&sound::noticed(&self.notices, &notice_polls, shown.as_ref()), &heard);
+    let (listening, ding) = sound::listened(&sound::noticed(&self.notices, &notice_polls, shown.as_ref()), &heard, &self.muted);
     self.notices = listening;
     let now = std::time::Instant::now();
     for tab in self.notices.dinged.iter().filter(|tab| Some(*tab) != shown.as_ref()) {
@@ -1926,12 +1928,14 @@ fn main() {
             }
             let sagas = polled_sagas.clone();
             let known = inputs.clone();
-            let ((fresh, found), read_issues) = cx
+            let ((fresh, found), (read_issues, read_features)) = cx
               .background_executor()
               .spawn(async move {
                 let polled = tabs::poll_with_inputs(&sagas, &reading, known, &selected);
                 let read_issues: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &[String::from("issues")]))).collect();
-                (polled, read_issues)
+                let features = [String::from("status"), String::from("--features")];
+                let read_features: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &features))).collect();
+                (polled, (read_issues, read_features))
               })
               .await;
             inputs = found;
@@ -1952,6 +1956,14 @@ fn main() {
                 window.backlogs.insert(project, backlog);
               }
               window.backlogs.retain(|project, _| open.contains(project));
+              for (project, run) in read_features {
+                if sound::muted_after(window.muted.contains(&project), &run) {
+                  window.muted.insert(project);
+                } else {
+                  window.muted.remove(&project);
+                }
+              }
+              window.muted.retain(|project| open.contains(project));
               window.others = open.iter().map(|project| (project.clone(), socket::project_requests(project))).collect();
               window.detect(&open);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
@@ -2036,6 +2048,7 @@ fn main() {
           sidebar_open: true,
           issues_open: true,
           backlogs: HashMap::new(),
+          muted: HashSet::new(),
           others_failure: None,
           detection: Detection::default(),
           baselined: HashSet::new(),
