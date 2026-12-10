@@ -1,4 +1,4 @@
-// One chapter's row in the list, its group label, number, state icon, goal, rounds and mark, with any fix steps or
+// One chapter's row in the list, its group label, number, state icon, goal and mark, with any fix steps or
 // findings under it.
 
 use crate::components::fade;
@@ -90,13 +90,6 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
   if chapter.label == Label::Active {
     text = text.font_weight(FontWeight::SEMIBOLD);
   }
-  let rounds = if chapter.rounds < 2 {
-    String::new()
-  } else if chapter.label == Label::Active {
-    format!("round {}", chapter.rounds)
-  } else {
-    format!("{} rounds", chapter.rounds)
-  };
   // Every column's text takes the icon's height as its line height and the row aligns to the top, so each first line
   // sits centered in the same band, its baseline shared across columns.
   // A dropped step fades whole, keeping its number, icon and gate.
@@ -130,7 +123,6 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32) -> An
     )
     .child(div().flex_none().opacity(shown).child(icon(chapter)))
     .child(text.opacity(shown))
-    .child(div().flex_none().relative().top(px(SMALL_DROP)).text_size(px(SMALL_TEXT)).text_color(rgb(MUTED)).child(rounds))
     .child(div().flex_none().opacity(shown).child(mark_column(chapter.mark, chapter.running)));
   if lit {
     line = line.bg(background);
