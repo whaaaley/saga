@@ -57,9 +57,11 @@ pub(crate) const COLUMN_GAP: f32 = 12.;
 
 pub(crate) const NUMBER_WIDTH: f32 = 20.;
 
-pub(crate) const SEGMENT_GAP: f32 = 4.;
+// The one gap in the header bar: between chapter tracks, and between a milestone tick and the tracks beside it.
+pub(crate) const SEGMENT_GAP: f32 = 6.;
 
-pub(crate) const GROUP_GAP: f32 = 12.;
+// A milestone tick not yet passed, dim beside the tracks so it marks a point rather than competing with the fill.
+pub(crate) const MILESTONE_DIM: u32 = 0x4a5057;
 
 // The tab bar and the agent sidebar's top bar share one height, so the sidebar's bottom line continues the tab bar's.
 pub(crate) const TOP_BAR_HEIGHT: f32 = 48.;
