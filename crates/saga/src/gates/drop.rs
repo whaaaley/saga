@@ -223,8 +223,9 @@ fn remove_saga(name: &str) -> Result<(), String> {
   keys::retire_accept_key(name);
   keys::retire_drop_key(name);
   keys::retire_restore_key(name);
+  keys::retire_begin_key(name);
   // Each retire ignores what it cannot remove, so whatever is left keeps the drop pending for the next command.
-  let records = [runners::runners_path(name), format!("{}/{}.accept", STATES, name), format!("{}/{}.drop", STATES, name)];
+  let records = [runners::runners_path(name), format!("{}/{}.accept", STATES, name), format!("{}/{}.drop", STATES, name), format!("{}/{}.begin", STATES, name)];
   if let Some(path) = records.into_iter().map(PathBuf::from).find(|path| path.exists()) {
     return Err(format!("cannot remove {}", path.display()));
   }

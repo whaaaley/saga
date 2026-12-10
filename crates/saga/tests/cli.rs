@@ -1955,6 +1955,21 @@ check = { gate = "agent_review" }
   }
 
   #[test]
+  fn a_drop_of_a_saga_waiting_to_begin_retires_its_begin_request() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    Run::from(project.command(&["start", "plan"]).output().unwrap());
+
+    let run = project.drop_yes("plan");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!project.root.join(".saga/state/plan.begin").exists());
+    assert!(project.key_files().is_empty(), "{:?}", project.key_files());
+    let after = project.saga(&["list"]);
+    assert!(!after.text.contains("cannot remove"), "{}", after.text);
+  }
+
+  #[test]
   fn a_drop_request_writes_no_record_until_its_key_is_taken() {
     let project = Project::new();
     project.write("sagas/plan.toml", PLANNING);
