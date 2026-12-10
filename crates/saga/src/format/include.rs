@@ -9,6 +9,22 @@ pub(crate) fn resolve(folder: &str, name: &str) -> String {
   if name.contains('/') || name.ends_with(".toml") { String::from(name) } else { format!("{}/{}.toml", folder, name) }
 }
 
+// A saga argument as a path: a bare name is the reusable `sagas/<name>.toml`, or the one-off `.saga/sagas/<name>.toml`
+// when only that exists, so a name in both or neither is refused rather than guessed.
+pub(crate) fn resolve_saga(argument: &str) -> Result<String, String> {
+  let reusable = resolve("sagas", argument);
+  if reusable != format!("sagas/{}.toml", argument) {
+    return Ok(reusable);
+  }
+  let one_off = resolve(".saga/sagas", argument);
+  match (Path::new(&reusable).exists(), Path::new(&one_off).exists()) {
+    (true, true) => Err(format!("{} is in both sagas/ and .saga/sagas/: rename one", argument)),
+    (false, true) => Ok(one_off),
+    (true, false) => Ok(reusable),
+    (false, false) => Err(format!("no saga {}: neither {} nor {} exists", argument, reusable, one_off)),
+  }
+}
+
 // A saga's name is its file's stem, as `plan` for `sagas/plan.toml`.
 pub(crate) fn stem(path: &str) -> String {
   Path::new(path).file_stem().map_or_else(|| String::from(path), |found| found.to_string_lossy().into_owned())

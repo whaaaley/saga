@@ -1430,6 +1430,51 @@ check = { gate = "agent_review" }
   }
 
   #[test]
+  fn a_name_only_in_the_one_off_folder_starts_from_there() {
+    let project = Project::new();
+    project.write(".saga/sagas/once.toml", PLANNING);
+
+    let run = project.saga(&["start", "once"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.read(".saga/state/once.toml").contains(".saga/sagas/once.toml"));
+  }
+
+  #[test]
+  fn a_name_in_both_folders_exits_2_and_starts_neither() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", PLANNING);
+    project.write(".saga/sagas/plan.toml", PLANNING);
+
+    let run = project.saga(&["start", "plan"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("plan is in both sagas/ and .saga/sagas/: rename one"), "{}", run.text);
+    assert!(!project.root.join(".saga/state/plan.toml").exists());
+  }
+
+  #[test]
+  fn a_name_in_neither_folder_exits_2_naming_both() {
+    let project = Project::new();
+
+    let run = project.saga(&["start", "nowhere"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("sagas/nowhere.toml") && run.text.contains(".saga/sagas/nowhere.toml"), "{}", run.text);
+  }
+
+  #[test]
+  fn lint_reads_a_one_off_by_name() {
+    let project = Project::new();
+    project.write(".saga/sagas/once.toml", PLANNING);
+
+    let run = project.saga(&["lint", "once"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("warning: step 1: an empty file at plan.md passes"), "{}", run.text);
+  }
+
+  #[test]
   fn a_name_holding_whitespace_exits_2() {
     let project = Project::new();
     project.write("my plan.toml", PLANNING);
@@ -9533,7 +9578,7 @@ mod lint {
 
     let tail = "\nhint: run saga status to see every started saga and its steps\nskill: read saga's SKILL.md before acting on this output\ndon't: edit the state under .saga/state to get past a refusal\n";
     assert_eq!(linted.code, 2, "{}", linted.stdout);
-    assert!(linted.stderr.starts_with("saga: cannot read sagas/absent.toml: "), "{}", linted.stderr);
+    assert!(linted.stderr.starts_with("saga: no saga absent: neither sagas/absent.toml nor .saga/sagas/absent.toml exists\n"), "{}", linted.stderr);
     assert!(linted.stderr.ends_with(tail), "{}", linted.stderr);
   }
 
