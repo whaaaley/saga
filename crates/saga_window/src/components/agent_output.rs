@@ -9,9 +9,6 @@ pub const AGENT_SIDEBAR_MIN_WINDOW: f32 = 900.0;
 // What the sidebar says in place of a log before any builder or reviewer ran.
 pub const NO_AGENT_YET: &str = "No agent has run yet. When a builder or reviewer works a step, its output streams here.";
 
-// How near the end, in pixels, a scroll still counts as at the bottom and follows the newest line.
-const AT_BOTTOM: f32 = 2.0;
-
 // The words that open a line naming a file the agent reads or edits or a command it runs.
 const ACTIONS: [&str; 4] = ["Read ", "Edit ", "Write ", "Bash "];
 
@@ -250,13 +247,6 @@ pub fn empty_text_width(sidebar_width: f32) -> f32 {
 pub fn columns(window_width: f32) -> (f32, f32) {
   let sidebar = sidebar_width(window_width);
   (window_width - sidebar, sidebar)
-}
-
-// The scroll offset after new lines arrive: following the newest line while the view was at the bottom, else holding
-// the offset the user scrolled to. `offset` and `old_end` are the offset and the end before the lines arrived, `new_end`
-// the end after.
-pub fn scrolled(offset: f32, old_end: f32, new_end: f32) -> f32 {
-  if old_end - offset <= AT_BOTTOM { new_end } else { offset }
 }
 
 // The sidebar's width in a window this wide, its share of the window, or nothing when the window shows no sidebar.

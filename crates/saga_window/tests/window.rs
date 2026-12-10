@@ -329,16 +329,6 @@ fn a_narrow_window_gives_the_left_column_the_whole_width() {
 }
 
 #[test]
-fn the_sidebar_follows_the_newest_line_while_at_the_bottom() {
-  assert_eq!(agent_output::scrolled(400.0, 400.0, 460.0), 460.0);
-}
-
-#[test]
-fn a_sidebar_scrolled_up_holds_its_place_as_lines_arrive() {
-  assert_eq!(agent_output::scrolled(120.0, 400.0, 460.0), 120.0);
-}
-
-#[test]
 fn a_window_narrower_than_the_minimum_shows_no_sidebar() {
   let minimum = agent_output::AGENT_SIDEBAR_MIN_WINDOW;
 
