@@ -8,6 +8,7 @@ pub(crate) fn gate_name(chapter: &Chapter) -> &'static str {
     Check::Command { .. } => "command_succeed",
     Check::Exists { .. } => "file_exists",
     Check::Updated { .. } => "file_updated",
+    Check::Sections { .. } => "file_sections",
     Check::Build { .. } => "agent_build",
   }
 }
@@ -20,6 +21,7 @@ pub(crate) fn describe(check: &Check) -> String {
     Check::Exists { path } => format!("file {} must exist", path),
     Check::Updated { path } if path.ends_with('/') => format!("a file in {} must be written this step and not be empty", path),
     Check::Updated { path } => format!("file {} must be written this step and not be empty", path),
+    Check::Sections { path, sections } => format!("`{}` must hold {} sections", path, sections.len()),
     Check::Verdict {} => String::from("an approving unlock from its opener"),
   }
 }
@@ -36,6 +38,8 @@ pub(crate) fn fingerprint_fields(check: &Check) -> Vec<String> {
     Check::Build { run, output } => vec![String::from("agent_build"), run.clone(), expected(output)],
     Check::Exists { path } => vec![String::from("file"), path.clone()],
     Check::Updated { path } => vec![String::from("file_updated"), path.clone()],
+    // The count closes the headings, so a list whose tail reads as the next step's fields never hashes like two steps.
+    Check::Sections { path, sections } => [vec![String::from("file_sections"), path.clone(), format!("sections {}", sections.len())], sections.clone()].concat(),
     Check::Verdict {} => vec![String::from("verdict")],
   }
 }

@@ -97,6 +97,7 @@ pub(crate) enum WrittenCheck {
   CommandSucceed { run: String, output: Option<String> },
   FileExists { path: String },
   FileUpdated { path: String },
+  FileSections { path: String, sections: Vec<String> },
   // Struct variants, so a field such as `output` on a review or sign-off is refused like any unknown field.
   AgentReview {},
   AgentBuild { run: String, output: Option<String> },
@@ -109,6 +110,7 @@ pub(crate) enum Check {
   Command { run: String, output: Option<String> },
   Exists { path: String },
   Updated { path: String },
+  Sections { path: String, sections: Vec<String> },
   Build { run: String, output: Option<String> },
   Verdict {},
 }

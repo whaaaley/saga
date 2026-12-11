@@ -86,10 +86,10 @@ files = ["crates/saga/src/format/saga.rs"]
 decided_by = "Dustin"
 date = 2026-12-02
 claims = [
-  { op = "matches", value = "(?s)pub\\(crate\\) enum Check \\{\\s*Command \\{ run: String, output: Option<String> \\},\\s*Exists \\{ path: String \\},\\s*Updated \\{ path: String \\},\\s*Build \\{ run: String, output: Option<String> \\},\\s*Verdict \\{\\},\\s*\\}" },
+  { op = "matches", value = "(?s)pub\\(crate\\) enum Check \\{\\s*Command \\{ run: String, output: Option<String> \\},\\s*Exists \\{ path: String \\},\\s*Updated \\{ path: String \\},\\s*Sections \\{ path: String, sections: Vec<String> \\},\\s*Build \\{ run: String, output: Option<String> \\},\\s*Verdict \\{\\},\\s*\\}" },
 ]
 body = '''
-A check is a command's exit status, a file's presence or a fresh write, or a reviewer's recorded verdict, never the working agent's own judgment, since an agent judging its own step passes itself.
+A check is a command's exit status, a file's presence, a fresh write or its listed headings, or a reviewer's recorded verdict, never the working agent's own judgment, since an agent judging its own step passes itself.
 The check kinds are this closed set, so a new kind is a decision of its own.
 '''
 
@@ -1741,4 +1741,18 @@ claims = [
 ]
 body = '''
 The settings menu holds no option beyond its first until one has a caller; chapter chains get no min_gap, since a delay never proves a chapter was read and the review gate does; needs stays apart from gates, since it orders entries rather than checking a step; a check's reason stays a comment the agent never sees, since it names the loophole; and a design reviewer with its own findings queue is queued as its own plan chapter.
+'''
+
+[[decision]]
+id = "D-0136"
+title = "A sections gate for documents"
+files = ["crates/saga/src/gates/router.rs"]
+decided_by = "Dustin"
+date = 2026-12-11
+claims = [
+  { op = "contains", value = "Check::Sections { .. } => \"file_sections\"" },
+]
+body = '''
+file_sections is a seventh gate, a command gate saga runs itself, opening once a file holds a whole line reading each listed heading, so a doc step proves its required sections exist without a grep written as shell.
+It rejects matching a heading anywhere in a line, which a sentence mentioning it would pass, and judging what each section says, which an agent_review step after it does.
 '''

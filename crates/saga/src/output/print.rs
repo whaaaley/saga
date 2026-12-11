@@ -146,7 +146,7 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Res
     ),
     (Check::Verdict {}, _, _) if working.by_user => (String::from("this step waits on the user's own sign-off, given with the window's buttons"), Vec::new()),
     (Check::Verdict {}, _, _) => (String::from(HAND_OFF), Vec::new()),
-    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Build { .. }, _, _) => (
+    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. } | Check::Build { .. }, _, _) => (
       format!("saga advance runs this check itself, so the step passes only once its check holds: {}", describe_check(&working.check)),
       vec![String::from("edit the saga file or its check to make it pass")],
     ),
@@ -178,7 +178,7 @@ pub(crate) fn next_action(chapter: &Chapter, open: bool, building: bool) -> Stri
     ),
     (Check::Verdict {}, false) => (&texts.next_review, "run saga advance, which hands the work to your reviewer and waits for its unlock"),
     (Check::Build { .. }, _) if building => (&texts.next, "run saga advance, which hands this step to the builder and runs its check"),
-    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Build { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
+    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. } | Check::Build { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
   };
   written.clone().unwrap_or_else(|| String::from(built_in))
 }
