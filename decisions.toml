@@ -145,3 +145,58 @@ claims = [
 body = '''
 A running saga's progress lives in `.saga/state/`, out of git, so the saga file stays a definition that reruns from the start.
 '''
+
+[[decision]]
+id = "D-0010"
+title = "Built with saga"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "This repository's own `chapters/` run every implementation through one reusable chapter, `chapters/check.toml`" },
+]
+body = '''
+saga's own development runs its own sagas, so every change since the first version is stepped through by saga itself, since a to-do list would let the work skip the loop saga exists to hold.
+'''
+
+[[decision]]
+id = "D-0011"
+title = "A personal, MIT-licensed project"
+files = ["LICENSE"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "MIT License" },
+  { op = "contains", value = "Copyright (c) 2026 Dustin Dowell" },
+]
+body = '''
+saga sits beside parity and is published under the MIT license, as parity is.
+'''
+
+[[decision]]
+id = "D-0012"
+title = "Agnostic of any harness"
+files = ["crates/*/src/**"]
+except = ["crates/*/src/**/tests.rs", "crates/*/src/fixtures.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "not matches", value = "CLAUDE_" },
+  { op = "not matches", value = "\\.claude/" },
+]
+body = '''
+saga holds no code for any one agent harness: it keeps its own state and reports through its exit codes, so any harness that can wait on a command drives it, and hooks for one harness are its user's configuration, never saga's.
+'''
+
+[[decision]]
+id = "D-0013"
+title = "Output that directs the agent"
+files = ["crates/saga/src/output/print.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "lines.push(format!(\"next: {}\", next));" },
+]
+body = '''
+Every printed step ends with a `next:` line naming the agent's next action, so a hook handing that output to the agent tells it what to do rather than only what state it is in.
+'''
