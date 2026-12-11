@@ -3,8 +3,8 @@ name = "Prove"
 
 [[step]]
 goal = "Reproduce each finding in a test, formatted and lint-clean, which fails until it is fixed"
-# Why: a test that fails first proves the finding is real and the fix addresses it.
-check = { gate = "command_succeed", run = "scripts/check lint && ! scripts/check test" }
+# Why: a test that fails first proves the finding is real and the fix addresses it, and a finding no test can show writes none.
+check = { gate = "command_succeed", run = "scripts/check lint && { ! scripts/check test || ! find crates -name '*.rs' -newer \"$SAGA_STATE\" -exec grep -qE '#\\[([a-z_]+::)?test\\]' {} \\; -print | grep -q .; }" }
 
 [[step]]
 goal = "Fix each finding until format, lint and tests pass"
