@@ -23,6 +23,8 @@ const THUMB_INSET: f32 = 4.;
 struct Glide {
   from: f32,
   to: f32,
+  // Whether it aims at the foot, which it follows as rows measured on the way move it.
+  foot: bool,
   started: Instant,
   duration: Duration,
 }
@@ -56,6 +58,12 @@ fn notch(delta: f32, alt: bool) -> f32 {
 // `LONGEST_GLIDE`.
 fn glide_time(distance: f32) -> Duration {
   (FOLLOW_TIME + Duration::from_secs_f32(distance.abs() * GLIDE_PER_PIXEL)).min(LONGEST_GLIDE)
+}
+
+// Where a glide is headed with the area `overflow` deep: a glide aimed at the foot keeps aiming at it, since rows
+// measured on the way down move the foot past where the glide began aiming.
+fn aim(to: f32, foot: bool, overflow: f32) -> f32 {
+  if foot { overflow } else { to }
 }
 
 // Fast at first and settling softly, the curve Chromium's smooth scroll approximates.
@@ -119,7 +127,7 @@ impl Scroll {
 
   // Where the list comes to rest: a glide's end while one runs, else where it is.
   pub fn landing(&self) -> f32 {
-    self.glide.get().map_or_else(|| self.scrolled(), |glide| glide.to)
+    self.glide.get().map_or_else(|| self.scrolled(), |glide| aim(glide.to, glide.foot, self.overflow()))
   }
 
   pub fn jump(&self, distance: f32) {
@@ -189,6 +197,7 @@ impl Scroll {
     let glide = Glide {
       from: self.scrolled(),
       to: distance,
+      foot: distance >= self.overflow() - 0.5,
       started: Instant::now(),
       duration,
     };
@@ -203,7 +212,8 @@ impl Scroll {
   fn step(&self, window: &mut Window, _cx: &mut App) {
     let Some(glide) = self.glide.get() else { return };
     let progress = glide.started.elapsed().as_secs_f32() / glide.duration.as_secs_f32();
-    self.set(glide.from + (glide.to - glide.from) * ease_out(progress));
+    let to = aim(glide.to, glide.foot, self.overflow());
+    self.set(glide.from + (to - glide.from) * ease_out(progress));
     window.refresh();
     if progress >= 1. {
       self.glide.set(None);
@@ -241,7 +251,7 @@ impl Scroll {
       }
       // A notch during a glide adds to where that glide was going.
       let base = match scroll.glide.get() {
-        Some(glide) => glide.to,
+        Some(glide) => aim(glide.to, glide.foot, scroll.overflow()),
         None => shown,
       };
       let target = (base + delta).clamp(0., scroll.overflow());
@@ -255,6 +265,16 @@ impl Scroll {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_glide_aimed_at_the_foot_follows_it_as_rows_measured_below_move_it() {
+    assert_eq!(aim(420., true, 860.), 860.);
+  }
+
+  #[test]
+  fn a_glide_aimed_above_the_foot_keeps_its_place_as_the_foot_moves() {
+    assert_eq!(aim(300., false, 860.), 300.);
+  }
 
   #[test]
   fn a_glide_only_moves_forward_from_its_start_to_its_end() {
