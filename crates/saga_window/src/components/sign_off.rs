@@ -2,7 +2,7 @@
 // dialog, where a ring marks the button Enter runs.
 
 use crate::components::dialog;
-use crate::components::dialog::DIALOG_WIDTH;
+use crate::components::dialog::SIGN_OFF_WIDTH;
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::style::{BACKGROUND, LINE, LINE_RATIO, MUTED, PANEL, RED, TEXT};
@@ -127,7 +127,7 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let mut content = vec![waiting.into_any_element()];
   content.extend(facts);
   content.extend([row.into_any_element(), hint.into_any_element()]);
-  dialog::dialog("sign-off", DIALOG_WIDTH, content)
+  dialog::dialog("sign-off", SIGN_OFF_WIDTH, content)
 }
 
 // The tallest the dialog's lines grow before they scroll, so a request with hundreds of detail lines keeps the buttons
