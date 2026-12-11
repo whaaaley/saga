@@ -79,6 +79,14 @@ case "$agent" in
   agy)
     # A headless run denies any command it is not allowed, so a reviewer with none left answers nothing.
     # Only commands that cannot run another program or write a file are allowed, so find, rg and git stay out.
+    # Antigravity cannot run git or the checks, so the script hands it the working tree's diff instead.
+    {
+      echo
+      echo "You cannot run git, tests or lints here, and none of that is missing: the working tree's diff against HEAD is below, and saga runs the checks itself."
+      echo "Review from this diff and the files you read, and never escalate because a command is denied."
+      echo
+      git diff --no-ext-diff --no-textconv --no-color HEAD 2>/dev/null || true
+    } >>"$brief"
     set -- --mode plan --settings '{"permissions":{"allow":["command(grep)","command(cat)","command(head)","command(tail)","command(wc)","command(ls)"]}}'
     [ -n "$model" ] && set -- "$@" --model "$model"
     reply=$(mktemp)

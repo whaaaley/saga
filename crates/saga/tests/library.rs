@@ -292,7 +292,10 @@ fn antigravity_reviews_with_read_only_commands_allowed_so_its_first_run_answers(
   let parsed: serde_json::Value = serde_json::from_str(&settings).unwrap_or_default();
   let allowed: Vec<&str> = parsed["permissions"]["allow"].as_array().map(|rules| rules.iter().filter_map(|rule| rule.as_str()).collect()).unwrap_or_default();
   assert!(allowed.contains(&"command(grep)"), "{:?}", args);
-  assert!(!allowed.iter().any(|rule| rule.starts_with("command(find") || rule.starts_with("command(rg") || rule.starts_with("command(git")), "{:?}", allowed);
+  let prompt = args.iter().position(|arg| arg == "-p").map(|at| args[at + 1..].join("\n")).unwrap_or_default();
+  assert!(prompt.contains("the working tree's diff against HEAD is below"), "{}", prompt);
+  let runs_or_writes = |rule: &&str| ["command(find", "command(rg", "command(git"].iter().any(|start| rule.starts_with(start));
+  assert!(!allowed.iter().any(runs_or_writes), "{:?}", allowed);
   assert!(!args.iter().any(|arg| arg == "--dangerously-skip-permissions"), "{:?}", args);
   let _ = fs::remove_dir_all(&root);
 }
