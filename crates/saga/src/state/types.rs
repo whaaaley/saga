@@ -184,6 +184,11 @@ pub(crate) struct Ballot {
   pub(crate) hash: String,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) answer: Option<String>,
+  // The reviewer's own runner and run token hash, since every reviewer of a list runs at once.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) runner: Option<Identity>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Copy)]

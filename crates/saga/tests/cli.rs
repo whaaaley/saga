@@ -15539,8 +15539,8 @@ mod several_reviewers {
 
   // Two reviewers, each printing the JSON line in `.answer-<k>`, approve when absent, and noting its session folder in `.dir-<k>`.
   fn reviewed(project: &Project, config: &str) {
-    for k in ["1", "2"] {
-      let script = [
+    let scripts = ["1", "2"].map(|k| {
+      [
         String::from("id=$(sed -n 's/^unlock id: //p')"),
         format!("printf '%s' \"$SAGA_REVIEW_DIR\" > .dir-{}", k),
         format!(
@@ -15548,8 +15548,15 @@ mod several_reviewers {
           k = k
         ),
       ]
-      .join("\n");
-      project.write(&format!("scripts/r{}", k), &script);
+      .join("\n")
+    });
+    reviewed_by(project, config, &scripts);
+  }
+
+  // Starts the saga with `scripts[k - 1]` as reviewer k, written before the start pins them.
+  fn reviewed_by(project: &Project, config: &str, scripts: &[String; 2]) {
+    for (k, script) in scripts.iter().enumerate() {
+      project.write(&format!("scripts/r{}", k + 1), script);
     }
     project.write("tools.config.json", config);
     project.write("sagas/reviewed.toml", REVIEWED);
@@ -15674,6 +15681,148 @@ mod several_reviewers {
     let log = fs::read_to_string(project.root.join(".saga/agents/reviewed.log")).unwrap();
     assert!(log.contains("reviewer 1 step 1: Review it\n"), "{}", log);
     assert!(log.contains("reviewer 2 step 1: Review it\n"), "{}", log);
+  }
+
+  // A loop of at most ten seconds that exits once `<file>` exists, so a reviewer can wait on the other.
+  fn waits_for(file: &str) -> String {
+    format!("i=0; while [ ! -f {file} ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done", file = file)
+  }
+
+  // Approves once `<file>` exists and otherwise rejects, so a reviewer that waited in vain fails the step outright
+  // rather than giving no answer, which a follow-up would retry after the other reviewer had run.
+  fn approves_if(file: &str) -> String {
+    format!(
+      "if [ -f {file} ]; then echo \"{{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}}\"; else echo \"{{\\\"verdict\\\": \\\"reject\\\", \\\"id\\\": \\\"$id\\\", \\\"findings\\\": [\\\"{file} never appeared\\\"]}}\"; fi",
+      file = file
+    )
+  }
+
+  #[test]
+  fn every_reviewer_of_a_list_runs_at_once() {
+    let project = Project::new();
+    let first = [String::from("id=$(sed -n 's/^unlock id: //p')"), String::from("touch .started-1"), waits_for(".started-2"), approves_if(".started-2")].join("\n");
+    let second = [String::from("id=$(sed -n 's/^unlock id: //p')"), String::from("touch .started-2"), waits_for(".started-1"), approves_if(".started-1")].join("\n");
+    reviewed_by(&project, TWO, &[first, second]);
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("passed step 1"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_reviewer_s_follow_up_runs_while_the_others_still_review() {
+    let project = Project::new();
+    let first = [String::from("id=$(sed -n 's/^unlock id: //p')"), waits_for(".followed-2"), approves_if(".followed-2")].join("\n");
+    let second = [
+      String::from("id=$(sed -n 's/^.*\"id\": \"\\([^\"]*\\)\".*$/\\1/p; s/^unlock id: //p' | head -n 1)"),
+      String::from("if [ -f .ran-2 ]; then touch .followed-2; echo \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\"; else touch .ran-2; echo no answer; fi"),
+    ]
+    .join("\n");
+    reviewed_by(&project, TWO, &[first, second]);
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("passed step 1"), "{}", run.text);
+  }
+
+  #[test]
+  fn each_reviewer_s_lines_stay_together_in_the_log() {
+    let project = Project::new();
+    let scripts = [("1", "2"), ("2", "1")].map(|(k, other)| {
+      [
+        String::from("id=$(sed -n 's/^unlock id: //p')"),
+        format!("echo line-{}-a", k),
+        format!("touch .said-{}", k),
+        waits_for(&format!(".said-{}", other)),
+        format!("echo line-{}-b", k),
+        String::from("echo \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\""),
+      ]
+      .join("\n")
+    });
+    reviewed_by(&project, TWO, &scripts);
+
+    project.saga(&["review", "--context", "a note"]);
+
+    let log = fs::read_to_string(project.root.join(".saga/agents/reviewed.log")).unwrap();
+    assert!(log.contains("context: a note\n"), "{}", log);
+    assert!(log.contains("line-1-a\nline-1-b\n"), "{}", log);
+    assert!(log.contains("line-2-a\nline-2-b\n"), "{}", log);
+    let parts = fs::read_dir(project.root.join(".saga/agents"))
+      .unwrap()
+      .filter_map(|entry| entry.ok())
+      .filter(|entry| entry.file_name().to_string_lossy().ends_with(".part"))
+      .count();
+    assert_eq!(parts, 0);
+  }
+
+  #[test]
+  fn a_reviewer_s_token_is_refused_once_it_answered_while_another_still_reviews() {
+    let project = Project::new();
+    let saga = env!("CARGO_BIN_EXE_saga");
+    let first = [
+      String::from("id=$(sed -n 's/^unlock id: //p')"),
+      String::from("printf '%s' \"$SAGA_RUN_TOKEN\" > .token-1"),
+      String::from("echo \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\""),
+    ]
+    .join("\n");
+    let second = [
+      String::from("id=$(sed -n 's/^unlock id: //p')"),
+      waits_for(".token-1"),
+      format!(
+        "i=0; while SAGA_RUN_TOKEN=$(cat .token-1) '{}' verify-run && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; [ $i -lt 100 ] && touch .refused",
+        saga
+      ),
+      String::from("echo \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\""),
+    ]
+    .join("\n");
+    reviewed_by(&project, TWO, &[first, second]);
+
+    project.saga(&["review"]);
+
+    assert!(project.root.join(".refused").exists());
+  }
+
+  #[test]
+  fn a_list_review_whose_log_cannot_be_written_still_decides_the_step() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+    project.write(".saga/agents", "");
+
+    let run = project.saga(&["review"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("passed step 1"), "{}", run.text);
+    assert!(run.text.contains("warning: cannot write .saga/agents/reviewed.1.part"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_restart_removes_a_part_log_left_behind() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+    project.write(".saga/agents/reviewed.2.part", "reviewer 2 step 1: Review it\n");
+
+    project.saga(&["start", "--force", "reviewed"]);
+
+    assert!(!project.root.join(".saga/agents/reviewed.2.part").exists());
+  }
+
+  #[test]
+  fn a_list_review_whose_waiter_died_stops_every_reviewer() {
+    let project = Project::new();
+    let scripts = ["1", "2"].map(|k| format!("echo $$ > .pid-{k}\ni=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done", k = k));
+    reviewed_by(&project, TWO, &scripts);
+    let mut reviewing = project.spawn(&["review"]);
+    assert!(wait_until(|| project.root.join(".pid-1").exists() && project.root.join(".pid-2").exists()));
+    let alive = |k: &str| Path::new("/proc").join(project.read(&format!(".pid-{}", k)).trim()).exists();
+
+    reviewing.kill().unwrap();
+    reviewing.wait().unwrap();
+    project.saga(&["label", "1", "Recovered"]);
+
+    assert!(wait_until(|| !alive("1") && !alive("2")));
+    assert!(project.read(".saga/history/reviewed.log").contains("Review rejected on step 1: review interrupted"));
   }
 
   #[test]

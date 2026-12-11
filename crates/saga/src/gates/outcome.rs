@@ -370,9 +370,8 @@ pub(crate) fn recover(name: &str, stored: State) -> Result<State, String> {
     if process::alive(&attempt.supervisor) {
       continue;
     }
-    if let Some(runner) = &attempt.runner
-      && process::alive(runner)
-    {
+    let runners = attempt.runner.iter().chain(attempt.ballots.iter().filter_map(|ballot| ballot.runner.as_ref()));
+    for runner in runners.filter(|runner| process::alive(runner)) {
       process::stop_group(runner.pid);
     }
     let reason = format!("{} interrupted", gate_word(attempt.gate));

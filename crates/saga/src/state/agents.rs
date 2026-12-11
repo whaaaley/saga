@@ -140,6 +140,23 @@ pub(crate) struct Log {
   counting: Arc<Mutex<()>>,
   // Where the run's step keeps its runs once it ends, none for a run with no step place.
   kept: Option<(PathBuf, PathBuf)>,
+  // A part log's saga, place and head, appended whole to the saga's log once the run ends.
+  part: Option<Part>,
+}
+
+#[derive(Clone)]
+struct Part {
+  name: String,
+  written: Option<String>,
+  heading: String,
+  started: u64,
+}
+
+// Serializes the appends of reviewers of one list that end together, so each run lands whole.
+static APPENDING: Mutex<()> = Mutex::new(());
+
+fn part_path(name: &str, k: usize) -> PathBuf {
+  PathBuf::from(FOLDER).join(format!("{}.{}.part", name, k))
 }
 
 impl Log {
@@ -188,6 +205,61 @@ impl Log {
     log
   }
 
+  // A reviewer `k` of a list's run, written to its own part log as it arrives and appended whole to the saga's log once
+  // it ends, so reviewers running at once never interleave their lines.
+  pub(crate) fn begin_part(name: &str, k: usize, step: usize, goal: &str, mask: Option<&str>, context: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
+    let agent = format!("reviewer {}", k);
+    let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
+    let round = counted.map_or(1, |(_, _, round)| round);
+    let started = now_millis();
+    let opened = fs::create_dir_all(FOLDER).and_then(|()| {
+      let mut file = fs::File::create(part_path(name, k))?;
+      writeln!(file, "{} step {}: {}", agent, step, goal)?;
+      writeln!(file, "run: started {} reviewer", started)?;
+      for line in context.unwrap_or_default().lines() {
+        writeln!(file, "context: {}", line)?;
+      }
+      Ok(file)
+    });
+    let file = match opened {
+      Ok(file) => Some(file),
+      Err(error) => {
+        warn::warn(format!("cannot write {}: {}", part_path(name, k).display(), error));
+        None
+      }
+    };
+    let mut log = Log::over(part_path(name, k), None, file, mask);
+    log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
+    log.part = Some(Part {
+      name: String::from(name),
+      written: place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner)),
+      heading: format!("head {} step {}: {}\n", agent, step, goal),
+      started,
+    });
+    log.counted = place.map(|place| (String::from(name), place, round));
+    log
+  }
+
+  // Appends the ended part log to the saga's log in one write, after a blank line when it holds a run of the same step
+  // and in its place otherwise, records the run, and removes the part.
+  fn append_part(&self, part: &Part, outcome: &str, ended: u64) -> std::io::Result<()> {
+    let _held = APPENDING.lock();
+    let text = fs::read_to_string(&self.path)?;
+    let record = fs::read_to_string(run_path(&part.name)).unwrap_or_default();
+    let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(&part.name, entry), inner)));
+    let same_step = part.written.is_some() && last == part.written;
+    if same_step {
+      fs::OpenOptions::new().append(true).open(log_path(&part.name))?.write_all(format!("\n{}", text).as_bytes())?;
+    } else {
+      fs::write(log_path(&part.name), &text)?;
+    }
+    let placed = part.written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
+    let outcome = outcome.lines().next().unwrap_or_default();
+    let run = format!("pid {}\nstarted {}\n{}{}ended {}\noutcome {}\n", std::process::id(), part.started, placed, part.heading, ended, outcome);
+    fs::write(run_path(&part.name), run)?;
+    fs::remove_file(&self.path)
+  }
+
   // A log that records nothing, for a check whose run no log follows.
   pub(crate) fn none() -> Log {
     Log::over(PathBuf::new(), None, None, None)
@@ -204,6 +276,7 @@ impl Log {
       counted: None,
       counting: Arc::new(Mutex::new(())),
       kept: None,
+      part: None,
     }
   }
 
@@ -315,31 +388,43 @@ impl Log {
   // Marks the run over with its outcome, such as `approved` or `check failed`, and closes its file, keeping its lines
   // until the next run replaces them.
   pub(crate) fn end(&self, outcome: &str) {
-    self.close(outcome);
+    let ended = self.close(outcome);
+    let (path, record_from) = match &self.part {
+      Some(part) => {
+        if let Err(error) = self.append_part(part, outcome, ended) {
+          warn::warn(format!("cannot write {}: {}", log_path(&part.name).display(), error));
+          return;
+        }
+        (log_path(&part.name), Some(run_path(&part.name)))
+      }
+      None => (self.path.clone(), self.record.clone()),
+    };
     // The step keeps a copy of its runs, so the next step's run replacing the saga's log leaves them readable.
     let Some((log, record)) = &self.kept else { return };
     let made = log.parent().map_or(Ok(()), fs::create_dir_all);
-    let copied = made.and_then(|()| fs::copy(&self.path, log)).and_then(|_| self.record.as_ref().map_or(Ok(0), |from| fs::copy(from, record)));
+    let copied = made.and_then(|()| fs::copy(&path, log)).and_then(|_| record_from.as_ref().map_or(Ok(0), |from| fs::copy(from, record)));
     if let Err(error) = copied {
       warn::warn(format!("cannot write {}: {}", log.display(), error));
     }
   }
 
-  fn close(&self, outcome: &str) {
-    let Ok(mut file) = self.file.lock() else { return };
-    let Some(mut closing) = file.take() else { return };
+  // Returns when the run ended.
+  fn close(&self, outcome: &str) -> u64 {
     let at = now_millis();
+    let Ok(mut file) = self.file.lock() else { return at };
+    let Some(mut closing) = file.take() else { return at };
     let outcome = outcome.lines().next().unwrap_or_default();
     // The log's own end line lets the window read each round's end and outcome, which the record keeps for the last.
     if let Err(error) = writeln!(closing, "run: ended {} {}", at, outcome) {
       warn::warn(format!("cannot write {}: {}", self.path.display(), error));
     }
-    let Some(record) = &self.record else { return };
+    let Some(record) = &self.record else { return at };
     let ended = format!("ended {}\noutcome {}\n", at, outcome);
     let appended = fs::OpenOptions::new().append(true).open(record).and_then(|mut file| file.write_all(ended.as_bytes()));
     if let Err(error) = appended {
       warn::warn(format!("cannot write {}: {}", record.display(), error));
     }
+    at
   }
 }
 
@@ -371,6 +456,10 @@ pub(crate) fn remove(name: &str) {
   let _ = fs::remove_file(tokens_path(name));
   let _ = fs::remove_file(stamps_path(name));
   let _ = fs::remove_file(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)));
+  let parts = fs::read_dir(FOLDER).into_iter().flatten().flatten();
+  for found in parts.filter(|found| found.file_name().to_string_lossy().strip_prefix(&format!("{}.", name)).is_some_and(|rest| rest.ends_with(".part"))) {
+    let _ = fs::remove_file(found.path());
+  }
   let _ = fs::remove_dir_all(PathBuf::from(FOLDER).join(name));
 }
 
