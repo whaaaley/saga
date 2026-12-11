@@ -14900,6 +14900,28 @@ mod auto_advance {
   }
 
   #[test]
+  fn a_press_stops_a_running_auto_check_and_acts_at_once() {
+    let waiting = r#"name = "Slow"
+version = 1
+
+[[step]]
+goal = "Wait"
+check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
+"#;
+    let project = started("slow", waiting, true);
+    project.saga(&["drop", "--reason", "done with it", "slow"]);
+    let auto = project.spawn(&["advance", "--auto"]);
+    assert!(wait_until(|| project.root.join("checking").exists()));
+
+    let pressed = project.decide(&project.drop_request(), "accept");
+    let hook = Run::from(auto.wait_with_output().unwrap());
+
+    assert_eq!(pressed.code, 0, "{}", pressed.text);
+    assert!(pressed.text.starts_with("dropped slow\n"), "{}", pressed.text);
+    assert_eq!((hook.code, hook.text.as_str()), (0, ""), "{}", hook.text);
+  }
+
+  #[test]
   fn while_a_config_change_waits_on_the_user_auto_advance_prints_nothing_and_leaves_the_accept_request() {
     let project = started("filed", FILED, true);
     let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "touch .reviewed; cat > /dev/null"), "agent_build": "touch .built; cat > /dev/null", "features": { "auto_advance": true } }, "saga-window": { "auto_accept": { "other:changed": "always" } } });

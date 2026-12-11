@@ -69,6 +69,7 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
     token: None,
     consumed,
     ballots: Vec::new(),
+    auto: false,
   };
   let issued = match gate {
     Gate::Retry => {

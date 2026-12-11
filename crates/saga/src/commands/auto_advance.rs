@@ -43,12 +43,21 @@ fn advance_quietly(name: &str) -> Outcome {
   }
   let check = saga.chapter[state.at].check.clone();
   let target = advance::target_of(&saga, &state);
-  let (id, launched, _) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
+  let (id, launched, mut issued) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
+  if let Some(running) = issued.running.as_mut() {
+    running.auto = true;
+  }
+  store::write_state(name, &issued)?;
   drop(guard);
   let pid = launched.pid();
   let answer = check::run_runner(launched, &check, &Log::none());
 
   let guard = store::lock()?;
+  // A press may have stopped this check and withdrawn its attempt meanwhile, so only an attempt still standing settles.
+  let standing = store::read_state(name).is_ok_and(|stored| stored.running.as_ref().is_some_and(|running| running.hash == keys::hash_key(&id)));
+  if !standing {
+    return Ok(0);
+  }
   if matches!(answer, Answer::Approve) {
     return advance::settle(guard, name, &id, pid, answer);
   }

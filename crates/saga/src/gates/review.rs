@@ -173,6 +173,7 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     token: if listed { None } else { Some(keys::hash_key(&tokens[0])) },
     consumed: None,
     ballots,
+    auto: false,
   };
   let run = state.run;
   let issued = State {
