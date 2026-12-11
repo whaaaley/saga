@@ -1,3 +1,4 @@
+use crate::format::include::folder_of;
 use crate::format::saga::{Check, Saga};
 use crate::gates;
 use crate::gates::keys;
@@ -46,12 +47,21 @@ impl Launched {
 // prints nothing, so a hook's failed check adds nothing to the agent's context.
 pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> anyhow::Result<Launched> {
   use std::os::unix::process::CommandExt;
-  let (Check::Command { run, output } | Check::Build { run, output }) = check else {
+  let (Check::Command { run, output, cwd } | Check::Build { run, output, cwd }) = check else {
     return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
   };
+  // A folder that is gone runs nothing, so run_held fails the check naming it.
+  if cwd.as_ref().is_some_and(|cwd| !Path::new(cwd).is_dir()) {
+    return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
+  }
   let mut command = Command::new("sh");
   command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\" < /dev/null").as_str(), "sh", run]).process_group(0).stdin(Stdio::piped());
+  // A check run in another folder still finds the checkpoint, so it is handed over absolute.
+  let checkpoint = std::path::absolute(checkpoint).unwrap_or_else(|_| Path::new(checkpoint).to_path_buf());
   command.env("SAGA_CHECK", "1").env("SAGA_STATE", checkpoint);
+  if let Some(cwd) = cwd {
+    command.current_dir(cwd);
+  }
   // A quiet check still pipes a compared output, which decides the check without reaching the terminal.
   if quiet {
     command.stdout(if output.is_some() { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::null());
@@ -98,12 +108,17 @@ fn take(held: &Arc<Mutex<Vec<u8>>>) -> Vec<u8> {
 
 fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answer {
   use std::io::Write;
+  if let Some(cwd) = folder_of(check).filter(|cwd| !Path::new(cwd).is_dir()) {
+    return Answer::Reject(format!("working folder {} does not exist", cwd));
+  }
+  // A file check reads its path from its folder, when it names one.
+  let within = |path: &String| folder_of(check).map_or_else(|| path.clone(), |cwd| Path::new(cwd).join(path).to_string_lossy().into_owned());
   let (mut child, run, output) = match (launched, check) {
-    (Launched::Command { child }, Check::Command { run, output } | Check::Build { run, output }) => (child, run, output),
-    (Launched::Path { .. }, Check::Exists { path }) if Path::new(path).is_file() => return Answer::Approve,
-    (Launched::Path { .. }, Check::Exists { path }) => return Answer::Reject(format!("{} is not a file", path)),
-    (Launched::Path { checkpoint }, Check::Updated { path }) => return updated_answer(path, &checkpoint),
-    (Launched::Path { .. }, Check::Sections { path, sections }) => return sections_answer(path, sections),
+    (Launched::Command { child }, Check::Command { run, output, .. } | Check::Build { run, output, .. }) => (child, run, output),
+    (Launched::Path { .. }, Check::Exists { path, .. }) if Path::new(&within(path)).is_file() => return Answer::Approve,
+    (Launched::Path { .. }, Check::Exists { path, .. }) => return Answer::Reject(format!("{} is not a file", path)),
+    (Launched::Path { checkpoint }, Check::Updated { path, .. }) => return updated_answer(&within(path), &checkpoint),
+    (Launched::Path { .. }, Check::Sections { path, sections, .. }) => return sections_answer(&within(path), path, sections),
     _ => return Answer::Reject(String::from("this step has no check saga runs")),
   };
   let mut lines = run.lines();
@@ -166,10 +181,10 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answe
 // written after the step's work checkpoint.
 // A sections gate opens once every listed heading is a whole line of the file, trailing whitespace ignored, naming each
 // one missing in list order otherwise.
-fn sections_answer(path: &str, sections: &[String]) -> Answer {
+fn sections_answer(found: &str, path: &str, sections: &[String]) -> Answer {
   // A fifo or device would block or stream forever, and a file gate runs under no timeout, so only a regular file is read.
-  let regular = Path::new(path).is_file();
-  let Some(text) = regular.then(|| std::fs::read_to_string(path).ok()).flatten() else {
+  let regular = Path::new(found).is_file();
+  let Some(text) = regular.then(|| std::fs::read_to_string(found).ok()).flatten() else {
     return Answer::Reject(format!("{} does not exist", path));
   };
   let lines: std::collections::HashSet<&str> = text.lines().map(str::trim_end).collect();

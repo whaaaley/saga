@@ -94,24 +94,24 @@ pub(crate) struct Entry {
 #[derive(Deserialize)]
 #[serde(tag = "gate", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum WrittenCheck {
-  CommandSucceed { run: String, output: Option<String> },
-  FileExists { path: String },
-  FileUpdated { path: String },
-  FileSections { path: String, sections: Vec<String> },
+  CommandSucceed { run: String, output: Option<String>, cwd: Option<String> },
+  FileExists { path: String, cwd: Option<String> },
+  FileUpdated { path: String, cwd: Option<String> },
+  FileSections { path: String, sections: Vec<String>, cwd: Option<String> },
   // Struct variants, so a field such as `output` on a review or sign-off is refused like any unknown field.
   AgentReview {},
-  AgentBuild { run: String, output: Option<String> },
+  AgentBuild { run: String, output: Option<String>, cwd: Option<String> },
   UserReview {},
 }
 
 // A check as saga works it, an agent review or user review both a verdict, the user's marked by its step's `by_user`.
 #[derive(PartialEq, Clone)]
 pub(crate) enum Check {
-  Command { run: String, output: Option<String> },
-  Exists { path: String },
-  Updated { path: String },
-  Sections { path: String, sections: Vec<String> },
-  Build { run: String, output: Option<String> },
+  Command { run: String, output: Option<String>, cwd: Option<String> },
+  Exists { path: String, cwd: Option<String> },
+  Updated { path: String, cwd: Option<String> },
+  Sections { path: String, sections: Vec<String>, cwd: Option<String> },
+  Build { run: String, output: Option<String>, cwd: Option<String> },
   Verdict {},
 }
 
