@@ -10830,6 +10830,23 @@ mod dropping_a_chapter {
   }
 
   #[test]
+  fn a_chapter_drop_pressed_after_its_work_changed_is_asked_again_and_the_fresh_drop_drops_it() {
+    let project = planned(PLAN);
+    assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
+    let asked = project.drop_request();
+    project.write("sagas/plan.toml", &PLAN.replace("Write last", "Write the last"));
+
+    let stale = project.decide(&asked, "accept");
+    let fresh = project.drop_request();
+    let run = project.decide(&fresh, "accept");
+
+    assert_eq!(stale.code, 2, "{}", stale.text);
+    assert_ne!(fresh.id, asked.id);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.saga(&["status", "--saga", "plan"]).text.contains("dropped 4. Write the last"));
+  }
+
+  #[test]
   fn a_chapter_drop_request_stands_through_an_add_and_still_drops_its_chapter() {
     let project = planned(PLAN);
     assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);

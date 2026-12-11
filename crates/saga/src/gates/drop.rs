@@ -170,7 +170,12 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
   let found = discard(name, &reason)?;
   // A key given is always checked, so a stale press never drops a saga that has since become free to drop.
   if let Some(key) = &flags.hash {
-    keys::take_drop_key(name, key, Some(&found.binding))?;
+    if let Err(failure) = keys::take_drop_key(name, key, Some(&found.binding)) {
+      if keys::drop_key_matches(name, key) && !found.free {
+        keys::publish_drop_key(name, &found.binding, &reason, &found.run, None)?;
+      }
+      return Err(failure);
+    }
   } else if !found.free {
     keys::publish_drop_key(name, &found.binding, &reason, &found.run, None)?;
     println!("drop of {} waits for the user", name);
@@ -508,7 +513,13 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
     print::print_lines(print::hint_lines("the user drops it with the window's Drop or keeps it with Keep", &[]));
     return Ok(3);
   };
-  keys::take_drop_key(name, key, Some(&binding))?;
+  // A drop that moved on since it was asked is asked again as it now stands, so the window shows a Drop that works.
+  if let Err(failure) = keys::take_drop_key(name, key, Some(&binding)) {
+    if keys::drop_key_matches(name, key) {
+      keys::publish_drop_key(name, &binding, reason, &state.run.to_string(), Some((&named, &firsts)))?;
+    }
+    return Err(failure.into());
+  }
   for held in state.held.iter().filter(|held| ids.contains(&held.id)) {
     request::retire_slot(name, &keys::held_slot(held));
   }
