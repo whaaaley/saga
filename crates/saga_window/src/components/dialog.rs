@@ -4,6 +4,8 @@ use crate::style::{BACKGROUND, LINE};
 use gpui::{AnyElement, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, black, div, px, rgb};
 
 pub const DIALOG_WIDTH: f32 = 420.;
+// A sign-off's chapter label and facts run long, so its dialog is wider than the switcher's.
+pub const SIGN_OFF_WIDTH: f32 = 560.;
 
 // `width` lets a dialog of two columns, such as the shortcuts list, take the room its descriptions need, never past the window.
 pub fn dialog(id: impl Into<ElementId>, width: f32, content: Vec<AnyElement>) -> AnyElement {
