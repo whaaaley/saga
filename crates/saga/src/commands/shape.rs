@@ -115,6 +115,7 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
   let Some(name) = pick(chosen)? else {
     return Err(anyhow::Error::msg("every started saga is complete; name one with --saga"));
   };
+  crate::commands::decide::stop_auto_check_locked(&_lock, &name)?;
   let (saga, state) = store::load(&name)?;
   let named_ids: Vec<&str> = named.iter().filter_map(|number| entry_of(&saga, number).ok()).map(|entry| saga.entries[entry].id.as_str()).collect();
   for attempt in progress::all_attempts(&state) {
