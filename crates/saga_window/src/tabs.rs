@@ -290,11 +290,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
         continue;
       }
       let key = |number: usize| socket::held_request(&requests, &saga.name, number);
-      // A drop request takes the drop key in place of the accept key, since the two never wait at once.
-      let dropping = matches!(&preview, Run::Exited { stdout, .. } if stdout.lines().any(|line| line.starts_with("drop requested: ") || line.starts_with("chapter drop requested: ")));
-      let begins = !dropping && matches!(&saga_view, View::Saga { current: Some(current), .. } if current.waiting);
-      let kinds: &[&str] = if begins { &["begin"] } else { &["drop-chapter", "drop", "accept"] };
-      let accept_key = socket::saga_request(&requests, &saga.name, kinds);
+      let accept_key = socket::saga_request(&requests, &saga.name, sign_off::request_kinds(&preview, &saga_view));
       let agent_command = crate::sidebar::agent_command(&saga.name, chosen);
       let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command)));
       let waiting = SignOffs {

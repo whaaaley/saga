@@ -43,12 +43,38 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<
   rows
 }
 
+#[derive(Debug, PartialEq, Eq, Hash, Clone)]
+pub(crate) struct ConfigChange {
+  pub(crate) key: String,
+  pub(crate) was: String,
+  pub(crate) now: String,
+}
+
+// Each `changed tools.config.json: <key>` block of an accept preview, with the `was:` and `now:` lines under it.
+fn config_changes(stdout: &str) -> Vec<ConfigChange> {
+  let mut changes: Vec<ConfigChange> = Vec::new();
+  for line in stdout.lines() {
+    if let Some(key) = line.strip_prefix("changed tools.config.json: ") {
+      changes.push(ConfigChange {
+        key: String::from(key),
+        was: String::new(),
+        now: String::new(),
+      });
+    } else if let (Some(change), Some(was)) = (changes.last_mut(), line.strip_prefix("was: ")) {
+      change.was = String::from(was);
+    } else if let (Some(change), Some(now)) = (changes.last_mut(), line.strip_prefix("now: ")) {
+      change.now = String::from(now);
+    }
+  }
+  changes
+}
+
 // What the sign-off buttons act on: chapters whose work changed, the first held chapter, or a complete saga.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) enum Waiting {
   Changed(Vec<String>),
-  // A changed reviewer command alone, its old and new command.
-  ChangedConfig { was: String, now: String },
+  // A tools config changed alone: each changed key with its old and new value.
+  ChangedConfig(Vec<ConfigChange>),
   Drop(String),
   DropChapter { numbers: Vec<usize>, reason: String },
   Held { number: usize, goal: String },
@@ -108,11 +134,8 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
         }
       } else if let Some(reason) = asked("drop requested: ") {
         Waiting::Drop(String::from(reason))
-      } else if let (Some(was), Some(now), false) = (asked("was: "), asked("now: "), changed_steps) {
-        Waiting::ChangedConfig {
-          was: String::from(was),
-          now: String::from(now),
-        }
+      } else if !changed_steps && asked("changed tools.config.json: ").is_some() {
+        Waiting::ChangedConfig(config_changes(stdout))
       } else {
         let changed = stdout.lines().filter_map(|line| line.strip_prefix("changed "));
         Waiting::Changed(changed.map(|line| line.split_once(". ").map_or(line, |(_, goal)| goal).to_string()).collect())
@@ -355,7 +378,7 @@ pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
     // A change that leaves reads standing, as the reviewer command's, shows the saga, so its Accept sits on the header.
     Waiting::Changed(changed) => Some(format!("{} changed outside saga: Accept takes the change", changed.join(", "))),
-    Waiting::ChangedConfig { .. } => Some(String::from("tools.config.json changed outside saga: Accept takes the change")),
+    Waiting::ChangedConfig(_) => Some(String::from("tools.config.json changed outside saga: Accept takes the change")),
     _ => None,
   }
 }
@@ -395,7 +418,7 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) ->
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
-    Waiting::ChangedConfig { .. } => String::from("CHANGED CONFIG"),
+    Waiting::ChangedConfig(_) => String::from("CHANGED CONFIG"),
     Waiting::Drop(_) => String::from("DROP SAGA"),
     Waiting::DropChapter { numbers, .. } => format!("DROP {}", chapters_named(numbers).to_uppercase()),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
@@ -428,6 +451,22 @@ pub(crate) fn requested<'a>(requests: &'a HashMap<PathBuf, Vec<Filed>>, target: 
   Some((folder, found))
 }
 
+// The kinds of saga request the header's buttons press, by what the accept preview shows: a drop stands only while the
+// preview names it, so a stale drop request beside a changed config never takes the config's Accept.
+pub(crate) fn request_kinds(preview: &Run, view: &View) -> &'static [&'static str] {
+  let Run::Exited { stdout, .. } = preview else { return &[] };
+  if stdout.lines().any(|line| line.starts_with("chapter drop requested: ")) {
+    return &["drop-chapter"];
+  }
+  if stdout.lines().any(|line| line.starts_with("drop requested: ")) {
+    return &["drop"];
+  }
+  if matches!(view, View::Saga { current: Some(current), .. } if current.waiting) {
+    return &["begin"];
+  }
+  &["accept"]
+}
+
 // What an open dialog was opened on, so Enter acts only while the same saga, run and request still stand there.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Opened {
@@ -448,7 +487,7 @@ pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
 // Begin or Complete.
 pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
   let header = sign_offs.target.as_ref();
-  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::ChangedConfig { .. } | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
+  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::ChangedConfig(_) | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
     return Some(DialogTarget::Header);
   }
   if let Some((number, _)) = sign_offs.rows.first() {
@@ -1134,11 +1173,26 @@ mod tests {
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
 
-    let expected = Waiting::ChangedConfig {
+    let expected = Waiting::ChangedConfig(vec![ConfigChange {
+      key: String::from("saga.agent_review"),
       was: String::from("codex exec resume 4f1c -"),
       now: String::from("scripts/review"),
-    };
+    }]);
     assert_eq!(found.map(|sign_off| sign_off.waiting), Some(expected));
+  }
+
+  #[test]
+  fn a_changed_config_names_each_changed_key_with_its_values() {
+    let shown = fixtures::holding("Saga 2 user_review\n");
+    let preview = "changed tools.config.json: saga-window.auto_accept\nwas: none\nnow: saga:accept always\nchanged tools.config.json: saga.agent_review\nwas: sh a\nnow: sh b\n";
+
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
+
+    let keys: Vec<String> = match found.map(|sign_off| sign_off.waiting) {
+      Some(Waiting::ChangedConfig(changes)) => changes.into_iter().map(|change| format!("{} {} {}", change.key, change.was, change.now)).collect(),
+      _ => Vec::new(),
+    };
+    assert_eq!(keys, vec!["saga-window.auto_accept none saga:accept always", "saga.agent_review sh a sh b"]);
   }
 
   #[test]
@@ -1285,6 +1339,20 @@ mod tests {
   }
 
   #[test]
+  fn a_changed_config_beside_a_stale_drop_request_presses_the_accept_request() {
+    let preview = fixtures::exited(1, "changed tools.config.json: saga-window.auto_accept\nwas: none\nnow: saga:accept always\n");
+
+    assert_eq!(request_kinds(&preview, &fixtures::holding("Saga 2 user_review\n")), &["accept"]);
+  }
+
+  #[test]
+  fn a_chapter_drop_the_preview_names_presses_the_chapter_drop_request() {
+    let preview = fixtures::exited(1, "chapter drop requested: 11: stale\n");
+
+    assert_eq!(request_kinds(&preview, &fixtures::holding("Saga 2 user_review\n")), &["drop-chapter"]);
+  }
+
+  #[test]
   fn an_accept_preview_refused_while_a_review_runs_keeps_the_view() {
     let shown = fixtures::holding("Saga 2 user_review\n");
     let refusal = Run::Exited {
@@ -1387,10 +1455,7 @@ mod tests {
   fn the_sign_off_dialog_names_what_waits() {
     assert_eq!(sign_off_title(&Waiting::Held { number: 17, goal: String::from("Push") }), "HELD STEP 17");
     assert_eq!(sign_off_title(&Waiting::Changed(vec![String::from("Push")])), "CHANGED STEPS");
-    let config = Waiting::ChangedConfig {
-      was: String::from("a"),
-      now: String::from("b"),
-    };
+    let config = Waiting::ChangedConfig(Vec::new());
     assert_eq!(sign_off_title(&config), "CHANGED CONFIG");
     assert_eq!(sign_off_title(&Waiting::Complete), "COMPLETE");
   }
