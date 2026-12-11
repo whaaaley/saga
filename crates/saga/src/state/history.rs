@@ -1,6 +1,7 @@
 use crate::format::saga::{self, Saga};
 use crate::progression::progress;
 use crate::state::types::{Event, Lifecycle, STATE_FOLDER, State};
+use anyhow::Context;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -67,7 +68,7 @@ fn whole_lines(history: &str) -> impl Iterator<Item = &str> {
 
 // Appends the state's events the history lacks, each stamped with the time it is written, first dropping a last line an
 // append cut off partway; a failure changes nothing else, the events staying in the state for the next command.
-pub(crate) fn append_events(name: &str, state: &State) -> Result<(), String> {
+pub(crate) fn append_events(name: &str, state: &State) -> anyhow::Result<()> {
   use std::io::Write;
   if state.events.is_empty() && !RECORDED.load(std::sync::atomic::Ordering::Relaxed) {
     return Ok(());
@@ -88,12 +89,12 @@ pub(crate) fn append_events(name: &str, state: &State) -> Result<(), String> {
     let mut file = file;
     file.write_all(lines.as_bytes())
   };
-  append().map_err(|error| format!("cannot write {}: {}", history_path(name), error))
+  append().with_context(|| format!("cannot write {}", history_path(name)))
 }
 
 // The run's events numbered above `after`, from its history and any its state holds that the history lacks.
-pub(crate) fn events_after(name: &str, state: &State, after: usize) -> Result<Vec<(usize, String)>, String> {
-  let history = read_history(name).map_err(|error| format!("cannot read {}: {}", history_path(name), error))?;
+pub(crate) fn events_after(name: &str, state: &State, after: usize) -> anyhow::Result<Vec<(usize, String)>> {
+  let history = read_history(name).with_context(|| format!("cannot read {}", history_path(name)))?;
   let mut found: Vec<(usize, String)> = whole_lines(&history)
     .filter_map(history_line)
     .filter(|(run, seq, _)| *run == state.run && *seq > after)

@@ -16,7 +16,7 @@ pub(crate) fn current(chosen: Option<String>) -> Outcome {
 
   let names = store::started()?;
   if names.is_empty() {
-    return Err(String::from(NO_SAGA));
+    return Err(anyhow::Error::msg(NO_SAGA));
   }
   store::refresh_waiting(&names);
   print_waiting()?;
@@ -24,7 +24,7 @@ pub(crate) fn current(chosen: Option<String>) -> Outcome {
 }
 
 // Prints every in-progress saga's chapter, then every held saga's held chapters, or `complete` when neither is left.
-pub(crate) fn print_waiting() -> Result<(), String> {
+pub(crate) fn print_waiting() -> anyhow::Result<()> {
   let mut shown = Vec::new();
   for wanted in [Lifecycle::InProgress, Lifecycle::Held, Lifecycle::Waiting] {
     for name in store::started()? {

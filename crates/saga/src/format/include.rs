@@ -1,5 +1,6 @@
 use crate::format::saga::{Chapter, ChapterEntry, Check, Entry, INCLUDE_DEPTH, Saga, SagaFile, Texts, WrittenCheck};
 use crate::format::version::SAGA_VERSION;
+use anyhow::Context;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,17 +12,17 @@ pub(crate) fn resolve(folder: &str, name: &str) -> String {
 
 // A saga argument as a path: a bare name is the reusable `sagas/<name>.toml`, or the one-off `.saga/sagas/<name>.toml`
 // when only that exists, so a name in both or neither is refused rather than guessed.
-pub(crate) fn resolve_saga(argument: &str) -> Result<String, String> {
+pub(crate) fn resolve_saga(argument: &str) -> anyhow::Result<String> {
   let reusable = resolve("sagas", argument);
   if reusable != format!("sagas/{}.toml", argument) {
     return Ok(reusable);
   }
   let one_off = resolve(".saga/sagas", argument);
   match (Path::new(&reusable).exists(), Path::new(&one_off).exists()) {
-    (true, true) => Err(format!("{} is in both sagas/ and .saga/sagas/: rename one", argument)),
+    (true, true) => Err(anyhow::anyhow!("{} is in both sagas/ and .saga/sagas/: rename one", argument)),
     (false, true) => Ok(one_off),
     (true, false) => Ok(reusable),
-    (false, false) => Err(format!("no saga {}: neither {} nor {} exists", argument, reusable, one_off)),
+    (false, false) => Err(anyhow::anyhow!("no saga {}: neither {} nor {} exists", argument, reusable, one_off)),
   }
 }
 
@@ -47,39 +48,39 @@ pub(crate) fn tried_inputs() -> Vec<String> {
   TRIED.lock().map(|mut paths| std::mem::take(&mut *paths)).unwrap_or_default()
 }
 
-pub(crate) fn read_saga(path: &str) -> Result<Saga, String> {
+pub(crate) fn read_saga(path: &str) -> anyhow::Result<Saga> {
   tried(path);
-  let text = fs::read_to_string(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
+  let text = fs::read_to_string(path).with_context(|| format!("cannot read {}", path))?;
   saga_from(path, &text)
 }
 
 // Reads a saga from text, so a reorganizing command can check its edit before writing it.
-pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
+pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
   let (name, spliced) = splice(path, text, Vec::new())?;
   let kinds = crate::features::kinds()?;
   let mut chapter = Vec::new();
   let mut entries = Vec::new();
   for (index, (id, group, kind, milestone, written, chapters)) in spliced.into_iter().enumerate() {
     let id = match id {
-      Some(written) if written.starts_with('@') => return Err(format!("the id {} in {} starts with @, which saga keeps for positions", written, path)),
+      Some(written) if written.starts_with('@') => return Err(anyhow::anyhow!("the id {} in {} starts with @, which saga keeps for positions", written, path)),
       Some(written) => written,
       None => format!("@{}", index + 1),
     };
     if entries.iter().any(|entry: &Entry| entry.id == id) {
-      return Err(format!("the id {} appears twice in {}", id, path));
+      return Err(anyhow::anyhow!("the id {} appears twice in {}", id, path));
     }
     for need in written.iter().flatten() {
       let earlier = !need.starts_with('@') && entries.iter().any(|entry: &Entry| &entry.id == need);
       if !earlier {
-        return Err(format!("entry {} in {} needs {}, which is no earlier entry's id", id, path, need));
+        return Err(anyhow::anyhow!("entry {} in {} needs {}, which is no earlier entry's id", id, path, need));
       }
     }
     let kind = match kind {
       None => None,
-      Some(_) if group.is_none() => return Err(format!("entry {} in {} has a kind but no label", id, path)),
+      Some(_) if group.is_none() => return Err(anyhow::anyhow!("entry {} in {} has a kind but no label", id, path)),
       Some(kind) => match kinds.get(&kind) {
         Some(color) => Some((kind, color.clone())),
-        None => return Err(format!("entry {} in {} has kind {}, which saga.kinds in tools.config.json does not name", id, path, kind)),
+        None => return Err(anyhow::anyhow!("entry {} in {} has kind {}, which saga.kinds in tools.config.json does not name", id, path, kind)),
       },
     };
     let needs = match &written {
@@ -106,22 +107,22 @@ pub(crate) fn saga_from(path: &str, text: &str) -> Result<Saga, String> {
 pub(crate) type Spliced = (Option<String>, Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Vec<Chapter>);
 
 // Status prints each name, label and goal on one line the window parses, so a control character could forge a row.
-fn printable(what: &str, text: &str, path: &str) -> Result<(), String> {
+fn printable(what: &str, text: &str, path: &str) -> anyhow::Result<()> {
   if text.chars().any(char::is_control) {
-    return Err(format!("{} in {} holds a control character, which saga refuses since status prints it on one line", what, path));
+    return Err(anyhow::anyhow!("{} in {} holds a control character, which saga refuses since status prints it on one line", what, path));
   }
   Ok(())
 }
 
 // Returns a saga file's name and its top-level entries, each included saga spliced in.
 // `open` holds the files being spliced right now, so a file meeting itself again is a cycle.
-pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(String, Vec<Spliced>), String> {
-  let file: SagaFile = toml::from_str(text).map_err(|error| format!("{} is not a valid saga: {}", path, error))?;
+pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Result<(String, Vec<Spliced>)> {
+  let file: SagaFile = toml::from_str(text).with_context(|| format!("{} is not a valid saga", path))?;
   if let Some(version) = file.version.filter(|version| *version != SAGA_VERSION) {
-    return Err(format!("{} declares saga version {}, but this saga reads version {}: update the file first", path, version, SAGA_VERSION));
+    return Err(anyhow::anyhow!("{} declares saga version {}, but this saga reads version {}: update the file first", path, version, SAGA_VERSION));
   }
   if file.chapter.is_empty() {
-    return Err(format!("{} has no steps", path));
+    return Err(anyhow::anyhow!("{} has no steps", path));
   }
   printable("the saga name", &file.name, path)?;
   for (index, entry) in file.chapter.iter().enumerate() {
@@ -129,7 +130,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
     if let Some(id) = &entry.id {
       let plain = id.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_' || letter == '-');
       if !plain {
-        return Err(format!("the id {:?} of {} in {} must hold only letters, digits, underscores and hyphens", id, at, path));
+        return Err(anyhow::anyhow!("the id {:?} of {} in {} must hold only letters, digits, underscores and hyphens", id, at, path));
       }
     }
     for text in [&entry.label, &entry.goal].into_iter().flatten() {
@@ -137,12 +138,12 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
     }
   }
 
-  let canonical = fs::canonicalize(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
+  let canonical = fs::canonicalize(path).with_context(|| format!("cannot read {}", path))?;
   if open.contains(&canonical) {
-    return Err(format!("{} includes itself", path));
+    return Err(anyhow::anyhow!("{} includes itself", path));
   }
   if open.len() >= INCLUDE_DEPTH {
-    return Err(format!("{} nests includes deeper than {}", path, INCLUDE_DEPTH));
+    return Err(anyhow::anyhow!("{} nests includes deeper than {}", path, INCLUDE_DEPTH));
   }
   let mut inside = open.clone();
   inside.push(canonical);
@@ -155,16 +156,16 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
     if let Some(value) = &entry.milestone {
       let label = milestone_label(&entry, value, number, path)?;
       if !open.is_empty() {
-        return Err(format!("milestone in {} is allowed only in the started saga file", path));
+        return Err(anyhow::anyhow!("milestone in {} is allowed only in the started saga file", path));
       }
       if let Some(empty) = milestone.replace(label) {
-        return Err(format!("milestone {} holds no chapters", empty));
+        return Err(anyhow::anyhow!("milestone {} holds no chapters", empty));
       }
       continue;
     }
     // An included saga is a method whose order is its meaning, so only the started file orders entries by need.
     if !open.is_empty() && entry.needs.is_some() {
-      return Err(format!("needs in {} is allowed only in the started saga file", path));
+      return Err(anyhow::anyhow!("needs in {} is allowed only in the started saga file", path));
     }
     let by_user = matches!(entry.check, Some(WrittenCheck::UserReview {}));
     let check = entry.check.map(|written| match written {
@@ -180,7 +181,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
     match (entry.saga, entry.goal, check) {
       (Some(included), None, None) => {
         if entry.on_dirty.is_some() || holds_text {
-          return Err(format!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
+          return Err(anyhow::anyhow!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
         }
         let chapters = spliced_chapters(&included, inside.clone())?;
         entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, chapters));
@@ -189,14 +190,14 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
         let is_agent = matches!(check, Check::Verdict {}) && !by_user;
         let review_text = entry.texts.next_review.is_some() || entry.texts.next_dirty.is_some();
         if is_agent && entry.texts.next.is_some() {
-          return Err(format!("step {} of {} holds next, which an agent step takes as next_review and next_dirty", number, path));
+          return Err(anyhow::anyhow!("step {} of {} holds next, which an agent step takes as next_review and next_dirty", number, path));
         }
         if !is_agent && review_text {
-          return Err(format!("step {} of {} holds a next_review or next_dirty, which only an agent step takes", number, path));
+          return Err(anyhow::anyhow!("step {} of {} holds a next_review or next_dirty, which only an agent step takes", number, path));
         }
         let steps = match entry.on_dirty {
           None => Vec::new(),
-          Some(_) if !is_agent => return Err(format!("step {} of {} holds on_dirty, which only an agent step takes", number, path)),
+          Some(_) if !is_agent => return Err(anyhow::anyhow!("step {} of {} holds on_dirty, which only an agent step takes", number, path)),
           Some(gate) => fix_steps(&gate, inside.clone())?,
         };
         let texts = Texts {
@@ -206,59 +207,63 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> Result<(Stri
         };
         entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
       }
-      _ => return Err(format!("step {} of {} must hold either saga, or goal and check", number, path)),
+      _ => return Err(anyhow::anyhow!("step {} of {} must hold either saga, or goal and check", number, path)),
     }
   }
   if let Some(empty) = milestone {
-    return Err(format!("milestone {} holds no chapters", empty));
+    return Err(anyhow::anyhow!("milestone {} holds no chapters", empty));
   }
 
   Ok((file.name, entries))
 }
 
 // The label of a milestone entry, refusing the old flag, an empty label and an entry holding anything else.
-fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, path: &str) -> Result<String, String> {
+fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, path: &str) -> anyhow::Result<String> {
   let Some(label) = value.as_str() else {
-    return Err(format!("step {} of {}: milestone is a label now: write milestone = \"<label>\" on its own entry before the chapters it holds", number, path));
+    return Err(anyhow::anyhow!(
+      "step {} of {}: milestone is a label now: write milestone = \"<label>\" on its own entry before the chapters it holds",
+      number,
+      path
+    ));
   };
   let texts = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
   let others = [&entry.id, &entry.label, &entry.kind, &entry.goal, &entry.saga, &entry.on_dirty];
   let alone = others.iter().all(|other| other.is_none()) && texts.iter().all(|text| text.is_none()) && entry.check.is_none() && entry.needs.is_none();
   if !alone {
-    return Err(format!("step {} of {}: a milestone entry holds only its label", number, path));
+    return Err(anyhow::anyhow!("step {} of {}: a milestone entry holds only its label", number, path));
   }
   if label.is_empty() {
-    return Err(format!("step {} of {}: a milestone needs a label", number, path));
+    return Err(anyhow::anyhow!("step {} of {}: a milestone needs a label", number, path));
   }
   printable(&format!("step entry {}", number), label, path)?;
   Ok(String::from(label))
 }
 
 // Every chapter of an included saga, spliced.
-pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
+pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<Chapter>> {
   let included_path = resolve("chapters", included);
   tried(&included_path);
-  let included_text = fs::read_to_string(&included_path).map_err(|error| format!("cannot read {}: {}", included_path, error))?;
+  let included_text = fs::read_to_string(&included_path).with_context(|| format!("cannot read {}", included_path))?;
   let (_, included_entries) = splice(&included_path, &included_text, inside)?;
   Ok(included_entries.into_iter().flat_map(|(_, _, _, _, _, chapters)| chapters).collect())
 }
 
 // A gate's fix steps, each a command or file check, so no step waits on a reviewer or the user.
-pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> Result<Vec<Chapter>, String> {
+pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<Chapter>> {
   let steps = spliced_chapters(gate, inside)?;
   for step in &steps {
     if matches!(step.check, Check::Verdict {}) {
-      return Err(format!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, resolve("chapters", gate)));
+      return Err(anyhow::anyhow!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, resolve("chapters", gate)));
     }
   }
   Ok(steps)
 }
 
 // A text holding a newline would break every reader of the one-line `next:`.
-pub(crate) fn check_texts(texts: &Texts, path: &str) -> Result<(), String> {
+pub(crate) fn check_texts(texts: &Texts, path: &str) -> anyhow::Result<()> {
   let written = [&texts.next, &texts.next_review, &texts.next_dirty];
   if written.iter().any(|text| text.as_deref().is_some_and(|line| line.contains('\n'))) {
-    return Err(format!("{} holds a next text with a newline, which must stay one line", path));
+    return Err(anyhow::anyhow!("{} holds a next text with a newline, which must stay one line", path));
   }
   Ok(())
 }

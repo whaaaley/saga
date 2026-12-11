@@ -51,7 +51,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, conte
     let written = store::write_state(&name, &held)?;
     keys::report_holds(&held_steps);
     print::print_saga(&saga, &written, &name)?;
-    return if published { Ok(0) } else { Err(String::from(NO_KEY_FOLDER)) };
+    return if published { Ok(0) } else { Err(anyhow::Error::msg(NO_KEY_FOLDER)) };
   }
   if state.fixing.is_none()
     && let Check::Verdict {} = chapter.check
@@ -108,13 +108,13 @@ pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32
     runners::forget_runner(&guard, &name, pid);
   }
   let Unlocked::Applied { receipt, .. } = keys::unlock_key(&guard, id, answer)? else {
-    return Err(String::from("the check's key opened no gate"));
+    return Err(anyhow::Error::msg("the check's key opened no gate"));
   };
   outcome::acknowledge(&name, &receipt)?;
   drop(guard);
   // A check whose work changed while it ran decided nothing, so the advance is refused rather than failed.
   if receipt.code == 2 {
-    return Err(receipt.outcome);
+    return Err(anyhow::Error::msg(receipt.outcome));
   }
   for line in receipt.outcome.lines().filter(|line| !line.starts_with("passed ")) {
     println!("{}", line);
@@ -123,10 +123,10 @@ pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32
   match store::load(&name) {
     Ok((fresh, after)) if receipt.waiter == 1 => print::print_guide(&fresh, &after, &name)?,
     Ok((fresh, after)) => print::print_saga(&fresh, &after, &name)?,
-    Err(problem) => warn::warn(problem),
+    Err(problem) => warn::warn(format!("{:#}", problem)),
   }
   if receipt.keyless {
-    return Err(String::from(NO_KEY_FOLDER));
+    return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
   Ok(receipt.waiter)
 }

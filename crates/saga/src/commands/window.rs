@@ -14,5 +14,5 @@ pub(crate) fn window(projects: Vec<String>) -> Outcome {
       return Ok(status.code().unwrap_or(1));
     }
   }
-  Err(String::from("saga-window not found; install it with cargo install --path . --features window"))
+  Err(anyhow::Error::msg("saga-window not found; install it with cargo install --path . --features window"))
 }

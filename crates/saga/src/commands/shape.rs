@@ -8,13 +8,14 @@ use crate::state::store;
 use crate::state::types::{Active, Attempt, Began, Dropped, Held, Kept, Passed, Rounds, State};
 use crate::trust::{pin, request};
 use crate::{Outcome, USAGE};
+use anyhow::Context;
 use std::fs;
 
 pub(crate) fn add(chosen: Option<String>, side: &str, number: &str, table: &str) -> Outcome {
   let after = side_of(side)?;
-  let parsed: toml_edit::DocumentMut = format!("entry = {}", table).parse().map_err(|error| format!("`{}` is not a TOML inline table: {}", table, error))?;
+  let parsed: toml_edit::DocumentMut = format!("entry = {}", table).parse().with_context(|| format!("`{}` is not a TOML inline table", table))?;
   let Some(inline) = parsed["entry"].as_inline_table() else {
-    return Err(format!("`{}` is not a TOML inline table, such as '{{ goal = \"...\", check = {{ kind = \"verdict\" }} }}'", table));
+    return Err(anyhow::anyhow!("`{}` is not a TOML inline table, such as '{{ goal = \"...\", check = {{ kind = \"verdict\" }} }}'", table));
   };
   let added = inline.clone().into_table();
   // An entry added after another changes none of its steps, so only an insertion before one waits out its running check.
@@ -41,10 +42,10 @@ pub(crate) fn move_entry(chosen: Option<String>, number: &str, side: &str, targe
     let source = entry_of(saga, number)?;
     let destination = entry_of(saga, target)?;
     if progress::is_worked_past(state, &saga.entries[source].id) {
-      return Err(format!("step {} has passed, so its entry stays where it was worked", number));
+      return Err(anyhow::anyhow!("step {} has passed, so its entry stays where it was worked", number));
     }
     if progress::is_active(state, &saga.entries[source].id) {
-      return Err(format!("step {} is in an active entry, which stays where the agent is working", number));
+      return Err(anyhow::anyhow!("step {} is in an active entry, which stays where the agent is working", number));
     }
     let (source, destination) = (table_of(&tables, source), table_of(&tables, destination));
     let beside = if after { destination + 1 } else { destination };
@@ -74,19 +75,19 @@ pub(crate) fn label(chosen: Option<String>, number: &str, text: &str) -> Outcome
   Ok(code)
 }
 
-pub(crate) fn side_of(word: &str) -> Result<bool, String> {
+pub(crate) fn side_of(word: &str) -> anyhow::Result<bool> {
   match word {
     "--before" => Ok(false),
     "--after" => Ok(true),
-    _ => Err(String::from(USAGE)),
+    _ => Err(anyhow::Error::msg(USAGE)),
   }
 }
 
 // The top-level entry holding the chapter numbered `number` in saga status.
-pub(crate) fn entry_of(saga: &Saga, number: &str) -> Result<usize, String> {
-  let wanted: usize = number.parse().map_err(|_| format!("{} is not a step number", number))?;
+pub(crate) fn entry_of(saga: &Saga, number: &str) -> anyhow::Result<usize> {
+  let wanted: usize = number.parse().map_err(|_| format!("{} is not a step number", number)).map_err(anyhow::Error::msg)?;
   let found = saga.entries.iter().position(|entry| wanted > entry.first && wanted <= entry.first + entry.count);
-  found.ok_or(format!("{} has no step {}", saga.name, number))
+  found.ok_or_else(|| anyhow::anyhow!("{} has no step {}", saga.name, number))
 }
 
 // The place among the file's tables of the saga's entry `entry`, since a milestone table is no entry.
@@ -109,10 +110,10 @@ pub(crate) fn unused_id(tables: &[toml_edit::Table]) -> String {
 // Stamps an id on every top-level entry lacking one, applies `edit` to the entries, checks the result
 // reads as a saga, then writes it with its comments, and the state with the stamped ids, under the lock.
 // The edit waits out a running check or review of an entry it names or one that entry needs, never another entry's.
-pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Saga, &State, Vec<toml_edit::Table>) -> Result<Vec<toml_edit::Table>, String>) -> Outcome {
+pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Saga, &State, Vec<toml_edit::Table>) -> anyhow::Result<Vec<toml_edit::Table>>) -> Outcome {
   let _lock = store::lock()?;
   let Some(name) = pick(chosen)? else {
-    return Err(String::from("every started saga is complete; name one with --saga"));
+    return Err(anyhow::Error::msg("every started saga is complete; name one with --saga"));
   };
   let (saga, state) = store::load(&name)?;
   let named_ids: Vec<&str> = named.iter().filter_map(|number| entry_of(&saga, number).ok()).map(|entry| saga.entries[entry].id.as_str()).collect();
@@ -120,13 +121,13 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     let Some(entry) = saga.entries.iter().find(|found| found.id == attempt.entry) else { continue };
     let touched = named_ids.iter().any(|id| *id == entry.id || entry.needs.iter().any(|need| need == id));
     if touched {
-      return Err(outcome::running_message(&state, &attempt, ""));
+      return Err(anyhow::Error::msg(outcome::running_message(&state, &attempt, "")));
     }
   }
-  let text = fs::read_to_string(&state.saga).map_err(|error| format!("cannot read {}: {}", state.saga, error))?;
-  let mut document: toml_edit::DocumentMut = text.parse().map_err(|error| format!("{} is not valid TOML: {}", state.saga, error))?;
+  let text = fs::read_to_string(&state.saga).with_context(|| format!("cannot read {}", state.saga))?;
+  let mut document: toml_edit::DocumentMut = text.parse().with_context(|| format!("{} is not valid TOML", state.saga))?;
   let Some(chapters) = document["step"].as_array_of_tables_mut() else {
-    return Err(format!("{} holds no [[step]] tables", state.saga));
+    return Err(anyhow::anyhow!("{} holds no [[step]] tables", state.saga));
   };
 
   let mut tables: Vec<toml_edit::Table> = chapters.iter().cloned().collect();
@@ -219,24 +220,24 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
   crate::state::agents::restamp_tokens(&name, &stamped);
   // A held step's request title names its number, which the edit may have moved.
   if let Err(problem) = keys::repair_keys(&name, restamped) {
-    warn::warn(problem);
+    warn::warn(format!("{:#}", problem));
   }
   Ok(0)
 }
 
 // The saga a command without --saga acts on: the one running saga, or none when every started saga is complete.
-pub(crate) fn pick(chosen: Option<String>) -> Result<Option<String>, String> {
+pub(crate) fn pick(chosen: Option<String>) -> anyhow::Result<Option<String>> {
   if let Some(name) = chosen {
     store::check_started(&name)?;
     return Ok(Some(name));
   }
   if store::started()?.is_empty() {
-    return Err(String::from(NO_SAGA));
+    return Err(anyhow::Error::msg(NO_SAGA));
   }
   let names = store::running_names()?;
   match names.as_slice() {
     [] => Ok(None),
     [only] => Ok(Some(only.clone())),
-    _ => Err(format!("several sagas are running: {}; name one with --saga", names.join(", "))),
+    _ => Err(anyhow::anyhow!("several sagas are running: {}; name one with --saga", names.join(", "))),
   }
 }

@@ -17,11 +17,11 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   let path = include::resolve_saga(argument)?;
   let name = include::stem(&path);
   if name.chars().any(|letter| letter.is_whitespace()) {
-    return Err(format!("the saga name `{}` holds whitespace; rename {}", name, path));
+    return Err(anyhow::anyhow!("the saga name `{}` holds whitespace; rename {}", name, path));
   }
   let saga = include::read_saga(&path)?;
 
-  fs::create_dir_all(STATES).map_err(|error| error.to_string())?;
+  fs::create_dir_all(STATES).map_err(anyhow::Error::from)?;
   let _lock = store::lock()?;
   let replacing = Path::new(&store::state_path(&name)).exists();
   if replacing && let Ok(old) = store::read_state(&name) {
@@ -37,7 +37,7 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     && let Ok(old) = store::read_state(&name)
   {
     if old.saga != path {
-      return Err(format!("{} was started from {}; drop it or start with --force", name, old.saga));
+      return Err(anyhow::anyhow!("{} was started from {}; drop it or start with --force", name, old.saga));
     }
     // A saga whose file is gone or broken since can no longer reopen it, so its saved flags decide.
     let unfinished = match store::load(&name) {
@@ -45,11 +45,11 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
       Err(_) => progress::lifecycle(&old) != Lifecycle::Complete,
     };
     if unfinished {
-      return Err(format!("{} is not complete; finish it or start with --force", name));
+      return Err(anyhow::anyhow!("{} is not complete; finish it or start with --force", name));
     }
   }
 
-  let run = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos() as u64;
+  let run = SystemTime::now().duration_since(UNIX_EPOCH).map_err(anyhow::Error::from)?.as_nanos() as u64;
   let fresh = State {
     saga: path,
     run,
@@ -58,7 +58,7 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     reviewer: review::reviewer_command(),
     ..State::default()
   };
-  fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(|error| error.to_string())?;
+  fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(anyhow::Error::from)?;
   // The old run's keys open nothing now, so its key files go before the new run's holds publish theirs.
   if replacing {
     runners::stop_runners(&name);
@@ -83,7 +83,7 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   store::write_state(&name, &fresh)?;
   print::print_saga(&saga, &fresh, &name)?;
   if keyed.is_err() {
-    return Err(String::from(NO_KEY_FOLDER));
+    return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
   Ok(0)
 }
@@ -123,7 +123,7 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
     print::print_chapter(&saga, &state, name)?;
   }
   if !published {
-    return Err(String::from(NO_KEY_FOLDER).into());
+    return Err(anyhow::Error::msg(NO_KEY_FOLDER).into());
   }
   Ok(0)
 }

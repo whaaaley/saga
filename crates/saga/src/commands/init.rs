@@ -1,5 +1,6 @@
 use crate::Outcome;
 use crate::output::print;
+use anyhow::Context;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -10,12 +11,12 @@ include!(concat!(env!("OUT_DIR"), "/library.rs"));
 const AGENT_REVIEW_PROMPT: &str = "agent review command (the reviewer saga review runs, such as sh scripts/review --agent codex, which prints its progress for the window): ";
 
 // Asks for the agent review command when none is set, writing the tools config only when it changed.
-fn ask_agent_review() -> Result<(), String> {
+fn ask_agent_review() -> anyhow::Result<()> {
   let path = "tools.config.json";
   let unreadable = |reason: &str| format!("cannot read {}: {}", path, reason);
   let saga = crate::gates::review::tools_config_of(Path::new(path), &fs::read_to_string(path))?.unwrap_or_default();
   if saga.get("agent_review").is_some_and(|value| !value.is_string() && !value.is_array()) {
-    return Err(unreadable("saga.agent_review is neither a string nor a list"));
+    return Err(anyhow::Error::msg(unreadable("saga.agent_review is neither a string nor a list")));
   }
   let set = saga.get("agent_review").is_some_and(|value| value.is_array() || value.as_str().is_some_and(|command| !command.trim().is_empty()));
   if set {
@@ -23,8 +24,8 @@ fn ask_agent_review() -> Result<(), String> {
     return Ok(());
   }
   print!("{}", AGENT_REVIEW_PROMPT);
-  std::io::stdout().flush().map_err(|error| error.to_string())?;
-  let answer = std::io::stdin().lines().next().transpose().map_err(|error| format!("cannot read the answer: {}", error))?.unwrap_or_default();
+  std::io::stdout().flush().map_err(anyhow::Error::from)?;
+  let answer = std::io::stdin().lines().next().transpose().with_context(|| "cannot read the answer")?.unwrap_or_default();
   println!();
   let answer = answer.trim();
   if answer.is_empty() {
@@ -33,10 +34,10 @@ fn ask_agent_review() -> Result<(), String> {
   }
   let value = serde_json::Value::String(answer.to_string()).to_string();
   let written = match fs::read_to_string(path) {
-    Ok(text) => with_agent_review(&text, &value).ok_or_else(|| unreadable("it is not a JSON object"))?,
+    Ok(text) => with_agent_review(&text, &value).ok_or_else(|| unreadable("it is not a JSON object")).map_err(anyhow::Error::msg)?,
     Err(_) => format!("{{\n  \"saga\": {{ \"agent_review\": {} }}\n}}\n", value),
   };
-  fs::write(path, written).map_err(|error| format!("cannot write {}: {}", path, error))?;
+  fs::write(path, written).with_context(|| format!("cannot write {}", path))?;
   println!("wrote {}", path);
   Ok(())
 }
@@ -166,14 +167,14 @@ fn value_end(bytes: &[u8], start: usize) -> Option<usize> {
 
 pub(crate) fn init() -> Outcome {
   for folder in ["chapters", "sagas"] {
-    fs::create_dir_all(folder).map_err(|error| format!("cannot create {}: {}", folder, error))?;
+    fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder))?;
   }
   for (path, text) in LIBRARY {
     if Path::new(path).exists() {
       println!("kept {}", path);
       continue;
     }
-    fs::write(path, text).map_err(|error| format!("cannot write {}: {}", path, error))?;
+    fs::write(path, text).with_context(|| format!("cannot write {}", path))?;
     println!("wrote {}", path);
   }
   ask_agent_review()?;

@@ -7,6 +7,7 @@ use crate::progression::progress;
 use crate::state::agents::Log;
 use crate::state::types::{Attempt, Gate, State};
 use crate::state::{agents, runners, store};
+use anyhow::Context;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -17,15 +18,15 @@ use std::time::Duration;
 pub(crate) const BUILD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 // The builder command the tools config names, refused when it names none, as `saga review` refuses a missing reviewer.
-pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> Result<String, String> {
+pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<String> {
   let unset = format!("no agent build set: add saga.agent_build to {}", path.display());
-  let Some(tools) = review::tools_config_of(path, read)? else { return Err(unset) };
-  let Some(builder) = tools.get("agent_build") else { return Err(unset) };
+  let Some(tools) = review::tools_config_of(path, read)? else { return Err(anyhow::Error::msg(unset)) };
+  let Some(builder) = tools.get("agent_build") else { return Err(anyhow::Error::msg(unset)) };
   let Some(builder) = builder.as_str() else {
-    return Err(format!("cannot read {}: saga.agent_build is not a string", path.display()));
+    return Err(anyhow::anyhow!("cannot read {}: saga.agent_build is not a string", path.display()));
   };
   if builder.trim().is_empty() {
-    return Err(unset);
+    return Err(anyhow::Error::msg(unset));
   }
   Ok(builder.to_string())
 }
@@ -64,13 +65,13 @@ pub(crate) struct Prepared {
 
 // The one switch for the builder: a builder run when the builder feature is on and the active step or its running fix
 // is an agent builder gate, and none otherwise, refusing a --context that would then reach no agent.
-pub(crate) fn prepare(saga: &Saga, state: &State, context: Option<&str>) -> Result<Option<Prepared>, String> {
+pub(crate) fn prepare(saga: &Saga, state: &State, context: Option<&str>) -> anyhow::Result<Option<Prepared>> {
   let building = features::enabled(features::BUILDER)?;
   let chapter = &saga.chapter[state.at];
   let working = state.fixing.map_or(chapter, |index| &chapter.steps[index]);
   if !building || !matches!(working.check, Check::Build { .. }) {
     if context.is_some() {
-      return Err(format!("step {} starts no agent, so --context reaches no one", state.at + 1));
+      return Err(anyhow::anyhow!("step {} starts no agent, so --context reaches no one", state.at + 1));
     }
     return Ok(None);
   }
@@ -92,7 +93,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State, context: Option<&str>) -> Resu
 
 // Runs the prepared builder inside the attempt `id` names, then its check, logging the run until the check decides; a
 // step that moved while the builder ran is refused, deciding nothing.
-pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check) -> Result<Answer, String> {
+pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check) -> anyhow::Result<Answer> {
   let hash = keys::hash_key(id);
   let pid = launched.pid();
   let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.context.as_deref(), prepared.counted.clone());
@@ -106,7 +107,7 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
         drop(guard);
         check::discard(launched);
         log.end("cancelled");
-        return Err(moved);
+        return Err(anyhow::Error::msg(moved));
       };
       store::write_state(name, &checking)?;
       drop(guard);
@@ -115,10 +116,10 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
     Ok(Built::Moved) => {
       check::discard(launched);
       log.end("cancelled");
-      return Err(moved);
+      return Err(anyhow::Error::msg(moved));
     }
     Ok(Built::TimedOut) => Answer::Reject(String::from(BUILDER_TIMED_OUT)),
-    Err(problem) => Answer::Reject(problem),
+    Err(problem) => Answer::Reject(format!("{:#}", problem)),
   };
   log.end(match &answer {
     Answer::Approve => "check passed",
@@ -142,9 +143,9 @@ pub(crate) enum Built {
 // SAGA_RUN_TOKEN set to `token`, blocked until the attempt `hash` names it as its runner, so a recovery after saga dies stops the builder; once it
 // exits, anything it left in its group is stopped before it is reaped, so nothing edits while the check runs. Its output
 // goes to `log`, which the caller ends once the check after it decides.
-fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) -> Result<Built, String> {
-  let folder = std::env::current_dir().map_err(|error| error.to_string())?.join(".saga/build").join(name);
-  std::fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
+fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) -> anyhow::Result<Built> {
+  let folder = std::env::current_dir().map_err(anyhow::Error::from)?.join(".saga/build").join(name);
+  std::fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
   let blocked = RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"");
   let token = keys::fresh_id()?;
   let mut command = Command::new("sh");
@@ -152,7 +153,7 @@ fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) 
   command.args(["-c", blocked.as_str(), "sh", builder]).env("SAGA_BUILD_DIR", build_dir).env("SAGA_RUN_TOKEN", &token).process_group(0);
   command.stdin(Stdio::piped());
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
-  let mut child = command.spawn().map_err(|error| format!("could not start the builder `{}`: {}", builder, error))?;
+  let mut child = command.spawn().with_context(|| format!("could not start the builder `{}`", builder))?;
   let readers: Vec<_> = [child.stdout.take().map(|out| log.follow(out, None)), child.stderr.take().map(|err| log.follow(err, None))].into_iter().flatten().collect();
   let identity = process::identity(child.id());
   let guard = store::lock()?;

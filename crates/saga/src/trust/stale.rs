@@ -32,6 +32,17 @@ impl From<&str> for Failure {
   }
 }
 
+impl From<anyhow::Error> for Failure {
+  fn from(error: anyhow::Error) -> Self {
+    Failure {
+      message: format!("{:#}", error),
+      stale: None,
+    }
+  }
+}
+
+impl std::error::Error for Failure {}
+
 impl From<Failure> for String {
   fn from(failure: Failure) -> Self {
     failure.message

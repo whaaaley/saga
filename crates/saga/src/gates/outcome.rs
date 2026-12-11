@@ -38,7 +38,7 @@ pub(crate) struct Target {
 
 // Starts the check's runner blocked, then writes the attempt that owns it in one state write, returning the
 // attempt's key, which only the caller holds.
-pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>, quiet: bool) -> Result<(String, Launched, State), String> {
+pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>, quiet: bool) -> anyhow::Result<(String, Launched, State)> {
   let state = store::with_checkpoint(name, state)?;
   let checkpoint = state.checkpoint.clone().unwrap_or_default();
   let id = keys::fresh_id()?;
@@ -88,7 +88,7 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
 }
 
 // Applies an answer to the running attempt, or cancels it when the work it was issued for changed meanwhile.
-pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer) -> Result<Receipt, String> {
+pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer) -> anyhow::Result<Receipt> {
   let mut hashes = vec![attempt.hash.clone()];
   hashes.extend(attempt.consumed.clone());
   let cleared = progress::without_attempt(stored.clone(), &attempt.hash);
@@ -157,12 +157,12 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
 
 // An attempt whose work changed while it ran counts nothing; a review's chapter starts over on its new wording, and a
 // held check's retry keeps its hold under a fresh key.
-pub(crate) fn cancel(name: &str, cleared: State, attempt: &Attempt, hashes: Vec<String>) -> Result<Receipt, String> {
+pub(crate) fn cancel(name: &str, cleared: State, attempt: &Attempt, hashes: Vec<String>) -> anyhow::Result<Receipt> {
   let reason = format!("{} changed during the {}", cleared.saga, gate_word(attempt.gate));
   cancel_because(name, cleared, attempt, hashes, reason)
 }
 
-pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hashes: Vec<String>, reason: String) -> Result<Receipt, String> {
+pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hashes: Vec<String>, reason: String) -> anyhow::Result<Receipt> {
   let mut state = cleared;
   let mut keyless = false;
   if attempt.gate == Gate::Retry {
@@ -201,9 +201,9 @@ pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hash
 pub(crate) type Applied = (State, String, Vec<String>, i32, i32, bool);
 
 // A held check's retry: a pass passes the held chapter, and anything else keeps the hold under a fresh key, counting nothing.
-pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Attempt, answer: Answer) -> Result<Applied, String> {
+pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Attempt, answer: Answer) -> anyhow::Result<Applied> {
   let Some(place) = state.held.iter().position(|held| held.id == attempt.entry && held.inner == attempt.inner) else {
-    return Err(String::from("the held step this retry checks is no longer held"));
+    return Err(anyhow::Error::msg("the held step this retry checks is no longer held"));
   };
   match answer {
     Answer::Approve => Ok(passing::pass_held(saga, state, place)),
@@ -213,7 +213,7 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
       let published = keys::publish_key(name, saga, &mut kept.held[place]);
       Ok((kept, format!("not yet: {}", why), Vec::new(), 1, 1, !published))
     }
-    Answer::SendBack => Err(String::from("a check gate takes approve or reject")),
+    Answer::SendBack => Err(anyhow::Error::msg("a check gate takes approve or reject")),
   }
 }
 
@@ -316,11 +316,11 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
 }
 
 // Removes a receipt its waiter read, matching its attempt number and every key it consumed.
-pub(crate) fn acknowledge(name: &str, receipt: &Receipt) -> Result<(), String> {
+pub(crate) fn acknowledge(name: &str, receipt: &Receipt) -> anyhow::Result<()> {
   let state = store::read_state(name)?;
   let receipts: Vec<Receipt> = state.receipts.iter().filter(|kept| kept.number != receipt.number || kept.hashes != receipt.hashes).cloned().collect();
   if receipts.len() == state.receipts.len() {
-    return Err(String::from("the result was lost to a restart"));
+    return Err(anyhow::Error::msg("the result was lost to a restart"));
   }
   store::write_state(name, &State { receipts, ..state })?;
   Ok(())
@@ -335,25 +335,25 @@ pub(crate) fn gate_word(gate: Gate) -> &'static str {
 }
 
 // Refuses work on a run the user has not begun, since no step of it is active yet.
-pub(crate) fn refuse_waiting(name: &str, state: &State) -> Result<(), String> {
+pub(crate) fn refuse_waiting(name: &str, state: &State) -> anyhow::Result<()> {
   if state.waiting {
-    return Err(format!("{} waits for the user to begin it", name));
+    return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
   }
   Ok(())
 }
 
 // Refuses a write to the active chapter a state works on while its check or review runs, naming it.
-pub(crate) fn refuse_running(state: &State) -> Result<(), String> {
+pub(crate) fn refuse_running(state: &State) -> anyhow::Result<()> {
   match &state.running {
-    Some(attempt) => Err(running_message(state, attempt, "")),
+    Some(attempt) => Err(anyhow::Error::msg(running_message(state, attempt, ""))),
     None => Ok(()),
   }
 }
 
 // Refuses a write to the whole saga while any check or review of it runs, naming the saga.
-pub(crate) fn refuse_any(state: &State) -> Result<(), String> {
+pub(crate) fn refuse_any(state: &State) -> anyhow::Result<()> {
   match progress::all_attempts(state).first() {
-    Some(attempt) => Err(running_message(state, attempt, &format!(" of {}", state.saga))),
+    Some(attempt) => Err(anyhow::Error::msg(running_message(state, attempt, &format!(" of {}", state.saga)))),
     None => Ok(()),
   }
 }
@@ -365,7 +365,7 @@ pub(crate) fn running_message(state: &State, attempt: &Attempt, of: &str) -> Str
 
 // Rejects an attempt whose supervising saga is gone, stopping its runner first, so a crashed check or review never
 // leaves the saga locked; a live one is left alone.
-pub(crate) fn recover(name: &str, stored: State) -> Result<State, String> {
+pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<State> {
   let mut state = stored;
   for attempt in progress::all_attempts(&state) {
     if process::alive(&attempt.supervisor) {
@@ -398,7 +398,7 @@ pub(crate) fn maintain() {
       continue;
     }
     if let Err(problem) = keys::refresh_accept_request(&name) {
-      warn::warn(problem);
+      warn::warn(format!("{:#}", problem));
     }
     let Ok(stored) = read else { continue };
     // The command that caused these events already warned that it could not append them.
@@ -409,13 +409,13 @@ pub(crate) fn maintain() {
           && let Ok(saga) = include::read_saga(&recovered.saga)
           && let Err(problem) = keys::refresh_begin_key(&name, &saga, &recovered)
         {
-          warn::warn(problem);
+          warn::warn(format!("{:#}", problem));
         }
         if let Err(problem) = keys::repair_keys(&name, recovered) {
-          warn::warn(problem);
+          warn::warn(format!("{:#}", problem));
         }
       }
-      Err(problem) => warn::warn(problem),
+      Err(problem) => warn::warn(format!("{:#}", problem)),
     }
   }
 }

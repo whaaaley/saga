@@ -4,6 +4,7 @@ use crate::gates::keys;
 use crate::state::store;
 use crate::trust::sign;
 use crate::trust::sign::{NO_STATE_FOLDER, Sealed};
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -84,8 +85,8 @@ pub(crate) fn slot_key(name: &str, slot: &str) -> Option<(String, String)> {
 }
 
 // Removes a request's two files, the request first so the window never shows one without its key.
-pub(crate) fn remove_request(id: &str) -> Result<(), String> {
-  let folder = request_folder().ok_or(NO_REQUEST_FOLDER)?;
+pub(crate) fn remove_request(id: &str) -> anyhow::Result<()> {
+  let folder = request_folder().ok_or(NO_REQUEST_FOLDER).map_err(anyhow::Error::msg)?;
   store::remove_present(&folder.join(format!("{}.toml", id)))?;
   store::remove_present(&folder.join(format!("{}.key", id)))
 }
@@ -103,27 +104,27 @@ pub(crate) fn has_requests(name: &str) -> bool {
   filed_requests().iter().any(|(_, file)| file.saga == name)
 }
 
-fn write_private(folder: &Path, name: &str, text: &str) -> Result<(), String> {
+fn write_private(folder: &Path, name: &str, text: &str) -> anyhow::Result<()> {
   use std::io::Write;
   use std::os::unix::fs::OpenOptionsExt;
   let temporary = folder.join(format!(".{}.{}.tmp", name, std::process::id()));
   // A file left at the temporary path keeps its own mode, so it goes first and the text lands in a new private file.
   let _ = fs::remove_file(&temporary);
   let cannot = |error: std::io::Error| format!("{}: {}", NO_REQUEST_FOLDER, error);
-  let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(cannot)?;
-  file.write_all(text.as_bytes()).map_err(cannot)?;
-  file.sync_all().map_err(cannot)?;
-  fs::rename(&temporary, folder.join(name)).map_err(cannot)
+  let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(cannot).map_err(anyhow::Error::msg)?;
+  file.write_all(text.as_bytes()).map_err(cannot).map_err(anyhow::Error::msg)?;
+  file.sync_all().map_err(cannot).map_err(anyhow::Error::msg)?;
+  fs::rename(&temporary, folder.join(name)).map_err(cannot).map_err(anyhow::Error::msg)
 }
 
 // Files a fresh request for a saga's slot, replacing the one standing there: the key first and the request second, each
 // renamed into place, so the window never reads half a request or one without its key; it returns the new key.
-pub(crate) fn file_request(name: &str, slot: &str, asking: Asking) -> Result<String, String> {
+pub(crate) fn file_request(name: &str, slot: &str, asking: Asking) -> anyhow::Result<String> {
   use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-  let folder = request_folder().ok_or(NO_REQUEST_FOLDER)?;
+  let folder = request_folder().ok_or(NO_REQUEST_FOLDER).map_err(anyhow::Error::msg)?;
   let cannot = |error: std::io::Error| format!("{}: {}", NO_REQUEST_FOLDER, error);
-  fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(cannot)?;
-  fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).map_err(cannot)?;
+  fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(cannot).map_err(anyhow::Error::msg)?;
+  fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).map_err(cannot).map_err(anyhow::Error::msg)?;
   retire_slot(name, slot);
   let key = keys::fresh_id()?;
   let id = request_id(&key);
@@ -137,7 +138,7 @@ pub(crate) fn file_request(name: &str, slot: &str, asking: Asking) -> Result<Str
     saga: String::from(name),
     slot: String::from(slot),
   };
-  let text = toml::to_string(&file).map_err(|error| error.to_string())?;
+  let text = toml::to_string(&file).map_err(anyhow::Error::from)?;
   write_private(&folder, &format!("{}.key", id), &key)?;
   write_private(&folder, &format!("{}.toml", id), &text)?;
   Ok(key)
@@ -178,10 +179,10 @@ fn ledger_folder() -> Option<PathBuf> {
   Some(project_state_folder()?.join("decided"))
 }
 
-pub(crate) fn write_decision(decision: &Decision) -> Result<(), String> {
-  let folder = ledger_folder().ok_or(NO_STATE_FOLDER)?;
-  fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
-  let text = toml::to_string(decision).map_err(|error| error.to_string())?;
+pub(crate) fn write_decision(decision: &Decision) -> anyhow::Result<()> {
+  let folder = ledger_folder().ok_or(NO_STATE_FOLDER).map_err(anyhow::Error::msg)?;
+  fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
+  let text = toml::to_string(decision).map_err(anyhow::Error::from)?;
   let path = folder.join(format!("{}.toml", decision.id));
   store::write_file(&path.to_string_lossy(), &sign::sealed(Sealed::Decided, &decision.id, &text)?)
 }

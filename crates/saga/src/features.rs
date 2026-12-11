@@ -16,7 +16,7 @@ const WINDOW: [&str; 2] = [SIDEBAR, SOUND];
 const OFF_BY_DEFAULT: [&str; 1] = [AUTO_ADVANCE];
 
 // Whether the feature `name` is on, as the tools config's `saga.features` sets it, else as its default; the config reader has already refused an unknown feature or a value other than true or false.
-pub(crate) fn enabled(name: &str) -> Result<bool, String> {
+pub(crate) fn enabled(name: &str) -> anyhow::Result<bool> {
   let path = Path::new("tools.config.json");
   let default = !OFF_BY_DEFAULT.contains(&name);
   let Some(tools) = review::tools_config_of(path, &std::fs::read_to_string(path))? else { return Ok(default) };
@@ -25,7 +25,7 @@ pub(crate) fn enabled(name: &str) -> Result<bool, String> {
 
 // Whether the window setting `name` is on, as the tools config's `saga-window` section sets it, else on; the config
 // reader has already refused an unknown setting or a value other than true or false.
-pub(crate) fn window_enabled(name: &str) -> Result<bool, String> {
+pub(crate) fn window_enabled(name: &str) -> anyhow::Result<bool> {
   let path = Path::new("tools.config.json");
   let read = std::fs::read_to_string(path);
   // The reader refuses a broken `saga-window` before the section is read here.
@@ -36,10 +36,10 @@ pub(crate) fn window_enabled(name: &str) -> Result<bool, String> {
 
 // Refuses a `saga-window` section that is not an object, names a setting the window does not have, holds a switch
 // other than true or false, or an `auto_accept` that is not a map of `<tool>:<kind>` keys to always or ask.
-pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(window) = config.get("saga-window") else { return Ok(()) };
   let Some(window) = window.as_object() else {
-    return Err(format!("cannot read {}: saga-window is not an object", path.display()));
+    return Err(anyhow::anyhow!("cannot read {}: saga-window is not an object", path.display()));
   };
   for (setting, value) in window {
     if setting == AUTO_ACCEPT {
@@ -47,27 +47,27 @@ pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, se
       continue;
     }
     if !WINDOW.contains(&setting.as_str()) {
-      return Err(format!("cannot read {}: saga-window.{} is not a saga-window setting", path.display(), setting));
+      return Err(anyhow::anyhow!("cannot read {}: saga-window.{} is not a saga-window setting", path.display(), setting));
     }
     if !value.is_boolean() {
-      return Err(format!("cannot read {}: saga-window.{} takes true or false", path.display(), setting));
+      return Err(anyhow::anyhow!("cannot read {}: saga-window.{} takes true or false", path.display(), setting));
     }
   }
   Ok(())
 }
 
-fn refuse_bad_auto_accept(path: &Path, value: &serde_json::Value) -> Result<(), String> {
+fn refuse_bad_auto_accept(path: &Path, value: &serde_json::Value) -> anyhow::Result<()> {
   let Some(map) = value.as_object() else {
-    return Err(format!("cannot read {}: saga-window.auto_accept is not an object", path.display()));
+    return Err(anyhow::anyhow!("cannot read {}: saga-window.auto_accept is not an object", path.display()));
   };
   for (key, answer) in map {
     let part = |text: &str| !text.is_empty() && text.chars().all(|letter| letter.is_ascii_graphic() && letter != ':');
     let named = key.split_once(':').is_some_and(|(tool, kind)| part(tool) && part(kind));
     if !named {
-      return Err(format!("cannot read {}: saga-window.auto_accept key {} is not <tool>:<kind>", path.display(), key));
+      return Err(anyhow::anyhow!("cannot read {}: saga-window.auto_accept key {} is not <tool>:<kind>", path.display(), key));
     }
     if !matches!(answer.as_str(), Some("always" | "ask")) {
-      return Err(format!("cannot read {}: saga-window.auto_accept.{} takes always or ask", path.display(), key));
+      return Err(anyhow::anyhow!("cannot read {}: saga-window.auto_accept.{} takes always or ask", path.display(), key));
     }
   }
   Ok(())
@@ -113,17 +113,17 @@ pub(crate) fn auto_accept() -> crate::Outcome {
 
 // Refuses a `saga.features` that is not an object, names a feature saga does not know, or holds a value other than true
 // or false, so every read of the tools config refuses it before anything runs.
-pub(crate) fn refuse_unknown(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+pub(crate) fn refuse_unknown(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(features) = tools.get("features") else { return Ok(()) };
   let Some(features) = features.as_object() else {
-    return Err(format!("cannot read {}: saga.features is not an object", path.display()));
+    return Err(anyhow::anyhow!("cannot read {}: saga.features is not an object", path.display()));
   };
   for (feature, value) in features {
     if !KNOWN.contains(&feature.as_str()) {
-      return Err(format!("unknown feature {} in {}; known: {}", feature, path.display(), KNOWN.join(", ")));
+      return Err(anyhow::anyhow!("unknown feature {} in {}; known: {}", feature, path.display(), KNOWN.join(", ")));
     }
     if !value.is_boolean() {
-      return Err(format!("feature {} in {} takes true or false", feature, path.display()));
+      return Err(anyhow::anyhow!("feature {} in {} takes true or false", feature, path.display()));
     }
   }
   Ok(())
@@ -133,7 +133,7 @@ pub(crate) fn refuse_unknown(path: &Path, tools: &serde_json::Map<String, serde_
 const KIND_COLORS: [&str; 5] = ["blue", "green", "red", "amber", "muted"];
 
 // The chapter kinds the tools config names, each with its color, none when it names none.
-pub(crate) fn kinds() -> Result<std::collections::HashMap<String, String>, String> {
+pub(crate) fn kinds() -> anyhow::Result<std::collections::HashMap<String, String>> {
   let path = Path::new("tools.config.json");
   // Only the kinds decide how a saga file reads, so any other fault in the config is left to the command that reads it.
   let text = std::fs::read_to_string(path).unwrap_or_default();
@@ -146,18 +146,18 @@ pub(crate) fn kinds() -> Result<std::collections::HashMap<String, String>, Strin
 
 // Refuses a `saga.kinds` that is not an object, a kind named with anything but lowercase letters and dashes, or a color
 // that is not one of the window's own.
-pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(kinds) = tools.get("kinds") else { return Ok(()) };
   let Some(kinds) = kinds.as_object() else {
-    return Err(format!("cannot read {}: saga.kinds is not an object", path.display()));
+    return Err(anyhow::anyhow!("cannot read {}: saga.kinds is not an object", path.display()));
   };
   for (kind, color) in kinds {
     let named = !kind.is_empty() && kind.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-');
     if !named {
-      return Err(format!("cannot read {}: saga.kinds names {:?}, which is not lowercase letters and dashes", path.display(), kind));
+      return Err(anyhow::anyhow!("cannot read {}: saga.kinds names {:?}, which is not lowercase letters and dashes", path.display(), kind));
     }
     if !color.as_str().is_some_and(|color| KIND_COLORS.contains(&color)) {
-      return Err(format!("cannot read {}: saga.kinds gives {} a color other than {}", path.display(), kind, KIND_COLORS.join(", ")));
+      return Err(anyhow::anyhow!("cannot read {}: saga.kinds gives {} a color other than {}", path.display(), kind, KIND_COLORS.join(", ")));
     }
   }
   Ok(())

@@ -12,6 +12,7 @@ use crate::trust::sign::Sealed;
 use crate::trust::stale::{self, Failure, Stale};
 use crate::trust::{pin, request, sign};
 use crate::{Outcome, USAGE};
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -95,7 +96,7 @@ struct Discard {
   free: bool,
 }
 
-fn discard(name: &str, reason: &str) -> Result<Discard, String> {
+fn discard(name: &str, reason: &str) -> anyhow::Result<Discard> {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let Ok(stored) = store::read_state(name) else {
     let digest = keys::broken_binding(name)?;
@@ -129,7 +130,7 @@ fn discard(name: &str, reason: &str) -> Result<Discard, String> {
 }
 
 // Files a drop request for `name` under its caller's lock, for a discard only the user may approve.
-pub(crate) fn request_drop(name: &str, reason: &str) -> Result<(), String> {
+pub(crate) fn request_drop(name: &str, reason: &str) -> anyhow::Result<()> {
   let found = discard(name, reason)?;
   keys::publish_drop_key(name, &found.binding, reason, &found.run, None)
 }
@@ -153,13 +154,13 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
     return Ok(0);
   }
   let Some(reason) = flags.reason else {
-    return Err(String::from("saga drop takes --reason <text>: say why the saga is dropped").into());
+    return Err(anyhow::Error::msg("saga drop takes --reason <text>: say why the saga is dropped").into());
   };
   if reason.chars().any(char::is_control) {
-    return Err(String::from("a drop reason is one line: it holds no newline or other control character").into());
+    return Err(anyhow::Error::msg("a drop reason is one line: it holds no newline or other control character").into());
   }
   if runners::has_live_runners(name) {
-    return Err(format!("a check or review of {} is running; wait for it to finish", name).into());
+    return Err(anyhow::anyhow!("a check or review of {} is running; wait for it to finish", name).into());
   }
   if store::read_state(name).is_ok() {
     check::check_run(name, flags.run.as_deref())?;
@@ -211,14 +212,14 @@ fn record_path(op: &str) -> String {
   format!("{}/{}.toml", DROPPED, op)
 }
 
-fn write_record(op: &str, record: &Record) -> Result<(), String> {
-  fs::create_dir_all(DROPPED).map_err(|error| format!("cannot create {}: {}", DROPPED, error))?;
-  let text = toml::to_string(record).map_err(|error| error.to_string())?;
+fn write_record(op: &str, record: &Record) -> anyhow::Result<()> {
+  fs::create_dir_all(DROPPED).with_context(|| format!("cannot create {}", DROPPED))?;
+  let text = toml::to_string(record).map_err(anyhow::Error::from)?;
   store::write_file(&record_path(op), &sign::sealed(Sealed::Drop, op, &text)?)
 }
 
 // Removes everything a run of `name` keeps; each part is gone already or goes now, so a second pass finishes the first.
-fn remove_saga(name: &str) -> Result<(), String> {
+fn remove_saga(name: &str) -> anyhow::Result<()> {
   runners::stop_runners(name);
   for path in [store::state_path(name), history::history_path(name)] {
     store::remove_present(Path::new(&path))?;
@@ -232,10 +233,10 @@ fn remove_saga(name: &str) -> Result<(), String> {
   // Each retire ignores what it cannot remove, so whatever is left keeps the drop pending for the next command.
   let records = [runners::runners_path(name), format!("{}/{}.accept", STATES, name), format!("{}/{}.drop", STATES, name), format!("{}/{}.begin", STATES, name)];
   if let Some(path) = records.into_iter().map(PathBuf::from).find(|path| path.exists()) {
-    return Err(format!("cannot remove {}", path.display()));
+    return Err(anyhow::anyhow!("cannot remove {}", path.display()));
   }
   if request::has_requests(name) {
-    return Err(format!("cannot remove the requests of {}", name));
+    return Err(anyhow::anyhow!("cannot remove the requests of {}", name));
   }
   Ok(())
 }
@@ -269,12 +270,12 @@ pub(crate) fn finish_drops() {
       Ok(_) => store::read_state(&record.saga).is_ok_and(|stored| stored.run.to_string() == record.run),
     };
     if same && let Err(problem) = keep_run(&record).and_then(|()| remove_saga(&record.saga)) {
-      warn::warn(problem);
+      warn::warn(format!("{:#}", problem));
       continue;
     }
     record.done = true;
     if let Err(problem) = write_record(&op, &record) {
-      warn::warn(problem);
+      warn::warn(format!("{:#}", problem));
     }
   }
 }
@@ -298,7 +299,7 @@ fn kept_name(record: &Record) -> String {
 
 // Copies the run into its kept folder, built aside and renamed into place whole, so a folder in place is a full copy;
 // a run already kept, or one whose state a cut-off drop already removed, is left as it is.
-fn keep_run(record: &Record) -> Result<(), String> {
+fn keep_run(record: &Record) -> anyhow::Result<()> {
   let name = kept_name(record);
   let finished = PathBuf::from(KEPT).join(&name);
   let state = fs::read(store::state_path(&record.saga));
@@ -308,16 +309,16 @@ fn keep_run(record: &Record) -> Result<(), String> {
   let partial = PathBuf::from(KEPT).join(format!(".{}.partial", name));
   let failed = |error: std::io::Error| format!("cannot keep {} in {}: {}", record.saga, partial.display(), error);
   if partial.exists() {
-    fs::remove_dir_all(&partial).map_err(failed)?;
+    fs::remove_dir_all(&partial).map_err(failed).map_err(anyhow::Error::msg)?;
   }
-  fs::create_dir_all(&partial).map_err(failed)?;
-  fs::write(partial.join("state.toml"), state.map_err(failed)?).map_err(failed)?;
+  fs::create_dir_all(&partial).map_err(failed).map_err(anyhow::Error::msg)?;
+  fs::write(partial.join("state.toml"), state.map_err(failed).map_err(anyhow::Error::msg)?).map_err(failed).map_err(anyhow::Error::msg)?;
   match fs::read(history::history_path(&record.saga)) {
-    Ok(history) => fs::write(partial.join("history.log"), history).map_err(failed)?,
+    Ok(history) => fs::write(partial.join("history.log"), history).map_err(failed).map_err(anyhow::Error::msg)?,
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-    Err(error) => return Err(failed(error)),
+    Err(error) => return Err(anyhow::Error::msg(failed(error))),
   }
-  let missing = keep_sources(&partial, store::read_state(&record.saga).ok().map(|stored| stored.saga)).map_err(failed)?;
+  let missing = keep_sources(&partial, store::read_state(&record.saga).ok().map(|stored| stored.saga)).map_err(failed).map_err(anyhow::Error::msg)?;
   let kept = KeptRecord {
     saga: record.saga.clone(),
     run: record.run.clone(),
@@ -326,9 +327,9 @@ fn keep_run(record: &Record) -> Result<(), String> {
     time: record.time,
     missing,
   };
-  fs::write(partial.join("kept.toml"), toml::to_string(&kept).map_err(|error| error.to_string())?).map_err(failed)?;
-  read_only_tree(&partial).map_err(failed)?;
-  fs::rename(&partial, &finished).map_err(failed)
+  fs::write(partial.join("kept.toml"), toml::to_string(&kept).map_err(anyhow::Error::from)?).map_err(failed).map_err(anyhow::Error::msg)?;
+  read_only_tree(&partial).map_err(failed).map_err(anyhow::Error::msg)?;
+  fs::rename(&partial, &finished).map_err(failed).map_err(anyhow::Error::msg)
 }
 
 #[derive(Serialize)]
@@ -407,7 +408,7 @@ fn read_only_tree(folder: &Path) -> std::io::Result<()> {
 
 // The chapters a `--chapter` list names, in rising order with each once: numbers and `<a>-<b>` ranges joined by commas.
 // A range is checked against the chapters `name` holds before it is expanded, so a huge one refuses rather than fills memory.
-pub(crate) fn chapter_list(text: &str, name: &str) -> Result<Vec<usize>, String> {
+pub(crate) fn chapter_list(text: &str, name: &str) -> anyhow::Result<Vec<usize>> {
   let held = store::load(name).map_or(0, |(saga, _)| saga.entries.iter().filter(|entry| entry.group.is_some()).count());
   let refused = || String::from("--chapter takes chapter numbers and ranges such as 3,5-7");
   let number = |word: &str| word.bytes().all(|byte| byte.is_ascii_digit()).then(|| word.parse::<usize>().ok()).flatten().filter(|&found| found > 0);
@@ -415,16 +416,16 @@ pub(crate) fn chapter_list(text: &str, name: &str) -> Result<Vec<usize>, String>
   for item in text.split(',') {
     match item.split_once('-') {
       Some((low, high)) => {
-        let (Some(low), Some(high)) = (number(low), number(high)) else { return Err(refused()) };
+        let (Some(low), Some(high)) = (number(low), number(high)) else { return Err(anyhow::Error::msg(refused())) };
         if low >= high {
-          return Err(refused());
+          return Err(anyhow::Error::msg(refused()));
         }
         if high > held {
-          return Err(format!("{} holds no chapter {}", name, low.max(held + 1)));
+          return Err(anyhow::anyhow!("{} holds no chapter {}", name, low.max(held + 1)));
         }
         chapters.extend(low..=high);
       }
-      None => chapters.push(number(item).ok_or_else(refused)?),
+      None => chapters.push(number(item).ok_or_else(refused).map_err(anyhow::Error::msg)?),
     }
   }
   chapters.sort_unstable();
@@ -476,12 +477,12 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   };
   for &number in &asked {
     let Some(places) = chapter_entries(&saga, number) else {
-      return Err(format!("{} holds no chapter {}", name, number));
+      return Err(anyhow::anyhow!("{} holds no chapter {}", name, number));
     };
     let ids: Vec<String> = places.iter().map(|&place| saga.entries[place].id.clone()).collect();
     let done = ids.iter().all(|id| progress::is_worked_past(&state, id) && !state.held.iter().any(|held| &held.id == id));
     if done {
-      return Err(format!("chapter {} of {} is already done", number, name));
+      return Err(anyhow::anyhow!("chapter {} of {} is already done", number, name));
     }
     chapters.push((number, places, ids));
   }
@@ -493,7 +494,7 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
     }
     for need in &entry.needs {
       if let Some((number, ..)) = chapters.iter().find(|(_, _, held)| held.contains(need)) {
-        return Err(format!("entry {} needs {}, which chapter {} holds", entry.id, need, number));
+        return Err(anyhow::anyhow!("entry {} needs {}, which chapter {} holds", entry.id, need, number));
       }
     }
   }
@@ -540,7 +541,7 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   }
   print::print_lines(print::hint_lines("saga current prints the active step's goal and next step", &[]));
   if !published {
-    return Err(String::from(NO_KEY_FOLDER));
+    return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
   Ok(0)
 }
