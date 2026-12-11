@@ -13,7 +13,7 @@ goal = "Drive each key binding or control the work changed in a running dev wind
 check = { gate = "file_updated", path = ".saga/live-check.md" }
 
 [[step]]
-saga = "screens"
+saga = "screens-goal"
 
 [[step]]
 saga = "demo"

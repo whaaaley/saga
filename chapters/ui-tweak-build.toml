@@ -8,7 +8,7 @@ saga = "decisions"
 saga = "tweak-build"
 
 [[step]]
-saga = "screens"
+saga = "screens-goal"
 
 [[step]]
 saga = "demo"
