@@ -421,6 +421,12 @@ pub(crate) fn take_drop_key(name: &str, given: &str, binding: Option<&str>) -> R
   Ok(())
 }
 
+// Whether `given` is the hash of the drop request standing now, whatever it was bound to.
+pub(crate) fn drop_key_matches(name: &str, given: &str) -> bool {
+  let Ok(bytes) = fs::read(drop_record_path(name)) else { return false };
+  sign::unseal(Sealed::Drop, name, &bytes).is_ok_and(|record| record.lines().next() == Some(given))
+}
+
 pub(crate) fn retire_drop_key(name: &str) {
   let _ = fs::remove_file(drop_record_path(name));
   request::retire_slot(name, "drop");
