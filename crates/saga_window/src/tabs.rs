@@ -1,9 +1,10 @@
 use crate::components::agent_output::AgentRun;
 use crate::components::tabs::TabState;
+use crate::notices;
+use crate::notices::{HeardPoll, Polled, RunKey};
 use crate::parse::{Run, View};
 use crate::sign_off::{SignOff, SignOffs};
-use crate::sound::{HeardPoll, Polled, RunKey};
-use crate::{USAGE, parse, sign_off, socket, sound, version, watch};
+use crate::{USAGE, parse, sign_off, socket, version, watch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -276,7 +277,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
       let preview = parse::run(sagas, project, &commands[3]);
       // Only a run read whole is heard, so a failed status or current keeps its cursor for the next good poll.
       let cursor = format!("{}:0", saga.run);
-      let read = || sound::events_read(parse::run(sagas, project, &[String::from("status"), String::from("--saga"), saga.name.clone(), String::from("--events-after"), cursor]));
+      let read = || notices::events_read(parse::run(sagas, project, &[String::from("status"), String::from("--saga"), saga.name.clone(), String::from("--events-after"), cursor]));
       let events = matches!(saga_view, View::Saga { .. }).then(read).flatten();
       let tab = SagaTab {
         project: project.clone(),
@@ -356,7 +357,7 @@ pub(crate) fn bar_shown(tabs: usize) -> bool {
 mod tests {
   use super::*;
   use crate::fixtures::HOLDING_STATUS;
-  use crate::sound::{Notices, Seen};
+  use crate::notices::{Notices, Seen};
   use crate::{fixtures, projects};
   use std::env;
 
@@ -414,7 +415,7 @@ mod tests {
   fn a_run_seen_in_progress_then_complete_rings() {
     let found = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
-    assert!(sound::rings(&found, &fixtures::pressed_tab()));
+    assert!(notices::rings(&found, &fixtures::pressed_tab()));
   }
 
   #[test]
@@ -727,14 +728,14 @@ mod tests {
   fn showing_a_ringing_tab_clears_its_bell() {
     let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
-    assert!(!sound::rings(&sound::acknowledged(&ringing, &fixtures::pressed_tab()), &fixtures::pressed_tab()));
+    assert!(!notices::rings(&notices::acknowledged(&ringing, &fixtures::pressed_tab()), &fixtures::pressed_tab()));
   }
 
   #[test]
   fn a_run_gone_from_the_list_is_forgotten_with_its_bell() {
     let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
-    let found = sound::noticed(&ringing, &fixtures::listing_of(Vec::new()), None);
+    let found = notices::noticed(&ringing, &fixtures::listing_of(Vec::new()), None);
 
     assert_eq!(found, Notices::default());
   }
@@ -743,9 +744,9 @@ mod tests {
   fn a_bell_stays_through_later_polls_until_its_tab_is_shown() {
     let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
-    let found = sound::noticed(&ringing, &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Complete, 0, 0))]), None);
+    let found = notices::noticed(&ringing, &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Complete, 0, 0))]), None);
 
-    assert!(sound::rings(&found, &fixtures::pressed_tab()));
+    assert!(notices::rings(&found, &fixtures::pressed_tab()));
   }
 
   #[test]
@@ -762,7 +763,7 @@ mod tests {
       held: false,
     };
 
-    let found = sound::notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, SignOffs::default())]))]);
+    let found = notices::notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, SignOffs::default())]))]);
 
     let expected = Seen {
       ..fixtures::seen(Lifecycle::InProgress, 1, 2).unwrap_or_else(|| unreachable!())

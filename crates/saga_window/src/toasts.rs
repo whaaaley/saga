@@ -1,6 +1,5 @@
-use crate::sound::{Notices, ProjectPoll};
 use crate::tabs;
-use crate::tabs::{Lifecycle, SagaTab};
+use crate::tabs::SagaTab;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -37,38 +36,6 @@ pub(crate) fn failed_toast(label: &str, tool: &str, project: &Path, error: &str)
     body: format!("{}, {}: {}", tool, tabs::tab_name(project), error.strip_prefix(&format!("{}: ", tool)).unwrap_or(error)),
     about: None,
   }
-}
-
-// The activity toasts one poll raises against the runs each saga's last successful poll saw, none for the shown tab.
-pub(crate) fn activity_toasts(before: &Notices, polls: &[ProjectPoll], shown: Option<&SagaTab>) -> Vec<Toast> {
-  let mut toasts = Vec::new();
-  for (_, runs) in polls {
-    let Some(runs) = runs else { continue };
-    for (key, read) in runs {
-      let (Some(now), Some(was)) = (read, before.seen.get(key)) else { continue };
-      if shown == Some(&key.tab) {
-        continue;
-      }
-      let named = format!("{}: {}", tabs::tab_name(&key.tab.project), key.tab.saga);
-      let toast = |kind, title: &str, body: String| Toast {
-        kind,
-        title: String::from(title),
-        body,
-        about: Some(key.tab.clone()),
-      };
-      if was.lifecycle != Lifecycle::Complete && now.lifecycle == Lifecycle::Complete {
-        toasts.push(toast(ToastKind::SagaComplete, "Saga complete", named));
-        continue;
-      }
-      if now.chapters > was.chapters {
-        toasts.push(toast(ToastKind::ChapterDone, "Chapter done", format!("{}: chapter {}", named, now.last_done)));
-      }
-      if now.held > was.held {
-        toasts.push(toast(ToastKind::Waiting, "Step waiting for you", named));
-      }
-    }
-  }
-  toasts
 }
 
 // The saga a click on the toast jumps to: only a waiting toast takes the click, to bring its held step into view.
@@ -109,8 +76,7 @@ impl Toasts {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::sound::{RunKey, Seen};
-  use crate::{parse, sound};
+  use crate::parse;
   use std::path::PathBuf;
 
   fn tab(saga: &str) -> SagaTab {
@@ -118,41 +84,6 @@ mod tests {
       project: PathBuf::from("/work/demo"),
       saga: String::from(saga),
     }
-  }
-
-  fn seen(lifecycle: Lifecycle, held: usize, chapters: usize, last_done: &str) -> Seen {
-    Seen {
-      lifecycle,
-      passed: 0,
-      held,
-      chapters,
-      last_done: String::from(last_done),
-    }
-  }
-
-  fn poll(saga: &str, run: u64, now: Seen) -> Vec<ProjectPoll> {
-    vec![(PathBuf::from("/work/demo"), Some(vec![(RunKey { tab: tab(saga), run }, Some(now))]))]
-  }
-
-  fn before(saga: &str, run: u64, was: Seen) -> Notices {
-    let mut notices = Notices::default();
-    notices.seen.insert(RunKey { tab: tab(saga), run }, was);
-    notices
-  }
-
-  fn kinds(toasts: &[Toast]) -> Vec<ToastKind> {
-    toasts.iter().map(|toast| toast.kind).collect()
-  }
-
-  #[test]
-  fn a_step_newly_waiting_for_the_user_raises_a_waiting_toast() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
-
-    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::Held, 1, 0, "")), None);
-
-    assert_eq!(kinds(&toasts), vec![ToastKind::Waiting]);
-    assert_eq!(toasts[0].title, "Step waiting for you");
-    assert_eq!(toasts[0].body, "demo: demo");
   }
 
   #[test]
@@ -193,62 +124,6 @@ mod tests {
   }
 
   #[test]
-  fn several_chapters_done_between_polls_raise_one_toast_naming_the_last() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 1, "1 plan"));
-
-    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::InProgress, 0, 3, "3 build")), None);
-
-    assert_eq!(kinds(&toasts), vec![ToastKind::ChapterDone]);
-    assert_eq!(toasts[0].title, "Chapter done");
-    assert_eq!(toasts[0].body, "demo: demo: chapter 3 build");
-  }
-
-  #[test]
-  fn a_saga_completing_raises_saga_complete_alone() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 2, "2 build"));
-
-    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::Complete, 0, 3, "3 commit")), None);
-
-    assert_eq!(kinds(&toasts), vec![ToastKind::SagaComplete]);
-    assert_eq!(toasts[0].body, "demo: demo");
-  }
-
-  #[test]
-  fn the_first_poll_of_a_run_raises_nothing() {
-    let toasts = activity_toasts(&Notices::default(), &poll("demo", 1, seen(Lifecycle::Held, 1, 2, "2 build")), None);
-
-    assert!(toasts.is_empty(), "{:?}", toasts);
-  }
-
-  #[test]
-  fn a_new_run_under_the_same_name_raises_nothing_on_its_first_poll() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
-
-    let toasts = activity_toasts(&was, &poll("demo", 2, seen(Lifecycle::Held, 1, 0, "")), None);
-
-    assert!(toasts.is_empty(), "{:?}", toasts);
-  }
-
-  #[test]
-  fn the_shown_tab_raises_no_activity_toast() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
-
-    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::Held, 1, 0, "")), Some(&tab("demo")));
-
-    assert!(toasts.is_empty(), "{:?}", toasts);
-  }
-
-  #[test]
-  fn a_failed_poll_raises_nothing() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
-    let failed = vec![(PathBuf::from("/work/demo"), None)];
-
-    let toasts = activity_toasts(&was, &failed, None);
-
-    assert!(toasts.is_empty(), "{:?}", toasts);
-  }
-
-  #[test]
   fn the_last_done_chapter_is_the_last_whose_steps_all_passed() {
     let text = "Saga\nchapter 1: plan\n  passed  1. Plan it\nchapter 2: build\n  passed  2. Build it\nchapter 3: ship\n  active  3. Ship it\n";
 
@@ -262,36 +137,6 @@ mod tests {
     let done = parse::last_done(&parse::parse_status("Saga\nchapter 1: plan\n  active  1. Plan it\n"));
 
     assert_eq!(done, "");
-  }
-
-  #[test]
-  fn a_step_passing_raises_no_toast() {
-    let mut now = seen(Lifecycle::InProgress, 0, 0, "");
-    now.passed = 1;
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
-
-    let toasts = activity_toasts(&was, &poll("demo", 1, now), None);
-
-    assert!(toasts.is_empty(), "{:?}", toasts);
-  }
-
-  #[test]
-  fn a_held_step_raises_a_waiting_toast_while_other_work_keeps_the_saga_in_progress() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
-
-    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::InProgress, 1, 0, "")), None);
-
-    assert_eq!(kinds(&toasts), vec![ToastKind::Waiting]);
-  }
-
-  #[test]
-  fn a_change_after_a_failed_poll_is_judged_against_the_last_successful_poll() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
-    let kept = sound::noticed(&was, &[(PathBuf::from("/work/demo"), None)], None);
-
-    let toasts = activity_toasts(&kept, &poll("demo", 1, seen(Lifecycle::Held, 1, 0, "")), None);
-
-    assert_eq!(kinds(&toasts), vec![ToastKind::Waiting]);
   }
 
   #[test]

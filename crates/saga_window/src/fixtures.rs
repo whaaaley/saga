@@ -1,6 +1,8 @@
+use crate::notices;
+use crate::notices::{Notices, ProjectPoll, RunKey, Seen};
 use crate::parse::{ChapterLine, Label, Run, Status, Step, StepLabel, View};
 use crate::sign_off::{Busy, Pressing, SignOff, Standing, Waiting};
-use crate::sound::{Ding, Notices, ProjectPoll, RunKey, Seen};
+use crate::sound::Ding;
 use crate::tabs::{Lifecycle, Listed, SagaTab, SagaTabs};
 use crate::{parse, sound};
 use std::path::{Path, PathBuf};
@@ -185,8 +187,8 @@ pub(crate) fn listing_of(runs: Vec<(RunKey, Option<Seen>)>) -> Vec<ProjectPoll> 
 
 // The notices after a first poll reading `first` and a second reading `second`, with no tab shown.
 pub(crate) fn two_polls(first: Option<Seen>, second: Option<Seen>) -> Notices {
-  let known = sound::noticed(&Notices::default(), &listing_of(vec![(plan_run(7), first)]), None);
-  sound::noticed(&known, &listing_of(vec![(plan_run(7), second)]), None)
+  let known = notices::noticed(&Notices::default(), &listing_of(vec![(plan_run(7), first)]), None);
+  notices::noticed(&known, &listing_of(vec![(plan_run(7), second)]), None)
 }
 
 pub(crate) fn bundled(name: &str) -> Vec<u8> {
