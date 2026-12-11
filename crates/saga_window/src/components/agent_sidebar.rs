@@ -15,7 +15,7 @@ use crate::components::section_heading;
 use crate::components::shine;
 use crate::list_rows;
 use crate::parse;
-use crate::style::{AMBER, BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{AMBER, BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
 use std::rc::Rc;
 
@@ -102,8 +102,6 @@ pub(crate) enum Entry {
   Diff(Vec<Row>),
   Text { line: String, top: bool, bottom: bool },
   Result(Round),
-  // An earlier step's run, headed by which agent ran which step.
-  Heading(String),
   // An entry of an earlier step's run, drawn dimmed under the live run's strength.
   Faded(Box<Entry>),
 }
@@ -257,27 +255,29 @@ pub(crate) fn entries(lines: &[String]) -> Vec<Entry> {
 // How strongly an earlier step's run draws, dimmed so the live run reads at full strength below it.
 pub(crate) const PAST_RUN_OPACITY: f32 = 0.45;
 
-// The earlier steps' runs as the log's first entries, oldest first, each under its heading and dimmed.
+// The earlier steps' runs as the log's first entries, oldest first, dimmed, each round naming its step on its row.
 pub(crate) fn past_entries(past: &[AgentRun]) -> Vec<Entry> {
   let mut found = Vec::new();
   for run in past {
-    found.push(Entry::Faded(Box::new(Entry::Heading(format!("{} on step {}", agent_output::agent_title(run), run.step)))));
-    found.extend(entries(&run.lines).into_iter().map(|entry| Entry::Faded(Box::new(entry))));
+    let mut log = Log::default();
+    for mut round in agent_output::rounds(&run.lines) {
+      round.step = Some(run.step);
+      round_view(round, &mut log);
+    }
+    // A run under another opens with the gap a later round takes, so the runs read apart.
+    let under = !found.is_empty();
+    found.extend(log.entries.into_iter().map(|entry| match entry {
+      Entry::Round(round, spaced) => Entry::Faded(Box::new(Entry::Round(round, spaced || under))),
+      entry => Entry::Faded(Box::new(entry)),
+    }));
   }
   found
-}
-
-// An earlier step's run's heading, in the sidebar's own heading type rather than the log's mono text.
-fn past_heading(title: String) -> AnyElement {
-  let heading = div().px(px(EDGE)).pt(px(HEADING_GAP)).font_family(SANS_FAMILY).text_size(px(14.));
-  heading.font_weight(FontWeight::SEMIBOLD).child(title).into_any_element()
 }
 
 // One entry drawn in the log's mono text, which each entry carries itself since the list lays it out apart.
 pub(crate) fn draw(entry: &Entry) -> AnyElement {
   let drawn = match entry.clone() {
     Entry::Faded(inner) => return div().opacity(PAST_RUN_OPACITY).child(draw(&inner)).into_any_element(),
-    Entry::Heading(title) => past_heading(title),
     Entry::Round(round, spaced) => round_row(&round, spaced),
     Entry::Commands(commands) => commands_band(&commands),
     Entry::Diff(rows) => diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE),
@@ -442,6 +442,39 @@ mod tests {
   use std::rc::Rc;
 
   #[test]
+  fn an_earlier_step_s_round_names_its_step_on_its_own_row_with_no_line_above() {
+    let past = agent_output::parse("check step 4: Check\nended 1 2 check passed\nrun: started 1 check\nrun: ended 2 check passed\n").unwrap();
+
+    let entries = past_entries(&[past]);
+
+    let Entry::Faded(first) = &entries[0] else { panic!("an earlier run's entries are dimmed") };
+    let Entry::Round(round, _) = first.as_ref() else { panic!("the run opens with its round's row") };
+    assert_eq!(agent_output::heading_names(round), Some(String::from("step 4")));
+  }
+
+  #[test]
+  fn an_earlier_step_s_list_review_round_names_its_step_then_its_reviewers() {
+    let log = "reviewer 2 step 4: Review\nended 1 3 approved\nrun: started 1 reviewer 1 codex\nrun: ended 2 approved\nrun: started 1 reviewer 2 agy\nrun: ended 3 approved\n";
+
+    let entries = past_entries(&[agent_output::parse(log).unwrap()]);
+
+    let Entry::Faded(first) = &entries[0] else { panic!("an earlier run's entries are dimmed") };
+    let Entry::Round(round, _) = first.as_ref() else { panic!("the run opens with its round's row") };
+    assert_eq!(agent_output::heading_names(round), Some(String::from("step 4 / codex, agy")));
+  }
+
+  #[test]
+  fn a_later_step_s_run_opens_with_the_gap_a_later_round_takes() {
+    let run = |step: usize| agent_output::parse(&format!("check step {step}: Check\nended 1 2 check passed\nrun: started 1 check\nrun: ended 2 check passed\n")).unwrap();
+
+    let entries = past_entries(&[run(4), run(5)]);
+
+    let faded = entries.iter().filter_map(|entry| if let Entry::Faded(inner) = entry { Some(inner.as_ref()) } else { None });
+    let spaced: Vec<bool> = faded.filter_map(|entry| if let Entry::Round(_, spaced) = entry { Some(*spaced) } else { None }).collect();
+    assert_eq!(spaced, vec![false, true]);
+  }
+
+  #[test]
   fn the_live_run_s_first_round_under_an_earlier_run_takes_the_gap_a_later_round_does() {
     let past = agent_output::parse("check step 4: Check\nended 1 2 check passed\nrun: started 1 check\ntool: scripts/check lint\nrun: ended 2 check passed\n").unwrap();
     let lines: Vec<String> = ["run: started 3 reviewer", "Looks right."].map(String::from).to_vec();
@@ -463,6 +496,7 @@ mod tests {
   fn round(number: usize, agent: Option<&str>) -> Round {
     Round {
       number,
+      step: None,
       agent: agent.map(String::from),
       started: 0,
       ended: None,

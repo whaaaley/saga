@@ -57,6 +57,8 @@ pub enum Item {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round {
   pub number: usize,
+  // The earlier step whose kept run the round belongs to, none for the run the sidebar follows.
+  pub step: Option<usize>,
   // The kind of run its start line names, such as `check`, none in a log written before saga named it.
   pub agent: Option<String>,
   pub started: u64,
@@ -91,6 +93,7 @@ pub struct Finding {
 fn opened(number: usize, started: u64) -> Round {
   Round {
     number,
+    step: None,
     agent: None,
     started,
     ended: None,
@@ -135,9 +138,17 @@ fn name_reviewers(rounds: &mut [Round]) {
   rounds[start].names = parts.into_iter().map(|(_, name)| name).collect();
 }
 
-// The names a round's head row reads after its number, every reviewer of a list review in so far, one alone included.
+// What a round's head row reads after its number: an earlier step's number, then every reviewer of a list review in
+// so far, one alone included.
 pub fn heading_names(round: &Round) -> Option<String> {
-  (!round.names.is_empty()).then(|| round.names.join(", "))
+  let mut parts = Vec::new();
+  if let Some(step) = round.step {
+    parts.push(format!("step {step}"));
+  }
+  if !round.names.is_empty() {
+    parts.push(round.names.join(", "));
+  }
+  (!parts.is_empty()).then(|| parts.join(" / "))
 }
 
 // Whether a round's part is a later reviewer's, drawn under the head row its first part opened.
