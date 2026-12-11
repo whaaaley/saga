@@ -269,3 +269,49 @@ claims = [
 body = '''
 The window runs the `saga` binary beside its own executable, falling back to `saga` on the PATH, so installing both from one workspace keeps them the same version.
 '''
+
+[[decision]]
+id = "D-0019"
+title = "Linux only"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "which builds on Linux only" },
+]
+body = '''
+The window builds and is checked on Linux alone, since other platforms would add a build matrix with no user.
+'''
+
+[[decision]]
+id = "D-0020"
+title = "GPUI from gpui-pre"
+files = ["Cargo.toml"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "gpui = { version = \"=0.3.12\", package = \"gpui-pre\" }" },
+  { op = "contains", value = "gpui_platform = { version = \"=0.3.12\", package = \"gpui-pre-platform\", features = [\"font-kit\", \"wayland\", \"x11\"] }" },
+]
+body = '''
+The window depends on `gpui-pre` and `gpui-pre-platform` pinned exactly, the published snapshot of Zed's GPUI that builds against current `libc`, since the crates.io `gpui` does not build and a Zed git revision would fetch the whole Zed repository.
+'''
+
+[[decision]]
+id = "D-0021"
+title = "The v6 layout's colors"
+files = ["crates/saga_window/src/style.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "pub(crate) const BACKGROUND: u32 = 0x101315;" },
+  { op = "contains", value = "pub(crate) const TEXT: u32 = 0xdcdee0;" },
+  { op = "contains", value = "pub(crate) const MUTED: u32 = 0x9499a0;" },
+  { op = "contains", value = "pub(crate) const LINE: u32 = 0x22272b;" },
+  { op = "contains", value = "pub(crate) const BLUE: u32 = 0x0ea5e9;" },
+  { op = "contains", value = "pub(crate) const GREEN: u32 = 0x34d399;" },
+  { op = "contains", value = "pub(crate) const RED: u32 = 0xf87171;" },
+]
+body = '''
+The window draws the v6 design on one background `#101315` with text `#DCDEE0`, muted `#9499A0`, one gray `#22272B` for borders and locked parts, blue `#0EA5E9`, green `#34D399` and red `#F87171`.
+'''
