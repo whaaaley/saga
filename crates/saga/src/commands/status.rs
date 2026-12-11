@@ -7,6 +7,7 @@ use crate::state::agents::Count;
 use crate::state::types::{Finding, Lifecycle, State};
 use crate::state::{agents, history, store};
 use crate::{Outcome, USAGE};
+use anyhow::Context;
 use std::fs;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -25,7 +26,7 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
     None => store::started()?,
   };
   if names.is_empty() {
-    return Err(String::from(NO_SAGA));
+    return Err(anyhow::Error::msg(NO_SAGA));
   }
   store::refresh_waiting(&names);
 
@@ -85,7 +86,7 @@ pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
 // Prints each file the named saga reads as an absolute path, the saga file, its includes in splice order, then the tools
 // config, listing even an include that fails before refusing, so a watcher can wait for it to appear.
 pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
-  let Some(name) = chosen else { return Err(String::from(USAGE)) };
+  let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };
   store::check_started(&name)?;
   let state = store::read_state(&name)?;
   print_inputs(&state.saga)
@@ -95,7 +96,7 @@ pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
 pub(crate) fn print_inputs(path: &str) -> Outcome {
   include::tried_inputs();
   let read = include::read_saga(path);
-  let here = std::env::current_dir().and_then(fs::canonicalize).map_err(|error| format!("cannot read the working folder: {}", error))?;
+  let here = std::env::current_dir().and_then(fs::canonicalize).with_context(|| "cannot read the working folder")?;
   for path in include::tried_inputs() {
     println!("{}", fs::canonicalize(&path).unwrap_or_else(|_| here.join(&path)).display());
   }
@@ -106,7 +107,7 @@ pub(crate) fn print_inputs(path: &str) -> Outcome {
 
 // Prints the named saga's agent log as it stands, or nothing when no builder or reviewer has run in this run.
 pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcome {
-  let Some(name) = chosen else { return Err(String::from(USAGE)) };
+  let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };
   store::check_started(&name)?;
   if !crate::features::window_enabled(crate::features::SIDEBAR)? {
     println!("sidebar off");
@@ -119,7 +120,7 @@ pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcom
   let (saga, _) = store::load(&name)?;
   let place = step.parse::<usize>().ok().and_then(|number| progress::place_of(&saga, number.checked_sub(1)?));
   let Some((entry, inner)) = place else {
-    return Err(format!("no step {} in {}", step, name));
+    return Err(anyhow::anyhow!("no step {} in {}", step, name));
   };
   print!("{}", agents::kept_output(&name, &entry, inner));
   Ok(0)
@@ -127,15 +128,15 @@ pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcom
 
 // Prints each event of the named saga's run after the `<run>:<seq>` cursor, refusing a run the saga has moved past.
 pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
-  let Some(name) = chosen else { return Err(String::from(USAGE)) };
+  let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };
   store::check_started(&name)?;
   let parsed = cursor.split_once(':').and_then(|(run, seq)| Some((run.parse::<u64>().ok()?, seq.parse::<usize>().ok()?)));
   let Some((run, after)) = parsed else {
-    return Err(format!("{} is not a <run>:<seq> cursor", cursor));
+    return Err(anyhow::anyhow!("{} is not a <run>:<seq> cursor", cursor));
   };
   let state = store::read_state(&name)?;
   if state.run != run {
-    return Err(format!("{} was restarted since run {}; it acts on no other run", name, run));
+    return Err(anyhow::anyhow!("{} was restarted since run {}; it acts on no other run", name, run));
   }
   for (seq, event) in history::events_after(&name, &state, after)? {
     println!("{} {}", seq, event);

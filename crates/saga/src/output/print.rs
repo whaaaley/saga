@@ -22,7 +22,7 @@ pub(crate) fn write(text: Arguments) {
 }
 
 // Prints a saga's active chapter, its held chapters once only they are left, or `complete`.
-pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
+pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
   match progress::lifecycle(state) {
     Lifecycle::Waiting => {
       println!("{}: waits for the user to begin it", saga.name);
@@ -37,7 +37,7 @@ pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> Result<(), S
   Ok(())
 }
 
-pub(crate) fn print_held(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
+pub(crate) fn print_held(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
   println!("{}: held", saga.name);
   for (index, held) in progress::held_places(saga, state) {
     println!("held: {}. {} ({})", index + 1, saga.chapter[index].goal, held.reason);
@@ -51,13 +51,13 @@ pub(crate) fn print_held(saga: &Saga, state: &State, name: &str) -> Result<(), S
   print_held_guide(name)
 }
 
-pub(crate) fn print_waiting_guide(name: &str) -> Result<(), String> {
+pub(crate) fn print_waiting_guide(name: &str) -> anyhow::Result<()> {
   print_named(hint_lines("the user begins it with the window's Begin, which holds the only key", &[]), name)?;
   println!("next: tell the user the saga waits for them to begin it, then stop");
   Ok(())
 }
 
-pub(crate) fn print_held_guide(name: &str) -> Result<(), String> {
+pub(crate) fn print_held_guide(name: &str) -> anyhow::Result<()> {
   let hint = "held steps wait on the user's sign-off, given with the window's buttons, which hold the only key";
   print_named(hint_lines(hint, &[]), name)?;
   println!("{}", HELD_NEXT);
@@ -65,7 +65,7 @@ pub(crate) fn print_held_guide(name: &str) -> Result<(), String> {
 }
 
 // The hint block for where a command leaves a saga.
-pub(crate) fn print_after(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
+pub(crate) fn print_after(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
   match progress::lifecycle(state) {
     Lifecycle::Waiting => print_waiting_guide(name),
     Lifecycle::InProgress => print_guide(saga, state, name),
@@ -91,7 +91,7 @@ pub(crate) fn print_lines(lines: Vec<String>) {
 }
 
 // Prints lines, naming the saga in every command they give when several sagas are started, so none refuses.
-pub(crate) fn print_named(lines: Vec<String>, name: &str) -> Result<(), String> {
+pub(crate) fn print_named(lines: Vec<String>, name: &str) -> anyhow::Result<()> {
   let named = store::started()?.len() > 1;
   for line in lines {
     println!("{}", if named { texts::with_saga(&line, name) } else { line });
@@ -99,7 +99,7 @@ pub(crate) fn print_named(lines: Vec<String>, name: &str) -> Result<(), String> 
   Ok(())
 }
 
-pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
+pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
   let chapter = &saga.chapter[state.at];
   let place = format!("{}: step {} of {}", saga.name, state.at + 1, saga.chapter.len());
   let working = match state.fixing {
@@ -132,7 +132,7 @@ pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> Result<()
 }
 
 // The hint block and next line for the chapter or fix step a saga stands on.
-pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> Result<(), String> {
+pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
   let chapter = &saga.chapter[state.at];
   let working = match state.fixing {
     Some(index) => &chapter.steps[index],

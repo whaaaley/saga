@@ -26,16 +26,16 @@ fn read_runners(name: &str) -> Runners {
   sign::unseal(Sealed::Runners, name, &bytes).ok().and_then(|body| toml::from_str(&body).ok()).unwrap_or_default()
 }
 
-fn write_runners(name: &str, runners: &Runners) -> Result<(), String> {
+fn write_runners(name: &str, runners: &Runners) -> anyhow::Result<()> {
   if runners.runner.is_empty() {
     return store::remove_present(Path::new(&runners_path(name)));
   }
-  let text = toml::to_string(runners).map_err(|error| error.to_string())?;
+  let text = toml::to_string(runners).map_err(anyhow::Error::from)?;
   store::write_file(&runners_path(name), &sign::sealed(Sealed::Runners, name, &text)?)
 }
 
 // Records a blocked runner before the state that owns it is written and before it is released.
-pub(crate) fn record_runner(name: &str, runner: &Identity) -> Result<(), String> {
+pub(crate) fn record_runner(name: &str, runner: &Identity) -> anyhow::Result<()> {
   let mut runners = read_runners(name);
   runners.runner.retain(process::alive);
   runners.runner.push(runner.clone());
@@ -47,7 +47,7 @@ pub(crate) fn forget_runner(_guard: &fs::File, name: &str, pid: u32) {
   let mut runners = read_runners(name);
   runners.runner.retain(|runner| runner.pid != pid && process::alive(runner));
   if let Err(problem) = write_runners(name, &runners) {
-    warn::warn(problem);
+    warn::warn(format!("{:#}", problem));
   }
 }
 

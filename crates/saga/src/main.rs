@@ -96,7 +96,7 @@ mod state {
 const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--context <text> | --auto] | review [--saga <name>] [--context <text>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | verify-run | issues | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
-type Outcome = Result<i32, String>;
+type Outcome = anyhow::Result<i32>;
 
 // A press's outcome, whose failure keeps whether the request it answered had moved on.
 type Pressed = Result<i32, Failure>;
@@ -113,24 +113,24 @@ fn main() {
   let outcome = match words.as_slice() {
     ["window", ..] => window::window(args[1..].to_vec()),
     // Copying the library needs no started saga, so it skips the layout check every other command runs first.
-    ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(String::from(IN_CHECK)),
+    ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(anyhow::Error::msg(IN_CHECK)),
     ["init"] => init::init(),
-    ["init", ..] => Err(String::from(USAGE)),
+    ["init", ..] => Err(anyhow::Error::msg(USAGE)),
     // Linting reads only the saga file, so it skips the layout check too.
     ["lint", saga] => lint::lint(saga),
-    ["lint", ..] => Err(String::from(USAGE)),
+    ["lint", ..] => Err(anyhow::Error::msg(USAGE)),
     // Showing reads only the saga file and writes nothing, as lint does.
     ["show", "--marks", saga] => show::marks(saga),
     ["show", "--inputs", saga] => show::inputs(saga),
     ["show", saga] if !saga.starts_with('-') => show::show(saga),
-    ["show", ..] => Err(String::from(USAGE)),
+    ["show", ..] => Err(anyhow::Error::msg(USAGE)),
     _ => run(words),
   };
 
   let code = match outcome {
     Ok(code) => code,
-    Err(message) => {
-      eprintln!("saga: {}", message);
+    Err(error) => {
+      eprintln!("saga: {:#}", error);
       if !is_read {
         for line in print::hint_lines("run saga status to see every started saga and its steps", &[String::from("edit the state under .saga/state to get past a refusal")]) {
           eprintln!("{}", line);
@@ -142,7 +142,7 @@ fn main() {
   // Enrolling comes after the command's own output, so its one warning line never interrupts it.
   let found_saga = !is_window && !is_lint && store::started().is_ok_and(|names| !names.is_empty());
   if found_saga && let Err(problem) = registry::enroll() {
-    warn::warn(problem);
+    warn::warn(format!("{:#}", problem));
   }
   for problem in WARNINGS.lock().map(|warnings| warnings.clone()).unwrap_or_default() {
     eprintln!("warning: {}", problem.replace('\n', " "));
@@ -160,7 +160,7 @@ fn run(words: Vec<&str>) -> Outcome {
   // A check reads saga but never changes it, so its result stays the check's own.
   let is_write = !matches!(words.as_slice(), ["current"] | ["status", ..] | ["list"]);
   if is_write && std::env::var_os("SAGA_CHECK").is_some() {
-    return Err(String::from(IN_CHECK));
+    return Err(anyhow::Error::msg(IN_CHECK));
   }
   let deciding = matches!(words.as_slice(), ["decide", ..]);
   // A press cut off midway, or a drop that waited on a run, finishes before any command reads the saga it acted on.
@@ -210,13 +210,13 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["issues"] if bare => issues::issues(),
     ["restore", name] => restore::request_restore(name, None),
     ["restore", "--run", run, name] => restore::request_restore(name, Some(run)),
-    ["drop", flags @ ..] => drop::drop_flags(chosen, flags).map_or_else(|| Err(String::from(USAGE)), |flags| drop::drop_saga(flags).map_err(String::from)),
+    ["drop", flags @ ..] => drop::drop_flags(chosen, flags).map_or_else(|| Err(anyhow::Error::msg(USAGE)), |flags| drop::drop_saga(flags).map_err(String::from).map_err(anyhow::Error::msg)),
     ["add", side, number, table] => shape::add(chosen, side, number, table),
     ["move", number, side, target] => shape::move_entry(chosen, number, side, target),
     ["label", number, text] => shape::label(chosen, number, text),
     ["resolve", number] => resolve::resolve_finding(chosen, number),
     ["decline", number, reason] => decline::decline_finding(chosen, number, reason),
     ["accept"] => accept::accept(chosen),
-    _ => Err(String::from(USAGE)),
+    _ => Err(anyhow::Error::msg(USAGE)),
   }
 }

@@ -6,6 +6,7 @@ use crate::state::store;
 use crate::state::types::Lifecycle;
 use crate::trust::request;
 use crate::trust::sign::NO_STATE_FOLDER;
+use anyhow::Context;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -26,8 +27,8 @@ const STREAM: &str = "presses.log";
 type Step = (String, u64, String, usize, Option<usize>, usize, usize);
 
 pub(crate) fn wait(session: Option<&str>) -> Outcome {
-  let state = request::project_state_folder().ok_or(NO_STATE_FOLDER)?;
-  fs::create_dir_all(&state).map_err(|error| format!("cannot create {}: {}", state.display(), error))?;
+  let state = request::project_state_folder().ok_or(NO_STATE_FOLDER).map_err(anyhow::Error::msg)?;
+  fs::create_dir_all(&state).with_context(|| format!("cannot create {}", state.display()))?;
   let owned = session.map(|session| take_session(&state, session)).transpose()?;
   // The watches are placed before anything is read, so a change landing between the two still wakes the wait.
   let mut watch = Watch::new(&state)?;
@@ -35,13 +36,13 @@ pub(crate) fn wait(session: Option<&str>) -> Outcome {
   let cursor_path = session.map(|session| state.join("waits").join(format!("{}.cursor", session)));
   let mut cursor = match &cursor_path {
     Some(path) => match fs::read_to_string(path) {
-      Ok(text) => text.trim().parse::<u64>().map_err(|_| format!("{} holds no byte offset", path.display()))?,
+      Ok(text) => text.trim().parse::<u64>().map_err(|_| format!("{} holds no byte offset", path.display())).map_err(anyhow::Error::msg)?,
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
         let end = stream_end(&stream);
         save_cursor(path, end);
         end
       }
-      Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
+      Err(error) => return Err(anyhow::anyhow!("cannot read {}: {}", path.display(), error)),
     },
     None => stream_end(&stream),
   };
@@ -149,23 +150,23 @@ impl Owned {
 
 // Claims the session for this wait, writing its identity where an earlier wait sees it and ends, then takes the lock
 // that earlier wait releases as it exits.
-fn take_session(state: &Path, session: &str) -> Result<Owned, String> {
+fn take_session(state: &Path, session: &str) -> anyhow::Result<Owned> {
   // A session id names its lock and cursor files, so it may hold only letters, digits and dashes.
   let named = !session.is_empty() && session.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
   if !named {
-    return Err(String::from("--session takes an id of letters, digits and dashes"));
+    return Err(anyhow::Error::msg("--session takes an id of letters, digits and dashes"));
   }
   let folder = state.join("waits");
-  fs::create_dir_all(&folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
+  fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
   let own = process::own_identity()?;
   let mine = format!("{} {} {}", own.pid, own.start, own.boot);
   let owner = folder.join(format!("{}.owner", session));
   let partial = folder.join(format!("{}.owner.{}.partial", session, own.pid));
   let written = fs::write(&partial, &mine).and_then(|()| fs::rename(&partial, &owner));
-  written.map_err(|error| format!("cannot write {}: {}", owner.display(), error))?;
+  written.with_context(|| format!("cannot write {}", owner.display()))?;
   let path = folder.join(format!("{}.lock", session));
-  let lock = fs::File::create(&path).map_err(|error| format!("cannot open {}: {}", path.display(), error))?;
-  lock.lock().map_err(|error| format!("cannot lock {}: {}", path.display(), error))?;
+  let lock = fs::File::create(&path).with_context(|| format!("cannot open {}", path.display()))?;
+  lock.lock().with_context(|| format!("cannot lock {}", path.display()))?;
   Ok(Owned { _lock: lock, owner, mine })
 }
 
@@ -177,14 +178,14 @@ struct Watch {
 }
 
 impl Watch {
-  fn new(state: &Path) -> Result<Watch, String> {
+  fn new(state: &Path) -> anyhow::Result<Watch> {
     // SAFETY: inotify_init1 takes only flags and returns a new descriptor or -1.
     let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
     let refused = format!("cannot watch {}", state.display());
     // SAFETY: raw is a fresh descriptor this function alone owns, taken only when inotify_init1 gave one.
-    let fd = (raw >= 0).then(|| unsafe { OwnedFd::from_raw_fd(raw) }).ok_or(refused.clone())?;
+    let fd = (raw >= 0).then(|| unsafe { OwnedFd::from_raw_fd(raw) }).ok_or(refused.clone()).map_err(anyhow::Error::msg)?;
     let mut watch = Watch { fd, project: false };
-    watch.add(state).then_some(()).ok_or(refused)?;
+    watch.add(state).then_some(()).ok_or(refused).map_err(anyhow::Error::msg)?;
     watch.add(&state.join("waits"));
     watch.place_project();
     Ok(watch)

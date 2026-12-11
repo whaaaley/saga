@@ -12,6 +12,7 @@ use crate::state::types::{Attempt, Ballot, Gate, Kept, Lifecycle, Receipt, State
 use crate::state::{agents, history, runners, store};
 use crate::trust::{pin, request};
 use crate::{Outcome, gates};
+use anyhow::Context;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
@@ -25,7 +26,7 @@ pub(crate) const DEFAULT_ROUND_CAP: usize = 10;
 
 // A review gate's policy: approve passes the chapter, a reject counts one failed advance and opens a round with its
 // findings and fix steps, holding the step at the round cap, and escalate holds it for the user at once.
-pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> Result<Applied, String> {
+pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
   let chapter = &saga.chapter[state.at];
   let number = state.at + 1;
   let held_event = format!("Step {} held: {}", number, chapter.goal);
@@ -63,7 +64,7 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
       let (held, published) = keys::hold(name, saga, progress::record_rounds(progress::keep_findings(state)), reason.clone());
       Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, reason), vec![held_event], 0, 0, !published))
     }
-    Answer::SendBack => Err(String::from("a review gate takes approve, reject or escalate")),
+    Answer::SendBack => Err(anyhow::Error::msg("a review gate takes approve, reject or escalate")),
   }
 }
 
@@ -72,26 +73,26 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
   let fenced = agent_context::fence(context)?;
   let guard = store::lock()?;
   let Some(name) = shape::pick(chosen)? else {
-    return Err(String::from("no saga is in progress"));
+    return Err(anyhow::Error::msg("no saga is in progress"));
   };
   let (saga, loaded) = store::load(&name)?;
   outcome::refuse_waiting(&name, &loaded)?;
   let state = loaded;
   if state.complete {
-    return Err(String::from("the saga has no active step"));
+    return Err(anyhow::Error::msg("the saga has no active step"));
   }
   outcome::refuse_running(&state)?;
   let chapter = &saga.chapter[state.at];
   let number = state.at + 1;
   if !matches!(chapter.check, Check::Verdict {}) || chapter.by_user {
-    return Err(format!("step {} is not a review gate", number));
+    return Err(anyhow::anyhow!("step {} is not a review gate", number));
   }
   if let Some(index) = state.fixing {
-    return Err(format!("step {} is on fix {}; run saga advance until its steps pass", number, index + 1));
+    return Err(anyhow::anyhow!("step {} is on fix {}; run saga advance until its steps pass", number, index + 1));
   }
   let open = state.findings.iter().filter(|finding| !finding.closed()).count();
   if open > 0 {
-    return Err(format!("{} findings are open; fix each and run saga resolve <k> before the next review", open));
+    return Err(anyhow::anyhow!("{} findings are open; fix each and run saga resolve <k> before the next review", open));
   }
   let settled = settled(&state)?;
 
@@ -105,10 +106,10 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
   let pinned = pin_config(config_path, &config_read, Some(&copy_folder()?));
   let config = pinned.fingerprint;
   if state.config != config {
-    return Err(String::from(CONFIG_CHANGED));
+    return Err(anyhow::Error::msg(CONFIG_CHANGED));
   }
   let Some(reviewers) = pinned.review else {
-    return Err(String::from("cannot copy the reviewer's scripts into saga's state"));
+    return Err(anyhow::Error::msg("cannot copy the reviewer's scripts into saga's state"));
   };
   let listed = listed_reviewers(config_path, &config_read)?;
   // Each reviewer is named by the command the config writes, since the one saga runs is a pinned copy's path.
@@ -116,14 +117,14 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
   let id = keys::fresh_id()?;
   // Each listed reviewer answers with its own key, kept on its ballot, while the attempt's own key stays with saga.
   let ids = match listed {
-    true => reviewers.iter().map(|_| keys::fresh_id()).collect::<Result<Vec<String>, String>>()?,
+    true => reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?,
     false => vec![id.clone()],
   };
   let token = keys::fresh_id()?;
   // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
   let session = review_folder(&name)?;
   let sessions = match listed {
-    true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<Result<Vec<PathBuf>, String>>()?,
+    true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<anyhow::Result<Vec<PathBuf>>>()?,
     false => vec![session],
   };
   let goal = saga.chapter[state.at].goal.clone();
@@ -132,7 +133,7 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
   let counted = place.clone().map(|(entry, inner)| (entry, inner, round));
   // Every reviewer starts now, each held until its brief is released, so all of a list review at once.
   let tokens = match listed {
-    true => reviewers.iter().map(|_| keys::fresh_id()).collect::<Result<Vec<String>, String>>()?,
+    true => reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?,
     false => vec![token],
   };
   let placed = |k: usize| listed.then_some((k, reviewer_name(&written[k])));
@@ -207,9 +208,9 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     started: gates::process::now_millis(),
   };
   let jobs: Vec<Reviewing> = (0..reviewers.len()).map(job).collect();
-  let results: Vec<Result<Ended, String>> = std::thread::scope(|scope| {
+  let results: Vec<anyhow::Result<Ended>> = std::thread::scope(|scope| {
     let running: Vec<_> = jobs.iter().zip(logs).zip(launches).map(|((job, log), launched)| scope.spawn(move || run_reviewer(job, log, launched))).collect();
-    running.into_iter().map(|reviewer| reviewer.join().unwrap_or_else(|_| Err(String::from("a reviewer's run panicked")))).collect()
+    running.into_iter().map(|reviewer| reviewer.join().unwrap_or_else(|_| Err(anyhow::Error::msg("a reviewer's run panicked")))).collect()
   });
   let mut settled_by = None;
   for result in results {
@@ -233,10 +234,10 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
         print::print_after(&fresh, &after, &name)?;
       }
     }
-    Err(problem) => warn::warn(problem),
+    Err(problem) => warn::warn(format!("{:#}", problem)),
   }
   if receipt.keyless || !published {
-    return Err(String::from(NO_KEY_FOLDER));
+    return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
   Ok(receipt.waiter)
 }
@@ -282,7 +283,7 @@ enum Ended {
 
 // Releases a launched reviewer with its brief and waits for its answer, by its own unlock or what it printed, asking
 // it once more when its reply holds no verdict line, then stops it and closes its log.
-fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> Result<Ended, String> {
+fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Result<Ended> {
   use std::io::Write;
   let (mut child, mut gathered, mut at_end, mut readers) = launched;
   let mut exited_at: Option<u64> = None;
@@ -295,9 +296,9 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> Result<End
   let started = job.started;
   let ended = loop {
     let exited = exited_at.is_none() && gates::process::exited_unreaped(child.id());
-    let Ok(now) = store::read_state(job.name) else { return Err(String::from("the result was lost to a restart")) };
+    let Ok(now) = store::read_state(job.name) else { return Err(anyhow::Error::msg("the result was lost to a restart")) };
     if now.run != job.run {
-      return Err(String::from("the result was lost to a restart"));
+      return Err(anyhow::Error::msg("the result was lost to a restart"));
     }
     if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == job.attempt) {
       break Ended::Settled(found.clone());
@@ -410,7 +411,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> Result<End
 }
 
 // Presents an answer under the lock, as the attempt's settling or as a reviewer's recorded ballot.
-fn present_answer(id: &str, answer: Answer) -> Result<Option<Ended>, String> {
+fn present_answer(id: &str, answer: Answer) -> anyhow::Result<Option<Ended>> {
   let guard = store::lock()?;
   Ok(match keys::unlock_key(&guard, id, answer) {
     Ok(Unlocked::Applied { receipt, .. }) => Some(Ended::Settled(receipt)),
@@ -426,21 +427,21 @@ fn vote_of(state: &State, hash: &str, k: usize) -> Option<String> {
 }
 
 // Settles the attempt with every ballot's combined answer, presented with the attempt's own key.
-fn settle_ballots(guard: &fs::File, name: &str, run: u64, number: usize, hash: &str, id: &str) -> Result<Receipt, String> {
+fn settle_ballots(guard: &fs::File, name: &str, run: u64, number: usize, hash: &str, id: &str) -> anyhow::Result<Receipt> {
   let now = store::read_state(name)?;
   if now.run != run {
-    return Err(String::from("the result was lost to a restart"));
+    return Err(anyhow::Error::msg("the result was lost to a restart"));
   }
   if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == number) {
     return Ok(found.clone());
   }
   let Some(attempt) = progress::all_attempts(&now).into_iter().find(|attempt| attempt.hash == hash) else {
-    return Err(String::from("the result was lost to a restart"));
+    return Err(anyhow::Error::msg("the result was lost to a restart"));
   };
   let answers: Vec<Answer> = attempt.ballots.iter().map(|ballot| ballot.answer.as_deref().map_or_else(|| Answer::Escalate(String::from(NO_ANSWER)), decode_answer)).collect();
   match keys::unlock_key(guard, id, combine(&answers)) {
     Ok(Unlocked::Applied { receipt, .. }) => Ok(receipt),
-    _ => Err(String::from("the combined review opened no gate")),
+    _ => Err(anyhow::Error::msg("the combined review opened no gate")),
   }
 }
 
@@ -530,7 +531,7 @@ pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
 
 // The reviewer the user's tools config names, so the working agent never picks its own.
 // The tools config's `saga` object, or none when the file or the key is missing.
-pub(crate) fn tools_config(path: &Path) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
+pub(crate) fn tools_config(path: &Path) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
   tools_config_of(path, &fs::read_to_string(path))
 }
 
@@ -538,31 +539,31 @@ pub(crate) fn tools_config(path: &Path) -> Result<Option<serde_json::Map<String,
 // Every key the tools config's `saga` object may hold, so any other is refused rather than ignored.
 const SAGA_KEYS: [&str; 6] = ["agent_review", "agent_build", "round_cap", "features", "issues", "kinds"];
 
-pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
+pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
   let text = match read {
     Ok(text) => text,
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-    Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
+    Err(error) => return Err(anyhow::anyhow!("cannot read {}: {}", path.display(), error)),
   };
   let unreadable = |reason: &str| format!("cannot read {}: {}", path.display(), reason);
-  let config: serde_json::Value = serde_json::from_str(text).map_err(|error| unreadable(&error.to_string()))?;
-  let Some(config) = config.as_object() else { return Err(unreadable("it is not a JSON object")) };
+  let config: serde_json::Value = serde_json::from_str(text).map_err(|error| unreadable(&error.to_string())).map_err(anyhow::Error::msg)?;
+  let Some(config) = config.as_object() else { return Err(anyhow::Error::msg(unreadable("it is not a JSON object"))) };
   features::refuse_bad_window(path, config)?;
   let Some(tools) = config.get("saga") else { return Ok(None) };
-  let Some(tools) = tools.as_object() else { return Err(unreadable("saga is not an object")) };
+  let Some(tools) = tools.as_object() else { return Err(anyhow::Error::msg(unreadable("saga is not an object"))) };
   if let Some(unknown) = tools.keys().find(|key| !SAGA_KEYS.contains(&key.as_str())) {
-    return Err(unreadable(&format!("saga.{} is not a saga setting", unknown)));
+    return Err(anyhow::Error::msg(unreadable(&format!("saga.{} is not a saga setting", unknown))));
   }
   if let Some(serde_json::Value::Array(listed)) = tools.get("agent_review") {
     let blank = |item: &serde_json::Value| item.as_str().is_none_or(|command| command.trim().is_empty());
     if listed.is_empty() || listed.iter().any(blank) {
-      return Err(unreadable("saga.agent_review must name at least one command"));
+      return Err(anyhow::Error::msg(unreadable("saga.agent_review must name at least one command")));
     }
   }
   for key in ["agent_review", "issues"] {
     for command in commands_of(tools.get(key)) {
       if let Some(construct) = unpinnable(&command) {
-        return Err(unreadable(&format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct)));
+        return Err(anyhow::Error::msg(unreadable(&format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct))));
       }
     }
   }
@@ -634,7 +635,7 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
       fields
     }
     Ok(None) => vec![String::from("none")],
-    Err(problem) => vec![String::from("unreadable"), problem],
+    Err(problem) => vec![String::from("unreadable"), format!("{:#}", problem)],
   };
   // The window presses what the map names, so it decides passes, with or without a `saga` section; absent, it adds no
   // field, so a project without one keeps the pin it had.
@@ -725,8 +726,8 @@ fn write_copy(folder: &Path, digest: &str, bytes: &[u8]) -> std::io::Result<Path
 }
 
 // The folder in saga's own state for this project that holds the pinned scripts' copies, outside the project.
-pub(crate) fn copy_folder() -> Result<PathBuf, String> {
-  request::project_state_folder().map(|folder| folder.join("scripts")).ok_or_else(|| String::from(NO_KEY_FOLDER))
+pub(crate) fn copy_folder() -> anyhow::Result<PathBuf> {
+  request::project_state_folder().map(|folder| folder.join("scripts")).ok_or_else(|| String::from(NO_KEY_FOLDER)).map_err(anyhow::Error::msg)
 }
 
 // The commands a shell line runs, each as its words: an unquoted `|`, `;` or `&` ends a command, a single- or
@@ -801,11 +802,11 @@ static INTERPRETERS: LazyLock<HashSet<&str>> = LazyLock::new(|| ["sh", "bash", "
 
 pub(crate) const CONFIG_CHANGED: &str = "tools.config.json changed since saga start: the user accepts it in the window";
 
-pub(crate) fn refuse_changed_config(state: &State) -> Result<(), String> {
+pub(crate) fn refuse_changed_config(state: &State) -> anyhow::Result<()> {
   if state.config == config_fingerprint() {
     return Ok(());
   }
-  Err(String::from(CONFIG_CHANGED))
+  Err(anyhow::Error::msg(CONFIG_CHANGED))
 }
 
 // The commands a setting names: a string's one command, or each string of a list, which `tools_config_of` already checked.
@@ -817,36 +818,36 @@ fn commands_of(setting: Option<&serde_json::Value>) -> Vec<String> {
   }
 }
 
-pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> Result<String, String> {
+pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<String> {
   let unset = format!("no agent review set: run saga init or add saga.agent_review to {}", path.display());
-  let Some(tools) = tools_config_of(path, read)? else { return Err(unset) };
-  let Some(reviewer) = tools.get("agent_review") else { return Err(unset) };
+  let Some(tools) = tools_config_of(path, read)? else { return Err(anyhow::Error::msg(unset)) };
+  let Some(reviewer) = tools.get("agent_review") else { return Err(anyhow::Error::msg(unset)) };
   if reviewer.is_array() {
     return Ok(reviewer.to_string());
   }
   let Some(reviewer) = reviewer.as_str() else {
-    return Err(format!("cannot read {}: saga.agent_review is neither a string nor a list", path.display()));
+    return Err(anyhow::anyhow!("cannot read {}: saga.agent_review is neither a string nor a list", path.display()));
   };
   if reviewer.trim().is_empty() {
-    return Err(unset);
+    return Err(anyhow::Error::msg(unset));
   }
   Ok(reviewer.to_string())
 }
 
 // Whether the tools config lists its reviewers, so each is tagged, keeps its own session and is logged by its place.
-fn listed_reviewers(path: &Path, read: &std::io::Result<String>) -> Result<bool, String> {
+fn listed_reviewers(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<bool> {
   Ok(tools_config_of(path, read)?.is_some_and(|tools| tools.get("agent_review").is_some_and(serde_json::Value::is_array)))
 }
 
 // The failing advance that holds a step: the tools config's `saga.round_cap`, a whole number of at least 1, else
 // DEFAULT_ROUND_CAP.
-pub(crate) fn round_cap() -> Result<usize, String> {
+pub(crate) fn round_cap() -> anyhow::Result<usize> {
   let path = PathBuf::from("tools.config.json");
   let Some(tools) = tools_config(&path)? else { return Ok(DEFAULT_ROUND_CAP) };
   let Some(cap) = tools.get("round_cap") else { return Ok(DEFAULT_ROUND_CAP) };
   match cap.as_u64() {
     Some(cap) if cap >= 1 => Ok(cap as usize),
-    _ => Err(format!("cannot read {}: saga.round_cap is not a whole number of at least 1", path.display())),
+    _ => Err(anyhow::anyhow!("cannot read {}: saga.round_cap is not a whole number of at least 1", path.display())),
   }
 }
 
@@ -862,10 +863,10 @@ pub(crate) fn verdict_instruction(id: &str) -> String {
 const DECISIONS: &str = ".saga/decisions.md";
 
 // The working agent wrote both the decision log and its declines, so the brief offers them as claims the reviewer checks.
-fn settled(state: &State) -> Result<Vec<String>, String> {
+fn settled(state: &State) -> anyhow::Result<Vec<String>> {
   let mut lines = Vec::new();
   if Path::new(DECISIONS).exists() {
-    let decisions = fs::read_to_string(DECISIONS).map_err(|error| format!("cannot read {}: {}", DECISIONS, error))?;
+    let decisions = fs::read_to_string(DECISIONS).with_context(|| format!("cannot read {}", DECISIONS))?;
     lines.push(String::from("Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:"));
     lines.extend(decisions.lines().map(String::from));
   }
@@ -907,13 +908,13 @@ type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 // Starts the reviewer in its own group, held until its input is released, its output gathering as it arrives, so a
 // child that escaped the group and holds the output open never keeps the printed answer from applying.
 // Each run, a follow-up included, empties the agent log and writes its output and errors there as they arrive.
-fn launch(reviewer: &str, session: &Path, token: &str, log: &Log) -> Result<Launched, String> {
+fn launch(reviewer: &str, session: &Path, token: &str, log: &Log) -> anyhow::Result<Launched> {
   use std::os::unix::process::CommandExt;
   let mut command = Command::new("sh");
   command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", reviewer]).process_group(0);
   command.env("SAGA_REVIEW_DIR", session).env("SAGA_RUN_TOKEN", token);
   let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-  let mut child = spawned.map_err(|error| format!("could not start the reviewer `{}`: {}", reviewer, error))?;
+  let mut child = spawned.with_context(|| format!("could not start the reviewer `{}`", reviewer))?;
   let gathered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
   let (ended, at_end) = std::sync::mpsc::channel::<()>();
   let mut readers = Vec::new();
@@ -944,13 +945,13 @@ pub(crate) fn session_folder(name: &str) -> Option<PathBuf> {
 }
 
 // The saga's reviewer session folder, created when missing, as an absolute path the reviewer reads wherever it runs.
-pub(crate) fn review_folder(name: &str) -> Result<PathBuf, String> {
-  let folder = session_folder(name).ok_or(String::from("no folder for the reviewer session: set XDG_STATE_HOME or HOME"))?;
+pub(crate) fn review_folder(name: &str) -> anyhow::Result<PathBuf> {
+  let folder = session_folder(name).ok_or(String::from("no folder for the reviewer session: set XDG_STATE_HOME or HOME")).map_err(anyhow::Error::msg)?;
   create_folder(&folder)
 }
 
-fn create_folder(folder: &Path) -> Result<PathBuf, String> {
-  fs::create_dir_all(folder).map_err(|error| format!("cannot create {}: {}", folder.display(), error))?;
+fn create_folder(folder: &Path) -> anyhow::Result<PathBuf> {
+  fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
   Ok(folder.to_path_buf())
 }
 

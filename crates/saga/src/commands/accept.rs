@@ -20,12 +20,12 @@ pub(crate) struct Accepted {
   pub(crate) config: bool,
 }
 
-pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> Result<Accepted, String> {
+pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> anyhow::Result<Accepted> {
   let mut changed = Vec::new();
   let mut passed = Vec::new();
   for record in &stored.passed {
     let Some(entry) = saga.entries.iter().position(|found| found.id == record.id) else {
-      return Err(format!("{} no longer holds the passed entry {}; restore it", stored.saga, record.id));
+      return Err(anyhow::anyhow!("{} no longer holds the passed entry {}; restore it", stored.saga, record.id));
     };
     let now = progress::passed_entry(saga, entry);
     if now.pins != record.pins {
@@ -36,10 +36,10 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> Result<Ac
   let mut list = progress::actives(stored);
   for active in list.iter_mut() {
     let Some(entry) = saga.entries.iter().position(|found| found.id == active.entry) else {
-      return Err(format!("{} no longer holds the active entry {}; restore it", stored.saga, active.entry));
+      return Err(anyhow::anyhow!("{} no longer holds the active entry {}; restore it", stored.saga, active.entry));
     };
     if active.inner >= saga.entries[entry].count {
-      return Err(format!("{} now ends the active entry {} before its active step", stored.saga, active.entry));
+      return Err(anyhow::anyhow!("{} now ends the active entry {} before its active step", stored.saga, active.entry));
     }
     let now = pin::fingerprint(saga, entry, active.inner + 1);
     if active.worked != now {
@@ -64,7 +64,7 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> Result<Ac
 
 // What an Accept would approve for `name`, read without trusting a state that fails its seal, with the state it would
 // record, both from one read of the state, the saga and the tools config, so a key binds exactly what it writes.
-pub(crate) fn proposal(name: &str) -> Result<(Proposal, Option<(Saga, Accepted)>), String> {
+pub(crate) fn proposal(name: &str) -> anyhow::Result<(Proposal, Option<(Saga, Accepted)>)> {
   let Ok(stored) = store::read_state(name) else {
     return Ok((Proposal::Broken { binding: keys::broken_binding(name)? }, None));
   };
@@ -83,10 +83,10 @@ pub(crate) fn proposal(name: &str) -> Result<(Proposal, Option<(Saga, Accepted)>
 }
 
 // Refuses a restart of `name` that would discard a change the user has not accepted.
-pub(crate) fn authorize_discard(name: &str) -> Result<(), String> {
+pub(crate) fn authorize_discard(name: &str) -> anyhow::Result<()> {
   match proposal(name)?.0 {
     Proposal::Clean => Ok(()),
-    Proposal::Changed { .. } | Proposal::Broken { .. } => Err(format!("{} changed outside saga: the user drops it in the window first", name)),
+    Proposal::Changed { .. } | Proposal::Broken { .. } => Err(anyhow::anyhow!("{} changed outside saga: the user drops it in the window first", name)),
   }
 }
 
@@ -99,11 +99,11 @@ pub(crate) fn accept(chosen: Option<String>) -> Outcome {
     }
     None => match store::started()?.as_slice() {
       [only] => only.clone(),
-      [] => return Err(String::from(NO_SAGA)),
-      several => return Err(format!("several sagas are started: {}; name one with --saga", several.join(", "))),
+      [] => return Err(anyhow::Error::msg(NO_SAGA)),
+      several => return Err(anyhow::anyhow!("several sagas are started: {}; name one with --saga", several.join(", "))),
     },
   };
-  accept_with(&name, None).map_err(String::from)
+  accept_with(&name, None).map_err(String::from).map_err(anyhow::Error::msg)
 }
 
 // The window's Accept on `name`'s accept request, recording the change the request showed.
@@ -139,7 +139,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
     }
     Proposal::Broken { binding } => {
       if yes {
-        return Err(format!("state for {} is broken: the window's Accept drops it", name).into());
+        return Err(anyhow::anyhow!("state for {} is broken: the window's Accept drops it", name).into());
       }
       keys::publish_accept_key(&name, &binding)?;
       println!("broken {}: drop and start again", name);
@@ -206,7 +206,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
   }
   print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));
   if keyless {
-    return Err(String::from(NO_KEY_FOLDER).into());
+    return Err(anyhow::Error::msg(NO_KEY_FOLDER).into());
   }
   Ok(if yes { 0 } else { 1 })
 }

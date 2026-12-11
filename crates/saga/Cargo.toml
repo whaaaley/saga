@@ -8,6 +8,7 @@ name = "saga"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "1.0.105"
 hmac.workspace = true
 libc.workspace = true
 saga_format.workspace = true

@@ -6,6 +6,7 @@ use crate::progression::{holding, passing, progress};
 use crate::state::agents::{self, Echo, Log};
 use crate::state::store;
 use crate::state::types::State;
+use anyhow::Context;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -43,7 +44,7 @@ impl Launched {
 // exiting without running it at end of file, as when saga dies before releasing it,
 // with SAGA_CHECK set so the check cannot change a saga, and SAGA_STATE naming the work checkpoint; a quiet runner
 // prints nothing, so a hook's failed check adds nothing to the agent's context.
-pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> Result<Launched, String> {
+pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> anyhow::Result<Launched> {
   use std::os::unix::process::CommandExt;
   let (Check::Command { run, output } | Check::Build { run, output }) = check else {
     return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
@@ -57,7 +58,7 @@ pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> Result<Lau
   } else {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
   }
-  let child = command.spawn().map_err(|error| format!("could not start the runner for `{}`: {}", run, error))?;
+  let child = command.spawn().with_context(|| format!("could not start the runner for `{}`", run))?;
   Ok(Launched::Command { child })
 }
 
@@ -163,7 +164,7 @@ pub(crate) fn past_deadline(started: u64, now: u64, limit: std::time::Duration) 
 
 // A check gate's policy: approve passes the chapter or fix step, and a reject counts one failed advance, holding the
 // step at the round cap.
-pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> Result<Applied, String> {
+pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
   let chapter = &saga.chapter[state.at];
   let number = state.at + 1;
   match (answer, state.fixing) {
@@ -188,17 +189,17 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
       let failures = state.failures + 1;
       Ok((State { failures, ..state }, format!("not yet: {}", why), Vec::new(), 0, 1, false))
     }
-    (Answer::Escalate(_) | Answer::SendBack, _) => Err(String::from("a check gate takes approve or reject")),
+    (Answer::Escalate(_) | Answer::SendBack, _) => Err(anyhow::Error::msg("a check gate takes approve or reject")),
   }
 }
 
 // A command the window queued for one run refuses once the saga was restarted, so it never acts on the new run.
-pub(crate) fn check_run(name: &str, run: Option<&str>) -> Result<(), String> {
+pub(crate) fn check_run(name: &str, run: Option<&str>) -> anyhow::Result<()> {
   let Some(run) = run else { return Ok(()) };
   if store::read_state(name)?.run.to_string() == run {
     return Ok(());
   }
-  Err(format!("{} was restarted since run {}; it acts on no other run", name, run))
+  Err(anyhow::anyhow!("{} was restarted since run {}; it acts on no other run", name, run))
 }
 
 #[cfg(test)]

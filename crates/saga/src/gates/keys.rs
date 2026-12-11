@@ -14,6 +14,7 @@ use crate::trust::request::{Asking, NO_REQUEST_FOLDER};
 use crate::trust::sign::Sealed;
 use crate::trust::stale::{self, Failure, Stale};
 use crate::trust::{pin, request, sign};
+use anyhow::Context;
 use std::fs;
 
 pub(crate) const NO_KEY_FOLDER: &str = NO_REQUEST_FOLDER;
@@ -116,10 +117,10 @@ pub(crate) fn unlock(id: &str, answer: Answer) -> Outcome {
   let hash = hash_key(id);
   for name in store::started()? {
     if store::read_state(&name).is_ok_and(|stored| stored.held.iter().any(|held| !held.key.is_empty() && held.key == hash)) {
-      return Err(String::from("a held step takes the window's Accept"));
+      return Err(anyhow::Error::msg("a held step takes the window's Accept"));
     }
   }
-  unlock_held(&hash, answer).map_err(String::from)
+  unlock_held(&hash, answer).map_err(String::from).map_err(anyhow::Error::msg)
 }
 
 // Presents a key's hash under the lock and prints what it led to, for a reviewer's key or the window's press on a hold.
@@ -140,7 +141,7 @@ pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Pressed {
         runners::forget_runner(&guard, &name, pid);
       }
       let Unlocked::Applied { receipt, .. } = unlock_key(&guard, &id, answer)? else {
-        return Err(String::from("the retry's key opened no gate").into());
+        return Err(anyhow::Error::msg("the retry's key opened no gate").into());
       };
       outcome::acknowledge(&name, &receipt)?;
       (name, receipt)
@@ -151,7 +152,7 @@ pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Pressed {
     print::print_after(&saga, &state, &name)?;
   }
   if receipt.keyless {
-    return Err(String::from(NO_KEY_FOLDER).into());
+    return Err(anyhow::Error::msg(NO_KEY_FOLDER).into());
   }
   Ok(receipt.code)
 }
@@ -213,11 +214,11 @@ fn retire_held_slots(name: &str, kept: &[String]) {
 
 // Reissues each held chapter's key whose file is missing, unreadable or mismatched, and removes key files no held
 // chapter names, so the user can always open a hold and no passed one keeps a key.
-pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
+pub(crate) fn repair_keys(name: &str, stored: State) -> anyhow::Result<()> {
   let retrying: Vec<(String, usize)> = stored.detached.iter().filter(|attempt| attempt.gate == Gate::Retry).map(|attempt| (attempt.entry.clone(), attempt.inner)).collect();
   if request::key_folder().is_none() {
     let unpublished = stored.held.iter().any(|held| held.key.is_empty() && !retrying.contains(&(held.id.clone(), held.inner)));
-    return if unpublished { Err(String::from(NO_KEY_FOLDER)) } else { Ok(()) };
+    return if unpublished { Err(anyhow::Error::msg(NO_KEY_FOLDER)) } else { Ok(()) };
   }
   // Without a readable saga no key file can be named, and the command reading it refuses on its own.
   let Ok(saga) = include::read_saga(&stored.saga) else { return Ok(()) };
@@ -241,20 +242,20 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> Result<(), String> {
   if changed {
     store::write_state(name, &State { held, ..stored })?;
   }
-  if failed { Err(String::from(NO_KEY_FOLDER)) } else { Ok(()) }
+  if failed { Err(anyhow::Error::msg(NO_KEY_FOLDER)) } else { Ok(()) }
 }
 
 // A fresh one-time id: 128 random bits from the kernel, as hex.
-pub(crate) fn fresh_id() -> Result<String, String> {
+pub(crate) fn fresh_id() -> anyhow::Result<String> {
   random_hex::<16>()
 }
 
 // `N` random bytes from /dev/urandom as hex digits.
-pub(crate) fn random_hex<const N: usize>() -> Result<String, String> {
+pub(crate) fn random_hex<const N: usize>() -> anyhow::Result<String> {
   use std::io::Read;
   let mut bytes = [0u8; N];
   let failed = |error: std::io::Error| format!("cannot read /dev/urandom: {}", error);
-  fs::File::open("/dev/urandom").and_then(|mut random| random.read_exact(&mut bytes)).map_err(failed)?;
+  fs::File::open("/dev/urandom").and_then(|mut random| random.read_exact(&mut bytes)).map_err(failed).map_err(anyhow::Error::msg)?;
   Ok(bytes.iter().map(|byte| format!("{:02x}", byte)).collect())
 }
 
@@ -276,7 +277,7 @@ fn accept_record_path(name: &str) -> String {
 }
 
 // The binding of a broken state: its exact bytes, so a key shown for one broken file opens no other.
-pub(crate) fn broken_binding(name: &str) -> Result<String, String> {
+pub(crate) fn broken_binding(name: &str) -> anyhow::Result<String> {
   use sha2::Digest;
   let bytes = store::state_bytes(name)?;
   let mut hasher = sha2::Sha256::new();
@@ -289,9 +290,9 @@ pub(crate) fn broken_binding(name: &str) -> Result<String, String> {
 // state, replacing any earlier key, so only the change the window shows can be accepted.
 // The record keeps the tools config's fingerprint after the binding, so a stale press can say what moved on, and
 // what moved on since the request it replaces, so a press of that one says why it no longer opens.
-pub(crate) fn publish_accept_key(name: &str, binding: &str) -> Result<(), String> {
+pub(crate) fn publish_accept_key(name: &str, binding: &str) -> anyhow::Result<()> {
   // A request already standing for this change keeps its key, so a window's open dialog stays on it.
-  if accept_binding(name).as_deref() == Some(binding) {
+  if accept_record(name).is_some_and(|(stored, _)| stored == binding) {
     return Ok(());
   }
   let asking = Asking {
@@ -312,7 +313,7 @@ fn drop_record_path(name: &str) -> String {
 
 // Writes a fresh drop key for `binding`, of the whole saga or of one chapter, replacing any earlier request, so only
 // the drop the window shows runs; a chapter is recorded by its first entry's id, so a reorder never retargets it.
-pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapters: Option<(&str, &[String])>) -> Result<(), String> {
+pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapters: Option<(&str, &[String])>) -> anyhow::Result<()> {
   let (bound, kind, title) = match chapters {
     Some((named, ids)) => (format!("{}\n{}\n{}\n{}", binding, reason, run, ids.join(" ")), "drop-chapter", format!("{}: drop {}", name, named)),
     None => (format!("{}\n{}\n{}", binding, reason, run), "drop", format!("{}: drop", name)),
@@ -337,7 +338,7 @@ fn restore_record_path(name: &str) -> String {
 }
 
 // Writes a fresh restore key for `binding`, replacing any earlier restore request of the saga.
-pub(crate) fn publish_restore_key(name: &str, binding: &str, run: &str, folder: &str) -> Result<(), String> {
+pub(crate) fn publish_restore_key(name: &str, binding: &str, run: &str, folder: &str) -> anyhow::Result<()> {
   let asking = Asking {
     kind: "restore",
     title: format!("restore {} run {}", name, run),
@@ -377,7 +378,7 @@ pub(crate) fn retire_restore_key(name: &str) {
 }
 
 // Moves a waiting chapter drop to the id a reshape stamped on its chapter's entry, so the request still names it.
-pub(crate) fn restamp_drop_chapter(name: &str, stamped: &[(String, String)]) -> Result<(), String> {
+pub(crate) fn restamp_drop_chapter(name: &str, stamped: &[(String, String)]) -> anyhow::Result<()> {
   let Some(ids) = pending_drop_chapters(name) else { return Ok(()) };
   let stamp = |id: &String| stamped.iter().find(|(position, _)| position == id).map_or_else(|| id.clone(), |(_, stamp)| stamp.clone());
   let restamped: Vec<String> = ids.iter().map(stamp).collect();
@@ -385,7 +386,7 @@ pub(crate) fn restamp_drop_chapter(name: &str, stamped: &[(String, String)]) -> 
     return Ok(());
   }
   let path = drop_record_path(name);
-  let body = sign::unseal(Sealed::Drop, name, &fs::read(&path).map_err(|error| format!("cannot read {}: {}", path, error))?)?;
+  let body = sign::unseal(Sealed::Drop, name, &fs::read(&path).with_context(|| format!("cannot read {}", path))?)?;
   let mut lines: Vec<String> = body.lines().map(String::from).collect();
   lines[4] = restamped.join(" ");
   store::write_file(&path, &sign::sealed(Sealed::Drop, name, &format!("{}\n", lines.join("\n")))?)
@@ -434,7 +435,7 @@ pub(crate) fn retire_drop_key(name: &str) {
 
 // Files a fresh request for one of a saga's binding slots and its key's hash and binding, signed, beside the state,
 // replacing any earlier request, so only what the window shows can be decided.
-fn publish_binding_key(name: &str, slot: &str, asking: Asking, record_path: &str, kind: Sealed, binding: &str) -> Result<(), String> {
+fn publish_binding_key(name: &str, slot: &str, asking: Asking, record_path: &str, kind: Sealed, binding: &str) -> anyhow::Result<()> {
   let key = request::file_request(name, slot, asking)?;
   let record = format!("{}\n{}\n", hash_key(&key), binding);
   store::write_file(record_path, &sign::sealed(kind, name, &record)?)
@@ -466,10 +467,6 @@ pub(crate) fn take_accept_key(name: &str, given: &str, binding: &str) -> Result<
 }
 
 // The binding the standing accept request was filed for, none when no readable record stands.
-fn accept_binding(name: &str) -> Option<String> {
-  accept_record(name).map(|(binding, _)| binding)
-}
-
 // The standing accept request's binding and the tools config fingerprint it was filed under.
 fn accept_record(name: &str) -> Option<(String, String)> {
   let record = sign::unseal(Sealed::Accept, name, &fs::read(accept_record_path(name)).ok()?).ok()?;
@@ -479,7 +476,7 @@ fn accept_record(name: &str) -> Option<(String, String)> {
 
 // Files the accept request for a change made outside saga as soon as any command meets it, replacing one filed for
 // an earlier form of the change and removing one whose change was put back.
-pub(crate) fn refresh_accept_request(name: &str) -> Result<(), String> {
+pub(crate) fn refresh_accept_request(name: &str) -> anyhow::Result<()> {
   match accept::proposal(name)?.0 {
     // A request can outlive its record, as when another saga build removed the record, so a clean saga retires both.
     Proposal::Clean => {
@@ -518,7 +515,7 @@ fn begin_bound(name: &str) -> Option<(String, String, Vec<String>)> {
 
 // Publishes a begin key for the run as it now stands, unless the standing key already names it, remembering the
 // replaced key so a press of it is told the plan changed rather than that the key is foreign.
-pub(crate) fn refresh_begin_key(name: &str, saga: &Saga, state: &State) -> Result<(), String> {
+pub(crate) fn refresh_begin_key(name: &str, saga: &Saga, state: &State) -> anyhow::Result<()> {
   let binding = begin_binding(name, saga, state, &review::config_fingerprint());
   let found = begin_bound(name);
   let published = |hash: &str| request::slot_key(name, "begin").is_some_and(|(_, key)| hash_key(&key) == hash);

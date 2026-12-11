@@ -145,19 +145,19 @@ pub(crate) fn index_of(saga: &Saga, id: &str, inner: usize) -> Option<usize> {
 }
 
 // Works out the active chapters of a stored state against a saga, as `load` does.
-pub(crate) fn settle(saga: &Saga, stored: State) -> Result<State, String> {
+pub(crate) fn settle(saga: &Saga, stored: State) -> anyhow::Result<State> {
   settle_for(saga, stored, None)
 }
 
 // Settles as `settle` does, except that an outcome for the entry `deciding` overlooks edits to other active entries'
 // work, which stay unaccepted in the state for the next command to refuse.
-pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> Result<State, String> {
+pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> anyhow::Result<State> {
   let list = actives(&stored);
   if let Some(problem) = list.iter().find_map(|active| missing_active(saga, &stored, active)) {
-    return Err(problem);
+    return Err(anyhow::Error::msg(problem));
   }
   if let Some(problem) = stored.held.iter().find_map(|held| held_break(saga, &stored, held)) {
-    return Err(problem);
+    return Err(anyhow::Error::msg(problem));
   }
 
   // Each worked-past entry still holds the chapters that passed, or reopens for chapters appended to it.
@@ -165,13 +165,13 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     match passed_break(saga, &stored, passed) {
       Passing::Kept => continue,
       Passing::Changed(_) if deciding.is_some_and(|id| id != passed.id) => continue,
-      Passing::Changed(problem) => return Err(problem),
+      Passing::Changed(problem) => return Err(anyhow::Error::msg(problem)),
       Passing::Appended(entry) => return reopen(saga, &stored, position, entry, deciding),
     }
   }
 
   if let Some(problem) = (0..saga.entries.len()).find_map(|place| dropped_need(saga, &stored, place)) {
-    return Err(problem);
+    return Err(anyhow::Error::msg(problem));
   }
 
   // An entry opened before its chapter's hold stopped it goes back to waiting, untouched, as the hold now requires.
@@ -185,11 +185,11 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
   }
 
   if let Some(problem) = (0..saga.entries.len()).find_map(|place| open_break(saga, &stored, place)) {
-    return Err(problem);
+    return Err(anyhow::Error::msg(problem));
   }
   let deciding_on = |active: &&Active| deciding.is_none_or(|id| id == active.entry);
   if let Some(problem) = list.iter().filter(deciding_on).find_map(|active| active_break(saga, &stored, active)) {
-    return Err(problem);
+    return Err(anyhow::Error::msg(problem));
   }
 
   if stored.waiting {
@@ -224,7 +224,7 @@ pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
     match passed_break(saga, stored, passed) {
       Passing::Kept => {}
       Passing::Changed(problem) => found.push(problem),
-      Passing::Appended(entry) => found.extend(reopen(saga, stored, position, entry, None).err()),
+      Passing::Appended(entry) => found.extend(reopen(saga, stored, position, entry, None).err().map(|error| format!("{:#}", error))),
     }
   }
   found.extend((0..saga.entries.len()).filter_map(|place| dropped_need(saga, stored, place)));
@@ -320,13 +320,13 @@ fn active_break(saga: &Saga, stored: &State, active: &Active) -> Option<String> 
 
 // Reopens the worked-past entry at `position` for the chapters appended to it, unless an entry that cannot start over
 // needs it; an active entry needing it only as the entry before it is displaced and starts over when reached.
-pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize, deciding: Option<&str>) -> Result<State, String> {
+pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize, deciding: Option<&str>) -> anyhow::Result<State> {
   let passed = &stored.passed[position];
   let id = &passed.id;
   for other in saga.entries.iter().filter(|other| other.needs.contains(id)) {
     let fixed = is_worked_past(stored, &other.id) || (other.written && is_active(stored, &other.id));
     if fixed {
-      return Err(format!("entry {} needs {}, so {} cannot reopen for steps appended to it", other.id, id, id));
+      return Err(anyhow::anyhow!("entry {} needs {}, so {} cannot reopen for steps appended to it", other.id, id, id));
     }
   }
   let displaced: Vec<String> = saga.entries.iter().filter(|other| other.needs.contains(id) && is_active(stored, &other.id)).map(|other| other.id.clone()).collect();

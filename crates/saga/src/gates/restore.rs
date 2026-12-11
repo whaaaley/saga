@@ -7,6 +7,7 @@ use crate::state::{history, store};
 use crate::trust::sign::Sealed;
 use crate::trust::stale::{self, Stale};
 use crate::trust::{pin, sign};
+use anyhow::Context;
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ struct Kept {
 }
 
 // A kept folder of `name` to restore: the newest by its record's time, of run `run` when one is given.
-fn kept_run(name: &str, run: Option<&str>) -> Result<(PathBuf, Kept), String> {
+fn kept_run(name: &str, run: Option<&str>) -> anyhow::Result<(PathBuf, Kept)> {
   let read = |path: PathBuf| {
     let kept: Kept = toml::from_str(&fs::read_to_string(path.join("kept.toml")).ok()?).ok()?;
     (kept.saga == name && run.is_none_or(|run| run == kept.run)).then_some((path, kept))
@@ -37,25 +38,25 @@ fn kept_run(name: &str, run: Option<&str>) -> Result<(PathBuf, Kept), String> {
     Some(run) => format!("{} has no kept run {}", name, run),
     None => format!("{} has no kept run", name),
   };
-  let (folder, kept) = found.ok_or(missing)?;
+  let (folder, kept) = found.ok_or(missing).map_err(anyhow::Error::msg)?;
   if kept.run == "unknown" {
-    return Err(format!("run {} of {} was kept broken, so it cannot be restored", kept.run, name));
+    return Err(anyhow::anyhow!("run {} of {} was kept broken, so it cannot be restored", kept.run, name));
   }
   Ok((folder, kept))
 }
 
 // The binding a restore request carries: the project, saga, run and the kept state's bytes.
-fn restore_binding(name: &str, folder: &Path, run: &str) -> Result<String, String> {
+fn restore_binding(name: &str, folder: &Path, run: &str) -> anyhow::Result<String> {
   use sha2::Digest;
-  let state = fs::read(folder.join("state.toml")).map_err(|error| format!("cannot read {}: {}", folder.display(), error))?;
+  let state = fs::read(folder.join("state.toml")).with_context(|| format!("cannot read {}", folder.display()))?;
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let digest: String = sha2::Sha256::digest(&state).iter().map(|byte| format!("{:02x}", byte)).collect();
   Ok(pin::hash_fields(&[String::from("restore"), project, String::from(name), String::from(run), folder.display().to_string(), digest]))
 }
 
-fn refuse_started(name: &str) -> Result<(), String> {
+fn refuse_started(name: &str) -> anyhow::Result<()> {
   if Path::new(&store::state_path(name)).exists() {
-    return Err(format!("{} is started; drop or finish it before restoring a run", name));
+    return Err(anyhow::anyhow!("{} is started; drop or finish it before restoring a run", name));
   }
   Ok(())
 }
@@ -89,17 +90,17 @@ pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Pressed {
   match fs::read(&history) {
     Ok(bytes) => store::write_file(&history::history_path(name), &String::from_utf8_lossy(&bytes))?,
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-    Err(error) => return Err(format!("cannot read {}: {}", history.display(), error).into()),
+    Err(error) => return Err(anyhow::anyhow!("cannot read {}: {}", history.display(), error).into()),
   }
   // The kept state is written through the store, so the state records this press and a cut-off recovery finds it done.
   let kept = folder.join("state.toml");
-  let bytes = fs::read(&kept).map_err(|error| format!("cannot read {}: {}", kept.display(), error))?;
+  let bytes = fs::read(&kept).with_context(|| format!("cannot read {}", kept.display()))?;
   let body = sign::unseal(Sealed::State, name, &bytes)?;
-  let state: State = toml::from_str(&body).map_err(|error| format!("{} is not valid: {}", kept.display(), error))?;
+  let state: State = toml::from_str(&body).with_context(|| format!("{} is not valid", kept.display()))?;
   store::write_state(name, &state)?;
   keys::retire_restore_key(name);
   if let Err(problem) = keys::repair_keys(name, store::read_state(name)?) {
-    warn::warn(problem);
+    warn::warn(format!("{:#}", problem));
   }
   println!("restored {} run {}", name, run);
   print::print_lines(print::hint_lines("saga current prints the active step's goal and next step", &[]));

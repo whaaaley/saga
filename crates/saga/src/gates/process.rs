@@ -25,8 +25,8 @@ pub(crate) fn identity(pid: u32) -> Option<Identity> {
   })
 }
 
-pub(crate) fn own_identity() -> Result<Identity, String> {
-  identity(std::process::id()).ok_or_else(|| String::from("cannot read this process's start time from /proc"))
+pub(crate) fn own_identity() -> anyhow::Result<Identity> {
+  identity(std::process::id()).ok_or_else(|| String::from("cannot read this process's start time from /proc")).map_err(anyhow::Error::msg)
 }
 
 pub(crate) fn alive(identity: &Identity) -> bool {

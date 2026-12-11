@@ -8,11 +8,11 @@ use crate::state::{history, store};
 pub(crate) fn decline_finding(chosen: Option<String>, number: &str, reason: &str) -> Outcome {
   let reason = reason.trim();
   if reason.is_empty() {
-    return Err(String::from("a decline needs its reason"));
+    return Err(anyhow::Error::msg("a decline needs its reason"));
   }
   // The reason prints on the finding's own line, which the window reads one line at a time.
   if reason.chars().any(char::is_control) {
-    return Err(String::from("a decline reason must be one line with no control characters"));
+    return Err(anyhow::Error::msg("a decline reason must be one line with no control characters"));
   }
   let (_guard, name, saga, state, place) = resolve::open_finding(chosen, number)?;
   let mut findings = state.findings.clone();

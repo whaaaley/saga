@@ -14,6 +14,7 @@ use crate::trust::request;
 use crate::trust::request::Decision;
 use crate::trust::stale::{self, Stale};
 use crate::{Outcome, USAGE};
+use anyhow::Context;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -58,7 +59,7 @@ const WINDOW_CODE: &str = "the window code must be one line of at most 128 hex d
 
 // The window's code for this press: the first line of standard input, ended by a newline or the end of input, or empty
 // when standard input is a terminal.
-fn window_code() -> Result<String, String> {
+fn window_code() -> anyhow::Result<String> {
   use std::io::{IsTerminal, Read};
   let stdin = std::io::stdin();
   if stdin.is_terminal() {
@@ -72,41 +73,41 @@ fn window_code() -> Result<String, String> {
     }
     line.push(byte);
     if line.len() > 128 {
-      return Err(String::from(WINDOW_CODE));
+      return Err(anyhow::Error::msg(WINDOW_CODE));
     }
   }
   if !line.iter().all(u8::is_ascii_hexdigit) {
-    return Err(String::from(WINDOW_CODE));
+    return Err(anyhow::Error::msg(WINDOW_CODE));
   }
   Ok(String::from_utf8_lossy(&line).into_owned())
 }
 
-// Holds one request's press apart from saga's state lock, which each act takes itself, so two presses of it never both
 // Whether any press holds its request's lock now.
 pub(crate) fn press_in_progress() -> bool {
   let Ok(entries) = fs::read_dir(DECIDING) else { return false };
   entries.flatten().any(|entry| fs::File::open(entry.path()).is_ok_and(|file| matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))))
 }
 
+// Holds one request's press apart from saga's state lock, which each act takes itself, so two presses of it never both
 // record, and refuses the second at once rather than waiting behind a check the first runs.
-fn decide_lock(id: &str) -> Result<fs::File, String> {
+fn decide_lock(id: &str) -> anyhow::Result<fs::File> {
   if !Path::new(STATE_FOLDER).exists() {
-    return Err(String::from(NO_SAGA));
+    return Err(anyhow::Error::msg(NO_SAGA));
   }
   let path = format!("{}/{}.lock", DECIDING, id);
-  fs::create_dir_all(DECIDING).map_err(|error| format!("cannot create {}: {}", DECIDING, error))?;
+  fs::create_dir_all(DECIDING).with_context(|| format!("cannot create {}", DECIDING))?;
   let opened = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path);
-  let file = opened.map_err(|error| format!("cannot open {}: {}", path, error))?;
+  let file = opened.with_context(|| format!("cannot open {}", path))?;
   match file.try_lock() {
     Ok(()) => Ok(file),
-    Err(fs::TryLockError::WouldBlock) => Err(format!("request {} is already being decided: wait for that press to finish", id)),
-    Err(fs::TryLockError::Error(error)) => Err(format!("cannot lock {}: {}", path, error)),
+    Err(fs::TryLockError::WouldBlock) => Err(anyhow::anyhow!("request {} is already being decided: wait for that press to finish", id)),
+    Err(fs::TryLockError::Error(error)) => Err(anyhow::anyhow!("cannot lock {}: {}", path, error)),
   }
 }
 
 // Stops a check `saga advance --auto` started for `name` and withdraws its attempt, counting nothing, so the user's
 // press acts at once rather than waiting behind a check the agent never asked for.
-fn stop_auto_check(name: &str) -> Result<(), String> {
+fn stop_auto_check(name: &str) -> anyhow::Result<()> {
   let guard = store::lock()?;
   let Ok(state) = store::read_state(name) else { return Ok(()) };
   let Some(running) = state.running.clone().filter(|running| running.auto) else { return Ok(()) };
@@ -122,7 +123,7 @@ fn stop_auto_check(name: &str) -> Result<(), String> {
 // to the decided ledger by the key's hash, acted on once, then its files removed.
 pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
   if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-    return Err(stale(id));
+    return Err(anyhow::Error::msg(stale(id)));
   }
   let recovering = std::env::var_os(RECOVERING).is_some();
   let window = if recovering { String::new() } else { window_code()? };
@@ -134,9 +135,9 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
       if recovering {
         return Ok(0);
       }
-      let Some(request) = request::read_request(id) else { return Err(stale(id)) };
+      let Some(request) = request::read_request(id) else { return Err(anyhow::Error::msg(stale(id))) };
       if request::request_id(key) != id {
-        return Err(format!("that key is not request {}'s", id));
+        return Err(anyhow::anyhow!("that key is not request {}'s", id));
       }
       let allowed = match answer {
         "accept" | "reject" => true,
@@ -144,7 +145,7 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
         _ => false,
       };
       if !allowed {
-        return Err(String::from(USAGE));
+        return Err(anyhow::Error::msg(USAGE));
       }
       let decision = Decision {
         id: String::from(id),
@@ -187,12 +188,12 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
     request::write_decision(&Decision { done: true, stale, ..decision.clone() })?;
   }
   if spent && let Err(problem) = request::remove_request(id) {
-    warn::warn(problem);
+    warn::warn(format!("{:#}", problem));
   }
   // An accept's refusal names what moved on, so the window's toast says why the press did nothing.
   match outcome {
-    Err(failure) if failure.stale == Some(Stale::Replaced) => Err(stale(&decision.id)),
-    other => other.map_err(String::from),
+    Err(failure) if failure.stale == Some(Stale::Replaced) => Err(anyhow::Error::msg(stale(&decision.id))),
+    other => other.map_err(String::from).map_err(anyhow::Error::msg),
   }
 }
 
