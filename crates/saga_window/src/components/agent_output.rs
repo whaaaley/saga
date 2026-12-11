@@ -317,6 +317,39 @@ pub fn empty_text_width(sidebar_width: f32) -> f32 {
   (sidebar_width - EMPTY_INSET * 2.).max(0.)
 }
 
+// The narrowest width at most `max` that wraps `text` into as few lines as `max` does, so its lines come out near equal
+// in width rather than full lines and a short orphan, as CSS's `text-wrap: balance` sets them.
+pub fn balanced_width(text: &str, max: f32, measure: &dyn Fn(&str) -> f32) -> f32 {
+  let lines = wrapped_lines(text, max, measure);
+  let widest = lines.iter().map(|line| measure(line)).fold(0., f32::max);
+  // Each line break moves only when the width falls below a line's own width, so the answer is one of them.
+  let words: Vec<&str> = text.split_whitespace().collect();
+  let mut candidates: Vec<f32> = Vec::new();
+  for start in 0..words.len() {
+    for end in start + 1..=words.len() {
+      candidates.push(measure(&words[start..end].join(" ")));
+    }
+  }
+  candidates.retain(|width| *width <= widest);
+  candidates.sort_by(f32::total_cmp);
+  candidates.into_iter().find(|width| wrapped_lines(text, *width, measure).len() == lines.len()).unwrap_or(widest)
+}
+
+// The lines `text` wraps into at `width`, breaking only between words, a word wider than the width on a line alone.
+fn wrapped_lines(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+  let mut lines: Vec<String> = Vec::new();
+  for word in text.split_whitespace() {
+    match lines.last_mut() {
+      Some(line) if measure(&format!("{} {}", line, word)) <= width => {
+        line.push(' ');
+        line.push_str(word);
+      }
+      _ => lines.push(String::from(word)),
+    }
+  }
+  lines
+}
+
 // The window's two columns, the left holding the tab bar, header, list, band, status bar and toasts, and the sidebar
 // beside them for the whole height, none when the window is too narrow.
 pub fn columns(window_width: f32) -> (f32, f32) {

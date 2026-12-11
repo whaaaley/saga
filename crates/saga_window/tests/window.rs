@@ -352,6 +352,20 @@ fn the_empty_state_wraps_centered_inside_the_sidebar() {
 }
 
 #[test]
+fn the_empty_state_wraps_in_lines_of_near_equal_width_rather_than_a_short_orphan() {
+  let measure = |text: &str| text.chars().count() as f32 * 10.;
+
+  assert_eq!(agent_output::balanced_width("aaaa bbbb cccc dddd e", 180., &measure), 110.);
+}
+
+#[test]
+fn a_text_that_fits_on_one_line_keeps_its_own_width() {
+  let measure = |text: &str| text.chars().count() as f32 * 10.;
+
+  assert_eq!(agent_output::balanced_width("aaaa bbbb", 180., &measure), 90.);
+}
+
+#[test]
 fn the_empty_state_never_wraps_wider_than_a_tiny_sidebar() {
   assert_eq!(agent_output::empty_text_width(agent_output::EMPTY_INSET), 0.0);
 }
