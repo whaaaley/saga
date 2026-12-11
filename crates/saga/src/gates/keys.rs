@@ -135,7 +135,7 @@ pub(crate) fn unlock_held(hash: &str, answer: Answer) -> Pressed {
     Unlocked::Retry { name, id, launched, check } => {
       drop(guard);
       let pid = launched.pid();
-      let answer = check::run_runner(launched, &check, &Log::none());
+      let answer = check::run_runner(launched, &check, &Log::none(), false);
       let guard = store::lock()?;
       if let Some(pid) = pid {
         runners::forget_runner(&guard, &name, pid);

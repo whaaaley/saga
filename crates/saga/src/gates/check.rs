@@ -3,7 +3,7 @@ use crate::gates;
 use crate::gates::keys;
 use crate::gates::outcome::{Answer, Applied};
 use crate::progression::{holding, passing, progress};
-use crate::state::agents::{self, Echo, Log};
+use crate::state::agents::{self, Log};
 use crate::state::store;
 use crate::state::types::State;
 use anyhow::Context;
@@ -72,7 +72,31 @@ pub(crate) fn discard(launched: Launched) {
 
 // Releases a check's runner and waits for it within CHECK_TIMEOUT, then answers its key with the result: approve on
 // an exit of 0, reject with the reason otherwise, and `check timed out` on a stopped check.
-pub(crate) fn run_runner(launched: Launched, check: &Check, log: &Log) -> Answer {
+// Runs the check, holding what it prints for the terminal until its answer is known, so a passing check stays quiet
+// there unless `verbose`, while the log takes every line as it arrives.
+pub(crate) fn run_runner(launched: Launched, check: &Check, log: &Log, verbose: bool) -> Answer {
+  use std::io::Write;
+  let shown = Held::default();
+  let answer = run_held(launched, check, log, &shown);
+  if verbose || matches!(answer, Answer::Reject(_)) {
+    let _ = std::io::stdout().write_all(&take(&shown.out));
+    let _ = std::io::stderr().write_all(&take(&shown.err));
+  }
+  answer
+}
+
+// The bytes a check printed to its standard output and error, kept for the terminal.
+#[derive(Default)]
+struct Held {
+  out: Arc<Mutex<Vec<u8>>>,
+  err: Arc<Mutex<Vec<u8>>>,
+}
+
+fn take(held: &Arc<Mutex<Vec<u8>>>) -> Vec<u8> {
+  held.lock().map(|mut bytes| std::mem::take(&mut *bytes)).unwrap_or_default()
+}
+
+fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answer {
   use std::io::Write;
   let (mut child, run, output) = match (launched, check) {
     (Launched::Command { child }, Check::Command { run, output } | Check::Build { run, output }) => (child, run, output),
@@ -86,16 +110,15 @@ pub(crate) fn run_runner(launched: Launched, check: &Check, log: &Log) -> Answer
   for line in lines {
     log.note(&format!("tool+ {}", line));
   }
-  // Only a check with `output` keeps what it printed, to compare it once the check exits.
+  // A check with `output` keeps its standard output to compare rather than show, and any other keeps it for the terminal.
   let printed = output.is_some().then(|| Arc::new(Mutex::new(Vec::new())));
-  // A check with `output` keeps its standard output off the terminal, which compares it rather than showing it.
-  let echo = output.is_none().then_some(Echo::Out);
+  let kept = printed.clone().unwrap_or_else(|| shown.out.clone());
   let mut readers = Vec::new();
   if let Some(stream) = child.stdout.take() {
-    readers.push(log.follow_tool(stream, printed.clone(), echo));
+    readers.push(log.follow_tool(stream, Some(kept)));
   }
   if let Some(stream) = child.stderr.take() {
-    readers.push(log.follow_tool(stream, None, Some(Echo::Err)));
+    readers.push(log.follow_tool(stream, Some(shown.err.clone())));
   }
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(RELEASE);

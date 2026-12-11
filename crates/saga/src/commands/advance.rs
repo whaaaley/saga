@@ -11,12 +11,12 @@ use crate::state::types::{Gate, State};
 use crate::state::{history, runners, store};
 use crate::trust::pin;
 
-pub(crate) fn advance(chosen: Option<String>) -> Outcome {
-  advance_locked(store::lock()?, chosen)
+pub(crate) fn advance(chosen: Option<String>, verbose: bool) -> Outcome {
+  advance_locked(store::lock()?, chosen, verbose)
 }
 
 // Advance under a lock its caller already holds, so a caller that checked the step first acts on that same step.
-pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>) -> Outcome {
+pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbose: bool) -> Outcome {
   let Some(name) = shape::pick(chosen)? else {
     drop(guard);
     current::print_waiting()?;
@@ -74,10 +74,10 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>) -> Ou
   drop(guard);
   let pid = launched.pid();
   let answer = match prepared {
-    Some(prepared) => build::build_then_check(prepared, &name, &id, launched, &working.check)?,
-    None if !matches!(working.check, Check::Command { .. } | Check::Build { .. }) => check::run_runner(launched, &working.check, &Log::none()),
+    Some(prepared) => build::build_then_check(prepared, &name, &id, launched, &working.check, verbose)?,
+    None if !matches!(working.check, Check::Command { .. } | Check::Build { .. }) => check::run_runner(launched, &working.check, &Log::none(), verbose),
     None => {
-      let answer = check::run_runner(launched, &working.check, &log);
+      let answer = check::run_runner(launched, &working.check, &log, verbose);
       log.end(check_outcome(&answer));
       answer
     }
