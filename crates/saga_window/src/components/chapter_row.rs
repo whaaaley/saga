@@ -258,7 +258,18 @@ fn header_text(header: &Header, color: Rgba) -> AnyElement {
 // One item of the list: a step's own row, the sign-off buttons under it, or one line under it.
 // `chaptered` steps every row but a header one indent in, under the chapter that heads it.
 // A step row picks itself with `pick(number, ran)` on a click.
-pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chaptered: bool, selected: Option<usize>, pick: &Pick, columns: Columns) -> AnyElement {
+pub struct Drawn {
+  pub buttons: HashMap<usize, SignOffButtons>,
+  // Each step row's pulse fill, by step number, while its pass fades.
+  pub pulses: HashMap<usize, Rgba>,
+  pub chaptered: bool,
+  pub selected: Option<usize>,
+  pub columns: Columns,
+}
+
+pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
+  let (buttons, pulses) = (&drawing.buttons, &drawing.pulses);
+  let (chaptered, selected, columns) = (drawing.chaptered, drawing.selected, drawing.columns);
   let indent = if chaptered { CHAPTER_INDENT } else { 0. };
   // The list lays each item out at its own content width, so the item fills the list's width for its goal to truncate
   // and its highlight to reach both edges.
@@ -283,7 +294,13 @@ pub fn list_row(row: &ListRow, buttons: &HashMap<usize, SignOffButtons>, chapter
     }
   };
   // Each row insets its own content, so a step's highlight reaches the list's left edge.
-  div().w_full().child(drawn).into_any_element()
+  let mut item = div().w_full();
+  if let ListRow::Step(chapter) = row
+    && let Some(fill) = pulses.get(&chapter.number)
+  {
+    item = item.bg(*fill);
+  }
+  item.child(drawn).into_any_element()
 }
 
 // Where a list item's text starts from the list's left edge: a header's label and its needs at the edge, a step's number

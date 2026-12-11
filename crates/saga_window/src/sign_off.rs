@@ -322,10 +322,14 @@ pub(crate) fn toggled_switcher(switcher: Option<usize>, signing: bool, first: us
 // An accept preview refusing an edit made after the saga's other reads shows that refusal, as any exit 2 does.
 pub(crate) fn previewed(view: View, preview: &Run) -> View {
   match preview {
-    Run::Exited { code: 2, stderr, .. } => View::Refused(stderr.trim().to_string()),
+    Run::Exited { code: 2, stderr, .. } if !stderr.lines().any(|line| line.ends_with(RUNNING_REFUSAL)) => View::Refused(stderr.trim().to_string()),
     _ => view,
   }
 }
+
+// The ending of saga's refusal while a check or review runs, which is the saga at work rather than a fault, so the tab
+// keeps drawing its steps with the step running.
+pub(crate) const RUNNING_REFUSAL: &str = "is running; wait for it to finish";
 
 // Whether the saga's drop waits on the user, which keeps its tab when saga refuses to read it, since a drop is the one
 // request such a tab draws buttons for, the strip keeping the rest.
@@ -460,16 +464,36 @@ pub(crate) struct Waited {
   pub(crate) run: u64,
   pub(crate) target: DialogTarget,
   pub(crate) waiting: Option<Waiting>,
+  // A strip request's project, tool, kind and title, empty for a saga's own sign-off.
+  pub(crate) request: String,
 }
 
 // The seen sign-offs still waiting, every one on the window's first read, and the first waiting one not yet seen, which
-// the caller marks seen only once its dialog opens, so one skipped behind an open dialog opens later. A seen Begin stays
-// seen for its run though a read misses it, since its request is reissued under a new id, so it opens once per run.
+// the caller marks seen only once its dialog opens, so one skipped behind an open dialog opens later. A seen sign-off
+// stays seen while a read shows nothing else at its tab, run and target, since a running check hides it from one read,
+// so it opens once rather than at each read it returns in.
 pub(crate) fn newly_waiting(seen: Option<&HashSet<Waited>>, now: &[Waited]) -> (HashSet<Waited>, Option<Waited>) {
   let Some(seen) = seen else { return (now.iter().cloned().collect(), None) };
-  let begun = seen.iter().filter(|waited| waited.waiting == Some(Waiting::Begin)).cloned();
-  let kept = now.iter().filter(|waited| seen.contains(*waited)).cloned().chain(begun).collect();
-  (kept, now.iter().find(|waited| !seen.contains(*waited)).cloned())
+  let replaced = |waited: &Waited| now.iter().any(|shown| place(shown) == place(waited));
+  let missed = seen.iter().filter(|waited| !replaced(waited)).cloned();
+  let known = |waited: &Waited| seen.iter().any(|old| identity(old) == identity(waited));
+  let kept = now.iter().filter(|waited| known(waited)).cloned().chain(missed).collect();
+  (kept, now.iter().find(|waited| !known(waited)).cloned())
+}
+
+// Where a sign-off waits: its tab, run and target, a strip request by its tool and title rather than its id, since a
+// reissued request keeps its place under a new id.
+type Place<'a> = (Option<&'a SagaTab>, u64, Option<&'a DialogTarget>, &'a str);
+
+fn place(waited: &Waited) -> Place<'_> {
+  match &waited.target {
+    DialogTarget::Request { .. } => (waited.tab.as_ref(), waited.run, None, &waited.request),
+    target => (waited.tab.as_ref(), waited.run, Some(target), ""),
+  }
+}
+
+fn identity(waited: &Waited) -> (Place<'_>, Option<&Waiting>) {
+  (place(waited), waited.waiting.as_ref())
 }
 
 // Whether the header's sign-off is its own rather than a held or failed step its row already carries.
@@ -1261,6 +1285,29 @@ mod tests {
   }
 
   #[test]
+  fn an_accept_preview_refused_while_a_review_runs_keeps_the_view() {
+    let shown = fixtures::holding("Saga 2 user_review\n");
+    let refusal = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: String::from("saga: a review of step 66 of .saga/sagas/main.toml is running; wait for it to finish\n"),
+    };
+
+    assert_eq!(previewed(shown.clone(), &refusal), shown);
+  }
+
+  #[test]
+  fn an_accept_preview_refused_for_any_other_reason_shows_the_refusal() {
+    let refusal = Run::Exited {
+      code: 2,
+      stdout: String::new(),
+      stderr: String::from("saga: entry c2 needs c1, which is not done yet\n"),
+    };
+
+    assert_eq!(previewed(fixtures::holding("Saga 2 user_review\n"), &refusal), View::Refused(String::from("saga: entry c2 needs c1, which is not done yet")));
+  }
+
+  #[test]
   fn an_accept_preview_that_refuses_nothing_keeps_the_view() {
     let shown = fixtures::holding("Saga 2 user_review\n");
 
@@ -1358,6 +1405,7 @@ mod tests {
       run: 1,
       target: DialogTarget::Row(number),
       waiting: Some(Waiting::Held { number, goal: String::from("g") }),
+      request: String::new(),
     }
   }
 
@@ -1367,7 +1415,21 @@ mod tests {
       tool: String::from("saga"),
       id: String::from(id),
     };
-    Waited { tab: None, run: 0, target, waiting: None }
+    Waited {
+      tab: None,
+      run: 0,
+      target,
+      waiting: None,
+      request: format!("/p\tsaga\trestore\t{}", id),
+    }
+  }
+
+  #[test]
+  fn a_request_reissued_under_a_new_id_opens_no_second_dialog() {
+    let mut reissued = restore("r2");
+    reissued.request = restore("r1").request;
+
+    assert_eq!(newly_waiting(Some(&HashSet::from([restore("r1")])), &[reissued]).1, None);
   }
 
   #[test]
@@ -1440,15 +1502,6 @@ mod tests {
     assert_eq!(opened, Some(restore("r1")));
   }
 
-  #[test]
-  fn a_sign_off_that_left_and_came_back_opens_its_dialog_again() {
-    let (gone, _) = newly_waiting(Some(&HashSet::from([held("a", 3)])), &[]);
-
-    let (_, opened) = newly_waiting(Some(&gone), &[held("a", 3)]);
-
-    assert_eq!(opened, Some(held("a", 3)));
-  }
-
   fn begin(run: u64) -> Waited {
     Waited {
       waiting: Some(Waiting::Begin),
@@ -1456,6 +1509,15 @@ mod tests {
       run,
       ..held("a", 1)
     }
+  }
+
+  #[test]
+  fn a_sign_off_whose_dialog_opened_opens_no_second_dialog_after_a_read_without_it() {
+    let (mut seen, opened) = newly_waiting(Some(&HashSet::new()), &[held("a", 5)]);
+    seen.extend(opened);
+    let (seen, _) = newly_waiting(Some(&seen), &[]);
+
+    assert_eq!(newly_waiting(Some(&seen), &[held("a", 5)]).1, None);
   }
 
   #[test]

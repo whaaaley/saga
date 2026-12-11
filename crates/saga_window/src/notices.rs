@@ -31,6 +31,8 @@ pub(crate) struct Noticed {
   pub(crate) toasts: Vec<Toast>,
   pub(crate) ding: Option<Ding>,
   pub(crate) dinged: Vec<SagaTab>,
+  // The steps of the shown tab heard passing, by number, so their rows pulse.
+  pub(crate) pulsed: Vec<usize>,
 }
 
 // The memory an event leaves and what it raises, so its toasts, sound and bells all read the same comparison.
@@ -41,11 +43,18 @@ pub(crate) fn notice(before: &Notices, event: &Event) -> (Notices, Noticed) {
       let (after, ding) = listened(&noticed(before, polls, shown), heard, muted);
       // The shown tab already shows its step passing, so only the others ding.
       let dinged = after.dinged.iter().filter(|tab| Some(*tab) != shown).cloned().collect();
-      (after, Noticed { toasts, ding, dinged })
+      let pulsed = after.passed.iter().filter(|(tab, _)| Some(tab) == shown).map(|(_, number)| *number).collect();
+      (after, Noticed { toasts, ding, dinged, pulsed })
     }
     Event::Failed { label, tool, project, error } => {
       let toasts = vec![toasts::failed_toast(label, tool, project, error)];
-      (before.clone(), Noticed { toasts, ding: None, dinged: Vec::new() })
+      let noticed = Noticed {
+        toasts,
+        ding: None,
+        dinged: Vec::new(),
+        pulsed: Vec::new(),
+      };
+      (before.clone(), noticed)
     }
   }
 }
@@ -77,6 +86,8 @@ pub(crate) struct Notices {
   pub(crate) cursors: HashMap<RunKey, u64>,
   // Each saga with a step newly heard passing in the last poll, so its tab can ding.
   pub(crate) dinged: Vec<SagaTab>,
+  // Each step newly heard passing in the last poll, by its saga and number, so its row can pulse.
+  pub(crate) passed: Vec<(SagaTab, usize)>,
 }
 
 // One project's poll: `None` when its `saga list` failed, else each listed run and what was read of it, `None` for a
@@ -124,10 +135,10 @@ pub(crate) fn events_read(read: Run) -> Option<Vec<(u64, String)>> {
   }
 }
 
-// Whether an event is a step passing, as `Step <n> passed: <goal>` reads.
-pub(crate) fn step_passed(event: &str) -> bool {
-  let rest = event.strip_prefix("Step ").and_then(|rest| rest.split_once(' ')).map(|(_, rest)| rest);
-  rest.is_some_and(|rest| rest.starts_with("passed: "))
+// The step an event passes, as `Step <n> passed: <goal>` reads, or none for any other event.
+pub(crate) fn passed_step(event: &str) -> Option<usize> {
+  let (number, rest) = event.strip_prefix("Step ")?.split_once(' ')?;
+  rest.starts_with("passed: ").then(|| number.parse().ok()).flatten()
 }
 
 // The sound one event makes, if any.
@@ -156,6 +167,7 @@ pub(crate) fn event_ding(event: &str) -> Option<Ding> {
 pub(crate) fn listened(notices: &Notices, polls: &[HeardPoll], muted: &HashSet<PathBuf>) -> (Notices, Option<Ding>) {
   let mut found = notices.clone();
   found.dinged.clear();
+  found.passed.clear();
   let mut ding = None;
   for (project, reads) in polls {
     // A failed `saga list` confirms nothing gone, so only a listing read whole forgets a run it no longer lists.
@@ -179,9 +191,11 @@ fn listened_project(notices: &Notices, reads: &[EventsRead]) -> (Notices, Option
     let last = events.iter().map(|(seq, _)| *seq).max().unwrap_or_default();
     if let Some(cursor) = found.cursors.get(key) {
       let fresh: Vec<&str> = events.iter().filter(|(seq, _)| seq > cursor).map(|(_, event)| event.as_str()).collect();
-      if fresh.iter().any(|event| step_passed(event)) {
+      let passed: Vec<usize> = fresh.iter().filter_map(|event| passed_step(event)).collect();
+      if !passed.is_empty() {
         found.dinged.push(key.tab.clone());
       }
+      found.passed.extend(passed.into_iter().map(|number| (key.tab.clone(), number)));
       let heard = fresh.into_iter().filter_map(event_ding).max();
       ding = ding.max(heard);
     }
@@ -362,6 +376,67 @@ mod tests {
     notice(&before, &event).1
   }
 
+  // The rows the shown tab pulses when a poll hears step 4's pass at event 2, with the run's cursor as `cursor` before.
+  fn pulsed_from(cursor: Option<u64>) -> Vec<usize> {
+    let mut before = Notices::default();
+    if let Some(cursor) = cursor {
+      before.cursors.insert(key(), cursor);
+    }
+    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), Some(vec![(2, String::from("Step 4 passed: Write it"))]))]))];
+    let muted = HashSet::new();
+    let event = Event::Poll {
+      polls: &[],
+      heard: &heard,
+      muted: &muted,
+      shown: Some(&key().tab),
+    };
+
+    notice(&before, &event).1.pulsed
+  }
+
+  #[test]
+  fn a_run_first_heard_pulses_no_row() {
+    assert_eq!(pulsed_from(None), Vec::<usize>::new());
+  }
+
+  #[test]
+  fn a_pass_already_heard_pulses_no_row_again() {
+    assert_eq!(pulsed_from(Some(2)), Vec::<usize>::new());
+  }
+
+  #[test]
+  fn a_pass_heard_on_another_tab_pulses_no_row_once_its_tab_shows() {
+    let mut before = Notices::default();
+    before.cursors.insert(key(), 1);
+    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), Some(vec![(2, String::from("Step 4 passed: Write it"))]))]))];
+    let muted = HashSet::new();
+    let elsewhere = Event::Poll {
+      polls: &[],
+      heard: &heard,
+      muted: &muted,
+      shown: None,
+    };
+    let (after, _) = notice(&before, &elsewhere);
+    let shown = Event::Poll {
+      polls: &[],
+      heard: &heard,
+      muted: &muted,
+      shown: Some(&key().tab),
+    };
+
+    assert_eq!(notice(&after, &shown).1.pulsed, Vec::<usize>::new());
+  }
+
+  #[test]
+  fn a_step_passing_on_the_shown_tab_pulses_its_row() {
+    assert_eq!(heard_step_pass(Some(&key().tab)).pulsed, vec![4]);
+  }
+
+  #[test]
+  fn a_step_passing_on_another_tab_pulses_no_row() {
+    assert_eq!(heard_step_pass(None).pulsed, Vec::<usize>::new());
+  }
+
   #[test]
   fn a_step_passing_on_another_tab_dings_that_tab() {
     assert_eq!(heard_step_pass(None).dinged, vec![key().tab]);
@@ -389,13 +464,13 @@ mod tests {
 
   #[test]
   fn a_step_passing_is_a_step_passed_event() {
-    assert!(step_passed("Step 4 passed: Write the tests"));
+    assert_eq!(passed_step("Step 4 passed: Write the tests"), Some(4));
   }
 
   #[test]
   fn a_hold_or_rejection_is_no_step_passed_event() {
-    assert!(!step_passed("Step 4 held: Write the tests"));
-    assert!(!step_passed("Review rejected on step 4: 1. finding"));
+    assert_eq!(passed_step("Step 4 held: Write the tests"), None);
+    assert_eq!(passed_step("Review rejected on step 4: 1. finding"), None);
   }
   use crate::fixtures;
   use crate::fixtures::HOLDING_STATUS;
