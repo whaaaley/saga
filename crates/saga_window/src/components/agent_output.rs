@@ -25,6 +25,8 @@ pub struct AgentRun {
   // How an ended run came out, such as `approved` or `check failed`, none when saga recorded none.
   pub outcome: Option<String>,
   pub lines: Vec<String>,
+  // What `--agent-output` printed, whole and as printed, for raw mode.
+  pub printed: String,
 }
 
 // How a line of the agent's output is drawn.
@@ -289,6 +291,7 @@ pub fn parse(output: &str) -> Option<AgentRun> {
     ended,
     outcome,
     lines: lines.map(plain).collect(),
+    printed: String::from(output),
   })
 }
 

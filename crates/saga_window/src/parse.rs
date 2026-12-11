@@ -94,6 +94,8 @@ pub(crate) struct Status {
 
 #[derive(Debug, PartialEq, Default, Clone)]
 pub(crate) struct Current {
+  // What `saga current` printed, whole and as printed, for raw mode.
+  pub(crate) printed: String,
   pub(crate) heading: String,
   // Whether the saga waits for the user's Begin, its heading then the whole of what `current` says beside its hint.
   pub(crate) waiting: bool,
@@ -493,6 +495,7 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
   // Each further active step's block opens with the same `<name>: step ` its first line does.
   let opening = heading.split_once(": step ").map(|(name, _)| format!("{}: step ", name));
   let mut current = Current {
+    printed: String::from(text),
     step: fix_step(&heading),
     waiting: heading.ends_with(WAITS_TO_BEGIN),
     heading,
@@ -1040,6 +1043,7 @@ mod tests {
     assert_eq!(
       parse_current(text),
       Some(Current {
+        printed: text.into(),
         waiting: false,
         hint: String::new(),
         heading: "Saga: step 2 of 3".into(),
@@ -1065,6 +1069,7 @@ mod tests {
     assert_eq!(
       parse_current(text),
       Some(Current {
+        printed: text.into(),
         waiting: false,
         hint: String::new(),
         heading: "Saga: step 1 of 3".into(),

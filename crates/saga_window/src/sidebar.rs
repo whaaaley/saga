@@ -1,5 +1,6 @@
-// The agent output sidebar's switch: whether a project turned it off, as its `--agent-output` read reports.
+use std::collections::HashMap;
 
+// The agent output sidebar's switch: whether a project turned it off, as its `--agent-output` read reports.
 pub(crate) fn turned_off(printed: &str) -> bool {
   printed == "sidebar off\n"
 }
@@ -20,6 +21,12 @@ pub(crate) fn selection_after_click(selected: Option<usize>, clicked: usize, act
     return None;
   }
   if ran { Some(clicked) } else { selected }
+}
+
+// The tabs whose selection turning raw mode on clears, every tab with one, so the run output raw mode shows, and the
+// sidebar's, are each tab's live run, and each of them reads its live run again; turning it off clears none.
+pub(crate) fn cleared_by_raw<T: Clone>(selected: &HashMap<T, usize>, raw: bool) -> Vec<T> {
+  if raw { selected.keys().cloned().collect() } else { Vec::new() }
 }
 
 // Whether a read made for `read` still shows, the tab's selection now being `selected`.
@@ -72,6 +79,21 @@ mod tests {
   #[test]
   fn an_empty_agent_log_reads_as_on() {
     assert!(!turned_off(""));
+  }
+
+  #[test]
+  fn turning_raw_mode_on_clears_every_tab_s_selected_step_so_each_shows_its_live_run() {
+    let selected = HashMap::from([("a", 4), ("b", 7)]);
+
+    let mut cleared = cleared_by_raw(&selected, true);
+    cleared.sort();
+
+    assert_eq!(cleared, vec!["a", "b"]);
+  }
+
+  #[test]
+  fn turning_raw_mode_off_clears_no_selection() {
+    assert_eq!(cleared_by_raw(&HashMap::from([("a", 4)]), false), Vec::<&str>::new());
   }
 
   #[test]
