@@ -463,10 +463,12 @@ pub(crate) struct Waited {
 }
 
 // The seen sign-offs still waiting, every one on the window's first read, and the first waiting one not yet seen, which
-// the caller marks seen only once its dialog opens, so one skipped behind an open dialog opens later.
+// the caller marks seen only once its dialog opens, so one skipped behind an open dialog opens later. A seen Begin stays
+// seen for its run though a read misses it, since its request is reissued under a new id, so it opens once per run.
 pub(crate) fn newly_waiting(seen: Option<&HashSet<Waited>>, now: &[Waited]) -> (HashSet<Waited>, Option<Waited>) {
   let Some(seen) = seen else { return (now.iter().cloned().collect(), None) };
-  let kept = now.iter().filter(|waited| seen.contains(*waited)).cloned().collect();
+  let begun = seen.iter().filter(|waited| waited.waiting == Some(Waiting::Begin)).cloned();
+  let kept = now.iter().filter(|waited| seen.contains(*waited)).cloned().chain(begun).collect();
   (kept, now.iter().find(|waited| !seen.contains(*waited)).cloned())
 }
 
@@ -1445,5 +1447,32 @@ mod tests {
     let (_, opened) = newly_waiting(Some(&gone), &[held("a", 3)]);
 
     assert_eq!(opened, Some(held("a", 3)));
+  }
+
+  fn begin(run: u64) -> Waited {
+    Waited {
+      waiting: Some(Waiting::Begin),
+      target: DialogTarget::Header,
+      run,
+      ..held("a", 1)
+    }
+  }
+
+  #[test]
+  fn a_begin_whose_dialog_opened_opens_no_second_dialog_after_a_read_without_it() {
+    let (mut seen, opened) = newly_waiting(Some(&HashSet::new()), &[begin(1)]);
+    seen.extend(opened);
+    let (gone, _) = newly_waiting(Some(&seen), &[]);
+
+    let (_, opened) = newly_waiting(Some(&gone), &[begin(1)]);
+
+    assert_eq!(opened, None);
+  }
+
+  #[test]
+  fn a_new_run_s_begin_opens_its_dialog() {
+    let (_, opened) = newly_waiting(Some(&HashSet::from([begin(1)])), &[begin(2)]);
+
+    assert_eq!(opened, Some(begin(2)));
   }
 }
