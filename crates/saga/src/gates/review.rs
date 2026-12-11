@@ -635,6 +635,14 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
     Ok(None) => vec![String::from("none")],
     Err(problem) => vec![String::from("unreadable"), problem],
   };
+  // The window presses what the map names, so it decides passes, with or without a `saga` section; absent, it adds no
+  // field, so a project without one keeps the pin it had.
+  let mut fields = fields;
+  let config: serde_json::Value = read.as_ref().ok().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
+  if let Some(map) = config.get("saga-window").and_then(|window| window.get("auto_accept")) {
+    fields.push(String::from("auto_accept"));
+    fields.push(map.to_string());
+  }
   let fingerprint = pin::hash_fields(&fields);
   ConfigPin { fingerprint, review, issues }
 }

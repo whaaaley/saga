@@ -53,6 +53,7 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> Result<Ac
       passed,
       config,
       reviewer: review::reviewer_command(),
+      auto_accept: crate::features::auto_accept_always(),
       ..stored.clone()
     },
     list,
@@ -149,7 +150,10 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
   };
   let Some((saga, found)) = snapshot else { return Err(Failure::from("nothing to accept")) };
   outcome::refuse_any(&found.state)?;
-  let stored_reviewer = store::read_state(&name).map(|state| state.reviewer).unwrap_or_default();
+  let stored = store::read_state(&name).ok();
+  let stored_reviewer = stored.as_ref().map(|state| state.reviewer.clone()).unwrap_or_default();
+  let stored_map = stored.map(|state| state.auto_accept).unwrap_or_default();
+  let map = found.state.auto_accept.clone();
   let reviewer = found.state.reviewer.clone();
 
   let word = if yes { "accepted" } else { "changed" };
@@ -179,6 +183,21 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
   if found.config && yes {
     println!("accepted tools.config.json");
   }
+  let map_changed = stored_map != map;
+  if found.config && !yes && map_changed {
+    // Escaped, so no character in a key can disguise the map the user approves.
+    let shown = |lines: &str| {
+      if lines.is_empty() {
+        String::from("none")
+      } else {
+        lines.lines().map(|line| line.escape_debug().to_string()).collect::<Vec<_>>().join(", ")
+      }
+    };
+    println!("changed tools.config.json: saga-window.auto_accept");
+    println!("was: {}", shown(&stored_map));
+    println!("now: {}", shown(&map));
+  }
+  // The reviewer lines show on every config change, since a changed reviewer script keeps its command text the same.
   if found.config && !yes {
     println!("changed tools.config.json: saga.agent_review");
     // Escaped, so a newline in a command cannot split its line and hide the rest of it from the dialog.

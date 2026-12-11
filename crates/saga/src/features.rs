@@ -5,6 +5,7 @@ pub(crate) const AUTO_ADVANCE: &str = "auto_advance";
 pub(crate) const BUILDER: &str = "builder";
 pub(crate) const SIDEBAR: &str = "sidebar";
 pub(crate) const SOUND: &str = "sound";
+const AUTO_ACCEPT: &str = "auto_accept";
 
 const KNOWN: [&str; 2] = [AUTO_ADVANCE, BUILDER];
 
@@ -33,14 +34,18 @@ pub(crate) fn window_enabled(name: &str) -> Result<bool, String> {
   Ok(config.get("saga-window").and_then(|window| window.get(name)).and_then(serde_json::Value::as_bool).unwrap_or(true))
 }
 
-// Refuses a `saga-window` section that is not an object, names a setting the window does not have, or holds a value
-// other than true or false.
+// Refuses a `saga-window` section that is not an object, names a setting the window does not have, holds a switch
+// other than true or false, or an `auto_accept` that is not a map of `<tool>:<kind>` keys to always or ask.
 pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
   let Some(window) = config.get("saga-window") else { return Ok(()) };
   let Some(window) = window.as_object() else {
     return Err(format!("cannot read {}: saga-window is not an object", path.display()));
   };
   for (setting, value) in window {
+    if setting == AUTO_ACCEPT {
+      refuse_bad_auto_accept(path, value)?;
+      continue;
+    }
     if !WINDOW.contains(&setting.as_str()) {
       return Err(format!("cannot read {}: saga-window.{} is not a saga-window setting", path.display(), setting));
     }
@@ -49,6 +54,61 @@ pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, se
     }
   }
   Ok(())
+}
+
+fn refuse_bad_auto_accept(path: &Path, value: &serde_json::Value) -> Result<(), String> {
+  let Some(map) = value.as_object() else {
+    return Err(format!("cannot read {}: saga-window.auto_accept is not an object", path.display()));
+  };
+  for (key, answer) in map {
+    let part = |text: &str| !text.is_empty() && text.chars().all(|letter| letter.is_ascii_graphic() && letter != ':');
+    let named = key.split_once(':').is_some_and(|(tool, kind)| part(tool) && part(kind));
+    if !named {
+      return Err(format!("cannot read {}: saga-window.auto_accept key {} is not <tool>:<kind>", path.display(), key));
+    }
+    if !matches!(answer.as_str(), Some("always" | "ask")) {
+      return Err(format!("cannot read {}: saga-window.auto_accept.{} takes always or ask", path.display(), key));
+    }
+  }
+  Ok(())
+}
+
+// The `<tool>:<kind>` keys the tools config maps to always, in key order, as one line each, empty when it maps none;
+// the config reader has already refused a broken map.
+pub(crate) fn auto_accept_always() -> String {
+  let path = Path::new("tools.config.json");
+  let text = std::fs::read_to_string(path).unwrap_or_default();
+  let config: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+  let Some(map) = config.get("saga-window").and_then(|window| window.get(AUTO_ACCEPT)).and_then(serde_json::Value::as_object) else {
+    return String::new();
+  };
+  let mut keys: Vec<&String> = map.iter().filter(|(_, answer)| answer.as_str() == Some("always")).map(|(key, _)| key).collect();
+  keys.sort();
+  keys.iter().map(|key| format!("{} always\n", key)).collect()
+}
+
+// Prints the approved map's always keys: only when every begun saga recorded the same map, its tools config pin still
+// matching the file, so a change waiting on the user's Accept auto-presses nothing.
+pub(crate) fn auto_accept() -> crate::Outcome {
+  let path = Path::new("tools.config.json");
+  review::tools_config_of(path, &std::fs::read_to_string(path))?;
+  let config = review::config_fingerprint();
+  let current = auto_accept_always();
+  let mut begun = 0;
+  for name in crate::state::store::started()? {
+    let Ok(state) = crate::state::store::read_state(&name) else { return Ok(0) };
+    if state.waiting {
+      continue;
+    }
+    if state.config != config || state.auto_accept != current {
+      return Ok(0);
+    }
+    begun += 1;
+  }
+  if begun > 0 {
+    print!("{}", current);
+  }
+  Ok(0)
 }
 
 // Refuses a `saga.features` that is not an object, names a feature saga does not know, or holds a value other than true

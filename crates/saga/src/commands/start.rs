@@ -105,6 +105,7 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
     waiting: false,
     config,
     reviewer: review::reviewer_command(),
+    auto_accept: crate::features::auto_accept_always(),
     ..stored
   };
   // A saga opening on a user gate holds it in the one write that begins the run.

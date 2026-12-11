@@ -24,6 +24,9 @@ pub(crate) struct State {
   // The agent review command that fingerprint approved, so a changed one can show what it replaces.
   #[serde(default)]
   pub(crate) reviewer: String,
+  // The auto-accept map the user approved by hand with this run's Begin or a config Accept, as its always lines.
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub(crate) auto_accept: String,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) entry: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
