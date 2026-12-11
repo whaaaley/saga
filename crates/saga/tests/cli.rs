@@ -14917,6 +14917,20 @@ mod auto_advance {
   }
 
   #[test]
+  fn while_a_press_runs_auto_advance_prints_nothing_and_starts_no_check() {
+    let project = started("filed", FILED, true);
+    project.write("done.txt", "");
+    project.write(".saga/deciding/0123.lock", "");
+    let press = std::fs::OpenOptions::new().write(true).open(project.root.join(".saga/deciding/0123.lock")).unwrap();
+    press.try_lock().unwrap();
+
+    let run = project.saga(&["advance", "--auto"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+    assert!(status_line(&project, "filed", 1).starts_with("  active"), "{}", status_line(&project, "filed", 1));
+  }
+
+  #[test]
   fn a_press_stops_a_running_auto_check_and_acts_at_once() {
     let waiting = r#"name = "Slow"
 version = 1

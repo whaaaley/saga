@@ -35,7 +35,8 @@ fn advance_quietly(name: &str) -> Outcome {
   let state = loaded;
   // A config change waiting on the user's Accept would cancel the check and rewrite the state on every tool call,
   // reissuing the accept request under a new id each time, so the hook leaves the saga alone until the Accept.
-  if crate::gates::review::refuse_changed_config(&state).is_err() {
+  // A press stops the auto check before it acts, so a check started between the two would refuse the press.
+  if crate::gates::review::refuse_changed_config(&state).is_err() || crate::commands::decide::press_in_progress() {
     return Ok(0);
   }
   if !eligible(&saga.chapter[state.at].check, saga.chapter[state.at].by_user, &state) {
