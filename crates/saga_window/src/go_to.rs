@@ -6,7 +6,7 @@ pub(crate) enum Toward {
   Down,
 }
 
-// What the pill names: the active step, else the first held one, else the last step, the row the list centers.
+// What the pill names: the first held step, else the active one, else the last step, the row the list centers.
 pub(crate) fn pill_label(chapters: &[ChapterLine]) -> Option<String> {
   let index = crate::centered_index(chapters)?;
   let chapter = &chapters[index];

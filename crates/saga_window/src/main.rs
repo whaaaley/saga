@@ -1653,13 +1653,13 @@ fn centered_line(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) 
   row_of(&list_rows::list_rows(chapters, buttons), index)
 }
 
-// Where among the steps the row to center sits: the active step, else the first held one, else the first not yet
-// reached, as in a saga waiting to begin, else the last step of a complete saga.
+// Where among the steps the row to center sits: the first held one, since its Accept is the press the user owes, else the
+// active step, else the first not yet reached, as in a saga waiting to begin, else the last step of a complete saga.
 fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
   let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
   let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
   let unreached = chapters.iter().position(|chapter| chapter.label == Label::Locked);
-  active.or(held).or(unreached).or(chapters.len().checked_sub(1))
+  held.or(active).or(unreached).or(chapters.len().checked_sub(1))
 }
 
 // The item holding the `index`th step's own row.
@@ -2144,6 +2144,13 @@ mod tests {
     let reason = "saga: bad saga: TOML parse error\n    |\n342 | [[chapter]]\n    | ^\n";
 
     assert_eq!(printed_lines(reason), vec!["saga: bad saga: TOML parse error", "    |", "342 | [[chapter]]", "    | ^"]);
+  }
+
+  #[test]
+  fn a_held_step_waiting_on_the_user_is_centered_over_an_active_step_beside_it() {
+    let status = parse::parse_status("Crush\n  passed  22. Write the contract\n  held    23. Show the user the design\n  active  60. Review the tests\n");
+
+    assert_eq!(centered_index(&status.chapters), Some(1));
   }
 
   #[test]

@@ -1393,22 +1393,6 @@ mod tests {
   }
 
   #[test]
-  fn an_active_row_outranks_an_earlier_held_one() {
-    let chapters = [fixtures::chapter(Label::Held, 0), fixtures::chapter(Label::Active, 0), fixtures::chapter(Label::Locked, 0)];
-
-    assert_eq!(centered_line(&chapters, &[]), 1);
-  }
-
-  #[test]
-  fn a_held_row_s_buttons_count_before_the_active_row() {
-    let mut held = fixtures::chapter(Label::Held, 0);
-    held.number = 2;
-    let chapters = [fixtures::chapter(Label::Passed, 0), held, fixtures::chapter(Label::Active, 0)];
-
-    assert_eq!(centered_line(&chapters, &[(2, None)]), 3);
-  }
-
-  #[test]
   fn a_drop_request_s_title_replacing_earlier_findings_counts_as_one_row() {
     let mut asked = fixtures::chapter(Label::Passed, 3);
     asked.number = 1;
