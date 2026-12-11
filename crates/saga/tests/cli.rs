@@ -9841,6 +9841,108 @@ mod lint {
   }
 }
 
+mod show {
+  use super::*;
+
+  const PLANNED: &str =
+    "version = 1\nname = \"Planned\"\n\n[[step]]\nlabel = \"Plan\"\ngoal = \"Write the plan\"\ncheck = { gate = \"file_exists\", path = \"PLAN.md\" }\n\n[[step]]\ngoal = \"Review the plan\"\ncheck = { gate = \"agent_review\" }\n";
+
+  #[test]
+  fn show_lists_every_step_locked_with_lints_warnings_after_and_starts_nothing() {
+    let project = Project::new();
+    project.write("sagas/planned.toml", PLANNED);
+
+    let shown = project.saga(&["show", "planned"]);
+
+    assert_eq!(shown.code, 0, "{}", shown.text);
+    let listing = [
+      "Planned",
+      "chapter 1: Plan",
+      "  locked  1. Write the plan",
+      "  locked  2. Review the plan",
+      "warning: step 1: an empty file at PLAN.md passes; check what it must hold, such as grep -q '<text>' PLAN.md",
+    ];
+    assert!(shown.text.starts_with(&format!("{}\n", listing.join("\n"))), "{}", shown.text);
+    assert!(!project.root.join(".saga").exists(), "show wrote into .saga");
+    assert!(!project.state_home().exists(), "show wrote into saga's state folder");
+  }
+
+  #[test]
+  fn show_inputs_lists_the_saga_its_includes_and_the_tools_config() {
+    let project = Project::new();
+    project.write("sagas/outer.toml", "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"middle\"\n");
+    project.write("chapters/middle.toml", "version = 1\nname = \"Middle\"\n\n[[step]]\ngoal = \"Do it\"\ncheck = { gate = \"agent_review\" }\n");
+
+    let shown = project.saga(&["show", "--inputs", "outer"]);
+
+    assert_eq!(shown.code, 0, "{}", shown.text);
+    let root = project.root.canonicalize().unwrap();
+    let paths = ["sagas/outer.toml", "chapters/middle.toml", "tools.config.json"];
+    let listed: Vec<String> = paths.iter().map(|path| root.join(path).display().to_string()).collect();
+    assert_eq!(shown.text, format!("{}\n", listed.join("\n")));
+  }
+
+  #[test]
+  fn show_inputs_lists_a_missing_include_then_refuses_with_the_splice_error() {
+    let project = Project::new();
+    project.write("sagas/outer.toml", "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"middle\"\n");
+    project.write("chapters/middle.toml", "version = 1\nname = \"Middle\"\n\n[[step]]\nsaga = \"absent\"\n");
+
+    let shown = project.saga(&["show", "--inputs", "outer"]);
+
+    assert_eq!(shown.code, 2, "{}", shown.text);
+    let root = project.root.canonicalize().unwrap();
+    let listed = format!(
+      "{}\n{}\n{}\n",
+      root.join("sagas/outer.toml").display(),
+      root.join("chapters/middle.toml").display(),
+      root.join("chapters/absent.toml").display()
+    );
+    assert!(shown.text.starts_with(&listed), "{}", shown.text);
+  }
+
+  #[test]
+  fn show_keeps_a_warning_on_a_path_holding_a_newline_on_one_line() {
+    let project = Project::new();
+    project.write("sagas/odd.toml", "version = 1\nname = \"Odd\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"a\\nb\" }\n");
+
+    let shown = project.saga(&["show", "odd"]);
+
+    assert!(shown.text.contains("warning: step 1: an empty file at a b passes;"), "{}", shown.text);
+  }
+
+  #[test]
+  fn show_marks_prints_each_steps_gate() {
+    let project = Project::new();
+    project.write("sagas/planned.toml", PLANNED);
+
+    let shown = project.saga(&["show", "--marks", "planned"]);
+
+    assert_eq!(shown.code, 0, "{}", shown.text);
+    assert_eq!(shown.text, "planned 1 file_exists\nplanned 2 agent_review\n");
+  }
+
+  #[test]
+  fn show_refuses_a_missing_saga_as_start_does() {
+    let project = Project::new();
+
+    let shown = project.saga(&["show", "absent"]);
+
+    assert_eq!(shown.code, 2);
+    assert!(shown.text.contains("no saga absent"), "{}", shown.text);
+  }
+
+  #[test]
+  fn show_with_no_saga_prints_the_usage() {
+    let project = Project::new();
+
+    let shown = project.saga(&["show"]);
+
+    assert_eq!(shown.code, 2);
+    assert!(shown.text.contains("usage"), "{}", shown.text);
+  }
+}
+
 mod needs {
   use super::*;
 
