@@ -1729,3 +1729,16 @@ body = '''
 An agent adds work the user asks for mid-saga after the saga's last entry, or before a closing release chapter, so work runs in the order it was asked.
 This is how agents place work, which no text in the tree states, so it carries no claim.
 '''
+
+[[decision]]
+id = "D-0135"
+title = "Five merged questions answered without code"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+claims = [
+  { op = "not contains", value = "min_gap" },
+]
+body = '''
+The settings menu holds no option beyond its first until one has a caller; chapter chains get no min_gap, since a delay never proves a chapter was read and the review gate does; needs stays apart from gates, since it orders entries rather than checking a step; a check's reason stays a comment the agent never sees, since it names the loophole; and a design reviewer with its own findings queue is queued as its own plan chapter.
+'''
