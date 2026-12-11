@@ -75,11 +75,11 @@ fn round_title(round: &Round) -> String {
 }
 
 // A round's opening row, the chapter heading's component at the sidebar's size, further below a round before it.
-fn round_row(round: &Round) -> AnyElement {
+fn round_row(round: &Round, spaced: bool) -> AnyElement {
   // A round from a log written before saga marked each run's start has no time to show.
   let began = (round.started > 0).then_some(round.started);
   let row = section_heading::section_heading(&round_title(round), None, began, rgb(TEXT), rgb(MUTED));
-  let row = if round.number > 1 { row.pt(px(HEADING_GAP)) } else { row };
+  let row = if spaced { row.pt(px(HEADING_GAP)) } else { row };
   row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
 
@@ -89,7 +89,8 @@ fn round_row(round: &Round) -> AnyElement {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Entry {
   // A round's heading, holding none of its lines, so output arriving under it leaves the entry unchanged.
-  Round(Round),
+  // A round's heading and whether a gap sets it apart from entries above it.
+  Round(Round, bool),
   Commands(Vec<Command>),
   Diff(Vec<Row>),
   Text { line: String, top: bool, bottom: bool },
@@ -122,7 +123,8 @@ impl Log {
       tokens: None,
       ..round.clone()
     };
-    self.push(Entry::Round(head));
+    let spaced = round.number > 1;
+    self.push(Entry::Round(head, spaced));
     self.after_round = true;
   }
 
@@ -265,7 +267,7 @@ pub(crate) fn draw(entry: &Entry) -> AnyElement {
   let drawn = match entry.clone() {
     Entry::Faded(inner) => return div().opacity(PAST_RUN_OPACITY).child(draw(&inner)).into_any_element(),
     Entry::Heading(title) => past_heading(title),
-    Entry::Round(round) => round_row(&round),
+    Entry::Round(round, spaced) => round_row(&round, spaced),
     Entry::Commands(commands) => commands_band(&commands),
     Entry::Diff(rows) => diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE),
     Entry::Result(round) => result(&round, round.result.clone()),
@@ -326,7 +328,12 @@ impl SidebarLog {
       self.state.logical_scroll_top()
     });
     let mut entries = past_entries(past);
-    entries.extend(self::entries(lines));
+    let mut live = self::entries(lines);
+    // Rounds count from 1 in each run, so the live run's first round under earlier runs is spaced as a later round is.
+    if let Some(Entry::Round(_, spaced)) = live.first_mut() {
+      *spaced |= !entries.is_empty();
+    }
+    entries.extend(live);
     let (range, count) = list_rows::changed_range(&self.entries, &entries);
     self.state.splice(range, count);
     // The list anchors to its foot as entries arrive, so the view is held on the row it showed and glides down from there.
@@ -422,6 +429,18 @@ mod tests {
   use gpui::{AppContext, Bounds, Context, Pixels, Render, Window, canvas, point, size};
   use std::cell::RefCell;
   use std::rc::Rc;
+
+  #[test]
+  fn the_live_run_s_first_round_under_an_earlier_run_takes_the_gap_a_later_round_does() {
+    let past = agent_output::parse("check step 4: Check\nended 1 2 check passed\nrun: started 1 check\ntool: scripts/check lint\nrun: ended 2 check passed\n").unwrap();
+    let lines: Vec<String> = ["run: started 3 reviewer", "Looks right."].map(String::from).to_vec();
+    let mut log = SidebarLog::new();
+
+    log.sync(&[past], &lines);
+
+    let spaced: Vec<bool> = log.entries.iter().filter_map(|entry| if let Entry::Round(_, spaced) = entry { Some(*spaced) } else { None }).collect();
+    assert_eq!(spaced, vec![true]);
+  }
 
   type Seen = Rc<RefCell<Option<Bounds<Pixels>>>>;
 
