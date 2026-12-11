@@ -424,6 +424,19 @@ mod start {
   use super::*;
 
   #[test]
+  fn a_start_names_the_state_file_and_the_window_command() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    let root = fs::canonicalize(&project.root).unwrap();
+
+    let run = Run::from(project.command(&["start", "two"]).output().unwrap());
+
+    let state = format!("state: {}\n", root.join(".saga/state/two.toml").display());
+    let window = format!("window: saga window {}\n", root.display());
+    assert!(run.text.contains(&state) && run.text.contains(&window), "{}", run.text);
+  }
+
+  #[test]
   fn a_bare_name_starts_the_saga_in_sagas_and_prints_its_first_step() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
@@ -663,6 +676,41 @@ mod current {
 
 mod advance {
   use super::*;
+
+  #[test]
+  fn a_passing_check_prints_none_of_its_output() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo said-on-pass" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!run.text.contains("said-on-pass"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_passing_check_prints_its_output_with_verbose() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo said-on-pass" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance", "--verbose"]);
+
+    assert!(run.text.contains("said-on-pass"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_failing_check_prints_its_output() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo said-on-fail; echo erred >&2; false" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("said-on-fail") && run.text.contains("erred"), "{}", run.text);
+  }
 
   #[test]
   fn a_missing_file_fails_the_check_and_exits_1() {

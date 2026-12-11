@@ -81,7 +81,11 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     history::record(&[format!("Saga restarted: {}", name)]);
   }
   store::write_state(&name, &fresh)?;
-  print::print_saga(&saga, &fresh, &name)?;
+  let project = std::env::current_dir().map_err(anyhow::Error::from)?;
+  println!("{}: waits for the user to begin it", saga.name);
+  println!("state: {}", project.join(store::state_path(&name)).display());
+  println!("window: saga window {}", shell_word(&project.display().to_string()));
+  print::print_waiting_guide(&name)?;
   if keyed.is_err() {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
@@ -126,4 +130,28 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER).into());
   }
   Ok(0)
+}
+
+// A path as the shell reads it back: bare when it holds only safe characters, else single-quoted with each `'` escaped.
+fn shell_word(text: &str) -> String {
+  let safe = !text.is_empty() && text.chars().all(|letter| letter.is_ascii_alphanumeric() || "/._-".contains(letter));
+  if safe {
+    return String::from(text);
+  }
+  format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::shell_word;
+
+  #[test]
+  fn a_path_of_safe_characters_stays_bare() {
+    assert_eq!(shell_word("/home/me/my_project-2.0"), "/home/me/my_project-2.0");
+  }
+
+  #[test]
+  fn a_path_with_a_space_or_quote_is_single_quoted() {
+    assert_eq!(shell_word("/home/me/it's here"), "'/home/me/it'\\''s here'");
+  }
 }

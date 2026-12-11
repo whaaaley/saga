@@ -365,7 +365,7 @@ impl Log {
 
   // Reads a check's output stream to its end on a thread of its own, appending each line as `tool+ <line>` as it
   // arrives, copying the stream whole into `into`, and echoing it to the terminal stream `echo` names.
-  pub(crate) fn follow_tool<R: std::io::Read + Send + 'static>(&self, mut stream: R, into: Option<Arc<Mutex<Vec<u8>>>>, echo: Option<Echo>) -> std::thread::JoinHandle<()> {
+  pub(crate) fn follow_tool<R: std::io::Read + Send + 'static>(&self, mut stream: R, into: Option<Arc<Mutex<Vec<u8>>>>) -> std::thread::JoinHandle<()> {
     let log = self.clone();
     std::thread::spawn(move || {
       let write = |line: &[u8]| {
@@ -380,15 +380,6 @@ impl Log {
       while let Ok(count) = stream.read(&mut chunk) {
         if count == 0 {
           break;
-        }
-        match echo {
-          Some(Echo::Out) => {
-            let _ = std::io::stdout().write_all(&chunk[..count]);
-          }
-          Some(Echo::Err) => {
-            let _ = std::io::stderr().write_all(&chunk[..count]);
-          }
-          None => {}
         }
         if let Some(into) = &into
           && let Ok(mut held) = into.lock()
@@ -448,13 +439,6 @@ impl Log {
     }
     at
   }
-}
-
-// The terminal stream a check's output also goes to, as it did before saga logged it.
-#[derive(Clone, Copy)]
-pub(crate) enum Echo {
-  Out,
-  Err,
 }
 
 // Waits up to `grace` for each reader to finish, so a descendant that escaped the run's group and keeps its output

@@ -87,7 +87,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
 
 // Runs the prepared builder inside the attempt `id` names, then its check, logging the run until the check decides; a
 // step that moved while the builder ran is refused, deciding nothing.
-pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check) -> anyhow::Result<Answer> {
+pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check, verbose: bool) -> anyhow::Result<Answer> {
   let hash = keys::hash_key(id);
   let pid = launched.pid();
   let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.counted.clone());
@@ -105,7 +105,7 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
       };
       store::write_state(name, &checking)?;
       drop(guard);
-      check::run_runner(launched, check, &log)
+      check::run_runner(launched, check, &log, verbose)
     }
     Ok(Built::Moved) => {
       check::discard(launched);

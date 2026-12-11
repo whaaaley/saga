@@ -43,7 +43,7 @@ fn advance_quietly(name: &str) -> Outcome {
   let open = state.findings.iter().any(|finding| !finding.closed());
   let review_gate = matches!(saga.chapter[state.at].check, Check::Verdict {}) && !saga.chapter[state.at].by_user;
   if review_gate && !state.complete && state.fixing.is_none() && !open && state.running.is_none() && state.entry.is_some() {
-    return advance::advance_locked(guard, Some(String::from(name)));
+    return advance::advance_locked(guard, Some(String::from(name)), false);
   }
   if !eligible(&saga.chapter[state.at].check, saga.chapter[state.at].by_user, &state) {
     return Ok(0);
@@ -66,7 +66,7 @@ fn advance_quietly(name: &str) -> Outcome {
   };
   drop(guard);
   let pid = launched.pid();
-  let answer = check::run_runner(launched, &check, &log);
+  let answer = check::run_runner(launched, &check, &log, false);
 
   let guard = store::lock()?;
   // A press may have stopped this check and withdrawn its attempt meanwhile, so only an attempt still standing settles.
