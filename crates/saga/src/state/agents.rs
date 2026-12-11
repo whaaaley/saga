@@ -162,7 +162,7 @@ fn part_path(name: &str, k: usize) -> PathBuf {
 impl Log {
   // Empties the saga's log and heads it with `<agent> step <n>: <goal>` as a run starts; a log that cannot be written
   // warns once and records nothing, the run going on without it.
-  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, context: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
+  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
     // A run captures its step's id as it starts, so an id a shape command wrote since then replaces it here.
     let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
@@ -182,9 +182,6 @@ impl Log {
       };
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
       writeln!(file, "run: started {} {}", now_millis(), agent.split(' ').next().unwrap_or(agent))?;
-      for line in context.unwrap_or_default().lines() {
-        writeln!(file, "context: {}", line)?;
-      }
       let placed = written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
       let heading = format!("head {} step {}: {}\n", agent, step, goal);
       fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}", std::process::id(), now_millis(), placed, heading))?;
@@ -207,7 +204,7 @@ impl Log {
 
   // A reviewer `k` of a list's run, written to its own part log as it arrives and appended whole to the saga's log once
   // it ends, so reviewers running at once never interleave their lines.
-  pub(crate) fn begin_part(name: &str, (k, who): (usize, &str), step: usize, goal: &str, mask: Option<&str>, context: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
+  pub(crate) fn begin_part(name: &str, (k, who): (usize, &str), step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
     let agent = format!("reviewer {}", k);
     let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
@@ -216,9 +213,6 @@ impl Log {
       let mut file = fs::File::create(part_path(name, k))?;
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
       writeln!(file, "run: started {} reviewer {} {}", started, k, who)?;
-      for line in context.unwrap_or_default().lines() {
-        writeln!(file, "context: {}", line)?;
-      }
       Ok(file)
     });
     let file = match opened {

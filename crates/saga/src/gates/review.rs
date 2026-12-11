@@ -4,7 +4,7 @@ use crate::format::saga::{Check, Saga};
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, RELEASED_THEN, REVIEW_TIMEOUT};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Applied, Unlocked};
-use crate::gates::{agent_context, check, keys, outcome};
+use crate::gates::{check, keys, outcome};
 use crate::output::{print, warn};
 use crate::progression::{holding, passing, progress};
 use crate::state::agents::Log;
@@ -68,9 +68,7 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
   }
 }
 
-pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
-  agent_context::refuse_context(context)?;
-  let fenced = agent_context::fence(context)?;
+pub(crate) fn review(chosen: Option<String>) -> Outcome {
   let guard = store::lock()?;
   let Some(name) = shape::pick(chosen)? else {
     return Err(anyhow::Error::msg("no saga is in progress"));
@@ -137,7 +135,7 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     false => vec![token],
   };
   let placed = |k: usize| listed.then_some((k, reviewer_name(&written[k])));
-  let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, placed(k), number, &goal, &ids[k], context, counted.clone())).collect();
+  let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, placed(k), number, &goal, &ids[k], counted.clone())).collect();
   let mut launches = Vec::new();
   for k in 0..reviewers.len() {
     launches.push(launch(&reviewers[k], &sessions[k], &tokens[k], &logs[k])?);
@@ -199,10 +197,9 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     reviewer: &reviewers[k],
     who: reviewer_name(&written[k]),
     session: sessions[k].clone(),
-    brief: brief(&saga, number, &ids[k], &settled, &fenced),
+    brief: brief(&saga, number, &ids[k], &settled),
     number,
     goal: &goal,
-    context,
     counted: counted.clone(),
     ballot: if listed { Some(k) } else { None },
     started: gates::process::now_millis(),
@@ -255,7 +252,6 @@ struct Reviewing<'a> {
   brief: String,
   number: usize,
   goal: &'a str,
-  context: Option<&'a str>,
   counted: Option<(String, usize, usize)>,
   ballot: Option<usize>,
   // When the review began, so REVIEW_TIMEOUT bounds the whole review rather than each reviewer.
@@ -268,10 +264,10 @@ fn reviewer_name(command: &str) -> &str {
 }
 
 // A reviewer's run log: its own part log when it is reviewer `k` of a list, else the saga's log.
-fn run_log(name: &str, k: Option<(usize, &str)>, number: usize, goal: &str, id: &str, context: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
+fn run_log(name: &str, k: Option<(usize, &str)>, number: usize, goal: &str, id: &str, counted: Option<(String, usize, usize)>) -> Log {
   match k {
-    Some((k, who)) => Log::begin_part(name, (k + 1, who), number, goal, Some(id), context, counted),
-    None => Log::begin(name, "reviewer", number, goal, Some(id), context, counted),
+    Some((k, who)) => Log::begin_part(name, (k + 1, who), number, goal, Some(id), counted),
+    None => Log::begin(name, "reviewer", number, goal, Some(id), counted),
   }
 }
 
@@ -326,7 +322,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
         answered = false;
         agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
         log.end("no verdict");
-        log = run_log(job.name, job.ballot.map(|k| (k, job.who)), job.number, job.goal, &job.id, job.context, job.counted.clone());
+        log = run_log(job.name, job.ballot.map(|k| (k, job.who)), job.number, job.goal, &job.id, job.counted.clone());
         let token = keys::fresh_id()?;
         (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &token, &log)?;
         // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
@@ -361,7 +357,6 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
         }
         drop(guard);
         let mut follow_up = vec![String::from("Your reply did not end with a JSON line saga could read, so resend your review.")];
-        follow_up.extend(agent_context::fence(job.context)?);
         follow_up.push(verdict_instruction(&job.id));
         follow_up.push(format!("unlock id: {}", job.id));
         if let Some(mut released) = child.stdin.take() {
@@ -885,15 +880,14 @@ fn settled(state: &State) -> anyhow::Result<Vec<String>> {
   Ok(lines)
 }
 
-pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String], fenced: &[String]) -> String {
+pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) -> String {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let mut lines = vec![
     format!("Review step {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
-    String::from("Read the work and run what you need, proving each finding against the code."),
+    String::from("Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code."),
     String::from("Number each finding and open it with the path:line it concerns."),
   ];
   lines.extend(settled.iter().cloned());
-  lines.extend(fenced.iter().cloned());
   lines.push(verdict_instruction(id));
   lines.push(format!("unlock id: {}", id));
   format!("{}\n", lines.join("\n"))

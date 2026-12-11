@@ -75,13 +75,37 @@ pub(crate) fn changed_projects(wanted: &[(PathBuf, Wanted)], heard: &[Heard]) ->
     let hit = heard.iter().any(|report| match report {
       Heard::Overflow => true,
       Heard::Lost(folder) => *folder == want.folder,
-      Heard::Changed { folder, name } => *folder == want.folder && want.name.as_ref().is_none_or(|wanted| wanted == name),
+      Heard::Changed { folder, name } => *folder == want.folder && agent_log(folder, name).is_none() && want.name.as_ref().is_none_or(|wanted| wanted == name),
     });
     if hit && !found.contains(project) {
       found.push(project.clone());
     }
   }
   found
+}
+
+// The sagas whose agent log a settled batch changed, each with its project, so only their run output is read again.
+pub(crate) fn changed_agent_logs(wanted: &[(PathBuf, Wanted)], heard: &[Heard]) -> Vec<(PathBuf, String)> {
+  let mut found: Vec<(PathBuf, String)> = Vec::new();
+  for (project, want) in wanted {
+    for report in heard {
+      let Heard::Changed { folder, name } = report else { continue };
+      let Some(saga) = agent_log(folder, name) else { continue };
+      let entry = (project.clone(), String::from(saga));
+      if *folder == want.folder && !found.contains(&entry) {
+        found.push(entry);
+      }
+    }
+  }
+  found
+}
+
+// The saga whose agent log or part log `name` in `folder` is, when `folder` is a project's `.saga/agents`.
+fn agent_log<'a>(folder: &Path, name: &'a str) -> Option<&'a str> {
+  if !folder.ends_with(".saga/agents") {
+    return None;
+  }
+  name.strip_suffix(".log").or_else(|| name.strip_suffix(".part").and_then(|part| part.rsplit_once('.').map(|(saga, _)| saga)))
 }
 
 // A saga's inputs after an `--inputs` read: the list replaces the old one when it exits 0, and joins it when it exits 2.
@@ -108,6 +132,8 @@ pub(crate) struct Watcher {
   unwatched: Vec<PathBuf>,
   // When the projects reading an unwatched folder are next read, so a change there still shows.
   reread_at: Option<std::time::Instant>,
+  // The sagas whose agent log the last wait heard change, read again alone rather than with their whole project.
+  agent_logs: Vec<(PathBuf, String)>,
 }
 
 // How often a project with a folder the watcher could not watch is read anyway.
@@ -143,6 +169,7 @@ impl Watcher {
       place: add_watch,
       unwatched: Vec::new(),
       reread_at: None,
+      agent_logs: Vec::new(),
     })
   }
 
@@ -297,6 +324,7 @@ impl Watcher {
         reports.push(Heard::Lost(want.folder.clone()));
       }
     }
+    self.agent_logs = changed_agent_logs(&self.wanted, &reports);
     let mut changed = changed_projects(&self.wanted, &reports);
     for project in self.rearm().into_iter().chain(self.reread_unwatched()) {
       if !changed.contains(&project) {
@@ -331,7 +359,14 @@ const WATCH_IDLE: std::time::Duration = std::time::Duration::from_millis(250);
 
 // Starts the thread that owns the watcher: it applies each project's wanted changes as they arrive and reports each
 // settled batch of changed projects, an empty one when nothing changed; a watcher that cannot start reports nothing.
-pub(crate) fn start_watcher(sets: std::sync::mpsc::Receiver<(PathBuf, Vec<Wanted>)>) -> std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Vec<PathBuf>>>> {
+// One settled batch: the projects to read whole, and the sagas whose agent log alone changed.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Batch {
+  pub(crate) projects: Vec<PathBuf>,
+  pub(crate) agent_logs: Vec<(PathBuf, String)>,
+}
+
+pub(crate) fn start_watcher(sets: std::sync::mpsc::Receiver<(PathBuf, Vec<Wanted>)>) -> std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Batch>>> {
   let (sender, batches) = std::sync::mpsc::channel();
   std::thread::spawn(move || {
     let Ok(mut watcher) = Watcher::new() else { return };
@@ -339,7 +374,12 @@ pub(crate) fn start_watcher(sets: std::sync::mpsc::Receiver<(PathBuf, Vec<Wanted
       for (project, wanted) in sets.try_iter() {
         watcher.set(&project, wanted);
       }
-      if sender.send(watcher.wait(WATCH_IDLE)).is_err() {
+      let projects = watcher.wait(WATCH_IDLE);
+      let batch = Batch {
+        projects,
+        agent_logs: std::mem::take(&mut watcher.agent_logs),
+      };
+      if sender.send(batch).is_err() {
         break;
       }
     }
@@ -349,12 +389,17 @@ pub(crate) fn start_watcher(sets: std::sync::mpsc::Receiver<(PathBuf, Vec<Wanted
 
 // Every batch of changed projects queued since the last poll as one, blocking for the first, or `None` once the watcher
 // is gone; the watcher sends a batch per change and per idle tick, so reading one per poll falls behind busy agents.
-pub(crate) fn next_batches(batches: &std::sync::mpsc::Receiver<Vec<PathBuf>>) -> Option<Vec<PathBuf>> {
+pub(crate) fn next_batches(batches: &std::sync::mpsc::Receiver<Batch>) -> Option<Batch> {
   let mut merged = batches.recv().ok()?;
   for batch in batches.try_iter() {
-    for project in batch {
-      if !merged.contains(&project) {
-        merged.push(project);
+    for project in batch.projects {
+      if !merged.projects.contains(&project) {
+        merged.projects.push(project);
+      }
+    }
+    for log in batch.agent_logs {
+      if !merged.agent_logs.contains(&log) {
+        merged.agent_logs.push(log);
       }
     }
   }
@@ -376,10 +421,12 @@ mod tests {
   #[test]
   fn every_batch_queued_during_a_poll_is_read_as_one() {
     let (sender, batches) = std::sync::mpsc::channel();
-    for batch in [vec![PathBuf::from("/a")], Vec::new(), vec![PathBuf::from("/b"), PathBuf::from("/a")]] {
+    let logs = |projects: Vec<PathBuf>, agent_logs: Vec<(PathBuf, String)>| Batch { projects, agent_logs };
+    let plan = (PathBuf::from("/a"), String::from("plan"));
+    for batch in [logs(vec![PathBuf::from("/a")], vec![plan.clone()]), Batch::default(), logs(vec![PathBuf::from("/b"), PathBuf::from("/a")], vec![plan.clone()])] {
       sender.send(batch).unwrap();
     }
-    assert_eq!(next_batches(&batches), Some(vec![PathBuf::from("/a"), PathBuf::from("/b")]));
+    assert_eq!(next_batches(&batches), Some(logs(vec![PathBuf::from("/a"), PathBuf::from("/b")], vec![plan])));
     assert!(batches.try_recv().is_err());
   }
 
@@ -540,7 +587,7 @@ mod tests {
     let took = started.elapsed();
     writer.join().unwrap();
 
-    assert_eq!(batch, vec![project]);
+    assert_eq!((batch, watcher.agent_logs), (Vec::new(), vec![(project, String::from("plan"))]));
     assert!(took < WATCH_SETTLE_LIMIT * 3, "{:?}", took);
   }
 
@@ -649,6 +696,24 @@ mod tests {
     let watched = [(PathBuf::from("/p"), wanted("/p/.saga/state", None))];
 
     assert_eq!(changed_projects(&watched, &[Heard::Lost(PathBuf::from("/p/.saga/state"))]), vec![PathBuf::from("/p")]);
+  }
+
+  #[test]
+  fn an_agent_log_change_reads_no_project_whole() {
+    let watched = [(PathBuf::from("/p"), wanted("/p/.saga/agents", None)), (PathBuf::from("/p"), wanted("/p/.saga/state", None))];
+
+    let found = changed_projects(&watched, &[changed("/p/.saga/agents", "plan.log")]);
+
+    assert_eq!(found, Vec::<PathBuf>::new());
+  }
+
+  #[test]
+  fn an_agent_log_change_reads_only_that_sagas_run_output() {
+    let watched = [(PathBuf::from("/p"), wanted("/p/.saga/agents", None)), (PathBuf::from("/p"), wanted("/p/.saga/state", None))];
+
+    let found = changed_agent_logs(&watched, &[changed("/p/.saga/agents", "plan.log")]);
+
+    assert_eq!(found, vec![(PathBuf::from("/p"), String::from("plan"))]);
   }
 
   #[test]

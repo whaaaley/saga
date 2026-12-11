@@ -315,3 +315,21 @@ claims = [
 body = '''
 The window draws the v6 design on one background `#101315` with text `#DCDEE0`, muted `#9499A0`, one gray `#22272B` for borders and locked parts, blue `#0EA5E9`, green `#34D399` and red `#F87171`.
 '''
+
+[[decision]]
+id = "D-0022"
+title = "Advance starts every agent, briefed by saga alone"
+files = ["crates/saga/src/main.rs"]
+decided_by = "Dustin"
+date = 2026-12-11
+claims = [
+  { op = "not matches", value = "\\[\"review\"" },
+  { op = "not matches", value = "\"--context\"" },
+]
+body = '''
+The agent never starts a review itself: saga advance on a review step hands it to the reviewer, as it hands a build step to the builder, whether the agent runs it or the Stop hook's saga advance --auto does, and the review command is gone.
+Each brief is saga's own prompt, and the reviewer reads what the step changed in the working tree itself, the agent adding nothing to it.
+It rejects a separate review command, which agents ran to work around the system, a review command refused only while auto_advance is on, since a refusal that depends on config reads as something to route around, and --context on a review or a build, since fenced text still steers the agent it briefs; intent the tree does not show goes in .saga/decisions.md or a declined finding's reason.
+A review that times out or is interrupted rejects as before, and the next saga advance starts a fresh one.
+Settled by two votes of three reviewers each, options shuffled, unanimous on the command and 8 of 9 against --context, then confirmed by Dustin.
+'''

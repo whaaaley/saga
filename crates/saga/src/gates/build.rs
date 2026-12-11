@@ -2,7 +2,7 @@ use crate::features;
 use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::check::{Launched, OUTPUT_GRACE, RELEASE, RELEASED_THEN};
 use crate::gates::outcome::Answer;
-use crate::gates::{agent_context, check, keys, process, review, router};
+use crate::gates::{check, keys, process, review, router};
 use crate::progression::progress;
 use crate::state::agents::Log;
 use crate::state::types::{Attempt, Gate, State};
@@ -17,7 +17,7 @@ use std::time::Duration;
 // The longest a builder may run before saga stops it with its process group and fails the attempt without a check.
 pub(crate) const BUILD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
-// The builder command the tools config names, refused when it names none, as `saga review` refuses a missing reviewer.
+// The builder command the tools config names, refused when it names none, as a review refuses a missing reviewer.
 pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<String> {
   let unset = format!("no agent build set: add saga.agent_build to {}", path.display());
   let Some(tools) = review::tools_config_of(path, read)? else { return Err(anyhow::Error::msg(unset)) };
@@ -32,8 +32,8 @@ pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> anyhow:
 }
 
 // The brief the builder reads: the step's goal, its chapter's label, its check as the `check:` line words it, each
-// settled decision, the findings a fix step answers by their own numbers, and the working agent's context.
-pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter, fixed: &[String], fenced: &[String]) -> String {
+// settled decision, and the findings a fix step answers by their own numbers.
+pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter, fixed: &[String]) -> String {
   let mut lines = vec![format!("Build step {} of the saga {}: {}", at + 1, saga.name, working.goal)];
   let entry = saga.entries.iter().find(|entry| entry.first <= at && at < entry.first + entry.count);
   if let Some(label) = entry.and_then(|entry| entry.group.as_deref()) {
@@ -48,7 +48,6 @@ pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter, fixed: &[String],
     lines.push(String::from("Findings to fix:"));
     lines.extend(fixed.iter().cloned());
   }
-  lines.extend(fenced.iter().cloned());
   format!("{}\n", lines.join("\n"))
 }
 
@@ -60,33 +59,28 @@ pub(crate) struct Prepared {
   // The step's entry, its place in that entry and its round under way, which the builder's tokens count toward.
   counted: Option<(String, usize, usize)>,
   goal: String,
-  context: Option<String>,
 }
 
 // The one switch for the builder: a builder run when the builder feature is on and the active step or its running fix
-// is an agent builder gate, and none otherwise, refusing a --context that would then reach no agent.
-pub(crate) fn prepare(saga: &Saga, state: &State, context: Option<&str>) -> anyhow::Result<Option<Prepared>> {
+// is an agent builder gate, and none otherwise.
+pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepared>> {
   let building = features::enabled(features::BUILDER)?;
   let chapter = &saga.chapter[state.at];
   let working = state.fixing.map_or(chapter, |index| &chapter.steps[index]);
   if !building || !matches!(working.check, Check::Build { .. }) {
-    if context.is_some() {
-      return Err(anyhow::anyhow!("step {} starts no agent, so --context reaches no one", state.at + 1));
-    }
     return Ok(None);
   }
   let path = Path::new("tools.config.json");
   let builder = builder_of(path, &std::fs::read_to_string(path))?;
   let numbered = state.findings.iter().enumerate().filter(|(_, finding)| state.fixing.is_some() && !finding.closed());
   let fixed: Vec<String> = numbered.map(|(index, finding)| format!("{}. {}", index + 1, finding.text)).collect();
-  let brief = brief(saga, state.at, working, &fixed, &agent_context::fence(context)?);
+  let brief = brief(saga, state.at, working, &fixed);
   let prepared = Prepared {
     builder,
     brief,
     step: state.at + 1,
     counted: progress::place_of(saga, state.at).map(|(entry, inner)| (entry, inner, state.rejected + 1)),
     goal: working.goal.clone(),
-    context: context.map(String::from),
   };
   Ok(Some(prepared))
 }
@@ -96,7 +90,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State, context: Option<&str>) -> anyh
 pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check) -> anyhow::Result<Answer> {
   let hash = keys::hash_key(id);
   let pid = launched.pid();
-  let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.context.as_deref(), prepared.counted.clone());
+  let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.counted.clone());
   let moved = format!("step {} changed while the builder ran", prepared.step);
   let answer = match run_builder(&prepared.builder, prepared.brief, name, &hash, &log) {
     Ok(Built::Exited) => {

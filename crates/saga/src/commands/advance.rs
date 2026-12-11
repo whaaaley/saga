@@ -3,7 +3,7 @@ use crate::commands::{current, shape};
 use crate::format::saga::{Check, Saga};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Target, Unlocked};
-use crate::gates::{agent_context, build, check, keys, outcome, review};
+use crate::gates::{build, check, keys, outcome, review};
 use crate::output::{print, warn};
 use crate::progression::progress;
 use crate::state::agents::Log;
@@ -11,13 +11,12 @@ use crate::state::types::{Gate, State};
 use crate::state::{history, runners, store};
 use crate::trust::pin;
 
-pub(crate) fn advance(chosen: Option<String>, context: Option<&str>) -> Outcome {
-  agent_context::refuse_context(context)?;
-  advance_locked(store::lock()?, chosen, context)
+pub(crate) fn advance(chosen: Option<String>) -> Outcome {
+  advance_locked(store::lock()?, chosen)
 }
 
 // Advance under a lock its caller already holds, so a caller that checked the step first acts on that same step.
-pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, context: Option<&str>) -> Outcome {
+pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>) -> Outcome {
   let Some(name) = shape::pick(chosen)? else {
     drop(guard);
     current::print_waiting()?;
@@ -31,9 +30,6 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, conte
     return Ok(0);
   }
   outcome::refuse_running(&state)?;
-  review::refuse_changed_config(&state)?;
-  let prepared = build::prepare(&saga, &state, context)?;
-
   let open = state.findings.iter().filter(|finding| !finding.closed()).count();
   if state.fixing.is_none() && open > 0 {
     println!("not yet: {} findings open", open);
@@ -42,6 +38,13 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, conte
   }
 
   let chapter = &saga.chapter[state.at];
+  // Advance starts a review gate's review itself, so every gate moves through advance alone.
+  if state.fixing.is_none() && !chapter.by_user && matches!(chapter.check, Check::Verdict {}) {
+    drop(guard);
+    return review::review(Some(name));
+  }
+  review::refuse_changed_config(&state)?;
+  let prepared = build::prepare(&saga, &state)?;
   // A user step passes only on the user's press, so advance holds one it finds active rather than running a check.
   if state.fixing.is_none() && chapter.by_user {
     let (held, held_steps, published) = keys::hold_user_gates(&name, &saga, state);
@@ -53,14 +56,6 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, conte
     print::print_saga(&saga, &written, &name)?;
     return if published { Ok(0) } else { Err(anyhow::Error::msg(NO_KEY_FOLDER)) };
   }
-  if state.fixing.is_none()
-    && let Check::Verdict {} = chapter.check
-  {
-    println!("not yet: run saga review");
-    print::print_guide(&saga, &state, &name)?;
-    return Ok(1);
-  }
-
   let working = match state.fixing {
     Some(index) => &chapter.steps[index],
     None => chapter,
@@ -77,7 +72,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, conte
     Some(prepared) => build::build_then_check(prepared, &name, &id, launched, &working.check)?,
     None if !matches!(working.check, Check::Command { .. } | Check::Build { .. }) => check::run_runner(launched, &working.check, &Log::none()),
     None => {
-      let log = Log::begin(&name, "check", state_step, &working.goal, None, None, place.map(|(entry, inner)| (entry, inner, round)));
+      let log = Log::begin(&name, "check", state_step, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round)));
       let answer = check::run_runner(launched, &working.check, &log);
       log.end(match &answer {
         Answer::Approve => "check passed",

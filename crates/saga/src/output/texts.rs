@@ -12,18 +12,18 @@ pub(crate) const ACCEPT_HINT: &str = "accept is the user's sign-off: show the us
 
 pub(crate) const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting on this output";
 
-pub(crate) const HAND_OFF: &str = "saga review hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the step waits until it does";
+pub(crate) const HAND_OFF: &str = "saga advance hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the step waits until it does";
 
 pub(crate) const IN_CHECK: &str = "a check cannot change a saga";
 
-// Names the chapter in every `saga advance`, `saga review` and `saga resolve` a text gives that names none yet.
+// Names the chapter in every `saga advance` and `saga resolve` a text gives that names none yet.
 pub(crate) fn with_chapter(text: &str, number: usize) -> String {
-  with_flag(text, &["saga advance", "saga review", "saga resolve"], " --step ", &number.to_string())
+  with_flag(text, &["saga advance", "saga resolve"], " --step ", &number.to_string())
 }
 
-// Names the saga in every `saga advance`, `saga review`, `saga resolve` and `saga accept` a text gives that names none yet.
+// Names the saga in every `saga advance`, `saga resolve` and `saga accept` a text gives that names none yet.
 pub(crate) fn with_saga(text: &str, name: &str) -> String {
-  with_flag(text, &["saga advance", "saga review", "saga resolve", "saga accept"], " --saga ", &print::shell_quoted(name))
+  with_flag(text, &["saga advance", "saga resolve", "saga accept"], " --saga ", &print::shell_quoted(name))
 }
 
 // Puts `flag value` after each of `commands` in a text that does not give that flag there, after a written
