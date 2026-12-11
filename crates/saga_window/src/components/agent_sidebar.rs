@@ -36,6 +36,8 @@ pub struct SidebarInput<'a> {
   pub time: Option<String>,
   // The line a selected step with no kept run shows in place of the log.
   pub none_kept: Option<String>,
+  // The width the empty state's line wraps to, balanced by the caller, which can measure the text.
+  pub empty_width: f32,
   // The pill gliding the log to its newest line, shown while the log is scrolled up from it.
   pub latest: Option<AnyElement>,
   // The list's gradient height, which the log's gradient takes so both are the same height.
@@ -395,7 +397,7 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
   let Some(run) = input.run else {
     let said = input.none_kept.unwrap_or_else(|| String::from(agent_output::NO_AGENT_YET));
     // The message wraps to a width of its own, since a bare text in a flex row grows to its length and runs past the edge.
-    let message = div().w(px(agent_output::empty_text_width(input.width))).whitespace_normal().text_center().child(said);
+    let message = div().w(px(input.empty_width)).whitespace_normal().text_center().child(said);
     let empty = div().flex_1().min_h(px(0.)).flex().items_center().justify_center().text_color(rgb(MUTED)).child(message);
     return sidebar.children(failure).child(empty).into_any_element();
   };
