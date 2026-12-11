@@ -789,6 +789,16 @@ impl SagaWindow {
     self.read_agent(tab, step, cx);
   }
 
+  // Reads the run output again of each open tab whose saga's agent log changed, keeping its selected step.
+  fn reread_agent_logs(&mut self, logs: &[(PathBuf, String)], cx: &mut Context<Self>) {
+    for tab in self.tabs.tabs.clone() {
+      if logs.iter().any(|(project, saga)| *project == tab.project && *saga == tab.saga) {
+        let step = self.selected.get(&tab).copied();
+        self.read_agent(tab, step, cx);
+      }
+    }
+  }
+
   // Reads `tab`'s sidebar for `step`, or the run in progress for none, off the window's thread, keeping the result only
   // while the tab still selects the same step.
   fn read_agent(&mut self, tab: SagaTab, step: Option<usize>, cx: &mut Context<Self>) {
@@ -1791,7 +1801,7 @@ fn placement(before: Option<&View>, after: &View) -> Option<bool> {
 
 // The next batch of changed projects, or `None` once the watcher is gone, after a second, so the loop reads every project
 // as it did before the window watched files.
-async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Vec<PathBuf>>>>, cx: &mut gpui::AsyncApp) -> Option<Vec<PathBuf>> {
+async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<watch::Batch>>>, cx: &mut gpui::AsyncApp) -> Option<watch::Batch> {
   let receiver = batches.clone();
   let batch = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| watch::next_batches(&found)) }).await;
   if batch.is_none() {
@@ -2116,6 +2126,7 @@ fn main() {
           let mut inputs: Inputs = HashMap::new();
           let mut changed: HashSet<PathBuf> = HashSet::new();
           let mut woken = true;
+          let mut issues_read: HashMap<PathBuf, u64> = HashMap::new();
           let mut discovering: HashSet<PathBuf> = HashSet::new();
           loop {
             let (asked, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
@@ -2138,22 +2149,30 @@ fn main() {
             }
             let open = socket::watched(&given, registered);
             cache.retain(|project, _| open.contains(project));
+            issues_read.retain(|project, _| open.contains(project));
             let reading: Vec<PathBuf> = open.iter().filter(|project| changed.contains(*project) || !cache.contains_key(*project)).cloned().collect();
             changed.clear();
             // A wake that changed no project still reads the registry and the build, which the loop has just done.
             if reading.is_empty() && !woken {
               let batch = next_batch(&batches, cx).await;
-              woken = batch.as_ref().is_none_or(|found| !found.is_empty());
-              changed.extend(batch.unwrap_or_else(|| open.clone()));
+              woken = batch.as_ref().is_none_or(|found| !found.projects.is_empty());
+              // A change to an agent log alone reads that saga's run output, never its whole project.
+              if let Some(found) = &batch {
+                let logs = found.agent_logs.clone();
+                let _ = this.update(cx, |window, cx| window.reread_agent_logs(&logs, cx));
+              }
+              changed.extend(batch.map_or_else(|| open.clone(), |found| found.projects));
               continue;
             }
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
+            let backlog_reads = tabs::issue_reads(&reading, &mut issues_read, now);
             let sagas = polled_sagas.clone();
             let known = inputs.clone();
             let ((fresh, found), (read_issues, read_features, read_auto)) = cx
               .background_executor()
               .spawn(async move {
                 let polled = tabs::poll_with_inputs(&sagas, &reading, known, &selected);
-                let read_issues: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &[String::from("issues")]))).collect();
+                let read_issues: Vec<(PathBuf, parse::Run)> = backlog_reads.iter().map(|project| (project.clone(), parse::run(&sagas, project, &[String::from("issues")]))).collect();
                 let features = [String::from("status"), String::from("--features")];
                 let read_features: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &features))).collect();
                 let auto = [String::from("status"), String::from("--auto-accept")];
@@ -2207,8 +2226,12 @@ fn main() {
               break;
             }
             let batch = next_batch(&batches, cx).await;
-            woken = batch.as_ref().is_none_or(|found| !found.is_empty());
-            changed.extend(batch.unwrap_or(everything));
+            woken = batch.as_ref().is_none_or(|found| !found.projects.is_empty());
+            if let Some(found) = &batch {
+              let logs = found.agent_logs.clone();
+              let _ = this.update(cx, |window, cx| window.reread_agent_logs(&logs, cx));
+            }
+            changed.extend(batch.map_or(everything, |found| found.projects));
           }
         })
         .detach();

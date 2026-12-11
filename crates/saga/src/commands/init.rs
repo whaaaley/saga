@@ -8,7 +8,7 @@ use std::path::Path;
 // The library `saga init` copies, each folder's files in name order, as this repository holds them.
 include!(concat!(env!("OUT_DIR"), "/library.rs"));
 
-const AGENT_REVIEW_PROMPT: &str = "agent review command (the reviewer saga review runs, such as sh scripts/review --agent codex, which prints its progress for the window): ";
+const AGENT_REVIEW_PROMPT: &str = "agent review command (the reviewer saga advance runs on a review step, such as sh scripts/review --agent codex, which prints its progress for the window): ";
 
 // Asks for the agent review command when none is set, writing the tools config only when it changed.
 fn ask_agent_review() -> anyhow::Result<()> {
@@ -29,7 +29,7 @@ fn ask_agent_review() -> anyhow::Result<()> {
   println!();
   let answer = answer.trim();
   if answer.is_empty() {
-    println!("hint: add saga.agent_review to {} before saga review", path);
+    println!("hint: add saga.agent_review to {} before saga advance reaches a review", path);
     return Ok(());
   }
   let value = serde_json::Value::String(answer.to_string()).to_string();

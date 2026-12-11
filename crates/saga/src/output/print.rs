@@ -141,7 +141,7 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Res
   let open = state.findings.iter().any(|finding| !finding.closed());
   let (hint, donts) = match (&working.check, state.fixing, open) {
     (Check::Verdict {}, None, true) => (
-      String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga review again"),
+      String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga advance again"),
       vec![String::from("resolve a finding you have not fixed")],
     ),
     (Check::Verdict {}, _, _) if working.by_user => (String::from("this step waits on the user's own sign-off, given with the window's buttons"), Vec::new()),
@@ -176,7 +176,7 @@ pub(crate) fn next_action(chapter: &Chapter, open: bool, building: bool) -> Stri
       &texts.next,
       "run saga advance now, which holds this step and puts Accept and Reject on its row in the window, then show the user the work and stop",
     ),
-    (Check::Verdict {}, false) => (&texts.next_review, "run saga review, which hands the work to your reviewer and waits for its unlock"),
+    (Check::Verdict {}, false) => (&texts.next_review, "run saga advance, which hands the work to your reviewer and waits for its unlock"),
     (Check::Build { .. }, _) if building => (&texts.next, "run saga advance, which hands this step to the builder and runs its check"),
     (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Build { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
   };

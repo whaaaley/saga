@@ -349,9 +349,48 @@ pub(crate) fn bar_shown(tabs: usize) -> bool {
   tabs > 0
 }
 
+// How long a project's backlog is kept before a read runs `saga issues` again, since the command may reach the network
+// and every state change reads the project.
+pub(crate) const ISSUES_INTERVAL: u64 = 60_000;
+
+// Whether a read at `now`, in epoch milliseconds, runs `saga issues`, given when the project's backlog was last read.
+pub(crate) fn issues_due(last: Option<u64>, now: u64) -> bool {
+  last.is_none_or(|last| now >= last + ISSUES_INTERVAL)
+}
+
+// The projects of a read whose backlog is due at `now`, each recorded in `last` as read then.
+pub(crate) fn issue_reads(reading: &[PathBuf], last: &mut HashMap<PathBuf, u64>, now: u64) -> Vec<PathBuf> {
+  let due: Vec<PathBuf> = reading.iter().filter(|project| issues_due(last.get(*project).copied(), now)).cloned().collect();
+  for project in &due {
+    last.insert(project.clone(), now);
+  }
+  due
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_second_read_within_the_interval_runs_no_second_issues_command() {
+    let mut last = HashMap::new();
+    let project = [PathBuf::from("/p")];
+
+    let first = issue_reads(&project, &mut last, 1_000);
+    let second = issue_reads(&project, &mut last, 1_000 + ISSUES_INTERVAL - 1);
+
+    assert_eq!((first, second), (project.to_vec(), Vec::new()));
+  }
+
+  #[test]
+  fn a_backlog_read_within_the_interval_is_not_read_again() {
+    assert!(!issues_due(Some(100_000), 100_000 + ISSUES_INTERVAL - 1));
+  }
+
+  #[test]
+  fn a_backlog_read_the_interval_ago_or_never_is_read() {
+    assert!(issues_due(Some(100_000), 100_000 + ISSUES_INTERVAL) && issues_due(None, 0));
+  }
   use crate::fixtures::HOLDING_STATUS;
   use crate::notices::{Notices, Seen};
   use crate::{fixtures, projects};

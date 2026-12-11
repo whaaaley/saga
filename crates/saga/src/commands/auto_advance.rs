@@ -39,6 +39,12 @@ fn advance_quietly(name: &str) -> Outcome {
   if crate::gates::review::refuse_changed_config(&state).is_err() || crate::commands::decide::press_in_progress() {
     return Ok(0);
   }
+  // A review gate advances by its review, which `saga advance` starts.
+  let open = state.findings.iter().any(|finding| !finding.closed());
+  let review_gate = matches!(saga.chapter[state.at].check, Check::Verdict {}) && !saga.chapter[state.at].by_user;
+  if review_gate && !state.complete && state.fixing.is_none() && !open && state.running.is_none() && state.entry.is_some() {
+    return advance::advance_locked(guard, Some(String::from(name)));
+  }
   if !eligible(&saga.chapter[state.at].check, saga.chapter[state.at].by_user, &state) {
     return Ok(0);
   }
