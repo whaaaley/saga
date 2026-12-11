@@ -35,12 +35,19 @@ fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>, counted: bool) {
   if let Some(brief) = &chapter.brief {
     fields.push(format!("brief {}", brief));
   }
+  if let Some(agent) = &chapter.agent {
+    fields.push(format!("agent {}", agent));
+  }
   if counted {
     fields.push(format!("fix steps {}", chapter.steps.len()));
   }
   for step in &chapter.steps {
     fields.push(step.goal.clone());
     fields.extend(check_fields(&step.check));
+    // Absent, a fix adds no field, so a fix naming no agent keeps the pin it had.
+    if let Some(agent) = &step.agent {
+      fields.push(format!("agent {}", agent));
+    }
   }
 }
 

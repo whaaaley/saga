@@ -99,19 +99,26 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   let config_path = Path::new("tools.config.json");
   let config_read = fs::read_to_string(config_path);
   // An unreadable config names its own problem before the comparison that would only say it changed.
-  reviewer_of(config_path, &config_read)?;
+  let tools = tools_config_of(config_path, &config_read)?;
+  if chapter.agent.is_none() {
+    reviewer_of(config_path, &config_read)?;
+  }
   // The reviewer runs from copies of the script bytes the pin hashed, so a script swapped after this check never runs.
-  let pinned = pin_config(config_path, &config_read, Some(&copy_folder()?));
+  let mut pinned = pin_config(config_path, &config_read, Some(&copy_folder()?));
   let config = pinned.fingerprint;
   if state.config != config {
     return Err(anyhow::Error::msg(CONFIG_CHANGED));
   }
-  let Some(reviewers) = pinned.review else {
+  let (runs, setting) = match &chapter.agent {
+    Some(agent) => (pinned.agents.remove(agent).flatten(), tools.as_ref().and_then(|tools| tools.get("agents")?.get(agent))),
+    None => (pinned.review, tools.as_ref().and_then(|tools| tools.get("agent_review"))),
+  };
+  let Some(reviewers) = runs else {
     return Err(anyhow::Error::msg("cannot copy the reviewer's scripts into saga's state"));
   };
-  let listed = listed_reviewers(config_path, &config_read)?;
+  let listed = setting.is_some_and(serde_json::Value::is_array);
   // Each reviewer is named by the command the config writes, since the one saga runs is a pinned copy's path.
-  let written = commands_of(tools_config_of(config_path, &config_read)?.as_ref().and_then(|tools| tools.get("agent_review")));
+  let written = commands_of(setting);
   let id = keys::fresh_id()?;
   // Each listed reviewer answers with its own key, kept on its ballot, while the attempt's own key stays with saga.
   let ids = match listed {
@@ -532,7 +539,7 @@ pub(crate) fn tools_config(path: &Path) -> anyhow::Result<Option<serde_json::Map
 
 // The `saga` object of one read of the tools config, so what is checked and what is used come from the same bytes.
 // Every key the tools config's `saga` object may hold, so any other is refused rather than ignored.
-const SAGA_KEYS: [&str; 6] = ["agent_review", "agent_build", "round_cap", "features", "issues", "kinds"];
+const SAGA_KEYS: [&str; 7] = ["agent_review", "agent_build", "agents", "round_cap", "features", "issues", "kinds"];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
   let text = match read {
@@ -559,6 +566,14 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
     for command in commands_of(tools.get(key)) {
       if let Some(construct) = unpinnable(&command) {
         return Err(anyhow::Error::msg(unreadable(&format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct))));
+      }
+    }
+  }
+  features::refuse_bad_agents(path, tools)?;
+  for (name, setting) in tools.get("agents").and_then(serde_json::Value::as_object).into_iter().flatten() {
+    for command in commands_of(Some(setting)) {
+      if let Some(construct) = unpinnable(&command) {
+        return Err(anyhow::Error::msg(unreadable(&format!("saga.agents.{} uses {}, which saga cannot read for the script it runs", name, construct))));
       }
     }
   }
@@ -597,12 +612,15 @@ pub(crate) struct ConfigPin {
   pub(crate) fingerprint: String,
   pub(crate) review: Option<Vec<String>>,
   pub(crate) issues: Option<String>,
+  // Each named agent's lines, none for one whose copies could not all be written.
+  pub(crate) agents: std::collections::HashMap<String, Option<Vec<String>>>,
 }
 
 // Copies the hashed bytes into `copies` when given, so a script rewritten after the check runs nothing the pin missed.
 pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Option<&Path>) -> ConfigPin {
   let mut review = None;
   let mut issues = None;
+  let mut agents = std::collections::HashMap::new();
   let fields = match tools_config_of(path, read) {
     // Only the reviewer decides a pass, so `round_cap` and every other key stay free to edit.
     Ok(Some(tools)) => {
@@ -618,6 +636,23 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
         });
       }
       review = runs;
+      // Any named agent may answer a review, so the map is pinned as the reviewer is; absent, it adds no field.
+      if let Some(named) = tools.get("agents").and_then(serde_json::Value::as_object) {
+        fields.push(String::from("agents"));
+        fields.push(serde_json::Value::Object(named.clone()).to_string());
+        for (name, setting) in named {
+          let mut runs = Some(Vec::new());
+          for command in commands_of(Some(setting)) {
+            let pinned = pin_command(&command, copies);
+            fields.extend(pinned.fields);
+            runs = runs.zip(pinned.run).map(|(mut runs, run)| {
+              runs.push(run);
+              runs
+            });
+          }
+          agents.insert(name.clone(), runs);
+        }
+      }
       // The window runs the backlog command outside any agent's sandbox, so it is pinned once set; absent, it adds no
       // field, so a project without one keeps the pin it had.
       if let Some(setting) = tools.get("issues") {
@@ -641,7 +676,7 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
     fields.push(map.to_string());
   }
   let fingerprint = pin::hash_fields(&fields);
-  ConfigPin { fingerprint, review, issues }
+  ConfigPin { fingerprint, review, issues, agents }
 }
 
 // A command's pin fields, and the line running it from the copies when a copy folder is given and every copy was
@@ -827,11 +862,6 @@ pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> anyhow
     return Err(anyhow::Error::msg(unset));
   }
   Ok(reviewer.to_string())
-}
-
-// Whether the tools config lists its reviewers, so each is tagged, keeps its own session and is logged by its place.
-fn listed_reviewers(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<bool> {
-  Ok(tools_config_of(path, read)?.is_some_and(|tools| tools.get("agent_review").is_some_and(serde_json::Value::is_array)))
 }
 
 // The failing advance that holds a step: the tools config's `saga.round_cap`, a whole number of at least 1, else

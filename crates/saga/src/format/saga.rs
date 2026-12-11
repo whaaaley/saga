@@ -38,6 +38,7 @@ pub(crate) struct ChapterEntry {
   pub(crate) saga: Option<String>,
   pub(crate) on_dirty: Option<String>,
   pub(crate) brief: Option<String>,
+  pub(crate) agent: Option<String>,
   pub(crate) needs: Option<Vec<String>>,
   #[serde(flatten)]
   pub(crate) texts: Texts,
@@ -61,12 +62,14 @@ pub(crate) struct Chapter {
   pub(crate) texts: Texts,
   // What an agent review's reviewer reads after saga's fixed opening, its placeholders still to fill.
   pub(crate) brief: Option<String>,
+  // The name in the tools config's `saga.agents` an agent review or build hands to, the default agent when none.
+  pub(crate) agent: Option<String>,
 }
 
 // Guidance says how to work a chapter, not what passing it means, so two chapters differing only in it are the same work.
 impl PartialEq for Chapter {
   fn eq(&self, other: &Chapter) -> bool {
-    self.goal == other.goal && self.check == other.check && self.by_user == other.by_user && self.brief == other.brief && self.steps == other.steps
+    self.goal == other.goal && self.check == other.check && self.by_user == other.by_user && self.brief == other.brief && self.agent == other.agent && self.steps == other.steps
   }
 }
 

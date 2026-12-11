@@ -8360,9 +8360,9 @@ mod gates {
       let run = project.review("approve");
 
       assert_eq!(run.code, 1, "{}", run.text);
-      // The cancelled advance can return before the reviewer writes its unlock's exit code.
-      assert!(wait_until(|| project.root.join(".unlock-code").exists()));
-      assert_eq!(project.read(".unlock-code").trim(), "2");
+      // The advance stops the reviewer's group once the outcome lands, which can come before its unlock's exit code is
+      // written, so the cancellation is read from the waiter.
+      assert!(run.text.contains("changed during the review"), "{}", run.text);
       assert!(!project.read(".saga/state/reviewed.toml").contains("failures"));
       let current = project.saga(&["current"]).text;
       assert!(current.contains("goal: Review this") && !current.contains("running: "), "{}", current);
@@ -16247,6 +16247,199 @@ mod brief_template {
     let saga = format!("{}\n[[step]]\ngoal = \"Write it\"\ncheck = {{ gate = \"file_exists\", path = \"done.txt\" }}\n", with_brief("first"));
     reviewed(&project, &saga);
     project.write("sagas/briefed.toml", &saga.replace("brief = \"first\"", "brief = \"second\""));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+}
+
+mod named_agents {
+  use super::*;
+
+  const NAMED: &str = "version = 1\nname = \"Named\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\nagent = \"panel\"\n";
+
+  fn configured(project: &Project, agents: serde_json::Value) {
+    project.write("named.sh", "touch .named\nsh scripts/review\n");
+    project.write("default.sh", "touch .default\nsh scripts/review\n");
+    let config = serde_json::json!({ "saga": { "agent_review": "sh default.sh", "agents": agents } });
+    project.write("tools.config.json", &config.to_string());
+  }
+
+  #[test]
+  fn a_step_naming_an_agent_hands_its_review_to_that_agent() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "panel": "sh named.sh" }));
+    project.write("sagas/named.toml", NAMED);
+    project.saga(&["start", "named"]);
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.root.join(".named").exists() && !project.root.join(".default").exists());
+  }
+
+  #[test]
+  fn a_named_list_reviews_as_a_reviewer_list_does() {
+    let project = Project::new();
+    let approve = "id=$(sed -n 's/^unlock id: //p'); echo \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\"\n";
+    let reject = "id=$(sed -n 's/^unlock id: //p'); echo \"{\\\"verdict\\\": \\\"reject\\\", \\\"id\\\": \\\"$id\\\", \\\"findings\\\": [\\\"src/a.rs:1: one\\\"]}\"\n";
+    project.write("scripts/r1", approve);
+    project.write("scripts/r2", reject);
+    configured(&project, serde_json::json!({ "panel": ["sh scripts/r1", "sh scripts/r2"] }));
+    project.write("sagas/named.toml", NAMED);
+    project.saga(&["start", "named"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(project.saga(&["current"]).text.contains("finding: 1. [2] src/a.rs:1: one (open)"));
+  }
+
+  #[test]
+  fn a_build_step_naming_an_agent_hands_its_build_to_that_agent() {
+    let project = Project::new();
+    project.write("build.sh", "cat > /dev/null\ntouch done.txt\n");
+    configured(&project, serde_json::json!({ "local": "sh build.sh" }));
+    let saga = "version = 1\nname = \"Named\"\n\n[[step]]\ngoal = \"Build\"\ncheck = { gate = \"agent_build\", run = \"test -f done.txt\" }\nagent = \"local\"\n";
+    project.write("sagas/named.toml", saga);
+    project.saga(&["start", "named"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn an_edited_named_agent_script_needs_the_users_accept() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "panel": "sh named.sh" }));
+    project.write("sagas/named.toml", NAMED);
+    project.saga(&["start", "named"]);
+    project.write("named.sh", "sh scripts/review\n");
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("tools.config.json changed since saga start"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_step_naming_an_agent_needs_no_default_reviewer() {
+    let project = Project::new();
+    project.write("named.sh", "sh scripts/review\n");
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agents": { "panel": "sh named.sh" } } }).to_string());
+    project.write("sagas/named.toml", NAMED);
+    project.saga(&["start", "named"]);
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_step_naming_an_unknown_agent_is_refused() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "other": "sh named.sh" }));
+    project.write("sagas/named.toml", NAMED);
+
+    let run = project.saga(&["start", "named"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("names agent panel, which saga.agents in tools.config.json does not name"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_agent_on_a_command_step_is_refused() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "panel": "sh named.sh" }));
+    let saga = "version = 1\nname = \"Named\"\n\n[[step]]\ngoal = \"Pass\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\nagent = \"panel\"\n";
+    project.write("sagas/named.toml", saga);
+
+    let run = project.saga(&["start", "named"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("agent is allowed only on an agent_review or agent_build step"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_build_step_naming_a_list_agent_is_refused() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "panel": ["sh named.sh", "sh default.sh"] }));
+    let saga = "version = 1\nname = \"Named\"\n\n[[step]]\ngoal = \"Build\"\ncheck = { gate = \"agent_build\", run = \"true\" }\nagent = \"panel\"\n";
+    project.write("sagas/named.toml", saga);
+
+    let run = project.saga(&["start", "named"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("names agent panel, a list, which only an agent_review step takes"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_agent_name_of_another_form_is_refused() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "Panel": "sh named.sh" }));
+    project.write("sagas/named.toml", NAMED);
+
+    let run = project.saga(&["start", "named"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agents.Panel is not a name of lowercase letters, digits and dashes"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_empty_agent_list_is_refused() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "panel": [] }));
+    project.write("sagas/named.toml", NAMED);
+
+    let run = project.saga(&["start", "named"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agents.panel must name at least one command"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_changed_agents_map_needs_the_users_accept() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "panel": "sh named.sh" }));
+    project.write("sagas/named.toml", NAMED);
+    project.saga(&["start", "named"]);
+    project.write("other.sh", "sh scripts/review\n");
+    configured(&project, serde_json::json!({ "panel": "sh other.sh" }));
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("tools.config.json changed since saga start"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_edited_agent_on_a_passed_steps_fix_needs_the_users_accept() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "panel": "sh named.sh", "other": "sh default.sh" }));
+    let fix = "version = 1\nname = \"Fix\"\n\n[[step]]\ngoal = \"Fix it\"\ncheck = { gate = \"agent_build\", run = \"true\" }\nagent = \"panel\"\n";
+    project.write("chapters/fix.toml", fix);
+    let saga = "version = 1\nname = \"Named\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\non_dirty = \"fix\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
+    project.write("sagas/named.toml", saga);
+    project.saga(&["start", "named"]);
+    project.review("approve");
+    project.write("chapters/fix.toml", &fix.replace("agent = \"panel\"", "agent = \"other\""));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn an_edited_agent_on_a_passed_step_needs_the_users_accept() {
+    let project = Project::new();
+    configured(&project, serde_json::json!({ "panel": "sh named.sh", "other": "sh default.sh" }));
+    let saga = format!("{}\n[[step]]\ngoal = \"Write it\"\ncheck = {{ gate = \"file_exists\", path = \"done.txt\" }}\n", NAMED);
+    project.write("sagas/named.toml", &saga);
+    project.saga(&["start", "named"]);
+    project.review("approve");
+    project.write("sagas/named.toml", &saga.replace("agent = \"panel\"", "agent = \"other\""));
 
     let run = project.saga(&["current"]);
 

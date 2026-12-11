@@ -58,6 +58,7 @@ pub(crate) fn read_saga(path: &str) -> anyhow::Result<Saga> {
 pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
   let (name, spliced) = splice(path, text, Vec::new())?;
   let kinds = crate::features::kinds()?;
+  let agents = crate::features::agents()?;
   let mut chapter = Vec::new();
   let mut entries = Vec::new();
   for (index, (id, group, kind, milestone, written, chapters)) in spliced.into_iter().enumerate() {
@@ -99,6 +100,20 @@ pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
     });
     chapter.extend(chapters);
   }
+  for (index, step) in chapter.iter().enumerate() {
+    let fixes = step.steps.iter();
+    for named in std::iter::once(step).chain(fixes) {
+      let Some(agent) = &named.agent else { continue };
+      match agents.get(agent) {
+        None => return Err(anyhow::anyhow!("step {} of {} names agent {}, which saga.agents in tools.config.json does not name", index + 1, path, agent)),
+        Some(true) if matches!(named.check, Check::Build { .. }) => {
+          return Err(anyhow::anyhow!("step {} of {} names agent {}, a list, which only an agent_review step takes", index + 1, path, agent));
+        }
+        Some(_) => {}
+      }
+    }
+  }
+
   Ok(Saga { name, chapter, entries })
 }
 
@@ -180,8 +195,8 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
     let holds_text = written.iter().any(|text| text.is_some());
     match (entry.saga, entry.goal, check) {
       (Some(included), None, None) => {
-        if entry.on_dirty.is_some() || entry.brief.is_some() || holds_text {
-          return Err(anyhow::anyhow!("step {} of {} includes a saga, so it takes no on_dirty, brief or next text", number, path));
+        if entry.on_dirty.is_some() || entry.brief.is_some() || entry.agent.is_some() || holds_text {
+          return Err(anyhow::anyhow!("step {} of {} includes a saga, so it takes no on_dirty, brief, agent or next text", number, path));
         }
         let chapters = spliced_chapters(&included, inside.clone())?;
         entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, chapters));
@@ -198,6 +213,10 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
         if let Some(brief) = &entry.brief {
           check_brief(brief, is_agent, path)?;
         }
+        let handed = is_agent || matches!(check, Check::Build { .. });
+        if entry.agent.is_some() && !handed {
+          return Err(anyhow::anyhow!("agent is allowed only on an agent_review or agent_build step, in {}", path));
+        }
         let steps = match entry.on_dirty {
           None => Vec::new(),
           Some(_) if !is_agent => return Err(anyhow::anyhow!("step {} of {} holds on_dirty, which only an agent step takes", number, path)),
@@ -208,8 +227,15 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
           next_review: entry.texts.next_review.or(file.texts.next_review.clone()),
           next_dirty: entry.texts.next_dirty.or(file.texts.next_dirty.clone()),
         };
-        let brief = entry.brief;
-        let chapter = Chapter { goal, check, by_user, steps, texts, brief };
+        let chapter = Chapter {
+          goal,
+          check,
+          by_user,
+          steps,
+          texts,
+          brief: entry.brief,
+          agent: entry.agent,
+        };
         entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, vec![chapter]));
       }
       _ => return Err(anyhow::anyhow!("step {} of {} must hold either saga, or goal and check", number, path)),
@@ -232,7 +258,7 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
     ));
   };
   let texts = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
-  let others = [&entry.id, &entry.label, &entry.kind, &entry.goal, &entry.saga, &entry.on_dirty, &entry.brief];
+  let others = [&entry.id, &entry.label, &entry.kind, &entry.goal, &entry.saga, &entry.on_dirty, &entry.brief, &entry.agent];
   let alone = others.iter().all(|other| other.is_none()) && texts.iter().all(|text| text.is_none()) && entry.check.is_none() && entry.needs.is_none();
   if !alone {
     return Err(anyhow::anyhow!("step {} of {}: a milestone entry holds only its label", number, path));
