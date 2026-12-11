@@ -472,7 +472,7 @@ impl SagaWindow {
     let label = go_to::pill_label(chapters)?;
     let toward = self.pill?;
     let window = cx.entity();
-    let clicked: Clicked = Rc::new(move |_, shown, cx| window.update(cx, |this, cx| this.place_list(true, shown, cx)));
+    let clicked: Clicked = Rc::new(move |_, _, cx| window.update(cx, |this, cx| this.go_to_active(cx)));
     Some(pill::go_to_pill(label, toward, clicked))
   }
 
@@ -853,6 +853,14 @@ impl SagaWindow {
   fn shown_state(&self) -> Option<Project> {
     let tab = self.tabs.tabs.get(self.tabs.shown)?.clone();
     self.states.get(&tab).cloned()
+  }
+
+  // Queues the glide a poll queues when the active step moves, so Ctrl+G and the pill run the automatic scroll's own path.
+  fn go_to_active(&mut self, cx: &mut Context<Self>) {
+    self.select_step(None, cx);
+    self.placing_item = None;
+    self.place = Some(true);
+    cx.notify();
   }
 
   fn place_list(&mut self, smooth: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1345,6 +1353,8 @@ impl SagaWindow {
     }
     let past = self.past_shown(tab, &status.chapters, parse::active_number(status, *complete));
     pane.log.sync(&past, state.agent.as_ref().map_or(&[], |run| run.lines.as_slice()));
+    // New lines glide into view while the view followed the newest line, as the list glides to its active step.
+    pane.log.follow(window);
     let chosen = self.selected.get(tab).copied();
     let none_kept = chosen.filter(|_| state.agent.is_none()).map(sidebar::no_kept_run);
     let entity = cx.entity();
@@ -1432,10 +1442,7 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
         .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
         .on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)))
-        .on_action(cx.listener(|this, _: &GoToActive, window, cx| {
-          this.select_step(None, cx);
-          this.place_list(true, window, cx);
-        }))
+        .on_action(cx.listener(|this, _: &GoToActive, _, cx| this.go_to_active(cx)))
         .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
         .on_action(cx.listener(|this, _: &ToggleIssues, _, cx| this.toggle_issues(cx)))
         .on_action(cx.listener(|this, _: &JumpToLatest, window, _| this.glide_to_latest(window)));
