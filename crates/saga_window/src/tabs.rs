@@ -220,6 +220,11 @@ pub(crate) fn closed(tabs: &SagaTabs, index: usize) -> SagaTabs {
   left
 }
 
+// Whether a saga waits on the user: a held step to sign off, or a drop, accept or Begin request on its header.
+pub(crate) fn waits_on_user(project: &Project) -> bool {
+  project.sign_off.is_some() || !project.rows.is_empty()
+}
+
 pub(crate) fn tab_state(view: Option<&View>) -> TabState {
   match view {
     Some(View::Saga { complete: true, .. }) => TabState::Complete,

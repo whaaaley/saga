@@ -26,6 +26,9 @@ pub(crate) const ATTENTION: u32 = 0x733d2e;
 
 pub(crate) const DING: u32 = 0x25506e;
 
+// A tab whose saga waits on the user pulses toward this dark amber, shown or not, until the user acts.
+pub(crate) const WAITING: u32 = 0x6b5418;
+
 pub(crate) const GREEN: u32 = 0x34d399;
 
 pub(crate) const RED: u32 = 0xf87171;

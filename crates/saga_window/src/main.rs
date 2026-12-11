@@ -936,7 +936,8 @@ impl SagaWindow {
     let pulsing = self.pulses.values().any(|at| at.elapsed() < animation::DING_FADE);
     let dialog_fading = self.dialog_shown.is_some_and(|at| at.elapsed() < animation::DIALOG_FADE);
     let ringing = self.tabs.tabs.iter().any(|tab| notices::rings(&self.notices, tab));
-    switching || fading || pulsing || dialog_fading || ringing || self.tabs.tabs.iter().any(running)
+    let waiting = self.tabs.tabs.iter().any(|tab| self.states.get(tab).is_some_and(tabs::waits_on_user));
+    switching || fading || pulsing || dialog_fading || ringing || waiting || self.tabs.tabs.iter().any(running)
   }
 
   fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -949,7 +950,8 @@ impl SagaWindow {
       };
       let (name, detail) = tabs::saga_tab(&tab.saga, &tab.project, self.watching.len());
       let since_ding = self.dings.get(&tab).map(|at| at.elapsed());
-      tabs.push(Tab { name, detail, state, since_ding });
+      let waiting = self.states.get(&tab).is_some_and(tabs::waits_on_user);
+      tabs.push(Tab { name, detail, state, since_ding, waiting });
     }
     let window = cx.entity();
     let shown_window = window.clone();
