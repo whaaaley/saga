@@ -124,23 +124,36 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<Result<Vec<PathBuf>, String>>()?,
     false => vec![session],
   };
-  let agents: Vec<String> = match listed {
-    true => (1..=reviewers.len()).map(|k| format!("reviewer {}", k)).collect(),
-    false => vec![String::from("reviewer")],
-  };
   let goal = saga.chapter[state.at].goal.clone();
   let place = progress::place_of(&saga, state.at);
   let round = state.rejected + 1;
   let counted = place.clone().map(|(entry, inner)| (entry, inner, round));
-  let log = Log::begin(&name, &agents[0], number, &goal, Some(&ids[0]), context, counted.clone());
-  let launched = launch(&reviewers[0], &sessions[0], &token, &log)?;
+  // Every reviewer starts now, each held until its brief is released, so all of a list review at once.
+  let tokens = match listed {
+    true => reviewers.iter().map(|_| keys::fresh_id()).collect::<Result<Vec<String>, String>>()?,
+    false => vec![token],
+  };
+  let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, listed.then_some(k), number, &goal, &ids[k], context, counted.clone())).collect();
+  let mut launches = Vec::new();
+  for k in 0..reviewers.len() {
+    launches.push(launch(&reviewers[k], &sessions[k], &tokens[k], &logs[k])?);
+  }
   let state = store::with_checkpoint(&name, state)?;
   let attempt_number = state.attempts + 1;
   let attempt_hash = keys::hash_key(&id);
+  let ballot = |k: usize| Ballot {
+    hash: keys::hash_key(&ids[k]),
+    answer: None,
+    runner: gates::process::identity(launches[k].0.id()),
+    token: Some(keys::hash_key(&tokens[k])),
+  };
   let ballots = match listed {
-    true => ids.iter().map(|found| Ballot { hash: keys::hash_key(found), answer: None }).collect(),
+    true => (0..reviewers.len()).map(ballot).collect(),
     false => Vec::new(),
   };
+  for runner in launches.iter().filter_map(|launched| gates::process::identity(launched.0.id())) {
+    runners::record_runner(&name, &runner)?;
+  }
   let attempt = Attempt {
     number: attempt_number,
     gate: Gate::Review,
@@ -153,14 +166,11 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     config,
     started: gates::process::now_millis(),
     supervisor: gates::process::own_identity()?,
-    runner: gates::process::identity(launched.0.id()),
-    token: Some(keys::hash_key(&token)),
+    runner: if listed { None } else { gates::process::identity(launches[0].0.id()) },
+    token: if listed { None } else { Some(keys::hash_key(&tokens[0])) },
     consumed: None,
     ballots,
   };
-  if let Some(runner) = &attempt.runner {
-    runners::record_runner(&name, runner)?;
-  }
   let run = state.run;
   let issued = State {
     attempts: attempt_number,
@@ -184,48 +194,23 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     reviewer: &reviewers[k],
     session: sessions[k].clone(),
     brief: brief(&saga, number, &ids[k], &settled, &fenced),
-    agent: agents[k].clone(),
     number,
     goal: &goal,
     context,
     counted: counted.clone(),
     ballot: if listed { Some(k) } else { None },
+    started: gates::process::now_millis(),
   };
+  let jobs: Vec<Reviewing> = (0..reviewers.len()).map(job).collect();
+  let results: Vec<Result<Ended, String>> = std::thread::scope(|scope| {
+    let running: Vec<_> = jobs.iter().zip(logs).zip(launches).map(|((job, log), launched)| scope.spawn(move || run_reviewer(job, log, launched))).collect();
+    running.into_iter().map(|reviewer| reviewer.join().unwrap_or_else(|_| Err(String::from("a reviewer's run panicked")))).collect()
+  });
   let mut settled_by = None;
-  let mut ended = run_reviewer(&job(0), log, launched)?;
-  for k in 1..reviewers.len() {
-    if matches!(ended, Ended::Settled(_)) {
-      break;
+  for result in results {
+    if let Ended::Settled(receipt) = result? {
+      settled_by = Some(receipt);
     }
-    let token = keys::fresh_id()?;
-    let log = Log::begin(&name, &agents[k], number, &goal, Some(&ids[k]), context, counted.clone());
-    let mut launched = launch(&reviewers[k], &sessions[k], &token, &log)?;
-    // The attempt names this reviewer's runner and token under the lock before it is released, as a follow-up does.
-    let guard = store::lock()?;
-    let runner = gates::process::identity(launched.0.id());
-    let renew = |attempt: &mut Attempt| {
-      attempt.runner = runner;
-      attempt.token = Some(keys::hash_key(&token));
-    };
-    let now = store::read_state(&name).ok().filter(|now| now.run == run);
-    let Some(renamed) = now.and_then(|now| progress::with_attempt(now, &attempt_hash, renew)) else {
-      gates::process::stop_group(launched.0.id());
-      let _ = launched.0.wait();
-      drop(guard);
-      agents::drain(launched.3, OUTPUT_GRACE);
-      log.end("cancelled");
-      ended = Ended::Voted;
-      break;
-    };
-    store::write_state(&name, &renamed)?;
-    if let Some(runner) = gates::process::identity(launched.0.id()) {
-      runners::record_runner(&name, &runner)?;
-    }
-    drop(guard);
-    ended = run_reviewer(&job(k), log, launched)?;
-  }
-  if let Ended::Settled(receipt) = ended {
-    settled_by = Some(receipt);
   }
   let guard = store::lock()?;
   let receipt = match settled_by {
@@ -261,12 +246,21 @@ struct Reviewing<'a> {
   reviewer: &'a str,
   session: PathBuf,
   brief: String,
-  agent: String,
   number: usize,
   goal: &'a str,
   context: Option<&'a str>,
   counted: Option<(String, usize, usize)>,
   ballot: Option<usize>,
+  // When the review began, so REVIEW_TIMEOUT bounds the whole review rather than each reviewer.
+  started: u64,
+}
+
+// A reviewer's run log: its own part log when it is reviewer `k` of a list, else the saga's log.
+fn run_log(name: &str, k: Option<usize>, number: usize, goal: &str, id: &str, context: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
+  match k {
+    Some(k) => Log::begin_part(name, k + 1, number, goal, Some(id), context, counted),
+    None => Log::begin(name, "reviewer", number, goal, Some(id), context, counted),
+  }
 }
 
 // How one reviewer's run ended: the attempt settled, or its answer recorded on its ballot.
@@ -287,7 +281,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> Result<End
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(&[RELEASE, job.brief.as_bytes()].concat());
   }
-  let started = gates::process::now_millis();
+  let started = job.started;
   let ended = loop {
     let exited = exited_at.is_none() && gates::process::exited_unreaped(child.id());
     let Ok(now) = store::read_state(job.name) else { return Err(String::from("the result was lost to a restart")) };
@@ -320,7 +314,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> Result<End
         answered = false;
         agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
         log.end("no verdict");
-        log = Log::begin(job.name, &job.agent, job.number, job.goal, Some(&job.id), job.context, job.counted.clone());
+        log = run_log(job.name, job.ballot, job.number, job.goal, &job.id, job.context, job.counted.clone());
         let token = keys::fresh_id()?;
         (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &token, &log)?;
         // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
@@ -329,8 +323,17 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> Result<End
         let now = store::read_state(job.name).ok().filter(|now| now.run == job.run);
         let runner = gates::process::identity(child.id());
         let renew = |attempt: &mut Attempt| {
-          attempt.runner = runner;
-          attempt.token = Some(keys::hash_key(&token));
+          let hash = Some(keys::hash_key(&token));
+          match job.ballot.and_then(|k| attempt.ballots.get_mut(k)) {
+            Some(ballot) => {
+              ballot.runner = runner;
+              ballot.token = hash;
+            }
+            None => {
+              attempt.runner = runner;
+              attempt.token = hash;
+            }
+          }
         };
         let Some(renamed) = now.and_then(|now| progress::with_attempt(now, &job.attempt_hash, renew)) else {
           // The run or its attempt moved on meanwhile, so the follow-up never starts on work it was not briefed on.
