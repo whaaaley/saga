@@ -58,8 +58,8 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
 }
 
 // `indent` insets the row's content past the inset, so its highlight still spans the list.
-pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, columns: Columns) -> AnyElement {
-  let line = step_line(chapter, None, indent, columns);
+pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, pulsing: bool, columns: Columns) -> AnyElement {
+  let line = step_line(chapter, None, indent, pulsing, columns);
   if !selected {
     return line;
   }
@@ -73,10 +73,11 @@ pub(crate) fn ran(chapter: &ChapterLine) -> bool {
 
 // A step's row as the band shows it: the list's own row, its chapter column naming the band's row instead.
 pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns) -> AnyElement {
-  step_line(chapter, Some(label), 0., columns)
+  step_line(chapter, Some(label), 0., false, columns)
 }
 
-fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, columns: Columns) -> AnyElement {
+// A step row's number and goal colors by its state.
+fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
   let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
   // A rejected step and a drop request name their state in the line under them, so the row itself stays plain.
   let explained = chapter.steps.iter().any(|step| matches!(step.label, StepLabel::Rejected | StepLabel::Asked));
@@ -90,6 +91,15 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, colum
     Label::Blocked => (locked(), locked()),
     Label::Dropped => (rgb(TEXT).into(), rgb(TEXT).into()),
   };
+  // A pulsing row's number reads in the text color on the pulse's blue, whatever its state.
+  if pulsing {
+    return (rgb(TEXT).into(), goal);
+  }
+  (number, goal)
+}
+
+fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsing: bool, columns: Columns) -> AnyElement {
+  let (number, goal) = tones(chapter, pulsing);
   let mut text = div().flex_1().min_w(px(0.)).text_color(goal).child(chapter.goal.clone());
   if chapter.label == Label::Active {
     text = text.font_weight(FontWeight::SEMIBOLD);
@@ -302,7 +312,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
       let (number, ran, pick) = (chapter.number, ran(chapter), pick.clone());
       div()
         .id(("step", number))
-        .child(self::row(chapter, indent, selected == Some(number), columns))
+        .child(self::row(chapter, indent, selected == Some(number), pulses.contains_key(&number), columns))
         .on_click(move |_, window, cx| pick(number, ran, window, cx))
         .into_any_element()
     }
@@ -351,6 +361,15 @@ mod tests {
   use gpui::{AppContext, Bounds, Context, Pixels, Render, Window, canvas, point, size};
   use std::cell::RefCell;
   use std::rc::Rc;
+
+  #[test]
+  fn a_pulsing_rows_number_draws_white_while_its_goal_keeps_its_states_color() {
+    let chapter = crate::list_rows::tests::chapter(1, Label::Passed, 0);
+
+    let drawn = (tones(&chapter, true), tones(&chapter, false).0);
+
+    assert_eq!(drawn, ((rgb(TEXT).into(), rgb(GREEN).into()), rgb(GREEN).into()));
+  }
 
   #[test]
   fn a_milestone_rule_is_twice_a_chapter_s_in_the_milestone_s_color() {
