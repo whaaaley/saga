@@ -13,8 +13,8 @@ pub enum Piece {
 pub enum Row {
   // A hunk header, `@@ -<old>[,<count>] +<new>[,<count>] @@` and any text after it, as printed.
   Hunk(String),
-  // A line under a hunk header, its sign taken off its text.
-  Line(Kind, String),
+  // A line under a hunk header, its sign taken off its text, and its code's colored spans, none when its language is unknown.
+  Line(Kind, String, Option<Vec<super::highlight::Span>>),
   // A `\ No newline at end of file` line, as printed, drawn with no sign.
   NoNewline(String),
 }
@@ -37,9 +37,10 @@ pub fn split(lines: &[String]) -> Vec<Piece> {
   let mut pieces = Vec::new();
   let mut prose: Vec<String> = Vec::new();
   let mut at = 0;
+  let highlighted = super::highlight::log_spans(lines);
   while at < lines.len() {
     let start = headers_end(lines, at).unwrap_or(at);
-    match hunks(lines, start) {
+    match hunks(lines, start, &highlighted) {
       Some((rows, end)) => {
         if !prose.is_empty() {
           pieces.push(Piece::Prose(std::mem::take(&mut prose)));
@@ -95,7 +96,7 @@ fn metadata(line: &str) -> bool {
 }
 
 // The old and new counts of a hunk header, none when the line is not one.
-fn header(line: &str) -> Option<(usize, usize)> {
+pub fn header(line: &str) -> Option<(usize, usize)> {
   let rest = line.strip_prefix("@@ -")?;
   let (ranges, _) = rest.split_once(" @@")?;
   let (old, new) = ranges.split_once(" +")?;
@@ -113,7 +114,8 @@ fn count(range: &str) -> Option<usize> {
 }
 
 // The rows of the hunks starting at `at` and the line after them, none when no hunk header parses there.
-fn hunks(lines: &[String], at: usize) -> Option<(Vec<Row>, usize)> {
+// `highlighted` holds each line's code spans, as `log_spans` reads them, in step with `lines`.
+fn hunks(lines: &[String], at: usize, highlighted: &[Option<Vec<super::highlight::Span>>]) -> Option<(Vec<Row>, usize)> {
   let mut rows = Vec::new();
   let mut at = at;
   while let Some((mut old, mut new)) = lines.get(at).and_then(|line| header(line)) {
@@ -139,7 +141,7 @@ fn hunks(lines: &[String], at: usize) -> Option<(Vec<Row>, usize)> {
       if kind != Kind::Removed {
         new -= 1;
       }
-      rows.push(Row::Line(kind, String::from(text)));
+      rows.push(Row::Line(kind, String::from(text), highlighted[at].clone()));
       at += 1;
     }
   }

@@ -65,6 +65,7 @@ mod components {
   pub mod diff_block;
   pub mod fade;
   pub mod header;
+  pub mod highlight;
   pub mod issues_sidebar;
   pub mod message;
   pub mod pill;
@@ -148,7 +149,7 @@ struct SagaWindow {
   // The earlier step each tab's sidebar shows the kept runs of, in place of the run in progress.
   selected: HashMap<SagaTab, usize>,
   // Each tab's earlier steps' runs as read, for the run they were read in, empty while a read is under way or found none.
-  past_runs: HashMap<SagaTab, (u64, HashMap<usize, String>)>,
+  past_runs: HashMap<SagaTab, (u64, HashMap<usize, Option<agent_sidebar::Prepared>>)>,
   // Whether placement has revealed its target and waits a frame for the list to measure it.
   revealing: bool,
   band: Scroll,
@@ -806,15 +807,15 @@ impl SagaWindow {
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
     cx.spawn(async move |this, cx| {
-      let read = cx.background_executor().spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command)) }).await;
+      let read = cx.background_executor().spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command), false) }).await;
       let _ = this.update(cx, |this, cx| {
         if this.selected.get(&tab).copied() != step {
           return;
         }
         let Some(state) = this.states.get_mut(&tab) else { return };
         match read {
-          Ok(printed) => {
-            state.agent = if state.sidebar_off { None } else { agent_output::parse(&printed) };
+          Ok(read) => {
+            state.agent = if state.sidebar_off { None } else { read.prepared };
             state.agent_failure = None;
           }
           Err(problem) => state.agent_failure = Some(problem),
@@ -845,17 +846,17 @@ impl SagaWindow {
       *kept = (run, HashMap::new());
     }
     for step in sidebar::unread(&past, &kept.1) {
-      kept.1.insert(step, String::new());
+      kept.1.insert(step, None);
       let command = sidebar::agent_command(&tab.saga, Some(step));
       let (sagas, project, tab) = (self.sagas.clone(), tab.project.clone(), tab.clone());
       cx.spawn(async move |this, cx| {
-        let read = cx.background_executor().spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command)) }).await;
+        let read = cx.background_executor().spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command), true) }).await;
         let _ = this.update(cx, |this, cx| {
-          let Ok(printed) = read else { return };
+          let Ok(read) = read else { return };
           if let Some((kept_run, kept)) = this.past_runs.get_mut(&tab)
             && *kept_run == run
           {
-            kept.insert(step, printed);
+            kept.insert(step, read.prepared);
             cx.notify();
           }
         });
@@ -866,12 +867,12 @@ impl SagaWindow {
 
   // The shown tab's earlier steps' runs the sidebar draws above the run in progress, oldest first, none while a step is
   // selected.
-  fn past_shown(&self, tab: &SagaTab, chapters: &[ChapterLine], active: usize) -> Vec<agent_output::AgentRun> {
+  fn past_shown(&self, tab: &SagaTab, chapters: &[ChapterLine], active: usize) -> Vec<&agent_sidebar::Prepared> {
     if self.selected.contains_key(tab) {
       return Vec::new();
     }
     let Some((_, kept)) = self.past_runs.get(tab) else { return Vec::new() };
-    sidebar::past_steps(chapters, active).iter().filter_map(|step| kept.get(step)).filter_map(|printed| agent_output::parse(printed)).collect()
+    sidebar::past_steps(chapters, active).iter().filter_map(|step| kept.get(step).and_then(Option::as_ref)).collect()
   }
 
   fn shown_state(&self) -> Option<Project> {
@@ -1422,7 +1423,7 @@ impl SagaWindow {
     let band = band::band_view(band, &self.band, columns, &key);
     // Raw mode keeps the header and swaps the list and band for what the agent reads.
     if self.raw {
-      let output = self.shown_state().and_then(|shown| shown.agent).map(|run| run.printed).unwrap_or_default();
+      let output = self.shown_state().and_then(|shown| shown.agent).map(|agent| agent.run.printed).unwrap_or_default();
       let said = current.as_ref().map_or_else(|| String::from("complete"), |current| current.printed.clone());
       let following = raw_view::at_foot(f32::from(self.raw_scroll.offset().y), f32::from(self.raw_scroll.max_offset().y));
       if following {
@@ -1454,7 +1455,7 @@ impl SagaWindow {
       return None;
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
-    let time = state.agent.as_ref().map(|run| {
+    let time = state.agent.as_ref().map(|agent| &agent.run).map(|run| {
       let seconds = agent_output::seconds_since(run, now);
       agent_output::top_bar_time(run, seconds, &parse::ago(seconds))
     });
@@ -1463,7 +1464,7 @@ impl SagaWindow {
       *pane = AgentPane { tab: Some(tab.clone()), ..AgentPane::new() };
     }
     let past = self.past_shown(tab, &status.chapters, parse::active_number(status, *complete));
-    pane.log.sync(&past, state.agent.as_ref().map_or(&[], |run| run.lines.as_slice()));
+    pane.log.sync(&past, state.agent.as_ref());
     // New lines glide into view while the view followed the newest line, as the list glides to its active step.
     pane.log.follow(window);
     let chosen = self.selected.get(tab).copied();
@@ -1474,7 +1475,7 @@ impl SagaWindow {
     let said = none_kept.clone().unwrap_or_else(|| String::from(agent_output::NO_AGENT_YET));
     let empty_width = agent_output::balanced_width(&said, agent_output::empty_text_width(width), &|text| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL));
     let input = SidebarInput {
-      run: state.agent.as_ref(),
+      run: state.agent.as_ref().map(|agent| &agent.run),
       failure: state.agent_failure.as_deref(),
       width,
       time,
@@ -1934,9 +1935,9 @@ impl SagaWindow {
       let agent = waiting.agent.filter(|_| sidebar::read_applies(waiting.agent_step, self.selected.get(&tab).copied()));
       // A failed read keeps the lines last read, showing why above them.
       match agent {
-        Some(Ok(printed)) => {
-          state.sidebar_off = sidebar::turned_off(&printed);
-          state.agent = if state.sidebar_off { None } else { agent_output::parse(&printed) };
+        Some(Ok(read)) => {
+          state.sidebar_off = sidebar::turned_off(&read.printed);
+          state.agent = if state.sidebar_off { None } else { read.prepared };
           state.agent_failure = None;
         }
         Some(Err(problem)) => state.agent_failure = Some(problem),

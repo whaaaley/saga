@@ -269,17 +269,11 @@ fn an_ended_round_takes_its_end_outcome_and_summed_tokens_and_a_running_one_has_
 fn consecutive_commands_join_into_one_band_each_with_its_further_lines_and_exit() {
   let rounds = agent_output::rounds(&two_rounds());
 
-  let commands = vec![
-    agent_output::Command {
-      lines: vec![String::from("rg -n"), String::from("foo src")],
-      exit: None,
-    },
-    agent_output::Command {
-      lines: vec![String::from("cargo test")],
-      exit: Some(101),
-    },
-  ];
-  assert_eq!(rounds[0].items[1], agent_output::Item::Commands(commands));
+  let agent_output::Item::Commands(commands) = &rounds[0].items[1] else { panic!("the second item is a command band") };
+  let shown: Vec<(Vec<String>, Option<i32>)> = commands.iter().map(|command| (command.lines.clone(), command.exit)).collect();
+
+  let expected = vec![(vec![String::from("rg -n"), String::from("foo src")], None), (vec![String::from("cargo test")], Some(101))];
+  assert_eq!(shown, expected);
 }
 
 #[test]
@@ -745,6 +739,10 @@ fn saga_window_forwards_through_the_running_window_and_exits_0() {
 #[path = "../src/components/diff.rs"]
 mod diff;
 
+#[path = "../src/components/highlight.rs"]
+#[allow(dead_code)]
+mod highlight;
+
 use diff::{Kind, Piece, Row};
 
 fn lines(text: &str) -> Vec<String> {
@@ -755,16 +753,31 @@ fn prose(text: &str) -> Piece {
   Piece::Prose(lines(text))
 }
 
+// The pieces with every line's highlighting left off, so a test of where a diff starts and ends reads its rows alone.
+fn plain(pieces: Vec<Piece>) -> Vec<Piece> {
+  let unhighlighted = |row: Row| match row {
+    Row::Line(kind, text, _) => Row::Line(kind, text, None),
+    row => row,
+  };
+  pieces
+    .into_iter()
+    .map(|piece| match piece {
+      Piece::Diff(rows) => Piece::Diff(rows.into_iter().map(unhighlighted).collect()),
+      piece => piece,
+    })
+    .collect()
+}
+
 fn added(text: &str) -> Row {
-  Row::Line(Kind::Added, String::from(text))
+  Row::Line(Kind::Added, String::from(text), None)
 }
 
 fn removed(text: &str) -> Row {
-  Row::Line(Kind::Removed, String::from(text))
+  Row::Line(Kind::Removed, String::from(text), None)
 }
 
 fn context(text: &str) -> Row {
-  Row::Line(Kind::Context, String::from(text))
+  Row::Line(Kind::Context, String::from(text), None)
 }
 
 fn hunk(text: &str) -> Row {
@@ -775,7 +788,7 @@ fn hunk(text: &str) -> Row {
 fn a_git_diff_drops_its_file_headers_and_keeps_its_hunks() {
   let text = "Edit src/a.rs\ndiff --git a/src/a.rs b/src/a.rs\nindex 1234567..89abcde 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@ fn main\n keep\n-old\n+new\nDone.";
 
-  let pieces = diff::split(&lines(text));
+  let pieces = plain(diff::split(&lines(text)));
 
   assert_eq!(
     pieces,
@@ -787,7 +800,7 @@ fn a_git_diff_drops_its_file_headers_and_keeps_its_hunks() {
 fn prose_after_a_git_diff_line_stays_prose_before_a_later_hunk() {
   let text = "diff --git a/src/a.rs b/src/a.rs\nImportant explanation\n@@ -1 +1 @@\n-old\n+new";
 
-  let pieces = diff::split(&lines(text));
+  let pieces = plain(diff::split(&lines(text)));
 
   assert_eq!(
     pieces,
@@ -802,7 +815,7 @@ fn prose_after_a_git_diff_line_stays_prose_before_a_later_hunk() {
 fn a_plain_diff_u_header_with_timestamps_starts_a_diff() {
   let text = "--- src/a.rs\t2026-12-08 09:00\n+++ src/a.rs\t2026-12-08 10:00\n@@ -1 +1 @@\n-a != b\n+a == b";
 
-  let pieces = diff::split(&lines(text));
+  let pieces = plain(diff::split(&lines(text)));
 
   assert_eq!(pieces, vec![Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("a != b"), added("a == b")])]);
 }
@@ -811,7 +824,7 @@ fn a_plain_diff_u_header_with_timestamps_starts_a_diff() {
 fn a_bare_hunk_under_an_edit_line_is_a_diff() {
   let text = "Edit src/a.rs\n@@ -3,1 +3,2 @@\n x\n+y";
 
-  let pieces = diff::split(&lines(text));
+  let pieces = plain(diff::split(&lines(text)));
 
   assert_eq!(pieces, vec![prose("Edit src/a.rs"), Piece::Diff(vec![hunk("@@ -3,1 +3,2 @@"), context("x"), added("y")])]);
 }
@@ -820,7 +833,7 @@ fn a_bare_hunk_under_an_edit_line_is_a_diff() {
 fn a_counted_hunk_ends_after_its_count_and_the_rest_is_prose() {
   let text = "@@ -1,1 +1,1 @@\n-a\n+b\n- not part of it\nprose";
 
-  let pieces = diff::split(&lines(text));
+  let pieces = plain(diff::split(&lines(text)));
 
   assert_eq!(pieces, vec![Piece::Diff(vec![hunk("@@ -1,1 +1,1 @@"), removed("a"), added("b")]), prose("- not part of it\nprose")]);
 }
@@ -829,7 +842,7 @@ fn a_counted_hunk_ends_after_its_count_and_the_rest_is_prose() {
 fn a_no_newline_line_after_the_count_still_belongs_to_the_hunk() {
   let text = "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file\nafter";
 
-  let pieces = diff::split(&lines(text));
+  let pieces = plain(diff::split(&lines(text)));
 
   assert_eq!(
     pieces,
@@ -841,7 +854,7 @@ fn a_no_newline_line_after_the_count_still_belongs_to_the_hunk() {
 fn two_hunks_run_in_one_block() {
   let text = "@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d";
 
-  let pieces = diff::split(&lines(text));
+  let pieces = plain(diff::split(&lines(text)));
 
   assert_eq!(pieces, vec![Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("a"), added("b"), hunk("@@ -9 +9 @@"), removed("c"), added("d")])]);
 }

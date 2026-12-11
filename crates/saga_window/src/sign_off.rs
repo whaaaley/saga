@@ -98,7 +98,7 @@ pub(crate) struct SignOffs {
   pub(crate) target: Option<SignOff>,
   pub(crate) rows: Vec<(usize, SignOff)>,
   // The saga's agent log as `--agent-output` printed it, or the first line of its stderr, read with the same poll.
-  pub(crate) agent: Option<Result<String, String>>,
+  pub(crate) agent: Option<Result<crate::tabs::AgentRead, String>>,
   // The step whose kept runs that read asked for, none for the run in progress.
   pub(crate) agent_step: Option<usize>,
 }

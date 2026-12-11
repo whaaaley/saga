@@ -9,6 +9,7 @@ use crate::components::diff::{Piece, Row};
 use crate::components::diff_block;
 use crate::components::fade;
 use crate::components::fade::Fill;
+use crate::components::highlight;
 use crate::components::scroll::Scroll;
 use crate::components::scroll_fade::scroll_fade;
 use crate::components::section_heading;
@@ -151,7 +152,12 @@ impl Log {
 fn commands_band(commands: &[Command]) -> AnyElement {
   let rows = commands.iter().map(|command| {
     let lines = div().flex_1().min_w(px(0.)).flex().flex_col();
-    let lines = lines.children(command.lines.iter().map(|line| fade::trailing(line.clone(), Fill { background: rgb(BAND), hovered: None })));
+    let fill = || Fill { background: rgb(BAND), hovered: None };
+    let shown = command.lines.iter().enumerate().map(|(at, line)| match at {
+      0 => fade::trailing(highlight::styled(line.clone(), &command.spans), fill()),
+      _ => fade::trailing(line.clone(), fill()),
+    });
+    let lines = lines.children(shown);
     let exit = command.exit.map(|code| div().flex_none().text_color(rgb(RED)).child(format!("exit {}", code)));
     div().flex().items_start().py_1().child(div().flex_none().pr_2().text_color(rgb(MUTED)).child("$")).child(lines).children(exit)
   });
@@ -227,7 +233,12 @@ fn round_view(round: Round, into: &mut Log) {
         agent_text(std::mem::take(&mut text), into);
         for command in commands {
           let (run, printed) = command.lines.split_at(command.lines.len().min(1));
-          into.push(Entry::Commands(vec![Command { lines: run.to_vec(), exit: command.exit }]));
+          let shown = Command {
+            lines: run.to_vec(),
+            exit: command.exit,
+            spans: command.spans.clone(),
+          };
+          into.push(Entry::Commands(vec![shown]));
           into.text(printed.to_vec(), false);
         }
       }
@@ -252,26 +263,62 @@ pub(crate) fn entries(lines: &[String]) -> Vec<Entry> {
   log.entries
 }
 
+// A run read off the window's thread with the entries the sidebar draws for it, so the window's thread only lays them
+// out.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Prepared {
+  pub(crate) run: AgentRun,
+  pub(crate) entries: std::sync::Arc<Vec<Entry>>,
+}
+
+impl Prepared {
+  fn new(run: AgentRun, entries: Vec<Entry>) -> Prepared {
+    Prepared { run, entries: std::sync::Arc::new(entries) }
+  }
+}
+
+// The run a read printed, with its entries, as the live run, or as an earlier step's run when `past`.
+pub(crate) fn prepare(printed: &str, past: bool) -> Option<Prepared> {
+  let run = agent_output::parse(printed)?;
+  let entries = if past { run_entries(&run) } else { self::entries(&run.lines) };
+  Some(Prepared::new(run, entries))
+}
+
 // How strongly an earlier step's run draws, dimmed so the live run reads at full strength below it.
 pub(crate) const PAST_RUN_OPACITY: f32 = 0.45;
 
-// The earlier steps' runs as the log's first entries, oldest first, dimmed, each round naming its step on its row.
-pub(crate) fn past_entries(past: &[AgentRun]) -> Vec<Entry> {
-  let mut found = Vec::new();
+// One earlier step's run as the entries it draws, dimmed, each round naming its step on its row.
+fn run_entries(run: &AgentRun) -> Vec<Entry> {
+  let mut log = Log::default();
+  for mut round in agent_output::rounds(&run.lines) {
+    round.step = Some(run.step);
+    round_view(round, &mut log);
+  }
+  log.entries.into_iter().map(|entry| Entry::Faded(Box::new(entry))).collect()
+}
+
+// The earlier steps' prepared runs as the log's first entries, oldest first, each run under another opening with the gap
+// a later round takes, so the runs read apart.
+fn stacked(past: &[&Prepared]) -> Vec<Entry> {
+  let mut found: Vec<Entry> = Vec::new();
   for run in past {
-    let mut log = Log::default();
-    for mut round in agent_output::rounds(&run.lines) {
-      round.step = Some(run.step);
-      round_view(round, &mut log);
-    }
-    // A run under another opens with the gap a later round takes, so the runs read apart.
     let under = !found.is_empty();
-    found.extend(log.entries.into_iter().map(|entry| match entry {
-      Entry::Round(round, spaced) => Entry::Faded(Box::new(Entry::Round(round, spaced || under))),
-      entry => Entry::Faded(Box::new(entry)),
+    found.extend(run.entries.iter().cloned().map(|entry| match entry {
+      Entry::Faded(inner) => match *inner {
+        Entry::Round(round, spaced) => Entry::Faded(Box::new(Entry::Round(round, spaced || under))),
+        inner => Entry::Faded(Box::new(inner)),
+      },
+      entry => entry,
     }));
   }
   found
+}
+
+// The earlier steps' runs as the log's first entries, oldest first, dimmed, each round naming its step on its row.
+#[cfg(test)]
+pub(crate) fn past_entries(past: &[AgentRun]) -> Vec<Entry> {
+  let prepared: Vec<Prepared> = past.iter().map(|run| Prepared::new(run.clone(), run_entries(run))).collect();
+  stacked(&prepared.iter().collect::<Vec<_>>())
 }
 
 // One entry drawn in the log's mono text, which each entry carries itself since the list lays it out apart.
@@ -326,8 +373,9 @@ impl SidebarLog {
   }
 
   // Takes the earlier steps' runs to draw above the lines a read printed, laying out again only what changed.
-  pub(crate) fn sync(&mut self, past: &[AgentRun], lines: &[String]) {
-    let steps: Vec<usize> = past.iter().map(|run| run.step).collect();
+  pub(crate) fn sync(&mut self, past: &[&Prepared], live: Option<&Prepared>) {
+    let steps: Vec<usize> = past.iter().map(|run| run.run.step).collect();
+    let lines = live.map_or(&[][..], |run| run.run.lines.as_slice());
     if lines == self.lines.as_slice() && steps == self.past {
       return;
     }
@@ -338,8 +386,8 @@ impl SidebarLog {
       self.scroll.jump(self.scroll.scrolled().min(self.scroll.overflow()) - 0.5);
       self.state.logical_scroll_top()
     });
-    let mut entries = past_entries(past);
-    let mut live = self::entries(lines);
+    let mut entries = stacked(past);
+    let mut live = live.map_or_else(Vec::new, |run| run.entries.as_ref().clone());
     // Rounds count from 1 in each run, so the live run's first round under earlier runs is spaced as a later round is.
     if let Some(Entry::Round(_, spaced)) = live.first_mut() {
       *spaced |= !entries.is_empty();
@@ -480,7 +528,7 @@ mod tests {
     let lines: Vec<String> = ["run: started 3 reviewer", "Looks right."].map(String::from).to_vec();
     let mut log = SidebarLog::new();
 
-    log.sync(&[past], &lines);
+    log.sync(&[&earlier(past)], Some(&live(&lines)));
 
     let spaced: Vec<bool> = log.entries.iter().filter_map(|entry| if let Entry::Round(_, spaced) = entry { Some(*spaced) } else { None }).collect();
     assert_eq!(spaced, vec![true]);
@@ -556,14 +604,14 @@ mod tests {
     let mut more = lines.clone();
     more.push(String::from("then more"));
     let mut log = SidebarLog::new();
-    log.sync(&[], &lines);
+    log.sync(&[], Some(&live(&lines)));
     let first = log.entries.clone();
 
-    log.sync(&[], &lines);
+    log.sync(&[], Some(&live(&lines)));
     let same = log.entries.clone();
-    log.sync(&[], &more);
+    log.sync(&[], Some(&live(&more)));
     let changed = log.entries.clone();
-    log.sync(&[], &more);
+    log.sync(&[], Some(&live(&more)));
 
     assert!(Rc::ptr_eq(&first, &same));
     assert_eq!(*changed, entries(&more));
@@ -576,7 +624,7 @@ mod tests {
     let mut lines: Vec<String> = ["reviewer step 3: Review", "run: started 1 reviewer"].map(String::from).to_vec();
     lines.extend((0..2_000).map(|line| format!("line {}", line)));
     let mut log = SidebarLog::new();
-    log.sync(&[], &lines);
+    log.sync(&[], Some(&live(&lines)));
     let total = log.entries.len();
     let drawn = Rc::new(RefCell::new(0usize));
     struct Shown(Rc<RefCell<SidebarLog>>, Rc<RefCell<usize>>);
@@ -626,11 +674,11 @@ mod tests {
   fn lines_arriving_at_the_foot_glide_into_view_rather_than_jump(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let log = Rc::new(RefCell::new(SidebarLog::new()));
-    log.borrow_mut().sync(&[], &numbered(200));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_following(cx, &log);
     draw_following(cx, &log);
 
-    log.borrow_mut().sync(&[], &numbered(260));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
     draw_following(cx, &log);
     let first_frame = log.borrow().scroll.scrolled();
     let last_old = log.borrow().scroll.item(202).map(|bounds| f32::from(bounds.bottom()));
@@ -653,10 +701,10 @@ mod tests {
   fn a_log_at_its_foot_follows_the_newest_line(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let log = Rc::new(RefCell::new(SidebarLog::new()));
-    log.borrow_mut().sync(&[], &numbered(200));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_log(cx, &log);
 
-    log.borrow_mut().sync(&[], &numbered(260));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
     for _ in 0..3 {
       draw_following(cx, &log);
     }
@@ -669,7 +717,7 @@ mod tests {
   fn a_log_scrolled_up_is_not_at_its_latest_line_and_one_at_its_foot_is(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let log = Rc::new(RefCell::new(SidebarLog::new()));
-    log.borrow_mut().sync(&[], &numbered(200));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_log(cx, &log);
     let at_foot = log.borrow().at_latest();
     log.borrow().scroll.jump(360.);
@@ -682,7 +730,7 @@ mod tests {
   fn moving_to_latest_returns_to_the_newest_line_and_follows_new_ones(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let log = Rc::new(RefCell::new(SidebarLog::new()));
-    log.borrow_mut().sync(&[], &numbered(200));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_log(cx, &log);
     log.borrow().scroll.jump(360.);
     draw_log(cx, &log);
@@ -691,7 +739,7 @@ mod tests {
     log.borrow().scroll.jump(latest);
     draw_log(cx, &log);
     let returned = log.borrow().at_latest();
-    log.borrow_mut().sync(&[], &numbered(260));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
     for _ in 0..3 {
       draw_following(cx, &log);
     }
@@ -704,15 +752,89 @@ mod tests {
   fn a_log_scrolled_up_holds_its_place_as_lines_arrive(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let log = Rc::new(RefCell::new(SidebarLog::new()));
-    log.borrow_mut().sync(&[], &numbered(200));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_log(cx, &log);
     log.borrow().scroll.jump(360.);
     draw_log(cx, &log);
     let held = log.borrow().state.logical_scroll_top().item_ix;
 
-    log.borrow_mut().sync(&[], &numbered(260));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
     draw_log(cx, &log);
 
     assert_eq!(log.borrow().state.logical_scroll_top().item_ix, held);
+  }
+
+  #[test]
+  fn a_prepared_run_highlights_its_command_and_its_rust_diff_while_an_unknown_diff_stays_plain() {
+    let log = [
+      "builder step 3: Build",
+      "run: started 1 builder",
+      r#"tool: cargo test 2>&1 | tail "-3""#,
+      "Edit src/a.rs",
+      "@@ -1,1 +1,1 @@",
+      "+let x = 2;",
+      "Edit NOTES",
+      "@@ -1,1 +1,1 @@",
+      "+new",
+    ]
+    .map(String::from)
+    .to_vec();
+
+    let found = entries(&log);
+    let command = found.iter().find_map(|entry| match entry {
+      Entry::Commands(commands) => commands.first().map(|command| !command.spans.is_empty()),
+      _ => None,
+    });
+    let diffs: Vec<bool> = found
+      .iter()
+      .filter_map(|entry| match entry {
+        Entry::Diff(rows) => Some(rows.iter().any(|row| matches!(row, Row::Line(_, _, Some(_))))),
+        _ => None,
+      })
+      .collect();
+
+    assert_eq!((command, diffs), (Some(true), vec![true, false]));
+  }
+
+  // The live run a sidebar test feeds the log, its lines prepared as a read prepares them.
+  fn live(lines: &[String]) -> Prepared {
+    let run = AgentRun {
+      agent: String::from("builder"),
+      step: 1,
+      goal: String::new(),
+      running: true,
+      started: 0,
+      ended: None,
+      outcome: None,
+      lines: lines.to_vec(),
+      printed: String::new(),
+    };
+    Prepared::new(run, entries(lines))
+  }
+
+  // An earlier step's run prepared as a read of it prepares it.
+  fn earlier(run: AgentRun) -> Prepared {
+    let drawn = run_entries(&run);
+    Prepared::new(run, drawn)
+  }
+
+  #[test]
+  fn a_prepared_live_run_holds_the_entries_its_lines_draw() {
+    let printed = "builder step 3: Build\nrunning 1\nrun: started 1 builder\nEdit src/a.rs\n@@ -1 +1 @@\n+let x = 2;\n";
+
+    let prepared = prepare(printed, false).map(|run| (run.run.step, run.entries.as_ref().clone()));
+    let expected = agent_output::parse(printed).map(|run| (run.step, entries(&run.lines)));
+
+    assert_eq!(prepared, expected);
+  }
+
+  #[test]
+  fn a_prepared_past_run_holds_the_faded_entries_it_draws_above_the_live_run() {
+    let printed = "check step 4: Check\nended 1 2 check passed\nrun: started 1 check\nrun: ended 2 check passed\n";
+
+    let prepared = prepare(printed, true).map(|run| run.entries.as_ref().clone());
+    let expected = agent_output::parse(printed).map(|run| past_entries(&[run]));
+
+    assert_eq!(prepared, expected);
   }
 }
