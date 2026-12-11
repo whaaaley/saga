@@ -15050,83 +15050,180 @@ mod the_press_stream {
 
   const ACTED: &str = "1\tparity\tp-1\taccept\tKeep the header\taccept\tacted";
 
-  fn finished(mut child: Child) -> Run {
-    for _ in 0..200 {
-      if child.try_wait().unwrap().is_some() {
-        return Run::from(child.wait_with_output().unwrap());
-      }
-      std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    child.kill().unwrap();
-    panic!("saga wait did not exit after the press");
+  // A sign-off, then a command step the agent acts on once the user accepts.
+  const SIGNED: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
+
+  // A command step the agent acts on from the start.
+  const WORKED: &str = "version = 1\nname = \"Work\"\n\n[[step]]\nid = \"write\"\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n\n[[step]]\nid = \"then\"\ngoal = \"Then this\"\ncheck = { gate = \"file_exists\", path = \"later.txt\" }\n";
+
+  // A wait past its ready line, its further output gathered as it arrives.
+  struct Waiting {
+    child: Child,
+    rest: std::sync::mpsc::Receiver<String>,
   }
 
-  // Waits for the ready line, so a press appended after it lands past the wait's starting point.
-  fn ready(child: &mut Child) {
+  // Spawns a wait and waits for its ready line, so a change made after it lands past the wait's starting point.
+  fn waiting(mut child: Child) -> Waiting {
     use std::io::BufRead;
     let stdout = child.stdout.take().unwrap();
-    let (send, receive) = std::sync::mpsc::channel();
+    let (send_line, receive_line) = std::sync::mpsc::channel();
+    let (send_rest, rest) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+      let mut reader = std::io::BufReader::new(stdout);
       let mut line = String::new();
-      let _ = std::io::BufReader::new(stdout).read_line(&mut line);
-      let _ = send.send(line);
+      let _ = reader.read_line(&mut line);
+      let _ = send_line.send(line);
+      let mut tail = String::new();
+      let _ = std::io::Read::read_to_string(&mut reader, &mut tail);
+      let _ = send_rest.send(tail);
     });
-    let line = receive.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default();
-    if line != "waiting for the user's press\n" {
+    let line = receive_line.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default();
+    if line != "waiting for a step to act on\n" {
       child.kill().unwrap();
       child.wait().unwrap();
       panic!("saga wait printed {:?} rather than its ready line", line);
     }
+    Waiting { child, rest }
   }
 
-  fn stop(mut child: Child) {
-    child.kill().unwrap();
-    child.wait().unwrap();
+  // The wait's exit and everything it printed after its ready line, stdout then stderr.
+  fn finished(mut wait: Waiting) -> Run {
+    for _ in 0..200 {
+      if wait.child.try_wait().unwrap().is_some() {
+        let output = wait.child.wait_with_output().unwrap();
+        let mut text = wait.rest.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        return Run { code: output.status.code().unwrap(), text };
+      }
+      std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    wait.child.kill().unwrap();
+    panic!("saga wait did not exit");
   }
 
-  fn woken_by(project: &Project, line: &str) -> Run {
-    let mut child = project.spawn(&["wait", "--session", "s1"]);
-    ready(&mut child);
-    press(project, line);
-    finished(child)
+  fn stop(mut wait: Waiting) {
+    wait.child.kill().unwrap();
+    wait.child.wait().unwrap();
+  }
+
+  // Whether the wait is still waiting a while after the change, stopping it either way.
+  fn still_waiting(mut wait: Waiting) -> bool {
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let asleep = wait.child.try_wait().unwrap().is_none();
+    stop(wait);
+    asleep
+  }
+
+  // A held sign-off with a wait of session s1 ready on it.
+  fn held_with_wait(project: &Project) -> (Request, Waiting) {
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    let sign_off = project.request("sign-off", "");
+    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+    (sign_off, child)
   }
 
   #[test]
-  fn a_press_of_any_tool_wakes_the_wait_naming_tool_kind_and_title() {
+  fn a_sign_off_accepted_into_a_step_the_agent_acts_on_wakes_the_wait_with_that_step() {
     let project = Project::new();
+    let (sign_off, child) = held_with_wait(&project);
 
-    let run = woken_by(&project, ACTED);
+    project.decide(&sign_off, "accept");
+    let run = finished(child);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("the user pressed accept on the accept request of parity: Keep the header\n"), "{}", run.text);
+    assert!(run.text.contains("Plan: step 2 of 2\n"), "{}", run.text);
+    assert!(run.text.contains("goal: Write it\n"), "{}", run.text);
+    assert!(run.text.contains("next: "), "{}", run.text);
     assert!(run.text.contains("hint: saga current shows what to do next"), "{}", run.text);
   }
 
   #[test]
-  fn a_stale_press_says_it_was_stale() {
+  fn a_wake_following_a_press_names_the_press_above_the_step() {
     let project = Project::new();
+    let (sign_off, child) = held_with_wait(&project);
 
-    let run = woken_by(&project, "1\tsaga\tq-2\tsign-off\tSign it\taccept\tstale");
+    // The window appends its line once the press's command exits, and the wait reads both together after a settle.
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\taccept\tacted");
+    project.decide(&sign_off, "accept");
+    let run = finished(child);
 
-    assert!(run.text.contains("the user pressed accept on the sign-off request of saga: Sign it, which was stale\n"), "{}", run.text);
+    let pressed = run.text.find("the user pressed accept on the sign-off request of saga: Sign it\n");
+    let step = run.text.find("goal: Write it");
+    assert!(pressed.is_some() && pressed < step, "{}", run.text);
   }
 
   #[test]
-  fn a_dismissed_dialog_says_it_was_dismissed() {
+  fn a_failed_press_above_the_step_names_its_reason() {
     let project = Project::new();
+    let (sign_off, child) = held_with_wait(&project);
 
-    let run = woken_by(&project, "1\tsaga\tq-2\tsign-off\tSign it\tdismiss\tdismissed");
-
-    assert!(run.text.contains(", which was dismissed\n"), "{}", run.text);
-  }
-
-  #[test]
-  fn a_failed_press_names_its_reason() {
-    let project = Project::new();
-
-    let run = woken_by(&project, "1\tsaga\tq-2\tsign-off\tSign it\taccept\tfailed: no key");
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\taccept\tfailed: no key");
+    project.decide(&sign_off, "accept");
+    let run = finished(child);
 
     assert!(run.text.contains(", which failed: no key\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_rejected_sign_off_leaves_the_wait_asleep() {
+    let project = Project::new();
+    let (sign_off, child) = held_with_wait(&project);
+
+    project.decide(&sign_off, "reject");
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\treject\tacted");
+
+    assert!(still_waiting(child), "the wait woke on a reject the agent cannot act on");
+  }
+
+  #[test]
+  fn a_press_of_another_tool_that_changes_no_saga_leaves_the_wait_asleep() {
+    let project = Project::new();
+    let (_, child) = held_with_wait(&project);
+
+    press(&project, ACTED);
+
+    assert!(still_waiting(child), "the wait woke on a press that gave the agent no step");
+  }
+
+  #[test]
+  fn a_failed_check_handing_back_the_same_step_wakes_the_wait() {
+    let project = Project::new();
+    project.write("sagas/work.toml", WORKED);
+    assert_eq!(project.saga(&["start", "work"]).code, 0);
+    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+
+    assert_eq!(project.saga(&["advance"]).code, 1);
+    let run = finished(child);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("goal: Write it\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_add_that_renumbers_the_active_step_leaves_the_wait_asleep() {
+    let project = Project::new();
+    project.write("sagas/work.toml", WORKED);
+    assert_eq!(project.saga(&["start", "work"]).code, 0);
+    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+
+    let added = project.saga(&["add", "--after", "2", "{ goal = \"Last\", check = { gate = \"file_exists\", path = \"last.txt\" } }"]);
+
+    assert_eq!(added.code, 0, "{}", added.text);
+    assert!(still_waiting(child), "the wait woke on an add that gave the agent no new step");
+  }
+
+  #[test]
+  fn a_restart_of_a_saga_wakes_the_wait() {
+    let project = Project::new();
+    project.write("sagas/work.toml", WORKED);
+    assert_eq!(project.saga(&["start", "work"]).code, 0);
+    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+
+    assert_eq!(project.saga(&["start", "--force", "work"]).code, 0);
+    let run = finished(child);
+
+    assert_eq!(run.code, 2, "{}", run.text);
   }
 
   #[test]
@@ -15134,96 +15231,60 @@ mod the_press_stream {
     let project = Project::new();
     press(&project, ACTED);
 
-    let mut child = project.spawn(&["wait", "--session", "s1"]);
-
-    ready(&mut child);
+    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
     stop(child);
   }
 
   #[test]
-  fn a_session_wakes_once_per_press_in_order_from_its_cursor() {
+  fn a_malformed_cursor_exits_2() {
     let project = Project::new();
-    assert_eq!(woken_by(&project, ACTED).code, 2);
-    press(&project, "2\tsaga\tq-1\tsign-off\tFirst\taccept\tacted");
-    press(&project, "3\tsaga\tq-2\tsign-off\tSecond\taccept\tacted");
-
-    let first = finished(project.spawn(&["wait", "--session", "s1"]));
-    let second = finished(project.spawn(&["wait", "--session", "s1"]));
-
-    assert!(first.text.contains(": First\n"), "{}", first.text);
-    assert!(second.text.contains(": Second\n"), "{}", second.text);
-  }
-
-  #[test]
-  fn a_malformed_cursor_exits_2_and_keeps_the_queued_press() {
-    let project = Project::new();
-    assert_eq!(woken_by(&project, ACTED).code, 2);
-    press(&project, "2\tsaga\tq-1\tsign-off\tQueued\taccept\tacted");
+    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+    stop(child);
     let cursor = stream(&project).with_file_name("waits").join("s1.cursor");
-    let kept = fs::read_to_string(&cursor).unwrap();
     fs::write(&cursor, "garbage").unwrap();
 
     let refused = project.saga(&["wait", "--session", "s1"]);
-    fs::write(&cursor, kept).unwrap();
-    let woken = finished(project.spawn(&["wait", "--session", "s1"]));
 
     assert_eq!(refused.code, 2, "{}", refused.text);
-    assert!(woken.text.contains(": Queued\n"), "{}", woken.text);
   }
 
   #[test]
   fn a_line_without_seven_fields_is_skipped_with_a_warning() {
     let project = Project::new();
-    let mut child = project.spawn(&["wait", "--session", "s1"]);
-    ready(&mut child);
+    let (sign_off, child) = held_with_wait(&project);
 
     press(&project, "1\tsaga\tbroken");
-    press(&project, ACTED);
-
+    project.decide(&sign_off, "accept");
     let run = finished(child);
+
     assert!(run.text.contains("warning: "), "{}", run.text);
-    assert!(run.text.contains("of parity: Keep the header"), "{}", run.text);
+    assert!(run.text.contains("goal: Write it\n"), "{}", run.text);
   }
 
   #[test]
-  fn a_second_wait_for_the_same_session_exits_0_at_once_and_one_press_wakes_the_session_once() {
+  fn a_second_wait_for_the_same_session_replaces_the_first() {
     let project = Project::new();
-    let mut first = project.spawn(&["wait", "--session", "s1"]);
-    ready(&mut first);
+    let (sign_off, first) = held_with_wait(&project);
+    let second = waiting(project.spawn(&["wait", "--session", "s1"]));
 
-    let second = finished(project.spawn(&["wait", "--session", "s1"]));
-    press(&project, ACTED);
-    let woken = finished(first);
+    let replaced = finished(first);
+    project.decide(&sign_off, "accept");
+    let woken = finished(second);
 
-    assert_eq!((second.code, second.text.as_str()), (0, ""), "{}", second.text);
+    assert_eq!((replaced.code, replaced.text.as_str()), (0, ""), "{}", replaced.text);
     assert_eq!(woken.code, 2, "{}", woken.text);
   }
 
   #[test]
-  fn waits_for_two_sessions_both_wake_on_a_press() {
+  fn waits_for_two_sessions_both_wake_on_a_new_step() {
     let project = Project::new();
-    let mut first = project.spawn(&["wait", "--session", "s1"]);
-    ready(&mut first);
-    let mut second = project.spawn(&["wait", "--session", "s2"]);
-    ready(&mut second);
+    let (sign_off, first) = held_with_wait(&project);
+    let second = waiting(project.spawn(&["wait", "--session", "s2"]));
 
-    press(&project, ACTED);
+    project.decide(&sign_off, "accept");
 
     assert_eq!(finished(first).code, 2);
     assert_eq!(finished(second).code, 2);
-  }
-
-  #[test]
-  fn a_session_s_next_wait_starts_once_its_last_wait_ended() {
-    let project = Project::new();
-    let mut first = project.spawn(&["wait", "--session", "s1"]);
-    ready(&mut first);
-    stop(first);
-
-    let mut next = project.spawn(&["wait", "--session", "s1"]);
-
-    ready(&mut next);
-    stop(next);
   }
 
   #[test]
@@ -15245,21 +15306,16 @@ mod the_press_stream {
   }
 
   #[test]
-  fn a_decision_with_no_stream_line_wakes_nothing() {
+  fn a_sign_off_accepted_on_the_last_step_wakes_nothing() {
     let project = Project::new();
     project.write("sagas/plan.toml", "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n");
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.saga(&["advance"]);
     let sign_off = project.request("sign-off", "");
-    let mut child = project.spawn(&["wait", "--session", "s1"]);
-    ready(&mut child);
+    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
 
     project.decide(&sign_off, "accept");
-    std::thread::sleep(std::time::Duration::from_millis(500));
 
-    let still = child.try_wait().unwrap().is_none();
-    stop(child);
-    assert!(still, "wait woke on the decided ledger");
+    assert!(still_waiting(child), "the wait woke on a complete saga");
   }
 }
 
