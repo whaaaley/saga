@@ -10,7 +10,7 @@ use crate::parse::{ChapterLine, Current, Mark};
 use crate::sign_off;
 use crate::style;
 use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LINE, MUTED, RED, TEXT};
-use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, black, div, px, relative, rgb, svg};
+use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, relative, rgb, svg};
 
 // The band's values at the window's 14px text.
 const BAND_TEXT: f32 = 14.;
@@ -126,5 +126,5 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
   });
   let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);
   let content = div().w_full().flex().py_2().max_h_full().child(rows);
-  scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(black().opacity(0.25)).border_t_1().border_color(rgb(LINE))
+  scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(style::band_shade()).border_t_1().border_color(rgb(LINE))
 }

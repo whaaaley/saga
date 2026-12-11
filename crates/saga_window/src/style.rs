@@ -84,9 +84,9 @@ pub(crate) fn tabular_figures() -> FontFeatures {
   FontFeatures(Arc::new(vec![(String::from("tnum"), 1)]))
 }
 
-// The band darkens the list behind it by a quarter, so text cut in the band fades into this shade.
+// The band and the status bar sit on the sidebar's dark panel, so text cut in either fades into this shade.
 pub(crate) fn band_shade() -> Rgba {
-  blend(gpui::rgb(BACKGROUND), gpui::rgb(0x000000), 0.25)
+  gpui::rgb(PANEL)
 }
 
 // The color `amount` of the way from `low` to `high`, landing on each end exactly at 0 and 1.
