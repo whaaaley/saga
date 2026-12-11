@@ -13,8 +13,8 @@ use std::rc::Rc;
 // finding or the request its buttons decide.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum ListRow {
-  // A milestone's header above its first chapter's: its number, label and whether all its steps are done.
-  Milestone(usize, String, bool),
+  // A milestone's header above its first chapter's, passed once all its steps are done and locked until then.
+  Milestone(Header),
   Header(Header),
   Step(ChapterLine),
   Buttons(usize),
@@ -143,7 +143,15 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
   let mut rows = Vec::new();
   for (index, chapter) in chapters.iter().enumerate() {
     if let Some((number, label)) = &chapter.milestone {
-      rows.push(ListRow::Milestone(*number, label.clone(), milestone_done(&chapters[index..])));
+      let state = if milestone_done(&chapters[index..]) { Label::Passed } else { Label::Locked };
+      let heading = Header {
+        number: *number,
+        label: label.clone(),
+        state,
+        began: chapter.began,
+        kind: None,
+      };
+      rows.push(ListRow::Milestone(heading));
     }
     if let Some((number, label, state)) = &chapter.group {
       let header = Header {
@@ -326,7 +334,33 @@ pub(crate) mod tests {
 
     let rows = list_rows(std::slice::from_ref(&first), &[]);
 
-    assert_eq!(rows[..2], [ListRow::Milestone(1, String::from("Release"), false), header(&first)]);
+    let milestone = Header {
+      number: 1,
+      label: String::from("Release"),
+      state: Label::Locked,
+      began: None,
+      kind: None,
+    };
+
+    assert_eq!(rows[..2], [ListRow::Milestone(milestone), header(&first)]);
+  }
+
+  #[test]
+  fn a_milestone_header_takes_its_first_chapters_start_time_once_it_began() {
+    let mut first = grouped(1, "Build", Label::Active, &[]);
+    first.milestone = Some((1, String::from("Release")));
+    first.began = Some(5);
+
+    let rows = list_rows(std::slice::from_ref(&first), &[]);
+
+    let milestone = Header {
+      number: 1,
+      label: String::from("Release"),
+      state: Label::Locked,
+      began: Some(5),
+      kind: None,
+    };
+    assert_eq!(rows[0], ListRow::Milestone(milestone));
   }
 
   #[test]

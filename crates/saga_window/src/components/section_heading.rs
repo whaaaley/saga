@@ -1,5 +1,5 @@
 use crate::components::agent_output;
-use crate::style::{AMBER, BLUE, GREEN, LIT, MUTED, RED, SANS_FAMILY};
+use crate::style::{AMBER, BLUE, GREEN, MUTED, RED, RULE, SANS_FAMILY};
 use gpui::{Div, FontWeight, ParentElement, Rgba, Styled, div, px, rgb};
 
 // The heading text's size, one for chapters and rounds alike.
@@ -25,11 +25,6 @@ pub enum Aside<'a> {
 }
 
 pub fn section_heading(title: &str, aside: Option<Aside>, began: Option<u64>, color: Rgba, time_color: Rgba) -> Div {
-  ruled_heading(title, aside, began, (color, time_color), (1., rgb(LIT)))
-}
-
-// A heading whose rule is `thickness` pixels in `tint`, as a milestone's is drawn heavier and in its own color.
-pub fn ruled_heading(title: &str, aside: Option<Aside>, began: Option<u64>, (color, time_color): (Rgba, Rgba), (thickness, tint): (f32, Rgba)) -> Div {
   let label = div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(color).child(title.to_uppercase());
   let kind = aside.map(|aside| {
     let slash = div().px_2().text_color(rgb(MUTED)).child("/");
@@ -40,7 +35,7 @@ pub fn ruled_heading(title: &str, aside: Option<Aside>, began: Option<u64>, (col
     div().flex().flex_none().font_weight(FontWeight::SEMIBOLD).child(slash).child(named)
   });
   // The rule sits 1px above the box's middle, level with the label's capitals rather than its descenders.
-  let rule = div().w_full().h(px(thickness)).relative().top(px(-1.)).bg(tint);
+  let rule = div().w_full().h(px(1.)).relative().top(px(-1.)).bg(rgb(RULE));
   let rule = div().flex_1().flex().flex_col().child(rule);
   let time = began.map(|began| div().flex_none().pl_3().text_color(time_color).child(agent_output::clock(began)));
   let named = div().flex().pr_3().child(label).children(kind);
