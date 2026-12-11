@@ -1,7 +1,7 @@
 {
   "saga": {
     "round_cap": 10,
-    "agent_review": "sh scripts/review --agent codex",
+    "agent_review": ["sh scripts/review --agent codex", "sh scripts/review --agent agy"],
     "agent_build": "sh scripts/build --agent claude",
     "issues": "sh scripts/issues"
   },
