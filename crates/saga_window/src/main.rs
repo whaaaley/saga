@@ -664,7 +664,7 @@ impl SagaWindow {
   }
 
   // The toasts over the saga's top right, under its header, each closed by its own button.
-  fn toast_stack(&self, cx: &mut Context<Self>) -> AnyElement {
+  fn toast_stack(&self, top: f32, cx: &mut Context<Self>) -> AnyElement {
     let cards = self
       .toasts
       .showing
@@ -695,7 +695,7 @@ impl SagaWindow {
     });
     let window = cx.entity();
     let on_jump: Dismissed = Rc::new(move |id, _, cx| window.update(cx, |this, cx| this.jump_to_held(id, cx)));
-    components::toasts::toast_stack(cards, TOAST_TOP, on_dismiss, on_jump)
+    components::toasts::toast_stack(cards, top, on_dismiss, on_jump)
   }
 
   fn show_shortcuts(&mut self, showing: bool, cx: &mut Context<Self>) {
@@ -1220,7 +1220,7 @@ impl SagaWindow {
   }
 
   // A saga view takes the requests strip under its header; any other view leaves it for the column above.
-  fn body(&self, strip: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+  fn body(&self, strip: &mut Option<AnyElement>, toasts: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
     let (view, failure) = match self.shown_state() {
       Some(Project { view: Some(view), failure, .. }) => (view, failure),
       Some(_) => return div().flex_1().into_any_element(),
@@ -1321,7 +1321,7 @@ impl SagaWindow {
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));
     let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);
     let band = band::band_view(band, &self.band, columns, &key);
-    saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), strip.take(), area, band)
+    saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), strip.take(), area, band, toasts.take())
   }
 
   // The shown saga's agent sidebar, following the newest line while it sat at the bottom; a saga showing a refusal or
@@ -1448,9 +1448,10 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &JumpToLatest, window, _| this.glide_to_latest(window)));
     }
     let mut strip = self.other_requests(cx);
-    let shown_body = self.body(&mut strip, cx);
-    left = left.children(strip);
     self.toasts.expire(std::time::Instant::now());
+    let mut toasts = (!self.toasts.showing.is_empty()).then(|| self.toast_stack(TOAST_TOP, cx));
+    let shown_body = self.body(&mut strip, &mut toasts, cx);
+    left = left.children(strip);
     let fade = self.toasts.next_fade();
     if let Some(at) = fade.filter(|at| self.toast_wake != Some(*at)) {
       cx.spawn(async move |this, cx| {
@@ -1461,9 +1462,7 @@ impl Render for SagaWindow {
     }
     self.toast_wake = fade;
     let mut body = div().relative().flex_1().min_h_0().flex().flex_col().child(shown_body);
-    if !self.toasts.showing.is_empty() {
-      body = body.child(self.toast_stack(cx));
-    }
+    body = body.children(toasts);
     // The toasts sit in the left column's body, so they pin to its right edge, just left of the sidebar.
     left = left.child(body).child(self.status_bar());
     shown = shown.relative().children(self.issues_sidebar()).child(left).children(self.agent_sidebar(window, cx));

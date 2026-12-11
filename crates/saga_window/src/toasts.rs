@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 // How long a toast shows before it fades, unless its close button takes it sooner.
 pub(crate) const TOAST_FADE: Duration = Duration::from_secs(6);
 
-// How far below the top of the saga's body the toasts start, clear of its header and progress bar.
-pub(crate) const TOAST_TOP: f32 = 104.;
+// How far below the top of the area they float over the toasts start: the list under a saga's header and strip, or a
+// body with no header.
+pub(crate) const TOAST_TOP: f32 = 12.;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum ToastKind {
@@ -32,7 +33,8 @@ pub(crate) fn failed_toast(label: &str, tool: &str, project: &Path, error: &str)
   Toast {
     kind: ToastKind::Failed,
     title: format!("{} failed", label),
-    body: format!("{}, {}: {}", tool, tabs::tab_name(project), error),
+    // A tool's error already opens with its name, as saga's do, so the name is said once.
+    body: format!("{}, {}: {}", tool, tabs::tab_name(project), error.strip_prefix(&format!("{}: ", tool)).unwrap_or(error)),
     about: None,
   }
 }
@@ -298,6 +300,13 @@ mod tests {
 
     assert_eq!(toast.title, "Drop failed");
     assert_eq!(toast.body, "saga, crush: no saga named crush-0-2 is started");
+  }
+
+  #[test]
+  fn a_failed_press_names_its_tool_once_when_the_error_opens_with_it() {
+    let toast = failed_toast("Accept", "saga", Path::new("/work/saga"), "saga: request 7 is stale: the window shows the current one");
+
+    assert_eq!(toast.body, "saga, saga: request 7 is stale: the window shows the current one");
   }
 
   #[test]
