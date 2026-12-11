@@ -8360,6 +8360,8 @@ mod gates {
       let run = project.review("approve");
 
       assert_eq!(run.code, 1, "{}", run.text);
+      // The cancelled advance can return before the reviewer writes its unlock's exit code.
+      assert!(wait_until(|| project.root.join(".unlock-code").exists()));
       assert_eq!(project.read(".unlock-code").trim(), "2");
       assert!(!project.read(".saga/state/reviewed.toml").contains("failures"));
       let current = project.saga(&["current"]).text;
@@ -16132,5 +16134,122 @@ mod chapter_began {
     assert!(before.is_some());
     assert_eq!(began(&after.text, "chapter 2: Second"), before, "{}", after.text);
     assert_eq!(began(&after.text, "chapter 3: Inserted"), None, "{}", after.text);
+  }
+}
+
+mod brief_template {
+  use super::*;
+
+  const HEAD: &str = "version = 1\nname = \"Briefed\"\n\n[[step]]\ngoal = \"Review the screens\"\ncheck = { gate = \"agent_review\" }\n";
+
+  fn with_brief(brief: &str) -> String {
+    format!("{}brief = {}\n", HEAD, toml_string(brief))
+  }
+
+  fn toml_string(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+  }
+
+  // Starts the saga with a reviewer that keeps its brief in `.brief`, and runs one approving review.
+  fn reviewed(project: &Project, saga: &str) -> String {
+    let reviewer = reviewer_script(project, "tee .brief | sh scripts/review");
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write("sagas/briefed.toml", saga);
+    project.saga(&["start", "briefed"]);
+    project.review("approve");
+    project.read(".brief")
+  }
+
+  #[test]
+  fn a_brief_follows_the_fixed_opening_and_precedes_the_verdict_instruction() {
+    let project = Project::new();
+
+    let brief = reviewed(&project, &with_brief("Compare each screenshot with .saga/design/."));
+
+    let opening = brief.find("Number each finding and open it with the path:line it concerns.").unwrap();
+    let template = brief.find("Compare each screenshot with .saga/design/.").unwrap();
+    let verdict = brief.find("End your reply with one JSON line").unwrap();
+    assert!(opening < template && template < verdict, "{}", brief);
+  }
+
+  #[test]
+  fn a_brief_fills_goal_project_saga_and_step() {
+    let project = Project::new();
+    let root = fs::canonicalize(&project.root).unwrap();
+
+    let brief = reviewed(&project, &with_brief("{goal} / {project} / {saga} / {step}"));
+
+    let filled = format!("Review the screens / {} / Briefed / 1", root.display());
+    assert!(brief.contains(&filled), "{}", brief);
+  }
+
+  #[test]
+  fn a_brief_fills_each_placeholder_once_leaving_braces_in_its_value() {
+    let project = Project::new();
+    let saga = with_brief("[{goal}]").replace("goal = \"Review the screens\"", "goal = \"Review {step} again\"");
+
+    let brief = reviewed(&project, &saga);
+
+    assert!(brief.contains("[Review {step} again]"), "{}", brief);
+  }
+
+  #[test]
+  fn a_brief_with_an_unknown_placeholder_is_refused() {
+    let project = Project::new();
+    project.write("sagas/briefed.toml", &with_brief("read {files}"));
+
+    let run = project.saga(&["start", "briefed"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("uses {files}, which is not goal, project, saga or step"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_brief_on_a_command_step_is_refused() {
+    let project = Project::new();
+    let saga = "version = 1\nname = \"Briefed\"\n\n[[step]]\ngoal = \"Pass\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\nbrief = \"read it\"\n";
+    project.write("sagas/briefed.toml", saga);
+
+    let run = project.saga(&["start", "briefed"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("brief is allowed only on an agent_review step"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_blank_brief_is_refused() {
+    let project = Project::new();
+    project.write("sagas/briefed.toml", &with_brief("   "));
+
+    let run = project.saga(&["start", "briefed"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("is empty"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_brief_edited_while_its_review_runs_cancels_it_counting_nothing() {
+    let project = Project::new();
+    project.write("sagas/briefed.toml", &with_brief("first"));
+    project.saga(&["start", "briefed"]);
+    project.write(".during", "sed -i 's/brief = \"first\"/brief = \"second\"/' sagas/briefed.toml");
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(!project.read(".saga/state/briefed.toml").contains("failures"));
+    assert!(!project.saga(&["current"]).text.contains("running: "));
+  }
+
+  #[test]
+  fn an_edited_brief_on_a_passed_step_needs_the_users_accept() {
+    let project = Project::new();
+    let saga = format!("{}\n[[step]]\ngoal = \"Write it\"\ncheck = {{ gate = \"file_exists\", path = \"done.txt\" }}\n", with_brief("first"));
+    reviewed(&project, &saga);
+    project.write("sagas/briefed.toml", &saga.replace("brief = \"first\"", "brief = \"second\""));
+
+    let run = project.saga(&["current"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
   }
 }

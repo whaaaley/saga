@@ -32,6 +32,9 @@ fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>, counted: bool) {
   if chapter.by_user {
     fields.push(String::from("by user"));
   }
+  if let Some(brief) = &chapter.brief {
+    fields.push(format!("brief {}", brief));
+  }
   if counted {
     fields.push(format!("fix steps {}", chapter.steps.len()));
   }

@@ -887,10 +887,35 @@ pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) ->
     String::from("Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code."),
     String::from("Number each finding and open it with the path:line it concerns."),
   ];
+  let step = &saga.chapter[number - 1];
+  if let Some(template) = &step.brief {
+    let values = [("goal", step.goal.clone()), ("project", project.clone()), ("saga", saga.name.clone()), ("step", number.to_string())];
+    lines.push(fill(template, &values));
+  }
   lines.extend(settled.iter().cloned());
   lines.push(verdict_instruction(id));
   lines.push(format!("unlock id: {}", id));
   format!("{}\n", lines.join("\n"))
+}
+
+// Fills each `{name}` of the template in one pass, so a value holding braces is written as it stands, never filled again.
+fn fill(template: &str, values: &[(&str, String)]) -> String {
+  let mut filled = String::new();
+  let mut rest = template;
+  while let Some(open) = rest.find('{') {
+    filled.push_str(&rest[..open]);
+    let after = &rest[open..];
+    let named = values.iter().find(|(name, _)| after.starts_with(&format!("{{{}}}", name)));
+    let Some((name, value)) = named else {
+      filled.push('{');
+      rest = &after[1..];
+      continue;
+    };
+    filled.push_str(value);
+    rest = &after[name.len() + 2..];
+  }
+  filled.push_str(rest);
+  filled
 }
 
 const NO_ANSWER: &str = "the reviewer gave no answer";
