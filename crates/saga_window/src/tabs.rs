@@ -1,4 +1,5 @@
-use crate::components::agent_output::AgentRun;
+use crate::components::agent_sidebar;
+use crate::components::agent_sidebar::Prepared;
 use crate::components::tabs::TabState;
 use crate::notices;
 use crate::notices::{HeardPoll, Polled, RunKey};
@@ -243,17 +244,29 @@ pub(crate) struct Project {
   // The first line a failed sign-off button printed, shown until the saga's next poll.
   pub(crate) failure: Option<String>,
   // The agent run the last good `--agent-output` read showed, none before any agent ran.
-  pub(crate) agent: Option<AgentRun>,
+  pub(crate) agent: Option<Prepared>,
   // The first line of stderr from an `--agent-output` read that failed, shown above the lines last read.
   pub(crate) agent_failure: Option<String>,
   // Whether the project turned its agent output sidebar off, as its `--agent-output` read reported.
   pub(crate) sidebar_off: bool,
 }
 
-// An `--agent-output` read: what it printed on exit 0, else the first line of its stderr.
-pub(crate) fn agent_read(run: Run) -> Result<String, String> {
+// What an `--agent-output` read printed, with the run it names prepared for the sidebar, the live run or, when `past`,
+// an earlier step's.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct AgentRead {
+  pub(crate) printed: String,
+  pub(crate) prepared: Option<Prepared>,
+}
+
+// An `--agent-output` read: what it printed on exit 0, prepared off the window's thread, else the first line of its
+// stderr.
+pub(crate) fn agent_read(run: Run, past: bool) -> Result<AgentRead, String> {
   match run {
-    Run::Exited { code: 0, stdout, .. } => Ok(stdout),
+    Run::Exited { code: 0, stdout, .. } => Ok(AgentRead {
+      prepared: agent_sidebar::prepare(&stdout, past),
+      printed: stdout,
+    }),
     Run::Exited { stderr, .. } => Err(stderr.lines().next().unwrap_or_default().to_string()),
     Run::Failed(reason) => Err(reason),
     Run::NotFound => Err(String::from("saga not found")),
@@ -297,7 +310,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
       let key = |number: usize| socket::held_request(&requests, &saga.name, number);
       let accept_key = socket::saga_request(&requests, &saga.name, sign_off::request_kinds(&preview, &saga_view));
       let agent_command = crate::sidebar::agent_command(&saga.name, chosen);
-      let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command)));
+      let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command), false));
       let waiting = SignOffs {
         target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()).or_else(|| sign_off::refused_drop(&requests, &saga.name)),
         rows: sign_off::row_sign_offs(&saga_view, &preview, &key),
@@ -386,7 +399,10 @@ mod tests {
   #[test]
   fn a_cached_poll_replays_no_agent_read() {
     let sign_offs = SignOffs {
-      agent: Some(Ok(String::from("old log"))),
+      agent: Some(Ok(AgentRead {
+        printed: String::from("old log"),
+        prepared: None,
+      })),
       ..SignOffs::default()
     };
     let listed = Listed {

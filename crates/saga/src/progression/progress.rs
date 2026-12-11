@@ -284,11 +284,13 @@ fn open_break(saga: &Saga, stored: &State, place: usize) -> Option<String> {
   // Written needs cannot hide untouched work inserted before an entry already opened. Entries already being
   // worked, or set aside for the user, keep the parallel and held-work scheduling they opened under.
   if open && entry.written && !entry.needs.is_empty() {
-    let skipped: Vec<&str> = saga.entries[..place]
-      .iter()
-      .filter(|earlier| !is_worked_past(stored, &earlier.id) && !is_active(stored, &earlier.id) && !is_paused(stored, &earlier.id) && !is_dropped(stored, &earlier.id))
-      .map(|earlier| earlier.id.as_str())
-      .collect();
+    // An earlier entry is untouched when nothing worked, opened, paused or dropped it, checked in that order.
+    let untouched = |id: &str| {
+      let started = is_worked_past(stored, id) || is_active(stored, id);
+      let set_aside = || is_paused(stored, id) || is_dropped(stored, id);
+      !started && !set_aside()
+    };
+    let skipped: Vec<&str> = saga.entries[..place].iter().map(|earlier| earlier.id.as_str()).filter(|id| untouched(id)).collect();
     if !skipped.is_empty() {
       return Some(format!(
         "entry {} needs {}, but opens ahead of earlier unfinished entries {}; put it after their work",

@@ -62,7 +62,7 @@ pub(crate) fn past_steps(chapters: &[crate::parse::ChapterLine], active: usize) 
 }
 
 // Which of `past` the window has not read yet, since a passed step's runs never change.
-pub(crate) fn unread(past: &[usize], kept: &std::collections::HashMap<usize, String>) -> Vec<usize> {
+pub(crate) fn unread<T>(past: &[usize], kept: &std::collections::HashMap<usize, T>) -> Vec<usize> {
   past.iter().copied().filter(|step| !kept.contains_key(step)).collect()
 }
 

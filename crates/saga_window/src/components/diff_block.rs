@@ -10,6 +10,14 @@ use gpui::{AnyElement, FontFeatures, IntoElement, ParentElement, Styled, div, px
 const BACKGROUND: u32 = 0x101315;
 const HUNK: u32 = 0x2aa4e0;
 
+// A line's code, in its spans' colors when its language is known.
+fn code(text: String, spans: Option<&[crate::components::highlight::Span]>) -> AnyElement {
+  match spans {
+    Some(spans) => crate::components::highlight::styled(text, spans).into_any_element(),
+    None => text.into_any_element(),
+  }
+}
+
 // One diff's rows, `inset` the side padding of the panel it spans, its text keeping that inset while its background
 // runs to both edges, and `sign_width` the width of one monospace character.
 pub fn diff_block(rows: &[Row], inset: f32, sign_width: f32) -> AnyElement {
@@ -18,7 +26,7 @@ pub fn diff_block(rows: &[Row], inset: f32, sign_width: f32) -> AnyElement {
     match row {
       Row::Hunk(text) => line.text_color(rgb(HUNK)).child(text.clone()),
       Row::NoNewline(text) => line.text_color(rgb(MUTED)).child(div().w(px(sign_width)).flex_none()).child(text.clone()),
-      Row::Line(kind, text) => {
+      Row::Line(kind, text, spans) => {
         let (sign, color) = match kind {
           Kind::Added => ("+", diff::color(*kind)),
           Kind::Removed => ("-", diff::color(*kind)),
@@ -32,7 +40,7 @@ pub fn diff_block(rows: &[Row], inset: f32, sign_width: f32) -> AnyElement {
         line
           .text_color(rgb(color))
           .child(div().w(px(sign_width)).flex_none().child(sign))
-          .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(text))
+          .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(code(text, spans.as_deref())))
       }
     }
   });

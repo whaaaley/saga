@@ -43,6 +43,8 @@ pub enum Tone {
 pub struct Command {
   pub lines: Vec<String>,
   pub exit: Option<i32>,
+  // The command's first line cut into shell spans.
+  pub spans: Vec<super::highlight::Span>,
 }
 
 // A piece of a round in the order the log holds it: a line of the agent's text, or a band of consecutive commands.
@@ -208,6 +210,7 @@ pub fn rounds(lines: &[String]) -> Vec<Round> {
       let command = Command {
         lines: vec![String::from(first)],
         exit: None,
+        spans: super::highlight::command_spans(first),
       };
       match round.items.last_mut() {
         Some(Item::Commands(commands)) => commands.push(command),
