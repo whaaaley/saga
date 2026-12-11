@@ -150,7 +150,7 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
       Some(list) => println!("kept {} of {}", chapters_named(&chapter_list(&list, name)?), name),
       None => println!("kept {}", name),
     }
-    print::print_lines(print::hint_lines("saga current prints the active step's goal and next step", &[]));
+    print::print_lines(print::hint_lines("saga current prints the active step's goal and next step"));
     return Ok(0);
   }
   let Some(reason) = flags.reason else {
@@ -182,7 +182,7 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
   } else if !found.free {
     keys::publish_drop_key(name, &found.binding, &reason, &found.run, None)?;
     println!("drop of {} waits for the user", name);
-    print::print_lines(print::hint_lines("the user drops it with the window's Drop or keeps it with Keep", &[]));
+    print::print_lines(print::hint_lines("the user drops it with the window's Drop or keeps it with Keep"));
     return Ok(3);
   }
   let time = SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs()).unwrap_or(0);
@@ -206,7 +206,7 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
   record.done = true;
   write_record(&op, &record)?;
   println!("dropped {}", name);
-  print::print_lines(print::hint_lines("saga current prints the active step's goal and next step", &[]));
+  print::print_lines(print::hint_lines("saga current prints the active step's goal and next step"));
   Ok(0)
 }
 
@@ -513,7 +513,7 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   let Some(key) = key else {
     keys::publish_drop_key(name, &binding, reason, &state.run.to_string(), Some((&named, &firsts)))?;
     println!("drop of {} of {} waits for the user", named, name);
-    print::print_lines(print::hint_lines("the user drops it with the window's Drop or keeps it with Keep", &[]));
+    print::print_lines(print::hint_lines("the user drops it with the window's Drop or keeps it with Keep"));
     return Ok(3);
   };
   // A drop that moved on since it was asked is asked again as it now stands, so the window shows a Drop that works.
@@ -541,7 +541,7 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   for number in numbers {
     println!("dropped chapter {} of {}", number, name);
   }
-  print::print_lines(print::hint_lines("saga current prints the active step's goal and next step", &[]));
+  print::print_lines(print::hint_lines("saga current prints the active step's goal and next step"));
   if !published {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }

@@ -8286,8 +8286,6 @@ mod hints {
 
   const EDIT: &str = "hint: saga status shows the new order and numbers\n";
 
-  const NO_DODGE: &str = "don't: add or move an entry to get past a failing step\n";
-
   const FILE_THEN_REVIEW: &str = "version = 1\nname = \"Hinted\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
 
   const USER_REVIEW: &str = "version = 1\nname = \"Held\"\n\n[[step]]\ngoal = \"Approve it\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
@@ -8304,7 +8302,7 @@ mod hints {
   // The file step's hint block, its commands naming `selector` when several sagas are started.
   fn file_block(selector: &str) -> String {
     format!(
-      "hint: saga advance{} runs this check itself, so the step passes only once its check holds: file done.txt must exist\n{}don't: edit the saga file or its check to make it pass\nnext: work toward the goal, then run saga advance{}\n",
+      "hint: saga advance{} runs this check itself, so the step passes only once its check holds: file done.txt must exist\n{}next: work toward the goal, then run saga advance{}\n",
       selector, SKILL, selector
     )
   }
@@ -8363,7 +8361,7 @@ mod hints {
     let run = project.saga(&["current"]);
 
     let expected = format!(
-      "hint: saga advance runs this check itself, so the step passes only once its check holds: command `test -f fixed.txt` must pass\n{}don't: edit the saga file or its check to make it pass\nnext: work toward the goal, then run saga advance\n",
+      "hint: saga advance runs this check itself, so the step passes only once its check holds: command `test -f fixed.txt` must pass\n{}next: work toward the goal, then run saga advance\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
@@ -8388,7 +8386,7 @@ mod hints {
     let run = project.saga(&["current"]);
 
     let expected = format!(
-      "hint: each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga advance again\n{}don't: resolve a finding you have not fixed\nnext: fix each open finding, then run saga resolve <k> for it\n",
+      "hint: each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga advance again\n{}next: fix each open finding, then run saga resolve <k> for it\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
@@ -8440,7 +8438,7 @@ mod hints {
     let run = project.saga(&["resolve", "1"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    let expected = format!("hint: run saga status to see every started saga and its steps\n{}don't: edit the state under .saga/state to get past a refusal\n", SKILL);
+    let expected = format!("hint: run saga status to see every started saga and its steps\n{}", SKILL);
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
 
@@ -8547,7 +8545,7 @@ mod hints {
     let run = project.saga(&["add", "--after", "2", "{ goal = \"More\", check = { gate = \"agent_review\" } }"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(block(&run.text), format!("{}{}{}", EDIT, SKILL, NO_DODGE), "{}", run.text);
+    assert_eq!(block(&run.text), format!("{}{}", EDIT, SKILL), "{}", run.text);
   }
 
   #[test]
@@ -8559,7 +8557,7 @@ mod hints {
     let run = project.saga(&["move", "3", "--before", "2"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(block(&run.text), format!("{}{}{}", EDIT, SKILL, NO_DODGE), "{}", run.text);
+    assert_eq!(block(&run.text), format!("{}{}", EDIT, SKILL), "{}", run.text);
   }
 
   #[test]
@@ -8610,7 +8608,7 @@ mod hints {
     let run = project.saga(&["current", "--saga", "hinted"]);
 
     let expected = format!(
-      "hint: each finding is a subtask; fix it, then mark it with saga resolve --saga hinted <k>, and once all are resolved run saga advance --saga hinted again\n{}don't: resolve a finding you have not fixed\nnext: fix each open finding, then run saga resolve --saga hinted <k> for it\n",
+      "hint: each finding is a subtask; fix it, then mark it with saga resolve --saga hinted <k>, and once all are resolved run saga advance --saga hinted again\n{}next: fix each open finding, then run saga resolve --saga hinted <k> for it\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
@@ -10197,7 +10195,7 @@ mod lint {
 
     let linted = lint(&project, &["absent"]);
 
-    let tail = "\nhint: run saga status to see every started saga and its steps\nskill: read saga's SKILL.md before acting on this output\ndon't: edit the state under .saga/state to get past a refusal\n";
+    let tail = "\nhint: run saga status to see every started saga and its steps\nskill: read saga's SKILL.md before acting on this output\n";
     assert_eq!(linted.code, 2, "{}", linted.stdout);
     assert!(linted.stderr.starts_with("saga: no saga absent: neither sagas/absent.toml nor .saga/sagas/absent.toml exists\n"), "{}", linted.stderr);
     assert!(linted.stderr.ends_with(tail), "{}", linted.stderr);

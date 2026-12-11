@@ -69,7 +69,7 @@ pub(crate) fn request_restore(name: &str, run: Option<&str>) -> Outcome {
   let binding = restore_binding(name, &folder, &kept.run)?;
   keys::publish_restore_key(name, &binding, &kept.run, &folder.display().to_string())?;
   println!("restore of {} run {} waits for the user", name, kept.run);
-  print::print_lines(print::hint_lines("the user restores it with the window's Restore or leaves it with Leave", &[]));
+  print::print_lines(print::hint_lines("the user restores it with the window's Restore or leaves it with Leave"));
   Ok(3)
 }
 
@@ -103,6 +103,6 @@ pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Pressed {
     warn::warn(format!("{:#}", problem));
   }
   println!("restored {} run {}", name, run);
-  print::print_lines(print::hint_lines("saga current prints the active step's goal and next step", &[]));
+  print::print_lines(print::hint_lines("saga current prints the active step's goal and next step"));
   Ok(0)
 }
