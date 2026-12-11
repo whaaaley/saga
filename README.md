@@ -1,6 +1,8 @@
 # saga
 
-saga plans a coding agent's work as reusable, composable sagas, and keeps the agent from moving on until each step's check passes.
+saga is a software factory harness for coding agents.
+You lay out the assembly line, the order of the work and the gate each step must clear, and saga runs the plumbing: it holds the agent to one step, runs each check itself, hands work to reviewers and stops for your sign-off.
+The line is yours to build from reusable, composable sagas, so a team shapes how its work gets made without rebuilding what keeps an agent on it.
 
 A saga is a series of chapters. Each chapter is a labeled set of steps. Each step is a goal and a gate. The agent moves to the next step only once the gate opens. A gate opens when its check passes: a command succeeds, a reviewer approves, or the user signs off. A step waiting on the user stops the saga until the user answers it. Starting one saga sets up a whole plan, not a single to-do.
 Sagas compose: a project writes its own, or builds one from others by including them, and `saga init` gives a new project a small starting set: an `onboarding` saga that sets saga up in the project, and a few primitive chapters, `review`, `tdd`, `tweak` and `commit`, to build its own sagas from.
