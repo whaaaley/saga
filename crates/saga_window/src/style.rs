@@ -6,6 +6,8 @@ pub(crate) const BACKGROUND: u32 = 0x101315;
 pub(crate) const TEXT: u32 = 0xdcdee0;
 
 pub(crate) const MUTED: u32 = 0x9499a0;
+// A detail under muted text, such as a round's token count, one step dimmer than MUTED.
+pub(crate) const FAINT: u32 = 0x6b7178;
 
 pub(crate) const LINE: u32 = 0x22272b;
 
@@ -16,6 +18,8 @@ pub(crate) const BAND: u32 = 0x191d20;
 pub(crate) const HOVERED: u32 = 0x16191c;
 // A toast that takes a click, under the pointer: lighter than its surface, where a hovered tab darkens.
 pub(crate) const LIT: u32 = 0x262a2f;
+// A heading's rule, a step brighter than LIT so the line reads without standing out.
+pub(crate) const RULE: u32 = 0x454b52;
 
 pub(crate) const BLUE: u32 = 0x0ea5e9;
 

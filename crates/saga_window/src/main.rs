@@ -27,7 +27,7 @@ use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MARK_SIZE, 
 use crate::tabs::{Inputs, Lifecycle, Project, SagaTab, SagaTabs};
 use crate::toasts::{TOAST_TOP, ToastKind, Toasts};
 use crate::watch::Wanted;
-use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, white};
+use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size};
 
 mod animation;
 mod columns;
@@ -102,8 +102,9 @@ use std::time::Duration;
 
 const USAGE: &str = "usage: saga-window [<project>...]";
 
+// A step not yet reached draws in the one muted color every dimmed text uses.
 pub(crate) fn locked() -> Hsla {
-  white().opacity(0.5)
+  rgb(MUTED).into()
 }
 
 fn legend() -> Vec<(AnyElement, String)> {
@@ -970,7 +971,7 @@ impl SagaWindow {
       open: self.sidebar_open,
       on_toggle: Rc::new(move |_, cx| toggled.update(cx, |this, cx| this.toggle_sidebar(cx))),
     });
-    let issues = self.shown_backlog().is_some().then(|| SidebarToggle {
+    let issues = Some(SidebarToggle {
       open: self.issues_open,
       on_toggle: Rc::new(move |_, cx| toggled_issues.update(cx, |this, cx| this.toggle_issues(cx))),
     });
@@ -991,19 +992,21 @@ impl SagaWindow {
   }
 
   fn toggle_issues(&mut self, cx: &mut Context<Self>) {
-    if self.shown_backlog().is_some() {
-      self.issues_open = !self.issues_open;
-      cx.notify();
-    }
+    self.issues_open = !self.issues_open;
+    cx.notify();
   }
 
   fn issues_sidebar(&self) -> Option<AnyElement> {
-    let backlog = self.shown_backlog().filter(|_| self.issues_open)?;
+    if !self.issues_open {
+      return None;
+    }
+    // The pane stays open on a project with no backlog, so switching tabs never moves the list beside it.
+    let backlog = self.shown_backlog();
     let project = &self.tabs.tabs.get(self.tabs.shown)?.project;
     let input = issues_sidebar::IssuesInput {
-      issues: backlog.issues.as_deref().unwrap_or_default(),
+      issues: backlog.and_then(|backlog| backlog.issues.as_deref()).unwrap_or_default(),
       project,
-      failure: backlog.failure.as_deref(),
+      failure: backlog.and_then(|backlog| backlog.failure.as_deref()),
     };
     Some(issues_sidebar::issues_sidebar(input))
   }
@@ -1443,17 +1446,19 @@ impl SagaWindow {
       return None;
     }
     // The run log shares what the issues sidebar leaves of the window, so the list keeps its share with both open.
-    let issues_width = if self.issues_open && self.shown_backlog().is_some() { issues_sidebar::ISSUES_SIDEBAR_WIDTH } else { 0. };
+    let issues_width = if self.issues_open { issues_sidebar::ISSUES_SIDEBAR_WIDTH } else { 0. };
     let (_, width) = agent_output::columns(f32::from(window.viewport_size().width) - issues_width);
     if width <= 0. {
       return None;
     }
     let tab = self.tabs.tabs.get(self.tabs.shown)?;
     let state = self.states.get(tab)?;
-    let View::Saga { current, status, complete, .. } = state.view.as_ref()? else { return None };
-    if current.as_ref().is_some_and(|current| current.waiting) {
-      return None;
-    }
+    // A tab with no run to show, waiting to begin or refused, keeps the pane open and empty, so switching tabs never
+    // moves the list beside it.
+    let past = match state.view.as_ref() {
+      Some(View::Saga { current, status, complete, .. }) if !current.as_ref().is_some_and(|current| current.waiting) => self.past_shown(tab, &status.chapters, parse::active_number(status, *complete)),
+      _ => Vec::new(),
+    };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
     let time = state.agent.as_ref().map(|agent| &agent.run).map(|run| {
       let seconds = agent_output::seconds_since(run, now);
@@ -1463,7 +1468,6 @@ impl SagaWindow {
     if pane.tab.as_ref() != Some(tab) {
       *pane = AgentPane { tab: Some(tab.clone()), ..AgentPane::new() };
     }
-    let past = self.past_shown(tab, &status.chapters, parse::active_number(status, *complete));
     pane.log.sync(&past, state.agent.as_ref());
     // New lines glide into view while the view followed the newest line, as the list glides to its active step.
     pane.log.follow(window);
