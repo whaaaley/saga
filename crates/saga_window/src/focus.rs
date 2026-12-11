@@ -73,7 +73,7 @@ mod tests {
   fn the_pairs_run_from_the_header_through_the_requests_strip_to_the_held_rows() {
     let request = DialogTarget::Request {
       project: PathBuf::from("/p"),
-      tool: String::from("parity"),
+      tool: String::from("other"),
       id: String::from("a1"),
     };
     let expected = vec![(DialogTarget::Header, false), (request.clone(), true), (DialogTarget::Row(4), true), (DialogTarget::Row(9), false)];
