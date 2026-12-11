@@ -200,3 +200,72 @@ claims = [
 body = '''
 Every printed step ends with a `next:` line naming the agent's next action, so a hook handing that output to the agent tells it what to do rather than only what state it is in.
 '''
+
+[[decision]]
+id = "D-0014"
+title = "Bugs reproduced before fixed"
+files = ["chapters/bugfix.toml"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "goal = \"Reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed\"" },
+  { op = "contains", value = "check = { gate = \"command_succeed\", run = \"scripts/check lint && ! scripts/check test\" }" },
+]
+body = '''
+A reported bug runs the bugfix chapter: a failing test that reproduces it and its review, then the fix and its review, so the fix is proven by a test that failed without it.
+'''
+
+[[decision]]
+id = "D-0015"
+title = "Format and lint before every test"
+files = ["scripts/check"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "cargo fmt --all --check" },
+  { op = "contains", value = "cargo clippy --workspace --all-targets -- -D warnings" },
+]
+body = '''
+Every test chapter runs `scripts/check lint`, format and clippy with warnings denied, before the tests, and a failing-test chapter ends in `! scripts/check test`, so it passes only on tests that compile cleanly and fail, where a bare expected failure would pass on a build that does not compile.
+'''
+
+[[decision]]
+id = "D-0016"
+title = "Composed from core sagas"
+files = ["crates/saga/src/gates/check.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "command.env(\"SAGA_CHECK\", \"1\").env(\"SAGA_STATE\", checkpoint);" },
+]
+body = '''
+A step holding `saga = "<name>"` splices in that file's steps, so the project's sagas compose from shared chapters rather than copies that drift, and a step writing a file checks it is newer than `$SAGA_STATE`, which saga sets for every command check, so a file the project already held cannot pass a step no one worked.
+'''
+
+[[decision]]
+id = "D-0017"
+title = "A window that draws the CLI's output"
+files = ["crates/saga_window/src/tabs.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "command(&[\"status\", \"--saga\", saga])," },
+  { op = "contains", value = "command(&[\"current\", \"--saga\", saga])," },
+]
+body = '''
+The window runs `saga list`, then `saga status` and `saga current` for each saga listed, and draws what they print, since a second parser would drift from the CLI's; its one read of saga's files is the version check, which reads the saga's state for the path it was started from and then that saga file's declared version, both through the `saga_format` crate the CLI shares (decision 113), so both read them with one parser.
+'''
+
+[[decision]]
+id = "D-0018"
+title = "The saga beside the window first"
+files = ["crates/saga_window/src/parse.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "found.push(folder.join(\"saga\"));" },
+  { op = "contains", value = "found.push(PathBuf::from(\"saga\"));" },
+]
+body = '''
+The window runs the `saga` binary beside its own executable, falling back to `saga` on the PATH, so installing both from one workspace keeps them the same version.
+'''
