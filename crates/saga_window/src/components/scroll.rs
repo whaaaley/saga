@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 // Chromium settles a wheel notch in about 150ms.
 const WHEEL_TIME: Duration = Duration::from_millis(150);
 const FOLLOW_TIME: Duration = Duration::from_millis(300);
+// How much longer a glide runs per pixel it travels, and the longest any glide runs, so a glide from far away stays
+// visible rather than crossing the whole list in one frame's blur.
+const GLIDE_PER_PIXEL: f32 = 0.00025;
+const LONGEST_GLIDE: Duration = Duration::from_millis(900);
 // How many times as far a notch glides with Alt held, as in VS Code and Zed.
 pub const FAST_SCROLL: f32 = 5.;
 const THUMB_INSET: f32 = 4.;
@@ -38,12 +42,20 @@ pub struct Scroll {
   track: Track,
   glide: Rc<Cell<Option<Glide>>>,
   shown: Rc<Cell<Option<f32>>>,
+  // Whether the user's wheel or trackpad moved the area since it was last asked, so following content can stop.
+  turned: Rc<Cell<bool>>,
   thumb: Rgba,
 }
 
 // The distance one notch glides, `FAST_SCROLL` times as far with Alt held.
 fn notch(delta: f32, alt: bool) -> f32 {
   if alt { delta * FAST_SCROLL } else { delta }
+}
+
+// How long a glide over `distance` pixels runs: `FOLLOW_TIME` for a short one, longer with the distance, up to
+// `LONGEST_GLIDE`.
+fn glide_time(distance: f32) -> Duration {
+  (FOLLOW_TIME + Duration::from_secs_f32(distance.abs() * GLIDE_PER_PIXEL)).min(LONGEST_GLIDE)
 }
 
 // Fast at first and settling softly, the curve Chromium's smooth scroll approximates.
@@ -67,6 +79,7 @@ impl Scroll {
       track,
       glide: Rc::new(Cell::new(None)),
       shown: Rc::new(Cell::new(None)),
+      turned: Rc::new(Cell::new(false)),
       thumb,
     }
   }
@@ -99,6 +112,11 @@ impl Scroll {
     }
   }
 
+  // Whether the user scrolled the area since the last ask, clearing it.
+  pub fn take_turned(&self) -> bool {
+    self.turned.replace(false)
+  }
+
   // Where the list comes to rest: a glide's end while one runs, else where it is.
   pub fn landing(&self) -> f32 {
     self.glide.get().map_or_else(|| self.scrolled(), |glide| glide.to)
@@ -110,7 +128,15 @@ impl Scroll {
   }
 
   pub fn glide(&self, distance: f32, window: &mut Window) {
-    self.start(distance, FOLLOW_TIME, window);
+    self.start(distance, glide_time(distance - self.scrolled()), window);
+  }
+
+  // Glides to `distance` unless the view already rests or is landing there, so content added to an area moves the view
+  // the same way in the list and the sidebar, each render calling it while the view follows.
+  pub fn follow(&self, distance: f32, window: &mut Window) {
+    if (self.landing() - distance).abs() >= 1. {
+      self.glide(distance, window);
+    }
   }
 
   // Wraps `content`, already sized by the caller, as the scrolling element, with the scrollbar and
@@ -194,6 +220,7 @@ impl Scroll {
     self.shown.set(Some(self.scrolled()));
     let scroll = self.clone();
     move |precise, alt, window, _| {
+      scroll.turned.set(true);
       // A trackpad scrolls by itself, so it ends any glide that would carry on over it.
       if precise {
         scroll.glide.set(None);
@@ -228,6 +255,30 @@ impl Scroll {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_glide_only_moves_forward_from_its_start_to_its_end() {
+    let path: Vec<f32> = (0..=20).map(|step| ease_out(step as f32 / 20.)).collect();
+
+    assert_eq!((path[0], path[20]), (0., 1.));
+    assert!(path.windows(2).all(|pair| pair[1] > pair[0]), "{:?}", path);
+  }
+
+  #[test]
+  fn a_short_glide_runs_the_follow_time() {
+    assert_eq!(glide_time(0.), FOLLOW_TIME);
+  }
+
+  #[test]
+  fn a_longer_glide_runs_longer_whichever_way_it_goes() {
+    assert!(glide_time(2_000.) > glide_time(200.));
+    assert_eq!(glide_time(-2_000.), glide_time(2_000.));
+  }
+
+  #[test]
+  fn no_glide_runs_past_the_longest_glide() {
+    assert_eq!(glide_time(1_000_000.), LONGEST_GLIDE);
+  }
 
   #[test]
   fn a_notch_with_alt_held_glides_fast_scroll_times_as_far() {

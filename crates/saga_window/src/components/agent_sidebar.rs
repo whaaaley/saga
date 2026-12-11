@@ -16,7 +16,7 @@ use crate::components::shine;
 use crate::list_rows;
 use crate::parse;
 use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, FollowMode, FontFeatures, FontWeight, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
+use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
 use std::rc::Rc;
 
 // The space a round's row keeps below it, before whatever the round printed first.
@@ -292,6 +292,8 @@ pub(crate) struct SidebarLog {
   state: ListState,
   pub(crate) scroll: Scroll,
   lines: Vec<String>,
+  // Whether the view sat at, or was landing on, the newest line when lines last arrived, so it glides after them.
+  following: bool,
   // The earlier steps whose runs head the log, so a change to them lays the log out again.
   past: Vec<usize>,
   pub(crate) entries: Rc<Vec<Entry>>,
@@ -300,11 +302,11 @@ pub(crate) struct SidebarLog {
 impl SidebarLog {
   pub(crate) fn new() -> SidebarLog {
     let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
-    state.set_follow_mode(FollowMode::Tail);
     SidebarLog {
       scroll: Scroll::over_list(state.clone(), rgb(LINE)),
       state,
       lines: Vec::new(),
+      following: true,
       past: Vec::new(),
       entries: Rc::new(Vec::new()),
     }
@@ -316,19 +318,39 @@ impl SidebarLog {
     if lines == self.lines.as_slice() && steps == self.past {
       return;
     }
+    self.following = self.entries.is_empty() || self.scroll.overflow() - self.scroll.landing() < 1.;
+    // At its foot the list names no row as its top, so the position is first turned into the row it shows, set half a
+    // pixel above the foot since GPUI turns a position at the foot back into no row.
+    let top = (self.following && !self.entries.is_empty()).then(|| {
+      self.scroll.jump(self.scroll.scrolled().min(self.scroll.overflow()) - 0.5);
+      self.state.logical_scroll_top()
+    });
     let mut entries = past_entries(past);
     entries.extend(self::entries(lines));
     let (range, count) = list_rows::changed_range(&self.entries, &entries);
-    let first = self.entries.is_empty();
     self.state.splice(range, count);
-    // Seeding heights marks every entry unmeasured, so only a log's first load is seeded and later output keeps the
-    // measured entries, its new entries measured as they come into view at the foot.
-    if first {
-      let _ = self.state.clone().with_uniform_item_height(px(ENTRY_ESTIMATE));
+    // The list anchors to its foot as entries arrive, so the view is held on the row it showed and glides down from there.
+    if let Some(top) = top {
+      self.state.scroll_to(top);
     }
+    // New entries count no height until drawn, and a glide toward them needs the list to know how tall they are, so each
+    // takes the estimate while every entry already measured keeps its height as its own estimate.
+    let _ = self.state.clone().with_uniform_item_height(px(ENTRY_ESTIMATE));
     self.lines = lines.to_vec();
     self.past = steps;
     self.entries = Rc::new(entries);
+  }
+
+  // Glides to the newest line while the view follows it, as the list glides to its active step; a scroll by the user
+  // keeps the following only when it ends at the newest line.
+  pub(crate) fn follow(&mut self, window: &mut gpui::Window) {
+    if self.scroll.take_turned() {
+      self.following = self.scroll.overflow() - self.scroll.landing() < 1.;
+    }
+    if !self.following {
+      return;
+    }
+    self.scroll.follow(self.latest(), window);
   }
 
   // Whether the view sits at the newest line, where the Latest pill goes.
@@ -521,6 +543,40 @@ mod tests {
     cx.draw(point(px(0.), px(0.)), size(px(300.), px(400.)), move |_, cx| cx.new(|_| Shown(shown)).into_any_element());
   }
 
+  // Draws the log as the window does, following its newest line.
+  fn draw_following(cx: &mut gpui::VisualTestContext, log: &Rc<RefCell<SidebarLog>>) {
+    struct Shown(Rc<RefCell<SidebarLog>>);
+    impl Render for Shown {
+      fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.0.borrow_mut().follow(window);
+        div().size_full().child(log_list(&self.0.borrow(), 100., |_| div().h(px(18.)).into_any_element()))
+      }
+    }
+    let shown = log.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(300.), px(400.)), move |_, cx| cx.new(|_| Shown(shown)).into_any_element());
+  }
+
+  #[gpui::test]
+  fn lines_arriving_at_the_foot_glide_into_view_rather_than_jump(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&[], &numbered(200));
+    draw_following(cx, &log);
+    draw_following(cx, &log);
+
+    log.borrow_mut().sync(&[], &numbered(260));
+    draw_following(cx, &log);
+    let first_frame = log.borrow().scroll.scrolled();
+    let last_old = log.borrow().scroll.item(202).map(|bounds| f32::from(bounds.bottom()));
+    let foot = f32::from(log.borrow().scroll.view().bottom());
+    draw_following(cx, &log);
+
+    let scroll = log.borrow().scroll.clone();
+    assert!(last_old.is_some_and(|bottom| (bottom - foot).abs() < 1.), "the last old line sat at {:?}, the foot at {}", last_old, foot);
+    assert!((scroll.scrolled() - first_frame).abs() < 1., "the second frame moved from {} to {}", first_frame, scroll.scrolled());
+    assert!(scroll.overflow() - scroll.landing() < 1., "glides to {} of {}", scroll.landing(), scroll.overflow());
+  }
+
   fn numbered(count: usize) -> Vec<String> {
     let mut lines: Vec<String> = ["reviewer step 3: Review", "run: started 1 reviewer"].map(String::from).to_vec();
     lines.extend((0..count).map(|line| format!("line {}", line)));
@@ -535,10 +591,12 @@ mod tests {
     draw_log(cx, &log);
 
     log.borrow_mut().sync(&[], &numbered(260));
-    draw_log(cx, &log);
+    for _ in 0..3 {
+      draw_following(cx, &log);
+    }
 
     let scroll = log.borrow().scroll.clone();
-    assert!(scroll.overflow() - scroll.scrolled() < 1., "{} of {}", scroll.scrolled(), scroll.overflow());
+    assert!(scroll.overflow() - scroll.landing() < 1., "lands on {} of {}", scroll.landing(), scroll.overflow());
   }
 
   #[gpui::test]
@@ -568,9 +626,12 @@ mod tests {
     draw_log(cx, &log);
     let returned = log.borrow().at_latest();
     log.borrow_mut().sync(&[], &numbered(260));
-    draw_log(cx, &log);
+    for _ in 0..3 {
+      draw_following(cx, &log);
+    }
 
-    assert_eq!((returned, log.borrow().at_latest()), (true, true));
+    let scroll = log.borrow().scroll.clone();
+    assert_eq!((returned, scroll.overflow() - scroll.landing() < 1.), (true, true));
   }
 
   #[gpui::test]
