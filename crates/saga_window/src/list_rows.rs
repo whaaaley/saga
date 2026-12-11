@@ -18,6 +18,8 @@ pub(crate) enum ListRow {
   Header(Header),
   Step(ChapterLine),
   Buttons(usize),
+  // The screenshots a held step's chapter captured, as thumbnails under its buttons.
+  Screens(usize, Vec<crate::screens::Screen>),
   Detail(Step),
   // A review round's heading under its step, with the tokens that round reported.
   Round(Step, Option<(u64, u64)>),

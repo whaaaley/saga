@@ -4,7 +4,7 @@ use crate::components::tabs::TabState;
 use crate::notices;
 use crate::notices::{HeardPoll, Polled, RunKey};
 use crate::parse::{Run, View};
-use crate::sign_off::{SignOff, SignOffs};
+use crate::sign_off::{SignOff, SignOffs, Waiting};
 use crate::{USAGE, parse, sign_off, socket, version, watch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -241,6 +241,8 @@ pub(crate) struct Project {
   pub(crate) event: Option<(u64, String)>,
   pub(crate) sign_off: Option<SignOff>,
   pub(crate) rows: Vec<(usize, SignOff)>,
+  // Each held step's screenshots, which its row and sign-off dialog show.
+  pub(crate) screens: Vec<(usize, Vec<crate::screens::Screen>)>,
   // The first line a failed sign-off button printed, shown until the saga's next poll.
   pub(crate) failure: Option<String>,
   // The agent run the last good `--agent-output` read showed, none before any agent ran.
@@ -311,11 +313,24 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
       let accept_key = socket::saga_request(&requests, &saga.name, sign_off::request_kinds(&preview, &saga_view));
       let agent_command = crate::sidebar::agent_command(&saga.name, chosen);
       let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command), false));
+      let rows = sign_off::row_sign_offs(&saga_view, &preview, &key);
+      let screens = rows
+        .iter()
+        .filter(|(_, sign_off)| matches!(sign_off.waiting, Waiting::Held { .. }))
+        .map(|(number, _)| {
+          let listed = match parse::run(sagas, project, &crate::screens::screens_command(&saga.name, *number)) {
+            Run::Exited { code: 0, stdout, .. } => crate::screens::read_screens(Ok(&stdout)),
+            _ => Vec::new(),
+          };
+          (*number, crate::screens::decoded(listed))
+        })
+        .collect();
       let waiting = SignOffs {
         target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()).or_else(|| sign_off::refused_drop(&requests, &saga.name)),
-        rows: sign_off::row_sign_offs(&saga_view, &preview, &key),
+        rows,
         agent,
         agent_step: chosen,
+        screens,
       };
       views.push((saga, sign_off::previewed(saga_view, &preview), waiting));
     }

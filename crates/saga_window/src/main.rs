@@ -43,6 +43,7 @@ mod list_rows;
 mod notices;
 mod parse;
 use saga_format::projects;
+mod screens;
 mod sidebar;
 mod sign_off;
 mod sign_off_facts;
@@ -318,6 +319,7 @@ impl SagaWindow {
         rows,
         agent: None,
         agent_step: None,
+        screens: Vec::new(),
       };
       if let Some(target) = sign_off::keyboard_target(&sign_offs) {
         self.open_dialog(target, cx);
@@ -414,6 +416,14 @@ impl SagaWindow {
       design: None,
       on_accept: sign_off_facts::on_accept(&status.chapters, *number),
     })
+  }
+
+  // The screenshots a held row's dialog shows, none for any other target or a step with none.
+  fn dialog_screens(&self, target: &DialogTarget) -> Option<AnyElement> {
+    let DialogTarget::Row(number) = target else { return None };
+    let state = self.shown_state()?;
+    let (_, paths) = state.screens.iter().find(|(held, paths)| held == number && !paths.is_empty())?;
+    Some(screens::screens_shown(paths))
   }
 
   // The shown saga's sign-off a header or row target names.
@@ -1361,7 +1371,8 @@ impl SagaWindow {
     let begins = current.as_ref().is_some_and(|current| current.waiting);
     let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
     let mut lazy = self.lazy.borrow_mut();
-    let mut listed = list_rows::list_rows(&status.chapters, &titled);
+    let screens = self.shown_state().map(|state| state.screens.clone()).unwrap_or_default();
+    let mut listed = screens::with_screens(list_rows::list_rows(&status.chapters, &titled), &screens);
     for row in &mut listed {
       let list_rows::ListRow::Header(header) = row else { continue };
       let first = status.chapters.iter().find(|chapter| chapter.group.as_ref().is_some_and(|(number, ..)| *number == header.number));
@@ -1397,8 +1408,17 @@ impl SagaWindow {
       .filter(|((tab, _), _)| Some(tab) == shown_tab)
       .filter_map(|((_, number), at)| Some((*number, animation::pass_pulse(at.elapsed())?)))
       .collect();
+    let opens = screens
+      .iter()
+      .map(|(number, _)| {
+        let (window, number) = (cx.entity(), *number);
+        let open: screens::Open = Rc::new(move |_, cx| window.update(cx, |this, cx| this.open_dialog(DialogTarget::Row(number), cx)));
+        (number, open)
+      })
+      .collect();
     let drawn = chapter_row::Drawn {
       buttons: row_buttons,
+      opens,
       pulses,
       chaptered,
       selected,
@@ -1636,6 +1656,7 @@ impl Render for SagaWindow {
         listed,
         note,
         facts,
+        screens: self.dialog_screens(&target),
         focus: match focus {
           Focus::Accept => Some(true),
           Focus::Reject => Some(false),
@@ -1925,9 +1946,11 @@ impl SagaWindow {
         agent: None,
         agent_failure: None,
         sidebar_off: false,
+        screens: Vec::new(),
       });
       state.sign_off = waiting.target;
       state.rows = waiting.rows;
+      state.screens = waiting.screens;
       // A selected step gone from the refreshed list clears its selection, so the sidebar follows the run in progress.
       if let View::Saga { status, .. } = &view {
         let steps: Vec<usize> = status.chapters.iter().map(|chapter| chapter.number).collect();

@@ -94,6 +94,8 @@ pub struct SignOffDialog {
   // The held step under a chapter's label, muted.
   pub note: Option<String>,
   pub facts: Vec<Fact>,
+  // A held step's screenshots, drawn under its lines and scrolling past the lines' height.
+  pub screens: Option<AnyElement>,
   // Which button Enter runs, Accept or Reject, or none before one is chosen.
   pub focus: Option<bool>,
   pub buttons: SignOffButtons,
@@ -117,7 +119,8 @@ pub fn sign_off_dialog(shown: SignOffDialog, opacity: f32) -> AnyElement {
   let title = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
   let note = shown.note.map(|note| div().text_color(rgb(MUTED)).child(note));
   let listed = (!shown.listed.is_empty()).then(|| listed_lines(shown.listed));
-  let waiting = div().flex().flex_col().gap_2().child(title).child(dialog_lines(shown.lines)).children(listed).children(note);
+  let screens = shown.screens.map(|screens| div().id("dialog-screens").max_h(px(LINES_HEIGHT)).overflow_y_scroll().child(screens));
+  let waiting = div().flex().flex_col().gap_2().child(title).child(dialog_lines(shown.lines)).children(listed).children(note).children(screens);
   let facts = (!shown.facts.is_empty()).then(|| facts_table(shown.facts));
   let mut row = div().flex().gap_2().child(ringed(shown.focus == Some(true), shown.buttons.accent, button(true, true, &shown.buttons)));
   if shown.buttons.rejectable {
