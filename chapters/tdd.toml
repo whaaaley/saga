@@ -20,3 +20,5 @@ check = { gate = "command_succeed", run = "scripts/check lint && scripts/check t
 goal = "Review the implementation with the reviewer agent against the project's style guide too, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
 # Why: a second reader catches code that passes the tests but misses the contract.
 check = { gate = "agent_review" }
+# Why: a finding a test can show is proven by a failing test before it is fixed.
+on_dirty = "prove"
