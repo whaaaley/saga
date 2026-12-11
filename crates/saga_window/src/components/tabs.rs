@@ -7,7 +7,7 @@ use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::icons::{BELL_PATH, CHECKED_PATH, ISSUES_OPEN_PATH, ISSUES_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, SPINNER_PATH, WARNING_PATH};
 use crate::style;
-use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
 use gpui::{
   AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg,
 };
@@ -26,6 +26,8 @@ pub struct Tab {
   pub detail: String,
   pub state: TabState,
   pub since_ding: Option<std::time::Duration>,
+  // Whether the tab's saga waits on the user: a held step, a drop or accept request, or Begin.
+  pub waiting: bool,
 }
 
 const TAB_ICON: f32 = 16.;
@@ -49,19 +51,24 @@ pub fn state_icon(state: &TabState) -> AnyElement {
 pub struct TabFillInput {
   pub shown: bool,
   pub bell: bool,
+  pub waiting: bool,
   pub step: u64,
   // How long ago a step last passed in the tab's saga, while that ding is still fading.
   pub since_ding: Option<std::time::Duration>,
 }
 
 pub fn tab_fill(input: &TabFillInput) -> Option<Rgba> {
-  let TabFillInput { shown, bell, step, since_ding } = input;
-  if *shown {
-    return Some(rgb(SURFACE));
-  }
-  if let Some(since) = since_ding.filter(|since| *since < animation::DING_FADE) {
+  let TabFillInput { shown, bell, waiting, step, since_ding } = input;
+  if !*shown && let Some(since) = since_ding.filter(|since| *since < animation::DING_FADE) {
     let faded = since.as_secs_f32() / animation::DING_FADE.as_secs_f32();
     return Some(style::blend(rgb(DING), rgb(SURFACE), faded));
+  }
+  // A saga waiting on the user pulses its tab even while shown, so the wait reads from anywhere in the window.
+  if *waiting {
+    return Some(style::blend(rgb(SURFACE), rgb(WAITING), animation::pulse_level(*step)));
+  }
+  if *shown {
+    return Some(rgb(SURFACE));
   }
   bell.then(|| style::blend(rgb(SURFACE), rgb(ATTENTION), animation::pulse_level(*step)))
 }
@@ -126,6 +133,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     let fill = tab_fill(&TabFillInput {
       shown: index == shown,
       bell: matches!(tab.state, TabState::Bell),
+      waiting: tab.waiting,
       step: animation::animation_step(),
       since_ding: tab.since_ding,
     });
@@ -174,7 +182,23 @@ mod tests {
   use std::time::Duration;
 
   fn unseen(bell: bool, step: u64, since_ding: Option<Duration>) -> TabFillInput {
-    TabFillInput { shown: false, bell, step, since_ding }
+    TabFillInput {
+      shown: false,
+      bell,
+      waiting: false,
+      step,
+      since_ding,
+    }
+  }
+
+  fn waiting(shown: bool, step: u64) -> TabFillInput {
+    TabFillInput {
+      shown,
+      bell: false,
+      waiting: true,
+      step,
+      since_ding: None,
+    }
   }
 
   #[test]
@@ -182,6 +206,7 @@ mod tests {
     let input = TabFillInput {
       shown: true,
       bell: true,
+      waiting: false,
       step: PULSE_STEPS / 2,
       since_ding: Some(Duration::ZERO),
     };
@@ -228,6 +253,18 @@ mod tests {
     let fill = tab_fill(&unseen(true, PULSE_STEPS / 2, Some(DING_FADE - Duration::from_millis(1)))).map(bytes);
 
     assert_eq!(fill, Some(bytes(rgb(SURFACE))));
+  }
+
+  #[test]
+  fn a_tab_waiting_on_the_user_peaks_its_pulse_at_waiting_amber_even_while_shown() {
+    let drawn = (tab_fill(&waiting(true, PULSE_STEPS / 2)), tab_fill(&waiting(false, PULSE_STEPS / 2)));
+
+    assert_eq!(drawn, (Some(rgb(WAITING)), Some(rgb(WAITING))));
+  }
+
+  #[test]
+  fn a_tab_waiting_on_the_user_starts_its_pulse_at_its_surface() {
+    assert_eq!(tab_fill(&waiting(false, 0)), Some(rgb(SURFACE)));
   }
 
   #[test]
