@@ -73,6 +73,9 @@ pub(crate) struct State {
   // Entries of chapters the user dropped, each with the reason, never active, passed or met again.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) dropped: Vec<Dropped>,
+  // When each entry's first step became active, kept by entry id so an add or move renumbering steps never moves it.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) began: Vec<Began>,
   // An entry's next step set aside behind a held user step of the same entry, opened once the user passes that step.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) paused: Vec<Active>,
@@ -255,4 +258,11 @@ pub(crate) enum Lifecycle {
   InProgress,
   Held,
   Complete,
+}
+
+// The time, in epoch milliseconds, an entry's first step became active.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Began {
+  pub(crate) id: String,
+  pub(crate) at: u64,
 }

@@ -5,7 +5,7 @@ use crate::output::texts::{EDITED, NO_DODGE, NO_SAGA};
 use crate::output::{print, warn};
 use crate::progression::progress;
 use crate::state::store;
-use crate::state::types::{Active, Attempt, Dropped, Held, Kept, Passed, Rounds, State};
+use crate::state::types::{Active, Attempt, Began, Dropped, Held, Kept, Passed, Rounds, State};
 use crate::trust::{pin, request};
 use crate::{Outcome, USAGE};
 use std::fs;
@@ -202,6 +202,7 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
       })
       .collect(),
     dropped: state.dropped.iter().cloned().map(|dropped| Dropped { id: renamed(dropped.id.clone()), ..dropped }).collect(),
+    began: state.began.iter().map(|began| Began { id: renamed(began.id.clone()), at: began.at }).collect(),
     running: state.running.clone().map(restamp_attempt),
     detached: state.detached.iter().cloned().map(restamp_attempt).collect(),
     entry: state.entry.clone().map(renamed),

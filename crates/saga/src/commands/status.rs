@@ -172,6 +172,9 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
         Some((kind, color)) => println!("chapter {} / {} {}: {}", labeled, kind, color, group),
         None => println!("chapter {}: {}", labeled, group),
       }
+      if let Some(began) = state.began.iter().find(|began| began.id == entry.id) {
+        println!("    began {}", began.at);
+      }
       if entry.written && !entry.needs.is_empty() {
         let named: Vec<String> = entry
           .needs

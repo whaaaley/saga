@@ -1,5 +1,5 @@
 use crate::format::saga::{Entry, Saga};
-use crate::state::types::{Active, Attempt, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State};
+use crate::state::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State};
 use crate::trust::pin;
 
 // A rejected review's reason as findings: one per line starting `<k>. `, counting up from 1, or the whole reason as one.
@@ -366,7 +366,14 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
 
 // Makes the chapter at `inner` within the entry active.
 pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> State {
+  let id = &saga.entries[entry].id;
+  let mut began = state.began.clone();
+  if inner == 0 && !began.iter().any(|found| &found.id == id) {
+    let at = crate::gates::process::now_millis();
+    began.push(Began { id: id.clone(), at });
+  }
   State {
+    began,
     complete: false,
     entry: Some(saga.entries[entry].id.clone()),
     inner: Some(inner),
