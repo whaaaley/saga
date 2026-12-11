@@ -13,6 +13,8 @@ use std::rc::Rc;
 // finding or the request its buttons decide.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum ListRow {
+  // A milestone's header above its first chapter's: its number, label and whether all its steps are done.
+  Milestone(usize, String, bool),
   Header(Header),
   Step(ChapterLine),
   Buttons(usize),
@@ -123,10 +125,19 @@ fn need_rows(chapters: &[ChapterLine], needs: &[String]) -> Vec<Step> {
   rows
 }
 
+// Whether every step of the milestone starting at `from`'s first line, up to the next milestone, passed or was dropped.
+pub(crate) fn milestone_done(from: &[ChapterLine]) -> bool {
+  let end = from.iter().skip(1).position(|line| line.milestone.is_some()).map_or(from.len(), |at| at + 1);
+  from[..end].iter().all(|line| matches!(line.label, Label::Passed | Label::Dropped))
+}
+
 // `buttons` names each step with sign-off buttons and the request title they carry, as a drop request's.
 pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> Vec<ListRow> {
   let mut rows = Vec::new();
-  for chapter in chapters {
+  for (index, chapter) in chapters.iter().enumerate() {
+    if let Some((number, label)) = &chapter.milestone {
+      rows.push(ListRow::Milestone(*number, label.clone(), milestone_done(&chapters[index..])));
+    }
     if let Some((number, label, state)) = &chapter.group {
       let header = Header {
         number: *number,
@@ -286,6 +297,7 @@ mod tests {
       mark: None,
       running: false,
       tokens: Vec::new(),
+      milestone: None,
     }
   }
 
@@ -298,6 +310,35 @@ mod tests {
 
     let expected = vec![ListRow::Step(first.clone()), ListRow::Detail(first.steps[0].clone()), ListRow::Detail(first.steps[1].clone()), ListRow::Step(second)];
     assert_eq!(rows, expected);
+  }
+
+  #[test]
+  fn a_milestone_heads_its_first_chapter_above_the_chapter_s_own_header() {
+    let mut first = grouped(1, "Build", Label::Active, &[]);
+    first.milestone = Some((1, String::from("Release")));
+
+    let rows = list_rows(std::slice::from_ref(&first), &[]);
+
+    assert_eq!(rows[..2], [ListRow::Milestone(1, String::from("Release"), false), header(&first)]);
+  }
+
+  #[test]
+  fn a_milestone_is_done_once_every_step_up_to_the_next_milestone_passed_or_was_dropped() {
+    let mut first = chapter(1, Label::Passed, 0);
+    first.milestone = Some((1, String::from("Release")));
+    let dropped = chapter(2, Label::Dropped, 0);
+    let mut next = chapter(3, Label::Locked, 0);
+    next.milestone = Some((2, String::from("Next")));
+
+    assert!(milestone_done(&[first, dropped, next]));
+  }
+
+  #[test]
+  fn a_milestone_with_a_step_not_yet_passed_is_not_done() {
+    let mut first = chapter(1, Label::Passed, 0);
+    first.milestone = Some((1, String::from("Release")));
+
+    assert!(!milestone_done(&[first, chapter(2, Label::Active, 0)]));
   }
 
   // A one-step chapter headed `label`, its step `state`, needing `needs`.

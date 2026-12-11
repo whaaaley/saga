@@ -105,6 +105,7 @@ mod tests {
       mark: Some(mark),
       running: false,
       tokens: Vec::new(),
+      milestone: None,
     }
   }
 

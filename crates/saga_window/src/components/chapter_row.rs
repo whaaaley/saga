@@ -244,6 +244,28 @@ fn header(header: &Header) -> AnyElement {
   heading_block(header_text(header, color)).text_color(color).opacity(shown).into_any_element()
 }
 
+// A milestone's header above its first chapter's: the shared heading with a heavier rule over its label, set further
+// from the list above than a chapter's, blue once every step of it is done and dim until then.
+fn milestone(number: usize, label: &str, done: bool) -> AnyElement {
+  let color = milestone_color(done);
+  let kicker = section_heading::ruled_heading(&format!("Milestone {}", number), None, None, (color, rgb(MUTED)), milestone_rule(done));
+  let label = div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(String::from(label));
+  let text = div().flex().flex_col().gap_1().child(kicker).child(label);
+  div().px(px(EDGE)).pt(px(HEADING_GAP * 2.)).pb_1().text_color(color).child(text).into_any_element()
+}
+
+// A milestone rule's thickness, twice a chapter's.
+const MILESTONE_RULE: f32 = 2.;
+
+// A milestone rule's thickness and color.
+pub(crate) fn milestone_rule(done: bool) -> (f32, Rgba) {
+  (MILESTONE_RULE, milestone_color(done))
+}
+
+pub(crate) fn milestone_color(done: bool) -> Rgba {
+  rgb(if done { BLUE } else { style::MILESTONE_DIM })
+}
+
 // The space a chapter heading keeps around its text.
 fn heading_block(text: AnyElement) -> Div {
   div().px(px(EDGE)).pt(px(HEADING_GAP)).pb_1().child(text)
@@ -274,6 +296,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
   // The list lays each item out at its own content width, so the item fills the list's width for its goal to truncate
   // and its highlight to reach both edges.
   let drawn = match row {
+    ListRow::Milestone(number, label, done) => milestone(*number, label, *done),
     ListRow::Header(header) => self::header(header),
     ListRow::Step(chapter) => {
       let (number, ran, pick) = (chapter.number, ran(chapter), pick.clone());
@@ -308,7 +331,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
 pub(crate) fn content_inset(row: &ListRow, chaptered: bool, columns: Columns) -> f32 {
   let indent = if chaptered { CHAPTER_INDENT } else { 0. };
   match row {
-    ListRow::Header(_) | ListRow::Need(_) => EDGE,
+    ListRow::Milestone(..) | ListRow::Header(_) | ListRow::Need(_) => EDGE,
     ListRow::Step(_) => EDGE + indent,
     ListRow::Detail(_) | ListRow::Round(..) | ListRow::Buttons(_) => detail_indent(columns) + indent,
   }
@@ -328,6 +351,16 @@ mod tests {
   use gpui::{AppContext, Bounds, Context, Pixels, Render, Window, canvas, point, size};
   use std::cell::RefCell;
   use std::rc::Rc;
+
+  #[test]
+  fn a_milestone_rule_is_twice_a_chapter_s_in_the_milestone_s_color() {
+    assert_eq!((milestone_rule(true), milestone_rule(false)), ((2., rgb(BLUE)), (2., rgb(style::MILESTONE_DIM))));
+  }
+
+  #[test]
+  fn a_done_milestone_draws_blue_and_one_not_done_draws_dim() {
+    assert_eq!((milestone_color(true), milestone_color(false)), (rgb(BLUE), rgb(style::MILESTONE_DIM)));
+  }
 
   #[gpui::test]
   fn a_chapter_heading_sits_twice_a_sidebar_rounds_gap_below_the_row_above_it(cx: &mut gpui::TestAppContext) {
