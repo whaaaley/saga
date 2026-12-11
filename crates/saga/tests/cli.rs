@@ -15100,7 +15100,7 @@ mod the_press_stream {
     writeln!(file, "{}", line).unwrap();
   }
 
-  const ACTED: &str = "1\tparity\tp-1\taccept\tKeep the header\taccept\tacted";
+  const ACTED: &str = "1\tother\tp-1\taccept\tKeep the header\taccept\tacted";
 
   // A sign-off, then a command step the agent acts on once the user accepts.
   const SIGNED: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";

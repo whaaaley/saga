@@ -700,22 +700,22 @@ mod tests {
       detail: String::new(),
       saga: String::new(),
     };
-    let requests = HashMap::from([(PathBuf::from("/a"), vec![filed("parity", "a parity"), filed("crush", "a crush")]), (PathBuf::from("/b"), vec![filed("parity", "b parity")])]);
+    let requests = HashMap::from([(PathBuf::from("/a"), vec![filed("other", "an other"), filed("another", "an another")]), (PathBuf::from("/b"), vec![filed("other", "b other")])]);
     let target = |project: &str, tool: &str| DialogTarget::Request {
       project: PathBuf::from(project),
       tool: String::from(tool),
       id: String::from("r1"),
     };
 
-    assert_eq!(requested(&requests, &target("/a", "crush")).map(|(_, filed)| filed.title.as_str()), Some("a crush"));
-    assert_eq!(requested(&requests, &target("/b", "parity")).map(|(_, filed)| filed.title.as_str()), Some("b parity"));
-    assert_eq!(requested(&requests, &target("/b", "crush")), None);
+    assert_eq!(requested(&requests, &target("/a", "another")).map(|(_, filed)| filed.title.as_str()), Some("an another"));
+    assert_eq!(requested(&requests, &target("/b", "other")).map(|(_, filed)| filed.title.as_str()), Some("b other"));
+    assert_eq!(requested(&requests, &target("/b", "another")), None);
   }
 
   #[test]
   fn a_saga_drop_is_titled_drop_saga_and_a_request_by_its_tool() {
     assert_eq!(sign_off_title(&Waiting::Drop(String::from("why"))), "DROP SAGA");
-    assert_eq!(request_title("parity"), "REQUEST FROM PARITY");
+    assert_eq!(request_title("other"), "REQUEST FROM OTHER");
   }
 
   #[test]
@@ -969,7 +969,7 @@ mod tests {
 
   #[test]
   fn a_tool_the_window_cannot_run_is_named_in_its_failure() {
-    assert_eq!(tool_failure(&Run::NotFound, "parity"), Some(String::from("parity not found on the window's PATH")));
+    assert_eq!(tool_failure(&Run::NotFound, "other"), Some(String::from("other not found on the window's PATH")));
   }
 
   #[test]

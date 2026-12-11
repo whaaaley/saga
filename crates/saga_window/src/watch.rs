@@ -464,14 +464,14 @@ mod tests {
   fn a_project_watches_every_other_tools_request_folder_it_finds() {
     let scratch = Scratch::new("tools");
     let unlock = scratch.0.join("saga/unlock/work/demo");
-    for tool in ["crush", "parity", "saga", "Not A Tool"] {
+    for tool in ["another", "other", "saga", "Not A Tool"] {
       fs::create_dir_all(unlock.join(tool)).unwrap();
     }
 
     let found = project_watches(&scratch.0, Path::new("/work/demo"), &[]);
 
     let tools: Vec<&Wanted> = found.iter().filter(|want| want.folder.starts_with(&unlock) && want.folder != unlock).collect();
-    let expected = [unlock.join("saga"), unlock.join("crush"), unlock.join("parity")].map(|folder| Wanted { folder, name: None });
+    let expected = [unlock.join("saga"), unlock.join("another"), unlock.join("other")].map(|folder| Wanted { folder, name: None });
     assert_eq!(tools, expected.iter().collect::<Vec<_>>());
   }
 

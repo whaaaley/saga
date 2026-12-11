@@ -440,14 +440,14 @@ mod tests {
   fn a_dismissed_dialog_records_its_request_with_answer_dismiss() {
     let filed = Filed {
       id: String::from("ab12"),
-      tool: String::from("decide"),
+      tool: String::from("other"),
       kind: String::from("accept"),
       title: String::from("t"),
       detail: String::new(),
       saga: String::new(),
     };
 
-    assert_eq!(dismissal_line(7, &filed), "7\tdecide\tab12\taccept\tt\tdismiss\tdismissed\n");
+    assert_eq!(dismissal_line(7, &filed), "7\tother\tab12\taccept\tt\tdismiss\tdismissed\n");
   }
 
   #[test]
@@ -491,25 +491,25 @@ mod tests {
   }
 
   #[test]
-  fn parity_requests_are_read_from_sagas_unlock_folder_where_parity_files_them() {
-    let home = fixtures::socket_folder("parity-requests");
-    let folder = home.join("saga/unlock/work/demo/parity");
+  fn other_requests_are_read_from_sagas_unlock_folder_where_other_files_them() {
+    let home = fixtures::socket_folder("other-requests");
+    let folder = home.join("saga/unlock/work/demo/other");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
-    std::fs::write(folder.join("ab12.toml"), "tool = \"parity\"\nkind = \"answer-changed\"\ntitle = \"a.ts changed\"\ndetail = \"was x\"\n").unwrap();
+    std::fs::write(folder.join("ab12.toml"), "tool = \"other\"\nkind = \"answer-changed\"\ntitle = \"a.ts changed\"\ndetail = \"was x\"\n").unwrap();
 
     let found = requests_under(&home, Path::new("/work/demo"));
     let _ = std::fs::remove_dir_all(&home);
 
     let ids: Vec<(String, String)> = found.iter().map(|filed| (filed.tool.clone(), filed.id.clone())).collect();
-    assert_eq!(ids, vec![(String::from("parity"), String::from("ab12"))]);
+    assert_eq!(ids, vec![(String::from("other"), String::from("ab12"))]);
   }
 
   #[test]
-  fn a_parity_key_is_read_from_sagas_unlock_folder_as_any_tools_is() {
-    let folder = request_folder(Path::new("/state"), Path::new("/work/demo"), "parity");
+  fn an_other_key_is_read_from_sagas_unlock_folder_as_any_tools_is() {
+    let folder = request_folder(Path::new("/state"), Path::new("/work/demo"), "other");
 
-    assert_eq!(folder, PathBuf::from("/state/saga/unlock/work/demo/parity"));
+    assert_eq!(folder, PathBuf::from("/state/saga/unlock/work/demo/other"));
   }
 
   #[test]
@@ -520,9 +520,9 @@ mod tests {
   }
 
   #[test]
-  fn a_request_in_paritys_folder_naming_another_tool_is_left_out() {
-    let home = fixtures::socket_folder("parity-other-tool");
-    let folder = home.join("saga/unlock/work/demo/parity");
+  fn a_request_in_others_folder_naming_another_tool_is_left_out() {
+    let home = fixtures::socket_folder("other-other-tool");
+    let folder = home.join("saga/unlock/work/demo/other");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
     std::fs::write(folder.join("ab12.toml"), "tool = \"saga\"\nkind = \"drop\"\n").unwrap();
@@ -553,7 +553,7 @@ mod tests {
 
   #[test]
   fn the_strip_lists_another_tools_request_from_every_project_whichever_tab_is_shown() {
-    let requests = vec![(PathBuf::from("/a"), vec![filed("parity", "answer-changed", "")]), (PathBuf::from("/b"), vec![filed("parity", "answer-changed", "")])];
+    let requests = vec![(PathBuf::from("/a"), vec![filed("other", "answer-changed", "")]), (PathBuf::from("/b"), vec![filed("other", "answer-changed", "")])];
 
     let rows = strip_rows(&requests, &[tab("/a", "plan"), tab("/b", "build")]);
 
@@ -635,7 +635,7 @@ mod tests {
 
   #[test]
   fn two_requests_of_one_tool_and_kind_fold_into_one_line_with_accept_all() {
-    let requests = vec![(PathBuf::from("/a"), vec![numbered("decide", "changed", "a1"), numbered("decide", "changed", "a2")])];
+    let requests = vec![(PathBuf::from("/a"), vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2")])];
 
     let rows = strip_rows(&requests, &[]);
 
@@ -647,7 +647,7 @@ mod tests {
 
   #[test]
   fn a_tool_and_kind_with_one_request_keeps_its_own_line() {
-    let requests = vec![(PathBuf::from("/a"), vec![numbered("decide", "changed", "a1"), numbered("decide", "unpinned", "a2")])];
+    let requests = vec![(PathBuf::from("/a"), vec![numbered("other", "changed", "a1"), numbered("other", "unpinned", "a2")])];
 
     let rows = strip_rows(&requests, &[]);
 
@@ -686,8 +686,8 @@ mod tests {
 
   #[test]
   fn like_requests_of_two_projects_fold_apart() {
-    let a = vec![numbered("decide", "changed", "a1"), numbered("decide", "changed", "a2")];
-    let b = vec![numbered("decide", "changed", "b1"), numbered("decide", "changed", "b2")];
+    let a = vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2")];
+    let b = vec![numbered("other", "changed", "b1"), numbered("other", "changed", "b2")];
     let requests = vec![(PathBuf::from("/a"), a), (PathBuf::from("/b"), b)];
 
     let rows = strip_rows(&requests, &[]);
@@ -712,9 +712,9 @@ mod tests {
 
   #[test]
   fn a_running_batch_keeps_its_line_once_its_first_request_is_answered() {
-    let before = vec![(PathBuf::from("/a"), vec![numbered("decide", "changed", "a1"), numbered("decide", "changed", "a2"), numbered("decide", "changed", "a3")])];
-    let line = Line::of(Path::new("/a"), &numbered("decide", "changed", "a1"));
-    let after = vec![(PathBuf::from("/a"), vec![numbered("decide", "changed", "a2"), numbered("decide", "changed", "a3")])];
+    let before = vec![(PathBuf::from("/a"), vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2"), numbered("other", "changed", "a3")])];
+    let line = Line::of(Path::new("/a"), &numbered("other", "changed", "a1"));
+    let after = vec![(PathBuf::from("/a"), vec![numbered("other", "changed", "a2"), numbered("other", "changed", "a3")])];
 
     let rows = strip_rows(&after, &[]);
 
@@ -725,7 +725,7 @@ mod tests {
   #[test]
   fn a_batch_presses_only_the_requests_its_dialog_showed() {
     let shown = vec![String::from("a1"), String::from("a2")];
-    let now = vec![numbered("decide", "changed", "a2"), numbered("decide", "changed", "a3"), numbered("decide", "changed", "a1")];
+    let now = vec![numbered("other", "changed", "a2"), numbered("other", "changed", "a3"), numbered("other", "changed", "a1")];
 
     let pressed: Vec<String> = seen_only(&now, &shown).iter().map(|filed| filed.id.clone()).collect();
 
@@ -735,12 +735,12 @@ mod tests {
   #[test]
   fn each_press_of_a_batch_carries_its_own_requests_key() {
     let home = fixtures::socket_folder("batch-keys");
-    let folder = home.join("saga/unlock/work/demo/decide");
+    let folder = home.join("saga/unlock/work/demo/other");
     std::fs::create_dir_all(&folder).unwrap();
     for (id, key) in [("a1", "11"), ("a2", "22")] {
       std::fs::write(folder.join(format!("{}.key", id)), format!("{}\n", key)).unwrap();
     }
-    let batch = vec![numbered("decide", "changed", "a1"), numbered("decide", "changed", "a2")];
+    let batch = vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2")];
 
     let presses = batch_presses(&home, Path::new("/work/demo"), &batch, true);
     let _ = std::fs::remove_dir_all(&home);
@@ -753,7 +753,7 @@ mod tests {
 
   #[test]
   fn the_strip_lists_another_tools_request_from_a_watched_project_with_no_saga() {
-    let requests = vec![(PathBuf::from("/b"), vec![filed("parity", "sign-off", "")])];
+    let requests = vec![(PathBuf::from("/b"), vec![filed("other", "sign-off", "")])];
 
     let rows = strip_rows(&requests, &[tab("/a", "plan")]);
 
@@ -932,7 +932,7 @@ mod request_tests {
 
   #[test]
   fn a_bare_lowercase_name_is_a_plain_tool() {
-    assert!(plain_tool("parity"));
+    assert!(plain_tool("other"));
   }
 
   #[test]
