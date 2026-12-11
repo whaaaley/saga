@@ -64,6 +64,10 @@ pub struct Round {
   pub result: Vec<String>,
   // The answer of the round's last verdict line, which the sidebar draws under its result bar.
   pub verdict: Option<Verdict>,
+  // Which of several reviewers ran this part of the round, by its place in the list and its name.
+  pub reviewer: Option<(usize, String)>,
+  // Every reviewer's name, on the round's first part, which the round's head row lists.
+  pub names: Vec<String>,
 }
 
 // A reviewer's answer as its JSON verdict line gives it.
@@ -92,7 +96,59 @@ fn opened(number: usize, started: u64) -> Round {
     items: Vec::new(),
     result: Vec::new(),
     verdict: None,
+    reviewer: None,
+    names: Vec::new(),
   }
+}
+
+// A reviewer run's place in the reviewer list and its name, from `reviewer <k> <name>`, `reviewer <k>` naming it by its place.
+fn reviewer_of(agent: &str) -> Option<(usize, String)> {
+  let mut words = agent.split(' ');
+  let (Some("reviewer"), Some(k)) = (words.next(), words.next()) else { return None };
+  let k: usize = k.parse().ok()?;
+  let name = words.next().map_or_else(|| format!("reviewer {k}"), String::from);
+  Some((k, name))
+}
+
+// A reviewer run joins round `number` while every part of it is a reviewer's, as runs append in the order they end, and
+// each part of the same reviewer gave no verdict, so saga's follow-up to it stays in the round.
+fn joins_round(rounds: &[Round], number: usize, k: usize) -> bool {
+  rounds.iter().rev().take_while(|round| round.number == number).all(|round| match &round.reviewer {
+    Some((other, _)) if *other == k => round.ended.as_ref().is_some_and(|(_, outcome)| outcome == "no verdict"),
+    Some(_) => true,
+    None => false,
+  })
+}
+
+// The last round's first part lists every reviewer of the round in list order, for its head row.
+fn name_reviewers(rounds: &mut [Round]) {
+  let Some(number) = rounds.last().map(|round| round.number) else { return };
+  let start = rounds.iter().rposition(|round| round.number != number).map_or(0, |found| found + 1);
+  let mut parts: Vec<(usize, String)> = rounds[start..].iter().filter_map(|round| round.reviewer.clone()).collect();
+  parts.sort_by_key(|(k, _)| *k);
+  parts.dedup_by_key(|(k, _)| *k);
+  for round in &mut rounds[start..] {
+    round.names = Vec::new();
+  }
+  rounds[start].names = parts.into_iter().map(|(_, name)| name).collect();
+}
+
+// Whether a round's part is a later reviewer's, drawn under the head row its first part opened.
+pub fn joined(round: &Round) -> bool {
+  round.reviewer.is_some() && round.names.is_empty()
+}
+
+// The word that opens a result bar: the reviewer's name when several judged the round, else `Result`.
+pub fn result_label(round: &Round) -> String {
+  match &round.reviewer {
+    Some((_, name)) if joined(round) || round.names.len() > 1 => name.clone(),
+    _ => String::from("Result"),
+  }
+}
+
+// The outcome a result bar shows, a reviewer that gave no verdict reading `no answer`.
+pub fn outcome_word(outcome: &str) -> &str {
+  if outcome == "no verdict" { "no answer" } else { outcome }
 }
 
 // The log's lines split into rounds at each `run: started` line.
@@ -101,9 +157,14 @@ pub fn rounds(lines: &[String]) -> Vec<Round> {
   for line in lines {
     if let Some(started) = line.strip_prefix("run: started ") {
       let (at, agent) = started.split_once(' ').map_or((started, None), |(at, agent)| (at, Some(String::from(agent))));
-      let mut round = opened(rounds.len() + 1, at.parse().unwrap_or_default());
+      let reviewer = agent.as_deref().and_then(reviewer_of);
+      let last = rounds.last().map_or(0, |round| round.number);
+      let joins = last > 0 && reviewer.as_ref().is_some_and(|(k, _)| joins_round(&rounds, last, *k));
+      let mut round = opened(if joins { last } else { last + 1 }, at.parse().unwrap_or_default());
       round.agent = agent;
+      round.reviewer = reviewer;
       rounds.push(round);
+      name_reviewers(&mut rounds);
       continue;
     }
     // A log written before saga marked each run's start holds one run, its lines a round with no start time.

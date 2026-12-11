@@ -335,6 +335,95 @@ fn a_hyperlink_s_escape_is_dropped_and_its_text_kept() {
   assert_eq!(run.lines, vec![String::from("tool+ docs end")]);
 }
 
+fn two_reviewers() -> Vec<String> {
+  [
+    "run: started 1000 reviewer 1 codex",
+    "Looks right.",
+    "run: ended 2000 approved",
+    "",
+    "reviewer 2 step 5: Review",
+    "run: started 3000 reviewer 2 agy",
+    "run: ended 4000 no verdict",
+    "",
+    "reviewer 1 step 5: Review",
+    "run: started 5000 reviewer 1 codex",
+  ]
+  .map(String::from)
+  .to_vec()
+}
+
+#[test]
+fn a_later_reviewer_s_run_joins_the_round_its_first_reviewer_opened() {
+  let rounds = agent_output::rounds(&two_reviewers());
+
+  let parts: Vec<(usize, Option<(usize, String)>)> = rounds.iter().map(|round| (round.number, round.reviewer.clone())).collect();
+
+  assert_eq!(parts, vec![(1, Some((1, String::from("codex")))), (1, Some((2, String::from("agy")))), (2, Some((1, String::from("codex"))))]);
+}
+
+#[test]
+fn a_round_s_first_part_lists_every_reviewer_of_it() {
+  let rounds = agent_output::rounds(&two_reviewers());
+
+  assert_eq!(rounds[0].names, vec![String::from("codex"), String::from("agy")]);
+}
+
+#[test]
+fn a_reviewer_s_result_bar_opens_with_its_name_and_a_lone_reviewer_s_with_result() {
+  let rounds = agent_output::rounds(&two_reviewers());
+  let alone = agent_output::rounds(&[String::from("run: started 1 reviewer")]);
+
+  assert_eq!((agent_output::result_label(&rounds[1]), agent_output::result_label(&alone[0])), (String::from("agy"), String::from("Result")));
+}
+
+#[test]
+fn reviewers_ending_in_reverse_order_share_a_round_named_in_list_order() {
+  let lines = [
+    "run: started 1000 reviewer 2 agy",
+    "run: ended 2000 approved",
+    "",
+    "reviewer 1 step 5: Review",
+    "run: started 1500 reviewer 1 codex",
+    "run: ended 3000 approved",
+    "",
+    "reviewer 2 step 5: Review",
+    "run: started 5000 reviewer 2 agy",
+  ]
+  .map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  let numbers: Vec<usize> = rounds.iter().map(|round| round.number).collect();
+  assert_eq!((numbers, rounds[0].names.clone()), (vec![1, 1, 2], vec![String::from("codex"), String::from("agy")]));
+}
+
+#[test]
+fn saga_s_follow_up_to_a_reviewer_that_gave_no_verdict_stays_in_its_round() {
+  let lines = [
+    "run: started 1000 reviewer 1 codex",
+    "run: ended 2000 no verdict",
+    "",
+    "reviewer 1 step 5: Review",
+    "run: started 2100 reviewer 1 codex",
+    "run: ended 3000 approved",
+    "",
+    "reviewer 2 step 5: Review",
+    "run: started 1500 reviewer 2 agy",
+    "run: ended 4000 approved",
+  ]
+  .map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  let numbers: Vec<usize> = rounds.iter().map(|round| round.number).collect();
+  assert_eq!((numbers, rounds[0].names.clone()), (vec![1, 1, 1], vec![String::from("codex"), String::from("agy")]));
+}
+
+#[test]
+fn a_reviewer_that_gave_no_verdict_reads_no_answer() {
+  assert_eq!(agent_output::outcome_word("no verdict"), "no answer");
+}
+
 #[test]
 fn no_output_means_no_agent_has_run_yet() {
   assert_eq!(agent_output::parse(""), None);
