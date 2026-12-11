@@ -1,7 +1,7 @@
 use crate::Outcome;
 use crate::commands::status;
 use crate::format::include;
-use crate::format::saga::Check;
+use crate::format::saga::{Check, Saga};
 use crate::output::print;
 use crate::progression::progress;
 use crate::state::store;
@@ -19,6 +19,23 @@ pub(crate) fn lint(name: &str) -> Outcome {
     Ok((_, state)) if state.saga == path => status::passed_places(&saga, &state),
     _ => Vec::new(),
   };
+  let mut warnings = warnings(&saga, &passed);
+  // A broken file stops the saga while a weak check only invites a weak pass, so a break outranks a warning.
+  let code = if !errors.is_empty() {
+    2
+  } else if warnings.is_empty() {
+    0
+  } else {
+    1
+  };
+  warnings.extend(errors.into_iter().map(|error| format!("error: {}", error).replace('\n', " ")));
+  warnings.extend(print::hint_lines("saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it", &[]));
+  print::print_lines(warnings);
+  Ok(code)
+}
+
+// One `warning:` line per weak check of a step not in `passed`, a step's fixes right after it.
+pub(crate) fn warnings(saga: &Saga, passed: &[usize]) -> Vec<String> {
   let mut warnings: Vec<String> = Vec::new();
   for (index, chapter) in saga.chapter.iter().enumerate().filter(|(index, _)| !passed.contains(index)) {
     let number = index + 1;
@@ -31,20 +48,8 @@ pub(crate) fn lint(name: &str) -> Outcome {
       }
     }
   }
-  // A broken file stops the saga while a weak check only invites a weak pass, so a break outranks a warning.
-  let code = if !errors.is_empty() {
-    2
-  } else if warnings.is_empty() {
-    0
-  } else {
-    1
-  };
-  warnings.extend(errors.into_iter().map(|error| format!("error: {}", error)));
   // A newline in a path would split a warning, which is one line.
-  let mut warnings: Vec<String> = warnings.into_iter().map(|warning| warning.replace('\n', " ")).collect();
-  warnings.extend(print::hint_lines("saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it", &[]));
-  print::print_lines(warnings);
-  Ok(code)
+  warnings.into_iter().map(|warning| warning.replace('\n', " ")).collect()
 }
 
 // Why a check holds for an empty or untouched file, with a stronger one, or none when it does not.

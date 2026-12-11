@@ -1,4 +1,4 @@
-use crate::commands::{accept, advance, auto_advance, current, decide, decline, init, issues, list, registry, resolve, shape, start, status, verify, wait, window};
+use crate::commands::{accept, advance, auto_advance, current, decide, decline, init, issues, list, registry, resolve, shape, show, start, status, verify, wait, window};
 use crate::format::lint;
 use crate::gates::outcome::Answer;
 use crate::gates::{drop, keys, restore, review};
@@ -41,6 +41,7 @@ mod commands {
   pub(crate) mod registry;
   pub(crate) mod resolve;
   pub(crate) mod shape;
+  pub(crate) mod show;
   pub(crate) mod start;
   pub(crate) mod status;
   pub(crate) mod verify;
@@ -92,7 +93,7 @@ mod state {
   pub(crate) mod types;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--context <text> | --auto] | review [--saga <name>] [--context <text>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | verify-run | issues | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--context <text> | --auto] | review [--saga <name>] [--context <text>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | verify-run | issues | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = Result<i32, String>;
@@ -106,7 +107,7 @@ fn main() {
 
   let is_window = matches!(words.as_slice(), ["window", ..]);
   // Lint promises to write nothing, so it leaves the registry as it found it.
-  let is_lint = matches!(words.as_slice(), ["lint", ..]);
+  let is_lint = matches!(words.as_slice(), ["lint", ..] | ["show", ..]);
   // The window and hooks read list and status, so their refusals stay one line.
   let is_read = matches!(words.as_slice(), ["window", ..] | ["list", ..] | ["status", ..]);
   let outcome = match words.as_slice() {
@@ -118,6 +119,11 @@ fn main() {
     // Linting reads only the saga file, so it skips the layout check too.
     ["lint", saga] => lint::lint(saga),
     ["lint", ..] => Err(String::from(USAGE)),
+    // Showing reads only the saga file and writes nothing, as lint does.
+    ["show", "--marks", saga] => show::marks(saga),
+    ["show", "--inputs", saga] => show::inputs(saga),
+    ["show", saga] if !saga.starts_with('-') => show::show(saga),
+    ["show", ..] => Err(String::from(USAGE)),
     _ => run(words),
   };
 

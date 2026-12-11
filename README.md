@@ -573,6 +573,13 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 ### `saga wait`
 
 - `saga wait` waits until a started saga of the project it runs in gains a step the agent acts on, so a Claude Code hook can wake the agent that stopped with that step in hand.
+### `saga show`
+
+- `saga show <saga>` prints the steps a start would lay down, before anything starts: its argument resolves as `saga start` resolves one, every include is spliced, and it prints the listing `saga status` prints for a saga waiting to begin, its `chapter`, `milestone`, `needs` and step lines with every step `locked` and numbered as a start would number it, then each `warning:` line `saga lint` would print for the same file.
+- It needs no started saga, takes no lock, makes no request and writes nothing, exiting 0; a missing or invalid saga file exits 2 with the refusal `saga start` gives for it.
+- `saga show --marks <saga>` prints each step's gate as `saga status --marks` does, and `saga show --inputs <saga>` the paths `saga status --inputs` would, the saga file, each included chapter in splice order and `tools.config.json`, exiting 2 with the splice error after listing a missing include.
+- `saga show` with no argument, more than one, or any other flag exits 2 with the usage.
+
 - A step the agent acts on is an active command, build or review step, a running fix or a step with open findings, while no check, build or review of it runs; a held step, a saga waiting to begin and a complete saga hold none.
 - `saga wait` reads every started saga as `saga current` does when it starts, and again after each change to `.saga/state/` or the press stream, a burst settling for `WAIT_SETTLE` in `crates/saga/src/commands/wait.rs` first, and keys each step the agent acts on by the saga's run, the step's entry id and place in its entry, its fix, its round and its attempt count, so an add or move that renumbers steps is no new step, while a restart, a new fix, a new round or a failed check handing the step back is.
 - Once a read finds a key it did not find at its start, it prints the block `saga current --saga <name>` prints for each saga holding such a key, sorted by name with one blank line between, then `hint: saga current shows what to do next` on standard error, and exits 2.

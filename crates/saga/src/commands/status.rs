@@ -88,8 +88,13 @@ pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
   let Some(name) = chosen else { return Err(String::from(USAGE)) };
   store::check_started(&name)?;
   let state = store::read_state(&name)?;
+  print_inputs(&state.saga)
+}
+
+// Prints each file the saga at `path` reads, as `inputs` describes.
+pub(crate) fn print_inputs(path: &str) -> Outcome {
   include::tried_inputs();
-  let read = include::read_saga(&state.saga);
+  let read = include::read_saga(path);
   let here = std::env::current_dir().and_then(fs::canonicalize).map_err(|error| format!("cannot read the working folder: {}", error))?;
   for path in include::tried_inputs() {
     println!("{}", fs::canonicalize(&path).unwrap_or_else(|_| here.join(&path)).display());
