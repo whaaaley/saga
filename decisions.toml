@@ -105,3 +105,43 @@ claims = [
 body = '''
 A saga is a TOML file, since an array of tables reads as a list of steps and carries comments, where JSON carries neither as cleanly.
 '''
+
+[[decision]]
+id = "D-0007"
+title = "A gate, not a list"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "- **The agent sees one step.** `saga current` prints only the active step" },
+]
+body = '''
+saga shows the agent only the active step and refuses to unlock the next until its check passes, since a to-do list shows everything and lets the agent pick, which skips the loop the work needs.
+'''
+
+[[decision]]
+id = "D-0008"
+title = "Reusable and one-off sagas"
+files = ["crates/saga/src/format/include.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "let one_off = resolve(\".saga/sagas\", argument);" },
+  { op = "contains", value = "is in both sagas/ and .saga/sagas/: rename one" },
+]
+body = '''
+A reusable saga lives in `sagas/` and is started by name, and a one-off saga written for a single task lives in `.saga/sagas/`, kept out of git; both are the same format, and a name in both folders is refused rather than guessed.
+'''
+
+[[decision]]
+id = "D-0009"
+title = "State apart from the saga"
+files = ["crates/saga/src/state/types.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "pub(crate) const STATES: &str = \".saga/state\";" },
+]
+body = '''
+A running saga's progress lives in `.saga/state/`, out of git, so the saga file stays a definition that reruns from the start.
+'''
