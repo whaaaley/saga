@@ -258,7 +258,7 @@ pub(crate) fn rows_list(state: &ListState, rows: Rc<Vec<ListRow>>, draw: impl Fn
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
   use super::*;
 
   #[test]
@@ -287,7 +287,7 @@ mod tests {
     assert!(shown);
   }
 
-  fn chapter(number: usize, label: Label, findings: usize) -> ChapterLine {
+  pub(crate) fn chapter(number: usize, label: Label, findings: usize) -> ChapterLine {
     let finding = |index: usize| Step {
       label: StepLabel::Open,
       goal: format!("finding {}", index),
