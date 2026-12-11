@@ -4,7 +4,7 @@ use crate::format::include;
 use crate::gates::drop::DropFlags;
 use crate::gates::keys::Proposal;
 use crate::gates::outcome::Answer;
-use crate::gates::{drop, keys, restore, review};
+use crate::gates::{drop, keys, process, restore, review};
 use crate::output::texts::NO_SAGA;
 use crate::output::warn;
 use crate::progression::progress;
@@ -98,6 +98,20 @@ fn decide_lock(id: &str) -> Result<fs::File, String> {
   }
 }
 
+// Stops a check `saga advance --auto` started for `name` and withdraws its attempt, counting nothing, so the user's
+// press acts at once rather than waiting behind a check the agent never asked for.
+fn stop_auto_check(name: &str) -> Result<(), String> {
+  let guard = store::lock()?;
+  let Ok(state) = store::read_state(name) else { return Ok(()) };
+  let Some(running) = state.running.clone().filter(|running| running.auto) else { return Ok(()) };
+  if let Some(runner) = running.runner.as_ref().filter(|runner| process::alive(runner)) {
+    process::stop_group(runner.pid);
+    runners::forget_runner(&guard, name, runner.pid);
+  }
+  store::write_state(name, &progress::without_attempt(state, &running.hash))?;
+  Ok(())
+}
+
 // The user's press on request `id`, as the window's buttons run it: checked against the request and its key, written
 // to the decided ledger by the key's hash, acted on once, then its files removed.
 pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
@@ -141,6 +155,7 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
       decision
     }
   };
+  stop_auto_check(&decision.saga)?;
   // A drop pressed while a check or review of its saga runs stays recorded and unfinished, so the next command after
   // the run carries it out, and the request stays shown until then.
   if waits_for_run(&decision) {

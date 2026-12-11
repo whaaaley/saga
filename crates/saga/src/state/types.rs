@@ -179,6 +179,9 @@ pub(crate) struct Attempt {
   // outcome, presented with the attempt's own key, settles the step.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) ballots: Vec<Ballot>,
+  // A check `saga advance --auto` started, which any press of the saga stops so the press never waits behind it.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) auto: bool,
 }
 
 // One listed reviewer's key hash and its answer once given, as `review::encode_answer` writes it.
