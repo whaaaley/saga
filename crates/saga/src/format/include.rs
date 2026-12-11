@@ -187,9 +187,13 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
       WrittenCheck::CommandSucceed { run, output } => Check::Command { run, output },
       WrittenCheck::FileExists { path } => Check::Exists { path },
       WrittenCheck::FileUpdated { path } => Check::Updated { path },
+      WrittenCheck::FileSections { path, sections } => Check::Sections { path, sections },
       WrittenCheck::AgentBuild { run, output } => Check::Build { run, output },
       WrittenCheck::AgentReview {} | WrittenCheck::UserReview {} => Check::Verdict {},
     });
+    if let Some(Check::Sections { sections, .. }) = &check {
+      check_sections(sections, path)?;
+    }
     check_texts(&entry.texts, path)?;
     let written = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
     let holds_text = written.iter().any(|text| text.is_some());
@@ -316,6 +320,17 @@ fn check_brief(brief: &str, is_agent: bool, path: &str) -> anyhow::Result<()> {
     if !BRIEF_PLACEHOLDERS.contains(&name) {
       return Err(anyhow::anyhow!("brief in {} uses {{{}}}, which is not goal, project, saga or step", path, name));
     }
+  }
+  Ok(())
+}
+
+// A sections gate needs at least one heading, each one nonblank line, since a heading is matched as a whole line.
+fn check_sections(sections: &[String], path: &str) -> anyhow::Result<()> {
+  if sections.is_empty() {
+    return Err(anyhow::anyhow!("sections in {} must list at least one heading", path));
+  }
+  if let Some(place) = sections.iter().position(|section| section.trim().is_empty() || section.contains(['\n', '\r'])) {
+    return Err(anyhow::anyhow!("section {} in {} must be one nonblank line", place + 1, path));
   }
   Ok(())
 }

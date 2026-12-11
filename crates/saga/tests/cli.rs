@@ -6796,6 +6796,224 @@ mod output_gates {
   }
 }
 
+mod sections_gates {
+  use super::*;
+
+  const DOC: &str = r###"{ gate = "file_sections", path = "doc.md", sections = ["## Install", "## Usage"] }"###;
+
+  fn started(check: &str) -> Project {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(check));
+    project.saga(&["start", "one"]);
+    project
+  }
+
+  #[test]
+  fn a_file_holding_every_heading_passes() {
+    let project = started(DOC);
+    project.write("doc.md", "## Doc\n\n## Install\n\nRun it.\n\n## Usage\n\nUse it.\n");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.says_complete());
+  }
+
+  #[test]
+  fn a_missing_heading_fails_naming_each_one_in_list_order() {
+    let project = started(DOC);
+    project.write("doc.md", "## Doc\n");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("not yet: doc.md lacks ## Install, ## Usage"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_line_that_only_mentions_a_heading_does_not_count() {
+    let project = started(DOC);
+    project.write("doc.md", "## Install\n\nSee ## Usage below.\n");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("not yet: doc.md lacks ## Usage"), "{}", run.text);
+  }
+
+  #[test]
+  fn trailing_whitespace_after_a_heading_is_ignored() {
+    let project = started(DOC);
+    project.write("doc.md", "## Install  \n## Usage\t\n");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_missing_file_fails_saying_it_does_not_exist() {
+    let project = started(DOC);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("not yet: doc.md does not exist"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_fifo_at_the_path_fails_at_once_as_no_file() {
+    let project = started(DOC);
+    assert!(Command::new("mkfifo").arg(project.root.join("doc.md")).status().unwrap().success());
+    let mut advance = project.spawn(&["advance"]);
+
+    let finished = wait_until(|| advance.try_wait().unwrap().is_some());
+    if !finished {
+      advance.kill().unwrap();
+    }
+
+    assert!(finished, "advance blocked reading a fifo");
+    let run = Run::from(advance.wait_with_output().unwrap());
+    assert!(run.text.contains("not yet: doc.md does not exist"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_empty_section_list_refuses_the_saga() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r###"{ gate = "file_sections", path = "doc.md", sections = [] }"###));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("sections in ") && run.text.contains(" must list at least one heading"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_blank_section_refuses_the_saga_naming_its_place() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r###"{ gate = "file_sections", path = "doc.md", sections = ["## Install", " "] }"###));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("section 2 in ") && run.text.contains(" must be one nonblank line"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_section_holding_a_newline_refuses_the_saga() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r###"{ gate = "file_sections", path = "doc.md", sections = ["## Install\n## Usage"] }"###));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("section 1 in ") && run.text.contains(" must be one nonblank line"), "{}", run.text);
+  }
+
+  #[test]
+  fn sections_on_another_gate_refuses_the_saga() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r###"{ gate = "file_exists", path = "doc.md", sections = ["## Install"] }"###));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn the_check_line_names_the_file_and_its_section_count() {
+    let project = started(DOC);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.contains("check: `doc.md` must hold 2 sections\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn marks_name_the_gate_file_sections() {
+    let project = started(DOC);
+
+    let run = project.saga(&["status", "--marks"]);
+
+    assert_eq!(run.text, "one 1 file_sections\n");
+  }
+
+  #[test]
+  fn lint_warns_that_headings_alone_pass() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(DOC));
+
+    let run = project.saga(&["lint", "one"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    let warning = "warning: step 1: headings alone in doc.md pass; review what each section says, such as an agent_review step after it";
+    assert!(run.text.contains(warning), "{}", run.text);
+  }
+
+  fn auto_started() -> Project {
+    let project = Project::new();
+    let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "cat > /dev/null"), "features": { "auto_advance": true } } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/one.toml", &one_step(DOC));
+    project.saga(&["start", "one"]);
+    project
+  }
+
+  #[test]
+  fn auto_advance_passes_a_file_holding_every_heading() {
+    let project = auto_started();
+    project.write("doc.md", "## Install\n## Usage\n");
+
+    let run = project.saga(&["advance", "--auto"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.says_complete(), "{}", run.text);
+  }
+
+  #[test]
+  fn auto_advance_passes_nothing_while_a_heading_is_missing() {
+    let project = auto_started();
+    project.write("doc.md", "## Install\n");
+
+    let run = project.saga(&["advance", "--auto"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+    assert_eq!(project.saga(&["status"]).code, 1);
+  }
+
+  #[test]
+  fn editing_a_passed_steps_path_needs_the_users_accept() {
+    let project = Project::new();
+    let two = format!("{}\n[[step]]\ngoal = \"Then\"\ncheck = {{ gate = \"file_exists\", path = \"then.txt\" }}\n", one_step(DOC));
+    project.write("sagas/one.toml", &two);
+    project.saga(&["start", "one"]);
+    project.write("doc.md", "## Install\n## Usage\n");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/one.toml", &two.replace(r##""doc.md""##, r##""other.md""##));
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("changed 1. Pass the check"), "{}", run.text);
+  }
+
+  #[test]
+  fn editing_a_passed_steps_sections_needs_the_users_accept() {
+    let project = Project::new();
+    let two = format!("{}\n[[step]]\ngoal = \"Then\"\ncheck = {{ gate = \"file_exists\", path = \"then.txt\" }}\n", one_step(DOC));
+    project.write("sagas/one.toml", &two);
+    project.saga(&["start", "one"]);
+    project.write("doc.md", "## Install\n## Usage\n");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/one.toml", &two.replace(r###""## Usage""###, r###""## Use""###));
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("changed 1. Pass the check"), "{}", run.text);
+  }
+}
+
 mod fingerprints {
   use super::*;
 

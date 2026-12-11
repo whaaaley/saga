@@ -93,6 +93,6 @@ fn advance_quietly(name: &str) -> Outcome {
 // finding open and no attempt running.
 fn eligible(gate: &Check, by_user: bool, state: &State) -> bool {
   let open = state.findings.iter().any(|finding| !finding.closed());
-  let agent_check = matches!(gate, Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. });
+  let agent_check = matches!(gate, Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. });
   agent_check && !by_user && !state.complete && state.fixing.is_none() && !open && state.running.is_none() && state.entry.is_some()
 }

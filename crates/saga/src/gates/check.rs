@@ -103,6 +103,7 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answe
     (Launched::Path { .. }, Check::Exists { path }) if Path::new(path).is_file() => return Answer::Approve,
     (Launched::Path { .. }, Check::Exists { path }) => return Answer::Reject(format!("{} is not a file", path)),
     (Launched::Path { checkpoint }, Check::Updated { path }) => return updated_answer(path, &checkpoint),
+    (Launched::Path { .. }, Check::Sections { path, sections }) => return sections_answer(path, sections),
     _ => return Answer::Reject(String::from("this step has no check saga runs")),
   };
   let mut lines = run.lines();
@@ -163,6 +164,22 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answe
 
 // A `file_updated` gate opens on a file, or a file in a folder when `path` ends in `/`, that holds bytes and was
 // written after the step's work checkpoint.
+// A sections gate opens once every listed heading is a whole line of the file, trailing whitespace ignored, naming each
+// one missing in list order otherwise.
+fn sections_answer(path: &str, sections: &[String]) -> Answer {
+  // A fifo or device would block or stream forever, and a file gate runs under no timeout, so only a regular file is read.
+  let regular = Path::new(path).is_file();
+  let Some(text) = regular.then(|| std::fs::read_to_string(path).ok()).flatten() else {
+    return Answer::Reject(format!("{} does not exist", path));
+  };
+  let lines: std::collections::HashSet<&str> = text.lines().map(str::trim_end).collect();
+  let missing: Vec<&str> = sections.iter().map(String::as_str).filter(|section| !lines.contains(section.trim_end())).collect();
+  if missing.is_empty() {
+    return Answer::Approve;
+  }
+  Answer::Reject(format!("{} lacks {}", path, missing.join(", ")))
+}
+
 fn updated_answer(path: &str, checkpoint: &str) -> Answer {
   let Ok(since) = std::fs::metadata(checkpoint).and_then(|found| found.modified()) else {
     return Answer::Reject(format!("cannot read the step's checkpoint {}", checkpoint));

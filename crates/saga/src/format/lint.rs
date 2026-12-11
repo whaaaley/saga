@@ -56,6 +56,7 @@ pub(crate) fn warnings(saga: &Saga, passed: &[usize]) -> Vec<String> {
 pub(crate) fn weakness(check: &Check) -> Option<String> {
   match check {
     Check::Exists { path } => Some(format!("an empty file at {} passes; check what it must hold, such as grep -q '<text>' {}", path, path)),
+    Check::Sections { path, .. } => Some(format!("headings alone in {} pass; review what each section says, such as an agent_review step after it", path)),
     // A negated check inverts what an empty file gives, so it is never weak.
     Check::Command { run, output } | Check::Build { run, output } if !run.trim_start().starts_with('!') => {
       if let Some(path) = freshness_path(run) {
