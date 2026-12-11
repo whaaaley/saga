@@ -546,6 +546,7 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> Re
   let unreadable = |reason: &str| format!("cannot read {}: {}", path.display(), reason);
   let config: serde_json::Value = serde_json::from_str(text).map_err(|error| unreadable(&error.to_string()))?;
   let Some(config) = config.as_object() else { return Err(unreadable("it is not a JSON object")) };
+  features::refuse_bad_window(path, config)?;
   let Some(tools) = config.get("saga") else { return Ok(None) };
   let Some(tools) = tools.as_object() else { return Err(unreadable("saga is not an object")) };
   if let Some(unknown) = tools.keys().find(|key| !SAGA_KEYS.contains(&key.as_str())) {

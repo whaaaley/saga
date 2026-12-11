@@ -14392,6 +14392,14 @@ mod features {
     project
   }
 
+  fn with_window(window: serde_json::Value) -> Project {
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": window }).to_string());
+    project.write("sagas/built.toml", BUILT);
+    project.saga(&["start", "built"]);
+    project
+  }
+
   #[test]
   fn with_the_builder_off_advance_runs_only_the_check_and_no_builder() {
     let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "agent_build": "touch .ran", "features": { "builder": false } }));
@@ -14457,7 +14465,7 @@ mod features {
 
   #[test]
   fn with_the_sidebar_off_the_agent_output_reads_sidebar_off() {
-    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "sidebar": false } }));
+    let project = with_window(serde_json::json!({ "sidebar": false }));
 
     let run = project.saga(&["status", "--saga", "built", "--agent-output"]);
 
@@ -14466,7 +14474,7 @@ mod features {
 
   #[test]
   fn features_lists_every_known_feature_on_or_off_in_name_order() {
-    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "sound": false } }));
+    let project = with_window(serde_json::json!({ "sound": false }));
 
     let run = project.saga(&["status", "--features"]);
 
@@ -14484,12 +14492,43 @@ mod features {
 
   #[test]
   fn features_with_an_unreadable_config_exits_2() {
-    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "sound": "no" } }));
+    let project = with_window(serde_json::json!({ "sound": "no" }));
 
     let run = project.saga(&["status", "--features"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("feature sound in "), "{}", run.text);
+    assert!(run.text.contains("saga-window.sound takes true or false"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_window_setting_left_in_saga_features_exits_2_naming_the_known_features() {
+    let project = with_saga(serde_json::json!({ "agent_review": "sh scripts/review", "features": { "sidebar": false } }));
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("unknown feature sidebar in "), "{}", run.text);
+    assert!(run.text.contains("; known: auto_advance, builder\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_unknown_saga_window_setting_exits_2() {
+    let project = with_window(serde_json::json!({ "theme": "dark" }));
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window.theme is not a saga-window setting"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_saga_window_that_is_not_an_object_exits_2() {
+    let project = with_window(serde_json::json!(true));
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window is not an object"), "{}", run.text);
   }
 
   #[test]
@@ -14519,7 +14558,7 @@ mod features {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
-    assert!(run.text.contains("; known: auto_advance, builder, sidebar, sound"), "{}", run.text);
+    assert!(run.text.contains("; known: auto_advance, builder"), "{}", run.text);
   }
 
   #[test]
