@@ -71,7 +71,21 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
     return Ok(None);
   }
   let path = Path::new("tools.config.json");
-  let builder = builder_of(path, &std::fs::read_to_string(path))?;
+  let read = std::fs::read_to_string(path);
+  let builder = match &working.agent {
+    // A named builder runs from the copy the pin hashed, as a reviewer does.
+    Some(agent) => {
+      let mut pinned = review::pin_config(path, &read, Some(&review::copy_folder()?));
+      // The command and its check against the approved pin come from one read, so an edit between them never runs.
+      if pinned.fingerprint != state.config {
+        return Err(anyhow::Error::msg(review::CONFIG_CHANGED));
+      }
+      let runs = pinned.agents.remove(agent).flatten().unwrap_or_default();
+      let copied = runs.into_iter().next();
+      copied.ok_or_else(|| anyhow::Error::msg("cannot copy the builder's scripts into saga's state"))?
+    }
+    None => builder_of(path, &read)?,
+  };
   let numbered = state.findings.iter().enumerate().filter(|(_, finding)| state.fixing.is_some() && !finding.closed());
   let fixed: Vec<String> = numbered.map(|(index, finding)| format!("{}. {}", index + 1, finding.text)).collect();
   let brief = brief(saga, state.at, working, &fixed);

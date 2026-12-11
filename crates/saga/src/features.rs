@@ -174,3 +174,39 @@ pub(crate) fn list() -> crate::Outcome {
   }
   Ok(0)
 }
+
+// Each name `saga.agents` gives an agent, with whether it names a list, so a saga file naming an agent reads against the
+// config; any other fault in the config is left to the command that reads it, as for kinds.
+pub(crate) fn agents() -> anyhow::Result<std::collections::HashMap<String, bool>> {
+  let path = Path::new("tools.config.json");
+  let text = std::fs::read_to_string(path).unwrap_or_default();
+  let config: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+  let Some(tools) = config.get("saga").and_then(serde_json::Value::as_object) else { return Ok(Default::default()) };
+  refuse_bad_agents(path, tools)?;
+  let Some(agents) = tools.get("agents").and_then(serde_json::Value::as_object) else { return Ok(Default::default()) };
+  Ok(agents.iter().map(|(name, value)| (name.clone(), value.is_array())).collect())
+}
+
+// Refuses a `saga.agents` that is not an object, a name of anything but lowercase letters, digits and dashes, or a value
+// that is neither a nonblank command nor a nonempty list of them.
+pub(crate) fn refuse_bad_agents(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
+  let Some(agents) = tools.get("agents") else { return Ok(()) };
+  let Some(agents) = agents.as_object() else {
+    return Err(anyhow::anyhow!("cannot read {}: saga.agents is not an object", path.display()));
+  };
+  for (name, value) in agents {
+    let named = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if !named {
+      return Err(anyhow::anyhow!("cannot read {}: saga.agents.{} is not a name of lowercase letters, digits and dashes", path.display(), name));
+    }
+    let command = |item: &serde_json::Value| item.as_str().is_some_and(|command| !command.trim().is_empty());
+    let valid = match value {
+      serde_json::Value::Array(listed) => !listed.is_empty() && listed.iter().all(command),
+      single => command(single),
+    };
+    if !valid {
+      return Err(anyhow::anyhow!("cannot read {}: saga.agents.{} must name at least one command", path.display(), name));
+    }
+  }
+  Ok(())
+}
