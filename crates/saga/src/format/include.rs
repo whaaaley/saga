@@ -180,8 +180,8 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
     let holds_text = written.iter().any(|text| text.is_some());
     match (entry.saga, entry.goal, check) {
       (Some(included), None, None) => {
-        if entry.on_dirty.is_some() || holds_text {
-          return Err(anyhow::anyhow!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
+        if entry.on_dirty.is_some() || entry.brief.is_some() || holds_text {
+          return Err(anyhow::anyhow!("step {} of {} includes a saga, so it takes no on_dirty, brief or next text", number, path));
         }
         let chapters = spliced_chapters(&included, inside.clone())?;
         entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, chapters));
@@ -195,6 +195,9 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
         if !is_agent && review_text {
           return Err(anyhow::anyhow!("step {} of {} holds a next_review or next_dirty, which only an agent step takes", number, path));
         }
+        if let Some(brief) = &entry.brief {
+          check_brief(brief, is_agent, path)?;
+        }
         let steps = match entry.on_dirty {
           None => Vec::new(),
           Some(_) if !is_agent => return Err(anyhow::anyhow!("step {} of {} holds on_dirty, which only an agent step takes", number, path)),
@@ -205,7 +208,9 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
           next_review: entry.texts.next_review.or(file.texts.next_review.clone()),
           next_dirty: entry.texts.next_dirty.or(file.texts.next_dirty.clone()),
         };
-        entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, vec![Chapter { goal, check, by_user, steps, texts }]));
+        let brief = entry.brief;
+        let chapter = Chapter { goal, check, by_user, steps, texts, brief };
+        entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, vec![chapter]));
       }
       _ => return Err(anyhow::anyhow!("step {} of {} must hold either saga, or goal and check", number, path)),
     }
@@ -227,7 +232,7 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
     ));
   };
   let texts = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
-  let others = [&entry.id, &entry.label, &entry.kind, &entry.goal, &entry.saga, &entry.on_dirty];
+  let others = [&entry.id, &entry.label, &entry.kind, &entry.goal, &entry.saga, &entry.on_dirty, &entry.brief];
   let alone = others.iter().all(|other| other.is_none()) && texts.iter().all(|text| text.is_none()) && entry.check.is_none() && entry.needs.is_none();
   if !alone {
     return Err(anyhow::anyhow!("step {} of {}: a milestone entry holds only its label", number, path));
@@ -264,6 +269,27 @@ pub(crate) fn check_texts(texts: &Texts, path: &str) -> anyhow::Result<()> {
   let written = [&texts.next, &texts.next_review, &texts.next_dirty];
   if written.iter().any(|text| text.as_deref().is_some_and(|line| line.contains('\n'))) {
     return Err(anyhow::anyhow!("{} holds a next text with a newline, which must stay one line", path));
+  }
+  Ok(())
+}
+
+// The placeholders a review brief fills, each with a value saga already holds.
+pub(crate) const BRIEF_PLACEHOLDERS: [&str; 4] = ["goal", "project", "saga", "step"];
+
+// A brief goes only on an agent review, holds more than whitespace, and names only placeholders saga fills.
+fn check_brief(brief: &str, is_agent: bool, path: &str) -> anyhow::Result<()> {
+  if !is_agent {
+    return Err(anyhow::anyhow!("brief is allowed only on an agent_review step, in {}", path));
+  }
+  if brief.trim().is_empty() {
+    return Err(anyhow::anyhow!("brief in {} is empty", path));
+  }
+  for (open, _) in brief.match_indices('{') {
+    let Some(length) = brief[open..].find('}') else { continue };
+    let name = &brief[open + 1..open + length];
+    if !BRIEF_PLACEHOLDERS.contains(&name) {
+      return Err(anyhow::anyhow!("brief in {} uses {{{}}}, which is not goal, project, saga or step", path, name));
+    }
   }
   Ok(())
 }
