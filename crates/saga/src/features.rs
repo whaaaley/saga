@@ -6,7 +6,10 @@ pub(crate) const BUILDER: &str = "builder";
 pub(crate) const SIDEBAR: &str = "sidebar";
 pub(crate) const SOUND: &str = "sound";
 
-const KNOWN: [&str; 4] = [AUTO_ADVANCE, BUILDER, SIDEBAR, SOUND];
+const KNOWN: [&str; 2] = [AUTO_ADVANCE, BUILDER];
+
+// The settings of the tools config's `saga-window` section, each on until turned off.
+const WINDOW: [&str; 2] = [SIDEBAR, SOUND];
 
 // The features off until the tools config turns them on, every other being on until turned off.
 const OFF_BY_DEFAULT: [&str; 1] = [AUTO_ADVANCE];
@@ -17,6 +20,35 @@ pub(crate) fn enabled(name: &str) -> Result<bool, String> {
   let default = !OFF_BY_DEFAULT.contains(&name);
   let Some(tools) = review::tools_config_of(path, &std::fs::read_to_string(path))? else { return Ok(default) };
   Ok(tools.get("features").and_then(|features| features.get(name)).and_then(serde_json::Value::as_bool).unwrap_or(default))
+}
+
+// Whether the window setting `name` is on, as the tools config's `saga-window` section sets it, else on; the config
+// reader has already refused an unknown setting or a value other than true or false.
+pub(crate) fn window_enabled(name: &str) -> Result<bool, String> {
+  let path = Path::new("tools.config.json");
+  let read = std::fs::read_to_string(path);
+  // The reader refuses a broken `saga-window` before the section is read here.
+  review::tools_config_of(path, &read)?;
+  let config: serde_json::Value = read.ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+  Ok(config.get("saga-window").and_then(|window| window.get(name)).and_then(serde_json::Value::as_bool).unwrap_or(true))
+}
+
+// Refuses a `saga-window` section that is not an object, names a setting the window does not have, or holds a value
+// other than true or false.
+pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+  let Some(window) = config.get("saga-window") else { return Ok(()) };
+  let Some(window) = window.as_object() else {
+    return Err(format!("cannot read {}: saga-window is not an object", path.display()));
+  };
+  for (setting, value) in window {
+    if !WINDOW.contains(&setting.as_str()) {
+      return Err(format!("cannot read {}: saga-window.{} is not a saga-window setting", path.display(), setting));
+    }
+    if !value.is_boolean() {
+      return Err(format!("cannot read {}: saga-window.{} takes true or false", path.display(), setting));
+    }
+  }
+  Ok(())
 }
 
 // Refuses a `saga.features` that is not an object, names a feature saga does not know, or holds a value other than true
@@ -71,10 +103,14 @@ pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serd
   Ok(())
 }
 
-// Prints each known feature as on or off, in name order, so the window reads the flags without reading the config.
+// Prints each known feature and window setting as on or off, in name order, so the window reads the flags without
+// reading the config.
 pub(crate) fn list() -> crate::Outcome {
   for name in KNOWN {
     println!("{} {}", name, if enabled(name)? { "on" } else { "off" });
+  }
+  for name in WINDOW {
+    println!("{} {}", name, if window_enabled(name)? { "on" } else { "off" });
   }
   Ok(0)
 }

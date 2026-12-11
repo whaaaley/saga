@@ -103,7 +103,7 @@ pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
 pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcome {
   let Some(name) = chosen else { return Err(String::from(USAGE)) };
   store::check_started(&name)?;
-  if !crate::features::enabled(crate::features::SIDEBAR)? {
+  if !crate::features::window_enabled(crate::features::SIDEBAR)? {
     println!("sidebar off");
     return Ok(0);
   }
