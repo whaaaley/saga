@@ -1,6 +1,6 @@
 ---
 name: saga
-description: "Runs a saga, an ordered list of steps each passed by a check, from the project's root: reading the active step with saga current, working toward its goal, passing it with saga advance, handing review gates to the reviewer with saga review, and stopping only when held steps wait on the user. Use when working a saga or epic, running saga current, advance, review, resolve, status or init, or when a step is blocked."
+description: "Runs a saga, an ordered list of steps each passed by a check, from the project's root: reading the active step with saga current, working toward its goal, passing it with saga advance, handing review gates to the reviewer with saga advance, and stopping only when held steps wait on the user. Use when working a saga or epic, running saga current, advance, resolve, status or init, or when a step is blocked."
 ---
 
 Run every saga command yourself, never handing one to the user
@@ -36,11 +36,11 @@ Only `advance` runs the check that passes a step, and the `next:` line says what
 Follow each `next:` line exactly as printed, `--saga <name>` included
 It is written for the step's state, and the flag keeps the command from refusing when several sagas run
 
-Run `saga review` on a review gate and wait for it to return, never running `saga unlock` yourself
+Run `saga advance` on a review gate and wait for it to return, never running `saga unlock` yourself
 The reviewer alone holds the gate's key, so an unlock from the agent it judges is refused and passes nothing
 
-Fix each open finding a rejected review prints, then mark it with `saga resolve <k>`, before running `saga review` again
-Review refuses while a finding is open, and a resolve on an unfixed finding sends the same finding back next round
+Fix each open finding a rejected review prints, then mark it with `saga resolve <k>`, before running `saga advance` again
+Advance starts no review while a finding is open, and a resolve on an unfixed finding sends the same finding back next round
 
 Work and advance each fix a rejected review prints, when the step holds `on_dirty`, until the `next:` line asks for review again
 The steps prove the fix before the reviewer sees it, and review refuses until the last one passes
@@ -48,8 +48,11 @@ The steps prove the fix before the reviewer sees it, and review refuses until th
 Let saga hold a step it cannot pass, a `user` step or one failed too often, and work on from the next step it prints
 Held steps exist so a loop never waits on the user, and stopping to ask stalls every step after it
 
+Ask for an approval the harness refused, such as a merge or push a step needs, through a saga user gate on that step, never in chat
+The user answers in the window, so a question in chat makes them answer twice outside it
+
 Skip a check gate blocked on the user's decision by running `saga advance` until saga holds it, and leave a review gate that needs the user to the reviewer, which escalates it with its own key
-The hold sets it aside for the user without anyone passing work that was not done, and advance on a review gate counts nothing, so it never holds one
+The hold sets it aside for the user without anyone passing work that was not done, and advance on a review gate starts the review, whose rejections count toward the round cap, so only the reviewer holds one
 
 Install the hooks README.md's Claude Code hooks section gives into the settings the session loads before working a saga, the workspace form where the session starts above the project, and check `saga wait` is in that file's `Stop` hooks
 Without the `saga wait` hook nothing wakes the session when the user presses, so the saga stalls until the user writes in chat
@@ -63,7 +66,7 @@ One backbone keeps every piece of work in one ordered, checked history, where a 
 Refine a reusable chapter between runs, never while a running saga has already passed it
 Passed work is fingerprinted, so editing a chapter a run passed refuses that saga until the user accepts the change
 
-Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after the active entry, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to the active chapter's own work stays in that chapter's fix loop
+Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after its last entry, or before a closing release chapter, or where the user names, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to one chapter's own work stays in that chapter, in its fix loop while it is active
 Work done outside a step passes no check and no review, so the saga reads complete over changes nobody verified
 
 Change a running saga's file only through `saga add`, `saga move` and `saga label`, never by hand
@@ -81,11 +84,11 @@ One commit per feature or fix reads and reverts as a unit, where a docs, test or
 Leave a step's check, its saga file and any saga it includes unchanged to make it pass
 Passed work is fingerprinted, so an edit refuses the whole saga, and a loosened check passes work nobody did
 
-Run `saga accept --yes` only once the user approves that change in chat, telling them which edit to passed work needs it
-Accepting your own edit to work already passed on your own judgment undoes the check that the work was done
+Tell the user which edit to passed work needs their Accept, and leave the change to the Accept the window shows
+Only the user's press records the change, since accepting your own edit to passed work undoes the check that it was done
 
 Stop once `saga status` exits 3, telling the user which held steps wait on them
-Only held steps are left, and each clears on the user's sign-off, given with the window's buttons or in chat
+Only held steps are left, and each clears on the user's sign-off, given with the window's buttons
 
 Leave a held step to the user's Accept or Reject in the window, never reading its key from the user's unlock folder
 The key is the user's sign-off, so presenting it yourself passes work nobody signed off

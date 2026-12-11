@@ -49,22 +49,35 @@ fn advance_quietly(name: &str) -> Outcome {
     return Ok(0);
   }
   let check = saga.chapter[state.at].check.clone();
+  let goal = saga.chapter[state.at].goal.clone();
+  let step = state.at + 1;
+  let counted = progress::place_of(&saga, state.at).map(|(entry, inner)| (entry, inner, state.rejected + 1));
   let target = advance::target_of(&saga, &state);
   let (id, launched, mut issued) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
   if let Some(running) = issued.running.as_mut() {
     running.auto = true;
   }
   store::write_state(name, &issued)?;
+  // A command check logs its run as `saga advance` logs one, so the sidebar follows it, the log opened under the lock so
+  // a press cannot drop the saga between the issue and the log's first write; a file check runs no command.
+  let log = match check {
+    Check::Command { .. } => Log::begin(name, "check", step, &goal, None, counted),
+    _ => Log::none(),
+  };
   drop(guard);
   let pid = launched.pid();
-  let answer = check::run_runner(launched, &check, &Log::none());
+  let answer = check::run_runner(launched, &check, &log);
 
   let guard = store::lock()?;
   // A press may have stopped this check and withdrawn its attempt meanwhile, so only an attempt still standing settles.
   let standing = store::read_state(name).is_ok_and(|stored| stored.running.as_ref().is_some_and(|running| running.hash == keys::hash_key(&id)));
+  // A press that withdrew the attempt may have dropped the saga or let another run start writing the same log, so only a
+  // log whose record is still this run's closes.
   if !standing {
+    log.end_if_owned("cancelled");
     return Ok(0);
   }
+  log.end(advance::check_outcome(&answer));
   if matches!(answer, Answer::Approve) {
     return advance::settle(guard, name, &id, pid, answer);
   }

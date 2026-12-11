@@ -17,6 +17,10 @@ case "${1:-}" in
     glue="crates/saga_window/src/main.rs"
     report=$(mktemp)
     trap 'rm -f "$report"' EXIT
+    # Every saga of the tree builds into one llvm-cov target, so a second run waits rather than deleting the first's binaries.
+    mkdir -p target
+    exec 9> target/cov.lock
+    flock 9
     if ! ran=$(cargo llvm-cov --workspace --lcov --output-path "$report" 2>&1); then
       if ! command -v cargo >/dev/null || [[ $ran == *"no such command"* ]]; then
         echo "cargo llvm-cov is not installed: cargo install cargo-llvm-cov" >&2

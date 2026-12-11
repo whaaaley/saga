@@ -18,6 +18,13 @@ fn run_path(name: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(format!("{}.run", name))
 }
 
+// Holds a run record's lock while it is written or checked and closed, so a new run never replaces it between the two.
+fn record_lock(record: &Path) -> Option<fs::File> {
+  let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(record.with_extension("lock")).ok()?;
+  file.lock().ok()?;
+  Some(file)
+}
+
 // Each round's token count, one `<entry> <inner> <round> <new> <cached>` line per round that reported any, kept across
 // every run and keyed by the step's entry and place in it, so a count follows its step when steps are added or moved.
 // A step's kept runs and their record, by the step's entry id and its place in that entry, which follow the step as
@@ -142,6 +149,8 @@ pub(crate) struct Log {
   kept: Option<(PathBuf, PathBuf)>,
   // A part log's saga, place and head, appended whole to the saga's log once the run ends.
   part: Option<Part>,
+  // When `begin` started the run, as its record names it, so a later run's record is never taken for this one's.
+  started: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -167,11 +176,16 @@ impl Log {
     let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
     let written = place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner));
+    // The record's lock covers reading the last run through writing this one's head, so a cancelled run's close never lands
+    // between them.
+    let _ = fs::create_dir_all(FOLDER);
+    let _held = record_lock(&run_path(name));
     let record = fs::read_to_string(run_path(name)).unwrap_or_default();
     // Another run of the same step adds to its log, so an earlier round's output stays beside the new one; the last
     // run's place takes any id a shape command wrote for it since.
     let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(name, entry), inner)));
     let same_step = written.is_some() && last == written;
+    let started = now_millis();
     let opened = fs::create_dir_all(FOLDER).and_then(|()| {
       let mut file = if same_step {
         let mut kept = fs::OpenOptions::new().append(true).open(log_path(name))?;
@@ -181,10 +195,10 @@ impl Log {
         fs::File::create(log_path(name))?
       };
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
-      writeln!(file, "run: started {} {}", now_millis(), agent.split(' ').next().unwrap_or(agent))?;
+      writeln!(file, "run: started {} {}", started, agent.split(' ').next().unwrap_or(agent))?;
       let placed = written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
       let heading = format!("head {} step {}: {}\n", agent, step, goal);
-      fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}", std::process::id(), now_millis(), placed, heading))?;
+      fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}", std::process::id(), started, placed, heading))?;
       let _ = fs::remove_file(stamps_path(name));
       Ok(file)
     });
@@ -199,7 +213,19 @@ impl Log {
     // Each `tokens:` line the run prints counts toward `round` of the step at `place`, its entry and place in that entry.
     log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
     log.counted = place.map(|place| (String::from(name), place, round));
+    log.started = Some(started);
     log
+  }
+
+  // Ends the run with `outcome` only while its record is still this run's, none having started since and none removed it,
+  // holding the record's lock across the check and the write so no new run lands between them.
+  pub(crate) fn end_if_owned(&self, outcome: &str) {
+    let Some(record) = &self.record else { return };
+    let Some(_held) = record_lock(record) else { return };
+    let read = fs::read_to_string(record).unwrap_or_default();
+    if self.started.is_some_and(|started| field(&read, "started") == Some(started.to_string().as_str())) {
+      self.end(outcome);
+    }
   }
 
   // A reviewer `k` of a list's run, written to its own part log as it arrives and appended whole to the saga's log once
@@ -238,6 +264,7 @@ impl Log {
   // and in its place otherwise, records the run, and removes the part.
   fn append_part(&self, part: &Part, outcome: &str, ended: u64) -> std::io::Result<()> {
     let _held = APPENDING.lock();
+    let _record = record_lock(&run_path(&part.name));
     let text = fs::read_to_string(&self.path)?;
     let record = fs::read_to_string(run_path(&part.name)).unwrap_or_default();
     let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(&part.name, entry), inner)));
@@ -271,6 +298,7 @@ impl Log {
       counting: Arc::new(Mutex::new(())),
       kept: None,
       part: None,
+      started: None,
     }
   }
 
