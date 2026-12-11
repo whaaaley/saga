@@ -15577,6 +15577,20 @@ mod several_reviewers {
   }
 
   #[test]
+  fn each_list_reviewer_s_start_line_names_it_by_its_command_s_last_word() {
+    let project = Project::new();
+    reviewed(&project, TWO);
+
+    project.saga(&["review"]);
+
+    let log = project.read(".saga/agents/reviewed.log");
+    // Reviewers run at once, so each run's lines land in the order the runs end.
+    let mut started: Vec<&str> = log.lines().filter(|line| line.starts_with("run: started ")).map(|line| line.splitn(4, ' ').nth(3).unwrap_or_default()).collect();
+    started.sort_unstable();
+    assert_eq!(started, ["reviewer 1 scripts/r1", "reviewer 2 scripts/r2"], "{}", log);
+  }
+
+  #[test]
   fn one_reviewer_rejecting_rejects_with_its_findings_tagged() {
     let project = Project::new();
     reviewed(&project, TWO);

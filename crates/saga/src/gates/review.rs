@@ -111,6 +111,8 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     return Err(String::from("cannot copy the reviewer's scripts into saga's state"));
   };
   let listed = listed_reviewers(config_path, &config_read)?;
+  // Each reviewer is named by the command the config writes, since the one saga runs is a pinned copy's path.
+  let written = commands_of(tools_config_of(config_path, &config_read)?.as_ref().and_then(|tools| tools.get("agent_review")));
   let id = keys::fresh_id()?;
   // Each listed reviewer answers with its own key, kept on its ballot, while the attempt's own key stays with saga.
   let ids = match listed {
@@ -133,7 +135,8 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     true => reviewers.iter().map(|_| keys::fresh_id()).collect::<Result<Vec<String>, String>>()?,
     false => vec![token],
   };
-  let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, listed.then_some(k), number, &goal, &ids[k], context, counted.clone())).collect();
+  let placed = |k: usize| listed.then_some((k, reviewer_name(&written[k])));
+  let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, placed(k), number, &goal, &ids[k], context, counted.clone())).collect();
   let mut launches = Vec::new();
   for k in 0..reviewers.len() {
     launches.push(launch(&reviewers[k], &sessions[k], &tokens[k], &logs[k])?);
@@ -192,6 +195,7 @@ pub(crate) fn review(chosen: Option<String>, context: Option<&str>) -> Outcome {
     attempt_hash: attempt_hash.clone(),
     id: ids[k].clone(),
     reviewer: &reviewers[k],
+    who: reviewer_name(&written[k]),
     session: sessions[k].clone(),
     brief: brief(&saga, number, &ids[k], &settled, &fenced),
     number,
@@ -244,6 +248,7 @@ struct Reviewing<'a> {
   attempt_hash: String,
   id: String,
   reviewer: &'a str,
+  who: &'a str,
   session: PathBuf,
   brief: String,
   number: usize,
@@ -255,10 +260,15 @@ struct Reviewing<'a> {
   started: u64,
 }
 
+// A list reviewer's name in its run log: its command's last word, as `codex` for `sh scripts/review --agent codex`.
+fn reviewer_name(command: &str) -> &str {
+  command.split_whitespace().last().unwrap_or(command)
+}
+
 // A reviewer's run log: its own part log when it is reviewer `k` of a list, else the saga's log.
-fn run_log(name: &str, k: Option<usize>, number: usize, goal: &str, id: &str, context: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
+fn run_log(name: &str, k: Option<(usize, &str)>, number: usize, goal: &str, id: &str, context: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
   match k {
-    Some(k) => Log::begin_part(name, k + 1, number, goal, Some(id), context, counted),
+    Some((k, who)) => Log::begin_part(name, (k + 1, who), number, goal, Some(id), context, counted),
     None => Log::begin(name, "reviewer", number, goal, Some(id), context, counted),
   }
 }
@@ -314,7 +324,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> Result<End
         answered = false;
         agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
         log.end("no verdict");
-        log = run_log(job.name, job.ballot, job.number, job.goal, &job.id, job.context, job.counted.clone());
+        log = run_log(job.name, job.ballot.map(|k| (k, job.who)), job.number, job.goal, &job.id, job.context, job.counted.clone());
         let token = keys::fresh_id()?;
         (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &token, &log)?;
         // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
