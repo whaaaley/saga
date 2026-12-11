@@ -52,14 +52,14 @@ pub(crate) fn print_held(saga: &Saga, state: &State, name: &str) -> anyhow::Resu
 }
 
 pub(crate) fn print_waiting_guide(name: &str) -> anyhow::Result<()> {
-  print_named(hint_lines("the user begins it with the window's Begin, which holds the only key", &[]), name)?;
+  print_named(hint_lines("the user begins it with the window's Begin, which holds the only key"), name)?;
   println!("next: tell the user the saga waits for them to begin it, then stop");
   Ok(())
 }
 
 pub(crate) fn print_held_guide(name: &str) -> anyhow::Result<()> {
   let hint = "held steps wait on the user's sign-off, given with the window's buttons, which hold the only key";
-  print_named(hint_lines(hint, &[]), name)?;
+  print_named(hint_lines(hint), name)?;
   println!("{}", HELD_NEXT);
   Ok(())
 }
@@ -71,17 +71,15 @@ pub(crate) fn print_after(saga: &Saga, state: &State, name: &str) -> anyhow::Res
     Lifecycle::InProgress => print_guide(saga, state, name),
     Lifecycle::Held => print_held_guide(name),
     Lifecycle::Complete => {
-      print_lines(hint_lines("the saga is complete; saga list shows every started saga and saga drop <name> clears a finished one", &[]));
+      print_lines(hint_lines("the saga is complete; saga list shows every started saga and saga drop <name> clears a finished one"));
       Ok(())
     }
   }
 }
 
-// The blank line, hint, skill and don't lines that end an output, the next step left for the caller to print last.
-pub(crate) fn hint_lines(hint: &str, donts: &[String]) -> Vec<String> {
-  let mut lines = vec![String::new(), format!("hint: {}", hint), String::from(SKILL_LINE)];
-  lines.extend(donts.iter().map(|dont| format!("don't: {}", dont)));
-  lines
+// The blank line, hint and skill lines that end an output, the next step left for the caller to print last.
+pub(crate) fn hint_lines(hint: &str) -> Vec<String> {
+  vec![String::new(), format!("hint: {}", hint), String::from(SKILL_LINE)]
 }
 
 pub(crate) fn print_lines(lines: Vec<String>) {
@@ -139,17 +137,13 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Res
     None => chapter,
   };
   let open = state.findings.iter().any(|finding| !finding.closed());
-  let (hint, donts) = match (&working.check, state.fixing, open) {
-    (Check::Verdict {}, None, true) => (
-      String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga advance again"),
-      vec![String::from("resolve a finding you have not fixed")],
-    ),
-    (Check::Verdict {}, _, _) if working.by_user => (String::from("this step waits on the user's own sign-off, given with the window's buttons"), Vec::new()),
-    (Check::Verdict {}, _, _) => (String::from(HAND_OFF), Vec::new()),
-    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. } | Check::Build { .. }, _, _) => (
-      format!("saga advance runs this check itself, so the step passes only once its check holds: {}", describe_check(&working.check)),
-      vec![String::from("edit the saga file or its check to make it pass")],
-    ),
+  let hint = match (&working.check, state.fixing, open) {
+    (Check::Verdict {}, None, true) => String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga advance again"),
+    (Check::Verdict {}, _, _) if working.by_user => String::from("this step waits on the user's own sign-off, given with the window's buttons"),
+    (Check::Verdict {}, _, _) => String::from(HAND_OFF),
+    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. } | Check::Build { .. }, _, _) => {
+      format!("saga advance runs this check itself, so the step passes only once its check holds: {}", describe_check(&working.check))
+    }
   };
   let several = progress::actives(state).len() > 1;
   // A builder step names what to do while its own attempt runs, since saga advance refuses until it decides.
@@ -159,7 +153,7 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Res
     (Check::Build { .. }, Some(Gate::Check)) => String::from("wait for the check, saga passes the step once it holds"),
     _ => next_action(working, open && state.fixing.is_none(), features::enabled(features::BUILDER)?),
   };
-  let mut lines = hint_lines(&hint, &donts);
+  let mut lines = hint_lines(&hint);
   lines.push(format!("next: {}", next));
   if several {
     lines = lines.iter().map(|line| texts::with_chapter(line, state.at + 1)).collect();

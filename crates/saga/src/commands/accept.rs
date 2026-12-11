@@ -127,14 +127,14 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
           }
           None => println!("drop requested: {}", reason),
         }
-        print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));
+        print::print_lines(print::hint_lines(ACCEPT_HINT));
         return Ok(1);
       }
       if yes {
         return Err(stale::stale(Stale::Shown, String::from("accept request is stale: nothing changed")));
       }
       println!("nothing to accept");
-      print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));
+      print::print_lines(print::hint_lines(ACCEPT_HINT));
       return Ok(0);
     }
     Proposal::Broken { binding } => {
@@ -143,7 +143,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
       }
       keys::publish_accept_key(&name, &binding)?;
       println!("broken {}: drop and start again", name);
-      print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));
+      print::print_lines(print::hint_lines(ACCEPT_HINT));
       return Ok(1);
     }
     Proposal::Changed { binding } => binding,
@@ -204,7 +204,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
     println!("was: {}", stored_reviewer.escape_debug());
     println!("now: {}", reviewer.escape_debug());
   }
-  print::print_lines(print::hint_lines(ACCEPT_HINT, &[]));
+  print::print_lines(print::hint_lines(ACCEPT_HINT));
   if keyless {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER).into());
   }

@@ -131,7 +131,7 @@ fn main() {
     Err(error) => {
       eprintln!("saga: {:#}", error);
       if !is_read {
-        for line in print::hint_lines("run saga status to see every started saga and its steps", &[String::from("edit the state under .saga/state to get past a refusal")]) {
+        for line in print::hint_lines("run saga status to see every started saga and its steps") {
           eprintln!("{}", line);
         }
       }

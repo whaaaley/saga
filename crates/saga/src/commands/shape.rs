@@ -1,7 +1,7 @@
 use crate::format::include;
 use crate::format::saga::Saga;
 use crate::gates::{keys, outcome};
-use crate::output::texts::{EDITED, NO_DODGE, NO_SAGA};
+use crate::output::texts::{EDITED, NO_SAGA};
 use crate::output::{print, warn};
 use crate::progression::progress;
 use crate::state::store;
@@ -32,7 +32,7 @@ pub(crate) fn add(chosen: Option<String>, side: &str, number: &str, table: &str)
     reshaped.insert(position, entry);
     Ok(reshaped)
   })?;
-  print::print_lines(print::hint_lines(EDITED, &[String::from(NO_DODGE)]));
+  print::print_lines(print::hint_lines(EDITED));
   Ok(code)
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn move_entry(chosen: Option<String>, number: &str, side: &str, targe
     reshaped.insert(position, moved);
     Ok(reshaped)
   })?;
-  print::print_lines(print::hint_lines(EDITED, &[String::from(NO_DODGE)]));
+  print::print_lines(print::hint_lines(EDITED));
   Ok(code)
 }
 
@@ -71,7 +71,7 @@ pub(crate) fn label(chosen: Option<String>, number: &str, text: &str) -> Outcome
     }
     Ok(reshaped)
   })?;
-  print::print_lines(print::hint_lines(EDITED, &[]));
+  print::print_lines(print::hint_lines(EDITED));
   Ok(code)
 }
 

@@ -178,6 +178,6 @@ pub(crate) fn init() -> Outcome {
     println!("wrote {}", path);
   }
   ask_agent_review()?;
-  print::print_lines(print::hint_lines("saga start <name> begins one of the sagas in sagas/", &[]));
+  print::print_lines(print::hint_lines("saga start <name> begins one of the sagas in sagas/"));
   Ok(0)
 }

@@ -29,7 +29,7 @@ pub(crate) fn lint(name: &str) -> Outcome {
     1
   };
   warnings.extend(errors.into_iter().map(|error| format!("error: {}", error).replace('\n', " ")));
-  warnings.extend(print::hint_lines("saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it", &[]));
+  warnings.extend(print::hint_lines("saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it"));
   print::print_lines(warnings);
   Ok(code)
 }
