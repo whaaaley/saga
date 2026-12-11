@@ -22,7 +22,7 @@ use std::rc::Rc;
 // The space a round's row keeps below it, before whatever the round printed first.
 const ROUND_FOOT: f32 = 8.;
 
-const MONO_SIZE: f32 = 12.;
+pub(crate) const MONO_SIZE: f32 = 12.;
 const SMALL_SIZE: f32 = 11.;
 // A monospace character's width as a share of its size, for the diff's one-character sign column.
 const MONO_ADVANCE: f32 = 0.6;

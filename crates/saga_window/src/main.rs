@@ -8,7 +8,7 @@ use crate::components::sign_off::{Fact, Open, Pressed, SignOffButtons, SignOffDi
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
-use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, message, pill, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher};
+use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher};
 use crate::focus::Ringed;
 use crate::go_to::Toward;
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH};
@@ -67,6 +67,8 @@ mod components {
   pub mod issues_sidebar;
   pub mod message;
   pub mod pill;
+  pub mod raw_text;
+  pub mod raw_view;
   pub mod requests;
   pub mod saga_view;
   pub mod scroll;
@@ -200,6 +202,9 @@ struct SagaWindow {
   waited: Option<HashSet<Waited>>,
   // Whether the user has the agent output sidebar shown, on at every start.
   sidebar_open: bool,
+  // Whether raw mode swaps the list and band for the text the agent reads, off at every start, and that text's scroll.
+  raw: bool,
+  raw_scroll: gpui::ScrollHandle,
   // Whether the user has the issues sidebar shown, on at every start, and each watched project's backlog.
   issues_open: bool,
   backlogs: HashMap<PathBuf, issues::Backlog>,
@@ -997,13 +1002,21 @@ impl SagaWindow {
     }
   }
 
-  fn status_bar(&self) -> AnyElement {
+  fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
     let shown = self.shown_state();
     let event = match &shown {
       Some(Project { event: Some(event), .. }) => Some(event),
       _ => None,
     };
-    status_bar::status_bar(event)
+    let toggle = cx.listener(|this, _, _, cx| {
+      this.raw = !this.raw;
+      for tab in sidebar::cleared_by_raw(&this.selected, this.raw) {
+        this.selected.remove(&tab);
+        this.read_agent(tab, None, cx);
+      }
+      cx.notify();
+    });
+    status_bar::status_bar(event, self.raw, toggle)
   }
 
   // A held step's own row carries its buttons, so `unheld_only` leaves it out, while the dialog takes any sign-off.
@@ -1321,6 +1334,18 @@ impl SagaWindow {
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));
     let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);
     let band = band::band_view(band, &self.band, columns, &key);
+    // Raw mode keeps the header and swaps the list and band for what the agent reads.
+    if self.raw {
+      let output = self.shown_state().and_then(|shown| shown.agent).map(|run| run.printed).unwrap_or_default();
+      let said = current.as_ref().map_or_else(|| String::from("complete"), |current| current.printed.clone());
+      let following = raw_view::at_foot(f32::from(self.raw_scroll.offset().y), f32::from(self.raw_scroll.max_offset().y));
+      if following {
+        self.raw_scroll.scroll_to_bottom();
+      }
+      let raw = raw_view::raw_view(&said, &output, &self.raw_scroll);
+      let header = header::header(&status, complete, held, reason.is_some(), begins, signing, beside);
+      return saga_view::saga_view(header, strip.take(), raw, div(), toasts.take());
+    }
     saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), strip.take(), area, band, toasts.take())
   }
 
@@ -1467,7 +1492,7 @@ impl Render for SagaWindow {
     let mut body = div().relative().flex_1().min_h_0().flex().flex_col().child(shown_body);
     body = body.children(toasts);
     // The toasts sit in the left column's body, so they pin to its right edge, just left of the sidebar.
-    left = left.child(body).child(self.status_bar());
+    left = left.child(body).child(self.status_bar(cx));
     shown = shown.relative().children(self.issues_sidebar()).child(left).children(self.agent_sidebar(window, cx));
     if self.showing_shortcuts {
       shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), legend()));
@@ -2118,6 +2143,8 @@ fn main() {
           signing_shown: Vec::new(),
           waited: None,
           sidebar_open: true,
+          raw: false,
+          raw_scroll: gpui::ScrollHandle::new(),
           issues_open: true,
           backlogs: HashMap::new(),
           muted: HashSet::new(),

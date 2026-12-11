@@ -64,6 +64,32 @@ fn a_project_that_is_not_a_directory_exits_2() {
 #[path = "../src/components/agent_output.rs"]
 mod agent_output;
 
+#[path = "../src/components/raw_text.rs"]
+mod raw_text;
+
+#[test]
+fn raw_mode_shows_saga_current_then_the_run_output_each_line_as_printed() {
+  let current = "Window: step 5 of 9\ngoal: Write it\n\n  indented\n";
+  let output = "reviewer step 4: Review it\nrun: started 1 reviewer 1 codex\n";
+
+  let lines = raw_text::raw_lines(current, output);
+
+  let printed = |line: &str| raw_text::RawLine::Printed(String::from(line));
+  assert_eq!(
+    lines,
+    vec![
+      raw_text::RawLine::Label("SAGA CURRENT"),
+      printed("Window: step 5 of 9"),
+      printed("goal: Write it"),
+      printed(""),
+      printed("  indented"),
+      raw_text::RawLine::Label("RUN OUTPUT"),
+      printed("reviewer step 4: Review it"),
+      printed("run: started 1 reviewer 1 codex"),
+    ]
+  );
+}
+
 const RUNNING: &str = "builder step 3: Write the file\nrunning 1000\nfirst line\nsecond line\n";
 const ENDED: &str = "reviewer step 4: Review it\nended 1000 61000 approved\nverdict <id>: approve\n";
 const ENDED_UNNAMED: &str = "builder step 3: Write the file\nended 1000 2000\n";
