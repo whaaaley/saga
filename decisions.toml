@@ -1,5 +1,5 @@
 version = 2
-unclaimed = []
+unclaimed = ["D-0023", "D-0024", "D-0025", "D-0026", "D-0027", "D-0029", "D-0032", "D-0033", "D-0039", "D-0042", "D-0047", "D-0048", "D-0055", "D-0056", "D-0057", "D-0059", "D-0062", "D-0072", "D-0081", "D-0086", "D-0087", "D-0088", "D-0090", "D-0093", "D-0098", "D-0099", "D-0100", "D-0101", "D-0104", "D-0107", "D-0108", "D-0109", "D-0112", "D-0118", "D-0120", "D-0122", "D-0123", "D-0125", "D-0129", "D-0132", "D-0133", "D-0134"]
 ignore = [".git/**", ".saga/**", "target/**", "PLAN.md", "TODO.md"]
 
 [keys]
@@ -30,6 +30,7 @@ It rejects keeping a refusal that names the old format until nobody uses it, whi
 id = "D-0002"
 title = "Inline code by ratio"
 files = ["crates/saga_window/src/**"]
+supersedes = "D-0106"
 superseded_by = "D-0003"
 decided_by = "Dustin"
 date = 2026-12-10
@@ -332,4 +333,1399 @@ Each brief is saga's own prompt, and the reviewer reads what the step changed in
 It rejects a separate review command, which agents ran to work around the system, a review command refused only while auto_advance is on, since a refusal that depends on config reads as something to route around, and --context on a review or a build, since fenced text still steers the agent it briefs; intent the tree does not show goes in .saga/decisions.md or a declined finding's reason.
 A review that times out or is interrupted rejects as before, and the next saga advance starts a fresh one.
 Settled by two votes of three reviewers each, options shuffled, unanimous on the command and 8 of 9 against --context, then confirmed by Dustin.
+'''
+
+[[decision]]
+id = "D-0023"
+title = "A reviewer's verdict, not a self-review"
+files = ["crates/saga/src/**"]
+decided_by = "Dustin"
+date = 2026-12-02
+body = '''
+A review passes only on a verdict its reviewer records, never on the working agent's own judgment, so a review loops until the reviewer comes back clean.
+The verdict command it named is gone; the agent review gate, D-0022's advance handing the step to the reviewer, carries the rule now.
+It rejected a token or reviewer identity on the verdict, since a token the worker can read stops no one.
+'''
+
+[[decision]]
+id = "D-0024"
+title = "One readable file per binary"
+files = ["crates/*/src/**"]
+decided_by = "Dustin"
+date = 2026-12-02
+body = '''
+The CLI and the window were each one file read top to bottom, with the window's reusable pieces one file per component.
+Code split by area replaced the single files, so only the components folder of one file per component still holds.
+It rejected a shared library splitting the CLI across files for the window's sake.
+'''
+
+[[decision]]
+id = "D-0025"
+title = "The README first"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+body = '''
+saga's README states every command, format and exit code before any test or code exists, and the tests are written from it.
+It rejects a separate requirements file, which would restate the README and drift from it.
+This is an order of work, which no text in the tree states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0026"
+title = "Pinned line formats"
+files = ["crates/saga_window/src/**", "README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+body = '''
+The window parses only line formats the README states and CLI tests pin exactly, since parsing what tests check only by substring would break silently on a wording change.
+The formats themselves have grown since, each pinned by the README and its exact CLI tests, which no single text in the tree states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0027"
+title = "One tab per running saga"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-02
+body = '''
+The window shows a tab for every started saga in each project it watches, named for the saga, rather than a tab per project, which would hide every saga past a project's first.
+Later decisions reshaped the tab bar, so no text states the original layout, and it carries no claim.
+'''
+
+[[decision]]
+id = "D-0028"
+title = "Chapters labeled in status and the window"
+files = ["crates/saga/src/commands/status.rs"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "\"chapter {} / {} {}: {}\"" },
+]
+body = '''
+A labeled top-level entry starts a chapter running to the next label, the entries before any label forming none, and an include without a label stays in the chapter around it, so chapters never nest.
+saga status heads each chapter with an unindented chapter line the window parses, and the window heads the list and splits the progress bar by chapter.
+It rejects labels taken from comments, which never reach the parsed saga, and labels guessed from goals.
+'''
+
+[[decision]]
+id = "D-0029"
+title = "Screenshots checked against the design"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-02
+body = '''
+A change the user sees is captured from the running window and a reviewer compares it with its design in .saga/design/, out of git, never by a pixel diff, since font rendering differs between the design tool and GPUI.
+This is a review practice, which no text in the tree states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0030"
+title = "A scroll component with Chromium-style glides"
+files = ["crates/saga_window/src/components/scroll.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "FAST_SCROLL" },
+]
+body = '''
+One component owns scrolling: its handle, a wheel notch gliding to its target on an ease-out curve with a notch mid-glide extending it, trackpad deltas passing through, the follow of the active row, and the overlay scrollbar, so the list and the band scroll alike.
+It rejects a scrolling util apart from a content-area component, two files for one job, and depending on components-gpui by path, which would tie saga's install to that checkout.
+'''
+
+[[decision]]
+id = "D-0031"
+title = "Many sagas per project"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = ".saga/state/<name>.toml" },
+]
+body = '''
+A project runs any number of sagas at once, each known by its file stem and kept in its own state file, so a planning saga starts beside an unfinished build without touching it.
+Every next: line names --saga whenever more than one saga is started, so the command it gives never refuses, and a complete saga stays listed until dropped.
+'''
+
+[[decision]]
+id = "D-0032"
+title = "Rust written close to TypeScript"
+files = ["crates/*/src/**"]
+decided_by = "Dustin"
+date = 2026-12-02
+body = '''
+The code kept to the parts of Rust with a TypeScript counterpart, owned data cloned where ownership was in doubt and plain if and match, since the maintainer was new to Rust.
+Borrowed lifetimes have since entered several modules, so the rule no longer holds as text and carries no claim until it is settled again.
+'''
+
+[[decision]]
+id = "D-0033"
+title = "The remaining work as one epic"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+body = '''
+Open work ran as one ordered saga rather than a saga per item, so the order held where later parts built on earlier ones.
+It describes how work was planned at the time, which no text in the tree states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0034"
+title = "A library of mini and composed sagas"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "`ui-feature` and `ui-tweak` for work the user sees" },
+]
+body = '''
+Beside the core chapters, small chapters each hold one loop, as tweak, design and screens do, and composed ones such as ui-feature and ui-tweak join feature and bugfix.
+It rejects folding design and screens into feature, since most features draw nothing.
+'''
+
+[[decision]]
+id = "D-0035"
+title = "One check script per project"
+files = ["chapters/tweak.toml"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "scripts/check lint" },
+]
+body = '''
+The library's checks run scripts/check, which a project writes for its own stack, lint covering format, lint and compiling the tests and test running them, so a compile error or a missing script never passes a failing-test gate.
+It rejects leaving each project to copy and rewrite every check, since the copies drift.
+'''
+
+[[decision]]
+id = "D-0036"
+title = "saga init copies the library"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "`saga init` never overwrites" },
+]
+body = '''
+saga init writes the library into the project, leaving any file already there untouched, and the project owns and edits the copies.
+It rejects start falling back to a library inside the binary, since a saga the project cannot see or edit hides what the agent is held to.
+'''
+
+[[decision]]
+id = "D-0037"
+title = "History survives the window"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "`.saga/history/`" },
+]
+body = '''
+The command that causes an event appends it to the saga's history as it happens, so the window shows events from while it was closed rather than comparing polls.
+The history is written only by that command, never as a second copy of the state.
+'''
+
+[[decision]]
+id = "D-0038"
+title = "Bundled fonts"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "both bundled inside `saga-window`" },
+]
+body = '''
+The window bundles its fonts and loads them at startup, so it draws the design's type whatever is installed.
+It rejects relying on an installed font, which most machines lack.
+'''
+
+[[decision]]
+id = "D-0039"
+title = "saga under git"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-02
+body = '''
+The repository is under git, so the commit chapter commits for real, each commit still waiting on the user's word.
+This is how the repository is kept, which no text in the tree states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0040"
+title = "One window per session"
+files = ["crates/saga_window/src/main.rs"]
+decided_by = "Dustin"
+date = 2026-12-02
+claims = [
+  { op = "contains", value = "XDG_RUNTIME_DIR" },
+]
+body = '''
+saga window sends its projects to a window already listening on a socket in XDG_RUNTIME_DIR, and opens one only when none answers, replacing a stale socket.
+With the variable unset each run opens its own window, since a socket in a shared folder would let another user's process add projects.
+It rejects a window per run and a shared file of requested projects, which needs a watcher and reopens projects nobody asked for.
+'''
+
+[[decision]]
+id = "D-0041"
+title = "Stable entry ids and reorganizing a running saga"
+files = ["README.md", "Cargo.toml"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "one of the form `c<n>`" },
+  { op = "contains", value = "toml_edit" },
+]
+body = '''
+A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed.
+add, move and label stamp an id on each top-level entry lacking one and rewrite only the started saga file through toml_edit, which keeps its comments, spacing and order; included files are never written.
+It rejects ids hashed from goals, which a typo fix would change, and ids stamped into shared included files.
+'''
+
+[[decision]]
+id = "D-0042"
+title = "Shared helpers only once shared"
+files = ["crates/*/src/**"]
+decided_by = "Dustin"
+date = 2026-12-03
+body = '''
+A pure function moves into a shared helpers module only once more than one place calls it, and one with a single caller stays beside it, since a helper holding one caller's logic sends the reader elsewhere for nothing.
+No utils folder exists today, the code being split by area, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0043"
+title = "Held steps, so no loop waits on the user"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "DEFAULT_ROUND_CAP" },
+]
+body = '''
+saga holds a step only the user can pass, and a step that failed up to the round cap, for the user, and saga status exits 3 once only held work is left, so the agent stops rather than loops.
+It rejects an agent instruction or memory telling agents to avoid such steps, since the tool must hold the line, not each agent's prompt.
+'''
+
+[[decision]]
+id = "D-0044"
+title = "A rejected review gates its fix"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "on_dirty = \"<saga>\"" },
+]
+body = '''
+A review step may carry on_dirty naming a saga whose command steps run as fixes after each rejection, before the review repeats, so a finding is proven before it is fixed.
+It rejects splicing the fixes into the saga file, which would grow a copy every round, and a rule in the agent's prompt, since saga holds the line.
+'''
+
+[[decision]]
+id = "D-0045"
+title = "Guidance written in the saga"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "`next_review` and `next_dirty`" },
+]
+body = '''
+A step or its saga file may carry next texts replacing saga's own next: line, so a saga carries its own method; no pin covers them, since guidance says how to work a step, not what passing it means.
+'''
+
+[[decision]]
+id = "D-0046"
+title = "Every started saga in the one window"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "$XDG_STATE_HOME/saga/projects" },
+]
+body = '''
+Every command that finds a started saga enrolls its project in a registry the window reads, so the window shows every saga without naming projects.
+It rejects scanning the home folder, start notifying the window alone, and the window writing the registry.
+'''
+
+[[decision]]
+id = "D-0047"
+title = "The agent gate is a command"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+body = '''
+A reviewer's approval became a gate through a command the project names, keeping saga agnostic of any harness; the agent review gate the tools config names carries it now, as D-0022 and D-0050 state.
+It rejects a built-in check kind carrying one harness's command line into the binary.
+'''
+
+[[decision]]
+id = "D-0048"
+title = "The library keeps its reviews portable"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+body = '''
+The library's reviews were kept so a project with no review script of its own still ran them; once every review needed a reviewer, the agent review gate replaced them, so this carries no claim.
+'''
+
+[[decision]]
+id = "D-0049"
+title = "One reviewer session per saga run"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "SAGA_REVIEW_DIR" },
+]
+body = '''
+Each saga run keeps one reviewer session in SAGA_REVIEW_DIR, which saga clears when the saga starts over, so the reviewer carries context across every step and sagas keep separate threads.
+It rejects a fresh session per review or per step, each relearning the project.
+'''
+
+[[decision]]
+id = "D-0050"
+title = "Entries declare what they need"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "needs = [\"<id>\", ...]" },
+]
+body = '''
+A top-level entry names the earlier entries it needs, as a GitHub Actions job does, the entry before it by default, and saga opens the earliest entry whose needs are met, one at a time on main.
+needs stays outside the pin, and every command refuses a file in which worked-past or active work needs work not done.
+'''
+
+[[decision]]
+id = "D-0051"
+title = "Findings kept under their step"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "Findings are kept by round" },
+]
+body = '''
+Every review round's findings stay under the step they came from, open or resolved as the round ended, so the user reads how a step got through review after it passes.
+'''
+
+[[decision]]
+id = "D-0052"
+title = "One commit per piece of work"
+files = ["chapters/commit.toml"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "never a docs, test or feat commit alone" },
+]
+body = '''
+A feature or fix commits once, at its commit chapter, holding its docs, tests and code together, so each commit builds and passes on its own.
+'''
+
+[[decision]]
+id = "D-0053"
+title = "Every gate shares one lock interface"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-03
+claims = [
+  { op = "contains", value = "one gate router" },
+]
+body = '''
+Every gate is a lock opened only by its owner's one-time key through one unlock function and one state write, so each is as hard to get past as the others.
+'''
+
+[[decision]]
+id = "D-0054"
+title = "A window button acts only on the run it was shown"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-04
+claims = [
+  { op = "contains", value = "acts on no other run" },
+]
+body = '''
+The window passes the run id it was shown to the commands its buttons run, which refuse once the saga was restarted, so a press never lands on a newer run.
+'''
+
+[[decision]]
+id = "D-0055"
+title = "The window answers a sent project once it is listed"
+files = ["crates/saga_window/src/socket.rs"]
+decided_by = "Dustin"
+date = 2026-12-04
+body = '''
+A window sending its projects to a running window waits for a one-byte answer written only after the projects are merged, and sends again to a window that closes first, so no project is lost between the two.
+This is the socket's handshake, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0056"
+title = "A check gate settles its attempt through the same outcome path"
+files = ["crates/saga/src/gates/**"]
+decided_by = "Dustin"
+date = 2026-12-04
+body = '''
+A check gate's attempt settles through the one outcome path every gate uses, since its id never leaves the process that made it.
+This is the gate router's structure, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0057"
+title = "Commands grouped under categories"
+files = ["crates/saga/src/main.rs"]
+decided_by = "Dustin"
+date = 2026-12-04
+body = '''
+Planned: the flat list of verbs splits by what a command acts on, so the usage reads as a short menu.
+It is not built, so it carries no claim yet.
+'''
+
+[[decision]]
+id = "D-0058"
+title = "Untangle gates each commit"
+files = ["chapters/untangle-plan.toml"]
+decided_by = "Dustin"
+date = 2026-12-04
+claims = [
+  { op = "contains", value = "`## <n>. <subject>`" },
+]
+body = '''
+untangle splits a tangled working tree into commits, each a heading in its plan, and every gate proves the step rather than its outline.
+'''
+
+[[decision]]
+id = "D-0059"
+title = "A settings dialog"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-04
+body = '''
+Planned: Ctrl+, and a gear in the status bar open a settings dialog, its first option the theme.
+It is not built, so it carries no claim yet.
+'''
+
+[[decision]]
+id = "D-0060"
+title = "Code split by area"
+files = ["crates/saga/src/main.rs"]
+decided_by = "Dustin"
+date = 2026-12-04
+claims = [
+  { op = "matches", value = "^mod commands \\{" },
+  { op = "matches", value = "^mod trust \\{" },
+]
+body = '''
+Each binary splits into folders by area, commands, gates, trust, state and output for the CLI, so a change to one concern never means reading past every other.
+It replaces one file per binary.
+'''
+
+[[decision]]
+id = "D-0061"
+title = "One transition drives a step's color and its sound"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-04
+claims = [
+  { op = "contains", value = "one `notice`" },
+]
+body = '''
+Every toast, sound, bell and tab ding comes from one notice taking what the window saw before, so a color and a sound never disagree about what happened.
+'''
+
+[[decision]]
+id = "D-0062"
+title = "No upgrade paths"
+files = ["crates/*/src/**"]
+decided_by = "Dustin"
+date = 2026-12-04
+body = '''
+saga keeps no migration code: an old file, key or state shape exits 2, and the fix is a new saga with the old one dropped.
+D-0001's claims enforce it, so it carries none of its own.
+'''
+
+[[decision]]
+id = "D-0063"
+title = "Pins: one tamper-evidence pattern"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-04
+claims = [
+  { op = "contains", value = "is SHA-256 over length-prefixed fields" },
+]
+body = '''
+Every input that decides whether a step passes is pinned when the user approved it, every command compares, and a mismatch exits 2 and asks the user's Accept.
+'''
+
+[[decision]]
+id = "D-0064"
+title = "Sagas of another version are ignored"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-04
+claims = [
+  { op = "contains", value = "SAGA_VERSION" },
+]
+body = '''
+Saga and chapter files declare the format version they are written for, and list and the window skip a saga whose file declares none or another, so no old saga stops the rest.
+'''
+
+[[decision]]
+id = "D-0065"
+title = "Unfinished work drops only with the user's key"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-04
+claims = [
+  { op = "not contains", value = "saga drop --force" },
+]
+body = '''
+A complete saga whose pins match drops at once; any other drop is a request the user answers with Drop or Keep in the window.
+It replaces --force, which any agent could type.
+'''
+
+[[decision]]
+id = "D-0066"
+title = "Inline sign-off only"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-04
+claims = [
+  { op = "contains", value = "The band never holds a button" },
+]
+body = '''
+Every Accept and Reject sits on what it decides, a held step's under its own row, so a press never lands on the wrong request.
+'''
+
+[[decision]]
+id = "D-0067"
+title = "Adding after a running entry goes on"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-05
+claims = [
+  { op = "contains", value = "while `add --after` it goes on" },
+]
+body = '''
+saga add --after a running entry goes on, since an entry added after another changes none of its steps, while every edit naming the running entry still waits.
+'''
+
+[[decision]]
+id = "D-0068"
+title = "A bare reject escalates"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-05
+claims = [
+  { op = "contains", value = "a `reject` left with no finding is presented as `escalate`" },
+]
+body = '''
+The reviewer's answer is its last line, and a reject with no finding left is presented as escalate, so a reject never records a blank finding.
+'''
+
+[[decision]]
+id = "D-0069"
+title = "A new saga waits for the user to begin it"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-05
+claims = [
+  { op = "contains", value = "<Name>: waits for the user to begin it" },
+]
+body = '''
+saga start leaves a run waiting until the user's Begin, so an agent starting a saga while the user is still planning makes no step active.
+'''
+
+[[decision]]
+id = "D-0070"
+title = "Ended sagas are kept, not deleted"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-05
+claims = [
+  { op = "contains", value = ".saga/completed/<name>-<run>/" },
+]
+body = '''
+Accept on a complete saga and Drop on any saga move the run's state, history, saga file and chapters into a read-only kept folder, so ended work stays readable and restorable.
+'''
+
+[[decision]]
+id = "D-0071"
+title = "Trust as one domain: sign, pin, request"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-05
+claims = [
+  { op = "contains", value = "crates/saga/src/trust/" },
+]
+body = '''
+Everything that keeps passed work honest lives in one trust module of three parts, signing records, pinning what decided each pass, and asking the user through requests.
+'''
+
+[[decision]]
+id = "D-0072"
+title = "Trust hardening"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-05
+body = '''
+After a security review of the trust domain: saga never pins on trust at first use, since a new run waits for the user's Begin, and every request is replaced when its binding changes.
+Its parts are pinned by the claims of the trust decisions around it, so it carries none of its own.
+'''
+
+[[decision]]
+id = "D-0073"
+title = "A held pin covers its entry's prefix"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-05
+claims = [
+  { op = "contains", value = "as they stood when it became active or was held" },
+]
+body = '''
+A held or active step's pin hashes its entry's steps up to and including it, since those earlier steps passed while their entry has not, so no other record pins them.
+'''
+
+[[decision]]
+id = "D-0074"
+title = "No tab for an unreadable saga"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-05
+claims = [
+  { op = "contains", value = "whose state cannot be read, such as a broken seal, is left out" },
+]
+body = '''
+A saga whose state saga cannot read gets no tab and is left out of saga list, so no one saga stops the rest, and its drop request still shows.
+'''
+
+[[decision]]
+id = "D-0075"
+title = "No dot or bullet characters"
+files = ["crates/*/src/**"]
+decided_by = "Dustin"
+date = 2026-12-05
+claims = [
+  { op = "not contains", value = "·" },
+  { op = "not contains", value = "•" },
+]
+body = '''
+The window and saga's output show no middle dot, bullet or similar separator glyph; a separator is a colon, comma or space.
+'''
+
+[[decision]]
+id = "D-0076"
+title = "Only the rows near the view are laid out"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-06
+claims = [
+  { op = "contains", value = "content-visibility: auto" },
+]
+body = '''
+The list lays out and paints only the rows inside its view and a margin, as content-visibility does, since laying out every step every frame cost a full core.
+'''
+
+[[decision]]
+id = "D-0077"
+title = "The window watches files instead of polling"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-06
+claims = [
+  { op = "contains", value = "with nothing changing it runs no command at all" },
+]
+body = '''
+The window reads a project only when a file it watches changes, through one inotify thread, rather than polling every project every second.
+'''
+
+[[decision]]
+id = "D-0078"
+title = "Composable domains, each a pure core"
+files = ["crates/saga/src/progression/**"]
+decided_by = "Dustin"
+date = 2026-12-06
+claims = [
+  { op = "not matches", value = "std::fs::|std::process::" },
+]
+body = '''
+Progression is a pure function taking a state and a move and returning the next state with what it wants done, the effects run outside it, so the rules are testable without a disk or a process.
+'''
+
+[[decision]]
+id = "D-0079"
+title = "Every sign-off a keyboard dialog"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-06
+superseded_by = "D-0081"
+body = '''
+Every sign-off button opened a keyboard dialog; the inline Accept that presses at once replaced it for a row's own buttons.
+'''
+
+[[decision]]
+id = "D-0080"
+title = "The reviewer session lives outside the pin"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-06
+claims = [
+  { op = "contains", value = "`SAGA_REVIEW_DIR` is outside every pin" },
+]
+body = '''
+The reviewer keeps its session in SAGA_REVIEW_DIR rather than in the pinned command, so pointing review at a fresh session needs no Accept, and a config Accept says what changed.
+'''
+
+[[decision]]
+id = "D-0081"
+title = "An inline Accept presses at once"
+files = ["crates/saga_window/src/**"]
+supersedes = "D-0079"
+decided_by = "Dustin"
+date = 2026-12-06
+body = '''
+A click on a held step row's Accept or Reject runs its command directly, with no dialog and no second click, since one deliberate click on the row's own button is the decision.
+This is click handling, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0082"
+title = "Parking a step lives on its trial branch"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-06
+claims = [
+  { op = "not contains", value = "saga park" },
+]
+body = '''
+Parking a step for a long run is the user's sign-off, built on the trial/parallel branch; main has no saga park, since it opens one entry at a time.
+'''
+
+[[decision]]
+id = "D-0083"
+title = "A milestone is a collection of chapters"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-06
+claims = [
+  { op = "contains", value = "'{ milestone = \"<label>\" }'" },
+]
+body = '''
+A saga file declares a milestone with an entry holding only its label, placed in the step list, and the window marks it in the progress bar and heads its chapters in the list.
+'''
+
+[[decision]]
+id = "D-0084"
+title = "A press wakes the agent"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-06
+claims = [
+  { op = "contains", value = "`saga wait` waits until" },
+]
+body = '''
+A Stop hook holds saga wait, which wakes the agent with the step a press or a passed check leaves it, so the user's answer reaches an idle agent with no polling.
+'''
+
+[[decision]]
+id = "D-0085"
+title = "A hold pauses the rest of its entry"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-06
+claims = [
+  { op = "contains", value = "A held step pauses the rest of its entry" },
+]
+body = '''
+A step held for the user sets the rest of its entry aside, so a step after a sign-off never runs before the user decides.
+'''
+
+[[decision]]
+id = "D-0086"
+title = "Every sign-off click presses at once"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-06
+body = '''
+A click on Begin, a header Accept or Reject, a drop's Keep or Drop, or a requests strip row runs its command directly, as a row's own Accept does, the dialog kept for the keyboard.
+This is click handling, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0087"
+title = "The Tab ring clears on a tab switch"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-06
+body = '''
+Switching tabs, a new run or a new decision at the ringed place takes the focus ring away, and the next Tab rings the first button of what now shows, so Enter only ever presses what the user sees ringed.
+This is focus handling, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0088"
+title = "The pill is a tab"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-06
+body = '''
+The active step pill is drawn by the same component as a tab, so the two never drift apart.
+This is drawing, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0089"
+title = "A waiting sign-off shows under its own step"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-07
+claims = [
+  { op = "contains", value = "centered in its view" },
+]
+body = '''
+A held step's Accept and Reject sit under its row, and the list centers that held row over any active agent step, so the sign-off the user owes is in view.
+'''
+
+[[decision]]
+id = "D-0090"
+title = "Step states and notices as domains"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-07
+body = '''
+One place answers every step's state for every printer, and one notice turns a poll into its toasts, sound and bells, as D-0061's claim pins.
+The step states half is structure, which no single text states, so it carries no claim of its own.
+'''
+
+[[decision]]
+id = "D-0091"
+title = "Positive gates named for who opens them"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-07
+claims = [
+  { op = "contains", value = "`command_succeed`, `file_exists` or `file_updated`" },
+]
+body = '''
+A step names its gate, command_succeed, file_exists, file_updated, agent_review, agent_build or user_review, each opening only when its condition holds, never on a failure, read from one gate router.
+'''
+
+[[decision]]
+id = "D-0092"
+title = "Per-session waits instead of a daemon"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-07
+claims = [
+  { op = "contains", value = "so each session holds one waiter" },
+]
+body = '''
+Each idle agent's own Stop hook holds one saga wait, blocking on inotify, and the window stays the one long-lived process, so no daemon runs beside it.
+'''
+
+[[decision]]
+id = "D-0093"
+title = "Scheduled steps run by the window"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-07
+body = '''
+Planned: a step's due time is opened by the window, catching up on open for steps that came due while it was closed.
+It is not built, so it carries no claim yet.
+'''
+
+[[decision]]
+id = "D-0094"
+title = "Files over SQLite for saga's state"
+files = ["Cargo.toml", "crates/*/Cargo.toml"]
+decided_by = "Dustin"
+date = 2026-12-07
+claims = [
+  { op = "not matches", value = "(?i)sqlite" },
+]
+body = '''
+Saga and chapter files, the decision log, designs and the press stream stay files, since people write, read and diff them and a file landing is the event a watcher sees.
+'''
+
+[[decision]]
+id = "D-0095"
+title = "One entry at a time on main"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-08
+claims = [
+  { op = "contains", value = "A saga has at most one active entry" },
+]
+body = '''
+Main opens the earliest ready entry once the active one is worked past, and nothing beside it, so the agent always works a single step; parallel entries live on the trial/parallel branch.
+'''
+
+[[decision]]
+id = "D-0096"
+title = "Feature flags, the builder first"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-08
+claims = [
+  { op = "contains", value = "unknown feature <name> in <path>" },
+]
+body = '''
+saga.features turns each optional feature on or off outright, each feature's code behind one switch point, so a feature turned off runs none of its code.
+'''
+
+[[decision]]
+id = "D-0097"
+title = "Only saga starts an agent run"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-08
+claims = [
+  { op = "contains", value = "saga verify-run" },
+]
+body = '''
+Each builder or reviewer run saga starts gets a one-time SAGA_RUN_TOKEN, and saga verify-run refuses a run saga did not start, so every agent run is one saga logged.
+'''
+
+[[decision]]
+id = "D-0098"
+title = "Dialog first, inline after Esc"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-08
+body = '''
+Each new sign-off opens the sign-off dialog by itself once, and Esc leaves it waiting on its row, whose buttons still press at once.
+This is dialog handling, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0099"
+title = "The wake hook finds its project from the session"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-08
+body = '''
+A session started above its projects runs saga wait from the nearest folder above the hook's working directory that holds .saga/state, doing nothing outside one.
+The hook lives outside this repository, so it carries no claim here.
+'''
+
+[[decision]]
+id = "D-0100"
+title = "The tab bar always shows"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-08
+body = '''
+The tab bar shows with one tab too, so the sidebar toggle at its right end is always in reach.
+This is layout, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0101"
+title = "The sidebar spaces with padding alone"
+files = ["crates/saga_window/src/components/**"]
+decided_by = "Dustin"
+date = 2026-12-08
+body = '''
+No element in the agent sidebar takes a margin, each text block carrying the EDGE inset as its own padding, so blocks run edge to edge.
+This is layout, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0102"
+title = "No bullet or ellipsis characters"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-08
+claims = [
+  { op = "not contains", value = "…" },
+]
+body = '''
+The window draws no bullet glyph and no ellipsis character: a list item shows the marker the agent wrote, and text too long for its place is cut off.
+'''
+
+[[decision]]
+id = "D-0103"
+title = "JetBrains Mono, bundled, with no ligatures"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-08
+claims = [
+  { op = "contains", value = "JetBrains Mono with its ligatures off" },
+]
+body = '''
+Every mono run in the window draws in the bundled JetBrains Mono with ligatures off, so != and == show as typed.
+'''
+
+[[decision]]
+id = "D-0104"
+title = "One component for needs and rounds"
+files = ["crates/saga_window/src/components/**"]
+decided_by = "Dustin"
+date = 2026-12-08
+body = '''
+A chapter's needs and a step's rounds draw through one shared component of a muted label line and its items, so the two never drift apart.
+This is structure, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0105"
+title = "One padding everywhere"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-09
+claims = [
+  { op = "contains", value = "`EDGE` in `crates/saga_window/src/style.rs`" },
+]
+body = '''
+The tab bar's side padding, EDGE, is the one inset for every area along the window's edges.
+'''
+
+[[decision]]
+id = "D-0106"
+title = "Inline code is 1px smaller than its text"
+files = ["crates/saga_window/src/**"]
+superseded_by = "D-0002"
+decided_by = "Dustin"
+date = 2026-12-09
+body = '''
+Inline code in rendered markdown drew 1px below the body size; the window no longer renders markdown, as D-0003 states.
+'''
+
+[[decision]]
+id = "D-0107"
+title = "The status bar sits on the dark panel"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-09
+body = '''
+The status bar draws on the same dark background as the band and the sidebar.
+This is a color choice, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0108"
+title = "Requests open as dialogs too"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-09
+body = '''
+A tool's request in the strip opens the sign-off dialog by itself as a new sign-off does, and stays in the strip after Esc.
+This is dialog handling, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0109"
+title = "Dialog colors follow the window"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-09
+body = '''
+A dialog card draws on the main area's background and a table inside it on the sidebar's dark panel.
+This is a color choice, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0110"
+title = "Sandboxing is a recommended setup, not saga's code"
+files = ["crates/saga/src/**"]
+decided_by = "Dustin"
+date = 2026-12-09
+claims = [
+  { op = "not matches", value = "(?i)\\b(bwrap|bubblewrap|landlock|seccomp)\\b" },
+]
+body = '''
+saga stays agent-agnostic and runs whatever agent commands the user configures; sandboxing them is a recommended setup the user installs, never code in saga.
+'''
+
+[[decision]]
+id = "D-0111"
+title = "The reviewer answers with one JSON line"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-08
+claims = [
+  { op = "contains", value = "{\"verdict\": \"reject\", \"id\": \"<id>\"" },
+]
+body = '''
+A reviewer ends its reply with one JSON line naming its verdict and the unlock id, parsed against one schema, so JSON quoted earlier in the reply never counts.
+'''
+
+[[decision]]
+id = "D-0112"
+title = "Four text sizes, each with one role"
+files = ["crates/saga_window/src/**"]
+decided_by = "Dustin"
+date = 2026-12-10
+body = '''
+The window draws text at four sizes only, each with one role: title for the saga's name, then primary, secondary and small.
+The sizes are not named as one set in the code, so it carries no claim until they are.
+'''
+
+[[decision]]
+id = "D-0113"
+title = "A Cargo workspace"
+files = ["Cargo.toml"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "contains", value = "members = [\"crates/" },
+  { op = "not matches", value = "^\\[package\\]" },
+]
+body = '''
+The root Cargo.toml holds only the workspace, as Zed's does, its crates under crates/, so the CLI, the window and the shared format build as one workspace.
+'''
+
+[[decision]]
+id = "D-0114"
+title = "Presses as an event stream"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "contains", value = "presses.log" },
+]
+body = '''
+Every press the window runs appends one line to a per-project, append-only press stream, so saga learns of a press without reading another tool's folders.
+'''
+
+[[decision]]
+id = "D-0115"
+title = "Every boundary decision is a decide claim"
+files = ["crates/saga/tests/decisions.rs"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "contains", value = "every_file_a_decision_governs_holds_its_claims" },
+]
+body = '''
+A decision that bounds what the code may do is written into decisions.toml with claims, and a test holds every file a decision governs to its claims, so a broken boundary fails the suite.
+'''
+
+[[decision]]
+id = "D-0116"
+title = "Every new feature starts with a plan chapter"
+files = ["chapters/plan.toml"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "contains", value = "each new decision with what it reje" },
+]
+body = '''
+A feature is queued as a plan chapter first, which reads the decision log and writes the design and every decision it touches for the user to accept before any code.
+'''
+
+[[decision]]
+id = "D-0117"
+title = "Pinned commands run project scripts only"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "contains", value = "uses <construct>" },
+]
+body = '''
+Every part of agent_review and issues runs a project script, which saga pins by its bytes, and saga refuses any other part, since an installed tool reads files its own way, which no pin sees.
+'''
+
+[[decision]]
+id = "D-0118"
+title = "Documents proven by a chapter"
+files = ["chapters/**"]
+decided_by = "Dustin"
+date = 2026-12-10
+body = '''
+Planned: a docs chapter proves README.md, PLAN.md and the decision log were updated, a command gate showing each changed and a review judging the change covers the work.
+It is not built, so it carries no claim yet.
+'''
+
+[[decision]]
+id = "D-0119"
+title = "A hand edit is checked by lint"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "contains", value = "`error: <refusal>`" },
+]
+body = '''
+saga lint on a started saga names every entry a saga file edit breaks, with the refusal every command would give, from the one checker those commands use.
+It rejects a separate check command and reporting only the first break.
+'''
+
+[[decision]]
+id = "D-0120"
+title = "Optional steps skip by a command"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-10
+body = '''
+Planned: a step may name skip_when, a command saga advance runs before its check, exit 0 marking the step skipped.
+It is not built, so it carries no claim yet.
+'''
+
+[[decision]]
+id = "D-0121"
+title = "Several reviewers judge a step together"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-10
+claims = [
+  { op = "contains", value = "`agent_review` may instead be a list" },
+]
+body = '''
+agent_review may list commands, each a reviewer on the same brief; any escalate holds, else any reject rejects, else the step passes, and a silent reviewer counts as escalate.
+'''
+
+[[decision]]
+id = "D-0122"
+title = "Antigravity reviews beside Codex"
+files = ["tools.config.json"]
+decided_by = "Dustin"
+date = 2026-12-10
+body = '''
+This repository listed Codex and Antigravity as its reviewers; the tools config is the user's own and now names Codex alone, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0123"
+title = "A step runs a list of named gates"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+body = '''
+Planned: a step's gate may list gates from the tools config, run as commands, then builds, then reviews.
+It is not built, so it carries no claim yet.
+'''
+
+[[decision]]
+id = "D-0124"
+title = "The run log takes no markdown renderer"
+files = ["Cargo.toml", "crates/saga_window/Cargo.toml"]
+decided_by = "Dustin"
+date = 2026-12-11
+claims = [
+  { op = "not matches", value = "(?i)markdown" },
+]
+body = '''
+The agent's text stays drawn as printed; every markdown renderer found needs another gpui or pulls in what the window does not use.
+'''
+
+[[decision]]
+id = "D-0125"
+title = "Work queues on disk"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+body = '''
+Planned: saga keeps issue, chapter and review queues and their signed finished records apart from the saga file, replacing one entry at a time.
+It is not built, so it carries no claim yet.
+'''
+
+[[decision]]
+id = "D-0126"
+title = "Auto-accept by request kind"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+claims = [
+  { op = "contains", value = "saga-window.auto_accept" },
+]
+body = '''
+saga-window.auto_accept maps request kinds to always or ask, pinned with the reviewer, and the window presses an always kind for the user, recording each such press as auto-accept.
+'''
+
+[[decision]]
+id = "D-0127"
+title = "A saga-window section in tools.config.json"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+claims = [
+  { op = "contains", value = "saga-window.<key> is not a saga-window setting" },
+]
+body = '''
+The window's settings sit in their own top-level saga-window object of the tools config, which saga reads and validates, so the window reads no config itself.
+'''
+
+[[decision]]
+id = "D-0128"
+title = "Waits wake on a step the agent acts on"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+claims = [
+  { op = "contains", value = "replaces the first" },
+]
+body = '''
+saga wait wakes only when a started saga gains a step the agent acts on, and a session's newest wait replaces its earlier one, so each session holds one waiter.
+'''
+
+[[decision]]
+id = "D-0129"
+title = "Progression keeps one active entry as one field"
+files = ["crates/saga/src/**"]
+decided_by = "Dustin"
+date = 2026-12-11
+body = '''
+With one entry at a time, the state holds a single active entry and derives completion from it, rather than a list of one.
+This is the state's shape, which no single text states, so it carries no claim.
+'''
+
+[[decision]]
+id = "D-0130"
+title = "Implementation reviews prove their findings"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+claims = [
+  { op = "contains", value = "on_dirty = \"prove\"" },
+]
+body = '''
+tdd's implementation review runs prove as its fixes, so a finding is reproduced in a failing test before it is fixed.
+'''
+
+[[decision]]
+id = "D-0131"
+title = "Preview before start"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+claims = [
+  { op = "contains", value = "`saga show <saga>`" },
+]
+body = '''
+saga show prints the listing a start would lay down, every step locked, with lint's warnings after it, writing nothing.
+'''
+
+[[decision]]
+id = "D-0132"
+title = "A clean round says so"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+body = '''
+Planned: a review round that kept no findings shows a muted no findings beside its round label.
+It is not built, so it carries no claim yet.
+'''
+
+[[decision]]
+id = "D-0133"
+title = "A settings menu writes the config"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+body = '''
+Planned: the window opens a settings menu from a gear in its status bar, writing each switch through a saga command.
+It is not built, so it carries no claim yet.
+'''
+
+[[decision]]
+id = "D-0134"
+title = "New work queues at the end"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-11
+body = '''
+An agent adds work the user asks for mid-saga after the saga's last entry, or before a closing release chapter, so work runs in the order it was asked.
+This is how agents place work, which no text in the tree states, so it carries no claim.
 '''
