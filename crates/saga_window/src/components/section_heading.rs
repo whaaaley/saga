@@ -18,11 +18,21 @@ fn kind_color(name: &str) -> Rgba {
 
 // A chapter's or round's heading: its title in capitals, then any kind after a muted slash in the kind's color, a rule
 // running right and, when it has begun, its start time.
-pub fn section_heading(title: &str, kind: Option<&(String, String)>, began: Option<u64>, color: Rgba, time_color: Rgba) -> Div {
+// What a heading names after a `/`: a chapter's kind in capitals in its color, or a round's reviewers as written, muted.
+pub enum Aside<'a> {
+  Kind(&'a (String, String)),
+  Names(String),
+}
+
+pub fn section_heading(title: &str, aside: Option<Aside>, began: Option<u64>, color: Rgba, time_color: Rgba) -> Div {
   let label = div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(color).child(title.to_uppercase());
-  let kind = kind.map(|(name, tint)| {
+  let kind = aside.map(|aside| {
     let slash = div().px_2().text_color(rgb(MUTED)).child("/");
-    div().flex().flex_none().font_weight(FontWeight::SEMIBOLD).child(slash).child(div().text_color(kind_color(tint)).child(name.to_uppercase()))
+    let named = match aside {
+      Aside::Kind((name, tint)) => div().font_weight(FontWeight::SEMIBOLD).text_color(kind_color(tint)).child(name.to_uppercase()),
+      Aside::Names(names) => div().font_weight(FontWeight::NORMAL).text_color(rgb(MUTED)).child(names),
+    };
+    div().flex().flex_none().font_weight(FontWeight::SEMIBOLD).child(slash).child(named)
   });
   // The rule sits 1px above the box's middle, level with the label's capitals rather than its descenders.
   let rule = div().w_full().h(px(1.)).relative().top(px(-1.)).bg(rgb(LINE));

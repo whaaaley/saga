@@ -15,7 +15,7 @@ use crate::components::section_heading;
 use crate::components::shine;
 use crate::list_rows;
 use crate::parse;
-use crate::style::{BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{AMBER, BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, SANS_FAMILY, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
 use std::rc::Rc;
 
@@ -73,14 +73,19 @@ fn printed_line(line: String, quiet: u32) -> AnyElement {
 }
 
 fn round_title(round: &Round) -> String {
-  if round.agent.as_deref() == Some("check") { String::from("CHECK") } else { format!("ROUND {}", round.number) }
+  match round.agent.as_deref() {
+    Some("check") => String::from("CHECK"),
+    _ => format!("ROUND {}", round.number),
+  }
 }
 
 // A round's opening row, the chapter heading's component at the sidebar's size, further below a round before it.
 fn round_row(round: &Round, spaced: bool) -> AnyElement {
   // A round from a log written before saga marked each run's start has no time to show.
   let began = (round.started > 0).then_some(round.started);
-  let row = section_heading::section_heading(&round_title(round), None, began, rgb(TEXT), rgb(MUTED));
+  // A round several reviewers judged names them after its number, each as its own start line wrote it.
+  let names = (round.names.len() > 1).then(|| section_heading::Aside::Names(round.names.join(", ")));
+  let row = section_heading::section_heading(&round_title(round), names, began, rgb(TEXT), rgb(MUTED));
   let row = if spaced { row.pt(px(HEADING_GAP)) } else { row };
   row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
@@ -162,11 +167,13 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let color = match outcome.as_str() {
     "approved" | "check passed" => GREEN,
     "rejected" | "escalated" | "check failed" | "check timed out" => RED,
+    "no verdict" => AMBER,
     _ => MUTED,
   };
-  let named = div().text_color(rgb(TEXT)).child("Result");
+  let named = div().text_color(rgb(TEXT)).child(agent_output::result_label(round));
   let slash = div().text_color(rgb(MUTED)).child("/");
-  let verdict = div().flex().font_weight(FontWeight::SEMIBOLD).child(named).child(slash.px_2()).child(div().text_color(rgb(color)).child(outcome));
+  let shown = div().text_color(rgb(color)).child(String::from(agent_output::outcome_word(&outcome)));
+  let verdict = div().flex().font_weight(FontWeight::SEMIBOLD).child(named).child(slash.px_2()).child(shown);
   let tokens = round.tokens.map(|(new, cached)| div().child(format!("{} +{} cached", parse::compact(new), parse::compact(cached))));
   let took = div().child(agent_output::elapsed(at.saturating_sub(round.started) / 1000));
   let facts = div().flex().text_color(rgb(MUTED)).children(tokens.map(|tokens| tokens.pr(px(16.)))).child(took);
@@ -210,7 +217,9 @@ fn agent_text(text: Vec<String>, into: &mut Log) {
 
 // One round as the sidebar draws it.
 fn round_view(round: Round, into: &mut Log) {
-  into.round(&round);
+  if !agent_output::joined(&round) {
+    into.round(&round);
+  }
   let mut text: Vec<String> = Vec::new();
   for item in &round.items {
     match item {
@@ -461,6 +470,8 @@ mod tests {
       items: Vec::new(),
       result: Vec::new(),
       verdict: None,
+      reviewer: None,
+      names: Vec::new(),
     }
   }
 
