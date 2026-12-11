@@ -367,9 +367,34 @@ pub(crate) fn issue_reads(reading: &[PathBuf], last: &mut HashMap<PathBuf, u64>,
   due
 }
 
+// Clears every saga's agent read in a cached poll, leaving the rest of it to be replayed.
+pub(crate) fn forget_agent_reads(read: &mut Result<Vec<(Listed, View, SignOffs)>, View>) {
+  for (_, _, sign_offs) in read.iter_mut().flatten() {
+    sign_offs.agent = None;
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_cached_poll_replays_no_agent_read() {
+    let sign_offs = SignOffs {
+      agent: Some(Ok(String::from("old log"))),
+      ..SignOffs::default()
+    };
+    let listed = Listed {
+      name: String::from("plan"),
+      lifecycle: Lifecycle::InProgress,
+      run: 1,
+    };
+    let mut read: Result<Vec<(Listed, View, SignOffs)>, View> = Ok(vec![(listed, View::NoSaga, sign_offs)]);
+
+    forget_agent_reads(&mut read);
+
+    assert!(read.unwrap().iter().all(|(_, _, sign_offs)| sign_offs.agent.is_none()));
+  }
 
   #[test]
   fn a_second_read_within_the_interval_runs_no_second_issues_command() {

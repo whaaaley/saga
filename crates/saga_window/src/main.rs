@@ -2191,6 +2191,10 @@ fn main() {
               cache.insert(polled.0.clone(), (polled, heard));
             }
             let results: (Vec<Polled>, Vec<HeardPoll>) = open.iter().filter_map(|project| cache.get(project).cloned()).unzip();
+            // An agent read is applied once, so a later replay of the cache never puts back a log a newer read replaced.
+            for ((_, read), _) in cache.values_mut() {
+              tabs::forget_agent_reads(read);
+            }
             let everything = open.clone();
             let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
               for (project, run) in read_issues {
