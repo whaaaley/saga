@@ -13,7 +13,7 @@ pub struct Shortcut {
 }
 
 // `legend` closes the dialog with each mark the window draws beside what it means.
-pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, String)>) -> AnyElement {
+pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, String)>, opacity: f32) -> AnyElement {
   let rows = div().flex().flex_col().gap_2().children(shortcuts.into_iter().map(|shortcut| {
     let keys = div().flex_none().w(px(140.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(shortcut.keys);
     div().flex().gap_4().child(keys).child(div().text_color(rgb(MUTED)).child(shortcut.action))
@@ -28,5 +28,5 @@ pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, Strin
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Esc closes this");
   let legend_title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Marks");
   let content = vec![title.into_any_element(), rows.into_any_element(), legend_title.into_any_element(), marks.into_any_element(), hint.into_any_element()];
-  dialog::dialog("shortcuts", SHORTCUTS_WIDTH, content)
+  dialog::dialog("shortcuts", SHORTCUTS_WIDTH, opacity, content)
 }

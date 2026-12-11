@@ -12,7 +12,7 @@ pub struct SwitcherRow {
   pub folder: String,
 }
 
-pub fn switcher_dialog(rows: Vec<SwitcherRow>, selected: usize) -> AnyElement {
+pub fn switcher_dialog(rows: Vec<SwitcherRow>, selected: usize, opacity: f32) -> AnyElement {
   let mut list = div().flex().flex_col().gap_1();
   if rows.is_empty() {
     list = list.child(div().px_2().text_color(rgb(MUTED)).child("no saga in progress"));
@@ -27,5 +27,5 @@ pub fn switcher_dialog(rows: Vec<SwitcherRow>, selected: usize) -> AnyElement {
   }
   let title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Sagas in progress");
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Up and Down choose, Enter shows, Esc closes");
-  dialog::dialog("switcher", DIALOG_WIDTH, vec![title.into_any_element(), list.into_any_element(), hint.into_any_element()])
+  dialog::dialog("switcher", DIALOG_WIDTH, opacity, vec![title.into_any_element(), list.into_any_element(), hint.into_any_element()])
 }
