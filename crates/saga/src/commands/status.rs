@@ -126,6 +126,36 @@ pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcom
   Ok(0)
 }
 
+// Prints each PNG directly in `.saga/screens/` written since step `step`'s chapter began, as absolute paths in name order,
+// or nothing before that chapter began.
+pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
+  let (Some(name), Ok(number)) = (chosen, step.parse::<usize>()) else { return Err(anyhow::Error::msg(USAGE)) };
+  store::check_started(&name)?;
+  let (saga, state) = store::load(&name)?;
+  let holding = number.checked_sub(1).and_then(|index| saga.entries.iter().position(|entry| entry.first <= index && index < entry.first + entry.count));
+  let Some(at) = holding else {
+    return Err(anyhow::anyhow!("{} holds no step {}", name, number));
+  };
+  let chapter = saga.entries[..=at].iter().rev().find(|entry| entry.group.is_some());
+  let Some(began) = chapter.and_then(|chapter| state.began.iter().find(|began| began.id == chapter.id)) else {
+    return Ok(0);
+  };
+  let Ok(listing) = fs::read_dir(".saga/screens") else { return Ok(0) };
+  let here = std::env::current_dir().and_then(fs::canonicalize).with_context(|| "cannot read the working folder")?;
+  let since = std::time::UNIX_EPOCH + std::time::Duration::from_millis(began.at);
+  let mut found: Vec<std::path::PathBuf> = listing
+    .filter_map(Result::ok)
+    .map(|file| file.path())
+    .filter(|path| path.extension().is_some_and(|extension| extension == "png"))
+    .filter(|path| fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.modified().is_ok_and(|written| written >= since)))
+    .collect();
+  found.sort();
+  for path in found {
+    println!("{}", here.join(path).display());
+  }
+  Ok(0)
+}
+
 // Prints each event of the named saga's run after the `<run>:<seq>` cursor, refusing a run the saga has moved past.
 pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
   let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };

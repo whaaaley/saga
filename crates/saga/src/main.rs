@@ -92,7 +92,7 @@ mod state {
   pub(crate) mod types;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--auto | --verbose] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | verify-run | issues | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--auto | --verbose] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | verify-run | issues | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = anyhow::Result<i32>;
@@ -200,6 +200,7 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["status", "--auto-accept"] if bare => features::auto_accept(),
     ["status", "--agent-output"] => status::agent_output(chosen, None),
     ["status", "--agent-output", "--step", step] => status::agent_output(chosen, Some(step)),
+    ["status", "--screens", step] => status::screens(chosen, step),
     ["list"] if bare => list::list(),
     ["wait"] if bare => wait::wait(None),
     ["wait", "--session", session] if bare => wait::wait(Some(session)),

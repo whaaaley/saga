@@ -101,6 +101,8 @@ pub(crate) struct SignOffs {
   pub(crate) agent: Option<Result<crate::tabs::AgentRead, String>>,
   // The step whose kept runs that read asked for, none for the run in progress.
   pub(crate) agent_step: Option<usize>,
+  // Each held step's screenshots, as its `--screens` read listed them.
+  pub(crate) screens: Vec<(usize, Vec<crate::screens::Screen>)>,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -594,6 +596,7 @@ mod tests {
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
       agent: None,
       agent_step: None,
+      screens: Vec::new(),
     };
 
     assert_eq!(keyboard_target(&changed), Some(DialogTarget::Header));
@@ -606,6 +609,7 @@ mod tests {
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
       agent: None,
       agent_step: None,
+      screens: Vec::new(),
     };
 
     assert_eq!(keyboard_target(&drop), Some(DialogTarget::Header));
@@ -619,6 +623,7 @@ mod tests {
       rows,
       agent: None,
       agent_step: None,
+      screens: Vec::new(),
     };
 
     assert_eq!(keyboard_target(&held), Some(DialogTarget::Row(7)));
@@ -631,6 +636,7 @@ mod tests {
       rows: Vec::new(),
       agent: None,
       agent_step: None,
+      screens: Vec::new(),
     };
 
     assert_eq!(keyboard_target(&begin), Some(DialogTarget::Header));

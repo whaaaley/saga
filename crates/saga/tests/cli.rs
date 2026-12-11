@@ -16556,6 +16556,124 @@ mod chapter_began {
   }
 }
 
+mod screens {
+  use super::*;
+
+  const TWO: &str = "version = 1\nname = \"Two\"\n\n[[step]]\nlabel = \"First\"\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a.txt\" }\n\n[[step]]\nlabel = \"Second\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n";
+
+  // Sets a file's modification time, since the file system's coarse clock can stamp a fresh write a few milliseconds
+  // before the chapter's recorded start.
+  fn stamp(project: &Project, path: &str, at: std::time::SystemTime) {
+    let file = std::fs::File::options().write(true).open(project.root.join(path)).unwrap();
+    file.set_modified(at).unwrap();
+  }
+
+  fn later() -> std::time::SystemTime {
+    std::time::SystemTime::now() + std::time::Duration::from_secs(60)
+  }
+
+  #[test]
+  fn screens_lists_the_pngs_written_since_the_step_s_chapter_began_in_name_order() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+    project.write(".saga/screens/old.png", "old");
+    stamp(&project, ".saga/screens/old.png", std::time::UNIX_EPOCH);
+    project.write(".saga/screens/b.png", "b");
+    stamp(&project, ".saga/screens/b.png", later());
+    project.write(".saga/screens/a.png", "a");
+    stamp(&project, ".saga/screens/a.png", later());
+    project.write(".saga/screens/notes.txt", "not a picture");
+
+    let run = project.saga(&["status", "--saga", "two", "--screens", "1"]);
+
+    let folder = project.root.join(".saga/screens");
+    let expected = format!("{}\n{}\n", folder.join("a.png").display(), folder.join("b.png").display());
+    assert_eq!((run.code, run.text), (0, expected));
+  }
+
+  // A chapter of two steps: the label opens it at step 1 and step 2 belongs to it.
+  const CHAPTER: &str =
+    "version = 1\nname = \"Chapter\"\n\n[[step]]\nlabel = \"Only\"\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a.txt\" }\n\n[[step]]\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n";
+
+  #[test]
+  fn screens_of_a_later_step_list_what_its_chapter_captured_before_that_step_began() {
+    let project = Project::new();
+    project.write("sagas/chapter.toml", CHAPTER);
+    project.saga(&["start", "chapter"]);
+    let status = project.saga(&["status", "--saga", "chapter"]).text;
+    let began: u64 = status.lines().find_map(|line| line.strip_prefix("    began ")).and_then(|at| at.parse().ok()).unwrap();
+    project.write(".saga/screens/early.png", "early");
+    stamp(&project, ".saga/screens/early.png", std::time::UNIX_EPOCH + std::time::Duration::from_millis(began));
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status", "--saga", "chapter", "--screens", "2"]);
+
+    let expected = format!("{}\n", project.root.join(".saga/screens/early.png").display());
+    assert_eq!((run.code, run.text), (0, expected));
+  }
+
+  #[test]
+  fn screens_of_a_step_whose_chapter_has_not_begun_prints_nothing() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+    project.write(".saga/screens/a.png", "a");
+
+    let run = project.saga(&["status", "--saga", "two", "--screens", "2"]);
+
+    assert_eq!((run.code, run.text), (0, String::new()));
+  }
+
+  #[test]
+  fn screens_with_no_screens_folder_prints_nothing() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["status", "--saga", "two", "--screens", "1"]);
+
+    assert_eq!((run.code, run.text), (0, String::new()));
+  }
+
+  #[test]
+  fn screens_of_a_step_the_saga_does_not_hold_exits_2_naming_it() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["status", "--saga", "two", "--screens", "9"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("two holds no step 9"), "{}", run.text);
+  }
+
+  #[test]
+  fn screens_without_a_step_number_exits_2_with_the_usage() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["status", "--saga", "two", "--screens", "x"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("usage"), "{}", run.text);
+  }
+
+  #[test]
+  fn screens_without_a_saga_exits_2_with_the_usage() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["status", "--screens", "1"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("usage"), "{}", run.text);
+  }
+}
+
 mod brief_template {
   use super::*;
 

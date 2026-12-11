@@ -282,6 +282,8 @@ fn header_text(header: &Header, heading: Heading, color: Rgba) -> AnyElement {
 // A step row picks itself with `pick(number, ran)` on a click.
 pub struct Drawn {
   pub buttons: HashMap<usize, SignOffButtons>,
+  // What a click on each held step's screenshot runs, by step number.
+  pub opens: HashMap<usize, crate::screens::Open>,
   // Each step row's pulse fill, by step number, while its pass fades.
   pub pulses: HashMap<usize, Rgba>,
   pub chaptered: bool,
@@ -315,6 +317,13 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
         None => inline.into_any_element(),
       }
     }
+    ListRow::Screens(number, paths) => {
+      let inline = div().pl(px(content_inset(row, chaptered, columns))).pr(px(EDGE)).pb(px(10.));
+      match drawing.opens.get(number) {
+        Some(open) => inline.child(crate::screens::screens_strip(paths, open.clone())).into_any_element(),
+        None => inline.into_any_element(),
+      }
+    }
   };
   // Each row insets its own content, so a step's highlight reaches the list's left edge.
   let mut item = div().w_full();
@@ -333,7 +342,7 @@ pub(crate) fn content_inset(row: &ListRow, chaptered: bool, columns: Columns) ->
   match row {
     ListRow::Milestone(..) | ListRow::Header(_) | ListRow::Need(_) => EDGE,
     ListRow::Step(_) => EDGE + indent,
-    ListRow::Detail(_) | ListRow::Round(..) | ListRow::Buttons(_) => detail_indent(columns) + indent,
+    ListRow::Detail(_) | ListRow::Round(..) | ListRow::Buttons(_) | ListRow::Screens(..) => detail_indent(columns) + indent,
   }
 }
 
@@ -460,6 +469,7 @@ mod tests {
           ListRow::Round(line(StepLabel::Round), Some((84_000, 1_200_000))),
         ];
         let drawing = Drawn {
+          opens: HashMap::new(),
           buttons: HashMap::new(),
           pulses: HashMap::new(),
           chaptered: true,
