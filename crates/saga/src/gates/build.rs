@@ -1,4 +1,5 @@
 use crate::features;
+use crate::format::include::folder_of;
 use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::check::{Launched, OUTPUT_GRACE, RELEASE, RELEASED_THEN};
 use crate::gates::outcome::Answer;
@@ -102,6 +103,11 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
 // Runs the prepared builder inside the attempt `id` names, then its check, logging the run until the check decides; a
 // step that moved while the builder ran is refused, deciding nothing.
 pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check, verbose: bool) -> anyhow::Result<Answer> {
+  // A folder that is gone fails the check before the builder runs, so neither builder nor check runs in it.
+  if let Some(cwd) = folder_of(check).filter(|cwd| !std::path::Path::new(cwd).is_dir()) {
+    check::discard(launched);
+    return Ok(Answer::Reject(format!("working folder {} does not exist", cwd)));
+  }
   let hash = keys::hash_key(id);
   let pid = launched.pid();
   let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.counted.clone());

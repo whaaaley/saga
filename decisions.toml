@@ -85,6 +85,7 @@ title = "Checks an observer can see"
 files = ["crates/saga/src/format/saga.rs"]
 decided_by = "Dustin"
 date = 2026-12-02
+superseded_by = "D-0137"
 claims = [
   { op = "matches", value = "(?s)pub\\(crate\\) enum Check \\{\\s*Command \\{ run: String, output: Option<String> \\},\\s*Exists \\{ path: String \\},\\s*Updated \\{ path: String \\},\\s*Sections \\{ path: String, sections: Vec<String> \\},\\s*Build \\{ run: String, output: Option<String> \\},\\s*Verdict \\{\\},\\s*\\}" },
 ]
@@ -1755,4 +1756,21 @@ claims = [
 body = '''
 file_sections is a seventh gate, a command gate saga runs itself, opening once a file holds a whole line reading each listed heading, so a doc step proves its required sections exist without a grep written as shell.
 It rejects matching a heading anywhere in a line, which a sentence mentioning it would pass, and judging what each section says, which an agent_review step after it does.
+'''
+
+[[decision]]
+id = "D-0137"
+title = "Checks an observer can see, in a named folder"
+files = ["crates/saga/src/format/saga.rs"]
+decided_by = "Dustin"
+date = 2026-12-11
+supersedes = "D-0005"
+claims = [
+  { op = "matches", value = "(?s)pub\\(crate\\) enum Check \\{\\s*Command \\{ run: String, output: Option<String>, cwd: Option<String> \\},\\s*Exists \\{ path: String, cwd: Option<String> \\},\\s*Updated \\{ path: String, cwd: Option<String> \\},\\s*Sections \\{ path: String, sections: Vec<String>, cwd: Option<String> \\},\\s*Build \\{ run: String, output: Option<String>, cwd: Option<String> \\},\\s*Verdict \\{\\},\\s*\\}" },
+]
+body = '''
+A check is a command's exit status, a file's presence, a fresh write or its listed headings, or a reviewer's recorded verdict, never the working agent's own judgment, since an agent judging its own step passes itself.
+The check kinds are this closed set, so a new kind is a decision of its own.
+A command or file check may name the folder it runs in, so a chapter checks another repository's files; the check line names that folder, so an observer sees where it ran.
+It rejects a cd inside run, which leaves file checks no way to reach another repository.
 '''

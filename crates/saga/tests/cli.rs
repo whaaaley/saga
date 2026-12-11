@@ -7014,6 +7014,209 @@ mod sections_gates {
   }
 }
 
+mod check_folders {
+  use super::*;
+
+  fn started(check: &str) -> Project {
+    let project = Project::new();
+    fs::create_dir(project.root.join("other")).unwrap();
+    project.write("sagas/one.toml", &one_step(check));
+    let run = project.saga(&["start", "one"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    project
+  }
+
+  #[test]
+  fn a_command_check_runs_in_its_folder() {
+    let project = started(r#"{ gate = "command_succeed", run = "test -f marker", cwd = "other" }"#);
+    project.write("other/marker", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn an_absolute_folder_is_taken_as_written() {
+    let project = Project::new();
+    fs::create_dir(project.root.join("other")).unwrap();
+    let check = format!(r#"{{ gate = "command_succeed", run = "test -f marker", cwd = "{}" }}"#, project.root.join("other").display());
+    project.write("sagas/one.toml", &one_step(&check));
+    project.saga(&["start", "one"]);
+    project.write("other/marker", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_folder_outside_the_project_is_checked() {
+    let project = Project::new();
+    let sibling = PathBuf::from(format!("{}-sibling", project.root.display()));
+    fs::create_dir_all(&sibling).unwrap();
+    fs::write(sibling.join("marker"), "").unwrap();
+    let check = format!(r#"{{ gate = "command_succeed", run = "test -f marker", cwd = "{}" }}"#, sibling.display());
+    project.write("sagas/one.toml", &one_step(&check));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+    fs::remove_dir_all(&sibling).unwrap();
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_builders_check_runs_in_its_folder() {
+    let project = Project::new();
+    fs::create_dir(project.root.join("other")).unwrap();
+    let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "cat > /dev/null"), "agent_build": "touch other/marker; cat > /dev/null" } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_build", run = "test -f marker", cwd = "other" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn the_checkpoint_stays_an_absolute_path_in_the_folder() {
+    let project = started(r#"{ gate = "command_succeed", run = "test -f \"$SAGA_STATE\"", cwd = "other" }"#);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_file_exists_check_reads_its_path_from_the_folder() {
+    let project = started(r#"{ gate = "file_exists", path = "done.txt", cwd = "other" }"#);
+    project.write("done.txt", "");
+
+    assert_eq!(project.saga(&["advance"]).code, 1);
+    project.write("other/done.txt", "");
+    assert_eq!(project.saga(&["advance"]).code, 0);
+  }
+
+  #[test]
+  fn a_sections_check_reads_its_path_from_the_folder() {
+    let project = started(r###"{ gate = "file_sections", path = "doc.md", sections = ["## Install"], cwd = "other" }"###);
+    project.write("other/doc.md", "## Install\n");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_file_written_in_the_folder_during_the_step_passes_file_updated() {
+    let project = started(r#"{ gate = "file_updated", path = "notes.md", cwd = "other" }"#);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    project.write("other/notes.md", "written");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_file_in_the_folder_last_written_before_the_step_fails_file_updated() {
+    let project = Project::new();
+    project.write("other/notes.md", "old");
+    assert!(Command::new("touch").args(["-d", "2000-01-01", "other/notes.md"]).current_dir(&project.root).status().unwrap().success());
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "file_updated", path = "notes.md", cwd = "other" }"#));
+    project.saga(&["start", "one"]);
+
+    assert_eq!(project.saga(&["advance"]).code, 1);
+  }
+
+  #[test]
+  fn the_check_line_ends_with_the_folder() {
+    let project = started(r#"{ gate = "command_succeed", run = "cargo test", cwd = "other" }"#);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.contains("check: command `cargo test` must pass in other\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn the_log_names_the_command_alone() {
+    let project = started(r#"{ gate = "command_succeed", run = "true", cwd = "other" }"#);
+    project.saga(&["advance"]);
+
+    let run = project.saga(&["status", "--saga", "one", "--agent-output"]);
+
+    assert!(run.text.lines().any(|line| line == "tool: true"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_missing_folder_fails_the_check_and_runs_nothing() {
+    let project = started(r#"{ gate = "command_succeed", run = "touch ran", cwd = "nowhere" }"#);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.text.contains("not yet: working folder nowhere does not exist"), "{}", run.text);
+    assert!(!project.root.join("ran").exists() && !project.root.join("nowhere").exists());
+  }
+
+  #[test]
+  fn a_missing_folder_runs_no_builder() {
+    let project = Project::new();
+    let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "cat > /dev/null"), "agent_build": "touch built; cat > /dev/null" } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_build", run = "true", cwd = "nowhere" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("not yet: working folder nowhere does not exist"), "{}", run.text);
+    assert!(!project.root.join("built").exists());
+  }
+
+  #[test]
+  fn a_blank_folder_refuses_the_saga() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "true", cwd = " " }"#));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("cwd in ") && run.text.contains(" must name a folder"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_folder_on_a_review_refuses_the_saga() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_review", cwd = "other" }"#));
+
+    let run = project.saga(&["start", "one"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn pointing_a_passed_step_at_another_folder_needs_the_users_accept() {
+    let project = Project::new();
+    fs::create_dir(project.root.join("other")).unwrap();
+    let two = format!(
+      "{}\n[[step]]\ngoal = \"Then\"\ncheck = {{ gate = \"file_exists\", path = \"then.txt\" }}\n",
+      one_step(r#"{ gate = "command_succeed", run = "true", cwd = "other" }"#)
+    );
+    project.write("sagas/one.toml", &two);
+    project.saga(&["start", "one"]);
+    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/one.toml", &two.replace(r#"cwd = "other""#, r#"cwd = ".""#));
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("changed 1. Pass the check"), "{}", run.text);
+  }
+}
+
 mod fingerprints {
   use super::*;
 

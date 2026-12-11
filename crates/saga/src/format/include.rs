@@ -184,15 +184,18 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
     }
     let by_user = matches!(entry.check, Some(WrittenCheck::UserReview {}));
     let check = entry.check.map(|written| match written {
-      WrittenCheck::CommandSucceed { run, output } => Check::Command { run, output },
-      WrittenCheck::FileExists { path } => Check::Exists { path },
-      WrittenCheck::FileUpdated { path } => Check::Updated { path },
-      WrittenCheck::FileSections { path, sections } => Check::Sections { path, sections },
-      WrittenCheck::AgentBuild { run, output } => Check::Build { run, output },
+      WrittenCheck::CommandSucceed { run, output, cwd } => Check::Command { run, output, cwd },
+      WrittenCheck::FileExists { path, cwd } => Check::Exists { path, cwd },
+      WrittenCheck::FileUpdated { path, cwd } => Check::Updated { path, cwd },
+      WrittenCheck::FileSections { path, sections, cwd } => Check::Sections { path, sections, cwd },
+      WrittenCheck::AgentBuild { run, output, cwd } => Check::Build { run, output, cwd },
       WrittenCheck::AgentReview {} | WrittenCheck::UserReview {} => Check::Verdict {},
     });
     if let Some(Check::Sections { sections, .. }) = &check {
       check_sections(sections, path)?;
+    }
+    if check.as_ref().and_then(folder_of).is_some_and(|cwd| cwd.trim().is_empty()) {
+      return Err(anyhow::anyhow!("cwd in {} must name a folder", path));
     }
     check_texts(&entry.texts, path)?;
     let written = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
@@ -333,4 +336,12 @@ fn check_sections(sections: &[String], path: &str) -> anyhow::Result<()> {
     return Err(anyhow::anyhow!("section {} in {} must be one nonblank line", place + 1, path));
   }
   Ok(())
+}
+
+// The folder a command or file check runs in, when it names one.
+pub(crate) fn folder_of(check: &Check) -> Option<&String> {
+  match check {
+    Check::Command { cwd, .. } | Check::Build { cwd, .. } | Check::Exists { cwd, .. } | Check::Updated { cwd, .. } | Check::Sections { cwd, .. } => cwd.as_ref(),
+    Check::Verdict {} => None,
+  }
 }

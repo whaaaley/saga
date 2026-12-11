@@ -55,10 +55,10 @@ pub(crate) fn warnings(saga: &Saga, passed: &[usize]) -> Vec<String> {
 // Why a check holds for an empty or untouched file, with a stronger one, or none when it does not.
 pub(crate) fn weakness(check: &Check) -> Option<String> {
   match check {
-    Check::Exists { path } => Some(format!("an empty file at {} passes; check what it must hold, such as grep -q '<text>' {}", path, path)),
+    Check::Exists { path, .. } => Some(format!("an empty file at {} passes; check what it must hold, such as grep -q '<text>' {}", path, path)),
     Check::Sections { path, .. } => Some(format!("headings alone in {} pass; review what each section says, such as an agent_review step after it", path)),
     // A negated check inverts what an empty file gives, so it is never weak.
-    Check::Command { run, output } | Check::Build { run, output } if !run.trim_start().starts_with('!') => {
+    Check::Command { run, output, .. } | Check::Build { run, output, .. } if !run.trim_start().starts_with('!') => {
       if let Some(path) = freshness_path(run) {
         return Some(format!("touching {} passes; check what was written, such as grep -q '<text>' {} beside the -nt test", path, path));
       }
