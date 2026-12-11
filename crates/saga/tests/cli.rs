@@ -14614,6 +14614,157 @@ mod features {
   }
 
   #[test]
+  fn auto_accept_prints_only_the_always_keys_of_a_begun_saga_s_map_in_key_order() {
+    let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always", "other:ignored": "ask", "other:changed": "always" } }));
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, "other:changed always\nsaga:begin always\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn auto_accept_prints_nothing_while_the_only_saga_waits_to_begin() {
+    let project = Project::new();
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:begin": "always" } } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/built.toml", BUILT);
+    Run::from(project.command(&["start", "built"]).output().unwrap());
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+  }
+
+  #[test]
+  fn auto_accept_prints_nothing_while_a_changed_map_waits_on_the_user_s_accept() {
+    let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always" } }));
+    let widened = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:begin": "always", "saga:sign-off": "always" } } });
+    project.write("tools.config.json", &widened.to_string());
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+  }
+
+  #[test]
+  fn auto_accept_prints_nothing_while_a_changed_reviewer_waits_on_the_user_s_accept() {
+    let project = with_window(serde_json::json!({ "auto_accept": { "saga:accept": "always" } }));
+    let changed = serde_json::json!({ "saga": { "agent_review": "sh scripts/review --agent codex" }, "saga-window": { "auto_accept": { "saga:accept": "always" } } });
+    project.write("tools.config.json", &changed.to_string());
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+  }
+
+  #[test]
+  fn a_changed_auto_accept_map_needs_the_user_s_accept() {
+    let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always" } }));
+    let widened = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:sign-off": "always" } } });
+    project.write("tools.config.json", &widened.to_string());
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    let named = "changed tools.config.json: saga-window.auto_accept\nwas: saga:begin always\nnow: saga:sign-off always\n";
+    assert!(run.text.starts_with(named), "{}", run.text);
+  }
+
+  #[test]
+  fn a_changed_auto_accept_map_needs_the_user_s_accept_without_a_saga_section() {
+    let project = Project::new();
+    project.write("tools.config.json", &serde_json::json!({ "saga-window": { "auto_accept": { "saga:begin": "always" } } }).to_string());
+    project.write("sagas/built.toml", BUILT);
+    project.saga(&["start", "built"]);
+    project.write("tools.config.json", &serde_json::json!({ "saga-window": { "auto_accept": { "saga:sign-off": "always" } } }).to_string());
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("changed tools.config.json"), "{}", run.text);
+  }
+
+  #[test]
+  fn auto_accept_prints_the_map_the_user_accepted() {
+    let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always" } }));
+    let widened = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:sign-off": "always" } } });
+    project.write("tools.config.json", &widened.to_string());
+    project.accept_yes(&[]);
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, "saga:sign-off always\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn auto_accept_prints_nothing_until_every_begun_saga_accepted_the_map() {
+    let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always" } }));
+    project.write("sagas/other.toml", BUILT);
+    project.saga(&["start", "other"]);
+    let widened = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:sign-off": "always" } } });
+    project.write("tools.config.json", &widened.to_string());
+    project.saga(&["accept", "--saga", "built"]);
+    project.decide(&project.request("accept", "built:"), "accept");
+
+    let partly = project.saga(&["status", "--auto-accept"]);
+    project.saga(&["accept", "--saga", "other"]);
+    project.decide(&project.request("accept", "other:"), "accept");
+    let wholly = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!((partly.code, partly.text.as_str()), (0, ""), "{}", partly.text);
+    assert_eq!((wholly.code, wholly.text.as_str()), (0, "saga:sign-off always\n"), "{}", wholly.text);
+  }
+
+  #[test]
+  fn an_auto_accept_key_that_is_not_tool_and_kind_exits_2() {
+    let project = with_window(serde_json::json!({ "auto_accept": { "begin": "always" } }));
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window.auto_accept key begin is not <tool>:<kind>"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_auto_accept_key_holding_a_control_character_exits_2() {
+    let project = with_window(serde_json::json!({ "auto_accept": { "saga:be\u{202e}gin": "always" } }));
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn an_auto_accept_value_other_than_always_or_ask_exits_2() {
+    let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "yes" } }));
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window.auto_accept.saga:begin takes always or ask"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_auto_accept_that_is_not_an_object_exits_2() {
+    let project = with_window(serde_json::json!({ "auto_accept": true }));
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window.auto_accept is not an object"), "{}", run.text);
+  }
+
+  #[test]
+  fn auto_accept_with_another_flag_exits_2_with_the_usage() {
+    let project = with_window(serde_json::json!({}));
+
+    let run = project.saga(&["status", "--auto-accept", "--marks"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("usage"), "{}", run.text);
+  }
+
+  #[test]
   fn an_unknown_saga_window_setting_exits_2() {
     let project = with_window(serde_json::json!({ "theme": "dark" }));
 
@@ -14746,6 +14897,22 @@ mod auto_advance {
 
     assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
     assert!(status_line(&project, "filed", 1).starts_with("  active"), "{}", status_line(&project, "filed", 1));
+  }
+
+  #[test]
+  fn while_a_config_change_waits_on_the_user_auto_advance_prints_nothing_and_leaves_the_accept_request() {
+    let project = started("filed", FILED, true);
+    let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "touch .reviewed; cat > /dev/null"), "agent_build": "touch .built; cat > /dev/null", "features": { "auto_advance": true } }, "saga-window": { "auto_accept": { "other:changed": "always" } } });
+    project.write("tools.config.json", &config.to_string());
+    project.saga(&["accept"]);
+    let before = project.accept_request();
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance", "--auto"]);
+    project.saga(&["accept"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
+    assert_eq!(project.accept_request().id, before.id);
   }
 
   #[test]

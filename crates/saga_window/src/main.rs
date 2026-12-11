@@ -213,6 +213,10 @@ struct SagaWindow {
   backlogs: HashMap<PathBuf, issues::Backlog>,
   // Each project whose `saga status --features` read last said its sound is off.
   muted: HashSet<PathBuf>,
+  // Each project's request kinds its last `saga status --auto-accept` read marked always.
+  auto_accept: HashMap<PathBuf, HashSet<String>>,
+  // The requests the window has pressed for the user, so a failed press is left to the user, never tried again.
+  auto_tried: HashSet<String>,
   others_failure: Option<String>,
   toasts: Toasts,
   // The fade the window has a timer set for, so each render sets at most one.
@@ -1043,6 +1047,55 @@ impl SagaWindow {
       // Begin takes the waiting color, as a held step's own Accept does.
       accent: if matches!(sign_off.waiting, Waiting::Begin | Waiting::Drop(_) | Waiting::DropChapter { .. }) { AMBER } else { BLUE },
     })
+  }
+
+  // Presses, for the user, each request the approved auto-accept map marks always, one at a time, as press_other does.
+  fn auto_press(&mut self, cx: &mut Context<Self>) {
+    if self.others_pressing.is_some() {
+      return;
+    }
+    let next = self.others.iter().find_map(|(project, requests)| {
+      let always = self.auto_accept.get(project)?;
+      let filed = socket::auto_presses(always, requests, &self.auto_tried).into_iter().next()?;
+      Some((project.clone(), filed))
+    });
+    let Some((project, filed)) = next else { return };
+    self.auto_tried.insert(filed.id.clone());
+    if !socket::plain_tool(&filed.tool) {
+      return;
+    }
+    let Some(command) = socket::with_key(&project, &filed.tool, socket::decide_command(&filed, true)) else { return };
+    self.others_pressing = Some(filed.id.clone());
+    let tool = vec![PathBuf::from(&filed.tool)];
+    let (tool_name, failed_in, sagas) = (filed.tool.clone(), project.clone(), self.sagas.clone());
+    cx.spawn(async move |this, cx| {
+      let run = async move {
+        // The map is read again just before the press, so one changed or refused since the poll presses nothing.
+        let approved = socket::auto_accepted(&parse::run(&sagas, &project, &[String::from("status"), String::from("--auto-accept")]));
+        if !approved.contains(&format!("{}:{}", filed.tool, filed.kind)) {
+          return parse::Run::Exited {
+            code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+          };
+        }
+        let result = parse::run_with_input(&tool, &project, &command, None);
+        // The stream names the answer `auto-accept`, so the record shows which presses no one made.
+        let recorded = [String::from("decide"), filed.id.clone(), String::from("auto-accept")];
+        socket::record_press(&project, Some(&filed), &recorded, &result);
+        result
+      };
+      let result = cx.background_executor().spawn(run).await;
+      let _ = this.update(cx, |window: &mut SagaWindow, cx| {
+        window.others_pressing = None;
+        if let Some(failure) = sign_off::tool_failure(&result, &tool_name) {
+          window.failed("Accept", &tool_name, &failed_in, &failure);
+        }
+        window.auto_press(cx);
+        cx.notify();
+      });
+    })
+    .detach();
   }
 
   // Runs the pressed tool's own `decide` from the project's root, as the request contract says, never saga's.
@@ -1880,7 +1933,26 @@ impl SagaWindow {
 
   // Every sign-off this read shows, each tab's header and held rows and each strip request, for the dialog that opens
   // by itself on a new one.
+  // The requests the window is about to press, or is pressing, for the user, which open no dialog; one whose press
+  // failed is the user's again.
+  fn auto_pending(&self) -> HashSet<String> {
+    let mut pending = HashSet::new();
+    for (project, requests) in &self.others {
+      let Some(always) = self.auto_accept.get(project) else { continue };
+      for filed in requests {
+        let approved = always.contains(&format!("{}:{}", filed.tool, filed.kind));
+        let untried = !self.auto_tried.contains(&filed.id) || self.others_pressing.as_ref() == Some(&filed.id);
+        if approved && untried {
+          pending.insert(filed.id.clone());
+        }
+      }
+    }
+    pending
+  }
+
   fn waiting_now(&self) -> Vec<Waited> {
+    let pending = self.auto_pending();
+    let pressed_by_window = |sign_off: &SignOff| socket::pressed(&sign_off.accept).is_some_and(|(id, _)| pending.contains(id));
     let mut now = Vec::new();
     for tab in &self.tabs.tabs {
       let Some(state) = self.states.get(tab) else { continue };
@@ -1893,15 +1965,15 @@ impl SagaWindow {
           waiting: Some(sign_off.waiting.clone()),
         })
       };
-      if let Some(sign_off) = state.sign_off.as_ref().filter(|sign_off| sign_off::header_own(&sign_off.waiting)) {
+      if let Some(sign_off) = state.sign_off.as_ref().filter(|sign_off| sign_off::header_own(&sign_off.waiting) && !pressed_by_window(sign_off)) {
         waited(DialogTarget::Header, sign_off);
       }
-      for (number, sign_off) in &state.rows {
+      for (number, sign_off) in state.rows.iter().filter(|(_, sign_off)| !pressed_by_window(sign_off)) {
         waited(DialogTarget::Row(*number), sign_off);
       }
     }
     for (project, filed) in &self.others {
-      for request in filed {
+      for request in filed.iter().filter(|request| !pending.contains(&request.id)) {
         let target = DialogTarget::Request {
           project: project.clone(),
           tool: request.tool.clone(),
@@ -2046,14 +2118,16 @@ fn main() {
             }
             let sagas = polled_sagas.clone();
             let known = inputs.clone();
-            let ((fresh, found), (read_issues, read_features)) = cx
+            let ((fresh, found), (read_issues, read_features, read_auto)) = cx
               .background_executor()
               .spawn(async move {
                 let polled = tabs::poll_with_inputs(&sagas, &reading, known, &selected);
                 let read_issues: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &[String::from("issues")]))).collect();
                 let features = [String::from("status"), String::from("--features")];
                 let read_features: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &features))).collect();
-                (polled, (read_issues, read_features))
+                let auto = [String::from("status"), String::from("--auto-accept")];
+                let read_auto: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &auto))).collect();
+                (polled, (read_issues, read_features, read_auto))
               })
               .await;
             inputs = found;
@@ -2082,7 +2156,12 @@ fn main() {
                 }
               }
               window.muted.retain(|project| open.contains(project));
+              for (project, run) in read_auto {
+                window.auto_accept.insert(project, socket::auto_accepted(&run));
+              }
+              window.auto_accept.retain(|project, _| open.contains(project));
               window.others = open.iter().map(|project| (project.clone(), socket::project_requests(project))).collect();
+              window.auto_press(cx);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
               window.polled(results, open, started, cx);
               window.close_stale_dialog(cx);
@@ -2171,6 +2250,8 @@ fn main() {
           issues_open: true,
           backlogs: HashMap::new(),
           muted: HashSet::new(),
+          auto_accept: HashMap::new(),
+          auto_tried: HashSet::new(),
           others_failure: None,
           toasts: Toasts::default(),
           toast_wake: None,

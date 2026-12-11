@@ -332,6 +332,18 @@ pub(crate) fn record_press(project: &Path, filed: Option<&Filed>, command: &[Str
   }
 }
 
+// The `<tool>:<kind>` keys a project's `saga status --auto-accept` printed, none when it exited otherwise than 0.
+pub(crate) fn auto_accepted(run: &crate::parse::Run) -> std::collections::HashSet<String> {
+  let crate::parse::Run::Exited { code: 0, stdout, .. } = run else { return Default::default() };
+  stdout.lines().filter_map(|line| line.strip_suffix(" always")).map(String::from).collect()
+}
+
+// The requests the window presses for the user: each whose `<tool>:<kind>` the approved map marks always, and that it
+// has not pressed before, so a failed press leaves its request to the user until a new one replaces it.
+pub(crate) fn auto_presses(always: &std::collections::HashSet<String>, requests: &[Filed], tried: &std::collections::HashSet<String>) -> Vec<Filed> {
+  requests.iter().filter(|filed| always.contains(&format!("{}:{}", filed.tool, filed.kind)) && !tried.contains(&filed.id)).cloned().collect()
+}
+
 // The request id and answer a command presses, when it answers a request as `decide <id> <answer>`, so a command that
 // answers none, as the drop closing a complete saga, is no press.
 pub(crate) fn pressed(command: &[String]) -> Option<(&str, &str)> {
@@ -641,6 +653,35 @@ mod tests {
 
     let labels: Vec<(&str, &str)> = rows.iter().map(|row| row.labels).collect();
     assert_eq!(labels, vec![("Reject", "Accept"), ("Reject", "Accept")]);
+  }
+
+  #[test]
+  fn auto_accepted_reads_the_always_keys_of_a_clean_exit() {
+    let read = fixtures::exited(0, "other:changed always\nsaga:begin always\n");
+
+    let keys = auto_accepted(&read);
+
+    assert_eq!(keys, ["other:changed", "saga:begin"].map(String::from).into_iter().collect());
+  }
+
+  #[test]
+  fn auto_accepted_is_empty_when_the_read_fails() {
+    let read = fixtures::exited(2, "saga:begin always\n");
+
+    let keys = auto_accepted(&read);
+
+    assert!(keys.is_empty());
+  }
+
+  #[test]
+  fn auto_presses_picks_marked_kinds_not_yet_tried() {
+    let always = ["other:changed".to_string()].into_iter().collect();
+    let requests = vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2"), numbered("other", "other", "a3"), numbered("saga", "changed", "a4")];
+    let tried = ["a1".to_string()].into_iter().collect();
+
+    let pressed = auto_presses(&always, &requests, &tried);
+
+    assert_eq!(pressed, vec![numbered("other", "changed", "a2")]);
   }
 
   #[test]
