@@ -77,7 +77,9 @@ case "$agent" in
     fi
     ;;
   agy)
-    set -- --mode plan
+    # A headless run denies any command it is not allowed, so a reviewer with none left answers nothing.
+    # Only commands that cannot run another program or write a file are allowed, so find, rg and git stay out.
+    set -- --mode plan --settings '{"permissions":{"allow":["command(grep)","command(cat)","command(head)","command(tail)","command(wc)","command(ls)"]}}'
     [ -n "$model" ] && set -- "$@" --model "$model"
     reply=$(mktemp)
     if [ -z "$id" ] || ! agy -p "$(cat "$brief")" "$@" --conversation "$id" --output-format json >"$reply"; then

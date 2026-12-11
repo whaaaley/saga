@@ -262,6 +262,42 @@ fn a_failed_claude_run_still_ends_the_output_with_its_reply() {
 }
 
 #[test]
+fn antigravity_reviews_with_read_only_commands_allowed_so_its_first_run_answers() {
+  let root = reviewing("agy-allowed");
+  let agy = "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done >> \"$STUBS/calls.txt\"\necho '{\"conversation_id\": \"c-1\", \"response\": \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"abc\\\"}\"}'\n";
+  executable(&root.join("bin/agy"), agy);
+  let path = format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap());
+  let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/review");
+  let mut child = Command::new("sh")
+    .arg(script)
+    .args(["--agent", "agy"])
+    .current_dir(&root)
+    .env("PATH", path)
+    .env("STUBS", &root)
+    .env("SAGA_REVIEW_DIR", root.join("session"))
+    .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::piped())
+    .spawn()
+    .unwrap();
+  use std::io::Write;
+  child.stdin.take().unwrap().write_all(b"Review the work\nunlock id: abc\n").unwrap();
+
+  let output = child.wait_with_output().unwrap();
+
+  assert!(output.status.success());
+  assert_eq!(String::from_utf8_lossy(&output.stdout), "{\"verdict\": \"approve\", \"id\": \"abc\"}\n");
+  let args: Vec<String> = calls(&root).lines().map(String::from).collect();
+  assert_eq!(args.iter().filter(|arg| arg.as_str() == "-p").count(), 1, "{:?}", args);
+  let settings = args.iter().position(|arg| arg == "--settings").map(|at| args[at + 1].clone()).unwrap_or_default();
+  let parsed: serde_json::Value = serde_json::from_str(&settings).unwrap_or_default();
+  let allowed: Vec<&str> = parsed["permissions"]["allow"].as_array().map(|rules| rules.iter().filter_map(|rule| rule.as_str()).collect()).unwrap_or_default();
+  assert!(allowed.contains(&"command(grep)"), "{:?}", args);
+  assert!(!allowed.iter().any(|rule| rule.starts_with("command(find") || rule.starts_with("command(rg") || rule.starts_with("command(git")), "{:?}", allowed);
+  assert!(!args.iter().any(|arg| arg == "--dangerously-skip-permissions"), "{:?}", args);
+  let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_failed_fresh_review_settles_nothing_so_saga_asks_again() {
   let root = reviewing("broken");
   fs::write(root.join("broken"), "").unwrap();
