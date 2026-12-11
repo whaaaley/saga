@@ -866,3 +866,21 @@ fn added_and_removed_lines_take_their_colors_on_an_eight_percent_tint() {
   assert_eq!((diff::color(Kind::Removed), diff::tint(Kind::Removed)), (0xF2555A, Some(0xF2555A14)));
   assert_eq!(diff::tint(Kind::Context), None);
 }
+
+#[test]
+fn a_list_review_round_with_one_reviewer_in_so_far_names_it_on_the_head_row_and_its_bar() {
+  let lines = ["run: started 1000 reviewer 1 codex", "Looks right.", "run: ended 2000 approved"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!((agent_output::heading_names(&rounds[0]), agent_output::result_label(&rounds[0])), (Some(String::from("codex")), String::from("codex")));
+}
+
+#[test]
+fn a_later_reviewer_s_part_joins_the_round_its_first_reviewer_opened() {
+  let lines = ["run: started 1000 reviewer 1 codex", "run: ended 2000 approved", "run: started 1000 reviewer 2 agy", "run: ended 3000 approved"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!(rounds.iter().map(agent_output::joined).collect::<Vec<_>>(), vec![false, true]);
+}

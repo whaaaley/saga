@@ -135,15 +135,20 @@ fn name_reviewers(rounds: &mut [Round]) {
   rounds[start].names = parts.into_iter().map(|(_, name)| name).collect();
 }
 
+// The names a round's head row reads after its number, every reviewer of a list review in so far, one alone included.
+pub fn heading_names(round: &Round) -> Option<String> {
+  (!round.names.is_empty()).then(|| round.names.join(", "))
+}
+
 // Whether a round's part is a later reviewer's, drawn under the head row its first part opened.
 pub fn joined(round: &Round) -> bool {
   round.reviewer.is_some() && round.names.is_empty()
 }
 
-// The word that opens a result bar: the reviewer's name when several judged the round, else `Result`.
+// The word that opens a result bar: a list reviewer's name, else `Result`.
 pub fn result_label(round: &Round) -> String {
   match &round.reviewer {
-    Some((_, name)) if joined(round) || round.names.len() > 1 => name.clone(),
+    Some((_, name)) => name.clone(),
     _ => String::from("Result"),
   }
 }

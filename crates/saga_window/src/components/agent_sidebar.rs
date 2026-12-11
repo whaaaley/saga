@@ -84,7 +84,7 @@ fn round_row(round: &Round, spaced: bool) -> AnyElement {
   // A round from a log written before saga marked each run's start has no time to show.
   let began = (round.started > 0).then_some(round.started);
   // A round several reviewers judged names them after its number, each as its own start line wrote it.
-  let names = (round.names.len() > 1).then(|| section_heading::Aside::Names(round.names.join(", ")));
+  let names = agent_output::heading_names(round).map(section_heading::Aside::Names);
   let row = section_heading::section_heading(&round_title(round), names, began, rgb(TEXT), rgb(MUTED));
   let row = if spaced { row.pt(px(HEADING_GAP)) } else { row };
   row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
