@@ -72,11 +72,18 @@ impl LazyList {
 
   // Takes a poll's rows, laying out again only the range that changed, so unchanged rows keep their measured heights.
   pub(crate) fn sync(&mut self, rows: Vec<ListRow>, from_top: bool) {
-    if from_top != self.from_top {
+    // Begin rebuilds the list with its other alignment, which would draw a bottom-aligned list's last rows until the
+    // window centers its active step, so the rebuilt list starts at its top, where the list just stood.
+    let rebuilt = from_top != self.from_top;
+    if rebuilt {
       *self = LazyList::new(from_top);
     }
     let (range, count) = changed_range(&self.rows, &rows);
     self.state.splice(range, count);
+    if rebuilt {
+      self.state.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) });
+    }
+
     // Spliced rows arrive with no height, and the list forgets every height when its width changes, its first layout
     // included, so each sync gives every row without one the estimate, measured rows keeping theirs as their hint.
     let _ = self.state.clone().with_uniform_item_height(px(ROW_ESTIMATE));
@@ -582,5 +589,38 @@ mod tests {
     let overflow = lazy.scroll.overflow();
 
     assert_eq!(overflow, 200. * ROW_ESTIMATE - 100.);
+  }
+  #[gpui::test]
+  fn the_first_frame_after_begin_still_draws_the_top_of_the_list(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext, Context, IntoElement, Render, Styled, div, point, px, size};
+    use std::cell::RefCell;
+    let cx = cx.add_empty_window();
+    let rows: Vec<ListRow> = (1..=200).map(|number| ListRow::Step(chapter(number, Label::Locked, 0))).collect();
+    let drawn = Rc::new(RefCell::new(Vec::new()));
+    struct Shown(ListState, Rc<Vec<ListRow>>, Rc<RefCell<Vec<usize>>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let drawn = self.2.clone();
+        let draw = move |row: &ListRow| {
+          if let ListRow::Step(line) = row {
+            drawn.borrow_mut().push(line.number);
+          }
+          div().h(px(ROW_ESTIMATE)).into_any_element()
+        };
+        rows_list(&self.0, self.1.clone(), draw).size_full()
+      }
+    }
+    let mut lazy = LazyList::new(true);
+    lazy.sync(rows.clone(), true);
+    let view = (lazy.state.clone(), lazy.rows.clone(), drawn.clone());
+    cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), move |_, cx| cx.new(|_| Shown(view.0, view.1, view.2)).into_any_element());
+    drawn.borrow_mut().clear();
+
+    lazy.sync(rows, false);
+    let view = (lazy.state.clone(), lazy.rows.clone(), drawn.clone());
+    cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), move |_, cx| cx.new(|_| Shown(view.0, view.1, view.2)).into_any_element());
+    let after: Vec<usize> = drawn.borrow().clone();
+
+    assert!(after.contains(&1), "{:?}", after);
   }
 }
