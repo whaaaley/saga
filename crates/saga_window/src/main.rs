@@ -156,6 +156,8 @@ struct SagaWindow {
   height: f32,
   focus: FocusHandle,
   showing_shortcuts: bool,
+  // When the dialog showing now first showed, for its fade in.
+  dialog_shown: Option<std::time::Instant>,
   // Each polled saga and where it stands, which the switcher lists from.
   listing: Vec<(SagaTab, Lifecycle)>,
   // The switcher's selected row while it is open.
@@ -910,13 +912,14 @@ impl SagaWindow {
     }
   }
 
-  // Whether a tab or the open switcher shows a spinner, the only time the shared timer needs a frame.
+  // Whether a spinner turns, a tab or dialog fades or a bell rings, the only times the shared timer needs a frame.
   fn animates(&self) -> bool {
     let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tabs::tab_state(project.view.as_ref())), None | Some(TabState::Running));
     let switching = self.switcher.is_some() && !tabs::switcher_rows(&self.listing).is_empty();
     let fading = self.dings.values().any(|at| at.elapsed() < animation::DING_FADE);
+    let dialog_fading = self.dialog_shown.is_some_and(|at| at.elapsed() < animation::DIALOG_FADE);
     let ringing = self.tabs.tabs.iter().any(|tab| notices::rings(&self.notices, tab));
-    switching || fading || ringing || self.tabs.tabs.iter().any(running)
+    switching || fading || dialog_fading || ringing || self.tabs.tabs.iter().any(running)
   }
 
   fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1495,8 +1498,12 @@ impl Render for SagaWindow {
     // The toasts sit in the left column's body, so they pin to its right edge, just left of the sidebar.
     left = left.child(body).child(self.status_bar(cx));
     shown = shown.relative().children(self.issues_sidebar()).child(left).children(self.agent_sidebar(window, cx));
+    // A dialog fades in from when any dialog first shows, so one dialog replacing another does not flash clear.
+    let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some();
+    self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
+    let opacity = self.dialog_shown.map_or(1., |at| animation::dialog_opacity(animation::dialog_fade_share(at.elapsed())));
     if self.showing_shortcuts {
-      shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), legend()));
+      shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), legend(), opacity));
     }
     if let Some(selected) = self.switcher {
       let rows = tabs::switcher_rows(&self.listing)
@@ -1506,7 +1513,7 @@ impl Render for SagaWindow {
           name: tab.saga,
         })
         .collect();
-      shown = shown.child(switcher::switcher_dialog(rows, selected));
+      shown = shown.child(switcher::switcher_dialog(rows, selected, opacity));
     }
     if let Some((target, focus, _)) = self.signing.clone()
       && let Some((mut title, mut lines, labels, rejectable)) = self.dialog_view(&target)
@@ -1549,7 +1556,7 @@ impl Render for SagaWindow {
         buttons,
         hint: sign_off::dialog_hint(labels, focus),
       };
-      shown = shown.child(components::sign_off::sign_off_dialog(dialog));
+      shown = shown.child(components::sign_off::sign_off_dialog(dialog, opacity));
     }
     shown
   }
@@ -2133,6 +2140,7 @@ fn main() {
           height: 0.,
           focus,
           showing_shortcuts: false,
+          dialog_shown: None,
           listing: Vec::new(),
           switcher: None,
           signing: None,

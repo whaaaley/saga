@@ -113,7 +113,7 @@ fn ringed(focused: bool, accent: u32, shown: AnyElement) -> AnyElement {
   div().flex_1().p(px(RING_GAP)).rounded(px(radius)).border(px(RING_WIDTH)).border_color(ring).child(shown).into_any_element()
 }
 
-pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
+pub fn sign_off_dialog(shown: SignOffDialog, opacity: f32) -> AnyElement {
   let title = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
   let note = shown.note.map(|note| div().text_color(rgb(MUTED)).child(note));
   let listed = (!shown.listed.is_empty()).then(|| listed_lines(shown.listed));
@@ -127,7 +127,7 @@ pub fn sign_off_dialog(shown: SignOffDialog) -> AnyElement {
   let mut content = vec![waiting.into_any_element()];
   content.extend(facts);
   content.extend([row.into_any_element(), hint.into_any_element()]);
-  dialog::dialog("sign-off", SIGN_OFF_WIDTH, content)
+  dialog::dialog("sign-off", SIGN_OFF_WIDTH, opacity, content)
 }
 
 // The tallest the dialog's lines grow before they scroll, so a request with hundreds of detail lines keeps the buttons

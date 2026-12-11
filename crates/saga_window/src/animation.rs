@@ -55,9 +55,36 @@ pub(crate) fn pulse_level(step: u64) -> f32 {
   gpui::ease_in_out(rise)
 }
 
+// How long a dialog and its overlay take to fade in once it opens.
+pub(crate) const DIALOG_FADE: std::time::Duration = std::time::Duration::from_millis(250);
+
+// The share of its fade a dialog shown `since` ago has passed, held at 1 once it is over.
+pub(crate) fn dialog_fade_share(since: std::time::Duration) -> f32 {
+  (since.as_secs_f32() / DIALOG_FADE.as_secs_f32()).min(1.)
+}
+
+// A dialog's opacity once `delta` of its fade has passed, from 0 to 1.
+pub(crate) fn dialog_opacity(delta: f32) -> f32 {
+  gpui::ease_out_quint()(delta)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_dialog_s_fade_share_runs_to_whole_at_its_fade_and_holds_there() {
+    let shares = [dialog_fade_share(std::time::Duration::ZERO), dialog_fade_share(DIALOG_FADE / 2), dialog_fade_share(DIALOG_FADE * 3)];
+
+    assert_eq!(shares, [0., 0.5, 1.]);
+  }
+
+  #[test]
+  fn a_dialog_fades_in_from_clear_to_whole_over_its_fade() {
+    let levels = [dialog_opacity(0.), dialog_opacity(0.5), dialog_opacity(1.)];
+
+    assert_eq!((levels[0], levels[1] > 0. && levels[1] < 1., levels[2]), (0., true, 1.));
+  }
 
   #[test]
   fn the_shine_is_white_at_its_center_and_fades_over_two_characters_each_side() {
