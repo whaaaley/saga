@@ -66,23 +66,32 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>) -> Ou
   let round = state.rejected + 1;
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
   let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None, false)?;
+  // The check's log opens under the lock, as an auto check's does, so neither can replace the other's record unseen.
+  let log = match prepared {
+    None if matches!(working.check, Check::Command { .. } | Check::Build { .. }) => Log::begin(&name, "check", state_step, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round))),
+    _ => Log::none(),
+  };
   drop(guard);
   let pid = launched.pid();
   let answer = match prepared {
     Some(prepared) => build::build_then_check(prepared, &name, &id, launched, &working.check)?,
     None if !matches!(working.check, Check::Command { .. } | Check::Build { .. }) => check::run_runner(launched, &working.check, &Log::none()),
     None => {
-      let log = Log::begin(&name, "check", state_step, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round)));
       let answer = check::run_runner(launched, &working.check, &log);
-      log.end(match &answer {
-        Answer::Approve => "check passed",
-        Answer::Reject(why) if why == "check timed out" => "check timed out",
-        _ => "check failed",
-      });
+      log.end(check_outcome(&answer));
       answer
     }
   };
   settle(store::lock()?, &name, &id, pid, answer)
+}
+
+// The outcome a check's run ends its log with.
+pub(crate) fn check_outcome(answer: &Answer) -> &'static str {
+  match answer {
+    Answer::Approve => "check passed",
+    Answer::Reject(why) if why == "check timed out" => "check timed out",
+    _ => "check failed",
+  }
 }
 
 // The step a check's attempt was issued for, taken from the state the attempt is issued from.

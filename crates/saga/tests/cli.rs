@@ -14615,6 +14615,54 @@ check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go 
 
     assert_eq!(labeled.code, 0, "{}", labeled.text);
     assert_eq!((hook.code, hook.text.as_str()), (0, ""), "{}", hook.text);
+    let log = project.read(".saga/agents/slow.log");
+    assert!(log.contains(" cancelled\n"), "{}", log);
+  }
+
+  #[test]
+  fn an_auto_check_cancelled_by_a_drop_writes_nothing_into_the_next_run() {
+    let waiting = r#"name = "Slow"
+version = 1
+
+[[step]]
+goal = "Wait"
+check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
+"#;
+    let project = started("slow", waiting, true);
+    project.saga(&["drop", "--reason", "done with it", "slow"]);
+    let auto = project.spawn(&["advance", "--auto"]);
+    assert!(wait_until(|| project.root.join("checking").exists()));
+    project.decide(&project.drop_request(), "accept");
+    project.saga(&["start", "slow"]);
+
+    auto.wait_with_output().unwrap();
+
+    assert!(!project.root.join(".saga/agents/slow.run").exists());
+  }
+
+  #[test]
+  fn an_auto_check_cancelled_while_a_new_run_writes_the_log_leaves_that_run_alone() {
+    let waiting = r#"name = "Slow"
+version = 1
+
+[[step]]
+goal = "Wait"
+check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
+"#;
+    let project = started("slow", waiting, true);
+    let auto = project.spawn(&["advance", "--auto"]);
+    assert!(wait_until(|| project.root.join("checking").exists()));
+    project.saga(&["label", "--saga", "slow", "1", "Waiting"]);
+    fs::remove_file(project.root.join("checking")).unwrap();
+    let manual = project.spawn(&["advance", "--saga", "slow"]);
+    assert!(wait_until(|| project.root.join("checking").exists()));
+
+    project.write("go", "");
+    auto.wait_with_output().unwrap();
+    manual.wait_with_output().unwrap();
+
+    let record = project.read(".saga/agents/slow.run");
+    assert!(record.contains("check passed"), "{}", record);
   }
 
   #[test]
@@ -14709,6 +14757,22 @@ check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go 
     project.saga(&["advance", "--auto"]);
 
     assert!(status_line(&project, "printed", 2).starts_with("  active"), "{}", status_line(&project, "printed", 2));
+  }
+
+  #[test]
+  fn an_auto_check_writes_its_run_into_the_agent_log() {
+    let project = started("printed", PRINTED, true);
+    project.write("said.txt", "yes");
+    project.write(".saga/agents/printed.log", "builder step 9: an earlier run\n");
+    project.write(".saga/agents/printed.run", "an earlier record\n");
+
+    project.saga(&["advance", "--auto"]);
+
+    let log = project.read(".saga/agents/printed.log");
+    assert!(log.starts_with("check step 1: "), "{}", log);
+    assert!(log.contains(" check passed\n"), "{}", log);
+    let record = project.read(".saga/agents/printed.run");
+    assert!(record.contains("check passed"), "{}", record);
   }
 
   #[test]
