@@ -108,12 +108,16 @@ fn decide_lock(id: &str) -> anyhow::Result<fs::File> {
 // Stops a check `saga advance --auto` started for `name` and withdraws its attempt, counting nothing, so the user's
 // press acts at once rather than waiting behind a check the agent never asked for.
 fn stop_auto_check(name: &str) -> anyhow::Result<()> {
-  let guard = store::lock()?;
+  stop_auto_check_locked(&store::lock()?, name)
+}
+
+// Stops `name`'s auto check under a store lock the caller already holds.
+pub(crate) fn stop_auto_check_locked(guard: &fs::File, name: &str) -> anyhow::Result<()> {
   let Ok(state) = store::read_state(name) else { return Ok(()) };
   let Some(running) = state.running.clone().filter(|running| running.auto) else { return Ok(()) };
   if let Some(runner) = running.runner.as_ref().filter(|runner| process::alive(runner)) {
     process::stop_group(runner.pid);
-    runners::forget_runner(&guard, name, runner.pid);
+    runners::forget_runner(guard, name, runner.pid);
   }
   store::write_state(name, &progress::without_attempt(state, &running.hash))?;
   Ok(())

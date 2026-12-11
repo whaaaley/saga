@@ -159,6 +159,8 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
   if reason.chars().any(char::is_control) {
     return Err(anyhow::Error::msg("a drop reason is one line: it holds no newline or other control character").into());
   }
+  // The store lock held from the top keeps every hook from starting another check before the drop acts.
+  crate::commands::decide::stop_auto_check_locked(&_lock, name)?;
   if runners::has_live_runners(name) {
     return Err(anyhow::anyhow!("a check or review of {} is running; wait for it to finish", name).into());
   }

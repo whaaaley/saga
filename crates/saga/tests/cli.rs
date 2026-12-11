@@ -14917,6 +14917,46 @@ mod auto_advance {
   }
 
   #[test]
+  fn an_agent_drop_stops_a_running_auto_check_and_asks_at_once() {
+    let waiting = r#"name = "Slow"
+version = 1
+
+[[step]]
+goal = "Wait"
+check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
+"#;
+    let project = started("slow", waiting, true);
+    let auto = project.spawn(&["advance", "--auto"]);
+    assert!(wait_until(|| project.root.join("checking").exists()));
+
+    let asked = project.saga(&["drop", "--reason", "done with it", "slow"]);
+    let hook = Run::from(auto.wait_with_output().unwrap());
+
+    assert_eq!(asked.code, 3, "{}", asked.text);
+    assert_eq!((hook.code, hook.text.as_str()), (0, ""), "{}", hook.text);
+  }
+
+  #[test]
+  fn an_agent_label_stops_a_running_auto_check_and_labels_at_once() {
+    let waiting = r#"name = "Slow"
+version = 1
+
+[[step]]
+goal = "Wait"
+check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
+"#;
+    let project = started("slow", waiting, true);
+    let auto = project.spawn(&["advance", "--auto"]);
+    assert!(wait_until(|| project.root.join("checking").exists()));
+
+    let labeled = project.saga(&["label", "--saga", "slow", "1", "Waiting"]);
+    let hook = Run::from(auto.wait_with_output().unwrap());
+
+    assert_eq!(labeled.code, 0, "{}", labeled.text);
+    assert_eq!((hook.code, hook.text.as_str()), (0, ""), "{}", hook.text);
+  }
+
+  #[test]
   fn while_a_press_runs_auto_advance_prints_nothing_and_starts_no_check() {
     let project = started("filed", FILED, true);
     project.write("done.txt", "");
