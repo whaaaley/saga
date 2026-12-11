@@ -2475,8 +2475,9 @@ check = { gate = "command_succeed", run = "exit 0" }
 "#;
 
 // The line right above the step line holding `needle`, so a test can check what heads a step.
+// The line above the first holding `needle`, past a chapter's `began` line, which only times the heading above it.
 fn line_above<'a>(text: &'a str, needle: &str) -> &'a str {
-  let lines: Vec<&str> = text.lines().collect();
+  let lines: Vec<&str> = text.lines().filter(|line| !line.starts_with("    began ")).collect();
   let Some(index) = lines.iter().position(|line| line.contains(needle)) else { return "" };
   if index == 0 {
     return "";
@@ -15709,5 +15710,45 @@ mod several_reviewers {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("tools.config.json changed since saga start"), "{}", run.text);
+  }
+}
+
+mod chapter_began {
+  use super::*;
+
+  const TWO: &str = "version = 1\nname = \"Two\"\n\n[[step]]\nlabel = \"First\"\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a.txt\" }\n\n[[step]]\nlabel = \"Second\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n";
+
+  fn began(text: &str, chapter: &str) -> Option<u64> {
+    let mut lines = text.lines().skip_while(|line| !line.starts_with(chapter)).skip(1);
+    lines.next().and_then(|line| line.strip_prefix("    began ")).and_then(|at| at.parse().ok())
+  }
+
+  #[test]
+  fn a_chapter_reached_prints_when_its_first_step_became_active() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+
+    let run = project.saga(&["status", "--saga", "two"]);
+
+    assert!(began(&run.text, "chapter 1: First").is_some(), "{}", run.text);
+    assert_eq!(began(&run.text, "chapter 2: Second"), None, "{}", run.text);
+  }
+
+  #[test]
+  fn an_entry_added_beside_a_begun_chapter_leaves_its_time() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+    let before = began(&project.saga(&["status", "--saga", "two"]).text, "chapter 2: Second");
+
+    project.saga(&["add", "--after", "2", "{ label = \"Inserted\", goal = \"Write c\", check = { gate = \"file_exists\", path = \"c.txt\" } }"]);
+
+    let after = project.saga(&["status", "--saga", "two"]);
+    assert!(before.is_some());
+    assert_eq!(began(&after.text, "chapter 2: Second"), before, "{}", after.text);
+    assert_eq!(began(&after.text, "chapter 3: Inserted"), None, "{}", after.text);
   }
 }
