@@ -82,6 +82,12 @@ fn window_code() -> Result<String, String> {
 }
 
 // Holds one request's press apart from saga's state lock, which each act takes itself, so two presses of it never both
+// Whether any press holds its request's lock now.
+pub(crate) fn press_in_progress() -> bool {
+  let Ok(entries) = fs::read_dir(DECIDING) else { return false };
+  entries.flatten().any(|entry| fs::File::open(entry.path()).is_ok_and(|file| matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))))
+}
+
 // record, and refuses the second at once rather than waiting behind a check the first runs.
 fn decide_lock(id: &str) -> Result<fs::File, String> {
   if !Path::new(STATE_FOLDER).exists() {
