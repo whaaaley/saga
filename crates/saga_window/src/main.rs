@@ -187,6 +187,8 @@ struct SagaWindow {
   notices: Notices,
   // When each saga's tab last dinged, while it was not shown.
   dings: HashMap<SagaTab, std::time::Instant>,
+  // When each step of a tab was heard passing while the tab was shown, for its row's pulse.
+  pulses: HashMap<(SagaTab, usize), std::time::Instant>,
   // The path the window started from and that file's inode, none when it could not be read, so it never restarts.
   executable: PathBuf,
   started_build: Option<u64>,
@@ -916,14 +918,15 @@ impl SagaWindow {
     }
   }
 
-  // Whether a spinner turns, a tab or dialog fades or a bell rings, the only times the shared timer needs a frame.
+  // Whether a spinner turns, a tab, row or dialog fades or a bell rings, the only times the shared timer needs a frame.
   fn animates(&self) -> bool {
     let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tabs::tab_state(project.view.as_ref())), None | Some(TabState::Running));
     let switching = self.switcher.is_some() && !tabs::switcher_rows(&self.listing).is_empty();
     let fading = self.dings.values().any(|at| at.elapsed() < animation::DING_FADE);
+    let pulsing = self.pulses.values().any(|at| at.elapsed() < animation::DING_FADE);
     let dialog_fading = self.dialog_shown.is_some_and(|at| at.elapsed() < animation::DIALOG_FADE);
     let ringing = self.tabs.tabs.iter().any(|tab| notices::rings(&self.notices, tab));
-    switching || fading || dialog_fading || ringing || self.tabs.tabs.iter().any(running)
+    switching || fading || pulsing || dialog_fading || ringing || self.tabs.tabs.iter().any(running)
   }
 
   fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1371,7 +1374,21 @@ impl SagaWindow {
       key: 0.,
       mark: columns::mark_column(columns::widest(words, &|text| columns::measure(cx, text, 12., gpui::FontWeight::NORMAL))),
     };
-    let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &row_buttons, chaptered, selected, &pick, columns)).pb_2();
+    let shown_tab = self.tabs.tabs.get(self.tabs.shown);
+    let pulses: HashMap<usize, gpui::Rgba> = self
+      .pulses
+      .iter()
+      .filter(|((tab, _), _)| Some(tab) == shown_tab)
+      .filter_map(|((_, number), at)| Some((*number, animation::pass_pulse(at.elapsed())?)))
+      .collect();
+    let drawn = chapter_row::Drawn {
+      buttons: row_buttons,
+      pulses,
+      chaptered,
+      selected,
+      columns,
+    };
+    let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &drawn, &pick)).pb_2();
     let mut area = scroll_fade::scroll_fade(lazy.scroll.list_area(list), lazy.scroll.scrolled(), rgb(BACKGROUND), scroll_fade::fade_height(f32::from(lazy.scroll.view().size.height))).flex_1();
     if let Some(pill) = self.go_to(&status.chapters, &lazy, cx) {
       area = area.child(pill);
@@ -1869,6 +1886,12 @@ impl SagaWindow {
     for tab in noticed.dinged {
       self.dings.insert(tab, now);
     }
+    if let Some(tab) = &shown {
+      for number in noticed.pulsed {
+        self.pulses.insert((tab.clone(), number), now);
+      }
+    }
+    self.pulses.retain(|_, at| at.elapsed() < animation::DING_FADE);
     if let Some(ding) = noticed.ding {
       sound::play(ding);
     }
@@ -1963,6 +1986,7 @@ impl SagaWindow {
           run,
           target,
           waiting: Some(sign_off.waiting.clone()),
+          request: String::new(),
         })
       };
       if let Some(sign_off) = state.sign_off.as_ref().filter(|sign_off| sign_off::header_own(&sign_off.waiting) && !pressed_by_window(sign_off)) {
@@ -1979,7 +2003,14 @@ impl SagaWindow {
           tool: request.tool.clone(),
           id: request.id.clone(),
         };
-        now.push(Waited { tab: None, run: 0, target, waiting: None });
+        let identity = format!("{}\t{}\t{}\t{}", project.display(), request.tool, request.kind, request.title);
+        now.push(Waited {
+          tab: None,
+          run: 0,
+          target,
+          waiting: None,
+          request: identity,
+        });
       }
     }
     now
@@ -2235,6 +2266,7 @@ fn main() {
           polls_started: 0,
           notices: Notices::default(),
           dings: HashMap::new(),
+          pulses: HashMap::new(),
           sagas: sagas.clone(),
           executable: executable.clone(),
           started_build,

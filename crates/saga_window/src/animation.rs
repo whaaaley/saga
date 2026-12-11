@@ -30,6 +30,13 @@ pub(crate) fn animation_step() -> u64 {
 // How long a dinging tab's blue takes to fade back to its surface.
 pub(crate) const DING_FADE: std::time::Duration = std::time::Duration::from_secs(1);
 
+// A passed step's row fill `since` its pass was heard, the ding's blue at once fading to the list's background over
+// `DING_FADE`, then none.
+pub(crate) fn pass_pulse(since: std::time::Duration) -> Option<gpui::Rgba> {
+  let faded = since.as_secs_f32() / DING_FADE.as_secs_f32();
+  (faded < 1.).then(|| crate::style::blend(gpui::rgb(crate::style::DING), gpui::rgb(crate::style::BACKGROUND), faded))
+}
+
 // A spinner's share of a full turn at timer step `step`, a twelfth more each step.
 pub(crate) fn spinner_turn(step: u64) -> f32 {
   (step % 12) as f32 / 12.
@@ -71,6 +78,19 @@ pub(crate) fn dialog_opacity(delta: f32) -> f32 {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_passed_row_starts_at_the_ding_s_full_blue_with_no_fade_in() {
+    assert_eq!(pass_pulse(std::time::Duration::ZERO), Some(gpui::rgb(crate::style::DING)));
+  }
+
+  #[test]
+  fn a_passed_row_s_pulse_fades_toward_the_background_and_ends_at_ding_fade() {
+    let midway = pass_pulse(DING_FADE / 2);
+    let halfway = crate::style::blend(gpui::rgb(crate::style::DING), gpui::rgb(crate::style::BACKGROUND), 0.5);
+
+    assert_eq!((midway, pass_pulse(DING_FADE)), (Some(halfway), None));
+  }
 
   #[test]
   fn a_dialog_s_fade_share_runs_to_whole_at_its_fade_and_holds_there() {
