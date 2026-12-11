@@ -18,11 +18,11 @@ use crate::keybindings::{
 };
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, ListRow, Placing};
+use crate::notices::{HeardPoll, Notices, Polled};
 use crate::parse::{ChapterLine, Label, Mark, View};
 use crate::sign_off::{Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waited, Waiting};
 use crate::sign_off_facts::ChapterFacts;
 use crate::socket::{Filed, StripRow};
-use crate::sound::{HeardPoll, Notices, Polled};
 use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, RED, TEXT};
 use crate::tabs::{Inputs, Lifecycle, Project, SagaTab, SagaTabs};
 use crate::toasts::{TOAST_TOP, ToastKind, Toasts};
@@ -40,6 +40,7 @@ mod issues;
 mod keybindings;
 mod layout;
 mod list_rows;
+mod notices;
 mod parse;
 use saga_format::projects;
 mod sidebar;
@@ -656,7 +657,7 @@ impl SagaWindow {
         let (busy, failure) = sign_off::completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
         window.busy = busy;
         if let Some(failure) = &failure {
-          window.toasts.push(toasts::failed_toast(sign_off::pressed_label(&waiting, accept), "saga", &tab.project, failure), std::time::Instant::now());
+          window.failed(sign_off::pressed_label(&waiting, accept), "saga", &tab.project, failure);
         }
         if let (Some(failure), Some(state)) = (failure, window.states.get_mut(&tab)) {
           state.failure = Some(failure);
@@ -914,7 +915,7 @@ impl SagaWindow {
     let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tabs::tab_state(project.view.as_ref())), None | Some(TabState::Running));
     let switching = self.switcher.is_some() && !tabs::switcher_rows(&self.listing).is_empty();
     let fading = self.dings.values().any(|at| at.elapsed() < animation::DING_FADE);
-    let ringing = self.tabs.tabs.iter().any(|tab| sound::rings(&self.notices, tab));
+    let ringing = self.tabs.tabs.iter().any(|tab| notices::rings(&self.notices, tab));
     switching || fading || ringing || self.tabs.tabs.iter().any(running)
   }
 
@@ -922,7 +923,7 @@ impl SagaWindow {
     let mut tabs = Vec::new();
     for tab in self.tabs.tabs.clone() {
       let state = match self.states.get(&tab) {
-        _ if sound::rings(&self.notices, &tab) => TabState::Bell,
+        _ if notices::rings(&self.notices, &tab) => TabState::Bell,
         Some(project) => tabs::tab_state(project.view.as_ref()),
         None => TabState::Running,
       };
@@ -1071,8 +1072,8 @@ impl SagaWindow {
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         window.others_pressing = None;
         window.others_failure = sign_off::tool_failure(&result, &tool_name);
-        if let Some(failure) = &window.others_failure {
-          window.toasts.push(toasts::failed_toast(label, &tool_name, &failed_in, failure), std::time::Instant::now());
+        if let Some(failure) = window.others_failure.clone() {
+          window.failed(label, &tool_name, &failed_in, &failure);
         }
         cx.notify();
       });
@@ -1097,7 +1098,7 @@ impl SagaWindow {
     // A key gone since the read presses nothing, so the user hears why rather than seeing the press do nothing.
     let Some(presses) = presses else {
       let failed = String::from("a request's key could not be read, so nothing was pressed");
-      self.toasts.push(toasts::failed_toast(label, &first.tool, &project, &failed), std::time::Instant::now());
+      self.failed(label, &first.tool, &project, &failed);
       cx.notify();
       return;
     };
@@ -1139,7 +1140,7 @@ impl SagaWindow {
         window.others_batch = None;
         window.others_failure = failure.as_ref().map(|(_, failed)| failed.clone());
         if let Some((tool, failed)) = &failure {
-          window.toasts.push(toasts::failed_toast(label, tool, &project, failed), std::time::Instant::now());
+          window.failed(label, tool, &project, failed);
         }
         cx.notify();
       });
@@ -1405,7 +1406,7 @@ impl Render for SagaWindow {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     // However a tab came to be shown, showing it acknowledges its bell.
     if let Some(shown) = self.tabs.tabs.get(self.tabs.shown) {
-      self.notices = sound::acknowledged(&self.notices, shown);
+      self.notices = notices::acknowledged(&self.notices, shown);
     }
     // A resized list places the active row again at once, as the view it was placed in is gone.
     let height = f32::from(self.list().view().size.height);
@@ -1723,10 +1724,18 @@ async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::R
 }
 
 impl SagaWindow {
+  // Raises what a press whose command failed raises.
+  fn failed(&mut self, label: &str, tool: &str, project: &Path, error: &str) {
+    let (_, noticed) = notices::notice(&self.notices, &notices::Event::Failed { label, tool, project, error });
+    for toast in noticed.toasts {
+      self.toasts.push(toast, std::time::Instant::now());
+    }
+  }
+
   fn polled(&mut self, (results, heard): (Vec<Polled>, Vec<HeardPoll>), open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
     let mut found = tabs::unwatched(&self.tabs, &open);
     self.watching = open;
-    let notice_polls = sound::notice_polls(&results);
+    let notice_polls = notices::notice_polls(&results);
     let mut views = Vec::new();
     let mut listing = Vec::new();
     let mut empty = View::NoSaga;
@@ -1785,16 +1794,22 @@ impl SagaWindow {
     if shown != was_shown {
       self.place = Some(false);
     }
-    for toast in toasts::activity_toasts(&self.notices, &notice_polls, shown.as_ref()) {
-      self.toasts.push(toast, std::time::Instant::now());
-    }
-    let (listening, ding) = sound::listened(&sound::noticed(&self.notices, &notice_polls, shown.as_ref()), &heard, &self.muted);
-    self.notices = listening;
+    let event = notices::Event::Poll {
+      polls: &notice_polls,
+      heard: &heard,
+      muted: &self.muted,
+      shown: shown.as_ref(),
+    };
+    let (seen, noticed) = notices::notice(&self.notices, &event);
+    self.notices = seen;
     let now = std::time::Instant::now();
-    for tab in self.notices.dinged.iter().filter(|tab| Some(*tab) != shown.as_ref()) {
-      self.dings.insert(tab.clone(), now);
+    for toast in noticed.toasts {
+      self.toasts.push(toast, now);
     }
-    if let Some(ding) = ding {
+    for tab in noticed.dinged {
+      self.dings.insert(tab, now);
+    }
+    if let Some(ding) = noticed.ding {
       sound::play(ding);
     }
 
@@ -2053,7 +2068,7 @@ fn main() {
               }
               window.backlogs.retain(|project, _| open.contains(project));
               for (project, run) in read_features {
-                if sound::muted_after(window.muted.contains(&project), &run) {
+                if notices::muted_after(window.muted.contains(&project), &run) {
                   window.muted.insert(project);
                 } else {
                   window.muted.remove(&project);
