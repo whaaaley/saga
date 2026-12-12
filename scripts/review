@@ -31,7 +31,7 @@ codex_run() {
     was='{}'
     [ "$1" = resume ] && was=$(cat "$usage" 2>/dev/null || echo '')
     # A resumed thread with no kept total has no starting point, so its run only records one.
-    [ -n "$was" ] && jq -n -r --argjson now "$total" --argjson was "$was" '($now.cached_input_tokens - ($was.cached_input_tokens // 0)) as $cached | "tokens: \(($now.input_tokens + $now.output_tokens - ($was.input_tokens // 0) - ($was.output_tokens // 0)) - $cached) \($cached)"'
+    [ -n "$was" ] && jq -n -r --argjson now "$total" --argjson was "$was" '($now.cached_input_tokens - ($was.cached_input_tokens // 0)) as $cached | "{\"tokens\": {\"new\": \(($now.input_tokens + $now.output_tokens - ($was.input_tokens // 0) - ($was.output_tokens // 0)) - $cached), \"cached\": \($cached)}}"'
     printf '%s\n' "$total" >"$usage"
   fi
   return "$(cat "$events.status")"

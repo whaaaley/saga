@@ -219,8 +219,8 @@ fn two_rounds() -> Vec<String> {
     "tool: cargo test",
     "tool exit 101",
     "1. src/a.rs:3: a finding",
-    "tokens: 4000 1000000",
-    "tokens: 1000 100000",
+    r#"{"tokens": {"new": 4000, "cached": 1000000}}"#,
+    r#"{"tokens": {"new": 1000, "cached": 100000}}"#,
     "saga: not yet: 1 finding open",
     "saga: hint: fix it",
     "run: ended 101000 rejected",
@@ -300,12 +300,22 @@ fn a_later_rounds_repeated_head_line_and_the_blank_before_it_are_not_agent_text(
 }
 
 #[test]
-fn a_tokens_line_with_anything_but_plain_digits_stays_the_agents_text() {
-  let lines = ["run: started 1000", "tokens: +1 2"].map(String::from);
+fn a_tokens_line_failing_its_schema_stays_the_agents_text() {
+  let bad = [
+    r#"{"tokens": {"new": "1", "cached": 2}}"#,
+    r#"{"tokens": {"new": 1, "cached": 2}, "extra": 1}"#,
+    r#"{"tokens": {"new": 1, "cached": 2, "extra": 1}}"#,
+    r#"{"tokens": {"new": 1}}"#,
+    r#"{"tokens": {"new": -1, "cached": 2}}"#,
+    r#"{"tokens": {"new": null, "cached": 2}}"#,
+    "tokens: 1 2",
+  ];
+  let lines: Vec<String> = ["run: started 1000"].into_iter().chain(bad).map(String::from).collect();
 
   let rounds = agent_output::rounds(&lines);
 
-  assert_eq!((rounds[0].tokens, rounds[0].items.clone()), (None, vec![agent_output::Item::Agent(String::from("tokens: +1 2"))]));
+  let text: Vec<agent_output::Item> = bad.iter().map(|line| agent_output::Item::Agent(String::from(*line))).collect();
+  assert_eq!((rounds[0].tokens, rounds[0].items.clone()), (None, text));
 }
 
 #[test]
