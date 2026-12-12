@@ -1,4 +1,4 @@
-// Writes the library saga init copies, every file in library/chapters/ then every file in library/sagas/, each in name order, so a
+// Writes the library saga init copies, every file in library/chapters/, library/sagas/ then library/scores/, each in name order, so a
 // file added to either folder is embedded with no list to keep.
 
 use std::env;
@@ -11,7 +11,7 @@ fn main() {
   let root = Path::new(&manifest).join("../../library");
   let mut entries = String::new();
   let mut count = 0;
-  for folder in ["chapters", "sagas"] {
+  for folder in ["chapters", "sagas", "scores"] {
     println!("cargo:rerun-if-changed={}", root.join(folder).display());
     let mut names: Vec<String> = fs::read_dir(Path::new(&root).join(folder))
       .expect("the library folder exists")

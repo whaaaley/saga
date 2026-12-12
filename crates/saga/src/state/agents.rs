@@ -1,4 +1,5 @@
 use crate::output::warn;
+use crate::state::history;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -162,6 +163,9 @@ pub(crate) struct Log {
   part: Option<Part>,
   // When `begin` started the run, as its record names it, so a later run's record is never taken for this one's.
   started: Option<u64>,
+  // The agent and step its history line names once the run ends, and the lines the run printed, saga's own excluded.
+  scored: Arc<Mutex<Option<(String, usize)>>>,
+  printed: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[derive(Clone)]
@@ -225,6 +229,7 @@ impl Log {
     log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
     log.counted = place.map(|place| (String::from(name), place, round));
     log.started = Some(started);
+    log.scored = Arc::new(Mutex::new(Some((String::from(agent.split(' ').next().unwrap_or(agent)), step))));
     log
   }
 
@@ -268,6 +273,8 @@ impl Log {
       started,
     });
     log.counted = place.map(|place| (String::from(name), place, round));
+    log.started = Some(started);
+    log.scored = Arc::new(Mutex::new(Some((String::from("reviewer"), step))));
     log
   }
 
@@ -310,6 +317,8 @@ impl Log {
       kept: None,
       part: None,
       started: None,
+      scored: Arc::new(Mutex::new(None)),
+      printed: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
     }
   }
 
@@ -340,6 +349,7 @@ impl Log {
     let log = self.clone();
     std::thread::spawn(move || {
       let write = |line: &[u8]| {
+        log.printed.fetch_add(1, Ordering::SeqCst);
         if let Some(problem) = log.append(line) {
           warn::warn(problem);
         }
@@ -380,6 +390,7 @@ impl Log {
     let log = self.clone();
     std::thread::spawn(move || {
       let write = |line: &[u8]| {
+        log.printed.fetch_add(1, Ordering::SeqCst);
         let mut prefixed = b"tool+ ".to_vec();
         prefixed.extend_from_slice(line);
         if let Some(problem) = log.append(&prefixed) {
@@ -435,6 +446,13 @@ impl Log {
   // Returns when the run ended.
   fn close(&self, outcome: &str) -> u64 {
     let at = now_millis();
+    // The history keeps each run's numbers whether or not its log opened, taken once so a second close records nothing.
+    let scored = self.scored.lock().ok().and_then(|mut scored| scored.take());
+    if let (Some((agent, step)), Some(started)) = (scored, self.started) {
+      let printed = self.printed.load(Ordering::SeqCst);
+      let outcome = outcome.lines().next().unwrap_or_default();
+      history::record(&[format!("Run ended on step {}: {} {} {} {}", step, agent, outcome, at.saturating_sub(started), printed)]);
+    }
     let Ok(mut file) = self.file.lock() else { return at };
     let Some(mut closing) = file.take() else { return at };
     let outcome = outcome.lines().next().unwrap_or_default();
