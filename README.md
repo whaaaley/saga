@@ -3,6 +3,7 @@
 saga is a software factory harness for coding agents.
 You lay out the assembly line, the order of the work and the gate each step must clear, and saga runs the plumbing: it holds the agent to one step, runs each check itself, hands work to reviewers and stops for your sign-off.
 The line is yours to build from reusable, composable sagas, so a team shapes how its work gets made without rebuilding what keeps an agent on it.
+saga is a hub for agent work: the builders, reviewers and tracker a project already uses plug in through its tools config, its checks through the steps of its sagas, and saga runs them together as one line.
 
 A saga is a series of chapters. Each chapter is a labeled set of steps. Each step is a goal and a gate. The agent moves to the next step only once the gate opens. A gate opens when its check passes: a command succeeds, a reviewer approves, or the user signs off. A step waiting on the user stops the saga until the user answers it. Starting one saga sets up a whole plan, not a single to-do.
 Sagas compose: a project writes its own, or builds one from others by including them, and `saga init` gives a new project a small starting set: an `onboarding` saga that sets saga up in the project, a few primitive chapters, `review`, `tdd`, `tweak` and `commit`, to build its own sagas from, the `improve` chapter that scores a run and proposes changes to its chapters, and a default rubric for judging those scores.
@@ -353,6 +354,11 @@ saga writes no agent settings, so the user installs these in each agent harness,
 
 saga is a Rust CLI in `crates/saga/`, with an optional window, `saga-window`, in `crates/saga_window/`, two crates of one Cargo workspace whose `ARCHITECTURE.md` says how they fit.
 It holds no code for any one agent harness: it keeps its own state, runs each check itself, and reports through its exit codes, so any harness that can wait on a command drives it.
+
+### Prior art
+
+- Vite+, which plugs a project's formatter, linter, test runner and bundler into one entry point and runs them together, is the inspiration for saga as a hub that plugs in the tools agent work needs.
+- GitHub Actions, whose jobs name the jobs they need, is the model for an entry's `needs`.
 
 ## Install
 
