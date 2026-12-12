@@ -372,10 +372,10 @@ pub(crate) struct AgentRead {
 
 // An `--agent-output` read: what it printed on exit 0, prepared off the window's thread, else the first line of its
 // stderr.
-pub(crate) fn agent_read(run: Run, past: bool) -> Result<AgentRead, String> {
+pub(crate) fn agent_read(run: Run, past: bool, project: &std::path::Path) -> Result<AgentRead, String> {
   match run {
     Run::Exited { code: 0, stdout, .. } => Ok(AgentRead {
-      prepared: agent_sidebar::prepare(&stdout, past),
+      prepared: agent_sidebar::prepare(&stdout, past, project),
       printed: stdout,
     }),
     Run::Exited { stderr, .. } => Err(stderr.lines().next().unwrap_or_default().to_string()),
@@ -421,7 +421,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
       let key = |number: usize| socket::held_request(&requests, &saga.name, number);
       let accept_key = socket::saga_request(&requests, &saga.name, sign_off::request_kinds(&preview, &saga_view));
       let agent_command = crate::sidebar::agent_command(&saga.name, chosen);
-      let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command), false));
+      let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command), false, std::path::Path::new(project)));
       let rows = sign_off::row_sign_offs(&saga_view, &preview, &key);
       let screens = rows
         .iter()

@@ -821,7 +821,10 @@ impl SagaWindow {
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
     cx.spawn(async move |this, cx| {
-      let read = cx.background_executor().spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command), false) }).await;
+      let read = cx
+        .background_executor()
+        .spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command), false, std::path::Path::new(&project)) })
+        .await;
       let _ = this.update(cx, |this, cx| {
         if this.selected.get(&tab).copied() != step {
           return;
@@ -864,7 +867,10 @@ impl SagaWindow {
       let command = sidebar::agent_command(&tab.saga, Some(step));
       let (sagas, project, tab) = (self.sagas.clone(), tab.project.clone(), tab.clone());
       cx.spawn(async move |this, cx| {
-        let read = cx.background_executor().spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command), true) }).await;
+        let read = cx
+          .background_executor()
+          .spawn(async move { tabs::agent_read(parse::run(&sagas, &project, &command), true, std::path::Path::new(&project)) })
+          .await;
         let _ = this.update(cx, |this, cx| {
           let Ok(read) = read else { return };
           if let Some((kept_run, kept)) = this.past_runs.get_mut(&tab)
