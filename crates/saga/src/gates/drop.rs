@@ -120,7 +120,7 @@ fn discard(name: &str, reason: &str) -> anyhow::Result<Discard> {
   let run = stored.run.to_string();
   let mut fields = vec![String::from("drop"), project, String::from(name), run.clone(), String::from(reason), review::config_fingerprint(), proposed];
   fields.extend(stored.passed.iter().map(|record| format!("{} {}", record.id, record.pins.join(" "))));
-  fields.extend(progress::actives(&stored).iter().map(|active| format!("{} {}", active.entry, active.worked)));
+  fields.extend(stored.active.iter().cloned().collect::<Vec<_>>().iter().map(|active| format!("{} {}", active.entry, active.worked)));
   Ok(Discard {
     run,
     digest: String::new(),

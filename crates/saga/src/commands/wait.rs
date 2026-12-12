@@ -87,9 +87,9 @@ fn actionable() -> BTreeSet<Step> {
   let mut steps = BTreeSet::new();
   for name in store::started().unwrap_or_default() {
     let Ok((_, state)) = store::load(&name) else { continue };
-    let acting = progress::lifecycle(&state) == Lifecycle::InProgress && state.running.is_none();
-    let place = state.entry.clone().zip(state.inner).filter(|_| acting);
-    steps.extend(place.map(|(entry, inner)| (name, state.run, entry, inner, state.fixing, state.rejected, state.attempts)));
+    let acting = progress::lifecycle(&state) == Lifecycle::InProgress && state.running().is_none();
+    let place = state.entry().clone().zip(state.inner()).filter(|_| acting);
+    steps.extend(place.map(|(entry, inner)| (name, state.run, entry, inner, state.fixing(), state.rejected(), state.attempts)));
   }
   steps
 }

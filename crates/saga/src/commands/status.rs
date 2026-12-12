@@ -71,7 +71,7 @@ pub(crate) fn print_marks(saga: &Saga, name: &str) {
 // The steps a run has passed: each step of a worked-past entry and each before an active one's step, held ones excluded.
 pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
   let held: Vec<usize> = progress::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
-  let list = progress::actives(state);
+  let list = state.active.iter().cloned().collect::<Vec<_>>();
   let mut passed = Vec::new();
   for entry in &saga.entries {
     let worked_past = progress::is_worked_past(state, &entry.id);
@@ -175,10 +175,23 @@ pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
 }
 
 pub(crate) fn print_status(saga: &Saga, state: &State) {
+  if state.waiting {
+    println!("{}: waits for the user to begin it", saga.name);
+  } else {
+    println!("{}", saga.name);
+  }
+  print_listing(saga, state);
+  if progress::lifecycle(state) == Lifecycle::Complete {
+    println!("complete");
+  }
+}
+
+// Every chapter, milestone and step line of the listing, under whatever heading the caller prints.
+pub(crate) fn print_listing(saga: &Saga, state: &State) {
   let held: Vec<usize> = progress::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
   let passed = passed_places(saga, state);
   let waits = progress::waiting(saga, state);
-  let list = progress::actives(state);
+  let list = state.active.iter().cloned().collect::<Vec<_>>();
   let mut labeled = 0;
   let mut milestones = 0;
   // The chapter each entry sits in, 0 for one before any labeled chapter, so a need names the chapter that shows it.
@@ -190,11 +203,6 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
       Some(*seen)
     })
     .collect();
-  if state.waiting {
-    println!("{}: waits for the user to begin it", saga.name);
-  } else {
-    println!("{}", saga.name);
-  }
   for (place, entry) in saga.entries.iter().enumerate() {
     let active = list.iter().find(|active| active.entry == entry.id);
     let blocked = progress::is_blocked(state, entry, &waits[place]);
@@ -255,13 +263,10 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
       for round in state.kept.iter().filter(|round| progress::index_of(saga, &round.id, round.inner) == Some(index)) {
         print_round(round.round, &round.findings);
       }
-      if label == "active" && !state.findings.is_empty() {
-        print_round(state.rejected, &state.findings);
+      if label == "active" && !state.findings().is_empty() {
+        print_round(state.rejected(), state.findings());
       }
     }
-  }
-  if progress::lifecycle(state) == Lifecycle::Complete {
-    println!("complete");
   }
 }
 
@@ -281,10 +286,10 @@ pub(crate) fn round_suffix(saga: &Saga, state: &State, index: usize, label: &str
   let goal = &saga.chapter[index].goal;
   let forced = ends_like_rounds(goal);
   if label == "active" {
-    if state.rejected == 0 && !forced {
+    if state.rejected() == 0 && !forced {
       return String::new();
     }
-    return format!(" (round {})", state.rejected + 1);
+    return format!(" (round {})", state.rejected() + 1);
   }
   let found = state.rounds.iter().find(|record| progress::index_of(saga, &record.id, record.inner) == Some(index));
   match found {
@@ -303,7 +308,7 @@ pub(crate) fn ends_like_rounds(text: &str) -> bool {
 }
 
 pub(crate) fn print_steps(chapter: &Chapter, state: &State) {
-  let Some(running) = state.fixing else { return };
+  let Some(running) = state.fixing() else { return };
   for (index, step) in chapter.steps.iter().enumerate() {
     let label = match index.cmp(&running) {
       std::cmp::Ordering::Less => "done",

@@ -27,22 +27,22 @@ pub(crate) const DEFAULT_ROUND_CAP: usize = 10;
 // A review gate's policy: approve passes the chapter, a reject counts one failed advance and opens a round with its
 // findings and fix steps, holding the step at the round cap, and escalate holds it for the user at once.
 pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
-  let chapter = &saga.chapter[state.at];
-  let number = state.at + 1;
+  let chapter = &saga.chapter[state.at(saga)];
+  let number = state.at(saga) + 1;
   let held_event = format!("Step {} held: {}", number, chapter.goal);
-  let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref()).unwrap_or_default();
-  let inner = state.inner.unwrap_or_default();
+  let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
+  let inner = state.inner().unwrap_or_default();
   match answer {
     Answer::Approve => Ok(passing::pass_active(saga, state)),
     Answer::Reject(text) => {
       let rejected_event = format!("Review rejected on step {}: {}", number, text);
-      if state.failures + 1 >= cap {
+      if state.failures() + 1 >= cap {
         // A reject that holds the chapter is a round of its own, kept as the last one.
         let mut kept = progress::keep_findings(state);
         let round = Kept {
-          id: kept.entry.clone().unwrap_or_default(),
-          inner: kept.inner.unwrap_or_default(),
-          round: kept.rejected + 1,
+          id: kept.entry().clone().unwrap_or_default(),
+          inner: kept.inner().unwrap_or_default(),
+          round: kept.rejected() + 1,
           findings: progress::split_findings(&text),
         };
         kept.kept.push(round);
@@ -51,13 +51,13 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
       }
       let entering = !chapter.steps.is_empty();
       let kept = progress::keep_findings(state);
-      let rejected = State {
-        findings: progress::split_findings(&text),
-        failures: kept.failures + 1,
-        rejected: kept.rejected + 1,
-        fixing: if entering { Some(0) } else { None },
-        ..kept
-      };
+      let mut rejected = kept;
+      for active in rejected.active.iter_mut() {
+        active.findings = progress::split_findings(&text);
+        active.failures += 1;
+        active.rejected += 1;
+        active.fixing = if entering { Some(0) } else { None };
+      }
       Ok((rejected, format!("not yet: {}", text), vec![rejected_event], 0, 1, false))
     }
     Answer::Escalate(reason) => {
@@ -76,19 +76,19 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   let (saga, loaded) = store::load(&name)?;
   outcome::refuse_waiting(&name, &loaded)?;
   let state = loaded;
-  if state.complete {
+  if state.complete() {
     return Err(anyhow::Error::msg("the saga has no active step"));
   }
   outcome::refuse_running(&state)?;
-  let chapter = &saga.chapter[state.at];
-  let number = state.at + 1;
+  let chapter = &saga.chapter[state.at(&saga)];
+  let number = state.at(&saga) + 1;
   if !matches!(chapter.check, Check::Verdict {}) || chapter.by_user {
     return Err(anyhow::anyhow!("step {} is not a review gate", number));
   }
-  if let Some(index) = state.fixing {
+  if let Some(index) = state.fixing() {
     return Err(anyhow::anyhow!("step {} is on fix {}; run saga advance until its steps pass", number, index + 1));
   }
-  let open = state.findings.iter().filter(|finding| !finding.closed()).count();
+  let open = state.findings().iter().filter(|finding| !finding.closed()).count();
   if open > 0 {
     return Err(anyhow::anyhow!("{} findings are open; fix each and run saga resolve <k> before the next review", open));
   }
@@ -132,9 +132,9 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
     true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<anyhow::Result<Vec<PathBuf>>>()?,
     false => vec![session],
   };
-  let goal = saga.chapter[state.at].goal.clone();
-  let place = progress::place_of(&saga, state.at);
-  let round = state.rejected + 1;
+  let goal = saga.chapter[state.at(&saga)].goal.clone();
+  let place = progress::place_of(&saga, state.at(&saga));
+  let round = state.rejected() + 1;
   let counted = place.clone().map(|(entry, inner)| (entry, inner, round));
   // Every reviewer starts now, each held until its brief is released, so all of a list review at once.
   let tokens = match listed {
@@ -167,11 +167,11 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
     number: attempt_number,
     gate: Gate::Review,
     hash: attempt_hash.clone(),
-    entry: state.entry.clone().unwrap_or_default(),
-    inner: state.inner.unwrap_or_default(),
+    entry: state.entry().clone().unwrap_or_default(),
+    inner: state.inner().unwrap_or_default(),
     fixing: None,
-    work: state.worked.clone().unwrap_or_default(),
-    whole: pin::entry_whole(&saga, &state.entry.clone().unwrap_or_default()),
+    work: state.worked().clone().unwrap_or_default(),
+    whole: pin::entry_whole(&saga, &state.entry().clone().unwrap_or_default()),
     config,
     started: gates::process::now_millis(),
     supervisor: gates::process::own_identity()?,
@@ -182,11 +182,8 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
     auto: false,
   };
   let run = state.run;
-  let issued = State {
-    attempts: attempt_number,
-    running: Some(attempt),
-    ..state
-  };
+  let mut issued = State { attempts: attempt_number, ..state };
+  issued.active.iter_mut().for_each(|active| active.running = Some(attempt.clone()));
   let (opened, held_steps, published) = keys::hold_user_gates(&name, &saga, issued);
   if !held_steps.is_empty() {
     history::record(&keys::held_events(&held_steps));
@@ -900,11 +897,11 @@ fn settled(state: &State) -> anyhow::Result<Vec<String>> {
     lines.push(String::from("Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:"));
     lines.extend(decisions.lines().map(String::from));
   }
-  let entry = state.entry.clone().unwrap_or_default();
-  let inner = state.inner.unwrap_or_default();
+  let entry = state.entry().clone().unwrap_or_default();
+  let inner = state.inner().unwrap_or_default();
   let rounds = state.kept.iter().filter(|kept| kept.id == entry && kept.inner == inner).map(|kept| &kept.findings);
   let declined: Vec<String> = rounds
-    .chain(std::iter::once(&state.findings))
+    .chain(std::iter::once(state.findings()))
     .flat_map(|findings| findings.iter().enumerate())
     .filter_map(|(index, finding)| finding.declined.as_ref().map(|reason| format!("{}. {} (declined: {})", index + 1, finding.text, reason)))
     .collect();

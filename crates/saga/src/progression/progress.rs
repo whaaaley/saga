@@ -38,13 +38,13 @@ pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
 
 // Saves the active chapter's round count once it took more than one round, before the chapter unlocks.
 pub(crate) fn record_rounds(state: State) -> State {
-  if state.rejected == 0 {
+  if state.rejected() == 0 {
     return state;
   }
   let record = Rounds {
-    id: state.entry.clone().unwrap_or_default(),
-    inner: state.inner.unwrap_or_default(),
-    rounds: state.rejected + 1,
+    id: state.entry().clone().unwrap_or_default(),
+    inner: state.inner().unwrap_or_default(),
+    rounds: state.rejected() + 1,
   };
   let rounds = state.rounds.iter().cloned().chain(std::iter::once(record)).collect();
   State { rounds, ..state }
@@ -52,54 +52,50 @@ pub(crate) fn record_rounds(state: State) -> State {
 
 // Moves the live findings into the kept rounds under the active chapter, numbered by the round that found them.
 pub(crate) fn keep_findings(state: State) -> State {
-  if state.findings.is_empty() {
+  if state.findings().is_empty() {
     return state;
   }
   let round = Kept {
-    id: state.entry.clone().unwrap_or_default(),
-    inner: state.inner.unwrap_or_default(),
-    round: state.rejected,
-    findings: state.findings.clone(),
+    id: state.entry().clone().unwrap_or_default(),
+    inner: state.inner().unwrap_or_default(),
+    round: state.rejected(),
+    findings: state.findings().clone(),
   };
   let kept = state.kept.iter().cloned().chain(std::iter::once(round)).collect();
-  State { kept, findings: Vec::new(), ..state }
+  let mut next = State { kept, ..state };
+  next.active.iter_mut().for_each(|active| active.findings = Vec::new());
+  next
 }
 
 // Every attempt a state carries: each active entry's, then the detached ones.
 pub(crate) fn all_attempts(state: &State) -> Vec<Attempt> {
-  let carried = actives(state).into_iter().filter_map(|active| active.running);
-  carried.chain(state.detached.iter().cloned()).collect()
+  let carried = state.running().clone();
+  carried.into_iter().chain(state.detached.iter().cloned()).collect()
 }
 
 // The state with the attempt `hash` names moved to `gate` and run by `runner`, as a build turning to its check, or none
 // once no attempt holds it.
-pub(crate) fn with_phase(state: State, hash: &str, gate: Gate, runner: Option<Identity>) -> Option<State> {
-  let mut list = actives(&state);
-  let found = list.iter_mut().filter_map(|active| active.running.as_mut()).find(|attempt| attempt.hash == hash)?;
+pub(crate) fn with_phase(mut state: State, hash: &str, gate: Gate, runner: Option<Identity>) -> Option<State> {
+  let found = state.active.as_mut().and_then(|active| active.running.as_mut()).filter(|attempt| attempt.hash == hash)?;
   found.gate = gate;
   found.runner = runner;
   found.token = None;
-  Some(with_actives(state, list))
+  Some(state)
 }
 
 // Changes the attempt whose key hashes to `hash`, or gives None when no attempt carries it.
-pub(crate) fn with_attempt(state: State, hash: &str, change: impl FnOnce(&mut Attempt)) -> Option<State> {
-  let mut list = actives(&state);
-  let mut detached = state.detached.clone();
-  let carried = list.iter_mut().filter_map(|active| active.running.as_mut());
-  change(carried.chain(detached.iter_mut()).find(|attempt| attempt.hash == hash)?);
-  Some(with_actives(State { detached, ..state }, list))
+pub(crate) fn with_attempt(mut state: State, hash: &str, change: impl FnOnce(&mut Attempt)) -> Option<State> {
+  let carried = state.active.as_mut().and_then(|active| active.running.as_mut());
+  change(carried.into_iter().chain(state.detached.iter_mut()).find(|attempt| attempt.hash == hash)?);
+  Some(state)
 }
 
-pub(crate) fn without_attempt(state: State, hash: &str) -> State {
-  let mut list = actives(&state);
-  for active in list.iter_mut() {
-    if active.running.as_ref().is_some_and(|attempt| attempt.hash == hash) {
-      active.running = None;
-    }
+pub(crate) fn without_attempt(mut state: State, hash: &str) -> State {
+  if let Some(active) = state.active.as_mut().filter(|active| active.running.as_ref().is_some_and(|attempt| attempt.hash == hash)) {
+    active.running = None;
   }
-  let detached = state.detached.iter().filter(|attempt| attempt.hash != hash).cloned().collect();
-  with_actives(State { detached, ..state }, list)
+  state.detached.retain(|attempt| attempt.hash != hash);
+  state
 }
 
 pub(crate) fn without(held: &[Held], target: usize) -> Vec<Held> {
@@ -120,7 +116,7 @@ pub(crate) fn held_index(saga: &Saga, held: &Held) -> usize {
 pub(crate) fn lifecycle(state: &State) -> Lifecycle {
   if state.waiting {
     Lifecycle::Waiting
-  } else if !state.complete {
+  } else if !state.complete() {
     Lifecycle::InProgress
   } else if !state.held.is_empty() {
     Lifecycle::Held
@@ -152,7 +148,7 @@ pub(crate) fn settle(saga: &Saga, stored: State) -> anyhow::Result<State> {
 // Settles as `settle` does, except that an outcome for the entry `deciding` overlooks edits to other active entries'
 // work, which stay unaccepted in the state for the next command to refuse.
 pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> anyhow::Result<State> {
-  let list = actives(&stored);
+  let list: Vec<Active> = stored.active.iter().cloned().collect();
   if let Some(problem) = list.iter().find_map(|active| missing_active(saga, &stored, active)) {
     return Err(anyhow::Error::msg(problem));
   }
@@ -174,16 +170,6 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return Err(anyhow::Error::msg(problem));
   }
 
-  // An entry opened before its chapter's hold stopped it goes back to waiting, untouched, as the hold now requires.
-  let stopped = |active: &Active| {
-    let place = saga.entries.iter().position(|found| found.id == active.entry).unwrap_or_default();
-    active.inner == 0 && active.fixing.is_none() && active.running.is_none() && unmet(saga, &stored, place).is_some_and(|why| why.ends_with("holds a sign-off of the same chapter"))
-  };
-  if list.iter().any(stopped) && !stored.waiting {
-    let kept: Vec<Active> = list.iter().filter(|active| !stopped(active)).cloned().collect();
-    return settle_for(saga, open_next(saga, with_actives(stored, kept)), deciding);
-  }
-
   if let Some(problem) = (0..saga.entries.len()).find_map(|place| open_break(saga, &stored, place)) {
     return Err(anyhow::Error::msg(problem));
   }
@@ -195,14 +181,6 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
   if stored.waiting {
     return Ok(stored);
   }
-  // A step that opened past a held user step of its own entry waits behind it, so the chapter stops for the sign-off.
-  let behind = |active: &Active| {
-    let held_before = |held: &Held| held.id == active.entry && held.inner + 1 == active.inner;
-    active.fixing.is_none() && stored.held.iter().filter(|held| held_before(held)).any(|held| saga.chapter[held_index(saga, held)].by_user)
-  };
-  if let Some(waiting) = list.iter().find(|active| behind(active)).cloned() {
-    return settle_for(saga, pause(saga, stored, waiting), deciding);
-  }
   let Some(first) = list.into_iter().next() else {
     // With no entry active, the earliest met one opens, as when a hold an entry waited on passes or an entry is added.
     let state = match next_met(saga, &stored).filter(|_| stored.held.is_empty()) {
@@ -211,13 +189,13 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     };
     return Ok(state);
   };
-  Ok(with_primary(saga, stored, Some(first)))
+  Ok(State { active: Some(first), ..stored })
 }
 
 // Every refusal `settle` would give for the file as it stands, one per broken entry rather than the first alone, so
 // `saga lint` names each break a hand edit made, through the same checks every command runs.
 pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
-  let list = actives(stored);
+  let list: Vec<Active> = stored.active.iter().cloned().collect();
   let mut found: Vec<String> = list.iter().filter_map(|active| missing_active(saga, stored, active)).collect();
   found.extend(stored.held.iter().filter_map(|held| held_break(saga, stored, held)));
   for (position, passed) in stored.passed.iter().enumerate() {
@@ -250,7 +228,7 @@ fn held_break(saga: &Saga, stored: &State, held: &Held) -> Option<String> {
   let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
     return Some(format!("{} no longer holds the held entry {}; restore it", stored.saga, held.id));
   };
-  let before_active = actives(stored).iter().chain(stored.paused.iter()).any(|active| active.entry == held.id && held.inner < active.inner);
+  let before_active = stored.active.iter().chain(stored.paused.iter()).any(|active| active.entry == held.id && held.inner < active.inner);
   let stands = (is_worked_past(stored, &held.id) || before_active) && held.inner < saga.entries[entry].count;
   (!stands).then(|| format!("the held step {} of entry {} no longer stands in worked-past work in {}; restore it", held.inner + 1, held.id, stored.saga))
 }
@@ -335,7 +313,7 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
   let is_displaced = |found: &String| displaced.contains(found);
   let mut detached = stored.detached.clone();
   let mut list = Vec::new();
-  for active in actives(stored) {
+  if let Some(active) = stored.active.clone() {
     if is_displaced(&active.entry) {
       detached.extend(active.running);
     } else {
@@ -345,7 +323,7 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
   let reopened = fresh_active(saga, entry, passed.pins.len());
   // The reopened entry takes the displaced one's place, or else waits behind the active one until it is worked past.
   let held_elsewhere = stored.held.iter().any(|held| !is_displaced(&held.id));
-  let primary_gone = (stored.entry.as_ref().is_some_and(is_displaced) || stored.entry.is_none()) && !held_elsewhere;
+  let primary_gone = (stored.entry().as_ref().is_some_and(is_displaced) || stored.entry().is_none()) && !held_elsewhere;
   let mut paused: Vec<Active> = stored.paused.iter().filter(|active| !is_displaced(&active.entry)).cloned().collect();
   if primary_gone {
     list.insert(0, reopened);
@@ -359,10 +337,10 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
     kept: stored.kept.iter().filter(|round| !is_displaced(&round.id)).cloned().collect(),
     paused,
     detached,
-    entry: None,
+    active: None,
     ..stored.clone()
   };
-  let reopened_state = set_primary(shrunk, list.into_iter().next());
+  let reopened_state = State { active: list.into_iter().next(), ..shrunk };
   settle_for(saga, reopened_state, deciding)
 }
 
@@ -376,11 +354,7 @@ pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> St
   }
   State {
     began,
-    complete: false,
-    entry: Some(saga.entries[entry].id.clone()),
-    inner: Some(inner),
-    worked: Some(pin::fingerprint(saga, entry, inner + 1)),
-    at: saga.entries[entry].first + inner,
+    active: Some(fresh_active(saga, entry, inner)),
     // A newly placed chapter is new work, so it never inherits the checkpoint of the chapter before it.
     checkpoint: None,
     ..state
@@ -388,13 +362,7 @@ pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> St
 }
 
 pub(crate) fn finish(state: State) -> State {
-  State {
-    complete: true,
-    entry: None,
-    inner: None,
-    worked: None,
-    ..state
-  }
+  State { active: None, ..state }
 }
 
 pub(crate) fn passed_entry(saga: &Saga, entry: usize) -> Passed {
@@ -405,20 +373,20 @@ pub(crate) fn passed_entry(saga: &Saga, entry: usize) -> Passed {
 }
 
 // The state with no failures, rejections, fix step or findings carried over from the chapter it leaves.
-pub(crate) fn cleared(state: State) -> State {
-  State {
-    failures: 0,
-    rejected: 0,
-    fixing: None,
-    findings: Vec::new(),
-    ..state
+pub(crate) fn cleared(mut state: State) -> State {
+  for active in state.active.iter_mut() {
+    active.failures = 0;
+    active.rejected = 0;
+    active.fixing = None;
+    active.findings = Vec::new();
   }
+  state
 }
 
 // Unlocks the chapter after the active one, clearing the failure count, the round and any fix step, so none carries over.
 pub(crate) fn step(saga: &Saga, state: State) -> State {
-  let entry = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref()).unwrap_or_default();
-  let inner = state.inner.unwrap_or_default() + 1;
+  let entry = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
+  let inner = state.inner().unwrap_or_default() + 1;
   let cleared = cleared(state);
   if inner < saga.entries[entry].count {
     return place(saga, cleared, entry, inner);
@@ -427,66 +395,9 @@ pub(crate) fn step(saga: &Saga, state: State) -> State {
   open_next(saga, State { passed, ..cleared })
 }
 
-// The state's own active entry as an Active, none once no entry is active.
-pub(crate) fn primary(state: &State) -> Option<Active> {
-  Some(Active {
-    entry: state.entry.clone()?,
-    inner: state.inner.unwrap_or_default(),
-    worked: state.worked.clone().unwrap_or_default(),
-    failures: state.failures,
-    rejected: state.rejected,
-    fixing: state.fixing,
-    checkpoint: state.checkpoint.clone(),
-    findings: state.findings.clone(),
-    running: state.running.clone(),
-  })
-}
-
-// The state with `active` as its own active entry, the one every command's logic works on.
-pub(crate) fn with_primary(saga: &Saga, state: State, active: Option<Active>) -> State {
-  let at = active.as_ref().and_then(|found| index_of(saga, &found.entry, found.inner)).unwrap_or(state.at);
-  State { at, ..set_primary(state, active) }
-}
-
-// The state with `active` as its own active entry, its place among the chapters left for the caller to work out.
-pub(crate) fn set_primary(state: State, active: Option<Active>) -> State {
-  let Some(active) = active else {
-    return State {
-      entry: None,
-      inner: None,
-      worked: None,
-      failures: 0,
-      rejected: 0,
-      fixing: None,
-      findings: Vec::new(),
-      running: None,
-      complete: true,
-      ..state
-    };
-  };
-  State {
-    complete: false,
-    entry: Some(active.entry),
-    inner: Some(active.inner),
-    worked: Some(active.worked),
-    failures: active.failures,
-    rejected: active.rejected,
-    fixing: active.fixing,
-    checkpoint: active.checkpoint,
-    findings: active.findings,
-    running: active.running,
-    ..state
-  }
-}
-
-// The state with the listed active entry as its one active entry, or none once the list is empty.
-pub(crate) fn with_actives(state: State, list: Vec<Active>) -> State {
-  set_primary(state, list.into_iter().next())
-}
-
-// The saga's one active entry as a list, empty once none is active.
-pub(crate) fn actives(state: &State) -> Vec<Active> {
-  primary(state).into_iter().collect()
+// The state with the first listed entry as its one active entry, or none once the list is empty.
+pub(crate) fn with_active(state: State, list: Vec<Active>) -> State {
+  State { active: list.into_iter().next(), ..state }
 }
 
 pub(crate) fn is_worked_past(state: &State, id: &str) -> bool {
@@ -498,33 +409,24 @@ pub(crate) fn is_paused(state: &State, id: &str) -> bool {
 }
 
 // Sets an active entry's next step aside behind its held user step, so the chapter waits on the user's sign-off.
-pub(crate) fn pause(saga: &Saga, state: State, active: Active) -> State {
-  let rest: Vec<Active> = actives(&state).into_iter().filter(|other| other.entry != active.entry).collect();
-  let mut paused = state.paused.clone();
-  paused.push(active);
-  let kept = with_actives(State { paused, ..state }, rest);
-  // Another entry still active becomes the one worked on, since `open_next` takes its primary as finished and drops it.
-  let Some(worked) = primary(&kept) else { return open_next(saga, kept) };
-  with_primary(saga, cleared(kept), Some(worked))
+pub(crate) fn pause(saga: &Saga, mut state: State, active: Active) -> State {
+  state.paused.push(active);
+  open_next(saga, State { active: None, ..state })
 }
 
 // Opens the step set aside behind the held step `id` passed at `inner`, if one waits on it, as the step worked on when
 // no other is.
-pub(crate) fn resume(saga: &Saga, state: State, id: &str, inner: usize) -> State {
+pub(crate) fn resume(state: State, id: &str, inner: usize) -> State {
   let Some(place) = state.paused.iter().position(|paused| paused.entry == id && paused.inner == inner + 1) else {
     return state;
   };
-  let mut list = actives(&state);
   // With another entry active, the resumed step waits behind it, ready, until that entry is worked past.
-  if !list.is_empty() {
+  if state.active.is_some() {
     return state;
   }
   let mut paused = state.paused.clone();
   let opened = paused.remove(place);
-  list.push(opened);
-  let resumed = with_actives(State { paused, ..state }, list);
-  let worked = primary(&resumed);
-  with_primary(saga, resumed, worked)
+  State { paused, active: Some(opened), ..state }
 }
 
 pub(crate) fn is_dropped(state: &State, id: &str) -> bool {
@@ -538,7 +440,7 @@ fn kept_need(saga: &Saga, state: &State, need: &str) -> Option<String> {
 }
 
 pub(crate) fn is_active(state: &State, id: &str) -> bool {
-  actives(state).iter().any(|active| active.entry == id)
+  state.active.as_ref().is_some_and(|active| active.entry == id)
 }
 
 // Why an entry's need is not met, naming the first such need, or none once every need is: a written need once its
@@ -556,21 +458,12 @@ pub(crate) fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> 
       "is not done yet"
     } else if found.written && state.held.iter().any(|held| held.id == need) {
       "holds a step waiting on the user"
-    } else if state.held.iter().any(|held| held.id == need && saga.chapter[held_index(saga, held)].by_user) && same_chapter(saga, entry, &need) {
-      "holds a sign-off of the same chapter"
     } else {
       continue;
     };
     return Some(format!("entry {} needs {}, which {}", found.id, need, why));
   }
   None
-}
-
-// Whether entry `entry` and the entry `id` sit under the same chapter label, the first entry carrying it.
-fn same_chapter(saga: &Saga, entry: usize, id: &str) -> bool {
-  let label = |place: usize| saga.entries[..=place].iter().rposition(|found| found.group.is_some());
-  let Some(other) = saga.entries.iter().position(|found| found.id == id) else { return false };
-  label(entry).is_some() && label(entry) == label(other)
 }
 
 // Each entry's held chapters it waits on, by a written need or through a need itself waiting, in chapter order.
@@ -605,7 +498,8 @@ pub(crate) fn next_met(saga: &Saga, state: &State) -> Option<usize> {
 
 // Once the active entry is worked past, makes the earliest met entry active, or else leaves none active.
 pub(crate) fn open_next(saga: &Saga, state: State) -> State {
-  let cleared = State { running: None, ..cleared(state) };
+  let mut cleared = cleared(state);
+  cleared.active.iter_mut().for_each(|active| active.running = None);
   open_earliest(saga, &cleared).unwrap_or_else(|| finish(cleared))
 }
 
@@ -616,13 +510,16 @@ fn open_earliest(saga: &Saga, state: &State) -> Option<State> {
     return None;
   }
   let place_of = |id: &str| saga.entries.iter().position(|entry| entry.id == id).unwrap_or(usize::MAX);
-  let stopped = |active: &Active| active.inner > 0 && state.held.iter().any(|held| held.id == active.entry && held.inner + 1 == active.inner);
-  let ready = in_file_order(saga, state.paused.iter().filter(|active| !stopped(active)).cloned().collect()).into_iter().next();
+  let ready = in_file_order(saga, state.paused.clone()).into_iter().next();
   let met = next_met(saga, state);
   match (ready, met) {
     (Some(ready), met) if met.is_none_or(|entry| place_of(&ready.entry) < entry) => {
       let paused = state.paused.iter().filter(|active| active.entry != ready.entry).cloned().collect();
-      Some(with_primary(saga, State { paused, ..state.clone() }, Some(ready)))
+      Some(State {
+        paused,
+        active: Some(ready),
+        ..state.clone()
+      })
     }
     (_, Some(entry)) => Some(place(saga, state.clone(), entry, 0)),
     (_, None) => None,
@@ -631,7 +528,7 @@ fn open_earliest(saga: &Saga, state: &State) -> Option<State> {
 
 // Makes the earliest met entry active once nothing is, as when the last hold a blocked entry waited on passes.
 pub(crate) fn wake(saga: &Saga, state: State) -> State {
-  if !actives(&state).is_empty() {
+  if state.active.is_some() {
     return state;
   }
   open_earliest(saga, &state).unwrap_or(state)
@@ -645,7 +542,6 @@ pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
     failures: 0,
     rejected: 0,
     fixing: None,
-    checkpoint: None,
     findings: Vec::new(),
     running: None,
   }

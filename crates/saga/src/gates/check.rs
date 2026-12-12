@@ -220,18 +220,20 @@ pub(crate) fn past_deadline(started: u64, now: u64, limit: std::time::Duration) 
 // A check gate's policy: approve passes the chapter or fix step, and a reject counts one failed advance, holding the
 // step at the round cap.
 pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
-  let chapter = &saga.chapter[state.at];
-  let number = state.at + 1;
-  match (answer, state.fixing) {
+  let chapter = &saga.chapter[state.at(saga)];
+  let number = state.at(saga) + 1;
+  match (answer, state.fixing()) {
     (Answer::Approve, Some(index)) => {
       let fixing = if index + 1 < chapter.steps.len() { Some(index + 1) } else { None };
-      Ok((State { fixing, ..state }, format!("passed fix {}", index + 1), Vec::new(), 0, 0, false))
+      let mut next = state;
+      next.active.iter_mut().for_each(|active| active.fixing = fixing);
+      Ok((next, format!("passed fix {}", index + 1), Vec::new(), 0, 0, false))
     }
     (Answer::Approve, None) => Ok(passing::pass_active(saga, state)),
-    (Answer::Reject(why), _) if state.failures + 1 >= cap => {
-      let failed = state.failures + 1;
-      let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry.as_ref()).unwrap_or_default();
-      let inner = state.inner.unwrap_or_default();
+    (Answer::Reject(why), _) if state.failures() + 1 >= cap => {
+      let failed = state.failures() + 1;
+      let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
+      let inner = state.inner().unwrap_or_default();
       let (mut held, published) = keys::hold(name, saga, progress::record_rounds(progress::keep_findings(state)), why.clone());
       // The hold just made is the last record, and it alone carries the count of failed advances that held it.
       if let Some(newest) = held.held.last_mut() {
@@ -241,9 +243,11 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
       Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, why), events, 0, 0, !published))
     }
     (Answer::Reject(why), _) => {
-      let failures = state.failures + 1;
+      let failures = state.failures() + 1;
       let events = vec![format!("Check failed on step {}: {}", number, why)];
-      Ok((State { failures, ..state }, format!("not yet: {}", why), events, 0, 1, false))
+      let mut next = state;
+      next.active.iter_mut().for_each(|active| active.failures = failures);
+      Ok((next, format!("not yet: {}", why), events, 0, 1, false))
     }
     (Answer::Escalate(_) | Answer::SendBack, _) => Err(anyhow::Error::msg("a check gate takes approve or reject")),
   }

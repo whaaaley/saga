@@ -114,7 +114,7 @@ fn stop_auto_check(name: &str) -> anyhow::Result<()> {
 // Stops `name`'s auto check under a store lock the caller already holds.
 pub(crate) fn stop_auto_check_locked(guard: &fs::File, name: &str) -> anyhow::Result<()> {
   let Ok(state) = store::read_state(name) else { return Ok(()) };
-  let Some(running) = state.running.clone().filter(|running| running.auto) else { return Ok(()) };
+  let Some(running) = state.running().clone().filter(|running| running.auto) else { return Ok(()) };
   if let Some(runner) = running.runner.as_ref().filter(|runner| process::alive(runner)) {
     process::stop_group(runner.pid);
     runners::forget_runner(guard, name, runner.pid);
@@ -205,7 +205,7 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
 fn waits_for_run(decision: &Decision) -> bool {
   // Keep discards nothing, so it answers at once even mid-run.
   let drops = matches!(decision.kind.as_str(), "drop" | "drop-chapter") && decision.answer == "accept";
-  let running = store::read_state(&decision.saga).is_ok_and(|state| state.running.is_some()) || runners::has_live_runners(&decision.saga);
+  let running = store::read_state(&decision.saga).is_ok_and(|state| state.running().is_some()) || runners::has_live_runners(&decision.saga);
   drops && !applied(decision) && running
 }
 

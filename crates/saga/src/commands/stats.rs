@@ -122,10 +122,10 @@ fn count_steps(saga: &Saga, state: &State, events: &[Event], counted: &[agents::
     steps[index].findings += findings.len() as u64;
     steps[index].declined += findings.iter().filter(|finding| finding.declined.is_some()).count() as u64;
   }
-  let live = state.entry.as_ref().and_then(|entry| progress::index_of(saga, entry, state.inner.unwrap_or_default()));
+  let live = state.entry().as_ref().and_then(|entry| progress::index_of(saga, entry, state.inner().unwrap_or_default()));
   if let Some(step) = live.and_then(|index| steps.get_mut(index)) {
-    step.findings += state.findings.len() as u64;
-    step.declined += state.findings.iter().filter(|finding| finding.declined.is_some()).count() as u64;
+    step.findings += state.findings().len() as u64;
+    step.declined += state.findings().iter().filter(|finding| finding.declined.is_some()).count() as u64;
   }
   steps
 }

@@ -18,10 +18,10 @@ pub(crate) fn open_finding(chosen: Option<String>, number: &str) -> anyhow::Resu
   let state = loaded;
   outcome::refuse_running(&state)?;
   let wanted: usize = number.parse().map_err(|_| format!("{} is not a finding number", number)).map_err(anyhow::Error::msg)?;
-  let Some(place) = wanted.checked_sub(1).filter(|place| *place < state.findings.len()) else {
+  let Some(place) = wanted.checked_sub(1).filter(|place| *place < state.findings().len()) else {
     return Err(anyhow::anyhow!("the active step holds no finding {}", wanted));
   };
-  if state.findings[place].closed() {
+  if state.findings()[place].closed() {
     return Err(anyhow::anyhow!("finding {} is already closed", wanted));
   }
   Ok((guard, name, saga, state, place))
@@ -30,11 +30,13 @@ pub(crate) fn open_finding(chosen: Option<String>, number: &str) -> anyhow::Resu
 // Marks one of the active chapter's findings resolved, the worker's own record of fixing it.
 pub(crate) fn resolve_finding(chosen: Option<String>, number: &str) -> Outcome {
   let (_guard, name, saga, state, place) = open_finding(chosen, number)?;
-  let mut findings = state.findings.clone();
+  let mut state = state;
+  let Some(active) = state.active.as_mut() else { unreachable!("an open finding belongs to the active entry") };
+  let findings = &mut active.findings;
   findings[place].resolved = true;
-  let resolved = State { findings, ..state };
-  if resolved.findings.iter().all(Finding::closed) {
-    history::record(&[format!("Findings cleared on step {}", resolved.at + 1)]);
+  let resolved = state;
+  if resolved.findings().iter().all(Finding::closed) {
+    history::record(&[format!("Findings cleared on step {}", resolved.at(&saga) + 1)]);
   }
   store::write_state(&name, &resolved)?;
   println!("resolved finding {}", place + 1);
