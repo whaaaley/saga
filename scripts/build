@@ -2,18 +2,40 @@
 # The builder `saga advance` starts on an agent_build step: it hands the brief on standard input to one agent, keeping
 # one session per saga run; only claude is held to each crate's src/ and tests/ and README.md and the two checks, while codex and agy
 # can edit the whole project and run any command, since neither CLI limits paths or commands before it acts.
-# usage: scripts/build --agent claude|codex|agy [--model <model>]
+# With --reset it runs no agent: it removes the agent's kept session for the saga, so its next build starts a fresh one.
+# usage: scripts/build --agent claude|codex|agy [--model <model>] | --agent claude|codex|agy --reset --saga <name>
 set -eu
 
-agent='' model=''
+usage() {
+  echo "usage: scripts/build --agent claude|codex|agy [--model <model>] | --agent claude|codex|agy --reset --saga <name>" >&2
+  exit 2
+}
+
+agent='' model='' reset='' name=''
 while [ $# -gt 0 ]; do
   case "$1" in
-    --agent) agent=${2:-}; shift 2 ;;
-    --model) model=${2:-}; shift 2 ;;
-    *) echo "usage: scripts/build --agent claude|codex|agy [--model <model>]" >&2; exit 2 ;;
+    --agent) [ $# -ge 2 ] || usage; agent=$2; shift 2 ;;
+    --model) [ $# -ge 2 ] || usage; model=$2; shift 2 ;;
+    --reset) reset=1; shift ;;
+    --saga) [ $# -ge 2 ] || usage; name=$2; shift 2 ;;
+    *) usage ;;
   esac
 done
-case "$agent" in claude | codex | agy) ;; *) echo "usage: scripts/build --agent claude|codex|agy [--model <model>]" >&2; exit 2 ;; esac
+case "$agent" in claude | codex | agy) ;; *) usage ;; esac
+
+if [ -n "$reset" ]; then
+  # A name that could leave the saga's folder is refused, so a reset removes only that saga's session.
+  case "$name" in '' | .* | */*) usage ;; esac
+  session=".saga/build/$name/$agent.session"
+  if [ -e "$session" ]; then
+    rm -f "$session"
+    echo "reset $agent session for $name"
+  else
+    echo "no $agent session for $name"
+  fi
+  exit 0
+fi
+[ -z "$name" ] || usage
 saga verify-run || exit 2
 
 brief=$(mktemp)
@@ -68,10 +90,11 @@ case "$agent" in
     reply=$(mktemp)
     if [ -z "$id" ] || ! agy -p "$(cat "$brief")" "$@" --conversation "$id" --output-format json >"$reply"; then
       agy -p "$(cat "$brief")" "$@" --output-format json >"$reply" || status=$?
+      # Only a fresh conversation is kept, so a resumed run finishing after a reset never restores the old one.
+      jq -r '.conversation_id // empty' "$reply" >"$session.new" 2>/dev/null || true
+      if [ -s "$session.new" ]; then mv "$session.new" "$session"; else rm -f "$session.new"; fi
     fi
-    jq -r '.conversation_id // empty' "$reply" >"$session.new"
-    if [ -s "$session.new" ]; then mv "$session.new" "$session"; else rm -f "$session.new"; fi
-    jq -r '.response // empty' "$reply"
+    jq -r '.response // empty' "$reply" 2>/dev/null || true
     rm -f "$reply"
     ;;
 esac
