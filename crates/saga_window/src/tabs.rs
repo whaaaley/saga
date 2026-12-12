@@ -232,6 +232,67 @@ pub(crate) fn unwatched(tabs: &SagaTabs, open: &[PathBuf]) -> Vec<(PathBuf, Vec<
   gone.into_iter().map(|project| (project, Vec::new())).collect()
 }
 
+// Reads every project on a thread of its own, handing each result to `deliver` as soon as its own read ends.
+pub(crate) fn read_each<T: Send>(projects: &[PathBuf], read: impl Fn(&Path) -> T + Sync, mut deliver: impl FnMut(&Path, T)) {
+  let (sent, received) = std::sync::mpsc::channel();
+  std::thread::scope(|scope| {
+    for project in projects {
+      let sent = sent.clone();
+      let read = &read;
+      scope.spawn(move || sent.send((project, read(project))));
+    }
+    drop(sent);
+    for (project, result) in received {
+      deliver(project, result);
+    }
+  });
+}
+
+// The window's first read since it opened: the projects read so far and the projects it reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FirstRead {
+  pub(crate) read: usize,
+  pub(crate) total: usize,
+  // Whether the read's whole poll was applied, the strip's requests included, after its last project landed.
+  pub(crate) settled: bool,
+}
+
+impl FirstRead {
+  // Whether the first read still has projects left, which keeps the spinner turning and holds sign-offs from opening.
+  pub(crate) fn reading(self) -> bool {
+    self.read < self.total
+  }
+
+  // Whether a sign-off's dialog stays closed, since every sign-off the first read finds waited from before the window
+  // opened, which the window learns only once that read's whole poll is applied.
+  pub(crate) fn holds_sign_offs(self) -> bool {
+    !self.settled
+  }
+
+  // The first read's whole poll was applied.
+  pub(crate) fn settle(self) -> FirstRead {
+    FirstRead { settled: true, ..self }
+  }
+
+  // One more project's read ended, whatever it found, a failure or no saga included.
+  pub(crate) fn landed(self) -> FirstRead {
+    FirstRead {
+      read: (self.read + 1).min(self.total),
+      ..self
+    }
+  }
+}
+
+// The centered text while no tab is drawn and the first read since the window opened has projects left, of `total`.
+pub(crate) fn reading_projects(read: usize, total: usize) -> Option<String> {
+  (read < total).then(|| format!("reading projects, {} of {} read", read, total))
+}
+
+// The tab bar's text while the first read since the window opened has projects left, of `total`.
+pub(crate) fn reading_more(read: usize, total: usize) -> Option<String> {
+  (read < total).then(|| format!("reading {} more projects", total - read))
+}
+
 // A project whose `saga list` failed shows that failure on each of its tabs, so stale progress never stays up.
 pub(crate) fn failed_views(tabs: &SagaTabs, project: &Path, problem: &View) -> Vec<(SagaTab, View)> {
   tabs.tabs.iter().filter(|tab| tab.project == project).map(|tab| (tab.clone(), problem.clone())).collect()
@@ -388,7 +449,19 @@ pub(crate) fn agent_read(run: Run, past: bool, project: &std::path::Path) -> Res
 pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<SagaTab, usize>) -> (Vec<Polled>, Vec<HeardPoll>) {
   let mut results = Vec::new();
   let mut heard = Vec::new();
-  for project in projects {
+  let read = |project: &Path| poll_project(sagas, project, selected);
+  let deliver = |_: &Path, (result, heard_project)| {
+    results.push(result);
+    heard.push(heard_project);
+  };
+  read_each(projects, read, deliver);
+  (results, heard)
+}
+
+// One project's poll, with every shown run's events read whole for the sounds.
+fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, usize>) -> (Polled, HeardPoll) {
+  let project = &project.to_path_buf();
+  {
     // A project holding nothing valid lists no sagas, so a tab it showed before closes rather than staying stale.
     let polled_list = socket::holds_current_saga(project).then(|| parse::output(parse::run(sagas, project, &[String::from("list")])));
     // A project holding no current saga lists none, which confirms its runs gone as a listing read whole does.
@@ -443,10 +516,8 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
       };
       views.push((saga, sign_off::previewed(saga_view, &preview), waiting));
     }
-    results.push((project.clone(), Ok(views)));
-    heard.push((project.clone(), listing_read.then_some(heard_runs)));
+    ((project.clone(), Ok(views)), (project.clone(), listing_read.then_some(heard_runs)))
   }
-  (results, heard)
 }
 
 // Each saga's inputs, by project and saga name, as its last `--inputs` read left them.
@@ -509,6 +580,16 @@ pub(crate) fn issue_reads(reading: &[PathBuf], last: &mut HashMap<PathBuf, u64>,
   due
 }
 
+// The open projects' cached polls, each agent read in them applied once, so a later replay never puts back a log a
+// newer read replaced.
+pub(crate) fn replayed(cache: &mut HashMap<PathBuf, (Polled, HeardPoll)>, open: &[PathBuf]) -> (Vec<Polled>, Vec<HeardPoll>) {
+  let results = open.iter().filter_map(|project| cache.get(project).cloned()).unzip();
+  for ((_, read), _) in cache.values_mut() {
+    forget_agent_reads(read);
+  }
+  results
+}
+
 // Clears every saga's agent read in a cached poll, leaving the rest of it to be replayed.
 pub(crate) fn forget_agent_reads(read: &mut Result<Vec<(Listed, View, SignOffs)>, View>) {
   for (_, _, sign_offs) in read.iter_mut().flatten() {
@@ -519,6 +600,75 @@ pub(crate) fn forget_agent_reads(read: &mut Result<Vec<(Listed, View, SignOffs)>
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_first_read_with_projects_left_names_how_many_are_read() {
+    assert_eq!(reading_projects(3, 14), Some(String::from("reading projects, 3 of 14 read")));
+  }
+
+  #[test]
+  fn a_first_read_with_every_project_read_shows_no_reading_text() {
+    assert_eq!(reading_projects(14, 14), None);
+  }
+
+  #[test]
+  fn the_tab_bar_names_the_projects_left_to_read() {
+    assert_eq!(reading_more(5, 14), Some(String::from("reading 9 more projects")));
+  }
+
+  #[test]
+  fn the_tab_bar_shows_nothing_once_every_project_is_read() {
+    assert_eq!(reading_more(14, 14), None);
+  }
+
+  #[test]
+  fn no_projects_to_read_shows_no_reading_text() {
+    assert_eq!((reading_projects(0, 0), reading_more(0, 0)), (None, None));
+  }
+
+  #[test]
+  fn a_first_read_with_projects_left_is_reading() {
+    assert!(FirstRead { read: 1, total: 3, settled: false }.reading());
+  }
+
+  #[test]
+  fn a_first_read_with_every_project_read_is_not_reading() {
+    assert!(!FirstRead { read: 3, total: 3, settled: false }.reading());
+  }
+
+  #[test]
+  fn a_project_landing_counts_one_more_read() {
+    assert_eq!(FirstRead { read: 2, total: 5, settled: false }.landed(), FirstRead { read: 3, total: 5, settled: false });
+  }
+
+  #[test]
+  fn a_landing_after_every_project_was_read_counts_no_further() {
+    assert_eq!(FirstRead { read: 5, total: 5, settled: false }.landed(), FirstRead { read: 5, total: 5, settled: false });
+  }
+
+  #[test]
+  fn a_read_after_the_first_one_ended_shows_no_reading_text() {
+    let done = FirstRead { read: 1, total: 2, settled: false }.landed().landed();
+
+    assert_eq!((reading_projects(done.read, done.total), reading_more(done.read, done.total)), (None, None));
+  }
+
+  #[test]
+  fn a_fast_project_is_delivered_before_a_slow_one_listed_first() {
+    let projects = [PathBuf::from("slow"), PathBuf::from("fast")];
+    let slow_done = std::sync::atomic::AtomicBool::new(false);
+    let read = |project: &Path| {
+      if project == Path::new("slow") {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        slow_done.store(true, std::sync::atomic::Ordering::SeqCst);
+      }
+    };
+    let mut delivered = Vec::new();
+
+    read_each(&projects, read, |project, _| delivered.push((project.to_path_buf(), slow_done.load(std::sync::atomic::Ordering::SeqCst))));
+
+    assert_eq!(delivered, [(PathBuf::from("fast"), false), (PathBuf::from("slow"), true)]);
+  }
 
   #[test]
   fn a_cached_poll_replays_no_agent_read() {
@@ -539,6 +689,41 @@ mod tests {
     forget_agent_reads(&mut read);
 
     assert!(read.unwrap().iter().all(|(_, _, sign_offs)| sign_offs.agent.is_none()));
+  }
+
+  #[test]
+  fn a_replayed_cache_gives_its_agent_read_once() {
+    let sign_offs = SignOffs {
+      agent: Some(Ok(AgentRead {
+        printed: String::from("old log"),
+        prepared: None,
+      })),
+      ..SignOffs::default()
+    };
+    let listed = Listed {
+      name: String::from("plan"),
+      lifecycle: Lifecycle::InProgress,
+      run: 1,
+    };
+    let project = PathBuf::from("/p");
+    let polled = (project.clone(), Ok(vec![(listed, View::NoSaga, sign_offs)]));
+    let mut cache = HashMap::from([(project.clone(), (polled, (project.clone(), None)))]);
+    let open = [project];
+
+    replayed(&mut cache, &open);
+    let (again, _) = replayed(&mut cache, &open);
+
+    assert!(again.into_iter().flat_map(|(_, read)| read.unwrap()).all(|(_, _, sign_offs)| sign_offs.agent.is_none()));
+  }
+
+  #[test]
+  fn a_first_read_with_every_project_landed_holds_sign_offs_until_it_settles() {
+    assert!(FirstRead { read: 3, total: 3, settled: false }.holds_sign_offs());
+  }
+
+  #[test]
+  fn a_settled_first_read_holds_no_sign_off() {
+    assert!(!FirstRead { read: 3, total: 3, settled: false }.settle().holds_sign_offs());
   }
 
   #[test]
