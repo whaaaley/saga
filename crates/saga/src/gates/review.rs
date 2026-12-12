@@ -4,7 +4,7 @@ use crate::format::saga::{Check, Saga};
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, RELEASED_THEN, REVIEW_TIMEOUT};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Applied, Unlocked};
-use crate::gates::{check, keys, outcome};
+use crate::gates::{check, keys, outcome, placeholders};
 use crate::output::{print, warn};
 use crate::progression::{holding, passing, progress};
 use crate::state::agents::Log;
@@ -562,18 +562,23 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
       return Err(anyhow::Error::msg(unreadable("saga.agent_review must name at least one command")));
     }
   }
-  for key in ["agent_review", "issues"] {
+  for (key, allowed) in [("agent_review", &["review_dir"][..]), ("issues", &[][..])] {
     for command in commands_of(tools.get(key)) {
-      if let Some(construct) = unpinnable(&command) {
-        return Err(anyhow::Error::msg(unreadable(&format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct))));
+      if let Some(refused) = refused_command(&command, key, allowed) {
+        return Err(anyhow::Error::msg(unreadable(&refused)));
       }
     }
+  }
+  if let Some(serde_json::Value::String(command)) = tools.get("agent_build")
+    && let Some(refused) = placeholders::unknown(command, "agent_build", &["build_dir"])
+  {
+    return Err(anyhow::Error::msg(unreadable(&refused)));
   }
   features::refuse_bad_agents(path, tools)?;
   for (name, setting) in tools.get("agents").and_then(serde_json::Value::as_object).into_iter().flatten() {
     for command in commands_of(Some(setting)) {
-      if let Some(construct) = unpinnable(&command) {
-        return Err(anyhow::Error::msg(unreadable(&format!("saga.agents.{} uses {}, which saga cannot read for the script it runs", name, construct))));
+      if let Some(refused) = refused_command(&command, &format!("agents.{}", name), &["review_dir", "build_dir"]) {
+        return Err(anyhow::Error::msg(unreadable(&refused)));
       }
     }
   }
@@ -960,7 +965,8 @@ type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 fn launch(reviewer: &str, session: &Path, token: &str, log: &Log) -> anyhow::Result<Launched> {
   use std::os::unix::process::CommandExt;
   let mut command = Command::new("sh");
-  command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", reviewer]).process_group(0);
+  let expanded = placeholders::expand(reviewer, "review_dir", session);
+  command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", expanded.as_str()]).process_group(0);
   command.env("SAGA_REVIEW_DIR", session).env("SAGA_RUN_TOKEN", token);
   let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
   let mut child = spawned.with_context(|| format!("could not start the reviewer `{}`", reviewer))?;
@@ -1002,6 +1008,28 @@ pub(crate) fn review_folder(name: &str) -> anyhow::Result<PathBuf> {
 fn create_folder(folder: &Path) -> anyhow::Result<PathBuf> {
   fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
   Ok(folder.to_path_buf())
+}
+
+// Why a pinned configured command is refused: a placeholder `allowed` does not hold, a placeholder where its script
+// stands, or a construct saga cannot read for the script it runs, its placeholders read as plain words.
+fn refused_command(command: &str, key: &str, allowed: &[&str]) -> Option<String> {
+  if let Some(refused) = placeholders::unknown(command, key, allowed) {
+    return Some(refused);
+  }
+  let neutral = placeholders::neutral(command);
+  for words in shell_parts(&neutral) {
+    let Some(first) = words.first() else { continue };
+    let name = Path::new(&first.text).file_name().and_then(|name| name.to_str()).unwrap_or(&first.text).to_string();
+    let script = match INTERPRETERS.contains(name.as_str()) {
+      true => words.iter().skip(1).find(|word| !word.text.starts_with('-')),
+      false => Some(first),
+    };
+    let placeholder = placeholders::names(command).into_iter().find(|name| script.is_some_and(|script| script.text == placeholders::word(name)));
+    if let Some(name) = placeholder {
+      return Some(format!("saga.{} runs {{{}}}, which saga cannot read for the script it runs", key, name));
+    }
+  }
+  unpinnable(&neutral).map(|construct| format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct))
 }
 
 // The first construct in a command that runs code the pin never reads, none when every part runs a project script, as its

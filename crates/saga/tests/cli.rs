@@ -6179,8 +6179,8 @@ mod other_tools {
   // command the user wrote, as its `$1`, and saga's own two executables, so any other program or argument no longer
   // matches.
   const SPAWNS: [&str; 6] = [
-    "  let mut command = Command::new(\"sh\");\n  command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\"\").as_str(), \"sh\", reviewer])",
-    "  let mut command = Command::new(\"sh\");\n  let build_dir = format!(\"{}/\", folder.display());\n  command.args([\"-c\", blocked.as_str(), \"sh\", builder])",
+    "  let mut command = Command::new(\"sh\");\n  let expanded = placeholders::expand(reviewer, \"review_dir\", session);\n  command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\"\").as_str(), \"sh\", expanded.as_str()])",
+    "  let mut command = Command::new(\"sh\");\n  let build_dir = format!(\"{}/\", folder.display());\n  let expanded = crate::gates::placeholders::expand(builder, \"build_dir\", std::path::Path::new(&build_dir));\n  command.args([\"-c\", blocked.as_str(), \"sh\", expanded.as_str()])",
     "  let mut command = Command::new(\"sh\");\n  command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\" < /dev/null\").as_str(), \"sh\", run])",
     "  let mut found = Vec::new();\n  if let Ok(executable) = std::env::current_exe() {\n    found.push(executable.with_file_name(\"saga-window\"));\n  }\n  found.push(PathBuf::from(\"saga-window\"));\n  for program in found {\n    if let Ok(status) = Command::new(program)",
     "    let Ok(program) = std::env::current_exe() else { return };\n    let _ = Command::new(program)",
@@ -6200,7 +6200,7 @@ mod other_tools {
       String::from("Command::new(\"curl\")"),
       String::from("let program = \"curl\";\nCommand::new(program)"),
       String::from("use std::process::Command as Run;"),
-      reviewer.replace("\"sh\", reviewer]", "\"sh\", \"curl\"]"),
+      reviewer.replace("\"sh\", expanded.as_str()]", "\"sh\", \"curl\"]"),
       builder.replace("blocked.as_str()", "\"curl x\""),
       check.replace("\"sh\", run]", "\"sh\", \"curl\"]"),
       window.replace("PathBuf::from(\"saga-window\")", "PathBuf::from(\"curl\")"),
@@ -17003,5 +17003,196 @@ mod named_agents {
     let run = project.saga(&["current"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
+  }
+}
+
+mod placeholders {
+  use super::*;
+
+  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
+
+  // A reviewer that notes its first argument in `.arg` and its session folder in `.dir`, then approves.
+  const NOTING: &str = "printf '%s' \"$1\" > .arg\nprintf '%s' \"$SAGA_REVIEW_DIR\" > .dir\nid=$(sed -n 's/^unlock id: //p')\necho \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\"\n";
+
+  fn configured(project: &Project, config: serde_json::Value) -> Run {
+    project.write("scripts/r", NOTING);
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/reviewed.toml", REVIEWED);
+    project.saga(&["start", "reviewed"])
+  }
+
+  #[test]
+  fn a_review_command_gets_its_own_folder_for_review_dir() {
+    let project = Project::new();
+    assert_eq!(configured(&project, serde_json::json!({ "saga": { "agent_review": "sh scripts/r {review_dir}" } })).code, 0);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(project.read(".arg"), project.read(".dir"));
+  }
+
+  #[test]
+  fn an_unknown_placeholder_exits_2_naming_the_ones_its_key_takes() {
+    let project = Project::new();
+
+    let run = configured(&project, serde_json::json!({ "saga": { "agent_review": "sh scripts/r {project}" } }));
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agent_review uses {project}, which is not review_dir"), "{}", run.text);
+  }
+
+  #[test]
+  fn the_run_token_is_never_a_placeholder() {
+    let project = Project::new();
+
+    let run = configured(&project, serde_json::json!({ "saga": { "agent_review": "sh scripts/r {run_token}" } }));
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agent_review uses {run_token}, which is not review_dir"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_issues_command_takes_no_placeholder() {
+    let project = Project::new();
+    project.write("scripts/issues", "true\n");
+
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r", "issues": "sh scripts/issues {review_dir}" } });
+    let run = configured(&project, config);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.issues uses {review_dir}, which is not nothing"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_named_agent_takes_either_folder_and_names_its_key() {
+    let project = Project::new();
+
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r", "agents": { "panel": ["sh scripts/r {state}"] } } });
+    let run = configured(&project, config);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agents.panel uses {state}, which is not review_dir or build_dir"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_placeholder_where_the_script_stands_exits_2() {
+    let project = Project::new();
+
+    let run = configured(&project, serde_json::json!({ "saga": { "agent_review": "sh {review_dir}" } }));
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agent_review runs {review_dir}, which saga cannot read for the script it runs"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_review_step_naming_an_agent_that_uses_build_dir_exits_2() {
+    let project = Project::new();
+    project.write("scripts/r", NOTING);
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r", "agents": { "local": "sh scripts/r {build_dir}" } } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/named.toml", "version = 1\nname = \"Named\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\nagent = \"local\"\n");
+
+    let run = project.saga(&["start", "named"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("names agent local, whose command uses {build_dir}, which an agent_review step does not give"), "{}", run.text);
+  }
+
+  #[test]
+  fn each_reviewer_of_a_list_gets_its_own_folder_for_review_dir() {
+    let project = Project::new();
+    for k in ["1", "2"] {
+      project.write(&format!("scripts/r{}", k), &NOTING.replace(".arg", &format!(".arg-{}", k)).replace(".dir", &format!(".dir-{}", k)));
+    }
+    let config = serde_json::json!({ "saga": { "agent_review": ["sh scripts/r1 {review_dir}", "sh scripts/r2 {review_dir}"]} });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/reviewed.toml", REVIEWED);
+    assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let folders = [project.read(".arg-1"), project.read(".arg-2")];
+    assert_eq!(folders, [project.read(".dir-1"), project.read(".dir-2")]);
+    assert_ne!(folders[0], folders[1]);
+  }
+
+  const BUILT: &str = "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Build it\"\ncheck = { gate = \"agent_build\", run = \"test -f built\" }\n";
+
+  #[test]
+  fn a_build_command_gets_its_own_folder_for_build_dir() {
+    let project = Project::new();
+    project.write("scripts/b", "cat > /dev/null\nprintf '%s' \"$1\" > .arg\nprintf '%s' \"$SAGA_BUILD_DIR\" > .dir\ntouch built\n");
+    project.write("scripts/r", NOTING);
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r", "agent_build": "sh scripts/b {build_dir}" } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/built.toml", BUILT);
+    assert_eq!(project.saga(&["start", "built"]).code, 0);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(project.read(".arg"), project.read(".dir"));
+  }
+
+  #[test]
+  fn a_build_command_takes_only_build_dir() {
+    let project = Project::new();
+    project.write("scripts/b", "true\n");
+
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r", "agent_build": "sh scripts/b {review_dir}" } });
+    let run = configured(&project, config);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga.agent_build uses {review_dir}, which is not build_dir"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_build_step_naming_an_agent_that_uses_review_dir_exits_2() {
+    let project = Project::new();
+    project.write("scripts/r", NOTING);
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r", "agents": { "local": "sh scripts/r {review_dir}" } } });
+    project.write("tools.config.json", &config.to_string());
+    project.write("sagas/built.toml", &BUILT.replace("test -f built\" }", "test -f built\" }\nagent = \"local\""));
+
+    let run = project.saga(&["start", "built"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("names agent local, whose command uses {review_dir}, which an agent_build step does not give"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_folder_holding_spaces_reaches_the_command_as_one_argument() {
+    let project = Project::new();
+    project.write("scripts/r", NOTING);
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/r {review_dir}" } }).to_string());
+    project.write("sagas/reviewed.toml", REVIEWED);
+    let spaced = project.root.join("state home");
+    let with = |args: &[&str]| Run::from(project.command(args).env("XDG_STATE_HOME", &spaced).output().unwrap());
+    let started = with(&["start", "reviewed"]);
+    assert_eq!(started.code, 0, "{}", started.text);
+    let spaced_requests = requests_under(&spaced.join("saga/unlock"));
+    let begin = spaced_requests.iter().find(|request| request.toml.contains("kind = \"begin\"")).expect("a begin request");
+    assert_eq!(with(&["decide", &begin.id, "accept", "--key", &begin.key]).code, 0);
+
+    let run = with(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.read(".arg").contains("state home"), "{}", project.read(".arg"));
+    assert_eq!(project.read(".arg"), project.read(".dir"));
+  }
+
+  #[test]
+  fn saga_issues_runs_a_config_whose_reviewer_holds_a_placeholder() {
+    let project = Project::new();
+    project.write("scripts/issues", "echo '{\"id\": \"a\", \"title\": \"One\", \"status\": \"open\"}'\n");
+    let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r {review_dir}", "issues": "sh scripts/issues" } });
+    assert_eq!(configured(&project, config).code, 0);
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("\"id\": \"a\"") || run.text.contains("\"id\":\"a\""), "{}", run.text);
   }
 }

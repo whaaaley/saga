@@ -68,6 +68,7 @@ mod gates {
   pub(crate) mod drop;
   pub(crate) mod keys;
   pub(crate) mod outcome;
+  pub(crate) mod placeholders;
   pub(crate) mod process;
   pub(crate) mod restore;
   pub(crate) mod review;

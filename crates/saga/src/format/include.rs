@@ -106,10 +106,17 @@ pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
       let Some(agent) = &named.agent else { continue };
       match agents.get(agent) {
         None => return Err(anyhow::anyhow!("step {} of {} names agent {}, which saga.agents in tools.config.json does not name", index + 1, path, agent)),
-        Some(true) if matches!(named.check, Check::Build { .. }) => {
+        Some((true, _)) if matches!(named.check, Check::Build { .. }) => {
           return Err(anyhow::anyhow!("step {} of {} names agent {}, a list, which only an agent_review step takes", index + 1, path, agent));
         }
         Some(_) => {}
+      }
+      let (gate, other) = match named.check {
+        Check::Build { .. } => ("agent_build", "review_dir"),
+        _ => ("agent_review", "build_dir"),
+      };
+      if agents.get(agent).is_some_and(|(_, names)| names.iter().any(|name| name == other)) {
+        return Err(anyhow::anyhow!("step {} of {} names agent {}, whose command uses {{{}}}, which an {} step does not give", index + 1, path, agent, other, gate));
       }
     }
   }
