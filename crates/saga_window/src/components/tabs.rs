@@ -91,6 +91,8 @@ pub struct TabBarInput {
   pub issues: Option<SidebarToggle>,
   // The sidebar toggle at the bar's right end, none while the shown saga's project turned the sidebar off.
   pub sidebar: Option<SidebarToggle>,
+  // The bar's text while the window's first read has projects left, none once every project is read.
+  pub reading: Option<String>,
 }
 
 pub type Toggled = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -118,6 +120,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     on_close,
     issues,
     sidebar,
+    reading,
   } = input;
   // Tabs share the window's width, each fading its text out at its edge, and once each is down to its controls the bar scrolls sideways.
   let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().h_full();
@@ -172,7 +175,14 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
   let row = div().flex().flex_none().w_full().items_center().gap_2().px_2().h(px(TOP_BAR_HEIGHT)).border_b_1().border_color(rgb(LINE));
   let issues = issues.map(|toggle| sidebar_toggle("issues-toggle", (ISSUES_OPEN_PATH, ISSUES_PATH), toggle));
   let sidebar = sidebar.map(|toggle| sidebar_toggle("sidebar-toggle", (SIDEBAR_OPEN_PATH, SIDEBAR_PATH), toggle));
-  row.children(issues).child(bar).children(sidebar).into_any_element()
+  let reading = reading.map(|text| {
+    let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
+    let icon = svg().path(SPINNER_PATH).size(px(12.)).text_color(rgb(MUTED)).with_transformation(turn);
+    let spinner = div().debug_selector(|| String::from("tab-bar-reading-spinner")).child(icon);
+    let label = div().debug_selector(|| String::from("tab-bar-reading")).flex_none().flex().items_center().gap_1();
+    label.text_xs().text_color(rgb(MUTED)).child(spinner).child(text)
+  });
+  row.children(issues).child(bar).children(reading).children(sidebar).into_any_element()
 }
 
 #[cfg(test)]
@@ -270,5 +280,44 @@ mod tests {
   #[test]
   fn a_belled_tab_pulses_again_once_its_ding_has_faded() {
     assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2, Some(DING_FADE))), Some(rgb(ATTENTION)));
+  }
+
+  // A view drawing the tab bar again each frame, the bar reading `reading`.
+  struct Bar(Option<String>);
+
+  impl gpui::Render for Bar {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+      let picked: Picked = Rc::new(|_, _, _| {});
+      let input = TabBarInput {
+        tabs: Vec::new(),
+        shown: 0,
+        on_show: picked.clone(),
+        on_close: picked,
+        issues: None,
+        sidebar: None,
+        reading: self.0.clone(),
+      };
+      tab_bar(input)
+    }
+  }
+
+  #[gpui::test]
+  fn the_bar_draws_its_reading_text_only_while_projects_are_left(cx: &mut gpui::TestAppContext) {
+    let (_, reading) = cx.add_window_view(|_, _| Bar(Some(String::from("reading 2 more projects"))));
+    reading.run_until_parked();
+    let shown = reading.debug_bounds("tab-bar-reading");
+    let (_, done) = cx.add_window_view(|_, _| Bar(None));
+    done.run_until_parked();
+
+    assert!(shown.is_some());
+    assert!(done.debug_bounds("tab-bar-reading").is_none());
+  }
+
+  #[gpui::test]
+  fn the_bar_draws_a_spinner_beside_its_reading_text(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Bar(Some(String::from("reading 2 more projects"))));
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("tab-bar-reading-spinner").is_some());
   }
 }

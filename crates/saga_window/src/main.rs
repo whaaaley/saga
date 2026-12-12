@@ -151,6 +151,8 @@ struct SagaWindow {
   states: HashMap<SagaTab, Project>,
   // What to show with no tab: no saga started, or a project whose `saga list` failed.
   empty: View,
+  // The first read since the window opened: the projects read so far and the projects it reads.
+  first_read: tabs::FirstRead,
   lazy: std::cell::RefCell<LazyList>,
   agent_pane: std::cell::RefCell<AgentPane>,
   // The earlier step each tab's sidebar shows the kept runs of, in place of the run in progress.
@@ -986,7 +988,8 @@ impl SagaWindow {
     let dialog_fading = self.dialog_shown.is_some_and(|at| at.elapsed() < animation::DIALOG_FADE);
     let ringing = self.tabs.tabs.iter().any(|tab| notices::rings(&self.notices, tab));
     let waiting = self.tabs.tabs.iter().any(|tab| self.states.get(tab).is_some_and(tabs::waits_on_user));
-    switching || fading || pulsing || dialog_fading || ringing || waiting || self.tabs.tabs.iter().any(running)
+    let loading = self.first_read.reading();
+    switching || fading || pulsing || dialog_fading || ringing || waiting || loading || self.tabs.tabs.iter().any(running)
   }
 
   fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1029,6 +1032,7 @@ impl SagaWindow {
       on_close,
       issues,
       sidebar,
+      reading: tabs::reading_more(self.first_read.read, self.first_read.total),
     })
   }
 
@@ -1370,7 +1374,12 @@ impl SagaWindow {
     };
     let (status, current, complete, held) = match view {
       View::NotFound => return message::centered(SEARCH_PATH, MUTED, "saga not found".into()),
-      View::NoSaga => return message::centered(SEARCH_PATH, MUTED, "no saga is started".into()),
+      View::NoSaga => {
+        if let Some(text) = tabs::reading_projects(self.first_read.read, self.first_read.total) {
+          return message::loading(text);
+        }
+        return message::centered(SEARCH_PATH, MUTED, String::from("no saga is started"));
+      }
       // Changed work that refuses every read shows its Accept under the refusal rather than in a band.
       View::Refused(reason) => {
         let Some(buttons) = buttons else { return message::refused(&reason) };
@@ -2109,6 +2118,10 @@ impl SagaWindow {
 
   // A sign-off new since the last read shows its tab and opens its dialog, unless a dialog is already open.
   fn open_new_sign_off(&mut self, cx: &mut Context<Self>) {
+    // Every sign-off the first read finds waits from before the window opened, so none opens until that read ends.
+    if self.first_read.holds_sign_offs() {
+      return;
+    }
     let (mut seen, opened) = sign_off::newly_waiting(self.waited.as_ref(), &self.waiting_now());
     if let Some(opened) = opened
       && self.signing.is_none()
@@ -2234,6 +2247,7 @@ fn main() {
           let mut woken = true;
           let mut issues_read: HashMap<PathBuf, u64> = HashMap::new();
           let mut discovering: HashSet<PathBuf> = HashSet::new();
+          let mut first = true;
           loop {
             let (asked, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
             let added = |window: &mut SagaWindow, _: &mut Context<SagaWindow>| {
@@ -2273,34 +2287,68 @@ fn main() {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
             let backlog_reads = tabs::issue_reads(&reading, &mut issues_read, now);
             let sagas = polled_sagas.clone();
-            let known = inputs.clone();
-            let ((fresh, found), (read_issues, read_features, read_auto)) = cx
+            if first {
+              let total = reading.len();
+              let _ = this.update(cx, |window, cx| {
+                window.first_read = tabs::FirstRead { read: 0, total, settled: false };
+                cx.notify();
+              });
+            }
+            // Each project is read on its own thread and lands here as its read ends, so its tabs draw at once rather
+            // than after the slowest project.
+            let (sent, landing) = std::sync::mpsc::channel();
+            let (each_sagas, each_reading, known) = (sagas.clone(), reading.clone(), inputs.clone());
+            cx.background_executor()
+              .spawn(async move {
+                let read = |project: &Path| tabs::poll_with_inputs(&each_sagas, &[project.to_path_buf()], known.clone(), &selected);
+                tabs::read_each(&each_reading, read, |_, polled| drop(sent.send(polled)));
+              })
+              .detach();
+            let landing = std::sync::Arc::new(std::sync::Mutex::new(landing));
+            let mut fresh = Vec::new();
+            loop {
+              let receiver = landing.clone();
+              let next = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| found.recv().ok()) }).await;
+              let Some((polled, found)) = next else { break };
+              for ((project, _), _) in &polled {
+                inputs.retain(|(owner, _), _| owner != project);
+                inputs.extend(found.iter().filter(|((owner, _), _)| owner == project).map(|(key, paths)| (key.clone(), paths.clone())));
+              }
+              for (project_poll, heard) in polled.clone() {
+                cache.insert(project_poll.0.clone(), (project_poll, heard));
+              }
+              let results = tabs::replayed(&mut cache, &open);
+              let open = open.clone();
+              let landed = move |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+                if first {
+                  window.first_read = window.first_read.landed();
+                }
+                window.polled(results, open, started, cx);
+              };
+              if this.update(cx, landed).is_err() {
+                return;
+              }
+              fresh.extend(polled);
+            }
+            first = false;
+            let (read_issues, read_features, read_auto) = cx
               .background_executor()
               .spawn(async move {
-                let polled = tabs::poll_with_inputs(&sagas, &reading, known, &selected);
                 let read_issues: Vec<(PathBuf, parse::Run)> = backlog_reads.iter().map(|project| (project.clone(), parse::run(&sagas, project, &[String::from("issues")]))).collect();
                 let features = [String::from("status"), String::from("--features")];
                 let read_features: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &features))).collect();
                 let auto = [String::from("status"), String::from("--auto-accept")];
                 let read_auto: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &auto))).collect();
-                (polled, (read_issues, read_features, read_auto))
+                (read_issues, read_features, read_auto)
               })
               .await;
-            inputs = found;
             if let Some(home) = socket::state_home() {
               for ((project, _), _) in &fresh {
                 let listed: Vec<PathBuf> = inputs.iter().filter(|((owner, _), _)| owner == project).flat_map(|(_, paths)| paths.clone()).collect();
                 let _ = watch_sets.send((project.clone(), watch::project_watches(&home, project, &listed)));
               }
             }
-            for (polled, heard) in fresh {
-              cache.insert(polled.0.clone(), (polled, heard));
-            }
-            let results: (Vec<Polled>, Vec<HeardPoll>) = open.iter().filter_map(|project| cache.get(project).cloned()).unzip();
-            // An agent read is applied once, so a later replay of the cache never puts back a log a newer read replaced.
-            for ((_, read), _) in cache.values_mut() {
-              tabs::forget_agent_reads(read);
-            }
+            let results = tabs::replayed(&mut cache, &open);
             let everything = open.clone();
             let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
               for (project, run) in read_issues {
@@ -2323,6 +2371,7 @@ fn main() {
               window.others = open.iter().map(|project| (project.clone(), socket::project_requests(project))).collect();
               window.auto_press(cx);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
+              window.first_read = window.first_read.settle();
               window.polled(results, open, started, cx);
               window.close_stale_dialog(cx);
               // Projects sent during the poll join before any restart, so the new build is given them too; a request
@@ -2376,6 +2425,7 @@ fn main() {
           },
           states: HashMap::new(),
           empty: View::NoSaga,
+          first_read: tabs::FirstRead { read: 0, total: 0, settled: false },
           lazy: std::cell::RefCell::new(LazyList::new(false)),
           agent_pane: std::cell::RefCell::new(AgentPane::new()),
           selected: HashMap::new(),
