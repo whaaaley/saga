@@ -32,8 +32,8 @@ pub(crate) fn failed_toast(label: &str, tool: &str, project: &Path, error: &str)
   Toast {
     kind: ToastKind::Failed,
     title: format!("{} failed", label),
-    // A tool's error already opens with its name, as saga's do, so the name is said once.
-    body: format!("{}, {}: {}", tool, tabs::tab_name(project), error.strip_prefix(&format!("{}: ", tool)).unwrap_or(error)),
+    // A tool's error opens with its name, as saga's do, which the toast leaves out with the rest of the tool's name.
+    body: format!("{}: {}", tabs::tab_name(project), error.strip_prefix(&format!("{}: ", tool)).unwrap_or(error)),
     about: None,
   }
 }
@@ -140,18 +140,18 @@ mod tests {
   }
 
   #[test]
-  fn a_failed_press_names_its_label_tool_project_and_error() {
+  fn a_failed_press_names_its_label_project_and_error_but_not_its_tool() {
     let toast = failed_toast("Drop", "saga", Path::new("/work/crush"), "no saga named crush-0-2 is started");
 
     assert_eq!(toast.title, "Drop failed");
-    assert_eq!(toast.body, "saga, crush: no saga named crush-0-2 is started");
+    assert_eq!(toast.body, "crush: no saga named crush-0-2 is started");
   }
 
   #[test]
-  fn a_failed_press_names_its_tool_once_when_the_error_opens_with_it() {
+  fn a_failed_press_drops_the_tool_name_its_error_opens_with() {
     let toast = failed_toast("Accept", "saga", Path::new("/work/saga"), "saga: request 7 is stale: the window shows the current one");
 
-    assert_eq!(toast.body, "saga, saga: request 7 is stale: the window shows the current one");
+    assert_eq!(toast.body, "saga: request 7 is stale: the window shows the current one");
   }
 
   #[test]
@@ -163,7 +163,7 @@ mod tests {
 
     let bodies: Vec<&str> = toasts.showing.iter().map(|(_, toast, _)| toast.body.as_str()).collect();
 
-    assert_eq!(bodies, vec!["saga, a: two", "saga, a: one"]);
+    assert_eq!(bodies, vec!["a: two", "a: one"]);
   }
 
   #[test]
@@ -176,7 +176,7 @@ mod tests {
     toasts.dismiss(id);
 
     let bodies: Vec<&str> = toasts.showing.iter().map(|(_, toast, _)| toast.body.as_str()).collect();
-    assert_eq!(bodies, vec!["saga, a: one"]);
+    assert_eq!(bodies, vec!["a: one"]);
   }
 
   #[test]

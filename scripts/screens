@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Screenshots saga-window opened on a saga tab with a row in view, in a headless sway of its own, pressing no key.
+# usage: scripts/screens <name> --tab <saga> --show <step|chapter:k|milestone:k>
+# The window prints `shown <row>` once the row sits in view, and the capture waits for that line, never a fixed sleep.
+set -euo pipefail
+
+usage="usage: scripts/screens <name> --tab <saga> --show <step|chapter:k|milestone:k>"
+if [ $# -ne 5 ] || [ "$2" != --tab ] || [ "$4" != --show ]; then
+  echo "$usage" >&2
+  exit 2
+fi
+name=$1 saga=$3 row=$5
+root=$(cd "$(dirname "$0")/.." && pwd)
+project=$(pwd)
+work=$(mktemp -d)
+# Sway's socket path must fit a Unix socket name, so the display lives in a short folder under the runtime one.
+display=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/saga-screens.XXXXXX")
+pids=()
+cleanup() {
+  for pid in "${pids[@]}"; do
+    kill "$pid" 2> /dev/null || true
+  done
+  wait 2> /dev/null || true
+  rm -rf "$work" "$display"
+}
+trap cleanup EXIT
+mkdir -p "$work/config"
+printf 'output HEADLESS-1 resolution %s\ndefault_border none\n' "${CAPTURE_SIZE:-1920x1200}" > "$work/sway.cfg"
+XDG_RUNTIME_DIR=$display WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c "$work/sway.cfg" > "$work/sway.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 30); do
+  [ -e "$display/wayland-1" ] && break
+  sleep 0.1
+done
+if [ ! -e "$display/wayland-1" ]; then
+  echo "the headless display never came up:" >&2
+  cat "$work/sway.log" >&2
+  exit 2
+fi
+export XDG_RUNTIME_DIR=$display WAYLAND_DISPLAY=wayland-1
+XDG_CONFIG_HOME=$work/config "$root/target/debug/saga-window" --tab "$saga" --show "$row" "$project" > "$work/window.out" 2> "$work/window.err" &
+window=$!
+pids+=("$window")
+waited=0
+until grep -qx "shown $row" "$work/window.out"; do
+  if ! kill -0 "$window" 2> /dev/null; then
+    cat "$work/window.err" >&2
+    exit 2
+  fi
+  if [ "$waited" -ge "$((${SCREENS_WAIT:-120} * 10))" ]; then
+    echo "the window never showed $row" >&2
+    exit 2
+  fi
+  sleep 0.1
+  waited=$((waited + 1))
+done
+mkdir -p "$project/.saga/screens"
+grim "$project/.saga/screens/$name.png"
+echo "shot .saga/screens/$name.png"

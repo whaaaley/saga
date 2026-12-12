@@ -559,7 +559,19 @@ fn saga_window_runs_the_window_beside_it_and_exits_as_it_does() {
   let ended = runtime.saga(&["window", "Cargo.toml"]);
 
   assert_eq!(ended.code, Some(2));
-  assert!(ended.stderr.contains("saga-window [<project>...]"));
+  assert!(ended.stderr.contains("usage: saga-window [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]"));
+}
+
+#[test]
+fn a_tab_no_project_lists_is_refused_before_the_window_opens() {
+  let runtime = Runtime::new("unlisted-tab");
+  let project = runtime.folder.join("project");
+  std::fs::create_dir_all(&project).unwrap();
+
+  let ended = runtime.window(&["--tab", "bogus", project.to_str().unwrap()]);
+
+  assert_eq!(ended.code, Some(2));
+  assert!(ended.stderr.contains("no started saga bogus"));
 }
 
 // How a run ended, its exit code, or none when it outlived its deadline and was killed, and its standard error.
