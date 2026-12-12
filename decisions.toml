@@ -48,6 +48,7 @@ id = "D-0003"
 title = "Agent text draws as printed"
 files = ["crates/saga_window/**", "Cargo.toml", "README.md"]
 supersedes = "D-0002"
+superseded_by = "D-0138"
 decided_by = "Dustin"
 date = 2026-12-10
 claims = [
@@ -1773,4 +1774,22 @@ A check is a command's exit status, a file's presence, a fresh write or its list
 The check kinds are this closed set, so a new kind is a decision of its own.
 A command or file check may name the folder it runs in, so a chapter checks another repository's files; the check line names that folder, so an observer sees where it ran.
 It rejects a cd inside run, which leaves file checks no way to reach another repository.
+'''
+
+[[decision]]
+id = "D-0138"
+title = "Agent text draws as printed, while a Markdown file's diff colors as code"
+files = ["crates/saga_window/**", "Cargo.toml", "README.md"]
+supersedes = "D-0003"
+decided_by = "Dustin"
+date = 2026-12-12
+claims = [
+  { op = "not matches", value = "(?i)pulldown|comrak|render_?markdown|markdown_?to_|parse_?markdown" },
+  { op = "not matches", value = "CODE_RATIO" },
+]
+body = '''
+The window draws the agent's text and the band's lines as the plain lines they are, in mono, with no inline styles, headings, lists or code boxes, since parsing every line as rich text slowed the window and misdrew free-form output.
+A diff of a `.md` file colors its code tokens through the Markdown tree-sitter grammar as any other language's diff does, since that colors characters without restyling or reflowing them.
+It replaces D-0003, whose ban on the bare word markdown also forbade naming that grammar; the ban now names the rich-text renderers and calls instead.
+Rich rendering of the agent's text may return later only behind a feature flag, once its design is settled.
 '''

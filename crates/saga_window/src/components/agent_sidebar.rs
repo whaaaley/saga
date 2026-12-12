@@ -18,6 +18,7 @@ use crate::list_rows;
 use crate::parse;
 use crate::style::{AMBER, BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
+use std::path::Path;
 use std::rc::Rc;
 
 // The space a round's row keeps below it, before whatever the round printed first.
@@ -205,8 +206,8 @@ fn verdict_view(verdict: &Verdict) -> Option<AnyElement> {
 }
 
 // The agent's own lines, a diff among them drawn as a diff block and every other line exactly as printed.
-fn agent_text(text: Vec<String>, into: &mut Log) {
-  for piece in diff::split(&text) {
+fn agent_text(text: Vec<String>, into: &mut Log, project: &Path) {
+  for piece in diff::split(&text, project) {
     match piece {
       Piece::Diff(rows) => into.push(Entry::Diff(rows)),
       Piece::Prose(prose) => {
@@ -220,7 +221,7 @@ fn agent_text(text: Vec<String>, into: &mut Log) {
 }
 
 // One round as the sidebar draws it.
-fn round_view(round: Round, into: &mut Log) {
+fn round_view(round: Round, into: &mut Log, project: &Path) {
   if !agent_output::joined(&round) {
     into.round(&round);
   }
@@ -230,7 +231,7 @@ fn round_view(round: Round, into: &mut Log) {
       Item::Agent(line) => text.push(line.clone()),
       // A check's command takes the band alone and what it printed follows on the sidebar's own background.
       Item::Commands(commands) if round.agent.as_deref() == Some("check") => {
-        agent_text(std::mem::take(&mut text), into);
+        agent_text(std::mem::take(&mut text), into, project);
         for command in commands {
           let (run, printed) = command.lines.split_at(command.lines.len().min(1));
           let shown = Command {
@@ -243,22 +244,22 @@ fn round_view(round: Round, into: &mut Log) {
         }
       }
       Item::Commands(commands) => {
-        agent_text(std::mem::take(&mut text), into);
+        agent_text(std::mem::take(&mut text), into, project);
         into.push(Entry::Commands(commands.clone()));
       }
     }
   }
-  agent_text(text, into);
+  agent_text(text, into, project);
   if round.ended.is_some() {
     into.push(Entry::Result(round));
   }
 }
 
 // The log's lines as the entries the sidebar draws.
-pub(crate) fn entries(lines: &[String]) -> Vec<Entry> {
+pub(crate) fn entries(lines: &[String], project: &Path) -> Vec<Entry> {
   let mut log = Log::default();
   for round in agent_output::rounds(lines) {
-    round_view(round, &mut log);
+    round_view(round, &mut log, project);
   }
   log.entries
 }
@@ -278,9 +279,9 @@ impl Prepared {
 }
 
 // The run a read printed, with its entries, as the live run, or as an earlier step's run when `past`.
-pub(crate) fn prepare(printed: &str, past: bool) -> Option<Prepared> {
+pub(crate) fn prepare(printed: &str, past: bool, project: &Path) -> Option<Prepared> {
   let run = agent_output::parse(printed)?;
-  let entries = if past { run_entries(&run) } else { self::entries(&run.lines) };
+  let entries = if past { run_entries(&run, project) } else { self::entries(&run.lines, project) };
   Some(Prepared::new(run, entries))
 }
 
@@ -288,11 +289,11 @@ pub(crate) fn prepare(printed: &str, past: bool) -> Option<Prepared> {
 pub(crate) const PAST_RUN_OPACITY: f32 = 0.45;
 
 // One earlier step's run as the entries it draws, dimmed, each round naming its step on its row.
-fn run_entries(run: &AgentRun) -> Vec<Entry> {
+fn run_entries(run: &AgentRun, project: &Path) -> Vec<Entry> {
   let mut log = Log::default();
   for mut round in agent_output::rounds(&run.lines) {
     round.step = Some(run.step);
-    round_view(round, &mut log);
+    round_view(round, &mut log, project);
   }
   log.entries.into_iter().map(|entry| Entry::Faded(Box::new(entry))).collect()
 }
@@ -316,8 +317,8 @@ fn stacked(past: &[&Prepared]) -> Vec<Entry> {
 
 // The earlier steps' runs as the log's first entries, oldest first, dimmed, each round naming its step on its row.
 #[cfg(test)]
-pub(crate) fn past_entries(past: &[AgentRun]) -> Vec<Entry> {
-  let prepared: Vec<Prepared> = past.iter().map(|run| Prepared::new(run.clone(), run_entries(run))).collect();
+pub(crate) fn past_entries(past: &[AgentRun], project: &Path) -> Vec<Entry> {
+  let prepared: Vec<Prepared> = past.iter().map(|run| Prepared::new(run.clone(), run_entries(run, project))).collect();
   stacked(&prepared.iter().collect::<Vec<_>>())
 }
 
@@ -493,7 +494,7 @@ mod tests {
   fn an_earlier_step_s_round_names_its_step_on_its_own_row_with_no_line_above() {
     let past = agent_output::parse("check step 4: Check\nended 1 2 check passed\nrun: started 1 check\nrun: ended 2 check passed\n").unwrap();
 
-    let entries = past_entries(&[past]);
+    let entries = past_entries(&[past], Path::new(""));
 
     let Entry::Faded(first) = &entries[0] else { panic!("an earlier run's entries are dimmed") };
     let Entry::Round(round, _) = first.as_ref() else { panic!("the run opens with its round's row") };
@@ -504,7 +505,7 @@ mod tests {
   fn an_earlier_step_s_list_review_round_names_its_step_then_its_reviewers() {
     let log = "reviewer 2 step 4: Review\nended 1 3 approved\nrun: started 1 reviewer 1 codex\nrun: ended 2 approved\nrun: started 1 reviewer 2 agy\nrun: ended 3 approved\n";
 
-    let entries = past_entries(&[agent_output::parse(log).unwrap()]);
+    let entries = past_entries(&[agent_output::parse(log).unwrap()], Path::new(""));
 
     let Entry::Faded(first) = &entries[0] else { panic!("an earlier run's entries are dimmed") };
     let Entry::Round(round, _) = first.as_ref() else { panic!("the run opens with its round's row") };
@@ -515,7 +516,7 @@ mod tests {
   fn a_later_step_s_run_opens_with_the_gap_a_later_round_takes() {
     let run = |step: usize| agent_output::parse(&format!("check step {step}: Check\nended 1 2 check passed\nrun: started 1 check\nrun: ended 2 check passed\n")).unwrap();
 
-    let entries = past_entries(&[run(4), run(5)]);
+    let entries = past_entries(&[run(4), run(5)], Path::new(""));
 
     let faded = entries.iter().filter_map(|entry| if let Entry::Faded(inner) = entry { Some(inner.as_ref()) } else { None });
     let spaced: Vec<bool> = faded.filter_map(|entry| if let Entry::Round(_, spaced) = entry { Some(*spaced) } else { None }).collect();
@@ -585,7 +586,7 @@ mod tests {
   fn text_right_under_a_round_takes_no_top_padding_since_the_round_s_foot_spaces_it() {
     let lines: Vec<String> = ["reviewer step 3: Review", "run: started 1 reviewer", "first", "second"].map(String::from).to_vec();
 
-    let found = entries(&lines);
+    let found = entries(&lines, Path::new(""));
 
     let text: Vec<(bool, bool)> = found
       .iter()
@@ -614,7 +615,7 @@ mod tests {
     log.sync(&[], Some(&live(&more)));
 
     assert!(Rc::ptr_eq(&first, &same));
-    assert_eq!(*changed, entries(&more));
+    assert_eq!(*changed, entries(&more, Path::new("")));
     assert!(Rc::ptr_eq(&changed, &log.entries));
   }
 
@@ -780,7 +781,7 @@ mod tests {
     .map(String::from)
     .to_vec();
 
-    let found = entries(&log);
+    let found = entries(&log, Path::new(""));
     let command = found.iter().find_map(|entry| match entry {
       Entry::Commands(commands) => commands.first().map(|command| !command.spans.is_empty()),
       _ => None,
@@ -809,12 +810,12 @@ mod tests {
       lines: lines.to_vec(),
       printed: String::new(),
     };
-    Prepared::new(run, entries(lines))
+    Prepared::new(run, entries(lines, Path::new("")))
   }
 
   // An earlier step's run prepared as a read of it prepares it.
   fn earlier(run: AgentRun) -> Prepared {
-    let drawn = run_entries(&run);
+    let drawn = run_entries(&run, Path::new(""));
     Prepared::new(run, drawn)
   }
 
@@ -822,8 +823,8 @@ mod tests {
   fn a_prepared_live_run_holds_the_entries_its_lines_draw() {
     let printed = "builder step 3: Build\nrunning 1\nrun: started 1 builder\nEdit src/a.rs\n@@ -1 +1 @@\n+let x = 2;\n";
 
-    let prepared = prepare(printed, false).map(|run| (run.run.step, run.entries.as_ref().clone()));
-    let expected = agent_output::parse(printed).map(|run| (run.step, entries(&run.lines)));
+    let prepared = prepare(printed, false, Path::new("")).map(|run| (run.run.step, run.entries.as_ref().clone()));
+    let expected = agent_output::parse(printed).map(|run| (run.step, entries(&run.lines, Path::new(""))));
 
     assert_eq!(prepared, expected);
   }
@@ -832,8 +833,8 @@ mod tests {
   fn a_prepared_past_run_holds_the_faded_entries_it_draws_above_the_live_run() {
     let printed = "check step 4: Check\nended 1 2 check passed\nrun: started 1 check\nrun: ended 2 check passed\n";
 
-    let prepared = prepare(printed, true).map(|run| run.entries.as_ref().clone());
-    let expected = agent_output::parse(printed).map(|run| past_entries(&[run]));
+    let prepared = prepare(printed, true, Path::new("")).map(|run| run.entries.as_ref().clone());
+    let expected = agent_output::parse(printed).map(|run| past_entries(&[run], Path::new("")));
 
     assert_eq!(prepared, expected);
   }

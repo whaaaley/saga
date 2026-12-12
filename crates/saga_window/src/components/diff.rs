@@ -33,11 +33,11 @@ pub const REMOVED: u32 = 0xf2555a;
 const TINT_ALPHA: u32 = 0x14;
 
 // The agent's lines split into prose and diffs, in order.
-pub fn split(lines: &[String]) -> Vec<Piece> {
+pub fn split(lines: &[String], project: &std::path::Path) -> Vec<Piece> {
   let mut pieces = Vec::new();
   let mut prose: Vec<String> = Vec::new();
   let mut at = 0;
-  let highlighted = super::highlight::log_spans(lines);
+  let highlighted = super::highlight::log_spans(lines, project);
   while at < lines.len() {
     let start = headers_end(lines, at).unwrap_or(at);
     match hunks(lines, start, &highlighted) {
