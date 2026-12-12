@@ -11,22 +11,20 @@ We name this repository's two scripts in `tools.config.json`, Codex reviewing an
 ```json
 {
   "saga": {
-    "agent_review": "sh scripts/review --agent codex",
-    "agent_build": "sh scripts/build --agent claude"
+    "agent_review": "sh scripts/review <session id>",
+    "agent_build": "sh scripts/build <session id>"
   }
 }
 ```
 
-Each script keeps its agent's session in `SAGA_REVIEW_DIR` or `SAGA_BUILD_DIR`, so each run reads the ones before it, and runs `saga verify-run` first, so an agent started by hand is refused.
+Each script resumes the Codex session id the tools config passes it, and runs `saga verify-run` first, so an agent started by hand is refused.
 
-What each agent CLI enforces on its own differs:
+What Codex enforces on its own:
 
-- Claude Code refuses a tool outside the list `scripts/build` passes before it runs, so it edits only each crate's `src/` and `tests/` and `README.md`.
 - Codex in its `workspace-write` sandbox can write anywhere in the project, and in `read-only` it writes nothing.
-- Antigravity limits no paths or commands before acting.
 
-Checked by running it with Claude Code 2.1.340 and codex-cli 0.156.1.
-Unverified: Antigravity's limits, which we have not run under saga.
+Checked by running it with codex-cli 0.156.1.
+Unverified: whether Codex keeps a resumed session's sandbox when the session started under another.
 
 ## bubblewrap around every agent
 
@@ -34,7 +32,7 @@ bubblewrap (`bwrap`) runs a program in its own view of the file system, which th
 It needs no root, only unprivileged user namespaces, which Debian enables by default.
 
 We wrap only the agent, never the whole script, since `scripts/review` settles the verdict with `saga unlock`, which must write saga's state outside the sandbox.
-In the project's own copy of each script we define a `jail` function and put it in front of each agent command, as `jail claude -p --resume "$id" "$@" <"$brief"`, leaving `saga verify-run` and `saga unlock` outside it.
+In the project's own copy of each script we define a `jail` function and put it in front of each agent command, as `exec jail codex exec resume "$1" -c 'sandbox_mode="read-only"' -`, leaving `saga verify-run` and `saga unlock` outside it.
 
 The builder's copy lets the agent write only the folders it works in, its session folder and the agent's own state folder, where its login and sessions live:
 
