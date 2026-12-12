@@ -175,16 +175,21 @@ pub(crate) fn list() -> crate::Outcome {
   Ok(0)
 }
 
-// Each name `saga.agents` gives an agent, with whether it names a list, so a saga file naming an agent reads against the
-// config; any other fault in the config is left to the command that reads it, as for kinds.
-pub(crate) fn agents() -> anyhow::Result<std::collections::HashMap<String, bool>> {
+// Each name `saga.agents` gives an agent, with whether it names a list and the placeholders its commands hold, so a saga
+// file naming an agent reads against the config; any other fault in the config is left to the command that reads it.
+pub(crate) fn agents() -> anyhow::Result<std::collections::HashMap<String, (bool, Vec<String>)>> {
   let path = Path::new("tools.config.json");
   let text = std::fs::read_to_string(path).unwrap_or_default();
   let config: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
   let Some(tools) = config.get("saga").and_then(serde_json::Value::as_object) else { return Ok(Default::default()) };
   refuse_bad_agents(path, tools)?;
   let Some(agents) = tools.get("agents").and_then(serde_json::Value::as_object) else { return Ok(Default::default()) };
-  Ok(agents.iter().map(|(name, value)| (name.clone(), value.is_array())).collect())
+  let commands = |value: &serde_json::Value| match value {
+    serde_json::Value::Array(listed) => listed.iter().filter_map(serde_json::Value::as_str).map(String::from).collect(),
+    other => other.as_str().map(String::from).into_iter().collect::<Vec<_>>(),
+  };
+  let held = |value: &serde_json::Value| commands(value).iter().flat_map(|command| crate::gates::placeholders::names(command)).collect();
+  Ok(agents.iter().map(|(name, value)| (name.clone(), (value.is_array(), held(value)))).collect())
 }
 
 // Refuses a `saga.agents` that is not an object, a name of anything but lowercase letters, digits and dashes, or a value

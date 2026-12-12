@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Layout {
   pub(crate) order: Vec<SagaTab>,
   pub(crate) closed: Vec<(SagaTab, u64)>,
+  // Every other key of window.toml, such as `sound_command`, written back as it was read.
+  pub(crate) rest: toml::Table,
 }
 
 pub(crate) fn layout_path(config_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
@@ -31,21 +33,15 @@ pub(crate) struct SavedClosed {
   pub(crate) run: u64,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SavedLayout {
-  #[serde(default)]
-  pub(crate) order: Vec<SavedTab>,
-  #[serde(default)]
-  pub(crate) closed: Vec<SavedClosed>,
-}
-
 // An unreadable layout reads as the default, since a lost tab order costs nothing the window cannot rebuild.
 pub(crate) fn parse_layout(text: &str) -> Option<Layout> {
-  let saved = toml::from_str::<SavedLayout>(text).ok()?;
+  let mut rest = toml::from_str::<toml::Table>(text).ok()?;
+  let order: Vec<SavedTab> = rest.remove("order").map_or(Ok(Vec::new()), toml::Value::try_into).ok()?;
+  let closed: Vec<SavedClosed> = rest.remove("closed").map_or(Ok(Vec::new()), toml::Value::try_into).ok()?;
   Some(Layout {
-    order: saved.order.into_iter().map(|tab| SagaTab { project: tab.project, saga: tab.saga }).collect(),
-    closed: saved.closed.into_iter().map(|tab| (SagaTab { project: tab.project, saga: tab.saga }, tab.run)).collect(),
+    order: order.into_iter().map(|tab| SagaTab { project: tab.project, saga: tab.saga }).collect(),
+    closed: closed.into_iter().map(|tab| (SagaTab { project: tab.project, saga: tab.saga }, tab.run)).collect(),
+    rest,
   })
 }
 
@@ -69,10 +65,20 @@ pub(crate) fn saved_closed(tab: &SagaTab, run: u64) -> SavedClosed {
   SavedClosed { project, saga, run }
 }
 
+// The file a layout writes, every key it does not own written back beside its tabs.
+#[derive(Serialize)]
+struct SavedLayout<'a> {
+  order: Vec<SavedTab>,
+  closed: Vec<SavedClosed>,
+  #[serde(flatten)]
+  rest: &'a toml::Table,
+}
+
 pub(crate) fn layout_text(layout: &Layout) -> String {
   let saved = SavedLayout {
     order: layout.order.iter().map(saved_tab).collect(),
     closed: layout.closed.iter().map(|(tab, run)| saved_closed(tab, *run)).collect(),
+    rest: &layout.rest,
   };
   toml::to_string(&saved).unwrap_or_default()
 }
@@ -141,6 +147,35 @@ mod tests {
   use crate::fixtures::LAYOUT_TOML;
 
   #[test]
+  fn a_saved_layout_keeps_the_sound_command_beside_it() {
+    let text = "sound_command = [\"aplay\", \"-q\"]\norder = []\n";
+
+    let rewritten = parse_layout(text).map(|layout| layout_text(&layout));
+
+    assert!(rewritten.is_some_and(|saved| saved.contains("sound_command = [\"aplay\", \"-q\"]")));
+  }
+
+  #[test]
+  fn a_window_toml_holding_a_sound_command_loads_its_tabs_and_keeps_the_key_when_saved() {
+    let text = "sound_command = [\"paplay\"]\n\n[[order]]\nproject = \"/p\"\nsaga = \"one\"\n";
+
+    let loaded = loaded_layout(Ok(String::from(text)));
+    let saved = loaded.as_ref().map(layout_text);
+
+    assert_eq!(loaded.map(|layout| layout.order.len()), Some(1));
+    assert!(saved.is_some_and(|saved| saved.contains("sound_command = [\"paplay\"]") && saved.contains("saga = \"one\"")));
+  }
+
+  #[test]
+  fn a_saved_layout_keeps_every_key_it_does_not_write() {
+    let text = "theme = \"dark\"\norder = []\n";
+
+    let rewritten = parse_layout(text).map(|layout| layout_text(&layout));
+
+    assert!(rewritten.is_some_and(|saved| saved.contains("theme = \"dark\"")));
+  }
+
+  #[test]
   fn the_last_event_is_the_historys_last_line_with_its_time() {
     let history = "7 1 100 Chapter 1 passed: Write it\n7 2 200 Saga complete\n";
 
@@ -167,6 +202,7 @@ mod tests {
     let layout = super::Layout {
       order: vec![fixtures::tab("/a b", "plan"), fixtures::tab("/q\"uote", "build")],
       closed: vec![(fixtures::tab("/a b", "old"), 42)],
+      ..super::Layout::default()
     };
 
     assert_eq!(parse_layout(&layout_text(&layout)), Some(layout));
@@ -177,6 +213,7 @@ mod tests {
     let expected = super::Layout {
       order: vec![fixtures::tab("/a b", "plan"), fixtures::tab("/q\"uote", "build")],
       closed: vec![(fixtures::tab("/a b", "old"), 42)],
+      ..super::Layout::default()
     };
 
     assert_eq!(parse_layout(LAYOUT_TOML), Some(expected));
@@ -254,7 +291,11 @@ mod tests {
     let known = merged_order(&saved, &polled);
 
     let saved = merged_order(&known, &[fixtures::tab("/b", "b"), fixtures::tab("/a", "a")]);
-    let written = layout_text(&super::Layout { order: saved.clone(), closed: Vec::new() });
+    let reordered = super::Layout {
+      order: saved.clone(),
+      ..super::Layout::default()
+    };
+    let written = layout_text(&reordered);
     let Some(reloaded) = parse_layout(&written) else { panic!("the layout does not parse") };
 
     assert_eq!(ordered(&saved, vec![fixtures::tab("/a", "a"), fixtures::tab("/b", "b")]), vec![fixtures::tab("/b", "b"), fixtures::tab("/a", "a")]);

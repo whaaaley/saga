@@ -164,7 +164,8 @@ fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) 
   let token = keys::fresh_id()?;
   let mut command = Command::new("sh");
   let build_dir = format!("{}/", folder.display());
-  command.args(["-c", blocked.as_str(), "sh", builder]).env("SAGA_BUILD_DIR", build_dir).env("SAGA_RUN_TOKEN", &token).process_group(0);
+  let expanded = crate::gates::placeholders::expand(builder, "build_dir", std::path::Path::new(&build_dir));
+  command.args(["-c", blocked.as_str(), "sh", expanded.as_str()]).env("SAGA_BUILD_DIR", build_dir).env("SAGA_RUN_TOKEN", &token).process_group(0);
   command.stdin(Stdio::piped());
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
   let mut child = command.spawn().with_context(|| format!("could not start the builder `{}`", builder))?;

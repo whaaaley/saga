@@ -1793,3 +1793,18 @@ A diff of a `.md` file colors its code tokens through the Markdown tree-sitter g
 It replaces D-0003, whose ban on the bare word markdown also forbade naming that grammar; the ban now names the rich-text renderers and calls instead.
 Rich rendering of the agent's text may return later only behind a feature flag, once its design is settled.
 '''
+
+[[decision]]
+id = "D-0139"
+title = "The sound player is a per-user setting"
+files = ["README.md"]
+decided_by = "Dustin"
+date = 2026-12-12
+claims = [
+  { op = "contains", value = "per-user `sound_command`" },
+]
+body = '''
+The window reads its sound player from the per-user window.toml beside its saved tabs, since which player a machine has is the user's, not the project's.
+It rejects a saga-window.sound_command in tools.config.json, which would make every clone of a project use one machine's player.
+D-0127 stands for every project setting of the window.
+'''

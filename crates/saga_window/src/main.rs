@@ -143,6 +143,8 @@ struct SagaWindow {
   // Where the tab order and closed tabs are saved, none with no config folder, and what was saved there.
   layout_file: Option<PathBuf>,
   layout: Layout,
+  // The sound player window.toml named as the window opened.
+  player: Vec<String>,
   // Each listed saga's run, so a tab closed now is saved with the run it closed.
   runs: HashMap<SagaTab, u64>,
   tabs: SagaTabs,
@@ -1979,7 +1981,8 @@ impl SagaWindow {
     }
     self.pulses.retain(|_, at| at.elapsed() < animation::DING_FADE);
     if let Some(ding) = noticed.ding {
-      sound::play(ding);
+      let player = self.player.clone();
+      std::thread::spawn(move || sound::played_through(&player, ding));
     }
 
     self.busy = sign_off::released(&self.busy, started);
@@ -2175,6 +2178,11 @@ fn main() {
   if let Some(listener) = listener {
     std::thread::spawn(move || socket::receive(listener, requests));
   }
+  // Read once as the window opens, so a changed sound_command plays from the next start.
+  let (player, warning) = sound::configured_player(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
+  if let Some(line) = warning {
+    eprintln!("{}", line);
+  }
   let layout_file = layout::layout_path(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
   let (layout_file, layout) = match layout_file {
     Some(path) => match layout::loaded_layout(fs::read_to_string(&path)) {
@@ -2359,6 +2367,7 @@ fn main() {
           watching: Vec::new(),
           layout_file: layout_file.clone(),
           layout: layout.clone(),
+          player: player.clone(),
           runs: HashMap::new(),
           tabs: SagaTabs {
             tabs: Vec::new(),
