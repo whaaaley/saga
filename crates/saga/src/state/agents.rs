@@ -37,11 +37,22 @@ fn tokens_path(name: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(format!("{}.tokens", name))
 }
 
-// The two counts of a line reading exactly `tokens: <new> <cached>`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokenLine {
+  tokens: Counts,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Counts {
+  new: u64,
+  cached: u64,
+}
+
+// The two counts of a line holding exactly the JSON object `{"tokens": {"new": <new>, "cached": <cached>}}`.
 pub(crate) fn token_line(text: &str) -> Option<(u64, u64)> {
-  let (new, cached) = text.strip_prefix("tokens: ")?.split_once(' ')?;
-  let count = |part: &str| if !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()) { part.parse::<u64>().ok() } else { None };
-  Some((count(new)?, count(cached)?))
+  serde_json::from_str::<TokenLine>(text).ok().map(|line| (line.tokens.new, line.tokens.cached))
 }
 
 // One round's token count: its step's entry, the step's place in that entry, the round, then its new and its cached
@@ -142,7 +153,7 @@ pub(crate) struct Log {
   file: Arc<Mutex<Option<fs::File>>>,
   mask: Option<String>,
   warned: Arc<AtomicBool>,
-  // The saga and step a `tokens:` line counts toward, the lock keeping its stdout and stderr readers from racing.
+  // The saga and step a tokens line counts toward, the lock keeping its stdout and stderr readers from racing.
   counted: Option<(String, (String, usize), usize)>,
   counting: Arc<Mutex<()>>,
   // Where the run's step keeps its runs once it ends, none for a run with no step place.
@@ -210,7 +221,7 @@ impl Log {
       }
     };
     let mut log = Log::over(log_path(name), Some(run_path(name)), file, mask);
-    // Each `tokens:` line the run prints counts toward `round` of the step at `place`, its entry and place in that entry.
+    // Each tokens JSON line the run prints counts toward `round` of the step at `place`, its entry and place in that entry.
     log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
     log.counted = place.map(|place| (String::from(name), place, round));
     log.started = Some(started);

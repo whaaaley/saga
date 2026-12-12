@@ -262,15 +262,22 @@ fn finding(text: &str) -> Finding {
   Finding { place: None, text: String::from(text) }
 }
 
-// The two counts of a `tokens: <new> <cached>` line.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokenLine {
+  tokens: Counts,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Counts {
+  new: u64,
+  cached: u64,
+}
+
+// The two counts of a line holding exactly the JSON object `{"tokens": {"new": <new>, "cached": <cached>}}`.
 fn tokens(line: &str) -> Option<(u64, u64)> {
-  let (new, cached) = line.strip_prefix("tokens: ")?.split_once(' ')?;
-  // Only whole numbers in plain digits count, as saga's own accounting reads them, so `+1` stays the agent's text.
-  let digits = |count: &str| !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit());
-  if !digits(new) || !digits(cached) {
-    return None;
-  }
-  Some((new.parse().ok()?, cached.parse().ok()?))
+  serde_json::from_str::<TokenLine>(line).ok().map(|line| (line.tokens.new, line.tokens.cached))
 }
 
 // The local time of day of an epoch milliseconds, as `14:02`.

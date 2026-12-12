@@ -12064,10 +12064,10 @@ mod token_counts {
   #[test]
   fn each_round_of_a_step_keeps_its_own_tokens() {
     let project = reviewing();
-    project.write(".during", "echo 'tokens: 1000 20000'; echo 'tokens: 500 0'");
+    project.write(".during", r#"echo '{"tokens": {"new": 1000, "cached": 20000}}'; echo '{"tokens": {"new": 500, "cached": 0}}'"#);
     project.review("reject\n1. a.rs:1 is wrong");
     project.saga(&["resolve", "1"]);
-    project.write(".during", "echo 'tokens: 2500 80000'");
+    project.write(".during", r#"echo '{"tokens": {"new": 2500, "cached": 80000}}'"#);
 
     project.review("approve");
 
@@ -12078,7 +12078,7 @@ mod token_counts {
   #[test]
   fn a_follow_up_adds_its_tokens_to_the_round_it_follows() {
     let project = reviewing();
-    let script = "if [ -e brief.txt ]; then cat > followup.txt; echo 'tokens: 5 50'; id=$(sed -n 's/^unlock id: //p' followup.txt); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; else cat > brief.txt; echo 'tokens: 10 100'; echo thinking; fi\n";
+    let script = "if [ -e brief.txt ]; then cat > followup.txt; echo '{\"tokens\": {\"new\": 5, \"cached\": 50}}'; id=$(sed -n 's/^unlock id: //p' followup.txt); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; else cat > brief.txt; echo '{\"tokens\": {\"new\": 10, \"cached\": 100}}'; echo thinking; fi\n";
     project.write("scripts/forgetful", script);
     project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/forgetful\" } }");
     project.accept_yes(&[]);
@@ -12093,7 +12093,7 @@ mod token_counts {
     let project = reviewing();
     project.review("reject\n1. a.rs:1 is wrong");
     project.saga(&["resolve", "1"]);
-    project.write(".during", "echo 'tokens: 7 70'");
+    project.write(".during", r#"echo '{"tokens": {"new": 7, "cached": 70}}'"#);
 
     project.review("approve");
 
@@ -12103,14 +12103,36 @@ mod token_counts {
   #[test]
   fn a_malformed_token_line_is_only_logged() {
     let project = reviewing();
-    project.write(".during", "echo 'tokens: 12 lots'; echo 'tokens: 7 3 1'; echo ' tokens: 5 5'");
+    let malformed = [
+      r#"{"tokens": {"new": 12, "cached": "lots"}}"#,
+      r#"{"tokens": {"new": 7, "cached": 3, "extra": 1}}"#,
+      r#"{"tokens": {"new": 7, "cached": 3}, "extra": 1}"#,
+      r#"{"tokens": {"new": 7}}"#,
+      r#"{"tokens": {"new": null, "cached": 3}}"#,
+      r#"{"tokens": {"new": 1.5, "cached": 3}}"#,
+      r#"{"tokens": {"new": -5, "cached": 5}}"#,
+      "tokens: 5 5",
+    ];
+    project.write(".during", &malformed.map(|line| format!("echo '{}'", line)).join("; "));
 
     project.review("approve");
 
     let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
     assert_eq!((run.code, run.text.as_str()), (0, ""));
     let log = project.saga(&["status", "--saga", "plan", "--agent-output"]);
-    assert!(log.text.contains("tokens: 12 lots"), "{}", log.text);
+    assert!(malformed.iter().all(|line| log.text.contains(line)), "{}", log.text);
+  }
+
+  #[test]
+  fn a_tokens_line_ending_a_reviewer_reply_is_no_answer() {
+    let project = reviewing();
+    project.write("scripts/counting", "cat > /dev/null; echo '{\"tokens\": {\"new\": 5, \"cached\": 50}}'\n");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/counting\" } }");
+    project.accept_yes(&[]);
+
+    let run = project.saga(&["advance"]);
+
+    assert!(run.text.contains("held step 2: the reviewer gave no answer"), "{}", run.text);
   }
 
   #[test]
@@ -12119,9 +12141,9 @@ mod token_counts {
     let two = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review one\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Review two\"\ncheck = { gate = \"agent_review\" }\n";
     project.write("sagas/plan.toml", two);
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.write(".during", "echo 'tokens: 30 40'");
+    project.write(".during", r#"echo '{"tokens": {"new": 30, "cached": 40}}'"#);
     project.review("approve");
-    project.write(".during", "echo 'tokens: 1 2'");
+    project.write(".during", r#"echo '{"tokens": {"new": 1, "cached": 2}}'"#);
 
     project.review("approve");
 
@@ -12135,7 +12157,7 @@ mod token_counts {
     let plan = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review it\"\nneeds = []\ncheck = { gate = \"agent_review\" }\n";
     project.write("sagas/plan.toml", plan);
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.write(".during", "echo 'tokens: 8 9'");
+    project.write(".during", r#"echo '{"tokens": {"new": 8, "cached": 9}}'"#);
     project.review("reject\n1. a.rs:1 is wrong");
 
     let added = project.saga(&["add", "--before", "1", "{ goal = \"Write zero\", check = { gate = \"file_exists\", path = \"zero\" } }"]);
@@ -12152,7 +12174,7 @@ mod token_counts {
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
     let entry = "{ goal = \"Write two\", check = { gate = \"file_exists\", path = \"two\" } }";
     let add = format!("'{}' add --after 1 '{}' > added.txt 2>&1", env!("CARGO_BIN_EXE_saga"), entry);
-    project.write(".during", &format!("{}; echo 'tokens: 4 5'", add));
+    project.write(".during", &format!(r#"{}; echo '{{"tokens": {{"new": 4, "cached": 5}}}}'"#, add));
 
     project.review("approve");
 
@@ -13745,7 +13767,7 @@ mod building {
 
   #[test]
   fn a_builder_run_adds_its_reported_tokens_to_its_step() {
-    let project = with_builder("cat > /dev/null; echo 'tokens: 600 7000'; touch done.txt");
+    let project = with_builder(r#"cat > /dev/null; echo '{"tokens": {"new": 600, "cached": 7000}}'; touch done.txt"#);
 
     project.saga(&["advance"]);
 
