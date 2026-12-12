@@ -32,7 +32,7 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<
     None if mark == Some(Mark::Review) && !current.open.is_empty() => {
       format!("round {} rejected, {} findings open", current.round.saturating_sub(1).max(1), current.open.len())
     }
-    None if mark == Some(Mark::Review) => String::from("waiting, saga review hands it to the reviewer"),
+    None if mark == Some(Mark::Review) => String::from("waiting, saga advance hands it to the reviewer"),
     None if mark == Some(Mark::Build) => String::from("waiting, saga advance hands it to the builder"),
     None => String::from(check),
   };
