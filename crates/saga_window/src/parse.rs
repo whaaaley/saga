@@ -1322,7 +1322,7 @@ mod tests {
   fn the_band_keys_a_review_gate_by_its_kind_and_waits_before_any_review() {
     let current = parse_current(ON_2);
 
-    let expected = vec![(String::from("agent review gate"), "waiting, saga review hands it to the reviewer".to_string()), (String::from("next"), "ask".to_string())];
+    let expected = vec![(String::from("agent review gate"), "waiting, saga advance hands it to the reviewer".to_string()), (String::from("next"), "ask".to_string())];
     assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Review)), expected);
   }
 
@@ -1346,7 +1346,7 @@ mod tests {
   fn the_band_waits_again_once_every_finding_of_a_rejection_is_resolved() {
     let current = parse_current(&format!("{}finding: 1. No comma test (resolved)\n", ON_2.replace("goal: ", "round: 2\ngoal: ")));
 
-    let expected = vec![(String::from("agent review gate"), "waiting, saga review hands it to the reviewer".to_string()), (String::from("next"), "ask".to_string())];
+    let expected = vec![(String::from("agent review gate"), "waiting, saga advance hands it to the reviewer".to_string()), (String::from("next"), "ask".to_string())];
     assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Review)), expected);
   }
 
