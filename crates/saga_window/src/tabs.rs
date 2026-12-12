@@ -24,6 +24,115 @@ pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
   Ok(found)
 }
 
+// The row `--show` places at the top of the list's view, numbered as `saga status` prints it.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(crate) enum Row {
+  Step(usize),
+  Chapter(usize),
+  Milestone(usize),
+}
+
+impl Row {
+  // The row as `--show` writes it, as `698` or `milestone:11`.
+  pub(crate) fn written(self) -> String {
+    match self {
+      Row::Step(number) => number.to_string(),
+      Row::Chapter(number) => format!("chapter:{}", number),
+      Row::Milestone(number) => format!("milestone:{}", number),
+    }
+  }
+}
+
+// What the window opens with: its projects, the saga tab `--tab` names and the row `--show` places.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Launch {
+  pub(crate) projects: Vec<PathBuf>,
+  pub(crate) tab: Option<String>,
+  pub(crate) show: Option<Row>,
+}
+
+fn row(written: &str) -> Option<Row> {
+  let number = |text: &str| text.parse::<usize>().ok().filter(|&number| number > 0);
+  match written.split_once(':') {
+    Some(("chapter", text)) => number(text).map(Row::Chapter),
+    Some(("milestone", text)) => number(text).map(Row::Milestone),
+    Some(_) => None,
+    None => number(written).map(Row::Step),
+  }
+}
+
+pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
+  let usage = || String::from(USAGE);
+  let (mut tab, mut show, mut rest) = (None, None, Vec::new());
+  let mut words = args.iter();
+  while let Some(word) = words.next() {
+    match word.as_str() {
+      "--tab" => tab = Some(words.next().ok_or_else(usage)?.clone()),
+      "--show" => show = Some(row(words.next().ok_or_else(usage)?).ok_or_else(usage)?),
+      _ => rest.push(word.clone()),
+    }
+  }
+  if show.is_some() && tab.is_none() {
+    return Err(usage());
+  }
+  let projects = projects(&rest)?;
+
+  Ok(Launch { projects, tab, show })
+}
+
+// The tab `--tab` opens on: the saga in the first project, in the order given, whose `saga list` lists it.
+pub(crate) fn launched_tab(projects: &[(PathBuf, Vec<Listed>)], saga: &str) -> Result<SagaTab, String> {
+  let found = projects.iter().find(|(_, listed)| listed.iter().any(|listed| listed.name == saga));
+  let (project, _) = found.ok_or_else(|| format!("no started saga {}", saga))?;
+  let (project, saga) = (project.clone(), String::from(saga));
+
+  Ok(SagaTab { project, saga })
+}
+
+// Whether the saga `status` prints holds the row `--show` names, checked before the window opens.
+pub(crate) fn held_row(status: &str, row: Row) -> Result<(), String> {
+  let status = parse::parse_status(status);
+  crate::list_rows::shown_item(&crate::list_rows::list_rows(&status.chapters, &[]), row).map(|_| ())
+}
+
+// The saga tab `--tab` opens on and the row `--show` places, with how far placing it has come.
+pub(crate) struct Launching {
+  pub(crate) saga: String,
+  pub(crate) show: Option<Row>,
+  pub(crate) placed: bool,
+  drawn: bool,
+  announced: bool,
+}
+
+impl Launching {
+  pub(crate) fn new(saga: String, show: Option<Row>) -> Launching {
+    let (placed, drawn, announced) = (false, false, false);
+
+    Launching { saga, show, placed, drawn, announced }
+  }
+
+  pub(crate) fn place(&mut self) {
+    self.placed = true;
+  }
+
+  // The `shown <row>` line, given once on the frame after the one that placed the row, since the placing frame only
+  // asks for the jump and the next one is the first to draw it.
+  pub(crate) fn frame(&mut self) -> Option<String> {
+    let row = self.show.filter(|_| self.placed && !self.announced)?;
+    if !self.drawn {
+      self.drawn = true;
+      return None;
+    }
+    self.announced = true;
+    Some(format!("shown {}", row.written()))
+  }
+
+  // Whether a frame must still follow so the `shown` line is given.
+  pub(crate) fn waiting(&self) -> bool {
+    self.placed && !self.announced && self.show.is_some()
+  }
+}
+
 // Where a listed saga stands, as `saga list` prints it.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum Lifecycle {
@@ -717,7 +826,124 @@ mod tests {
     let refused = projects(&args).unwrap_err();
 
     assert!(refused.contains("Cargo.toml is not a directory"));
-    assert!(refused.contains("usage: saga-window [<project>...]"));
+    assert!(refused.contains(USAGE));
+  }
+
+  fn words(line: &str) -> Vec<String> {
+    line.split_whitespace().map(String::from).collect()
+  }
+
+  #[test]
+  fn no_flag_opens_on_no_tab_and_no_row() {
+    let launch = launch(&words("src")).unwrap();
+
+    assert_eq!((launch.projects, launch.tab, launch.show), (vec![PathBuf::from("src")], None, None));
+  }
+
+  #[test]
+  fn tab_and_show_name_the_saga_and_the_row_in_any_order_with_the_projects() {
+    let launch = launch(&words("--show milestone:11 src --tab window-backbone")).unwrap();
+
+    let tab = Some(String::from("window-backbone"));
+
+    assert_eq!((launch.projects, launch.tab, launch.show), (vec![PathBuf::from("src")], tab, Some(Row::Milestone(11))));
+  }
+
+  #[test]
+  fn show_takes_a_step_number_a_chapter_or_a_milestone() {
+    assert_eq!(launch(&words("--tab w --show 698")).unwrap().show, Some(Row::Step(698)));
+    assert_eq!(launch(&words("--tab w --show chapter:103")).unwrap().show, Some(Row::Chapter(103)));
+    assert_eq!(launch(&words("--tab w --show milestone:1")).unwrap().show, Some(Row::Milestone(1)));
+  }
+
+  #[test]
+  fn a_show_row_of_any_other_form_is_refused_with_the_usage() {
+    for row in ["0", "chapter:", "milestone:x", "row:3", "-1"] {
+      let refused = launch(&words(&format!("--tab w --show {}", row))).unwrap_err();
+
+      assert!(refused.contains(USAGE), "{}", row);
+    }
+  }
+
+  #[test]
+  fn a_shown_row_is_written_back_as_show_takes_it() {
+    for written in ["698", "chapter:103", "milestone:11"] {
+      let show = launch(&words(&format!("--tab w --show {}", written))).unwrap().show.unwrap();
+
+      assert_eq!(show.written(), written);
+    }
+  }
+
+  #[test]
+  fn show_without_tab_is_refused_with_the_usage() {
+    assert!(launch(&words("--show 3")).unwrap_err().contains(USAGE));
+  }
+
+  #[test]
+  fn a_flag_without_its_value_is_refused_with_the_usage() {
+    assert!(launch(&words("--tab")).unwrap_err().contains(USAGE));
+    assert!(launch(&words("--tab w --show")).unwrap_err().contains(USAGE));
+  }
+
+  #[test]
+  fn a_launched_tab_is_in_the_first_project_listing_its_saga_and_an_unlisted_one_is_refused() {
+    let (lifecycle, run) = (Lifecycle::InProgress, 1);
+    let listing = |name: &str| vec![Listed { name: String::from(name), lifecycle, run }];
+    let projects = vec![(PathBuf::from("/first"), listing("other")), (PathBuf::from("/second"), listing("plan")), (PathBuf::from("/third"), listing("plan"))];
+
+    assert_eq!(launched_tab(&projects, "plan"), Ok(fixtures::tab("/second", "plan")));
+    assert_eq!(launched_tab(&projects, "gone"), Err(String::from("no started saga gone")));
+  }
+
+  const SHOWN_STATUS: &str = "Window\nmilestone 2: Release\nchapter 3: Export\n  passed  1. Write it\n  active  2. Ship it\n";
+
+  #[test]
+  fn a_row_the_saga_holds_is_accepted_before_the_window_opens() {
+    for row in [Row::Step(2), Row::Chapter(3), Row::Milestone(2)] {
+      assert_eq!(held_row(SHOWN_STATUS, row), Ok(()), "{:?}", row);
+    }
+  }
+
+  #[test]
+  fn a_row_the_saga_does_not_hold_is_refused_before_the_window_opens() {
+    assert_eq!(held_row(SHOWN_STATUS, Row::Step(9)), Err(String::from("holds no step 9")));
+  }
+
+  #[test]
+  fn shown_prints_once_on_the_frame_after_the_row_is_placed() {
+    let mut launching = Launching::new(String::from("w"), Some(Row::Step(20)));
+
+    let before = launching.frame();
+    launching.place();
+    let placing_frame = launching.frame();
+    let drawn = launching.frame();
+    let later = launching.frame();
+
+    assert_eq!((before, placing_frame, drawn, later), (None, None, Some(String::from("shown 20")), None));
+  }
+
+  #[test]
+  fn a_frame_must_follow_only_from_placing_the_row_until_shown_prints() {
+    let mut launching = Launching::new(String::from("w"), Some(Row::Step(20)));
+
+    let unplaced = launching.waiting();
+    launching.place();
+    let placed = launching.waiting();
+    launching.frame();
+    let drawn = launching.waiting();
+    launching.frame();
+    let announced = launching.waiting();
+
+    assert_eq!((unplaced, placed, drawn, announced), (false, true, true, false));
+  }
+
+  #[test]
+  fn a_launch_with_no_row_to_show_waits_for_no_frame() {
+    let mut launching = Launching::new(String::from("w"), None);
+
+    launching.place();
+
+    assert!(!launching.waiting());
   }
 
   #[test]

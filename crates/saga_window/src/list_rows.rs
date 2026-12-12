@@ -5,6 +5,7 @@ use crate::components::scroll_fade::fade_height;
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Step, StepLabel};
 use crate::style::LINE;
+use crate::tabs::Row;
 use gpui::{AnyElement, App, List, ListAlignment, ListState, Window, list, px, rgb};
 use std::ops::Range;
 use std::rc::Rc;
@@ -85,7 +86,6 @@ impl LazyList {
     if rebuilt {
       self.state.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) });
     }
-
     // Spliced rows arrive with no height, and the list forgets every height when its width changes, its first layout
     // included, so each sync gives every row without one the estimate, measured rows keeping theirs as their hint.
     let _ = self.state.clone().with_uniform_item_height(px(ROW_ESTIMATE));
@@ -230,6 +230,40 @@ pub(crate) fn placing(target: usize, measured: Option<(f32, f32)>, view: f32) ->
   }
 }
 
+// The item `--show` names: a step's own row, a chapter's header or a milestone's header.
+pub(crate) fn shown_item(rows: &[ListRow], row: Row) -> Result<usize, String> {
+  let found = rows.iter().position(|item| match (item, row) {
+    (ListRow::Step(line), Row::Step(number)) => line.number == number,
+    (ListRow::Header(header), Row::Chapter(number)) | (ListRow::Milestone(header), Row::Milestone(number)) => header.number == number,
+    _ => false,
+  });
+  let kind = match row {
+    Row::Step(number) => format!("step {}", number),
+    Row::Chapter(number) => format!("chapter {}", number),
+    Row::Milestone(number) => format!("milestone {}", number),
+  };
+  found.ok_or_else(|| format!("holds no {}", kind))
+}
+
+// The next move in placing a shown row just below the top fade of a view `view` tall, so the row draws at full strength.
+pub(crate) fn showing(target: usize, measured: Option<(f32, f32)>, view: f32) -> Placing {
+  match measured {
+    Some((top, _)) => Placing::Shift(top - fade_height(view)),
+    None => Placing::Reveal(target),
+  }
+}
+
+// Whether a shown row stays where placing it puts it: it is within a pixel of its spot, or the list's scroll is held at
+// either end, where no further shift can move it.
+pub(crate) fn settled(shift: f32, distance: f32, overflow: f32) -> bool {
+  shift.abs() < 1. || distance <= 0. || distance >= overflow
+}
+
+// The item a refresh glides to: the active one, unless `--show` placed a row the list keeps.
+pub(crate) fn glide_target(placed: bool, active: Option<usize>) -> Option<usize> {
+  active.filter(|_| !placed)
+}
+
 // How far to scroll down so a row whose top sits `top` below the view's top, `height` tall, centers in a view `view` tall.
 pub(crate) fn centering_shift(top: f32, height: f32, view: f32) -> f32 {
   top + height / 2. - view / 2.
@@ -316,6 +350,64 @@ pub(crate) mod tests {
       tokens: Vec::new(),
       milestone: None,
     }
+  }
+
+  fn shown_list() -> Vec<ListRow> {
+    let mut first = chapter(1, Label::Passed, 1);
+    first.milestone = Some((2, String::from("Release")));
+    first.group = Some((3, String::from("Export"), Label::Passed));
+    let second = chapter(2, Label::Active, 0);
+    list_rows(&[first, second], &[])
+  }
+
+  #[test]
+  fn show_finds_a_step_s_own_row_by_its_number() {
+    let rows = shown_list();
+
+    assert_eq!(shown_item(&rows, Row::Step(2)), Ok(4));
+  }
+
+  #[test]
+  fn show_finds_a_chapter_s_header_by_its_number() {
+    let rows = shown_list();
+
+    assert_eq!(shown_item(&rows, Row::Chapter(3)), Ok(1));
+  }
+
+  #[test]
+  fn show_finds_a_milestone_s_header_by_its_number() {
+    let rows = shown_list();
+
+    assert_eq!(shown_item(&rows, Row::Milestone(2)), Ok(0));
+  }
+
+  #[test]
+  fn show_refuses_a_row_the_saga_does_not_hold() {
+    let rows = shown_list();
+
+    assert_eq!(shown_item(&rows, Row::Step(9)), Err(String::from("holds no step 9")));
+    assert_eq!(shown_item(&rows, Row::Chapter(4)), Err(String::from("holds no chapter 4")));
+    assert_eq!(shown_item(&rows, Row::Milestone(1)), Err(String::from("holds no milestone 1")));
+  }
+
+  #[test]
+  fn a_shown_row_is_placed_just_below_the_top_fade() {
+    assert_eq!(showing(3, Some((240., 40.)), 800.), Placing::Shift(240. - fade_height(800.)));
+    assert_eq!(showing(3, None, 800.), Placing::Reveal(3));
+  }
+
+  #[test]
+  fn a_shown_row_is_settled_once_within_a_pixel_of_its_spot_or_held_at_either_end() {
+    assert!(settled(0.5, 300., 900.));
+    assert!(!settled(40., 300., 900.));
+    assert!(settled(40., 0., 900.));
+    assert!(settled(40., 900., 900.));
+  }
+
+  #[test]
+  fn a_placed_row_keeps_the_list_from_gliding_to_the_active_step_on_a_refresh() {
+    assert_eq!(glide_target(true, Some(7)), None);
+    assert_eq!(glide_target(false, Some(7)), Some(7));
   }
 
   #[test]
@@ -626,6 +718,7 @@ pub(crate) mod tests {
 
     assert_eq!(overflow, 200. * ROW_ESTIMATE - 100.);
   }
+
   #[gpui::test]
   fn the_first_frame_after_begin_still_draws_the_top_of_the_list(cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext, Context, IntoElement, Render, Styled, div, point, px, size};

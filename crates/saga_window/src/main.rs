@@ -101,7 +101,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: saga-window [<project>...]";
+const USAGE: &str = "usage: saga-window [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]";
 
 // A step not yet reached draws in the one muted color every dimmed text uses.
 pub(crate) fn locked() -> Hsla {
@@ -133,6 +133,9 @@ impl AgentPane {
 }
 
 struct SagaWindow {
+  // The tab `--tab` opens on and the row `--show` places, and that tab until the first poll shows it.
+  launching: Option<tabs::Launching>,
+  opening: Option<SagaTab>,
   // The projects given on the command line or sent over the socket, which the window watches for as long as it runs.
   projects: Vec<PathBuf>,
   // Every project the last poll watched, the given ones and each registered one holding a started saga.
@@ -903,18 +906,32 @@ impl SagaWindow {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else {
       return;
     };
+    let showing = self.launching.as_ref().filter(|_| self.opening.is_none()).and_then(|launching| Some((launching.show?, launching.placed)));
     // A ringed button's item, while one waits to be revealed, takes the active step's place for this placement.
-    let target = match self.placing_item {
-      Some(item) => item,
-      None => {
+    let target = match (self.placing_item, showing) {
+      (Some(item), _) => item,
+      (None, Some((row, false))) => match list_rows::shown_item(&self.lazy.borrow().rows, row) {
+        Ok(item) => item,
+        Err(refused) => {
+          eprintln!("{} {}", self.launching.as_ref().map_or("", |launching| launching.saga.as_str()), refused);
+          exit(2);
+        }
+      },
+      (None, _) => {
         let Some(index) = centered_index(&status.chapters) else { return };
-        row_of(&self.lazy.borrow().rows, index)
+        let active = row_of(&self.lazy.borrow().rows, index);
+        let Some(item) = list_rows::glide_target(showing.is_some(), Some(active)) else { return };
+        item
       }
     };
     let list = self.list();
     let view = list.view();
     let measured = list.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
-    match list_rows::placing(target, measured, f32::from(view.size.height)) {
+    let placing = match showing {
+      Some((_, false)) if self.placing_item.is_none() => list_rows::showing(target, measured, f32::from(view.size.height)),
+      _ => list_rows::placing(target, measured, f32::from(view.size.height)),
+    };
+    match placing {
       // A row still unmeasured after one reveal, as in a view with no height, is left where it is.
       Placing::Reveal(_) if self.revealing => {
         self.revealing = false;
@@ -930,6 +947,18 @@ impl SagaWindow {
         self.revealing = false;
         self.placing_item = None;
         let distance = (list.scrolled() + shift).clamp(0., list.overflow());
+        if let Some(launching) = self.launching.as_mut().filter(|launching| !launching.placed && launching.show.is_some()) {
+          // Rows above the shown one take their measured heights only once drawn, so it is placed again until it stays.
+          if list_rows::settled(shift, distance, list.overflow()) {
+            launching.place();
+          } else {
+            self.place = Some(false);
+            cx.notify();
+          }
+          list.jump(distance);
+          window.refresh();
+          return;
+        }
         if smooth {
           list.glide(distance, window);
         } else {
@@ -1514,6 +1543,14 @@ impl SagaWindow {
 
 impl Render for SagaWindow {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    if let Some(launching) = self.launching.as_mut() {
+      if let Some(line) = launching.frame() {
+        println!("{}", line);
+      }
+      if launching.waiting() {
+        window.refresh();
+      }
+    }
     // However a tab came to be shown, showing it acknowledges its bell.
     if let Some(shown) = self.tabs.tabs.get(self.tabs.shown) {
       self.notices = notices::acknowledged(&self.notices, shown);
@@ -1890,7 +1927,8 @@ impl SagaWindow {
     }
     self.listing = listing;
     // A closed tab opens again once its run is gone, dropped or started over, whether the window saw it happen or not.
-    let still = layout::still_closed(&self.layout.closed, &found);
+    let mut still = layout::still_closed(&self.layout.closed, &found);
+    still.retain(|(tab, _)| Some(tab) != self.opening.as_ref());
     let reopened = still != self.layout.closed;
     self.layout.closed = still;
     self.tabs.closed = self.layout.closed.iter().map(|(tab, _)| tab.clone()).collect();
@@ -1904,6 +1942,10 @@ impl SagaWindow {
     }
     if reopened {
       self.save_layout();
+    }
+    if let Some(index) = self.opening.as_ref().and_then(|opening| self.tabs.tabs.iter().position(|tab| tab == opening)) {
+      self.tabs.shown = index;
+      self.opening = None;
     }
     let shown = self.tabs.tabs.get(self.tabs.shown).cloned();
     if shown != was_shown {
@@ -2074,18 +2116,42 @@ impl SagaWindow {
   }
 }
 
+// The tab `--tab` names and a check that it holds the `--show` row, each read through the CLI before the window opens.
+fn opened_tab(sagas: &[PathBuf], projects: &[PathBuf], launching: &tabs::Launching) -> Result<SagaTab, String> {
+  let list = |project: &PathBuf| (project.clone(), parse::output(parse::run(sagas, project, &[String::from("list")])).map(|(_, text)| tabs::listed(&text)).unwrap_or_default());
+  let tab = tabs::launched_tab(&projects.iter().map(list).collect::<Vec<_>>(), &launching.saga)?;
+  let Some(row) = launching.show else { return Ok(tab) };
+  let asked = [String::from("status"), String::from("--saga"), tab.saga.clone()];
+  let status = parse::output(parse::run(sagas, &tab.project, &asked)).map(|(_, text)| text).unwrap_or_default();
+  tabs::held_row(&status, row).map_err(|refused| format!("{} {}", tab.saga, refused))?;
+  Ok(tab)
+}
+
 fn main() {
   let args: Vec<String> = env::args().skip(1).collect();
-  let projects = match tabs::projects(&args) {
-    Ok(projects) => projects,
+  let launch = match tabs::launch(&args) {
+    Ok(launch) => launch,
     Err(refused) => {
       eprintln!("{}", refused);
       exit(2);
     }
   };
+  let launching = launch.tab.map(|saga| tabs::Launching::new(saga, launch.show));
   // A window resolves no relative path against another's directory, so every project travels absolute.
-  let projects: Vec<PathBuf> = projects.iter().map(|project| fs::canonicalize(project).unwrap_or_else(|_| project.clone())).collect();
-  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref());
+  let projects: Vec<PathBuf> = launch.projects.iter().map(|project| fs::canonicalize(project).unwrap_or_else(|_| project.clone())).collect();
+  let sagas = match env::current_exe() {
+    Ok(executable) => parse::candidates(&executable),
+    Err(_) => vec![PathBuf::from("saga")],
+  };
+  let opening = match launching.as_ref().map(|launching| opened_tab(&sagas, &projects, launching)).transpose() {
+    Ok(opening) => opening,
+    Err(refused) => {
+      eprintln!("{}", refused);
+      exit(2);
+    }
+  };
+  // A window opened on a tab shares no other window's socket, which would drop the tab and row it was asked for.
+  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref()).filter(|_| opening.is_none());
   let listener = match &socket {
     Some(path) if socket::send(path, &projects) => exit(0),
     Some(path) => match socket::listen(path) {
@@ -2117,10 +2183,6 @@ fn main() {
   // Read once at start, since a replaced file reads back as deleted afterward.
   let executable = env::current_exe().unwrap_or_default();
   let started_build = sign_off::standing_at(&executable).map(|standing| standing.inode);
-  let sagas = match env::current_exe() {
-    Ok(executable) => parse::candidates(&executable),
-    Err(_) => vec![PathBuf::from("saga")],
-  };
 
   let application = gpui_platform::application().with_assets(Assets);
   application.run(move |cx: &mut App| {
@@ -2285,6 +2347,8 @@ fn main() {
         })
         .detach();
         SagaWindow {
+          launching,
+          opening,
           projects,
           watching: Vec::new(),
           layout_file: layout_file.clone(),
