@@ -21,7 +21,7 @@ fn sections(doc: &str) -> Vec<(String, String)> {
 fn the_setup_doc_has_one_section_per_tool_the_readme_names() {
   let titles: Vec<String> = sections(&setup_doc()).into_iter().map(|(title, _)| title).collect();
 
-  assert_eq!(titles, ["Agents through scripts/review and scripts/build", "bubblewrap around every agent", "acpx as a runner", "Claude Code"]);
+  assert_eq!(titles, ["Agents through scripts/review and scripts/build", "bubblewrap around every agent", "Claude Code"]);
 }
 
 #[test]

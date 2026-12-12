@@ -71,22 +71,8 @@ Claude Code's Write tool saves to a temporary file beside the target and renames
 Codex wraps each shell command in a bubblewrap sandbox of its own, which fails inside ours when it cannot write the files it sets up in the project.
 In the copy we change the `sandbox_mode` the script passes Codex, `workspace-write` in `scripts/build` and `read-only` in `scripts/review`, to `danger-full-access`, since ours already confines it.
 
-Checked by running it with bubblewrap 0.12.0, Claude Code through claude-agent-acp 0.95.0 and Codex through codex-acp 2.13.0: with only `src/` writable, Claude's Write tool and its shell were both refused outside it, and Codex's edit tool was refused outside it.
+Checked by running it with bubblewrap 0.12.0, Claude Code and Codex: with only `src/` writable, Claude's Write tool and its shell were both refused outside it, and Codex's edit tool was refused outside it.
 Unverified: whether Codex's shell commands and its patch tool stay inside the writable folders, since its shell never ran and its patch tool failed on its own error before writing.
-
-## acpx as a runner
-
-acpx 0.22.0 runs many agent CLIs through the Agent Client Protocol behind one command, so one config line can name any of them.
-It reads the brief on standard input with `-f -` and passes the agent's reply through with `--format text`, so the `verdict <id>: <word>` line reaches saga as the agent printed it.
-
-Its permission flags, `--deny-all` and `--allowed-tools`, confine no agent: Claude and Codex both wrote outside the allowed folder without sending a permission request, so the flags never saw the write.
-We run acpx inside bubblewrap when we use it, never in place of it.
-
-acpx keeps sessions under `~/.acpx/`, never in `SAGA_REVIEW_DIR`, so a command that resumes a named session stores the name it chose in the review folder, which saga clears whenever the saga starts over.
-
-Checked by running it with acpx 0.22.0, claude-agent-acp 0.95.0 and codex-acp 2.13.0.
-acpx's own pinned Codex adapter, 1.13.1, refused our configured model, so we pointed `--agent` at codex-acp 2.13.0.
-Unverified: every agent acpx supports other than Claude and Codex.
 
 ## Claude Code
 
