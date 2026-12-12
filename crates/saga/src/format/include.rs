@@ -42,6 +42,18 @@ fn tried(path: &str) {
   }
 }
 
+// The folder a dropped run's chapter copies sit in while saga stats reads that run, so a chapter changed or deleted since
+// the drop never changes its score.
+static KEPT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+pub(crate) fn read_kept_saga(path: &str, includes: PathBuf) -> anyhow::Result<Saga> {
+  let set = |root: Option<PathBuf>| KEPT.lock().map(|mut kept| *kept = root);
+  let _ = set(Some(includes));
+  let read = read_saga(path);
+  let _ = set(None);
+  read
+}
+
 // The saga files read since the last call, the started one first and then each include in splice order; upkeep reads
 // other sagas before a command runs, so a caller takes once before its own read and keeps what the second take returns.
 pub(crate) fn tried_inputs() -> Vec<String> {
@@ -288,8 +300,10 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
 pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<Chapter>> {
   let included_path = resolve("chapters", included);
   tried(&included_path);
-  let included_text = fs::read_to_string(&included_path).with_context(|| format!("cannot read {}", included_path))?;
-  let (_, included_entries) = splice(&included_path, &included_text, inside)?;
+  let kept = KEPT.lock().ok().and_then(|kept| kept.clone());
+  let source = kept.map_or_else(|| PathBuf::from(&included_path), |root| root.join(crate::gates::drop::kept_path(&included_path)));
+  let included_text = fs::read_to_string(&source).with_context(|| format!("cannot read {}", source.display()))?;
+  let (_, included_entries) = splice(&source.to_string_lossy(), &included_text, inside)?;
   Ok(included_entries.into_iter().flat_map(|(_, _, _, _, _, chapters)| chapters).collect())
 }
 

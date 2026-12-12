@@ -237,12 +237,13 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
       if let Some(newest) = held.held.last_mut() {
         newest.failed = failed;
       }
-      let events = vec![format!("Step {} held: {}", number, chapter.goal)];
+      let events = vec![format!("Check failed on step {}: {}", number, why), format!("Step {} held: {}", number, chapter.goal)];
       Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, why), events, 0, 0, !published))
     }
     (Answer::Reject(why), _) => {
       let failures = state.failures + 1;
-      Ok((State { failures, ..state }, format!("not yet: {}", why), Vec::new(), 0, 1, false))
+      let events = vec![format!("Check failed on step {}: {}", number, why)];
+      Ok((State { failures, ..state }, format!("not yet: {}", why), events, 0, 1, false))
     }
     (Answer::Escalate(_) | Answer::SendBack, _) => Err(anyhow::Error::msg("a check gate takes approve or reject")),
   }

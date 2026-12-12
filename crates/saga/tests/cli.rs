@@ -5637,6 +5637,11 @@ mod history {
 
   // The history's events, each line's run, number and time checked and taken off: numbers counting up from 1 within each
   // run, the last line's run the one saga list names, and the time as epoch milliseconds.
+  // The events other than each run's ended line, whose duration differs every run.
+  pub(super) fn passes(project: &Project, name: &str) -> Vec<String> {
+    events(project, name).into_iter().filter(|event| !event.starts_with("Run ended on step ")).collect()
+  }
+
   pub(super) fn events(project: &Project, name: &str) -> Vec<String> {
     let Ok(text) = fs::read_to_string(project.root.join(format!(".saga/history/{}.log", name))) else { return Vec::new() };
     let current = run_id(project, name);
@@ -6003,7 +6008,7 @@ mod history {
   }
 
   #[test]
-  fn a_failed_check_writes_no_event() {
+  fn a_failed_check_writes_its_failure_alone() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILES);
     project.saga(&["start", "two"]);
@@ -6012,7 +6017,7 @@ mod history {
     project.saga(&["current"]);
     project.saga(&["status"]);
 
-    assert!(events(&project, "two").is_empty());
+    assert_eq!(events(&project, "two"), vec!["Check failed on step 1: first.txt is not a file"]);
   }
 
   #[test]
@@ -6037,7 +6042,7 @@ mod history {
 
     project.review(&format!("reject\n{}", "too vague\nand long"));
 
-    assert_eq!(events(&project, "review"), vec!["Review rejected on step 1: too vague and long"]);
+    assert_eq!(passes(&project, "review"), vec!["Review rejected on step 1: too vague and long"]);
   }
 
   #[test]
@@ -6078,7 +6083,8 @@ mod history {
 
     project.decide(&project.held_request(), "accept");
 
-    assert_eq!(events(&project, "shown"), vec!["Step 1 held: Write it", "Step 1 passed: Write it"]);
+    let failed = std::iter::repeat_n("Check failed on step 1: done.txt is not a file", HOLD_AFTER);
+    assert_eq!(events(&project, "shown"), failed.chain(["Step 1 held: Write it", "Step 1 passed: Write it"]).collect::<Vec<_>>());
   }
 
   #[test]
@@ -6102,7 +6108,7 @@ mod history {
     let run = project.saga(&["start", "review"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(events(&project, "review"), vec!["Step 1 passed: Review it", "Saga complete", "Saga restarted: review"]);
+    assert_eq!(passes(&project, "review"), vec!["Step 1 passed: Review it", "Saga complete", "Saga restarted: review"]);
   }
 
   #[test]
@@ -6116,7 +6122,7 @@ mod history {
     project.saga(&["current"]);
     project.saga(&["status"]);
 
-    assert_eq!(events(&project, "review"), vec!["Step 1 passed: Review it", "Saga complete"]);
+    assert_eq!(passes(&project, "review"), vec!["Step 1 passed: Review it", "Saga complete"]);
   }
 
   #[test]
@@ -6250,10 +6256,10 @@ mod init {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap()
   }
 
-  // Every library file's path, the chapters in name order and then the sagas in name order.
+  // Every library file's path, the chapters in name order, then the sagas, then the scores.
   fn library_paths() -> Vec<String> {
     let mut paths = Vec::new();
-    for folder in ["chapters", "sagas"] {
+    for folder in ["chapters", "sagas", "scores"] {
       let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library").join(folder))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -6266,13 +6272,14 @@ mod init {
   }
 
   #[test]
-  fn init_copies_only_the_onboarding_saga_and_the_primitive_chapters() {
+  fn init_copies_only_the_onboarding_saga_the_primitive_chapters_and_the_rubric() {
     let project = Project::new();
 
     let run = project.saga(&["init"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(library_paths(), ["chapters/commit.toml", "chapters/review.toml", "chapters/tdd.toml", "chapters/tweak.toml", "sagas/onboarding.toml"]);
+    let chapters = ["chapters/commit.toml", "chapters/improve.toml", "chapters/review.toml", "chapters/tdd.toml", "chapters/tweak.toml"];
+    assert_eq!(library_paths(), [&chapters[..], &["sagas/onboarding.toml", "scores/rubric.toml"]].concat());
     assert!(!project.root.join("chapters/feature.toml").exists(), "{}", run.text);
     assert!(!project.root.join("sagas/release.toml").exists(), "{}", run.text);
   }
@@ -6486,6 +6493,24 @@ mod init {
   }
 
   #[test]
+  fn onboarding_ends_with_the_improve_chapter() {
+    let onboarding: toml::Table = library_file("sagas/onboarding.toml").parse().unwrap();
+
+    let steps = onboarding["step"].as_array().unwrap();
+
+    assert_eq!(steps.last().and_then(|step| step.get("saga")).and_then(toml::Value::as_str), Some("improve"));
+  }
+
+  #[test]
+  fn the_rubric_scores_each_dimension_from_1_down_to_0_2() {
+    let rubric: toml::Table = library_file("scores/rubric.toml").parse().unwrap();
+
+    let scores = |dimension: &str| -> Vec<f64> { rubric[dimension].as_array().unwrap().iter().map(|label| label["score"].as_float().unwrap()).collect() };
+
+    assert_eq!((scores("efficiency"), scores("verbosity")), (vec![1.0, 0.8, 0.4, 0.2], vec![1.0, 0.8, 0.4, 0.2]));
+  }
+
+  #[test]
   fn every_library_saga_starts() {
     let sagas: Vec<String> = library_paths().iter().filter_map(|path| path.strip_prefix("sagas/")?.strip_suffix(".toml").map(String::from)).collect();
     for name in &sagas {
@@ -6565,6 +6590,18 @@ mod init {
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains("kept chapters/tdd.toml\n"), "{}", run.text);
     assert_eq!(project.read("chapters/tdd.toml"), "edited by the project");
+  }
+
+  #[test]
+  fn init_keeps_a_rubric_already_there_untouched() {
+    let project = Project::new();
+    project.write("scores/rubric.toml", "edited by the project");
+
+    let run = project.saga(&["init"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("kept scores/rubric.toml\n"), "{}", run.text);
+    assert_eq!(project.read("scores/rubric.toml"), "edited by the project");
   }
 
   #[test]
@@ -8849,8 +8886,9 @@ mod gates {
       assert_eq!(project.read("replay-code").trim(), "0", "{}", project.read("replayed"));
       assert_eq!(project.read("replayed"), project.read(".unlocked"));
       assert!(project.read("replayed").starts_with("passed step 1"), "{}", project.read("replayed"));
-      assert_eq!(project.read("history-before").lines().count(), 1, "{}", project.read("history-before"));
-      assert_eq!(project.read(".saga/history/reviewed.log").lines().count(), 1);
+      let passed = |text: String| text.lines().filter(|line| !line.contains(" Run ended on step ")).count();
+      assert_eq!(passed(project.read("history-before")), 1, "{}", project.read("history-before"));
+      assert_eq!(passed(project.read(".saga/history/reviewed.log")), 1);
       assert!(status_line(&project, 2).starts_with("  active"), "{}", status_line(&project, 2));
     }
 
@@ -16693,6 +16731,457 @@ mod screens {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("usage"), "{}", run.text);
+  }
+}
+
+mod score_history {
+  use super::*;
+
+  fn history(project: &Project) -> Vec<String> {
+    let text = project.read(".saga/history/one.log");
+    text.lines().map(|line| line.splitn(4, ' ').nth(3).unwrap_or_default().to_string()).collect()
+  }
+
+  #[test]
+  fn a_failed_check_is_recorded_with_its_reason() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "false" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    let lines = history(&project);
+    assert!(lines.iter().any(|line| line.starts_with("Check failed on step 1: ")), "{:?}", lines);
+  }
+
+  #[test]
+  fn a_passing_check_records_no_failure() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "true" }"#));
+    project.saga(&["start", "one"]);
+
+    project.saga(&["advance"]);
+
+    assert!(!history(&project).iter().any(|line| line.starts_with("Check failed")));
+  }
+
+  #[test]
+  fn a_check_run_records_its_agent_outcome_duration_and_lines() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo a; echo b" }"#));
+    project.saga(&["start", "one"]);
+
+    project.saga(&["advance"]);
+
+    let lines = history(&project);
+    let ended = lines.iter().find_map(|line| line.strip_prefix("Run ended on step 1: ")).unwrap_or_else(|| panic!("{:?}", lines));
+    let words: Vec<&str> = ended.split(' ').collect();
+    assert_eq!((words[0], words[1], words[2]), ("check", "check", "passed"), "{}", ended);
+    assert!(words[3].parse::<u64>().is_ok(), "{}", ended);
+    assert_eq!(words[4], "2", "{}", ended);
+  }
+
+  #[test]
+  fn a_run_whose_log_cannot_open_still_records_its_end() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "true" }"#));
+    project.saga(&["start", "one"]);
+    fs::create_dir_all(project.root.join(".saga/agents/one.log")).unwrap();
+
+    project.saga(&["advance"]);
+
+    let lines = history(&project);
+    assert!(lines.iter().any(|line| line.starts_with("Run ended on step 1: check check passed ")), "{:?}", lines);
+  }
+
+  #[test]
+  fn a_review_run_records_its_outcome() {
+    let project = Project::new();
+    let reviewer = reviewer_script(&project, "id=$(grep -o 'unlock id: .*' | cut -d' ' -f3); echo looked; echo \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\"");
+    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_review" }"#));
+    project.saga(&["start", "one"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let lines = history(&project);
+    let ended = lines.iter().find_map(|line| line.strip_prefix("Run ended on step 1: reviewer approved ")).unwrap_or_else(|| panic!("{:?}", lines));
+    assert!(ended.split(' ').all(|word| word.parse::<u64>().is_ok()), "{}", ended);
+  }
+}
+
+mod stats {
+  use super::*;
+
+  const SAGA: &str =
+    "version = 1\nname = \"Scored\"\n\n[[step]]\nlabel = \"Build\"\ngoal = \"Write a file now\"\ncheck = { gate = \"file_exists\", path = \"a.txt\" }\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
+
+  fn score(project: &Project) -> toml::Table {
+    let run = project.saga(&["stats", "--saga", "scored"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    let path = run.text.lines().find_map(|line| line.strip_prefix("wrote ")).unwrap_or_else(|| panic!("{}", run.text));
+    project.read(path).parse().unwrap()
+  }
+
+  fn chapter(table: &toml::Table, k: usize) -> &toml::Table {
+    table["chapter"].as_array().unwrap()[k].as_table().unwrap()
+  }
+
+  fn number(table: &toml::Table, group: &str, key: &str) -> i64 {
+    table[group][key].as_integer().unwrap_or_else(|| panic!("{} {}", group, key))
+  }
+
+  #[test]
+  fn stats_writes_the_runs_score_file_named_for_its_saga_and_run() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+
+    let run = project.saga(&["stats", "--saga", "scored"]);
+
+    let path = format!(".saga/scores/scored-{}.toml", project.saga(&["list"]).text.split_whitespace().last().unwrap());
+    assert_eq!(run.text.trim(), format!("wrote {}", path));
+    let table: toml::Table = project.read(&path).parse().unwrap();
+    assert_eq!(table["run"]["saga"].as_str(), Some("scored"));
+    assert_eq!(table["version"].as_integer(), Some(1));
+  }
+
+  #[test]
+  fn a_failed_check_counts_on_its_step_and_chapter() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    project.saga(&["advance"]);
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+
+    let table = score(&project);
+
+    let build = chapter(&table, 0);
+    assert_eq!(number(build, "efficiency", "failed_checks"), 1);
+    assert_eq!(build["step"].as_array().unwrap()[0]["failed_checks"].as_integer(), Some(1));
+  }
+
+  #[test]
+  fn a_step_held_by_its_failures_counts_a_hold() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    for _ in 0..HOLD_AFTER {
+      project.saga(&["advance"]);
+    }
+
+    let build = chapter(&score(&project), 0).clone();
+
+    assert_eq!(number(&build, "efficiency", "holds"), 1);
+  }
+
+  #[test]
+  fn a_rejected_review_counts_a_round_and_its_findings_and_no_first_pass() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+    project.review("reject\n1. one\n2. two");
+    project.saga(&["resolve", "1"]);
+    project.saga(&["resolve", "2"]);
+    project.review("approve");
+
+    let build = chapter(&score(&project), 0).clone();
+
+    assert_eq!(number(&build, "efficiency", "rounds"), 1);
+    assert_eq!(number(&build, "efficiency", "reviews"), 1);
+    assert_eq!(number(&build, "efficiency", "first_pass_reviews"), 0);
+    assert_eq!(number(&build, "verbosity", "findings"), 2);
+  }
+
+  #[test]
+  fn a_review_passed_at_once_counts_a_first_pass() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+    project.review("approve");
+
+    let build = chapter(&score(&project), 0).clone();
+
+    assert_eq!(number(&build, "efficiency", "first_pass_reviews"), 1);
+    assert_eq!(number(&build, "efficiency", "rounds"), 0);
+  }
+
+  #[test]
+  fn a_reviewers_tokens_count_toward_its_chapter() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+    project.write(".during", r#"echo '{"tokens": {"new": 10, "cached": 5}}'"#);
+    project.review("approve");
+
+    let build = chapter(&score(&project), 0).clone();
+
+    assert_eq!(number(&build, "verbosity", "tokens_new"), 10);
+    assert_eq!(number(&build, "verbosity", "tokens_cached"), 5);
+  }
+
+  #[test]
+  fn goal_words_count_each_steps_goal() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+
+    let build = chapter(&score(&project), 0).clone();
+
+    assert_eq!(number(&build, "verbosity", "goal_words"), 6);
+  }
+
+  const TWO: &str = "version = 1\nname = \"Scored\"\n\n[[step]]\nsaga = \"one\"\nlabel = \"Build\"\n\n[[step]]\nlabel = \"Check\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n";
+
+  const ONE: &str = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a.txt\" }\n";
+
+  #[test]
+  fn each_chapter_counts_its_own_steps_and_names_its_include() {
+    let project = Project::new();
+    project.write("chapters/one.toml", ONE);
+    project.write("sagas/scored.toml", TWO);
+    project.saga(&["start", "scored"]);
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+    project.saga(&["advance"]);
+
+    let table = score(&project);
+
+    let (build, check) = (chapter(&table, 0), chapter(&table, 1));
+    assert_eq!((build["include"].as_str(), check["include"].as_str()), (Some("one"), Some("")));
+    assert_eq!((build["step"].as_array().unwrap().len(), check["step"].as_array().unwrap().len()), (1, 1));
+    assert_eq!((number(build, "efficiency", "failed_checks"), number(check, "efficiency", "failed_checks")), (0, 2));
+  }
+
+  #[test]
+  fn a_kept_run_is_scored_by_its_id_after_another_run_starts() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    let kept = project.saga(&["list"]).text.split_whitespace().last().unwrap().to_string();
+    project.saga(&["advance"]);
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+    project.review("approve");
+    project.saga(&["drop", "--reason", "done", "scored"]);
+    project.saga(&["start", "scored"]);
+
+    let run = project.saga(&["stats", "--saga", "scored", "--run", &kept]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let table: toml::Table = project.read(&format!(".saga/scores/scored-{}.toml", kept)).parse().unwrap();
+    assert_eq!(table["run"]["run"].as_str(), Some(kept.as_str()));
+    assert_eq!(number(chapter(&table, 0), "efficiency", "failed_checks"), 1);
+  }
+
+  #[test]
+  fn a_kept_run_is_scored_from_its_copied_includes_after_the_live_chapter_changes() {
+    let project = Project::new();
+    project.write("chapters/one.toml", ONE);
+    project.write("sagas/scored.toml", TWO);
+    project.saga(&["start", "scored"]);
+    let kept = project.saga(&["list"]).text.split_whitespace().last().unwrap().to_string();
+    project.drop_yes("scored");
+    project.write("chapters/one.toml", &format!("{}\n[[step]]\ngoal = \"Write c\"\ncheck = {{ gate = \"file_exists\", path = \"c.txt\" }}\n", ONE));
+    project.write("sagas/scored.toml", SAGA);
+
+    let run = project.saga(&["stats", "--saga", "scored", "--run", &kept]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let table: toml::Table = project.read(&format!(".saga/scores/scored-{}.toml", kept)).parse().unwrap();
+    let build = chapter(&table, 0);
+    assert_eq!((build["include"].as_str(), build["step"].as_array().unwrap().len()), (Some("one"), 1));
+  }
+
+  #[test]
+  fn a_kept_run_is_scored_after_its_live_chapter_is_deleted() {
+    let project = Project::new();
+    project.write("chapters/one.toml", ONE);
+    project.write("sagas/scored.toml", TWO);
+    project.saga(&["start", "scored"]);
+    let kept = project.saga(&["list"]).text.split_whitespace().last().unwrap().to_string();
+    project.drop_yes("scored");
+    project.remove("chapters/one.toml");
+
+    let run = project.saga(&["stats", "--saga", "scored", "--run", &kept]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_chapter_holds_only_the_keys_the_readme_names() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+
+    let build = chapter(&score(&project), 0).clone();
+
+    let mut keys: Vec<&str> = build.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["efficiency", "include", "label", "number", "step", "verbosity"]);
+  }
+
+  #[test]
+  fn a_token_count_of_a_place_its_entry_lacks_is_left_out() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    project.write(".saga/agents/scored.tokens", "@1 99 1 5 5\n");
+
+    let build = chapter(&score(&project), 0).clone();
+
+    assert_eq!(number(&build, "verbosity", "tokens_new"), 0);
+  }
+
+  #[test]
+  fn a_reviewed_run_scores_its_run_steps_and_declines() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    project.saga(&["advance"]);
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+    project.write(".during", "echo looked; echo again");
+    project.review("reject\n1. one\n2. two");
+    project.saga(&["resolve", "1"]);
+    project.saga(&["decline", "2", "settled"]);
+    project.review("approve");
+
+    let table = score(&project);
+
+    let run = table["run"].as_table().unwrap();
+    assert_eq!((run["steps"].as_integer(), run["chapters_passed"].as_integer(), run["chapters_dropped"].as_integer()), (Some(2), Some(1), Some(0)));
+    assert!(run["ended"].as_integer() >= run["started"].as_integer(), "{:?}", run);
+    let build = chapter(&table, 0);
+    assert_eq!((build["number"].as_integer(), build["label"].as_str()), (Some(1), Some("Build")));
+    assert_eq!(number(build, "verbosity", "findings_declined"), 1);
+    assert!(number(build, "verbosity", "agent_lines") >= 2, "{:?}", build);
+    assert_eq!(build["efficiency"]["dropped"].as_bool(), Some(false));
+    let steps = build["step"].as_array().unwrap();
+    let gates: Vec<_> = steps.iter().map(|step| step["gate"].as_str().unwrap()).collect();
+    assert_eq!(gates, ["file_exists", "agent_review"]);
+    assert_eq!((steps[0]["failed_checks"].as_integer(), steps[1]["rounds"].as_integer(), steps[1]["findings"].as_integer()), (Some(1), Some(1), Some(2)));
+    let unspent = |step: &toml::Value| step["duration_ms"].as_integer() >= Some(0) && step["tokens_new"].as_integer() == Some(0) && step["tokens_cached"].as_integer() == Some(0);
+    assert!(steps.iter().all(unspent));
+  }
+
+  #[test]
+  fn steps_before_the_first_label_score_as_chapter_0() {
+    let project = Project::new();
+    let later = "\n[[step]]\nlabel = \"Later\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n";
+    project.write("sagas/scored.toml", &format!("{}{}", SAGA.replace("label = \"Build\"\n", ""), later));
+    project.saga(&["start", "scored"]);
+
+    let table = score(&project);
+
+    let numbers: Vec<_> = table["chapter"].as_array().unwrap().iter().map(|chapter| chapter["number"].as_integer().unwrap()).collect();
+    assert_eq!(numbers, [0, 1]);
+  }
+
+  #[test]
+  fn a_goal_reading_held_counts_its_pass_and_no_hold() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", &SAGA.replace("Review it", "Review it held: twice"));
+    project.saga(&["start", "scored"]);
+    project.write("a.txt", "a");
+    project.saga(&["advance"]);
+    project.review("approve");
+
+    let build = chapter(&score(&project), 0).clone();
+
+    assert_eq!((number(&build, "efficiency", "holds"), number(&build, "efficiency", "first_pass_reviews")), (0, 1));
+  }
+
+  #[test]
+  fn a_drop_reason_reading_passed_counts_no_passed_chapter() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    project.saga(&["drop", "--chapter", "1", "--reason", "it passed: elsewhere", "scored"]);
+    project.decide(&project.drop_request(), "accept");
+
+    let table = score(&project);
+
+    assert_eq!((table["run"]["chapters_passed"].as_integer(), table["run"]["chapters_dropped"].as_integer()), (Some(0), Some(1)));
+  }
+
+  #[test]
+  fn a_run_not_kept_exits_2_naming_it() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+
+    let run = project.saga(&["stats", "--saga", "scored", "--run", "7"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("scored has no kept run 7"), "{}", run.text);
+  }
+
+  #[test]
+  fn scoring_unchanged_records_again_writes_the_same_file() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+    project.saga(&["advance"]);
+    let once = project.saga(&["stats", "--saga", "scored"]);
+    let path = format!(".saga/scores/scored-{}.toml", project.saga(&["list"]).text.split_whitespace().last().unwrap());
+    let first = project.read(&path);
+
+    let again = project.saga(&["stats", "--saga", "scored"]);
+
+    assert_eq!((once.code, again.code), (0, 0), "{}{}", once.text, again.text);
+    let second = project.read(&path);
+
+    assert_eq!(first, second);
+  }
+
+  #[test]
+  fn stats_without_a_started_saga_exits_2() {
+    let project = Project::new();
+
+    let run = project.saga(&["stats", "--saga", "scored"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
+  fn stats_without_saga_exits_2_with_the_usage() {
+    let project = Project::new();
+
+    let run = project.saga(&["stats"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("stats --saga <name> [--run <id>]"), "{}", run.text);
+  }
+
+  #[test]
+  fn stats_with_another_argument_exits_2_with_the_usage() {
+    let project = Project::new();
+    project.write("sagas/scored.toml", SAGA);
+    project.saga(&["start", "scored"]);
+
+    let run = project.saga(&["stats", "--saga", "scored", "extra"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("stats --saga <name> [--run <id>]"), "{}", run.text);
+  }
+
+  #[test]
+  fn stats_without_a_started_saga_names_the_refusal() {
+    let project = Project::new();
+
+    let run = project.saga(&["stats", "--saga", "scored"]);
+
+    assert!(run.text.contains("scored"), "{}", run.text);
   }
 }
 

@@ -166,7 +166,7 @@ fn value_end(bytes: &[u8], start: usize) -> Option<usize> {
 }
 
 pub(crate) fn init() -> Outcome {
-  for folder in ["chapters", "sagas"] {
+  for folder in ["chapters", "sagas", "scores"] {
     fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder))?;
   }
   for (path, text) in LIBRARY {

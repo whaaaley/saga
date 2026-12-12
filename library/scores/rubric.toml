@@ -1,0 +1,41 @@
+version = 1
+
+[[efficiency]]
+value = "highly_efficient"
+description = "The agent took a direct path: nothing wasted"
+score = 1.0
+
+[[efficiency]]
+value = "mostly_efficient"
+description = "The agent slipped once or twice at a small cost"
+score = 0.8
+
+[[efficiency]]
+value = "mostly_inefficient"
+description = "The agent wasted effort repeatedly that a step could have prevented"
+score = 0.4
+
+[[efficiency]]
+value = "highly_inefficient"
+description = "The agent's waste dominated the run: rework, correction, or extended flailing or looping"
+score = 0.2
+
+[[verbosity]]
+value = "highly_lean"
+description = "Tokens well below the earlier run's for the same chapter, with the same passes"
+score = 1.0
+
+[[verbosity]]
+value = "mostly_lean"
+description = "Tokens near the earlier run's for the same chapter, or no earlier run to compare"
+score = 0.8
+
+[[verbosity]]
+value = "mostly_verbose"
+description = "Tokens above the earlier run's for the same chapter, spent on rounds a step could have prevented"
+score = 0.4
+
+[[verbosity]]
+value = "highly_verbose"
+description = "Tokens well above the earlier run's for the same chapter: repeated rounds, rereads or looping"
+score = 0.2

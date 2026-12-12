@@ -27,3 +27,7 @@ check = { gate = "agent_review" }
 goal = "Show the user the new saga, then run saga advance and wait for the user's sign-off"
 # Why: only the user says the saga describes the work they want.
 check = { gate = "user_review" }
+
+[[step]]
+label = "Improve"
+saga = "improve"

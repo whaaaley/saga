@@ -374,7 +374,7 @@ fn keep_sources(folder: &Path, source: Option<String>) -> std::io::Result<Vec<St
 // Where an included chapter's copy goes under the kept `includes/`: the path the loader read, with a root written `@root` and
 // each `..` written `@up`, and a name of its own starting with `@` given one more, so every distinct path keeps its own
 // copy inside the folder.
-fn kept_path(path: &str) -> PathBuf {
+pub(crate) fn kept_path(path: &str) -> PathBuf {
   let part = |component: std::path::Component| match component {
     std::path::Component::Normal(name) => {
       let name = name.to_string_lossy();
