@@ -57,7 +57,7 @@ pub(crate) fn running_names() -> anyhow::Result<Vec<String>> {
   let mut names = Vec::new();
   for name in started()? {
     let (_, state) = load(&name)?;
-    if !state.complete && !state.waiting {
+    if !state.complete() && !state.waiting {
       names.push(name);
     }
   }
@@ -128,22 +128,18 @@ pub(crate) fn write_state(name: &str, state: &State) -> anyhow::Result<State> {
 pub(crate) fn with_checkpoint(name: &str, state: State) -> anyhow::Result<State> {
   let stored = read_state(name).ok().filter(|old| old.run == state.run);
   let modified = fs::metadata(state_path(name)).and_then(|found| found.modified()).ok();
-  let mut list = progress::actives(&state);
-  if list.is_empty() {
-    let same = stored.as_ref().is_some_and(|old| old.complete == state.complete && old.entry.is_none());
-    let kept = stored.as_ref().and_then(|old| old.checkpoint.clone()).filter(|_| same);
-    let checkpoint = checkpoint_for(name, kept, same, modified)?;
-    return Ok(State { checkpoint: Some(checkpoint), ..state });
-  }
-  let before = stored.as_ref().map(progress::actives).unwrap_or_default();
-  for active in list.iter_mut() {
+  let same = match (&state.active, stored.as_ref()) {
+    (None, Some(old)) => old.complete() == state.complete() && old.active.is_none(),
     // Stamping an id renames an entry without changing its work, so its stored checkpoint still matches it.
-    let old = before.iter().find(|old| old.entry == active.entry || (old.checkpoint.is_some() && old.checkpoint == active.checkpoint));
-    let same = old.is_some_and(|old| old.inner == active.inner && old.fixing == active.fixing && old.rejected == active.rejected);
-    let kept = old.and_then(|old| old.checkpoint.clone()).filter(|_| same);
-    active.checkpoint = Some(checkpoint_for(name, kept, same, modified)?);
-  }
-  Ok(progress::with_actives(state, list))
+    (Some(active), Some(old)) => old.active.as_ref().is_some_and(|before| {
+      let renamed = before.entry == active.entry || (old.checkpoint.is_some() && old.checkpoint == state.checkpoint);
+      renamed && before.inner == active.inner && before.fixing == active.fixing && before.rejected == active.rejected
+    }),
+    (_, None) => false,
+  };
+  let kept = stored.as_ref().and_then(|old| old.checkpoint.clone()).filter(|_| same);
+  let checkpoint = checkpoint_for(name, kept, same, modified)?;
+  Ok(State { checkpoint: Some(checkpoint), ..state })
 }
 
 // The kept checkpoint while its file stands, or else a fresh file, dated to the state file's time for unchanged work.

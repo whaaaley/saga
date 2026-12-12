@@ -13,8 +13,6 @@ pub(crate) const CHECKPOINTS: &str = ".saga/checkpoints";
 pub(crate) struct State {
   pub(crate) saga: String,
   pub(crate) run: u64,
-  #[serde(default)]
-  pub(crate) complete: bool,
   // A run `start` wrote that the user has not begun, so no step is active and no work is fingerprinted yet.
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) waiting: bool,
@@ -27,19 +25,9 @@ pub(crate) struct State {
   // The auto-accept map the user approved by hand with this run's Begin or a config Accept, as its always lines.
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub(crate) auto_accept: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) entry: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) inner: Option<usize>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) worked: Option<String>,
-  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
-  pub(crate) failures: usize,
-  // The active chapter's rejected reviews that held nothing, so its round is one more.
-  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
-  pub(crate) rejected: usize,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) fixing: Option<usize>,
+  // The one entry being worked, its fields kept at the top of the state file.
+  #[serde(flatten)]
+  pub(crate) active: Option<Active>,
   // The last attempt number given out, so every attempt and every consumed key has its own.
   #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
   pub(crate) attempts: usize,
@@ -58,15 +46,9 @@ pub(crate) struct State {
   pub(crate) held: Vec<Held>,
   #[serde(default)]
   pub(crate) rounds: Vec<Rounds>,
-  // The active chapter's findings from its last rejected review, each open until the worker resolves it.
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) findings: Vec<Finding>,
   // Every finished round's findings as they stood, a record that resolve and advance never read.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) kept: Vec<Kept>,
-  // The one check or review being decided, which every write to the saga waits out.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) running: Option<Attempt>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) receipts: Vec<Receipt>,
   // Attempts no active entry carries: held checks' retries, and any attempt of an entry appended chapters displaced,
@@ -85,9 +67,56 @@ pub(crate) struct State {
   // Events written with this state and not yet in the history, so a command cut off before appending them loses none.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) events: Vec<Event>,
-  // The active chapter's place among the spliced chapters, worked out by `load`.
-  #[serde(skip)]
-  pub(crate) at: usize,
+}
+
+static NO_FINDINGS: Vec<Finding> = Vec::new();
+
+static NOT_RUNNING: Option<Attempt> = None;
+
+impl State {
+  // A begun run with no active entry has nothing left to work, whether or not a step waits on the user.
+  pub(crate) fn complete(&self) -> bool {
+    self.active.is_none() && !self.waiting
+  }
+
+  pub(crate) fn entry(&self) -> Option<String> {
+    self.active.as_ref().map(|active| active.entry.clone())
+  }
+
+  pub(crate) fn inner(&self) -> Option<usize> {
+    self.active.as_ref().map(|active| active.inner)
+  }
+
+  pub(crate) fn worked(&self) -> Option<String> {
+    self.active.as_ref().map(|active| active.worked.clone())
+  }
+
+  pub(crate) fn failures(&self) -> usize {
+    self.active.as_ref().map_or(0, |active| active.failures)
+  }
+
+  // The active chapter's rejected reviews that held nothing, so its round is one more.
+  pub(crate) fn rejected(&self) -> usize {
+    self.active.as_ref().map_or(0, |active| active.rejected)
+  }
+
+  pub(crate) fn fixing(&self) -> Option<usize> {
+    self.active.as_ref().and_then(|active| active.fixing)
+  }
+
+  pub(crate) fn findings(&self) -> &Vec<Finding> {
+    self.active.as_ref().map_or(&NO_FINDINGS, |active| &active.findings)
+  }
+
+  pub(crate) fn running(&self) -> &Option<Attempt> {
+    self.active.as_ref().map_or(&NOT_RUNNING, |active| &active.running)
+  }
+
+  // The active chapter's place among the spliced chapters, from its entry and its place in it, so no edit leaves it stale.
+  pub(crate) fn at(&self, saga: &crate::format::saga::Saga) -> usize {
+    let entry = self.active.as_ref().map(|active| (active.entry.as_str(), active.inner));
+    entry.and_then(|(id, inner)| crate::progression::progress::index_of(saga, id, inner)).unwrap_or(0)
+  }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -96,7 +125,7 @@ pub(crate) struct Dropped {
   pub(crate) reason: String,
 }
 
-// An active entry besides the one a command works on, holding what the state's own active fields hold for that one.
+// An entry being worked or set aside behind a hold: its place, its work, and the progress of its current step.
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(crate) struct Active {
   pub(crate) entry: String,
@@ -108,10 +137,10 @@ pub(crate) struct Active {
   pub(crate) rejected: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) fixing: Option<usize>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) checkpoint: Option<String>,
+  // The chapter's findings from its last rejected review, each open until the worker resolves it.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) findings: Vec<Finding>,
+  // The one check or review being decided, which every write to the saga waits out.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) running: Option<Attempt>,
 }

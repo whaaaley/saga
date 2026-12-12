@@ -40,21 +40,21 @@ fn advance_quietly(name: &str) -> Outcome {
     return Ok(0);
   }
   // A review gate advances by its review, which `saga advance` starts.
-  let open = state.findings.iter().any(|finding| !finding.closed());
-  let review_gate = matches!(saga.chapter[state.at].check, Check::Verdict {}) && !saga.chapter[state.at].by_user;
-  if review_gate && !state.complete && state.fixing.is_none() && !open && state.running.is_none() && state.entry.is_some() {
+  let open = state.findings().iter().any(|finding| !finding.closed());
+  let review_gate = matches!(saga.chapter[state.at(&saga)].check, Check::Verdict {}) && !saga.chapter[state.at(&saga)].by_user;
+  if review_gate && !state.complete() && state.fixing().is_none() && !open && state.running().is_none() && state.entry().is_some() {
     return advance::advance_locked(guard, Some(String::from(name)), false);
   }
-  if !eligible(&saga.chapter[state.at].check, saga.chapter[state.at].by_user, &state) {
+  if !eligible(&saga.chapter[state.at(&saga)].check, saga.chapter[state.at(&saga)].by_user, &state) {
     return Ok(0);
   }
-  let check = saga.chapter[state.at].check.clone();
-  let goal = saga.chapter[state.at].goal.clone();
-  let step = state.at + 1;
-  let counted = progress::place_of(&saga, state.at).map(|(entry, inner)| (entry, inner, state.rejected + 1));
+  let check = saga.chapter[state.at(&saga)].check.clone();
+  let goal = saga.chapter[state.at(&saga)].goal.clone();
+  let step = state.at(&saga) + 1;
+  let counted = progress::place_of(&saga, state.at(&saga)).map(|(entry, inner)| (entry, inner, state.rejected() + 1));
   let target = advance::target_of(&saga, &state);
   let (id, launched, mut issued) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
-  if let Some(running) = issued.running.as_mut() {
+  if let Some(running) = issued.active.as_mut().and_then(|active| active.running.as_mut()) {
     running.auto = true;
   }
   store::write_state(name, &issued)?;
@@ -70,7 +70,7 @@ fn advance_quietly(name: &str) -> Outcome {
 
   let guard = store::lock()?;
   // A press may have stopped this check and withdrawn its attempt meanwhile, so only an attempt still standing settles.
-  let standing = store::read_state(name).is_ok_and(|stored| stored.running.as_ref().is_some_and(|running| running.hash == keys::hash_key(&id)));
+  let standing = store::read_state(name).is_ok_and(|stored| stored.running().as_ref().is_some_and(|running| running.hash == keys::hash_key(&id)));
   // A press that withdrew the attempt may have dropped the saga or let another run start writing the same log, so only a
   // log whose record is still this run's closes.
   if !standing {
@@ -92,7 +92,7 @@ fn advance_quietly(name: &str) -> Outcome {
 // Whether a tool call may advance the step: a command or file check of the agent's own, outside any fix loop, with no
 // finding open and no attempt running.
 fn eligible(gate: &Check, by_user: bool, state: &State) -> bool {
-  let open = state.findings.iter().any(|finding| !finding.closed());
+  let open = state.findings().iter().any(|finding| !finding.closed());
   let agent_check = matches!(gate, Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. });
-  agent_check && !by_user && !state.complete && state.fixing.is_none() && !open && state.running.is_none() && state.entry.is_some()
+  agent_check && !by_user && !state.complete() && state.fixing().is_none() && !open && state.running().is_none() && state.entry().is_some()
 }

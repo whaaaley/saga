@@ -77,11 +77,11 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
       detached.push(attempt);
       State { attempts: number, detached, ..state }
     }
-    Gate::Check | Gate::Build | Gate::Review => State {
-      attempts: number,
-      running: Some(attempt),
-      ..state
-    },
+    Gate::Check | Gate::Build | Gate::Review => {
+      let mut next = State { attempts: number, ..state };
+      next.active.iter_mut().for_each(|active| active.running = Some(attempt.clone()));
+      next
+    }
   };
   let written = store::write_state(name, &issued)?;
   Ok((id, launched, written))
@@ -120,7 +120,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     return cancel(name, cleared, &attempt, hashes);
   }
   let state = settled;
-  let moved = state.inner != Some(attempt.inner) || state.fixing != attempt.fixing;
+  let moved = state.inner() != Some(attempt.inner) || state.fixing() != attempt.fixing;
   if attempt.gate != Gate::Retry && moved {
     return cancel(name, cleared, &attempt, hashes);
   }
@@ -176,11 +176,11 @@ pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hash
     && attempt.inner < saga.entries[entry].count
     && progress::is_active(&state, &attempt.entry)
   {
-    let mut list = progress::actives(&state);
+    let mut list = state.active.iter().cloned().collect::<Vec<_>>();
     for active in list.iter_mut().filter(|active| active.entry == attempt.entry) {
       active.worked = pin::fingerprint(&saga, entry, attempt.inner + 1);
     }
-    state = progress::with_actives(state, list);
+    state = progress::with_active(state, list);
   }
   let receipt = Receipt {
     number: attempt.number,
@@ -251,17 +251,15 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
     Answer::SendBack => {
       request::retire_slot(name, &keys::held_slot(&held));
       let rest = progress::without(&state.held, place);
-      let mut list = progress::actives(&state);
-      list.push(progress::fresh_active(&saga, entry, held.inner));
       // A hold counts its entry worked past so later work goes on, so reopening it takes that record back.
       let passed = state.passed.iter().filter(|record| record.id != held.id).cloned().collect();
-      let reset = State {
+      // No entry is active while a step is held, so the sent-back step becomes the one active entry.
+      let reopened = State {
         held: rest,
         passed,
-        complete: false,
+        active: Some(progress::fresh_active(&saga, entry, held.inner)),
         ..state
       };
-      let reopened = progress::with_actives(reset, list);
       let event = format!("Step {} sent back to the agent", index + 1);
       (reopened, format!("sent back step {}", index + 1), vec![event], 0, false)
     }
@@ -344,7 +342,7 @@ pub(crate) fn refuse_waiting(name: &str, state: &State) -> anyhow::Result<()> {
 
 // Refuses a write to the active chapter a state works on while its check or review runs, naming it.
 pub(crate) fn refuse_running(state: &State) -> anyhow::Result<()> {
-  match &state.running {
+  match &state.running() {
     Some(attempt) => Err(anyhow::Error::msg(running_message(state, attempt, ""))),
     None => Ok(()),
   }
@@ -390,7 +388,7 @@ pub(crate) fn maintain() {
     let read = store::read_state(&name);
     // A complete saga whose file is gone holds no step or request left to keep, as saga list leaves it out.
     if let Ok(stored) = &read
-      && stored.complete
+      && stored.complete()
       && !std::path::Path::new(&stored.saga).exists()
     {
       // The command that caused these events already warned that it could not append them.

@@ -6,8 +6,8 @@ use crate::trust::pin;
 // Sets the active chapter aside for the user, so advance moves past it rather than looping on it; the hold is appended
 // last with no key, for the caller to file its request before writing the state.
 pub(crate) fn set_aside(saga: &Saga, state: State, reason: String) -> State {
-  let id = state.entry.clone().unwrap_or_default();
-  let inner = state.inner.unwrap_or_default();
+  let id = state.entry().clone().unwrap_or_default();
+  let inner = state.inner().unwrap_or_default();
   let work = saga.entries.iter().position(|entry| entry.id == id).map(|entry| pin::fingerprint(saga, entry, inner + 1)).unwrap_or_default();
   let held = Held { id, inner, reason, work, ..Held::default() };
   let all = state.held.iter().cloned().chain(std::iter::once(held)).collect();
@@ -19,11 +19,11 @@ pub(crate) fn set_aside(saga: &Saga, state: State, reason: String) -> State {
 pub(crate) fn set_aside_user_steps(saga: &Saga, state: State) -> (State, Vec<(usize, String)>) {
   let mut state = state;
   let mut held_steps = Vec::new();
-  while !state.complete && state.fixing.is_none() && state.entry.is_some() && saga.chapter.get(state.at).is_some_and(|chapter| chapter.by_user) {
-    held_steps.push((state.at + 1, saga.chapter[state.at].goal.clone()));
+  while !state.complete() && state.fixing().is_none() && state.entry().is_some() && saga.chapter.get(state.at(saga)).is_some_and(|chapter| chapter.by_user) {
+    held_steps.push((state.at(saga) + 1, saga.chapter[state.at(saga)].goal.clone()));
     let held = set_aside(saga, progress::record_rounds(progress::keep_findings(state)), String::from("by user"));
-    let entry = saga.entries.iter().position(|found| Some(&found.id) == held.entry.as_ref()).unwrap_or_default();
-    let inner = held.inner.unwrap_or_default();
+    let entry = saga.entries.iter().position(|found| Some(&found.id) == held.entry().as_ref()).unwrap_or_default();
+    let inner = held.inner().unwrap_or_default();
     state = past_hold(saga, held, entry, inner);
   }
   (state, held_steps)

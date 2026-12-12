@@ -66,8 +66,8 @@ pub(crate) struct Prepared {
 // is an agent builder gate, and none otherwise.
 pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepared>> {
   let building = features::enabled(features::BUILDER)?;
-  let chapter = &saga.chapter[state.at];
-  let working = state.fixing.map_or(chapter, |index| &chapter.steps[index]);
+  let chapter = &saga.chapter[state.at(saga)];
+  let working = state.fixing().map_or(chapter, |index| &chapter.steps[index]);
   if !building || !matches!(working.check, Check::Build { .. }) {
     return Ok(None);
   }
@@ -87,14 +87,14 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
     }
     None => builder_of(path, &read)?,
   };
-  let numbered = state.findings.iter().enumerate().filter(|(_, finding)| state.fixing.is_some() && !finding.closed());
+  let numbered = state.findings().iter().enumerate().filter(|(_, finding)| state.fixing().is_some() && !finding.closed());
   let fixed: Vec<String> = numbered.map(|(index, finding)| format!("{}. {}", index + 1, finding.text)).collect();
-  let brief = brief(saga, state.at, working, &fixed);
+  let brief = brief(saga, state.at(saga), working, &fixed);
   let prepared = Prepared {
     builder,
     brief,
-    step: state.at + 1,
-    counted: progress::place_of(saga, state.at).map(|(entry, inner)| (entry, inner, state.rejected + 1)),
+    step: state.at(saga) + 1,
+    counted: progress::place_of(saga, state.at(saga)).map(|(entry, inner)| (entry, inner, state.rejected() + 1)),
     goal: working.goal.clone(),
   };
   Ok(Some(prepared))

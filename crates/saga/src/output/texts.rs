@@ -14,11 +14,6 @@ pub(crate) const HAND_OFF: &str = "saga advance hands the work to your reviewer,
 
 pub(crate) const IN_CHECK: &str = "a check cannot change a saga";
 
-// Names the chapter in every `saga advance` and `saga resolve` a text gives that names none yet.
-pub(crate) fn with_chapter(text: &str, number: usize) -> String {
-  with_flag(text, &["saga advance", "saga resolve"], " --step ", &number.to_string())
-}
-
 // Names the saga in every `saga advance`, `saga resolve` and `saga accept` a text gives that names none yet.
 pub(crate) fn with_saga(text: &str, name: &str) -> String {
   with_flag(text, &["saga advance", "saga resolve", "saga accept"], " --saga ", &print::shell_quoted(name))

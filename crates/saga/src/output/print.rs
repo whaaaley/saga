@@ -98,9 +98,9 @@ pub(crate) fn print_named(lines: Vec<String>, name: &str) -> anyhow::Result<()> 
 }
 
 pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
-  let chapter = &saga.chapter[state.at];
-  let place = format!("{}: step {} of {}", saga.name, state.at + 1, saga.chapter.len());
-  let working = match state.fixing {
+  let chapter = &saga.chapter[state.at(saga)];
+  let place = format!("{}: step {} of {}", saga.name, state.at(saga) + 1, saga.chapter.len());
+  let working = match state.fixing() {
     Some(index) => {
       println!("{}, fix {} of {}", place, index + 1, chapter.steps.len());
       &chapter.steps[index]
@@ -110,15 +110,15 @@ pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> anyhow::R
       chapter
     }
   };
-  if let Some(attempt) = state.running.as_ref().filter(|attempt| attempt.gate != Gate::Retry) {
+  if let Some(attempt) = state.running().as_ref().filter(|attempt| attempt.gate != Gate::Retry) {
     println!("running: {}", outcome::gate_word(attempt.gate));
   }
-  if state.rejected > 0 {
-    println!("round: {}", state.rejected + 1);
+  if state.rejected() > 0 {
+    println!("round: {}", state.rejected() + 1);
   }
   println!("goal: {}", working.goal);
   println!("check: {}", describe_check(&working.check));
-  for (index, finding) in state.findings.iter().enumerate() {
+  for (index, finding) in state.findings().iter().enumerate() {
     let label = match &finding.declined {
       Some(reason) => format!("declined: {}", reason),
       None if finding.resolved => String::from("resolved"),
@@ -131,13 +131,13 @@ pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> anyhow::R
 
 // The hint block and next line for the chapter or fix step a saga stands on.
 pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
-  let chapter = &saga.chapter[state.at];
-  let working = match state.fixing {
+  let chapter = &saga.chapter[state.at(saga)];
+  let working = match state.fixing() {
     Some(index) => &chapter.steps[index],
     None => chapter,
   };
-  let open = state.findings.iter().any(|finding| !finding.closed());
-  let hint = match (&working.check, state.fixing, open) {
+  let open = state.findings().iter().any(|finding| !finding.closed());
+  let hint = match (&working.check, state.fixing(), open) {
     (Check::Verdict {}, None, true) => String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga advance again"),
     (Check::Verdict {}, _, _) if working.by_user => String::from("this step waits on the user's own sign-off, given with the window's buttons"),
     (Check::Verdict {}, _, _) => String::from(HAND_OFF),
@@ -145,19 +145,15 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Res
       format!("saga advance runs this check itself, so the step passes only once its check holds: {}", describe_check(&working.check))
     }
   };
-  let several = progress::actives(state).len() > 1;
   // A builder step names what to do while its own attempt runs, since saga advance refuses until it decides.
-  let running = state.running.as_ref().map(|attempt| attempt.gate);
+  let running = state.running().as_ref().map(|attempt| attempt.gate);
   let next = match (&working.check, running) {
     (Check::Build { .. }, Some(Gate::Build)) => String::from("wait for the builder, saga runs the check once it finishes"),
     (Check::Build { .. }, Some(Gate::Check)) => String::from("wait for the check, saga passes the step once it holds"),
-    _ => next_action(working, open && state.fixing.is_none(), features::enabled(features::BUILDER)?),
+    _ => next_action(working, open && state.fixing().is_none(), features::enabled(features::BUILDER)?),
   };
   let mut lines = hint_lines(&hint);
   lines.push(format!("next: {}", next));
-  if several {
-    lines = lines.iter().map(|line| texts::with_chapter(line, state.at + 1)).collect();
-  }
   print_named(lines, name)
 }
 

@@ -205,9 +205,12 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
       .collect(),
     dropped: state.dropped.iter().cloned().map(|dropped| Dropped { id: renamed(dropped.id.clone()), ..dropped }).collect(),
     began: state.began.iter().map(|began| Began { id: renamed(began.id.clone()), at: began.at }).collect(),
-    running: state.running.clone().map(restamp_attempt),
+    active: state.active.clone().map(|active| Active {
+      entry: renamed(active.entry.clone()),
+      running: active.running.clone().map(restamp_attempt),
+      ..active
+    }),
     detached: state.detached.iter().cloned().map(restamp_attempt).collect(),
-    entry: state.entry.clone().map(renamed),
     ..state
   };
   progress::settle(&reshaped_saga, restamped.clone())?;

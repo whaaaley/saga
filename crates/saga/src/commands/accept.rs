@@ -33,7 +33,7 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> anyhow::R
     }
     passed.push(now);
   }
-  let mut list = progress::actives(stored);
+  let mut list = stored.active.iter().cloned().collect::<Vec<_>>();
   for active in list.iter_mut() {
     let Some(entry) = saga.entries.iter().position(|found| found.id == active.entry) else {
       return Err(anyhow::anyhow!("{} no longer holds the active entry {}; restore it", stored.saga, active.entry));
@@ -48,7 +48,7 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> anyhow::R
     active.worked = now;
   }
   let config_changed = stored.config != config;
-  let state = progress::with_actives(
+  let state = progress::with_active(
     State {
       passed,
       config,
@@ -78,7 +78,7 @@ pub(crate) fn proposal(name: &str) -> anyhow::Result<(Proposal, Option<(Saga, Ac
   let found = accepted(&saga, &stored, config)?;
   let mut fields = vec![String::from("accept"), String::from(name), stored.run.to_string(), found.state.config.clone()];
   fields.extend(found.state.passed.iter().map(|record| format!("{} {}", record.id, record.pins.join(" "))));
-  fields.extend(progress::actives(&found.state).iter().map(|active| format!("{} {}", active.entry, active.worked)));
+  fields.extend(found.state.active.iter().cloned().collect::<Vec<_>>().iter().map(|active| format!("{} {}", active.entry, active.worked)));
   Ok((Proposal::Changed { binding: pin::hash_fields(&fields) }, Some((saga, found))))
 }
 

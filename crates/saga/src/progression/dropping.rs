@@ -6,13 +6,12 @@ use crate::state::types::{Active, Dropped, State};
 // finishes when nothing is left, while a run waiting to begin stays waiting; new holds are appended with no key.
 pub(crate) fn drop_entries(saga: &Saga, state: State, ids: &[String], reason: &str) -> (State, Vec<(usize, String)>) {
   let waiting = state.waiting;
-  let mut next = without_entries(state, ids, reason);
-  next.complete = false;
+  let next = without_entries(state, ids, reason);
   if waiting {
     return (next, Vec::new());
   }
   let (held, held_steps) = holding::set_aside_user_steps(saga, progress::wake(saga, next));
-  let finished = if progress::actives(&held).is_empty() && progress::next_met(saga, &held).is_none() {
+  let finished = if held.active.iter().cloned().collect::<Vec<_>>().is_empty() && progress::next_met(saga, &held).is_none() {
     progress::finish(held)
   } else {
     held
@@ -22,7 +21,7 @@ pub(crate) fn drop_entries(saga: &Saga, state: State, ids: &[String], reason: &s
 
 // The state with a dropped chapter's entries recorded under the reason and every trace of their work removed.
 fn without_entries(state: State, ids: &[String], reason: &str) -> State {
-  let kept: Vec<Active> = progress::actives(&state).into_iter().filter(|active| !ids.contains(&active.entry)).collect();
+  let kept: Vec<Active> = state.active.iter().cloned().collect::<Vec<_>>().into_iter().filter(|active| !ids.contains(&active.entry)).collect();
   let mut dropped = state.dropped.clone();
   dropped.extend(ids.iter().map(|id| Dropped {
     id: id.clone(),
@@ -37,5 +36,5 @@ fn without_entries(state: State, ids: &[String], reason: &str) -> State {
     dropped,
     ..state
   };
-  progress::with_actives(trimmed, kept)
+  progress::with_active(trimmed, kept)
 }
