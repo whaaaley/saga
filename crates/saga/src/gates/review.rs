@@ -570,7 +570,7 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
     }
   }
   if let Some(serde_json::Value::String(command)) = tools.get("agent_build")
-    && let Some(refused) = placeholders::unknown(command, "agent_build", &["build_dir"])
+    && let Some(refused) = placeholders::refused(command, "agent_build", &["build_dir"])
   {
     return Err(anyhow::Error::msg(unreadable(&refused)));
   }
@@ -1013,7 +1013,7 @@ fn create_folder(folder: &Path) -> anyhow::Result<PathBuf> {
 // Why a pinned configured command is refused: a placeholder `allowed` does not hold, a placeholder where its script
 // stands, or a construct saga cannot read for the script it runs, its placeholders read as plain words.
 fn refused_command(command: &str, key: &str, allowed: &[&str]) -> Option<String> {
-  if let Some(refused) = placeholders::unknown(command, key, allowed) {
+  if let Some(refused) = placeholders::refused(command, key, allowed) {
     return Some(refused);
   }
   let neutral = placeholders::neutral(command);
