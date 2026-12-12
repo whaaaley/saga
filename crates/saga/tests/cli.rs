@@ -17685,3 +17685,27 @@ mod placeholders {
     assert!(run.text.contains("\"id\": \"a\"") || run.text.contains("\"id\":\"a\""), "{}", run.text);
   }
 }
+
+mod update {
+  use super::*;
+
+  #[test]
+  fn a_build_not_installed_from_a_release_is_refused() {
+    let project = Project::new();
+
+    let run = project.saga(&["update"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga was not installed from a release; update it the way it was installed"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_argument_exits_2_with_the_usage() {
+    let project = Project::new();
+
+    let run = project.saga(&["update", "now"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("update | verify-run"), "{}", run.text);
+  }
+}

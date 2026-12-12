@@ -1,4 +1,4 @@
-use crate::commands::{accept, advance, auto_advance, current, decide, decline, init, issues, list, registry, resolve, shape, show, start, stats, status, verify, wait, window};
+use crate::commands::{accept, advance, auto_advance, current, decide, decline, init, issues, list, registry, resolve, shape, show, start, stats, status, update, verify, wait, window};
 use crate::format::lint;
 use crate::gates::outcome::Answer;
 use crate::gates::{drop, keys, restore};
@@ -45,6 +45,7 @@ mod commands {
   pub(crate) mod start;
   pub(crate) mod stats;
   pub(crate) mod status;
+  pub(crate) mod update;
   pub(crate) mod verify;
   pub(crate) mod wait;
   pub(crate) mod window;
@@ -94,7 +95,7 @@ mod state {
   pub(crate) mod types;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--auto | --verbose] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | verify-run | issues | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--auto | --verbose] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | update | verify-run | issues | window [<project>...]";
 
 // Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = anyhow::Result<i32>;
@@ -208,6 +209,7 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["list"] if bare => list::list(),
     ["wait"] if bare => wait::wait(None),
     ["wait", "--session", session] if bare => wait::wait(Some(session)),
+    ["update"] if bare => update::update(),
     ["verify-run"] if bare => verify::verify_run(),
     ["issues"] if bare => issues::issues(),
     ["restore", name] => restore::request_restore(name, None),
