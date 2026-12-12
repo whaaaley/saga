@@ -4,7 +4,8 @@ set -euo pipefail
 # Builds both binaries and packs them with every license they carry, since the window embeds Inter and Phosphor's
 # icons, whose licenses must travel with each copy.
 
-cargo build --release --workspace
+# saga update reads the tag and repository compiled in, so only a release build can update itself.
+SAGA_RELEASE_TAG="v0.1.${GITHUB_RUN_NUMBER:?}" SAGA_RELEASE_REPOSITORY="${GITHUB_REPOSITORY:?}" cargo build --release --workspace
 staging=$(mktemp -d)
 cp target/release/saga target/release/saga-window "$staging/"
 cp LICENSE "$staging/LICENSE"
