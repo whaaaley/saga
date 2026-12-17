@@ -119,6 +119,36 @@ label = "Saga hooks and scripts: today saga runs project scripts through tools.c
 id = "c16"
 
 [[step]]
+saga = "tdd-checked"
+label = "One progression owner: outcome::eligible and outcome::settle decide for manual advance, auto advance and every gate callback, tested on their own"
+id = "c23"
+
+[[step]]
+saga = "tdd-checked"
+label = "One spawn for every project command: gates/spawn.rs launches the reviewer, builder, issues and check commands through one function, tested on its own"
+id = "c24"
+
+[[step]]
+saga = "feature-checked"
+label = "Saga hooks: [saga.hooks] with review, build and issues replaces agent_review, agent_build and issues outright, documented in a README Hooks section with the decision in canon.toml"
+id = "c22"
+
+[[step]]
+saga = "feature-checked"
+label = "saga init copies scripts/review and a starting scripts/check beside the library's chapters, never overwriting"
+id = "c21"
+
+[[step]]
+saga = "tweak-checked"
+label = "Developer-only scripts move under scripts/dev/: capture, sounds and align-icons.py"
+id = "c20"
+
+[[step]]
+saga = "feature-checked"
+label = "Harness points: the README states session start, agent stop and idle as saga commands with their exit contracts, any harness wiring them, the Claude Code hooks kept as one example"
+id = "c19"
+
+[[step]]
 saga = "audit"
 kind = "audit"
 label = "Progression system review: how a saga moves from step to step, across crates/saga/src/progress.rs, crates/saga/src/progression/, the gates and every command that advances, holds or wakes; the target is one isolated progression package with its own interface, tested on its own without the CLI, in which a passing command gate fires the next command gate at once, each showing in the sidebar and collapsing, until a step that must pause, an agent review, an agent build or a user gate, waits for the run before it to finish and then fires immediately; the proposal names the follow-up chapters, an extraction chapter and then a test chapter proving command gates chain boom, boom, boom to the first pausing gate"
