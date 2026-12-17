@@ -1028,13 +1028,16 @@ This repository once listed both as its reviewers; the tools config is the user'
 """
 
 [[rule]]
-title = "Waits wake on a step the agent acts on"
+title = "Waits wake on a step the agent acts on or an acted press"
 paths = ["README.md"]
 claims = [
   { op = "contains", value = "replaces the first" },
+  { op = "contains", value = "a new `acted` line wakes the wait even when it leaves the agent no new step" },
 ]
 why = """
-saga wait wakes only when a started saga gains a step the agent acts on, and a session's newest wait replaces its earlier one, so each session holds one waiter.
+saga wait wakes when a started saga gains a step the agent acts on, or when the press stream gains an acted press, so a Reject or a config Accept that leaves the same step still reaches the agent, and a session's newest wait replaces its earlier one, so each session holds one waiter.
+A stale, dismissed or failed press decides nothing and wakes nothing on its own.
+Widened at the user's request in issue #41 to wake on every acted press.
 Decided by Dustin on 2026-12-11, as D-0128.
 """
 

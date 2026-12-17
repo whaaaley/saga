@@ -29,6 +29,24 @@ label = "Wake on every press (issue #41): saga wait exits 2 on any new acted lin
 id = "c5"
 
 [[step]]
+saga = "audit"
+kind = "audit"
+label = "Reviewer token performance: each codex review round costs about 150k new tokens and 8M cached on one persistent session, too much for a round; map where they go, the brief saga builds, what the reviewer reads and reruns on its own, the session history resumed every round, the via filter and the model and effort, from the agent log and saga status --tokens, and propose the changes that cut new tokens per round, such as a smaller brief naming only the changed files, a fresh session per step, or capped exploration, with saga stats comparing a round before and after"
+id = "c3"
+
+[[step]]
+saga = "audit"
+kind = "audit"
+label = "Progression system review: how a saga moves from step to step, across crates/saga/src/progress.rs, crates/saga/src/progression/, the gates and every command that advances, holds or wakes; the target is one isolated progression package with its own interface, tested on its own without the CLI, in which a passing command gate fires the next command gate at once, each showing in the sidebar and collapsing, until a step that must pause, an agent review, an agent build or a user gate, waits for the run before it to finish and then fires immediately; the proposal names the follow-up chapters, an extraction chapter and then a test chapter proving command gates chain boom, boom, boom to the first pausing gate"
+id = "c2"
+
+[[step]]
+saga = "bugfix-checked"
+kind = "bugfix"
+label = "Completed sagas stay until closed: a saga that completes keeps its tab in the window, showing COMPLETE, until the user closes the tab with its own close button; no poll, read or refresh removes it, and only a drop or the user closing it does"
+id = "c1"
+
+[[step]]
 saga = "ui-feature-checked"
 kind = "feature"
 label = "Show the reviewer model: the window shows which model the reviewer of the shown run uses, at the bottom right of the status bar under the run log sidebar, read from what the run printed (such as a model line the via filter adds) and never from a harness saga names, so saga stays harness-agnostic"
