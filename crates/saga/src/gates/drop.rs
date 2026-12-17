@@ -331,7 +331,7 @@ fn keep_sources(folder: &Path, source: Option<String>) -> std::io::Result<Vec<St
       continue;
     }
     seen.push(chapter.clone());
-    let path = include::resolve("chapters", &chapter);
+    let path = include::resolve_chapter(&chapter);
     let Ok(body) = fs::read_to_string(&path) else {
       missing.push(path);
       continue;

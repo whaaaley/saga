@@ -50,7 +50,7 @@ pub(crate) struct ConfigChange {
 fn config_changes(stdout: &str) -> Vec<ConfigChange> {
   let mut changes: Vec<ConfigChange> = Vec::new();
   for line in stdout.lines() {
-    if let Some(key) = line.strip_prefix("changed tools.config.json: ") {
+    if let Some(key) = line.strip_prefix("changed config: ") {
       changes.push(ConfigChange {
         key: String::from(key),
         was: String::new(),
@@ -110,7 +110,7 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   match preview {
     Run::Exited { code: 1, stdout, .. } => {
       let asked = |prefix: &str| stdout.lines().find_map(|line| line.strip_prefix(prefix));
-      let changed_steps = stdout.lines().any(|line| line.starts_with("changed ") && !line.starts_with("changed tools.config.json"));
+      let changed_steps = stdout.lines().any(|line| line.starts_with("changed ") && !line.starts_with("changed config"));
       let waiting = if let Some(asked) = asked("chapter drop requested: ") {
         let (number, reason) = asked.split_once(": ")?;
         Waiting::DropChapter {
@@ -119,7 +119,7 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
         }
       } else if let Some(reason) = asked("drop requested: ") {
         Waiting::Drop(String::from(reason))
-      } else if !changed_steps && asked("changed tools.config.json: ").is_some() {
+      } else if !changed_steps && asked("changed config: ").is_some() {
         Waiting::ChangedConfig(config_changes(stdout))
       } else {
         let changed = stdout.lines().filter_map(|line| line.strip_prefix("changed "));
@@ -329,7 +329,7 @@ pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
   match waiting {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
     Waiting::Changed(changed) => Some(format!("{} changed outside saga: Accept takes the change", changed.join(", "))),
-    Waiting::ChangedConfig(_) => Some(String::from("tools.config.json changed outside saga: Accept takes the change")),
+    Waiting::ChangedConfig(_) => Some(String::from("the saga config changed outside saga: Accept takes the change")),
     _ => None,
   }
 }
@@ -779,16 +779,23 @@ mod tests {
 
   #[test]
   fn changed_work_names_what_its_header_accept_takes() {
-    let line = header_line(&Waiting::Changed(vec![String::from("tools.config.json")]));
+    let line = header_line(&Waiting::Changed(vec![String::from("config")]));
 
-    assert_eq!(line, Some(String::from("tools.config.json changed outside saga: Accept takes the change")));
+    assert_eq!(line, Some(String::from("config changed outside saga: Accept takes the change")));
+  }
+
+  #[test]
+  fn a_changed_config_names_the_saga_config_in_its_header() {
+    let line = header_line(&Waiting::ChangedConfig(Vec::new()));
+
+    assert_eq!(line, Some(String::from("the saga config changed outside saga: Accept takes the change")));
   }
 
   #[test]
   fn a_refused_saga_with_changes_to_accept_is_shown() {
-    let refused = View::Refused(String::from("tools.config.json changed since saga start"));
+    let refused = View::Refused(String::from("the saga config changed since saga start"));
 
-    assert!(shown(&refused, &fixtures::exited(1, "changed tools.config.json\n"), false));
+    assert!(shown(&refused, &fixtures::exited(1, "changed config\n"), false));
   }
 
   #[test]
@@ -1086,18 +1093,18 @@ mod tests {
   #[test]
   fn a_changed_reviewer_beside_changed_steps_lists_both() {
     let shown = fixtures::holding("Saga 2 user_review\n");
-    let preview = "changed 1. Plan\nchanged tools.config.json: saga.agent_review\nwas: a\nnow: b\n";
+    let preview = "changed 1. Plan\nchanged config: saga.agent_review\nwas: a\nnow: b\n";
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
 
-    let expected = Waiting::Changed(vec![String::from("Plan"), String::from("tools.config.json: saga.agent_review")]);
+    let expected = Waiting::Changed(vec![String::from("Plan"), String::from("config: saga.agent_review")]);
     assert_eq!(found.map(|sign_off| sign_off.waiting), Some(expected));
   }
 
   #[test]
   fn a_changed_reviewer_shows_its_old_and_new_command() {
     let shown = fixtures::holding("Saga 2 user_review\n");
-    let preview = "changed tools.config.json: saga.agent_review\nwas: codex exec resume 4f1c -\nnow: scripts/review\n";
+    let preview = "changed config: saga.agent_review\nwas: codex exec resume 4f1c -\nnow: scripts/review\n";
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
 
@@ -1112,7 +1119,7 @@ mod tests {
   #[test]
   fn a_changed_config_names_each_changed_key_with_its_values() {
     let shown = fixtures::holding("Saga 2 user_review\n");
-    let preview = "changed tools.config.json: saga-window.auto_accept\nwas: none\nnow: saga:accept always\nchanged tools.config.json: saga.agent_review\nwas: sh a\nnow: sh b\n";
+    let preview = "changed config: saga-window.auto_accept\nwas: none\nnow: saga:accept always\nchanged config: saga.agent_review\nwas: sh a\nnow: sh b\n";
 
     let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
 
@@ -1268,7 +1275,7 @@ mod tests {
 
   #[test]
   fn a_changed_config_beside_a_stale_drop_request_presses_the_accept_request() {
-    let preview = fixtures::exited(1, "changed tools.config.json: saga-window.auto_accept\nwas: none\nnow: saga:accept always\n");
+    let preview = fixtures::exited(1, "changed config: saga-window.auto_accept\nwas: none\nnow: saga:accept always\n");
 
     assert_eq!(request_kinds(&preview, &fixtures::holding("Saga 2 user_review\n")), &["accept"]);
   }

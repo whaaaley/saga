@@ -521,13 +521,13 @@ Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
-title = "A saga-window section in tools.config.json"
+title = "A saga-window table in the saga config"
 paths = ["README.md"]
 claims = [
   { op = "contains", value = "saga-window.<key> is not a saga-window setting" },
 ]
 why = """
-The window's settings sit in their own top-level saga-window object of the tools config, which saga reads and validates, so the window reads no config itself.
+The window's settings sit in their own [saga-window] table of the saga config, which saga reads and validates, so the window reads no config itself.
 Decided by Dustin on 2026-12-11.
 """
 
@@ -546,12 +546,12 @@ Decided by Dustin on 2026-12-10.
 title = "The sound player is a per-user setting"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "per-user `sound_command`" },
+  { op = "contains", value = "`sound_command` of the global `config.toml`" },
 ]
 why = """
-The window reads its sound player from the per-user window.toml beside its saved tabs, since which player a machine has is the user's, not the project's.
-It rejects a saga-window.sound_command in tools.config.json, which would make every clone of a project use one machine's player.
-"A saga-window section in tools.config.json" stands for every project setting of the window.
+The window reads its sound player from the top-level [saga-window] of the global config.toml, since which player a machine has is the user's, not the project's; saved tabs sit in their own tabs.toml beside it, so config.toml holds only settings.
+It rejects a sound_command in a [project] table or a project's .saga/config.toml, which ties a machine's player to a project.
+"A saga-window table in the saga config" stands for every project setting of the window.
 Decided by Dustin on 2026-12-12.
 """
 
@@ -928,7 +928,7 @@ claims = [
   { op = "not matches", value = "Command::new\\(\"(claude|codex|agy|gemini|opencode)\"" },
 ]
 why = """
-A reviewer's approval became a gate through a command the project names, keeping saga agnostic of any harness; the agent review gate the tools config names carries it now, as "Advance starts every agent, briefed by saga alone" and "Entries declare what they need" state.
+A reviewer's approval became a gate through a command the project names, keeping saga agnostic of any harness; the agent review gate the saga config names carries it now, as "Advance starts every agent, briefed by saga alone" and "Entries declare what they need" state.
 It rejects a built-in check kind carrying one harness's command line into the binary.
 Decided by Dustin on 2026-12-03.
 """
@@ -1012,19 +1012,19 @@ Decided by Dustin on 2026-12-10.
 
 [[rule]]
 title = "Antigravity reviews beside Codex"
-paths = ["tools.config.json"]
+paths = ["README.md"]
 claims = [
-  { op = "matches", value = "\"agent_review\": \"sh scripts/review[^\"]*\"" },
+  { op = "contains", value = "agent_review = \"sh scripts/review\"" },
 ]
 why = """
-Since the move to canon it is checked in tools.config.json: matches `"agent_review": "sh scripts/review[^"]*"`.
+Checked in the README's saga config example, since tools.config.json is no longer read.
 Decided by Dustin on 2026-12-10.
 """
 
 [[rule.rejected]]
 option = "Codex and Antigravity as two reviewers"
 why = """
-This repository once listed both as its reviewers; the tools config is the user's own and now names one reviewer.
+This repository once listed both as its reviewers; the saga config is the user's own and now names one reviewer.
 """
 
 [[rule]]
@@ -1812,7 +1812,7 @@ claims = [
   { op = "contains", value = "## Planned: many gates per step" },
 ]
 why = """
-Planned: a step's gate may list gates from the tools config, run as commands, then builds, then reviews.
+Planned: a step's gate may list gates from the saga config, run as commands, then builds, then reviews.
 Since the move to canon it is checked in PLAN.md: contains `## Planned: many gates per step`.
 Decided by Dustin on 2026-12-11.
 """

@@ -10,15 +10,11 @@ include!(concat!(env!("OUT_DIR"), "/library.rs"));
 const AGENT_REVIEW_PROMPT: &str = "agent review command (the reviewer saga advance runs on a review step, such as sh scripts/review --agent codex, which prints its progress for the window): ";
 
 fn ask_agent_review() -> anyhow::Result<()> {
-  let path = "tools.config.json";
-  let unreadable = |reason: &str| format!("cannot read {}: {}", path, reason);
-  let saga = crate::gates::review::tools_config_of(Path::new(path), &fs::read_to_string(path))?.unwrap_or_default();
-  if saga.get("agent_review").is_some_and(|value| !value.is_string() && !value.is_array()) {
-    return Err(anyhow::Error::msg(unreadable("saga.agent_review is neither a string nor a list")));
-  }
+  let (shown, read) = crate::config::load();
+  let saga = crate::gates::review::tools_config_of(&shown, &read)?.unwrap_or_default();
   let set = saga.get("agent_review").is_some_and(|value| value.is_array() || value.as_str().is_some_and(|command| !command.trim().is_empty()));
   if set {
-    println!("kept {}", path);
+    println!("kept the saga config");
     return Ok(());
   }
   print!("{}", AGENT_REVIEW_PROMPT);
@@ -27,131 +23,22 @@ fn ask_agent_review() -> anyhow::Result<()> {
   println!();
   let answer = answer.trim();
   if answer.is_empty() {
-    println!("hint: add saga.agent_review to {} before saga advance reaches a review", path);
+    println!("hint: set saga.agent_review in {} or the global config before saga advance reaches a review", crate::config::LOCAL_CONFIG);
     return Ok(());
   }
-  let value = serde_json::Value::String(answer.to_string()).to_string();
-  let written = match fs::read_to_string(path) {
-    Ok(text) => with_agent_review(&text, &value).ok_or_else(|| unreadable("it is not a JSON object")).map_err(anyhow::Error::msg)?,
-    Err(_) => format!("{{\n  \"saga\": {{ \"agent_review\": {} }}\n}}\n", value),
-  };
-  fs::write(path, written).with_context(|| format!("cannot write {}", path))?;
+  let path = crate::config::LOCAL_CONFIG;
+  let text = fs::read_to_string(path).unwrap_or_default();
+  let mut document: toml_edit::DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| anyhow::anyhow!("cannot read {}: {}", path, error.message()))?;
+  if !document.contains_table("saga") {
+    document.insert("saga", toml_edit::Item::Table(toml_edit::Table::new()));
+  }
+  document["saga"]["agent_review"] = toml_edit::value(answer);
+  if let Some(folder) = Path::new(path).parent() {
+    fs::create_dir_all(folder).with_context(|| format!("cannot write {}", path))?;
+  }
+  fs::write(path, document.to_string()).with_context(|| format!("cannot write {}", path))?;
   println!("wrote {}", path);
   Ok(())
-}
-
-fn with_agent_review(text: &str, value: &str) -> Option<String> {
-  let root = members(text, text.find('{')?)?;
-  let Some(saga) = root.members.iter().find(|member| member.key == "saga") else {
-    return Some(appended(text, &root, &format!("\"saga\": {{ \"agent_review\": {} }}", value)));
-  };
-  let inner = members(text, saga.start)?;
-  if let Some(found) = inner.members.iter().find(|member| member.key == "agent_review") {
-    return Some(format!("{}{}{}", &text[..found.start], value, &text[found.end..]));
-  }
-  Some(appended(text, &inner, &format!("\"agent_review\": {}", value)))
-}
-
-fn appended(text: &str, object: &Object, member: &str) -> String {
-  match object.members.last() {
-    Some(last) => {
-      let multiline = text[last.end..object.close].contains('\n');
-      let line = text[..last.key_start].rsplit('\n').next().unwrap_or_default();
-      let indent: String = line.chars().take_while(|character| *character == ' ' || *character == '\t').collect();
-      let separator = if multiline { format!(",\n{}", indent) } else { String::from(", ") };
-      format!("{}{}{}{}", &text[..last.end], separator, member, &text[last.end..])
-    }
-    None => format!("{} {}{}", &text[..object.open + 1], member, &text[object.open + 1..]),
-  }
-}
-
-struct Member {
-  key: String,
-  key_start: usize,
-  start: usize,
-  end: usize,
-}
-
-struct Object {
-  open: usize,
-  close: usize,
-  members: Vec<Member>,
-}
-
-fn members(text: &str, open: usize) -> Option<Object> {
-  let bytes = text.as_bytes();
-  if bytes.get(open) != Some(&b'{') {
-    return None;
-  }
-  let mut at = open + 1;
-  let mut found = Vec::new();
-  loop {
-    at = skip_space(bytes, at);
-    match bytes.get(at)? {
-      b'}' => {
-        return Some(Object { open, close: at, members: found });
-      }
-      b',' => at += 1,
-      b'"' => {
-        let key_start = at;
-        let key_end = value_end(bytes, at)?;
-        let key: String = serde_json::from_str(&text[key_start..key_end]).ok()?;
-        at = skip_space(bytes, key_end);
-        if bytes.get(at) != Some(&b':') {
-          return None;
-        }
-        let start = skip_space(bytes, at + 1);
-        let end = value_end(bytes, start)?;
-        found.push(Member { key, key_start, start, end });
-        at = end;
-      }
-      _ => return None,
-    }
-  }
-}
-
-fn skip_space(bytes: &[u8], from: usize) -> usize {
-  let mut at = from;
-  while bytes.get(at).is_some_and(|byte| byte.is_ascii_whitespace()) {
-    at += 1;
-  }
-  at
-}
-
-fn value_end(bytes: &[u8], start: usize) -> Option<usize> {
-  let mut depth = 0;
-  let mut quoted = false;
-  let mut at = start;
-  while let Some(&byte) = bytes.get(at) {
-    at += 1;
-    if quoted {
-      match byte {
-        b'\\' => at += 1,
-        b'"' => {
-          quoted = false;
-          if depth == 0 {
-            return Some(at);
-          }
-        }
-        _ => {}
-      }
-      continue;
-    }
-    match byte {
-      b'"' => quoted = true,
-      b'{' | b'[' => depth += 1,
-      b'}' | b']' if depth > 0 => {
-        depth -= 1;
-        if depth == 0 {
-          return Some(at);
-        }
-      }
-      b',' | b'}' | b']' if depth == 0 => return Some(at - 1),
-      _ if depth == 0 && byte.is_ascii_whitespace() => return Some(at - 1),
-      _ => {}
-    }
-  }
-  (depth == 0 && !quoted).then_some(at)
 }
 
 pub(crate) fn init() -> Outcome {

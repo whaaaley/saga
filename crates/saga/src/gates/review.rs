@@ -89,8 +89,8 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   }
   let settled = settled(&state)?;
 
-  let config_path = Path::new("tools.config.json");
-  let config_read = fs::read_to_string(config_path);
+  let (config_path, config_read) = crate::config::load();
+  let config_path = config_path.as_path();
   let tools = tools_config_of(config_path, &config_read)?;
   if chapter.agent.is_none() {
     reviewer_of(config_path, &config_read)?;
@@ -488,10 +488,6 @@ pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
   }
 }
 
-pub(crate) fn tools_config(path: &Path) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
-  tools_config_of(path, &fs::read_to_string(path))
-}
-
 const SAGA_KEYS: [&str; 7] = ["agent_review", "agent_build", "agents", "round_cap", "features", "issues", "kinds"];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
@@ -541,8 +537,8 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
 }
 
 pub(crate) fn reviewer_command() -> String {
-  let path = Path::new("tools.config.json");
-  match tools_config_of(path, &fs::read_to_string(path)) {
+  let (path, read) = crate::config::load();
+  match tools_config_of(&path, &read) {
     Ok(Some(tools)) => match tools.get("agent_review") {
       Some(serde_json::Value::String(command)) => command.clone(),
       Some(listed @ serde_json::Value::Array(_)) => listed.to_string(),
@@ -553,8 +549,8 @@ pub(crate) fn reviewer_command() -> String {
 }
 
 pub(crate) fn config_fingerprint() -> String {
-  let path = Path::new("tools.config.json");
-  fingerprint_of_config(path, &fs::read_to_string(path))
+  let (path, read) = crate::config::load();
+  fingerprint_of_config(&path, &read)
 }
 
 pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>) -> String {
@@ -629,24 +625,48 @@ struct PinnedCommand {
   run: Option<String>,
 }
 
+pub(crate) fn rebase_command(command: &str, folder: &Path) -> String {
+  let mut swaps = Vec::new();
+  for words in shell_parts(command) {
+    let Some(script) = script_word(&words) else { continue };
+    let candidate = folder.join(&script.text);
+    if Path::new(&script.text).is_relative() {
+      swaps.push((script.span.clone(), candidate));
+    }
+  }
+  let mut line = command.to_string();
+  for (span, path) in swaps.iter().rev() {
+    line.replace_range(span.clone(), &format!("'{}'", path.to_string_lossy().replace('\'', "'\\''")));
+  }
+  line
+}
+
+pub(crate) fn absolute_scripts(command: &str) -> Vec<String> {
+  shell_parts(command)
+    .iter()
+    .filter_map(|words| script_word(words))
+    .filter(|word| Path::new(&word.text).is_absolute())
+    .map(|word| word.text.clone())
+    .collect()
+}
+
+fn script_word(words: &[Word]) -> Option<&Word> {
+  let mut rest = words.iter();
+  let first = rest.next()?;
+  let named = Path::new(&first.text).file_name().and_then(|name| name.to_str());
+  match named {
+    Some(name) if INTERPRETERS.contains(name) => rest.find(|word| !word.text.starts_with('-')),
+    _ => Some(first),
+  }
+}
+
 fn pin_command(command: &str, copies: Option<&Path>) -> PinnedCommand {
-  let Ok(project) = fs::canonicalize(".") else { return PinnedCommand { fields: Vec::new(), run: None } };
   let mut fields = Vec::new();
   let mut swaps = Vec::new();
   let mut copied = true;
   for words in shell_parts(command) {
-    let mut rest = words.iter();
-    let Some(first) = rest.next() else { continue };
-    let named = Path::new(&first.text).file_name().and_then(|name| name.to_str());
-    let script = match named {
-      Some(name) if INTERPRETERS.contains(name) => rest.find(|word| !word.text.starts_with('-')),
-      _ => Some(first),
-    };
-    let Some(script) = script else { continue };
-    let Ok(resolved) = fs::canonicalize(&script.text).map_err(|_| ()).and_then(|resolved| match resolved.starts_with(&project) && resolved.is_file() {
-      true => Ok(resolved),
-      false => Err(()),
-    }) else {
+    let Some(script) = script_word(&words) else { continue };
+    let Some(resolved) = crate::config::script_file(&script.text) else {
       fields.push(script.text.clone());
       fields.push(String::from("missing"));
       copied = false;
@@ -758,7 +778,7 @@ fn shell_parts(line: &str) -> Vec<Vec<Word>> {
 
 static INTERPRETERS: LazyLock<HashSet<&str>> = LazyLock::new(|| ["sh", "bash", "dash", "zsh", "python", "python3", "node", "deno", "perl", "ruby"].into_iter().collect());
 
-pub(crate) const CONFIG_CHANGED: &str = "tools.config.json changed since saga start: the user accepts it in the window";
+pub(crate) const CONFIG_CHANGED: &str = "the saga config changed since saga start: the user accepts it in the window";
 
 pub(crate) fn refuse_changed_config(state: &State) -> anyhow::Result<()> {
   if state.config == config_fingerprint() {
@@ -792,8 +812,8 @@ pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> anyhow
 }
 
 pub(crate) fn round_cap() -> anyhow::Result<usize> {
-  let path = PathBuf::from("tools.config.json");
-  let Some(tools) = tools_config(&path)? else { return Ok(DEFAULT_ROUND_CAP) };
+  let (path, read) = crate::config::load();
+  let Some(tools) = tools_config_of(&path, &read)? else { return Ok(DEFAULT_ROUND_CAP) };
   let Some(cap) = tools.get("round_cap") else { return Ok(DEFAULT_ROUND_CAP) };
   match cap.as_u64() {
     Some(cap) if cap >= 1 => Ok(cap as usize),
@@ -956,8 +976,7 @@ fn unpinnable(command: &str) -> Option<String> {
       (None, _) => {}
     }
   }
-  let project = fs::canonicalize(".").ok()?;
-  let in_project = |text: &str| fs::canonicalize(text).is_ok_and(|resolved| resolved.starts_with(&project) && resolved.is_file());
+  let in_project = |text: &str| crate::config::script_file(text).is_some();
   for words in shell_parts(command) {
     let Some(first) = words.first() else { continue };
     let name = Path::new(&first.text).file_name().and_then(|name| name.to_str()).unwrap_or(&first.text).to_string();

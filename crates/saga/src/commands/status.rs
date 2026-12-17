@@ -94,7 +94,9 @@ pub(crate) fn print_inputs(path: &str) -> Outcome {
     println!("{}", fs::canonicalize(&path).unwrap_or_else(|_| here.join(&path)).display());
   }
   read?;
-  println!("{}", here.join("tools.config.json").display());
+  for input in crate::config::inputs() {
+    println!("{}", input.display());
+  }
   Ok(0)
 }
 

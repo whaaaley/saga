@@ -63,6 +63,22 @@ label = "Per-computer saga config, issue #36: saga reads its settings from the p
 id = "c41"
 
 [[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Saga config as git and ssh do it: tools.config.json goes away and nothing walks up the folders; saga reads the global $XDG_CONFIG_HOME/saga/config.toml (~/.config/saga), whose top-level [saga] and [saga-window] tables are the person's defaults and whose [project.\"<path>\"] tables, an absolute or ~/ path matching that project, or ending in /** every project under it, the most specific first, hold per-project settings such as the reviewer; then the project's own uncommitted .saga/config.toml overrides key by key; a script a command runs resolves from the folder of the file that set it, the global folder or the project, hashed and run from a frozen copy; sagas/ and chapters/ are the project's, then ~/.config/saga's; saved tabs sit in tabs.toml beside config.toml and drop sagas no longer started; saga init writes .saga/config.toml; every project keeps any number of sagas"
+id = "c42"
+
+[[step]]
+saga = "tweak-checked"
+label = "Move this computer to the global config, with the user's approval at each install and file move: install the new saga and saga-window at low priority; write ~/.config/saga/config.toml from this repository's tools.config.json as its defaults and a [project] table per project that holds its own reviewer, canon's from ~/.config/saga/reviewers.json; move the order and closed tabs of ~/.config/saga/window.toml into tabs.toml; then remove each project's tools.config.json, window.toml and canon's stopgap reviewers.json, review and scripts/review shim, telling the canon session"
+id = "c43"
+
+[[step]]
+saga = "tweak-checked"
+label = "No Antigravity reviewers: remove the canon rule Antigravity reviews beside Codex and every mention of agy or Antigravity as a reviewer from canon.toml, README.md, docs, PLAN.md, scripts and chapters, keeping Antigravity only where it builds"
+id = "c44"
+
+[[step]]
 saga = "tweak-checked"
 label = "Tested rule patterns: once canon checks the passes and fails samples a claim carries, give every matches and not matches claim in canon.toml samples that pass and samples that fail, the comment rule's issue URL, bare URL, numbered URL and prose cases among them, so canon check proves each pattern before it reads a file"
 id = "c40"

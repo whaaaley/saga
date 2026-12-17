@@ -252,7 +252,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
     println!("{} {}. {}", word, first + 1, saga.chapter[first].goal);
   }
   if config_changed && yes {
-    println!("accepted tools.config.json");
+    println!("accepted config");
   }
   let map_changed = stored_map != map;
   if config_changed && !yes && map_changed {
@@ -263,12 +263,12 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
         lines.lines().map(|line| line.escape_debug().to_string()).collect::<Vec<_>>().join(", ")
       }
     };
-    println!("changed tools.config.json: saga-window.auto_accept");
+    println!("changed config: saga-window.auto_accept");
     println!("was: {}", shown(&stored_map));
     println!("now: {}", shown(&map));
   }
   if config_changed && !yes {
-    println!("changed tools.config.json: saga.agent_review");
+    println!("changed config: saga.agent_review");
     println!("was: {}", stored_reviewer.escape_debug());
     println!("now: {}", reviewer.escape_debug());
   }

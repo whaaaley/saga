@@ -48,6 +48,7 @@ mod commands {
   pub(crate) mod wait;
   pub(crate) mod window;
 }
+mod config;
 mod features;
 mod format {
   pub(crate) mod include;

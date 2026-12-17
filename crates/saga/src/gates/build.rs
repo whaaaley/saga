@@ -63,8 +63,8 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
   if !building || !matches!(working.check, Check::Build { .. }) {
     return Ok(None);
   }
-  let path = Path::new("tools.config.json");
-  let read = std::fs::read_to_string(path);
+  let (path, read) = crate::config::load();
+  let path = path.as_path();
   let builder = match &working.agent {
     Some(agent) => {
       let mut pinned = review::pin_config(path, &read, Some(&review::copy_folder()?));

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_PROJECT: AtomicUsize = AtomicUsize::new(0);
 
-// The round cap each test project's tools config sets: the failing advance that brings a step's count to it holds the step.
+// The round cap each test project's saga config sets: the failing advance that brings a step's count to it holds the step.
 const HOLD_AFTER: usize = 5;
 
 const TWO_FILE_CHAPTERS: &str = r#"
@@ -116,7 +116,7 @@ impl Project {
     fs::create_dir_all(root.join("sagas")).unwrap();
     let project = Project { root };
     project.write_reviewer();
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"round_cap\": 5 } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"round_cap\": 5 } }");
     project
   }
 
@@ -248,6 +248,13 @@ impl Project {
       return preview;
     }
     self.decide(&self.accept_request(), "accept")
+  }
+
+  // Writes a config given as JSON, the shape most tests read best, as the project's .saga/config.toml, or the text as
+  // it is when it is no JSON, so a test can write a file saga refuses.
+  fn write_config(&self, json: &str) {
+    let text = serde_json::from_str::<serde_json::Value>(json).ok().and_then(|value| toml::to_string(&value).ok()).unwrap_or_else(|| String::from(json));
+    self.write(".saga/config.toml", &text);
   }
 
   fn write(&self, path: &str, contents: &str) {
@@ -1517,13 +1524,13 @@ check = { gate = "agent_review" }
   }
 
   #[test]
-  fn a_name_in_neither_folder_exits_2_naming_both() {
+  fn a_name_found_nowhere_exits_2_naming_each_folder_looked_in() {
     let project = Project::new();
 
     let run = project.saga(&["start", "nowhere"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("sagas/nowhere.toml") && run.text.contains(".saga/sagas/nowhere.toml"), "{}", run.text);
+    assert!(run.text.contains("no saga nowhere: looked in ") && run.text.contains(&project.root.join("sagas").display().to_string()), "{}", run.text);
   }
 
   #[test]
@@ -2299,7 +2306,7 @@ check = { gate = "agent_review" }
     project.saga(&["drop", "--reason", "first", "plan"]);
     let key = project.drop_request();
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
     let state = project.read(".saga/state/plan.toml");
 
     let run = project.decide(&key, "accept");
@@ -5560,7 +5567,9 @@ mod inputs {
     let read = project.saga(&["status", "--saga", "outer", "--inputs"]);
 
     assert_eq!(read.code, 0, "{}", read.text);
-    let expected = ["sagas/outer.toml", "chapters/part.toml", "chapters/rest.toml", "tools.config.json"].map(|path| real(&project, path) + "\n").concat();
+    let expected = ["sagas/outer.toml", "chapters/part.toml", "chapters/rest.toml", "config-home/saga/config.toml", ".saga/config.toml"]
+      .map(|path| real(&project, path) + "\n")
+      .concat();
     assert_eq!(read.text, expected);
   }
 
@@ -5584,7 +5593,10 @@ mod inputs {
 
     assert_eq!(read.code, 0, "{}", read.text);
     let local = ["sagas/outer.toml", "chapters/nest.toml", "chapters/part.toml", "chapters/fix.toml"].map(|path| real(&project, path) + "\n").concat();
-    assert_eq!(read.text, format!("{}{}\n{}\n", local, external.display(), real(&project, "tools.config.json")));
+    assert_eq!(
+      read.text,
+      format!("{}{}\n{}\n{}\n", local, external.display(), real(&project, "config-home/saga/config.toml"), real(&project, ".saga/config.toml"))
+    );
   }
 
   #[test]
@@ -6293,7 +6305,7 @@ mod init {
 
     let wrote: String = library_paths().iter().map(|path| format!("wrote {}\n", path)).collect();
     let expected = format!(
-      "{}kept tools.config.json\n\nhint: saga start <name> begins one of the sagas in sagas/\nskill: read saga's SKILL.md before acting on this output\n",
+      "{}kept the saga config\n\nhint: saga start <name> begins one of the sagas in sagas/\nskill: read saga's SKILL.md before acting on this output\n",
       wrote
     );
     assert_eq!(run.code, 0, "{}", run.text);
@@ -6301,7 +6313,7 @@ mod init {
   }
 
   const PROMPT: &str = "agent review command (the reviewer saga advance runs on a review step, such as sh scripts/review --agent codex, which prints its progress for the window): ";
-  const UNSET_HINT: &str = "hint: add saga.agent_review to tools.config.json before saga advance reaches a review";
+  const UNSET_HINT: &str = "hint: set saga.agent_review in .saga/config.toml or the global config before saga advance reaches a review";
 
   // Runs `saga init` with `answer` on standard input.
   fn init_answering(project: &Project, answer: &str) -> Run {
@@ -6311,110 +6323,57 @@ mod init {
     Run::from(child.wait_with_output().unwrap())
   }
 
-  fn agent_review(project: &Project) -> serde_json::Value {
-    let config: serde_json::Value = serde_json::from_str(&project.read("tools.config.json")).unwrap();
-    config["saga"]["agent_review"].clone()
+  fn local_config(project: &Project) -> toml::Table {
+    toml::from_str(&project.read(".saga/config.toml")).unwrap()
   }
 
   #[test]
-  fn init_asks_for_the_agent_review_and_writes_it_into_a_new_tools_config() {
+  fn init_asks_for_the_agent_review_and_writes_it_into_a_new_local_config() {
     let project = Project::new();
-    fs::remove_file(project.root.join("tools.config.json")).unwrap();
+    fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
 
     let run = init_answering(&project, "codex exec -\n");
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains(PROMPT), "{}", run.text);
-    assert!(run.text.contains("wrote tools.config.json\n"), "{}", run.text);
-    assert_eq!(agent_review(&project), serde_json::json!("codex exec -"));
+    assert!(run.text.contains("wrote .saga/config.toml\n"), "{}", run.text);
+    assert_eq!(local_config(&project)["saga"]["agent_review"].as_str(), Some("codex exec -"));
   }
 
   #[test]
-  fn init_keeps_every_other_key_of_the_tools_config_it_writes_into() {
+  fn init_keeps_every_other_key_of_the_local_config_it_writes_into() {
     let project = Project::new();
-    project.write("tools.config.json", "{ \"other\": { \"a\": 1 }, \"saga\": { \"round_cap\": 7 } }");
+    project.write(".saga/config.toml", "[saga]\nround_cap = 7\n\n[saga-window]\nsound = false\n");
 
     init_answering(&project, "codex exec -\n");
 
-    let config: serde_json::Value = serde_json::from_str(&project.read("tools.config.json")).unwrap();
-    assert_eq!(config["other"], serde_json::json!({ "a": 1 }));
-    assert_eq!(config["saga"]["round_cap"], serde_json::json!(7));
-    assert_eq!(config["saga"]["agent_review"], serde_json::json!("codex exec -"));
-  }
-
-  #[test]
-  fn init_adds_the_agent_review_and_keeps_every_other_byte_of_the_tools_config() {
-    let project = Project::new();
-    project.write("tools.config.json", "{\n  \"other\": { \"list\": [1, 2, 3] },\n  \"saga\": { \"round_cap\": 7 }\n}\n");
-
-    init_answering(&project, "codex exec -\n");
-
-    let expected = "{\n  \"other\": { \"list\": [1, 2, 3] },\n  \"saga\": { \"round_cap\": 7, \"agent_review\": \"codex exec -\" }\n}\n";
-    assert_eq!(project.read("tools.config.json"), expected);
-  }
-
-  #[test]
-  fn init_adds_a_saga_object_to_a_tools_config_without_one_keeping_every_other_byte() {
-    let project = Project::new();
-    project.write("tools.config.json", "{\n  \"other\": [1, 2]\n}\n");
-
-    init_answering(&project, "codex exec -\n");
-
-    let expected = "{\n  \"other\": [1, 2],\n  \"saga\": { \"agent_review\": \"codex exec -\" }\n}\n";
-    assert_eq!(project.read("tools.config.json"), expected);
-  }
-
-  #[test]
-  fn init_adds_the_agent_review_after_a_key_sharing_the_opening_brace_line() {
-    let project = Project::new();
-    project.write("tools.config.json", "{ \"other\": 1\n}\n");
-
-    init_answering(&project, "codex exec -\n");
-
-    assert_eq!(project.read("tools.config.json"), "{ \"other\": 1,\n\"saga\": { \"agent_review\": \"codex exec -\" }\n}\n");
-  }
-
-  #[test]
-  fn init_keeps_the_space_inside_an_empty_saga_object() {
-    let project = Project::new();
-    project.write("tools.config.json", "{\"saga\": {\n    \n  }}\n");
-
-    init_answering(&project, "codex exec -\n");
-
-    assert_eq!(project.read("tools.config.json"), "{\"saga\": { \"agent_review\": \"codex exec -\"\n    \n  }}\n");
-  }
-
-  #[test]
-  fn init_keeps_the_space_inside_an_empty_root_object() {
-    let project = Project::new();
-    project.write("tools.config.json", "{\n}\n");
-
-    init_answering(&project, "codex exec -\n");
-
-    assert_eq!(project.read("tools.config.json"), "{ \"saga\": { \"agent_review\": \"codex exec -\" }\n}\n");
+    let config = local_config(&project);
+    assert_eq!(config["saga"]["round_cap"].as_integer(), Some(7));
+    assert_eq!(config["saga-window"]["sound"].as_bool(), Some(false));
+    assert_eq!(config["saga"]["agent_review"].as_str(), Some("codex exec -"));
   }
 
   #[test]
   fn an_empty_answer_writes_nothing_and_prints_the_hint() {
     let project = Project::new();
-    fs::remove_file(project.root.join("tools.config.json")).unwrap();
+    fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
 
     let run = init_answering(&project, "\n");
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains(UNSET_HINT), "{}", run.text);
-    assert!(!project.root.join("tools.config.json").exists());
+    assert!(!project.root.join(".saga/config.toml").exists());
   }
 
   #[test]
   fn standard_input_at_its_end_writes_nothing_and_prints_the_hint() {
     let project = Project::new();
-    fs::remove_file(project.root.join("tools.config.json")).unwrap();
+    fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
 
     let run = init_answering(&project, "");
 
     assert!(run.text.contains(UNSET_HINT), "{}", run.text);
-    assert!(!project.root.join("tools.config.json").exists());
+    assert!(!project.root.join(".saga/config.toml").exists());
   }
 
   #[test]
@@ -6424,72 +6383,44 @@ mod init {
     let run = init_answering(&project, "other -\n");
 
     assert!(!run.text.contains(PROMPT), "{}", run.text);
-    assert!(run.text.contains("kept tools.config.json\n"), "{}", run.text);
-    assert_eq!(agent_review(&project), serde_json::json!("sh scripts/review"));
+    assert!(run.text.contains("kept the saga config\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_agent_review_set_only_in_the_global_config_is_kept_without_asking() {
+    let project = Project::new();
+    fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
+    project.write("config-home/saga/scripts/review", "#!/bin/sh\n");
+    project.write("config-home/saga/config.toml", "[saga]\nagent_review = \"sh scripts/review\"\n");
+
+    let run = init_answering(&project, "other -\n");
+
+    assert!(run.text.contains("kept the saga config\n"), "{}", run.text);
+    assert!(!project.root.join(".saga/config.toml").exists());
   }
 
   #[test]
   fn a_whitespace_agent_review_is_asked_for_and_replaced() {
     let project = Project::new();
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"   \" } }");
+    project.write(".saga/config.toml", "[saga]\nagent_review = \"  \"\n");
 
     let run = init_answering(&project, "codex exec -\n");
 
     assert!(run.text.contains(PROMPT), "{}", run.text);
-    assert_eq!(agent_review(&project), serde_json::json!("codex exec -"));
-  }
-
-  #[test]
-  fn an_unanswered_prompt_leaves_an_existing_config_byte_for_byte() {
-    for answer in ["\n", ""] {
-      let project = Project::new();
-      let existing = "{ \"other\": { \"a\": 1 },\n  \"saga\": { \"round_cap\": 7 } }";
-      project.write("tools.config.json", existing);
-
-      let run = init_answering(&project, answer);
-
-      assert_eq!(run.code, 0, "{:?}: {}", answer, run.text);
-      assert!(run.text.contains(UNSET_HINT), "{:?}: {}", answer, run.text);
-      assert_eq!(project.read("tools.config.json"), existing, "{:?}", answer);
-    }
+    assert_eq!(local_config(&project)["saga"]["agent_review"].as_str(), Some("codex exec -"));
   }
 
   #[test]
   fn an_unreadable_config_exits_2_after_the_library_and_changes_nothing() {
-    for bad in ["{ not json", "[1, 2]", "{ \"saga\": { \"reviewer\": \"a\", \"agent_review\": \"b\" } }"] {
-      let project = Project::new();
-      project.write("tools.config.json", bad);
-
-      let run = init_answering(&project, "codex exec -\n");
-
-      assert_eq!(run.code, 2, "{}: {}", bad, run.text);
-      assert!(run.text.contains("cannot read tools.config.json: "), "{}: {}", bad, run.text);
-      assert_eq!(project.read("tools.config.json"), bad);
-      assert!(project.root.join("sagas/onboarding.toml").exists(), "{}", bad);
-    }
-  }
-
-  #[test]
-  fn a_saga_that_is_not_an_object_exits_2_and_changes_nothing() {
     let project = Project::new();
-    project.write("tools.config.json", "{ \"saga\": 3 }");
+    project.write(".saga/config.toml", "[saga\n");
 
     let run = init_answering(&project, "codex exec -\n");
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("cannot read tools.config.json: "), "{}", run.text);
-    assert_eq!(project.read("tools.config.json"), "{ \"saga\": 3 }");
-  }
-
-  #[test]
-  fn an_agent_review_that_is_not_a_string_exits_2() {
-    let project = Project::new();
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": 1 } }");
-
-    let run = init_answering(&project, "codex exec -\n");
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("cannot read tools.config.json: "), "{}", run.text);
+    assert!(run.text.contains("cannot read "), "{}", run.text);
+    assert!(project.root.join("chapters/tdd.toml").exists());
+    assert_eq!(project.read(".saga/config.toml"), "[saga\n");
   }
 
   #[test]
@@ -6623,7 +6554,7 @@ mod init {
     let run = project.saga(&["init"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert!(!project.root.join(".saga").exists());
+    assert!(!project.root.join(".saga/state").exists());
   }
 
   #[test]
@@ -6990,7 +6921,7 @@ mod sections_gates {
   fn auto_started() -> Project {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "cat > /dev/null"), "features": { "auto_advance": true } } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/one.toml", &one_step(DOC));
     project.saga(&["start", "one"]);
     project
@@ -7108,7 +7039,7 @@ mod check_folders {
     let project = Project::new();
     fs::create_dir(project.root.join("other")).unwrap();
     let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "cat > /dev/null"), "agent_build": "touch other/marker; cat > /dev/null" } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_build", run = "test -f marker", cwd = "other" }"#));
     project.saga(&["start", "one"]);
 
@@ -7202,7 +7133,7 @@ mod check_folders {
   fn a_missing_folder_runs_no_builder() {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "cat > /dev/null"), "agent_build": "touch built; cat > /dev/null" } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_build", run = "true", cwd = "nowhere" }"#));
     project.saga(&["start", "one"]);
 
@@ -7356,19 +7287,19 @@ mod fingerprints {
     let project = Project::new();
     passed_step(&project);
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
 
     let run = project.saga(&["advance"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("tools.config.json changed since saga start: the user accepts it in the window"), "{}", run.text);
+    assert!(run.text.contains("the saga config changed since saga start: the user accepts it in the window"), "{}", run.text);
     let preview = project.saga(&["accept"]);
     assert_eq!(preview.code, 1, "{}", preview.text);
-    assert!(preview.text.contains("changed tools.config.json: saga.agent_review\nwas: sh scripts/review\nnow: sh other\n"), "{}", preview.text);
+    assert!(preview.text.contains("changed config: saga.agent_review\nwas: sh scripts/review\nnow: sh other\n"), "{}", preview.text);
     assert!(!preview.text.contains("changed 1."), "{}", preview.text);
     let accepted = project.decide(&project.accept_request(), "accept");
     assert_eq!(accepted.code, 0, "{}", accepted.text);
-    assert!(accepted.text.contains("accepted tools.config.json"), "{}", accepted.text);
+    assert!(accepted.text.contains("accepted config"), "{}", accepted.text);
     project.write("last.txt", "");
     assert_eq!(project.saga(&["advance"]).code, 0);
   }
@@ -7381,7 +7312,7 @@ mod fingerprints {
     project.saga(&["start", "twin"]);
     project.saga(&["advance", "--saga", "twin"]);
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
 
     assert_eq!(project.saga(&["advance", "--saga", "run"]).code, 2);
     assert_eq!(project.saga(&["advance", "--saga", "twin"]).code, 2);
@@ -7400,12 +7331,12 @@ mod fingerprints {
     let project = Project::new();
     passed_step(&project);
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
     project.write("sagas/twin.toml", RUN);
     project.saga(&["start", "twin"]);
     project.saga(&["advance", "--saga", "twin"]);
     project.write("third", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh third\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh third\" } }");
     project.saga(&["accept", "--saga", "run"]);
     project.saga(&["accept", "--saga", "twin"]);
 
@@ -7427,7 +7358,7 @@ mod fingerprints {
     project.saga(&["start", "twin"]);
     project.saga(&["advance", "--saga", "twin"]);
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
     project.write("sagas/twin.toml", &RUN.replace("Write the step file", "Write the step file again"));
     project.saga(&["accept", "--saga", "run"]);
     project.saga(&["accept", "--saga", "twin"]);
@@ -7437,7 +7368,7 @@ mod fingerprints {
 
     assert_eq!(left.code, 1, "{}", left.text);
     assert!(left.text.contains("changed 1. Write the step file again"), "{}", left.text);
-    assert!(!left.text.contains("tools.config.json"), "{}", left.text);
+    assert!(!left.text.contains("changed config"), "{}", left.text);
   }
 
   #[test]
@@ -7448,7 +7379,7 @@ mod fingerprints {
     project.saga(&["start", "twin"]);
     project.saga(&["advance", "--saga", "twin"]);
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
     improved(&project);
     project.write("sagas/twin.toml", &RUN.replace("Write the step file", "Write the step file again"));
     project.saga(&["accept", "--saga", "run"]);
@@ -7462,10 +7393,10 @@ mod fingerprints {
 
     assert_eq!(run.code, 1, "{}", run.text);
     assert!(run.text.contains("changed 1. Write the step file with its header"), "{}", run.text);
-    assert!(!run.text.contains("tools.config.json"), "{}", run.text);
+    assert!(!run.text.contains("changed config"), "{}", run.text);
     assert_eq!(twin.code, 1, "{}", twin.text);
     assert!(twin.text.contains("changed 1. Write the step file again"), "{}", twin.text);
-    assert!(!twin.text.contains("tools.config.json"), "{}", twin.text);
+    assert!(!twin.text.contains("changed config"), "{}", twin.text);
   }
 
   #[test]
@@ -7476,7 +7407,7 @@ mod fingerprints {
     project.saga(&["start", "twin"]);
     project.saga(&["advance", "--saga", "twin"]);
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
     project.saga(&["advance", "--saga", "run"]);
     let shown = project.request("accept", "run:");
     project.write("sagas/twin.toml", &RUN.replace("Write the step file", "Write the step file again"));
@@ -7490,7 +7421,7 @@ mod fingerprints {
   #[test]
   fn a_tools_config_changed_while_a_check_runs_cancels_it_counting_nothing() {
     let project = Project::new();
-    project.write("edit.sh", "echo '{ \"saga\": { \"agent_review\": \"sh other\" } }' > tools.config.json\n");
+    project.write("edit.sh", "printf '[saga]\\nagent_review = \"sh other\"\\n' > .saga/config.toml\n");
     project.write(
       "sagas/edit.toml",
       "version = 1\nname = \"Edit\"\n\n[[step]]\ngoal = \"Edit the config\"\ncheck = { gate = \"command_succeed\", run = \"sh edit.sh\" }\n",
@@ -7500,7 +7431,7 @@ mod fingerprints {
     let run = project.saga(&["advance"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("tools.config.json changed while the check ran"), "{}", run.text);
+    assert!(run.text.contains("the saga config changed while the check ran"), "{}", run.text);
     assert!(!project.read(".saga/state/edit.toml").contains("failures"));
     let current = project.saga(&["current"]).text;
     assert!(current.contains("goal: Edit the config") && !current.contains("running: "), "{}", current);
@@ -7512,7 +7443,7 @@ mod fingerprints {
     project.write("sagas/reviewed.toml", "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n");
     project.saga(&["start", "reviewed"]);
     project.write("scripts/other-review", "true\n");
-    project.write(".during", "echo '{ \"saga\": { \"agent_review\": \"sh scripts/other-review\" } }' > tools.config.json");
+    project.write(".during", "printf '[saga]\\nagent_review = \"sh scripts/other-review\"\\n' > .saga/config.toml");
 
     let run = project.review("approve");
 
@@ -7775,7 +7706,7 @@ mod fingerprints {
     let project = Project::new();
     passed_step(&project);
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
     let state = project.read(".saga/state/run.toml");
 
     let run = project.saga(&["drop", "--reason", "done with it", "run"]);
@@ -7841,12 +7772,12 @@ mod accept {
   fn a_keyed_accept_with_nothing_left_to_accept_exits_2_as_stale() {
     let project = Project::new();
     passed_step(&project);
-    let config = project.read("tools.config.json");
+    let config = project.read(".saga/config.toml");
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
     project.saga(&["accept"]);
     let key = project.accept_request();
-    project.write("tools.config.json", &config);
+    project.write_config(&config);
 
     let run = project.decide(&key, "accept");
 
@@ -7860,7 +7791,7 @@ mod accept {
     passed_step(&project);
     project.write("evil", "true\n");
     project.write("safe", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh evil\\nsh safe\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh evil\\nsh safe\" } }");
 
     let run = project.saga(&["accept"]);
 
@@ -7872,7 +7803,7 @@ mod accept {
     let project = Project::new();
     passed_step(&project);
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
     project.saga(&["accept"]);
     let key = project.accept_request();
     project.saga(&["accept"]);
@@ -7887,15 +7818,15 @@ mod accept {
     let project = Project::new();
     passed_step(&project);
     project.write("other", "true\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh other\" } }");
     project.saga(&["accept"]);
     let key = project.accept_request();
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh third\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh third\" } }");
 
     let run = project.decide(&key, "accept");
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("accept request is stale: tools.config.json changed again"), "{}", run.text);
+    assert!(run.text.contains("accept request is stale: the saga config changed again"), "{}", run.text);
   }
 
   #[test]
@@ -9458,7 +9389,7 @@ mod gates {
       let project = Project::new();
       fs::remove_dir_all(project.root.join("scripts")).unwrap();
       project.write("own.sh", "true\n");
-      project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh own.sh\" } }");
+      project.write_config("{ \"saga\": { \"agent_review\": \"sh own.sh\" } }");
 
       let run = project.saga(&["init"]);
 
@@ -9471,9 +9402,9 @@ mod gates {
   mod reviewer {
     use super::*;
 
-    // Changes the tools config of a started saga and accepts the change as the window's Accept does.
+    // Changes the saga config of a started saga and accepts the change as the window's Accept does.
     fn configure(project: &Project, config: &str) {
-      project.write(CONFIG, config);
+      project.write_config(config);
       project.accept_yes(&[]);
     }
 
@@ -9482,7 +9413,7 @@ mod gates {
       project.accept_yes(&[]);
     }
 
-    const CONFIG: &str = "tools.config.json";
+    const CONFIG: &str = ".saga/config.toml";
 
     #[test]
     fn a_saga_file_naming_a_reviewer_is_invalid() {
@@ -9530,7 +9461,7 @@ mod gates {
       let run = project.saga(&["advance"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
+      assert!(run.text.starts_with("saga: the saga config changed since saga start"), "{}", run.text);
     }
 
     #[test]
@@ -9589,9 +9520,10 @@ mod gates {
     }
 
     #[test]
-    fn the_reviewer_is_read_from_the_project_folder_not_the_user_config() {
+    fn the_project_config_s_reviewer_wins_over_the_global_one() {
       let project = started("reviewed", REVIEWED);
-      project.write("config-home/saga/tools.config.json", "{ \"saga\": { \"agent_review\": \"cat > /dev/null; echo approve\" } }");
+      project.write("config-home/saga/scripts/approve", "cat > /dev/null; echo approve\n");
+      project.write("config-home/saga/config.toml", "[saga]\nagent_review = \"sh scripts/approve\"\n");
       project.write("reply.txt", "{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"a.rs:1: wrong\"]}\n");
       replying(&project);
 
@@ -10338,7 +10270,7 @@ mod lint {
     let linted = lint(&project, &["one"]);
 
     assert_eq!(linted.code, 1, "{}", linted.stdout);
-    assert!(!project.root.join(".saga").exists());
+    assert!(!project.root.join(".saga/state").exists());
   }
 
   #[test]
@@ -10349,7 +10281,7 @@ mod lint {
 
     let tail = "\nhint: run saga status to see every started saga and its steps\nskill: read saga's SKILL.md before acting on this output\n";
     assert_eq!(linted.code, 2, "{}", linted.stdout);
-    assert!(linted.stderr.starts_with("saga: no saga absent: neither sagas/absent.toml nor .saga/sagas/absent.toml exists\n"), "{}", linted.stderr);
+    assert!(linted.stderr.starts_with("saga: no saga absent: looked in "), "{}", linted.stderr);
     assert!(linted.stderr.ends_with(tail), "{}", linted.stderr);
   }
 
@@ -10402,12 +10334,12 @@ mod show {
       "warning: step 1: an empty file at PLAN.md passes; check what it must hold, such as grep -q '<text>' PLAN.md",
     ];
     assert!(shown.text.starts_with(&format!("{}\n", listing.join("\n"))), "{}", shown.text);
-    assert!(!project.root.join(".saga").exists(), "show wrote into .saga");
+    assert!(!project.root.join(".saga/state").exists(), "show wrote into .saga");
     assert!(!project.state_home().exists(), "show wrote into saga's state folder");
   }
 
   #[test]
-  fn show_inputs_lists_the_saga_its_includes_and_the_tools_config() {
+  fn show_inputs_lists_the_saga_its_includes_and_both_config_files() {
     let project = Project::new();
     project.write("sagas/outer.toml", "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"middle\"\n");
     project.write("chapters/middle.toml", "version = 1\nname = \"Middle\"\n\n[[step]]\ngoal = \"Do it\"\ncheck = { gate = \"agent_review\" }\n");
@@ -10416,7 +10348,7 @@ mod show {
 
     assert_eq!(shown.code, 0, "{}", shown.text);
     let root = project.root.canonicalize().unwrap();
-    let paths = ["sagas/outer.toml", "chapters/middle.toml", "tools.config.json"];
+    let paths = ["sagas/outer.toml", "chapters/middle.toml", "config-home/saga/config.toml", ".saga/config.toml"];
     let listed: Vec<String> = paths.iter().map(|path| root.join(path).display().to_string()).collect();
     assert_eq!(shown.text, format!("{}\n", listed.join("\n")));
   }
@@ -11218,7 +11150,7 @@ mod beginning {
       let project = Project::new();
       waiting(&project);
       let key = project.begin_request();
-      project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\", \"round_cap\": 5 } }");
+      project.write_config("{ \"saga\": { \"agent_review\": \"sh other\", \"round_cap\": 5 } }");
       project.saga(&["status", "--saga", "two"]);
       let before = state(&project);
 
@@ -11275,7 +11207,7 @@ mod beginning {
       let project = Project::new();
       waiting(&project);
       project.write("scripts/other-review", "true\n");
-      project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/other-review\" } }");
+      project.write_config("{ \"saga\": { \"agent_review\": \"sh scripts/other-review\" } }");
 
       let preview = project.saga(&["accept", "--saga", "two"]);
       let begun = project.begin_waiting();
@@ -11809,7 +11741,7 @@ mod dropping_a_chapter {
       project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]);
       let key = project.drop_request();
       project.write("scripts/other-review", "true\n");
-      project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/other-review\" } }");
+      project.write_config("{ \"saga\": { \"agent_review\": \"sh scripts/other-review\" } }");
       let before = state(&project);
 
       let run = project.decide(&key, "accept");
@@ -12232,7 +12164,7 @@ mod token_counts {
     let project = reviewing();
     let script = "if [ -e brief.txt ]; then cat > followup.txt; echo '{\"tokens\": {\"new\": 5, \"cached\": 50}}'; id=$(sed -n 's/^unlock id: //p' followup.txt); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; else cat > brief.txt; echo '{\"tokens\": {\"new\": 10, \"cached\": 100}}'; echo thinking; fi\n";
     project.write("scripts/forgetful", script);
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/forgetful\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh scripts/forgetful\" } }");
     project.accept_yes(&[]);
 
     assert_eq!(project.saga(&["advance"]).code, 0);
@@ -12279,7 +12211,7 @@ mod token_counts {
   fn a_tokens_line_ending_a_reviewer_reply_is_no_answer() {
     let project = reviewing();
     project.write("scripts/counting", "cat > /dev/null; echo '{\"tokens\": {\"new\": 5, \"cached\": 50}}'\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/counting\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh scripts/counting\" } }");
     project.accept_yes(&[]);
 
     let run = project.saga(&["advance"]);
@@ -12397,7 +12329,7 @@ mod agent_output_kept {
     let first = format!("cat > /dev/null; touch first; {}; echo 'first run thoughts'", add);
     let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); echo 'follow-up thoughts'; printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, &reviewer) } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, &reviewer) } }).to_string());
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
 
     project.saga(&["advance"]);
@@ -13038,7 +12970,7 @@ mod trust {
       let project = Project::new();
       begun(&project);
 
-      project.write("tools.config.json", &CONFIG.replace("5", "9"));
+      project.write_config(&CONFIG.replace("5", "9"));
       let run = project.saga(&["current"]);
 
       assert_eq!(run.code, 0, "{}", run.text);
@@ -13146,7 +13078,7 @@ mod trust {
       let project = Project::new();
       let advancing = checking(&project);
 
-      project.write("tools.config.json", &CONFIG.replace("5", "9"));
+      project.write_config(&CONFIG.replace("5", "9"));
       let run = finished(&project, advancing);
 
       assert_eq!(run.code, 0, "{}", run.text);
@@ -13168,11 +13100,11 @@ mod trust {
       let project = Project::new();
       let advancing = checking(&project);
 
-      project.write("tools.config.json", &CONFIG.replace("sh scripts/review", "sh other"));
+      project.write_config(&CONFIG.replace("sh scripts/review", "sh other"));
       let run = finished(&project, advancing);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.contains("tools.config.json changed while the check ran"), "{}", run.text);
+      assert!(run.text.contains("the saga config changed while the check ran"), "{}", run.text);
     }
   }
 
@@ -13669,7 +13601,7 @@ mod decline {
   // findings.
   fn rejected(project: &Project) {
     let reviewer = reviewer_script(project, "tee .brief | sh scripts/review");
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer, "round_cap": 5 } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": reviewer, "round_cap": 5 } }).to_string());
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "reviews"]);
     let run = project.review("reject\n1. src/a.rs:1: one\n2. src/b.rs:2: two");
@@ -13901,7 +13833,7 @@ mod building {
   fn with_builder(builder: &str) -> Project {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/built.toml", BUILD_THEN_REVIEW);
     project.saga(&["start", "built"]);
     project
@@ -13962,7 +13894,7 @@ mod building {
   fn current_reads_the_step_as_checking_once_its_builder_exited() {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": "cat > /dev/null; touch done.txt" } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     let check = format!("'{}' current > .during; test -f done.txt", SAGA);
     project.write("sagas/built.toml", &BUILD_THEN_REVIEW.replace("run = \"test -f done.txt\"", &format!("run = {:?}", check)));
     project.saga(&["start", "built"]);
@@ -13976,7 +13908,7 @@ mod building {
   fn current_tells_the_agent_to_wait_while_the_builder_step_is_checked() {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": "cat > /dev/null; touch done.txt" } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     let check = format!("'{}' current > .during; test -f done.txt", SAGA);
     project.write("sagas/built.toml", &BUILD_THEN_REVIEW.replace("run = \"test -f done.txt\"", &format!("run = {:?}", check)));
     project.saga(&["start", "built"]);
@@ -14101,7 +14033,7 @@ mod building {
   #[test]
   fn an_advance_with_a_builder_that_is_not_a_string_is_refused() {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": 3 } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": 3 } }).to_string());
     project.write("sagas/built.toml", BUILD_THEN_REVIEW);
     project.saga(&["start", "built"]);
 
@@ -14115,7 +14047,7 @@ mod building {
   fn changing_the_builder_mid_run_needs_no_accept() {
     let project = with_builder("cat > /dev/null");
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": "cat > /dev/null; touch done.txt" } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
 
     let run = project.saga(&["advance"]);
 
@@ -14320,7 +14252,7 @@ mod agent_log {
 
   fn built(builder: &str) -> Project {
     let project = started(BUILT, "built");
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } }).to_string());
     project
   }
 
@@ -14382,7 +14314,7 @@ mod agent_log {
   fn twice() -> Project {
     let project = started(&format!("version = 1\nname = \"Twice\"\n\n{}\n{}", WRITE_ONE, WRITE_TWO), "twice");
     let builder = "cat > /dev/null; if [ -f one.txt ]; then echo writing two; touch two.txt; else echo writing one; touch one.txt; fi";
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } }).to_string());
     project
   }
 
@@ -14453,7 +14385,7 @@ mod agent_log {
   fn a_rejecting_review_ends_rejected() {
     let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [\"src/a.rs:1 a finding\"]}\\n' \"$id\"";
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, reviewer) } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, reviewer) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     project.saga(&["advance"]);
@@ -14466,7 +14398,7 @@ mod agent_log {
   #[test]
   fn each_run_is_logged_with_its_start_under_its_head_and_its_end_and_outcome_last() {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, ECHOING) } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, ECHOING) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     project.saga(&["advance"]);
@@ -14486,7 +14418,7 @@ mod agent_log {
   #[test]
   fn a_review_run_is_logged_as_the_reviewers_with_its_unlock_id_masked() {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, ECHOING) } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, ECHOING) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     let reviewed = project.saga(&["advance"]);
@@ -14533,7 +14465,7 @@ mod agent_log {
     let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); sleep 3; printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, &reviewer) } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, &reviewer) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     let reviewed = project.saga(&["advance"]);
@@ -14551,7 +14483,7 @@ mod agent_log {
     // The last stderr line has no newline, so it lands only once the stream ends, which a descendant holds off briefly.
     let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf 'a complaint' >&2; setsid sh -c 'sleep 0.5' >/dev/null 2>&2 </dev/null & printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, reviewer) } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, reviewer) } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     let reviewed = project.saga(&["advance"]);
@@ -14672,7 +14604,7 @@ mod verifying_runs {
   fn with_builder(builder: &str) -> Project {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": builder } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/built.toml", BUILT);
     project.saga(&["start", "built"]);
     project
@@ -14752,7 +14684,7 @@ mod verifying_runs {
   fn a_builder_token_is_refused_once_the_check_after_it_runs() {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "agent_build": "cat > /dev/null; printf '%s' \"$SAGA_RUN_TOKEN\" > .token; touch done.txt" } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     let check = format!("env -u SAGA_CHECK -u SAGA_STATE SAGA_RUN_TOKEN=$(cat .token) '{}' verify-run > /dev/null 2>&1; echo $? > .during-check; test -f done.txt", SAGA);
     project.write("sagas/built.toml", &BUILT.replace("run = \"test -f done.txt\"", &format!("run = {:?}", check)));
     project.saga(&["start", "built"]);
@@ -14819,7 +14751,7 @@ mod features {
 
   fn with_saga(saga: serde_json::Value) -> Project {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": saga }).to_string());
+    project.write_config(&serde_json::json!({ "saga": saga }).to_string());
     project.write("sagas/built.toml", BUILT);
     project.saga(&["start", "built"]);
     project
@@ -14827,7 +14759,7 @@ mod features {
 
   fn with_window(window: serde_json::Value) -> Project {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": window }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": window }).to_string());
     project.write("sagas/built.toml", BUILT);
     project.saga(&["start", "built"]);
     project
@@ -14947,7 +14879,7 @@ mod features {
   fn auto_accept_prints_nothing_while_the_only_saga_waits_to_begin() {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:begin": "always" } } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/built.toml", BUILT);
     Run::from(project.command(&["start", "built"]).output().unwrap());
 
@@ -14960,7 +14892,7 @@ mod features {
   fn auto_accept_prints_nothing_while_a_changed_map_waits_on_the_user_s_accept() {
     let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always" } }));
     let widened = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:begin": "always", "saga:sign-off": "always" } } });
-    project.write("tools.config.json", &widened.to_string());
+    project.write_config(&widened.to_string());
 
     let run = project.saga(&["status", "--auto-accept"]);
 
@@ -14971,7 +14903,7 @@ mod features {
   fn auto_accept_prints_nothing_while_a_changed_reviewer_waits_on_the_user_s_accept() {
     let project = with_window(serde_json::json!({ "auto_accept": { "saga:accept": "always" } }));
     let changed = serde_json::json!({ "saga": { "agent_review": "sh scripts/review --agent codex" }, "saga-window": { "auto_accept": { "saga:accept": "always" } } });
-    project.write("tools.config.json", &changed.to_string());
+    project.write_config(&changed.to_string());
 
     let run = project.saga(&["status", "--auto-accept"]);
 
@@ -14982,34 +14914,34 @@ mod features {
   fn a_changed_auto_accept_map_needs_the_user_s_accept() {
     let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always" } }));
     let widened = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:sign-off": "always" } } });
-    project.write("tools.config.json", &widened.to_string());
+    project.write_config(&widened.to_string());
 
     let run = project.saga(&["accept"]);
 
     assert_eq!(run.code, 1, "{}", run.text);
-    let named = "changed tools.config.json: saga-window.auto_accept\nwas: saga:begin always\nnow: saga:sign-off always\n";
+    let named = "changed config: saga-window.auto_accept\nwas: saga:begin always\nnow: saga:sign-off always\n";
     assert!(run.text.starts_with(named), "{}", run.text);
   }
 
   #[test]
   fn a_changed_auto_accept_map_needs_the_user_s_accept_without_a_saga_section() {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga-window": { "auto_accept": { "saga:begin": "always" } } }).to_string());
+    project.write_config(&serde_json::json!({ "saga-window": { "auto_accept": { "saga:begin": "always" } } }).to_string());
     project.write("sagas/built.toml", BUILT);
     project.saga(&["start", "built"]);
-    project.write("tools.config.json", &serde_json::json!({ "saga-window": { "auto_accept": { "saga:sign-off": "always" } } }).to_string());
+    project.write_config(&serde_json::json!({ "saga-window": { "auto_accept": { "saga:sign-off": "always" } } }).to_string());
 
     let run = project.saga(&["accept"]);
 
     assert_eq!(run.code, 1, "{}", run.text);
-    assert!(run.text.contains("changed tools.config.json"), "{}", run.text);
+    assert!(run.text.contains("changed config"), "{}", run.text);
   }
 
   #[test]
   fn auto_accept_prints_the_map_the_user_accepted() {
     let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always" } }));
     let widened = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:sign-off": "always" } } });
-    project.write("tools.config.json", &widened.to_string());
+    project.write_config(&widened.to_string());
     project.accept_yes(&[]);
 
     let run = project.saga(&["status", "--auto-accept"]);
@@ -15023,7 +14955,7 @@ mod features {
     project.write("sagas/other.toml", BUILT);
     project.saga(&["start", "other"]);
     let widened = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:sign-off": "always" } } });
-    project.write("tools.config.json", &widened.to_string());
+    project.write_config(&widened.to_string());
     project.saga(&["accept", "--saga", "built"]);
     project.saga(&["accept", "--saga", "other"]);
 
@@ -15137,7 +15069,7 @@ mod features {
   #[test]
   fn an_unknown_feature_refuses_a_command_step_before_its_check_runs() {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "features": { "parallel": true } } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "features": { "parallel": true } } }).to_string());
     project.write("sagas/checked.toml", CHECKED);
     project.saga(&["start", "checked"]);
 
@@ -15151,7 +15083,7 @@ mod features {
   #[test]
   fn an_unknown_feature_refuses_a_review_before_the_reviewer_starts() {
     let project = Project::new();
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "features": { "parallel": true } } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": "sh scripts/review", "features": { "parallel": true } } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     project.saga(&["start", "reviewed"]);
 
@@ -15202,7 +15134,7 @@ mod auto_advance {
   fn started(saga: &str, toml: &str, auto: bool) -> Project {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "touch .reviewed; cat > /dev/null"), "agent_build": "touch .built; cat > /dev/null", "features": { "auto_advance": auto } } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write(&format!("sagas/{}.toml", saga), toml);
     project.saga(&["start", saga]);
     project
@@ -15347,7 +15279,7 @@ check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go 
   fn while_a_config_change_waits_on_the_user_auto_advance_prints_nothing_and_leaves_the_accept_request() {
     let project = started("filed", FILED, true);
     let config = serde_json::json!({ "saga": { "agent_review": reviewer_script(&project, "touch .reviewed; cat > /dev/null"), "agent_build": "touch .built; cat > /dev/null", "features": { "auto_advance": true } }, "saga-window": { "auto_accept": { "other:changed": "always" } } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.saga(&["accept"]);
     let before = project.accept_request();
     project.write("done.txt", "");
@@ -15509,14 +15441,14 @@ mod pinned_scripts {
   fn the_reviewer_runs_the_script_bytes_saga_pinned_even_when_swapped_mid_command() {
     let project = Project::new();
     project.write("scripts/swap", &swap("scripts/review"));
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/swap; sh scripts/review\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh scripts/swap; sh scripts/review\" } }");
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     assert_eq!(project.saga(&["start", "reviews"]).code, 0);
 
     let run = project.review_saga("reviews", "approve");
 
     assert!(!project.root.join(".swapped").exists(), "the swapped reviewer ran: {}", run.text);
-    assert!(run.text.contains("tools.config.json changed while the review ran"), "{}", run.text);
+    assert!(run.text.contains("the saga config changed while the review ran"), "{}", run.text);
   }
 
   #[test]
@@ -15524,7 +15456,7 @@ mod pinned_scripts {
     let project = Project::new();
     project.write("scripts/swap", &swap("scripts/list"));
     project.write("scripts/list", "#!/bin/sh\necho '{\"id\": \"a\", \"title\": \"Accepted\", \"status\": \"open\"}'\n");
-    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh scripts/swap; sh scripts/list\" } }");
+    project.write_config("{ \"saga\": { \"issues\": \"sh scripts/swap; sh scripts/list\" } }");
     project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Work\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n");
     assert_eq!(project.saga(&["start", "one"]).code, 0);
 
@@ -15544,7 +15476,7 @@ mod issues {
   // Sets the issues command, then starts a saga, so the command is pinned as the user accepted it.
   fn configured(project: &Project, issues: &str) {
     project.write("issues.sh", &format!("{}\n", issues));
-    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh issues.sh\" } }");
+    project.write_config("{ \"saga\": { \"issues\": \"sh issues.sh\" } }");
     project.write("sagas/one.toml", ONE);
     assert_eq!(project.saga(&["start", "one"]).code, 0);
   }
@@ -15659,12 +15591,12 @@ mod issues {
   fn an_issues_setting_that_is_not_a_command_exits_2() {
     for value in ["7", "\"  \""] {
       let project = Project::new();
-      project.write("tools.config.json", &format!("{{ \"saga\": {{ \"issues\": {} }} }}", value));
+      project.write_config(&format!("{{ \"saga\": {{ \"issues\": {} }} }}", value));
 
       let run = project.saga(&["issues"]);
 
       assert_eq!(run.code, 2, "{}: {}", value, run.text);
-      assert!(run.text.starts_with("saga: cannot read tools.config.json: saga.issues is not a command\n"), "{}: {}", value, run.text);
+      assert!(run.text.starts_with("saga: cannot read .saga/config.toml: saga.issues is not a command\n"), "{}: {}", value, run.text);
     }
   }
 
@@ -15695,7 +15627,7 @@ mod issues {
   fn with_no_saga_started_it_prints_issues_off_and_runs_nothing() {
     let project = Project::new();
     project.write("ran.sh", "touch ran\n");
-    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh ran.sh\" } }");
+    project.write_config("{ \"saga\": { \"issues\": \"sh ran.sh\" } }");
 
     let run = project.saga(&["issues"]);
 
@@ -15709,12 +15641,12 @@ mod issues {
     let project = Project::new();
     configured(&project, "true");
     project.write("ran.sh", "touch ran\n");
-    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh ran.sh\" } }");
+    project.write_config("{ \"saga\": { \"issues\": \"sh ran.sh\" } }");
 
     let run = project.saga(&["issues"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
+    assert!(run.text.starts_with("saga: the saga config changed since saga start"), "{}", run.text);
     assert!(!project.root.join("ran").exists());
   }
 
@@ -15727,7 +15659,7 @@ mod issues {
     let run = project.saga(&["issues"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
+    assert!(run.text.starts_with("saga: the saga config changed since saga start"), "{}", run.text);
     assert!(!project.root.join("ran").exists());
   }
 
@@ -15737,7 +15669,7 @@ mod issues {
     let project = Project::new();
     project.write("issues.sh", "touch ran\n");
     fs::set_permissions(project.root.join("issues.sh"), fs::Permissions::from_mode(0o000)).unwrap();
-    project.write("tools.config.json", "{ \"saga\": { \"issues\": \"sh issues.sh\" } }");
+    project.write_config("{ \"saga\": { \"issues\": \"sh issues.sh\" } }");
     project.write("sagas/one.toml", ONE);
     assert_eq!(project.saga(&["start", "one"]).code, 0);
 
@@ -16153,7 +16085,7 @@ mod chapter_kinds {
 
   fn with_chapter(kind_line: &str) -> Project {
     let project = Project::new();
-    project.write("tools.config.json", KINDS);
+    project.write_config(KINDS);
     let plan = format!(
       "version = 1\nname = \"Plan\"\n\n[[step]]\nid = \"build\"\n{}goal = \"Write one\"\ncheck = {{ gate = \"file_exists\", path = \"one\" }}\n",
       kind_line
@@ -16190,7 +16122,7 @@ mod chapter_kinds {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("entry build in "), "{}", run.text);
-    assert!(run.text.contains(" has kind design, which saga.kinds in tools.config.json does not name"), "{}", run.text);
+    assert!(run.text.contains(" has kind design, which saga.kinds in the saga config does not name"), "{}", run.text);
   }
 
   #[test]
@@ -16219,7 +16151,7 @@ mod chapter_kinds {
   #[test]
   fn a_project_without_kinds_has_none() {
     let project = with_chapter("label = \"Build it\"\nkind = \"feature\"\n");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/review\" } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh scripts/review\" } }");
 
     let run = project.saga(&["start", "plan"]);
 
@@ -16228,7 +16160,7 @@ mod chapter_kinds {
 
   fn refused_kinds(kinds: &str) -> Run {
     let project = with_chapter("label = \"Build it\"\n");
-    project.write("tools.config.json", &format!("{{ \"saga\": {{ \"agent_review\": \"sh scripts/review\", \"kinds\": {} }} }}", kinds));
+    project.write_config(&format!("{{ \"saga\": {{ \"agent_review\": \"sh scripts/review\", \"kinds\": {} }} }}", kinds));
     project.saga(&["start", "plan"])
   }
 
@@ -16275,7 +16207,7 @@ mod chapter_kinds {
   fn changing_a_kind_s_color_needs_no_accept() {
     let project = with_chapter("label = \"Build it\"\nkind = \"feature\"\n");
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"kinds\": { \"feature\": \"blue\" } } }");
+    project.write_config("{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"kinds\": { \"feature\": \"blue\" } } }");
 
     let run = project.saga(&["status", "--saga", "plan"]);
 
@@ -16293,7 +16225,7 @@ mod reviewer_pin_fails_closed {
     project.write("r.sh", "true\n");
     project.write("sagas/plan.toml", PLAN);
     let config = serde_json::json!({ "saga": { "agent_review": command } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.saga(&["start", "plan"])
   }
 
@@ -16309,7 +16241,7 @@ mod reviewer_pin_fails_closed {
     let run = project.saga(&["advance"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.starts_with("saga: tools.config.json changed since saga start"), "{}", run.text);
+    assert!(run.text.starts_with("saga: the saga config changed since saga start"), "{}", run.text);
   }
 
   #[test]
@@ -16317,7 +16249,7 @@ mod reviewer_pin_fails_closed {
     let project = Project::new();
     reviewing_with(&project, "sh r.sh");
     let config = serde_json::json!({ "saga": { "agent_review": "sh r.sh", "issues": "sh -c 'sh r.sh'" } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
 
     let run = project.saga(&["issues"]);
 
@@ -16339,7 +16271,7 @@ mod reviewer_pin_fails_closed {
   fn a_missing_script_is_refused_rather_than_run_from_its_path_later() {
     let project = Project::new();
     project.write("sagas/plan.toml", PLAN);
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh later.sh" } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": "sh later.sh" } }).to_string());
 
     let run = project.saga(&["start", "plan"]);
 
@@ -16369,7 +16301,7 @@ mod reviewer_pin_fails_closed {
   fn every_construct_saga_cannot_read_for_its_script_exits_2_naming_it() {
     let cases = [
       ("env sh r.sh", "env, which is not a project script"),
-      ("/usr/bin/env sh r.sh", "/usr/bin/env, which is not a project script"),
+      ("/usr/bin/env sh r.sh", "/usr/bin/env, outside the folder of this file"),
       ("exec sh r.sh", "exec, which is not a project script"),
       ("nice sh r.sh", "nice, which is not a project script"),
       ("timeout 9 sh r.sh", "timeout, which is not a project script"),
@@ -16441,7 +16373,7 @@ mod several_reviewers {
     for (k, script) in scripts.iter().enumerate() {
       project.write(&format!("scripts/r{}", k + 1), script);
     }
-    project.write("tools.config.json", config);
+    project.write_config(config);
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
   }
@@ -16541,7 +16473,7 @@ mod several_reviewers {
     ]
     .join("\n");
     project.write("scripts/r2", &second);
-    project.write("tools.config.json", TWO);
+    project.write_config(TWO);
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
 
@@ -16725,7 +16657,7 @@ mod several_reviewers {
   fn an_empty_list_is_refused_before_any_review() {
     let project = Project::new();
     reviewed(&project, "{ \"saga\": { \"agent_review\": [\"sh scripts/r1\"] } }");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": [] } }");
+    project.write_config("{ \"saga\": { \"agent_review\": [] } }");
 
     let run = project.saga(&["advance"]);
 
@@ -16737,7 +16669,7 @@ mod several_reviewers {
   fn a_blank_command_in_the_list_is_refused() {
     let project = Project::new();
     reviewed(&project, "{ \"saga\": { \"agent_review\": [\"sh scripts/r1\"] } }");
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": [\"sh scripts/r1\", \" \"] } }");
+    project.write_config("{ \"saga\": { \"agent_review\": [\"sh scripts/r1\", \" \"] } }");
 
     let run = project.saga(&["advance"]);
 
@@ -16749,12 +16681,12 @@ mod several_reviewers {
   fn a_reordered_list_needs_the_user_s_accept() {
     let project = Project::new();
     reviewed(&project, TWO);
-    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": [\"sh scripts/r2\", \"sh scripts/r1\"] } }");
+    project.write_config("{ \"saga\": { \"agent_review\": [\"sh scripts/r2\", \"sh scripts/r1\"] } }");
 
     let run = project.saga(&["advance"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("tools.config.json changed since saga start"), "{}", run.text);
+    assert!(run.text.contains("the saga config changed since saga start"), "{}", run.text);
   }
 }
 
@@ -16981,7 +16913,7 @@ mod score_history {
   fn a_review_run_records_its_outcome() {
     let project = Project::new();
     let reviewer = reviewer_script(&project, "id=$(grep -o 'unlock id: .*' | cut -d' ' -f3); echo looked; echo \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\"");
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
     project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_review" }"#));
     project.saga(&["start", "one"]);
 
@@ -17383,7 +17315,7 @@ mod brief_template {
   // Starts the saga with a reviewer that keeps its brief in `.brief`, and runs one approving review.
   fn reviewed(project: &Project, saga: &str) -> String {
     let reviewer = reviewer_script(project, "tee .brief | sh scripts/review");
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": reviewer } }).to_string());
     project.write("sagas/briefed.toml", saga);
     project.saga(&["start", "briefed"]);
     project.review("approve");
@@ -17493,7 +17425,7 @@ mod named_agents {
     project.write("named.sh", "touch .named\nsh scripts/review\n");
     project.write("default.sh", "touch .default\nsh scripts/review\n");
     let config = serde_json::json!({ "saga": { "agent_review": "sh default.sh", "agents": agents } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
   }
 
   #[test]
@@ -17551,14 +17483,14 @@ mod named_agents {
     let run = project.review("approve");
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("tools.config.json changed since saga start"), "{}", run.text);
+    assert!(run.text.contains("the saga config changed since saga start"), "{}", run.text);
   }
 
   #[test]
   fn a_step_naming_an_agent_needs_no_default_reviewer() {
     let project = Project::new();
     project.write("named.sh", "sh scripts/review\n");
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agents": { "panel": "sh named.sh" } } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agents": { "panel": "sh named.sh" } } }).to_string());
     project.write("sagas/named.toml", NAMED);
     project.saga(&["start", "named"]);
 
@@ -17576,7 +17508,7 @@ mod named_agents {
     let run = project.saga(&["start", "named"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("names agent panel, which saga.agents in tools.config.json does not name"), "{}", run.text);
+    assert!(run.text.contains("names agent panel, which saga.agents in the saga config does not name"), "{}", run.text);
   }
 
   #[test]
@@ -17641,7 +17573,7 @@ mod named_agents {
     let run = project.review("approve");
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("tools.config.json changed since saga start"), "{}", run.text);
+    assert!(run.text.contains("the saga config changed since saga start"), "{}", run.text);
   }
 
   #[test]
@@ -17687,7 +17619,7 @@ mod placeholders {
 
   fn configured(project: &Project, config: serde_json::Value) -> Run {
     project.write("scripts/r", NOTING);
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     project.saga(&["start", "reviewed"])
   }
@@ -17761,7 +17693,7 @@ mod placeholders {
     let project = Project::new();
     project.write("scripts/r", NOTING);
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r", "agents": { "local": "sh scripts/r {build_dir}" } } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/named.toml", "version = 1\nname = \"Named\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\nagent = \"local\"\n");
 
     let run = project.saga(&["start", "named"]);
@@ -17777,7 +17709,7 @@ mod placeholders {
       project.write(&format!("scripts/r{}", k), &NOTING.replace(".arg", &format!(".arg-{}", k)).replace(".dir", &format!(".dir-{}", k)));
     }
     let config = serde_json::json!({ "saga": { "agent_review": ["sh scripts/r1 {review_dir}", "sh scripts/r2 {review_dir}"]} });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
 
@@ -17797,7 +17729,7 @@ mod placeholders {
     project.write("scripts/b", "cat > /dev/null\nprintf '%s' \"$1\" > .arg\nprintf '%s' \"$SAGA_BUILD_DIR\" > .dir\ntouch built\n");
     project.write("scripts/r", NOTING);
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r", "agent_build": "sh scripts/b {build_dir}" } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/built.toml", BUILT);
     assert_eq!(project.saga(&["start", "built"]).code, 0);
 
@@ -17824,7 +17756,7 @@ mod placeholders {
     let project = Project::new();
     project.write("scripts/r", NOTING);
     let config = serde_json::json!({ "saga": { "agent_review": "sh scripts/r", "agents": { "local": "sh scripts/r {review_dir}" } } });
-    project.write("tools.config.json", &config.to_string());
+    project.write_config(&config.to_string());
     project.write("sagas/built.toml", &BUILT.replace("test -f built\" }", "test -f built\" }\nagent = \"local\""));
 
     let run = project.saga(&["start", "built"]);
@@ -17837,7 +17769,7 @@ mod placeholders {
   fn a_folder_holding_spaces_reaches_the_command_as_one_argument() {
     let project = Project::new();
     project.write("scripts/r", NOTING);
-    project.write("tools.config.json", &serde_json::json!({ "saga": { "agent_review": "sh scripts/r {review_dir}" } }).to_string());
+    project.write_config(&serde_json::json!({ "saga": { "agent_review": "sh scripts/r {review_dir}" } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     let spaced = project.root.join("state home");
     let with = |args: &[&str]| Run::from(project.command(args).env("XDG_STATE_HOME", &spaced).output().unwrap());
@@ -17889,5 +17821,403 @@ mod update {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("update | verify-run"), "{}", run.text);
+  }
+}
+
+mod config_search {
+  use super::*;
+
+  const ONE: &str = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
+
+  fn global(project: &Project, toml: &str) {
+    project.write("config-home/saga/config.toml", toml);
+  }
+
+  fn here(project: &Project) -> String {
+    project.root.canonicalize().unwrap().display().to_string()
+  }
+
+  #[test]
+  fn the_global_config_reaches_a_project_with_no_config_of_its_own() {
+    let project = Project::new();
+    project.write("config-home/saga/scripts/review", "#!/bin/sh\n");
+    project.remove(".saga/config.toml");
+    global(&project, "[saga]\nagent_review = \"sh scripts/review\"\nfeatures = { auto_advance = true }\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_tools_config_json_is_read_by_nothing() {
+    let project = Project::new();
+    project.write("tools.config.json", "{ \"saga\": { \"features\": { \"auto_advance\": true } } }");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert!(run.text.contains("auto_advance off"), "{}", run.text);
+  }
+
+  #[test]
+  fn nothing_above_the_project_is_read() {
+    let project = Project::new();
+    project.write("repo/.keep", "");
+    let run = Run::from(project.command(&["status", "--features"]).current_dir(project.root.join("repo")).output().unwrap());
+
+    assert!(run.text.contains("auto_advance off"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_project_table_matching_the_project_overrides_the_global_defaults() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    global(
+      &project,
+      &format!("[saga]\nfeatures = {{ auto_advance = false }}\n\n[project.\"{}\".saga]\nfeatures = {{ auto_advance = true }}\n", here(&project)),
+    );
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_project_table_ending_in_two_stars_matches_every_project_inside_its_folder() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    let parent = project.root.canonicalize().unwrap().parent().unwrap().display().to_string();
+    global(&project, &format!("[project.\"{}/**\".saga]\nfeatures = {{ auto_advance = true }}\n", parent));
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+  }
+
+  #[test]
+  fn the_most_specific_project_table_wins() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    let parent = project.root.canonicalize().unwrap().parent().unwrap().display().to_string();
+    let toml = format!(
+      "[project.\"{}\".saga]\nfeatures = {{ auto_advance = true }}\n\n[project.\"{}/**\".saga]\nfeatures = {{ auto_advance = false }}\n",
+      here(&project),
+      parent
+    );
+    global(&project, &toml);
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_project_table_for_another_project_changes_nothing() {
+    let project = Project::new();
+    global(&project, "[project.\"/nowhere/else\".saga]\nfeatures = { auto_advance = true }\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert!(run.text.contains("auto_advance off"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_script_linked_into_the_project_is_refused() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    project.write("scripts/review", "#!/bin/sh\n");
+    project.write("config-home/saga/.keep", "");
+    std::os::unix::fs::symlink(project.root.join("scripts"), project.root.join("config-home/saga/scripts")).unwrap();
+    global(&project, "[saga]\nagent_review = \"sh scripts/review\"\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("outside the folder of this file"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_local_command_naming_a_global_script_by_absolute_path_is_refused() {
+    let project = Project::new();
+    let home = PathBuf::from(format!("{}-config", project.root.display()));
+    fs::create_dir_all(home.join("saga/scripts")).unwrap();
+    fs::write(home.join("saga/scripts/review"), "#!/bin/sh\n").unwrap();
+    let script = home.join("saga/scripts/review");
+    project.write(".saga/config.toml", &format!("[saga]\nagent_review = \"sh {}\"\n", script.display()));
+
+    let run = Run::from(project.command(&["status", "--features"]).env("XDG_CONFIG_HOME", &home).output().unwrap());
+    fs::remove_dir_all(&home).unwrap();
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("outside the folder of this file, which saga cannot read for the script it runs"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_command_naming_a_project_script_by_absolute_path_is_refused() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    project.write("scripts/review", "#!/bin/sh\n");
+    let script = project.root.join("scripts/review");
+    global(&project, &format!("[saga]\nagent_review = \"sh {}\"\n", script.display()));
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("outside the folder of this file, which saga cannot read for the script it runs"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_command_naming_its_own_folder_s_script_by_absolute_path_runs_it() {
+    let project = Project::new();
+    project.write("scripts/review", "#!/bin/sh\n");
+    project.write("config-home/saga/scripts/global", "#!/bin/sh\n");
+    let local = project.root.canonicalize().unwrap().join("scripts/review");
+    let global_script = project.root.join("config-home/saga/scripts/global");
+    global(&project, &format!("[saga]\nissues = \"sh {}\"\n", global_script.display()));
+    project.write(".saga/config.toml", &format!("[saga]\nagent_review = \"sh {}\"\n", local.display()));
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_folder_reached_through_a_link_runs_its_own_scripts() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    let shared = PathBuf::from(format!("{}-shared", project.root.display()));
+    fs::create_dir_all(shared.join("scripts")).unwrap();
+    fs::write(shared.join("scripts/review"), "#!/bin/sh\n").unwrap();
+    fs::write(
+      shared.join("config.toml"),
+      format!("[saga]\nagent_review = \"sh {}\"\nissues = \"sh scripts/review\"\n", shared.join("scripts/review").display()),
+    )
+    .unwrap();
+    fs::create_dir_all(project.root.join("config-home")).unwrap();
+    std::os::unix::fs::symlink(&shared, project.root.join("config-home/saga")).unwrap();
+
+    let run = project.saga(&["status", "--features"]);
+    fs::remove_dir_all(&shared).unwrap();
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn with_no_xdg_config_home_the_global_config_sits_under_home() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    project.write("home/.config/saga/config.toml", "[saga]\nfeatures = { auto_advance = true }\n");
+
+    let run = Run::from(project.command(&["status", "--features"]).env_remove("XDG_CONFIG_HOME").env("HOME", project.root.join("home")).output().unwrap());
+
+    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_reviewer_list_and_named_agents_run_their_scripts_from_the_global_folder() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    project.write("config-home/saga/scripts/one", "#!/bin/sh\n");
+    project.write("config-home/saga/scripts/two", "#!/bin/sh\n");
+    global(
+      &project,
+      "[saga]\nagent_review = [\"sh scripts/one\", \"sh scripts/two\"]\n\n[saga.agents]\npanel = [\"sh scripts/one\"]\nsolo = \"sh scripts/two\"\n",
+    );
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+    project.write("config-home/saga/scripts/two", "#!/bin/sh\necho rewritten\n");
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("changed since saga start"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_project_path_starting_with_a_tilde_names_the_home_folder() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    let root = project.root.canonicalize().unwrap();
+    let name = root.file_name().unwrap().to_str().unwrap().to_string();
+    global(&project, &format!("[project.\"~/{}\".saga]\nfeatures = {{ auto_advance = true }}\n", name));
+
+    let run = Run::from(project.command(&["status", "--features"]).env("HOME", root.parent().unwrap()).output().unwrap());
+
+    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+  }
+
+  #[test]
+  fn the_local_config_overrides_one_setting_and_keeps_the_rest_from_the_global() {
+    let project = Project::new();
+    project.write("config-home/saga/scripts/review", "#!/bin/sh\n");
+    global(&project, "[saga]\nagent_review = \"sh scripts/review\"\nfeatures = { auto_advance = true }\n");
+    project.write(".saga/config.toml", "[saga]\nround_cap = 2\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_config_that_does_not_parse_exits_2_naming_it() {
+    let project = Project::new();
+    global(&project, "[saga\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("config-home/saga/config.toml"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_project_key_that_is_not_an_absolute_or_home_path_exits_2() {
+    let project = Project::new();
+    global(&project, "[project.\"repo\".saga]\nround_cap = 2\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("project.repo is not an absolute or ~/ path"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_sound_command_outside_the_global_top_level_exits_2() {
+    let project = Project::new();
+    project.write(".saga/config.toml", "[saga-window]\nsound_command = [\"paplay\"]\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window.sound_command is allowed only in the top-level [saga-window] of"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_sound_command_is_accepted() {
+    let project = Project::new();
+    global(&project, "[saga-window]\nsound_command = [\"pw-play\", \"-\"]\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_reviewer_runs_its_script_from_the_global_folder() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    project.remove("scripts/review");
+    project.write("sagas/review.toml", "version = 1\nname = \"Review\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n");
+    project.write(
+      "config-home/saga/scripts/review",
+      &format!("#!/bin/sh\nid=$(sed -n 's/^unlock id: //p')\n'{}' unlock \"$id\" approve\n", env!("CARGO_BIN_EXE_saga")),
+    );
+    global(&project, "[saga]\nagent_review = \"sh scripts/review\"\n");
+    project.saga(&["start", "review"]);
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("complete"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_saga_starts_in_a_project_holding_none() {
+    let project = Project::new();
+    project.write("config-home/saga/sagas/one.toml", ONE);
+
+    let run = project.saga(&["show", "one"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("Write the file"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_chapter_is_included() {
+    let project = Project::new();
+    project.write("config-home/saga/chapters/shared.toml", &ONE.replace("name = \"One\"\n", "name = \"Shared\"\n"));
+    project.write("sagas/uses.toml", "version = 1\nname = \"Uses\"\n\n[[step]]\nsaga = \"shared\"\n");
+
+    let run = project.saga(&["show", "uses"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("Write the file"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_saga_found_nowhere_names_every_folder_looked_in() {
+    let project = Project::new();
+
+    let run = project.saga(&["show", "gone"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("no saga gone: looked in"), "{}", run.text);
+    assert!(run.text.contains("config-home/saga/sagas"), "{}", run.text);
+  }
+
+  #[test]
+  fn start_names_each_config_file_it_read_the_global_first() {
+    let project = Project::new();
+    project.write("sagas/one.toml", ONE);
+    global(&project, "[saga]\nround_cap = 3\n");
+
+    let run = Run::from(project.command(&["start", "one"]).output().unwrap());
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let shown = format!("config: {}\nconfig: {}\n", project.root.join("config-home/saga/config.toml").display(), project.root.join(".saga/config.toml").display());
+    assert!(run.text.contains(&shown), "{}", run.text);
+  }
+
+  #[test]
+  fn a_change_to_the_global_reviewer_needs_the_user_accept() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    global(&project, "[saga]\nagent_review = \"sh scripts/review\"\n");
+    project.write("config-home/saga/scripts/review", "#!/bin/sh\n");
+    project.write("config-home/saga/scripts/other", "#!/bin/sh\n");
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+    global(&project, "[saga]\nagent_review = \"sh scripts/other\"\n");
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("changed since saga start"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_script_rewritten_in_place_needs_the_user_accept() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    global(&project, "[saga]\nagent_review = \"sh scripts/review\"\n");
+    project.write("config-home/saga/scripts/review", "#!/bin/sh\n");
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+    project.write("config-home/saga/scripts/review", "#!/bin/sh\necho rewritten\n");
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("changed since saga start"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_change_the_local_config_shadows_needs_no_accept() {
+    let project = Project::new();
+    project.write("config-home/saga/scripts/elsewhere", "#!/bin/sh\n");
+    project.write("config-home/saga/scripts/moved", "#!/bin/sh\n");
+    global(&project, "[saga]\nagent_review = \"sh scripts/elsewhere\"\n");
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+    global(&project, "[saga]\nagent_review = \"sh scripts/moved\"\n");
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
   }
 }

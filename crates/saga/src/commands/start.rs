@@ -79,6 +79,15 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   println!("{}: waits for the user to begin it", saga.name);
   println!("state: {}", project.join(store::state_path(&name)).display());
   println!("window: saga window {}", shell_word(&project.display().to_string()));
+  for source in crate::config::sources() {
+    println!("config: {}", source.display());
+  }
+  let mut found = include::tried_inputs();
+  found.dedup();
+  let here = fs::canonicalize(&project).unwrap_or_else(|_| project.clone());
+  for path in found.iter().filter(|path| Path::new(path).is_absolute() && !Path::new(path).starts_with(&here)) {
+    println!("found: {}", path);
+  }
   print::print_waiting_guide(&name)?;
   if keyed.is_err() {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER));

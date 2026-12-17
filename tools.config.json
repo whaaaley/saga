@@ -1,20 +1,4 @@
 {
-  "saga": {
-    "round_cap": 10,
-    "agent_review": "sh scripts/review",
-    "agent_build": "sh scripts/build --model gemini-4-hydrogen",
-    "issues": "sh scripts/issues",
-    "kinds": {
-      "feature": "green",
-      "design": "blue",
-      "bugfix": "red",
-      "audit": "amber"
-    },
-    "features": {
-      "auto_advance": true,
-      "builder": false
-    }
-  },
   "loc": {
     "folders": [
       {
@@ -31,16 +15,5 @@
       }
     ],
     "target": 5000
-  },
-  "saga-window": {
-    "auto_accept": {
-      "saga:sign-off": "always",
-      "saga:accept": "always",
-      "saga:restore": "always",
-      "parity:unpinned": "always",
-      "parity:config-changed": "always",
-      "parity:answer-changed": "always",
-      "parity:files-hidden": "always"
-    }
   }
 }

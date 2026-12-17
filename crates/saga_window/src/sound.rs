@@ -14,7 +14,7 @@ pub(crate) fn ding_command() -> Vec<String> {
 }
 
 pub(crate) fn configured_player(config_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> (Vec<String>, Option<String>) {
-  let Some(path) = crate::layout::layout_path(config_home, home) else { return (ding_command(), None) };
+  let Some(path) = crate::layout::config_path(config_home, home) else { return (ding_command(), None) };
   let (player, warning) = sound_player(std::fs::read_to_string(&path));
   (player, warning.map(|_| malformed(&path.display().to_string())))
 }
@@ -26,11 +26,13 @@ fn malformed(file: &str) -> String {
 pub(crate) fn sound_player(read: std::io::Result<String>) -> (Vec<String>, Option<String>) {
   let Ok(text) = read else { return (ding_command(), None) };
   let Ok(table) = toml::from_str::<toml::Table>(&text) else { return (ding_command(), None) };
-  let Some(setting) = table.get("sound_command") else { return (ding_command(), None) };
+  let Some(setting) = table.get("saga-window").and_then(|window| window.get("sound_command")) else {
+    return (ding_command(), None);
+  };
   let named: Option<Vec<String>> = setting.as_array().and_then(|items| items.iter().map(|item| item.as_str().filter(|text| !text.is_empty()).map(String::from)).collect());
   match named {
     Some(player) if !player.is_empty() => (player, None),
-    _ => (ding_command(), Some(malformed("window.toml"))),
+    _ => (ding_command(), Some(malformed("config.toml"))),
   }
 }
 
@@ -66,7 +68,7 @@ mod tests {
 
   #[test]
   fn a_sound_command_names_the_player_and_its_arguments() {
-    let named = sound_player(Ok(String::from("sound_command = [\"pw-play\", \"-\"]\n")));
+    let named = sound_player(Ok(String::from("[saga-window]\nsound_command = [\"pw-play\", \"-\"]\n")));
 
     assert_eq!(named, (fixtures::args(&["pw-play", "-"]), None));
   }
@@ -74,16 +76,16 @@ mod tests {
   #[test]
   fn a_malformed_sound_command_plays_through_paplay_with_a_warning_naming_the_file() {
     for text in [
-      "sound_command = []\n",
-      "sound_command = [\"\"]\n",
-      "sound_command = \"paplay\"\n",
-      "sound_command = [\"pw-play\", \"\"]\n",
-      "sound_command = [\"pw-play\", 1]\n",
+      "[saga-window]\nsound_command = []\n",
+      "[saga-window]\nsound_command = [\"\"]\n",
+      "[saga-window]\nsound_command = \"paplay\"\n",
+      "[saga-window]\nsound_command = [\"pw-play\", \"\"]\n",
+      "[saga-window]\nsound_command = [\"pw-play\", 1]\n",
     ] {
       let (player, warning) = sound_player(Ok(String::from(text)));
 
       assert_eq!(player, ding_command(), "{}", text);
-      assert!(warning.is_some_and(|line| line.starts_with("warning: ") && line.contains("window.toml")), "{}", text);
+      assert!(warning.is_some_and(|line| line.starts_with("warning: ") && line.contains("config.toml")), "{}", text);
     }
   }
 
@@ -93,26 +95,26 @@ mod tests {
     for folder in ["config/saga", "home/.config/saga"] {
       std::fs::create_dir_all(root.join(folder)).unwrap();
     }
-    std::fs::write(root.join("config/saga/window.toml"), "sound_command = [\"pw-play\", \"-\"]\n").unwrap();
-    std::fs::write(root.join("home/.config/saga/window.toml"), "sound_command = []\n").unwrap();
+    std::fs::write(root.join("config/saga/config.toml"), "[saga-window]\nsound_command = [\"pw-play\", \"-\"]\n").unwrap();
+    std::fs::write(root.join("home/.config/saga/config.toml"), "[saga-window]\nsound_command = []\n").unwrap();
 
     let configured = configured_player(Some(root.join("config").as_os_str()), Some(root.join("home").as_os_str()));
     let (player, warning) = configured_player(None, Some(root.join("home").as_os_str()));
 
     assert_eq!(configured, (fixtures::args(&["pw-play", "-"]), None));
     assert_eq!(player, ding_command());
-    assert!(warning.is_some_and(|line| line.contains(".config/saga/window.toml")));
+    assert!(warning.is_some_and(|line| line.contains(".config/saga/config.toml")));
     std::fs::remove_dir_all(&root).unwrap();
   }
 
   #[test]
-  fn an_unreadable_window_toml_plays_through_paplay() {
+  fn an_unreadable_config_toml_plays_through_paplay() {
     assert_eq!(sound_player(Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))), (ding_command(), None));
   }
 
   #[test]
   fn a_window_toml_that_is_not_toml_plays_through_paplay() {
-    assert_eq!(sound_player(Ok(String::from("sound_command = ["))), (ding_command(), None));
+    assert_eq!(sound_player(Ok(String::from("[saga-window]\nsound_command = ["))), (ding_command(), None));
   }
 
   #[test]
