@@ -1011,23 +1011,6 @@ Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
-title = "Antigravity reviews beside Codex"
-paths = ["README.md"]
-claims = [
-  { op = "contains", value = "agent_review = \"sh scripts/review\"" },
-]
-why = """
-Checked in the README's saga config example, since tools.config.json is no longer read.
-Decided by Dustin on 2026-12-10.
-"""
-
-[[rule.rejected]]
-option = "Codex and Antigravity as two reviewers"
-why = """
-This repository once listed both as its reviewers; the saga config is the user's own and now names one reviewer.
-"""
-
-[[rule]]
 title = "Waits wake on a step the agent acts on or an acted press"
 paths = ["README.md"]
 claims = [

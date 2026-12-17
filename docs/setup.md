@@ -74,10 +74,9 @@ foreach inputs as $event ({final: null, lines: []};
 
 What Antigravity enforces on its own:
 
-- Antigravity limits no paths or commands before acting, so the reviewer and the builder can each edit anything in the project and run any command.
+- Antigravity limits no paths or commands before acting, so the builder can edit anything in the project and run any command.
 
-Checked by running it with the Antigravity CLI as saga's reviewer and builder, each resuming its own conversation.
-Unverified: whether a reviewer told to only read leaves every file as it found it.
+Checked by running the Antigravity CLI as saga's builder, resuming its own conversation.
 
 ## bubblewrap around every agent
 
