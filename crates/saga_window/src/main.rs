@@ -1903,9 +1903,17 @@ impl SagaWindow {
     let pending = self.auto_pending();
     let pressed_by_window = |sign_off: &SignOff| socket::pressed(&sign_off.accept).is_some_and(|(id, _)| pending.contains(id));
     let mut now = Vec::new();
+    let mut asked = std::collections::HashSet::new();
     for tab in &self.tabs.tabs {
       let Some(state) = self.states.get(tab) else { continue };
       let run = self.runs.get(tab).copied().unwrap_or_default();
+      if let Some(sign_off) = state
+        .sign_off
+        .as_ref()
+        .filter(|sign_off| sign_off::header_own(&sign_off.waiting) && !pressed_by_window(sign_off) && sign_off::first_ask(&mut asked, &sign_off.accept))
+      {
+        now.push(sign_off::header_waited(tab, run, sign_off));
+      }
       let mut waited = |target: DialogTarget, sign_off: &SignOff| {
         now.push(Waited {
           tab: Some(tab.clone()),
@@ -1915,9 +1923,6 @@ impl SagaWindow {
           request: String::new(),
         })
       };
-      if let Some(sign_off) = state.sign_off.as_ref().filter(|sign_off| sign_off::header_own(&sign_off.waiting) && !pressed_by_window(sign_off)) {
-        waited(DialogTarget::Header, sign_off);
-      }
       for (number, sign_off) in state.rows.iter().filter(|(_, sign_off)| !pressed_by_window(sign_off)) {
         waited(DialogTarget::Row(*number), sign_off);
       }
@@ -1994,8 +1999,7 @@ fn main() {
       exit(2);
     }
   };
-  // A window opened on a tab shares no other window's socket, which would drop the tab and row it was asked for.
-  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref()).filter(|_| opening.is_none());
+  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref(), launch.all, &projects).filter(|_| opening.is_none());
   let listener = match &socket {
     Some(path) if socket::send(path, &projects) => exit(0),
     Some(path) => match socket::listen(path) {

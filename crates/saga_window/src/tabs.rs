@@ -1212,3 +1212,26 @@ mod tests {
     assert!(bar_shown(1));
   }
 }
+
+  #[test]
+  fn every_tab_a_shared_config_change_moved_shows_the_one_request_in_its_header() {
+    let preview = fixtures::exited(1, "changed config: saga.agent_review\nwas: a\nnow: b\n");
+    let filed = socket::Filed {
+      id: String::from("r-1"),
+      tool: String::from("saga"),
+      kind: String::from("accept"),
+      title: String::from("alpha: accept changes"),
+      detail: String::from("work already done changed outside saga; covers work"),
+      saga: String::from("alpha"),
+    };
+    let requests = [filed];
+    let none = |_: usize| None;
+
+    let headers: Vec<Option<Vec<String>>> = ["alpha", "work"]
+      .iter()
+      .map(|name| sign_off::sign_off(name, 1, &View::NoSaga, &preview, &none, socket::saga_request(&requests, name, sign_off::request_kinds(&preview, &View::NoSaga)).as_deref()).map(|sign_off| sign_off.accept))
+      .collect();
+
+    let pressed = vec![String::from("decide"), String::from("r-1"), String::from("accept")];
+    assert_eq!(headers, [Some(pressed.clone()), Some(pressed)]);
+  }
