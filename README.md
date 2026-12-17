@@ -106,7 +106,7 @@ An agent review gate is an `agent_review` step, `check = { gate = "agent_review"
 - The [Recommended config](#recommended-config) section holds a tools config to start from.
 - `SAGA_REVIEW_DIR` is outside every pin, so writing, replacing or deleting the session there points review at another thread with no accept, which is why it sits outside the project rather than in the tree the agent under review edits; any change to the `agent_review` command itself, or to the project script it runs, is pinned as below.
 - saga reads the reviewer from there alone: a saga file holding `reviewer` is invalid as any unknown key is, and no user config folder or environment variable names one.
-- `agent_review` may instead be a list of commands, as `["sh scripts/review <session id>", "sh scripts/review <other session id>"]`, each one reviewer, `<k>` its place in the list from 1; a single string is one reviewer, as before.
+- `agent_review` may instead be a list of commands, as `["sh scripts/review", "sh scripts/review --model <other model>"]`, each one reviewer, `<k>` its place in the list from 1; a single string is one reviewer, as before.
 - `saga advance` runs every reviewer of a list on the same brief, all at once, each with its own one-time unlock id, its own `SAGA_RUN_TOKEN` and its own `SAGA_REVIEW_DIR`, `review/<saga>/<k>/` in saga's state folder for the project, so no reviewer resumes another's thread; with a single string `SAGA_REVIEW_DIR` stays `review/<saga>/`.
 - A reviewer's answer, by `saga unlock <id>` or its printed JSON line, records that reviewer's verdict and changes nothing else; once the last reviewer has answered or given none, saga applies one outcome in one state write: any `escalate` holds the step with each escalating reviewer's reason, as `[<k>] <reason>` joined by `; `; else any `reject` rejects with the findings of every rejecting reviewer, each opened by `[<k>] `, numbered from 1 across the list in list order; else every reviewer approved and the step passes.
 - A reviewer that gives no answer counts as `escalate` with `the reviewer gave no answer`, so one silent reviewer never lets a step pass.
@@ -128,7 +128,11 @@ An agent review gate is an `agent_review` step, `check = { gate = "agent_review"
 - Any other last line, such as text, a JSON line that does not parse, one naming another id, a verdict saga does not know, a missing key or an extra one, is no answer, so JSON quoted earlier in the reply never counts and only the line the reviewer ends with does; when it exits with no unlock landed, saga reads that line once its output ends, or `OUTPUT_GRACE`, set in `crates/saga/src/gates/check.rs`, after the exit when a child it left still holds the output open, and when the line is no answer saga runs the same `agent_review` command once more, so a reviewer that resumes its own thread answers in the same session, with a follow-up on standard input showing the JSON line it expects with the same id and asking it to resend its review, and reads that reply's last line the same way; only when the follow-up also gives no answer, or `REVIEW_TIMEOUT`, in `crates/saga/src/gates/check.rs`, passes first, does saga present `escalate` with `the reviewer gave no answer`.
 - Each of these reviewers reads the brief on standard input and prints its reply:
   - Claude Code: `claude -p`.
-  - Codex through this repository's `scripts/review`, which a project copies into its own tree and names as `sh scripts/review <session id>`, resuming that Codex session read-only with the brief on standard input, so each review reads the ones before it.
+  - Codex through this repository's `scripts/review`, which a project copies into its own tree and names as `sh scripts/review`, handing the brief to `codex exec` through `via`, read-only, and printing each command as it starts, its token line and then the reply.
+    It keeps one codex session per saga run, as D-0049 states: when `$SAGA_REVIEW_DIR/session` is missing it starts a new session and writes the id codex prints there, and otherwise it resumes that session, so each reviewer keeps one thread for the life of the run, every step and round of it, while other runs, other sagas and the other reviewers of a list, each given its own `SAGA_REVIEW_DIR`, never read it.
+    saga clears `SAGA_REVIEW_DIR` whenever the saga starts over, so a new run starts a new session, and no session id sits in the tools config.
+    It passes every argument it is given on to `via` after its own, so `--model` or `--effort` overrides its default.
+    A copy needs the `codex` and `codex-resume` targets and the output filter in the user's `via` config, which `docs/setup.md` lists.
   - Gemini CLI, which answers once and exits when its input is piped: `gemini`.
   - opencode, handed the brief as its message by a project script holding `opencode run "$(cat)"`, named as `sh <script>`, since saga refuses `$` in `agent_review` itself.
 - `saga advance` on a step naming no agent exits 2 before issuing any id with `no agent review set: run saga init or add saga.agent_review to <path>` when the tools config file does not exist, has no `saga` key, its `saga` object has no `agent_review` key, or `agent_review` holds only whitespace; with `cannot read <path>: <reason>` when the file cannot be read for any other reason, is not valid JSON, is not an object, or holds a `saga` that is not an object, a key in `saga` other than `agent_review`, `agent_build`, `agents`, `round_cap`, `features` and `issues`, named as `saga.<key> is not a saga setting`, or an `agent_review` that is neither a string nor a list, and with `cannot read <path>: saga.agent_review must name at least one command` for a list that is empty or holds an item that is not a string or holds only whitespace.
@@ -197,10 +201,10 @@ saga hardcodes no agent: the user names as many agents as they like in `saga.age
 ```json
 {
   "saga": {
-    "agent_review": "sh scripts/review <session id>",
+    "agent_review": "sh scripts/review",
     "agents": {
-      "panel": ["sh scripts/review <session id>", "sh scripts/review <other session id>"],
-      "local": "sh scripts/build <session id>"
+      "panel": ["sh scripts/review", "sh scripts/review --model <other model>"],
+      "local": "sh scripts/build --conversation <id>"
     }
   }
 }
@@ -371,10 +375,10 @@ A tools config to start from, the reviewer and builder each run through this rep
 ```json
 {
   "saga": {
-    "agent_review": "sh scripts/review <session id>",
-    "agent_build": "sh scripts/build <session id>",
+    "agent_review": "sh scripts/review",
+    "agent_build": "sh scripts/build --conversation <id>",
     "agents": {
-      "fallback": "sh scripts/review <other session id>"
+      "fallback": "sh scripts/review --model <other model>"
     }
   }
 }

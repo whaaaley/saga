@@ -1,5 +1,21 @@
 #!/bin/sh
-# usage: scripts/review <codex session id>
 set -eu
 saga verify-run || exit 2
-exec codex exec resume "$1" -c 'sandbox_mode="read-only"' -
+# Hands the brief on standard input to codex through the user's via.toml, read-only, keeping one codex session per
+# saga run as D-0049 states: saga gives each run its own SAGA_REVIEW_DIR and clears it when the saga starts over, so
+# the first review of a run starts a session and keeps the id codex prints there, and every later one resumes it.
+# via's output filter prints the session id, each command as it starts, this run's token use for saga to count, then
+# the reply, whose last line saga reads as the verdict. Other arguments override or add to the flags.
+dir=${SAGA_REVIEW_DIR:?saga sets SAGA_REVIEW_DIR for a review}
+if [ -s "$dir/session" ]; then
+  exec via codex-resume --session "$(cat "$dir/session")" --model gpt-6.2-sol --effort low --sandbox read-only "$@" --p -
+fi
+status="$dir/status"
+{ via codex --model gpt-6.2-sol --effort low --sandbox read-only "$@" --p - && echo 0 >"$status" || echo $? >"$status"; } |
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    case $line in
+      "session: "*) [ -s "$dir/session" ] || printf '%s\n' "${line#session: }" >"$dir/session" ;;
+    esac
+  done
+exit "$(cat "$status")"
