@@ -76,7 +76,8 @@ What Antigravity enforces on its own:
 
 - Antigravity limits no paths or commands before acting, so the builder can edit anything in the project and run any command.
 
-Checked by running the Antigravity CLI as saga's builder, resuming its own conversation.
+Checked by running it with the Antigravity CLI as saga's builder, resuming its own conversation.
+Unverified: whether a builder told to stay inside its folders leaves every other file as it found it.
 
 ## bubblewrap around every agent
 
