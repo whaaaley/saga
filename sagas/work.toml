@@ -80,7 +80,7 @@ id = "c44"
 
 [[step]]
 saga = "tweak-checked"
-label = "Tested rule patterns: once canon checks the passes and fails samples a claim carries, give every matches and not matches claim in canon.toml samples that pass and samples that fail, the comment rule's issue URL, bare URL, numbered URL and prose cases among them, so canon check proves each pattern before it reads a file"
+label = "Tested rule patterns: every matches and not matches pattern in canon.toml has samples it must accept and samples it must refuse in one Rust test file, crates/saga/tests/canon_patterns.rs, compiled with the (?m) canon adds, recorded as the canon rule Every canon pattern has its test; canon itself gains no feature"
 id = "c40"
 
 [[step]]

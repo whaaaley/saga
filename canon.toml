@@ -1839,6 +1839,25 @@ Decided by Dustin on 2026-12-11.
 # Comments
 
 [[rule]]
+title = "Every canon pattern has its test"
+paths = ["crates/saga/tests/canon_patterns.rs"]
+claims = [
+  { op = "contains", value = "fn every_pattern_claim_in_canon_has_samples_that_pass_and_samples_that_fail()" },
+  { op = "contains", value = "fn every_pattern_accepts_its_passes_samples_and_refuses_its_fails_samples()" },
+]
+why = """
+Every matches and not matches claim in canon.toml has samples it must accept and samples it must refuse, in the one test file crates/saga/tests/canon_patterns.rs, which fails when a pattern lacks them or misjudges one, so each pattern is proved before canon reads a file with it.
+canon stays unchanged: the patterns are tested in Rust, the regex crate standing in for canon's own matcher, each with the (?m) canon adds.
+Decided by Dustin on 2026-12-17.
+"""
+
+[[rule.rejected]]
+option = "Samples checked by canon itself"
+why = """
+Testing a project's patterns is the project's own work, not a canon feature.
+"""
+
+[[rule]]
 title = "Rust code holds no comments but upstream URLs"
 paths = ["crates/**/*.rs", "!crates/*/tests/**"]
 kind = "file"
