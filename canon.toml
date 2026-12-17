@@ -989,6 +989,17 @@ Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
+title = "A token line is one launch's cost"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "A token line is one launch's cost" },
+]
+why = """
+A run's token line counts only what that launch spent, so scripts/review turns codex's running session sums into each launch's cost, keeping the last sums beside the session id, and prints none when it cannot tell, rather than charging a round for earlier launches.
+Decided by Dustin on 2026-12-17.
+"""
+
+[[rule]]
 title = "The reviewer answers with one JSON line"
 paths = ["README.md"]
 claims = [
