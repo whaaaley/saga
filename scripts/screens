@@ -37,8 +37,10 @@ if [ ! -e "$display/wayland-1" ]; then
   cat "$work/sway.log" >&2
   exit 2
 fi
+# A release window, built at low priority, since a debug build lags the whole session.
+(cd "$root" && nice -n 19 cargo build --release --locked -p saga_window -q) || exit 2
 export XDG_RUNTIME_DIR=$display WAYLAND_DISPLAY=wayland-1
-XDG_CONFIG_HOME=$work/config "$root/target/debug/saga-window" --tab "$saga" --show "$row" "$project" > "$work/window.out" 2> "$work/window.err" &
+XDG_CONFIG_HOME=$work/config "$root/target/release/saga-window" --tab "$saga" --show "$row" "$project" > "$work/window.out" 2> "$work/window.err" &
 window=$!
 pids+=("$window")
 waited=0

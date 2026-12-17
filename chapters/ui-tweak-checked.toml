@@ -8,7 +8,7 @@ saga = "decisions"
 saga = "tweak-checked"
 
 [[step]]
-goal = "Drive each key binding or control the work changed in a running dev window, pressing every one and noting what it did"
+goal = "Drive each key binding or control the work changed in a running release window (target/release/saga-window, built with nice -n 19 cargo build --release), pressing every one and noting what it did"
 # Why: a binding a test pins can still collide with a key the desktop sends in its place.
 check = { gate = "file_updated", path = ".saga/live-check.md" }
 
