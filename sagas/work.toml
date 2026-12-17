@@ -229,6 +229,11 @@ saga = "push"
 id = "c35"
 
 [[step]]
+saga = "tweak-checked"
+label = "canon_patterns.rs lists only the canon regexp patterns, each with the samples it must accept and refuse, and tests each pattern against its own samples; it neither imports toml nor reads canon.toml, and canon.toml uses those same patterns; the Every canon pattern has its test rule in canon.toml is reworded to match"
+id = "c46"
+
+[[step]]
 saga = "feature-checked"
 label = "Stop and go progression, named longship: saga runs by itself through every gate it can run, command, file, build and review alike, and stops only where the agent or the user must answer, as .saga/audit-stopgo.md signs off, through the agent interface docs/agent-interface.md settles. Build it as crates/saga/src/longship/ beside progression/, then swap over and remove progression/: one decide(progression) answering Ready, InFlight or Stop (Failed, Rejected, Escalated, Held, User, ConfigChanged, Waiting, Complete) replacing Next and Mode, a Run iterator that decides and issues under one lock, releases it while the gate runs, waits on InFlight with its watch installed first, and settles under the lock again, tested with a scripted fake driver; the std-only stream module of .saga/audit-stream.md, saga_format::stream::EventLog with the Press record and codec shared by the window writer and saga wait, one cursor per wait session; saga retry and the last saga resolve or decline going on by themselves, saga decide going on past a passed hold, an accepted config and Begin, the one stop message through the Stop hook and saga wait, and saga advance, saga advance --auto and the auto_advance feature removed with no alias; render every agent-facing line through one interface module (Message and render, the briefs) with golden tests and the agent-interface.md example test, the Stop hook running saga go, and saga issues refusing by the accept request's own eligibility and naming the tab that holds it, as .saga/audit-interface.md proposes"
 id = "c37"
