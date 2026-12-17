@@ -21,17 +21,21 @@ pub(crate) fn auto_advance(chosen: Option<String>) -> Outcome {
   };
   let named = names.into_iter().filter(|name| !name.is_empty());
   for name in named {
-    advance_quietly(&name)?;
+    let mut next = None;
+    advance_quietly(&name, None, &mut next)?;
+    while let Some((name, logged)) = next.take() {
+      advance_quietly(&name, Some(logged), &mut next)?;
+    }
   }
   Ok(0)
 }
 
-fn advance_quietly(name: &str) -> Outcome {
+fn advance_quietly(name: &str, chain: Option<bool>, next: &mut advance::Chained) -> Outcome {
   let guard = store::lock()?;
   let Ok((saga, loaded)) = store::load(name) else { return Ok(0) };
   let state = loaded;
   match Progression::new(&saga, state.clone()).next(Mode::Auto, crate::commands::decide::press_in_progress()) {
-    Next::Review => return advance::advance_locked(guard, Some(String::from(name)), false),
+    Next::Review if chain.is_none() => return advance::advance_locked(guard, Some(String::from(name)), false),
     Next::Run => {}
     _ => return Ok(0),
   }
@@ -43,7 +47,7 @@ fn advance_quietly(name: &str) -> Outcome {
   let (id, launched, issued) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
   store::write_state(name, &machine::marked_auto(issued))?;
   let log = match check {
-    Check::Command { .. } => Log::begin(name, "check", step, &goal, None, counted),
+    Check::Command { .. } => Log::begin(name, "check", step, &goal, None, counted, chain.unwrap_or(false)),
     _ => Log::none(),
   };
   drop(guard);
@@ -58,7 +62,7 @@ fn advance_quietly(name: &str) -> Outcome {
   }
   log.end(advance::check_outcome(&answer));
   if matches!(answer, Answer::Approve) {
-    return advance::settle(guard, name, &id, pid, answer);
+    return advance::settle(guard, name, &id, pid, answer, chain.unwrap_or(false) || matches!(check, Check::Command { .. }), Some(next));
   }
   if let Some(pid) = pid {
     runners::forget_runner(&guard, name, pid);

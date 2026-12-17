@@ -155,7 +155,7 @@ fn part_path(name: &str, k: usize) -> PathBuf {
 }
 
 impl Log {
-  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
+  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>, chained: bool) -> Log {
     let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
     let written = place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner));
@@ -163,7 +163,7 @@ impl Log {
     let _held = record_lock(&run_path(name));
     let record = fs::read_to_string(run_path(name)).unwrap_or_default();
     let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(name, entry), inner)));
-    let same_step = written.is_some() && last == written;
+    let same_step = (written.is_some() && last == written) || chained;
     let started = now_millis();
     let opened = fs::create_dir_all(FOLDER).and_then(|()| {
       let mut file = if same_step {

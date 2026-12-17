@@ -18,12 +18,28 @@ pub(crate) fn advance(chosen: Option<String>, verbose: bool) -> Outcome {
 }
 
 pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbose: bool) -> Outcome {
+  let mut next = None;
+  let mut code = advance_from(guard, chosen, verbose, None, &mut next)?;
+  while let Some((name, logged)) = next.take() {
+    code = advance_from(store::lock()?, Some(name), verbose, Some(logged), &mut next)?;
+  }
+  Ok(code)
+}
+
+pub(crate) type Chained = Option<(String, bool)>;
+
+fn advance_from(guard: std::fs::File, chosen: Option<String>, verbose: bool, chain: Option<bool>, next: &mut Chained) -> Outcome {
   let Some(name) = shape::pick(chosen)? else {
     drop(guard);
     current::print_waiting()?;
     return Ok(0);
   };
   let (saga, state) = store::load(&name)?;
+  if chain.is_some() && !chainable(&saga, &state) {
+    drop(guard);
+    print::print_saga(&saga, &state, &name)?;
+    return Ok(0);
+  }
   let chapter = &saga.chapter[state.at(&saga)];
   let hold = match Progression::new(&saga, state.clone()).next(Mode::Manual, false) {
     Next::Waiting => return outcome::refuse_waiting(&name, &state).map(|()| 0),
@@ -67,7 +83,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbo
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
   let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None, false)?;
   let log = match prepared {
-    None if matches!(working.check, Check::Command { .. } | Check::Build { .. }) => Log::begin(&name, "check", state_step, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round))),
+    None if matches!(working.check, Check::Command { .. } | Check::Build { .. }) => Log::begin(&name, "check", state_step, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round)), chain.unwrap_or(false)),
     _ => Log::none(),
   };
   drop(guard);
@@ -81,7 +97,26 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbo
       answer
     }
   };
-  settle(store::lock()?, &name, &id, pid, answer)
+  let logged = chain.unwrap_or(false) || matches!(working.check, Check::Command { .. });
+  let next = (!matches!(working.check, Check::Build { .. })).then_some(next);
+  settle(store::lock()?, &name, &id, pid, answer, logged, next)
+}
+
+fn passed_without_hold(outcome: &str) -> bool {
+  outcome.lines().any(|line| line.starts_with("passed ")) && !outcome.lines().any(|line| line.starts_with("held "))
+}
+
+fn chains(name: &str) -> bool {
+  store::load(name).is_ok_and(|(saga, state)| chainable(&saga, &state))
+}
+
+fn chainable(saga: &Saga, state: &State) -> bool {
+  if !matches!(Progression::new(saga, state.clone()).next(Mode::Manual, false), Next::Run) {
+    return false;
+  }
+  let chapter = &saga.chapter[state.at(saga)];
+  let working = state.fixing().map_or(chapter, |index| &chapter.steps[index]);
+  matches!(working.check, Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. })
 }
 
 pub(crate) fn check_outcome(answer: &Answer) -> &'static str {
@@ -102,7 +137,7 @@ pub(crate) fn target_of(saga: &Saga, state: &State) -> Target {
   }
 }
 
-pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answer) -> Outcome {
+pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answer, logged: bool, next: Option<&mut Chained>) -> Outcome {
   let name = String::from(name);
   if let Some(pid) = pid {
     runners::forget_runner(&guard, &name, pid);
@@ -115,8 +150,12 @@ pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32
   if receipt.code == 2 {
     return Err(anyhow::Error::msg(receipt.outcome));
   }
-  for line in receipt.outcome.lines().filter(|line| !line.starts_with("passed ")) {
+  for line in receipt.outcome.lines() {
     println!("{}", line);
+  }
+  if let Some(next) = next.filter(|_| passed_without_hold(&receipt.outcome) && !receipt.keyless && chains(&name)) {
+    *next = Some((name, logged));
+    return Ok(0);
   }
   match store::load(&name) {
     Ok((fresh, after)) if receipt.waiter == 1 => print::print_guide(&fresh, &after, &name)?,

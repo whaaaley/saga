@@ -96,7 +96,7 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
   }
   let hash = keys::hash_key(id);
   let pid = launched.pid();
-  let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.counted.clone());
+  let log = Log::begin(name, "builder", prepared.step, &prepared.goal, None, prepared.counted.clone(), false);
   let moved = format!("step {} changed while the builder ran", prepared.step);
   let answer = match run_builder(&prepared.builder, prepared.brief, name, &hash, &log) {
     Ok(Built::Exited) => {
