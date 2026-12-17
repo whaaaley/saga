@@ -5,6 +5,7 @@ use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Target, Unlocked};
 use crate::gates::{build, check, keys, outcome, review};
 use crate::output::{print, warn};
+use crate::progression::next::{self, Mode, Next};
 use crate::progression::progress;
 use crate::state::agents::Log;
 use crate::state::types::{Gate, State};
@@ -21,29 +22,30 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbo
     current::print_waiting()?;
     return Ok(0);
   };
-  let (saga, loaded) = store::load(&name)?;
-  outcome::refuse_waiting(&name, &loaded)?;
-  let state = loaded;
-  if state.complete() {
-    print::print_saga(&saga, &state, &name)?;
-    return Ok(0);
-  }
-  outcome::refuse_running(&state)?;
-  let open = state.findings().iter().filter(|finding| !finding.closed()).count();
-  if state.fixing().is_none() && open > 0 {
-    println!("not yet: {} findings open", open);
-    print::print_guide(&saga, &state, &name)?;
-    return Ok(1);
-  }
-
+  let (saga, state) = store::load(&name)?;
   let chapter = &saga.chapter[state.at(&saga)];
-  if state.fixing().is_none() && !chapter.by_user && matches!(chapter.check, Check::Verdict {}) {
-    drop(guard);
-    return review::review(Some(name));
-  }
-  review::refuse_changed_config(&state)?;
+  let hold = match next::decide(next::facts(&saga, &state), Mode::Manual) {
+    Next::Waiting => return outcome::refuse_waiting(&name, &state).map(|()| 0),
+    Next::Complete => {
+      print::print_saga(&saga, &state, &name)?;
+      return Ok(0);
+    }
+    Next::Running => return outcome::refuse_running(&state).map(|()| 0),
+    Next::Open(open) => {
+      println!("not yet: {} findings open", open);
+      print::print_guide(&saga, &state, &name)?;
+      return Ok(1);
+    }
+    Next::Review => {
+      drop(guard);
+      return review::review(Some(name));
+    }
+    Next::ConfigChanged => return review::refuse_changed_config(&state).map(|()| 0),
+    Next::Hold => true,
+    Next::Run | Next::Quiet => false,
+  };
   let prepared = build::prepare(&saga, &state)?;
-  if state.fixing().is_none() && chapter.by_user {
+  if hold {
     let (held, held_steps, published) = keys::hold_user_gates(&name, &saga, state);
     if !held_steps.is_empty() {
       history::record(&keys::held_events(&held_steps));

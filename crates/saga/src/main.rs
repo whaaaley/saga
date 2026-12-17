@@ -83,6 +83,7 @@ mod output {
 mod progression {
   pub(crate) mod dropping;
   pub(crate) mod holding;
+  pub(crate) mod next;
   pub(crate) mod passing;
   pub(crate) mod progress;
 }
