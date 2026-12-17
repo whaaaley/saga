@@ -244,6 +244,36 @@ label = "The window sidebar draws each passed chained check round collapsed to i
 id = "c29"
 
 [[step]]
+label = "Release before the progression redesign: squash the local commits not yet on origin/main lightly, folding together only commits that already belong together, such as a feature and its follow-up fixes or repeated chore(sagas) queue commits, never anything drastic: every squashed commit must make sense on its own and leave the tree building, passing its tests and behaving coherently at that commit, no commit reordered across one it depends on, and every distinct change kept its own Conventional Commit however many that leaves; push to main and let the release workflow tag a new release"
+goal = "Write .saga/release.md listing every commit in git log origin/main..HEAD and the squashed commits it proposes, each a Conventional Commits subject of at most 72 characters with the commits it folds in, keeping every other session's uncommitted files out of it"
+check = { gate = "command_succeed", run = "test .saga/release.md -nt \"$SAGA_STATE\" && grep -q \"origin/main\" .saga/release.md" }
+id = "c47"
+
+[[step]]
+goal = "Show the user .saga/release.md, while this step waits on their sign-off of the squash plan"
+check = { gate = "user_review" }
+id = "c48"
+
+[[step]]
+goal = "Squash the local commits as the signed-off .saga/release.md lists, rewriting only commits not yet on origin/main, so the tree and its uncommitted files are unchanged"
+check = { gate = "command_succeed", run = "git merge-base --is-ancestor origin/main HEAD && test \"$(git rev-list --count origin/main..HEAD)\" -le \"$(grep -c \"^- \" .saga/release.md)\" && git diff --quiet ORIG_HEAD HEAD" }
+id = "c49"
+
+[[step]]
+saga = "push"
+id = "c50"
+
+[[step]]
+saga = "feature-checked"
+label = "Stop and go progression, named longship: saga runs by itself through every gate it can run, command, file, build and review alike, and stops only where the agent or the user must answer, as .saga/audit-stopgo.md signs off, through the agent interface docs/agent-interface.md settles. Build it as crates/saga/src/longship/ beside progression/, then swap over and remove progression/: one decide(progression) answering Ready, InFlight or Stop (Failed, Rejected, Escalated, Held, User, ConfigChanged, Waiting, Complete) replacing Next and Mode, a Run iterator that decides and issues under one lock, releases it while the gate runs, waits on InFlight with its watch installed first, and settles under the lock again, tested with a scripted fake driver; the std-only stream module of .saga/audit-stream.md, saga_format::stream::EventLog with the Press record and codec shared by the window writer and saga wait, one cursor per wait session; saga retry and the last saga resolve or decline going on by themselves, saga decide going on past a passed hold, an accepted config and Begin, the one stop message through the Stop hook and saga wait, and saga advance, saga advance --auto and the auto_advance feature removed with no alias; render every agent-facing line through one interface module (Message and render, the briefs) with golden tests, the Stop hook running saga go, and saga issues refusing by the accept request's own eligibility and naming the tab that holds it, as .saga/audit-interface.md proposes"
+id = "c51"
+
+[[step]]
+saga = "feature-checked"
+label = "The window sidebar draws each passed chained check round collapsed to its head row and result bar, opening on click"
+id = "c52"
+
+[[step]]
 saga = "bugfix-checked"
 kind = "bugfix"
 label = "Completed sagas stay until closed: a saga that completes keeps its tab in the window, showing COMPLETE, until the user closes the tab with its own close button; no poll, read or refresh removes it, and only a drop or the user closing it does"
