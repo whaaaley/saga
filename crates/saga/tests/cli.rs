@@ -15811,24 +15811,93 @@ mod the_press_stream {
   }
 
   #[test]
-  fn a_rejected_sign_off_leaves_the_wait_asleep() {
+  fn a_rejected_sign_off_wakes_the_wait_with_the_press_and_the_held_saga() {
     let project = Project::new();
     let (sign_off, child) = held_with_wait(&project);
 
     project.decide(&sign_off, "reject");
     press(&project, "1\tsaga\tq-1\tsign-off\tSign it\treject\tacted");
+    let run = finished(child);
 
-    assert!(still_waiting(child), "the wait woke on a reject the agent cannot act on");
+    assert_eq!(run.code, 2, "{}", run.text);
+    let pressed = run.text.find("the user pressed reject on the sign-off request of saga: Sign it\n");
+    let held = run.text.find("Plan: held\n");
+    assert!(pressed.is_some() && pressed < held, "{}", run.text);
+    assert!(run.text.contains("hint: saga current shows what to do next"), "{}", run.text);
   }
 
   #[test]
-  fn a_press_of_another_tool_that_changes_no_saga_leaves_the_wait_asleep() {
+  fn an_acted_press_that_changes_no_step_wakes_the_wait_with_every_started_saga() {
     let project = Project::new();
+    // Started in reverse name order, so the wake's sort by name is what puts plan first.
+    project.write("sagas/work.toml", WORKED);
+    assert_eq!(project.saga(&["start", "work"]).code, 0);
     let (_, child) = held_with_wait(&project);
 
     press(&project, ACTED);
+    let run = finished(child);
 
-    assert!(still_waiting(child), "the wait woke on a press that gave the agent no step");
+    let plan = project.saga(&["current", "--saga", "plan"]);
+    let work = project.saga(&["current", "--saga", "work"]);
+    let expected = format!(
+      "the user pressed accept on the accept request of other: Keep the header\n{}\n{}hint: saga current shows what to do next\n",
+      plan.text, work.text
+    );
+    assert_eq!((run.code, run.text.as_str()), (2, expected.as_str()));
+  }
+
+  #[test]
+  fn a_dismissed_press_alone_leaves_the_wait_asleep() {
+    let project = Project::new();
+    let (_, child) = held_with_wait(&project);
+
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\tdismiss\tdismissed");
+
+    assert!(still_waiting(child), "the wait woke on a dismissal, which decides nothing");
+  }
+
+  #[test]
+  fn an_acted_press_with_no_saga_started_wakes_the_wait_with_the_press_alone() {
+    let project = Project::new();
+    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+
+    press(&project, ACTED);
+    let run = finished(child);
+
+    let expected = "the user pressed accept on the accept request of other: Keep the header\nhint: saga current shows what to do next\n";
+    assert_eq!((run.code, run.text.as_str()), (2, expected));
+  }
+
+  #[test]
+  fn a_wake_names_the_acted_press_over_a_later_line_that_decided_nothing() {
+    let project = Project::new();
+    let (_, child) = held_with_wait(&project);
+
+    press(&project, &format!("{}\n1\tsaga\tq-1\tsign-off\tSign it\tdismiss\tdismissed", ACTED));
+    let run = finished(child);
+
+    assert!(run.text.starts_with("the user pressed accept on the accept request of other: Keep the header\n"), "{}", run.text);
+    assert!(!run.text.contains("which was dismissed"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_failed_press_alone_leaves_the_wait_asleep() {
+    let project = Project::new();
+    let (_, child) = held_with_wait(&project);
+
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\taccept\tfailed: no key");
+
+    assert!(still_waiting(child), "the wait woke on a failed press, which decides nothing");
+  }
+
+  #[test]
+  fn a_stale_press_alone_leaves_the_wait_asleep() {
+    let project = Project::new();
+    let (_, child) = held_with_wait(&project);
+
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\taccept\tstale");
+
+    assert!(still_waiting(child), "the wait woke on a stale press, which decides nothing");
   }
 
   #[test]
