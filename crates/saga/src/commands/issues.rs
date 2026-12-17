@@ -18,7 +18,6 @@ const KEYS: [&str; 7] = ["id", "title", "status", "priority", "labels", "deps", 
 pub(crate) fn issues() -> anyhow::Result<i32> {
   let path = Path::new("tools.config.json");
   let not_a_command = || format!("cannot read {}: saga.issues is not a command", path.display());
-  // One read feeds both the command and the pin it is checked against, so a write between them runs nothing unaccepted.
   let read = fs::read_to_string(path);
   let tools = review::tools_config_of(path, &read)?.unwrap_or_default();
   let Some(setting) = tools.get("issues") else {
@@ -33,12 +32,10 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
     println!("issues off");
     return Ok(0);
   }
-  // The command runs from copies of the script bytes the pin hashed, so a script swapped after this check never runs.
   let pinned = review::pin_config(path, &read, Some(&review::copy_folder()?));
   let mut checked = 0;
   for name in &started {
     let stored = store::read_state(name)?;
-    // A run whose saga file is gone has no tab to Accept on, so it asks the user to drop it rather than block the backlog.
     if !Path::new(&stored.saga).exists() {
       let _lock = store::lock()?;
       drop::request_drop(name, &format!("its saga file {} is gone", stored.saga))?;
@@ -49,7 +46,6 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
     }
     checked += 1;
   }
-  // With every run's file gone no pin records the user's choice, so nothing runs, as with no saga started.
   if checked == 0 {
     println!("issues off");
     return Ok(0);
@@ -70,8 +66,6 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
   Ok(0)
 }
 
-// Runs the issues command as its own process group, stopping the group once ISSUES_TIMEOUT passes, so a hung tracker
-// never holds the window's read.
 fn run(issues: &str) -> anyhow::Result<String> {
   let mut command = Command::new("sh");
   command.args(["-c", issues]).process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -86,7 +80,6 @@ fn run(issues: &str) -> anyhow::Result<String> {
       bytes
     })
   };
-  // Each stream drains on its own thread, so a tracker filling one pipe never stalls while the other is read.
   let stdout = drain(child.stdout.take().map(|stream| Box::new(stream) as Box<dyn Read + Send>));
   let stderr = drain(child.stderr.take().map(|stream| Box::new(stream) as Box<dyn Read + Send>));
   let (sender, receiver) = mpsc::channel();
@@ -110,7 +103,6 @@ fn run(issues: &str) -> anyhow::Result<String> {
   Ok(out)
 }
 
-// One line the command printed, checked against the issue shape and printed back with its keys in order.
 fn issue(line: &str) -> anyhow::Result<String> {
   let value: Value = serde_json::from_str(line).map_err(anyhow::Error::from)?;
   let Some(object) = value.as_object() else { return Err(anyhow::Error::msg("it is not a JSON object")) };
@@ -147,7 +139,6 @@ fn issue(line: &str) -> anyhow::Result<String> {
   Ok(format!("{{{}}}", fields.collect::<Vec<_>>().join(",")))
 }
 
-// The key's value when present, refused unless it is a nonempty string with no control character.
 fn text(object: &Map<String, Value>, key: &str) -> anyhow::Result<Option<String>> {
   let Some(value) = object.get(key) else { return Ok(None) };
   let not_text = || format!("{} is not a nonempty one-line string", key);

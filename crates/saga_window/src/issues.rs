@@ -1,6 +1,3 @@
-// The issues sidebar's logic that needs no display: reading `saga issues`, ordering its groups, and laying out each
-// issue's dependencies. The window draws from these.
-
 use crate::parse::Run;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -14,7 +11,6 @@ pub(crate) enum IssueStatus {
   Closed,
 }
 
-// One issue as `saga issues` prints it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub(crate) struct Issue {
   pub id: String,
@@ -28,7 +24,6 @@ pub(crate) struct Issue {
   pub link: Option<String>,
 }
 
-// The backlog `saga issues` printed: none when it printed `issues off`.
 pub(crate) fn parse(printed: &str) -> Option<Vec<Issue>> {
   if printed.trim() == "issues off" {
     return None;
@@ -36,7 +31,6 @@ pub(crate) fn parse(printed: &str) -> Option<Vec<Issue>> {
   Some(printed.lines().filter(|line| !line.trim().is_empty()).filter_map(|line| serde_json::from_str(line).ok()).collect())
 }
 
-// The issues under `ACTIVE` and under `NEXT`, each by priority, an issue with none after those with one, then by id.
 pub(crate) fn groups(issues: &[Issue]) -> (Vec<Issue>, Vec<Issue>) {
   let sorted = |status: IssueStatus| {
     let mut found: Vec<Issue> = issues.iter().filter(|issue| issue.status == status).cloned().collect();
@@ -46,7 +40,6 @@ pub(crate) fn groups(issues: &[Issue]) -> (Vec<Issue>, Vec<Issue>) {
   (sorted(IssueStatus::InProgress), sorted(IssueStatus::Open))
 }
 
-// Whether an open issue waits on a dependency that is not closed; one already under way is never locked.
 pub(crate) fn locked(issue: &Issue, issues: &[Issue]) -> bool {
   if issue.status != IssueStatus::Open {
     return false;
@@ -55,11 +48,8 @@ pub(crate) fn locked(issue: &Issue, issues: &[Issue]) -> bool {
   issue.deps.iter().any(|dep| !closed(dep))
 }
 
-// The most dependency lines one issue draws, so a backlog of shared dependencies never lays out without end.
 pub(crate) const DEP_CAP: usize = 200;
 
-// One dependency line under an issue: its depth below the issue, from 0, its id, and the issue it names when the
-// backlog lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DepLine {
   pub depth: usize,
@@ -67,9 +57,6 @@ pub(crate) struct DepLine {
   pub found: Option<Issue>,
 }
 
-// The dependency lines under an issue, every level, at most `DEP_CAP`: each issue's own dependencies are drawn the
-// first time it shows in the row, and an issue shown before is drawn again without its own, so a cycle or a shared
-// dependency ends.
 pub(crate) fn dep_lines(issue: &Issue, issues: &[Issue]) -> Vec<DepLine> {
   let mut lines = Vec::new();
   let mut expanded = HashSet::from([issue.id.clone()]);
@@ -77,7 +64,6 @@ pub(crate) fn dep_lines(issue: &Issue, issues: &[Issue]) -> Vec<DepLine> {
   lines
 }
 
-// One issue's dependencies at `depth`, each followed by its own unless it was expanded before, stopping at the cap.
 fn add_deps(issue: &Issue, issues: &[Issue], depth: usize, expanded: &mut HashSet<String>, lines: &mut Vec<DepLine>) {
   for dep in &issue.deps {
     if lines.len() >= DEP_CAP {
@@ -97,15 +83,12 @@ fn add_deps(issue: &Issue, issues: &[Issue], depth: usize, expanded: &mut HashSe
   }
 }
 
-// A project's backlog as the window last read it: none while `saga issues` prints `issues off`, and the first line of a
-// failed read's stderr beside the backlog read before it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Backlog {
   pub issues: Option<Vec<Issue>>,
   pub failure: Option<String>,
 }
 
-// The backlog after a `saga issues` read, a failed read keeping the issues `last` held.
 pub(crate) fn backlog_after(last: Option<&Backlog>, run: Run) -> Backlog {
   let failed = |failure: String| Backlog {
     issues: last.and_then(|last| last.issues.clone()),
@@ -119,8 +102,6 @@ pub(crate) fn backlog_after(last: Option<&Backlog>, run: Run) -> Backlog {
   }
 }
 
-// What a click on `link` opens: an http or https URL as written, or a path that resolves to an existing file inside
-// `project`, a relative one read from it; any other link opens nothing, so a backlog never hands xdg-open another scheme.
 pub(crate) fn openable(link: &str, project: &Path) -> Option<String> {
   if link.starts_with("https://") || link.starts_with("http://") {
     return Some(String::from(link));

@@ -1,10 +1,7 @@
-// A dialog listing the window's keyboard shortcuts over a dimmed window, each a key and what it does.
-
 use crate::components::dialog;
 use crate::style::{MUTED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
 
-// Wide enough that each mark's meaning reads on one line beside its icon.
 const SHORTCUTS_WIDTH: f32 = 840.;
 
 pub struct Shortcut {
@@ -12,7 +9,6 @@ pub struct Shortcut {
   pub action: String,
 }
 
-// `legend` closes the dialog with each mark the window draws beside what it means.
 pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, String)>, opacity: f32) -> AnyElement {
   let rows = div().flex().flex_col().gap_2().children(shortcuts.into_iter().map(|shortcut| {
     let keys = div().flex_none().w(px(140.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(shortcut.keys);
@@ -20,7 +16,6 @@ pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, Strin
   }));
   let marks = div().flex().flex_col().gap_2().children(legend.into_iter().map(|(glyph, meaning)| {
     let shown = div().flex_none().w(px(140.)).flex().items_center().child(glyph);
-    // The meaning shrinks below its text width so a long one wraps inside the card rather than running past it.
     let meaning = div().flex_1().min_w(px(0.)).text_color(rgb(MUTED)).child(meaning);
     div().flex().gap_4().items_start().child(shown).child(meaning)
   }));

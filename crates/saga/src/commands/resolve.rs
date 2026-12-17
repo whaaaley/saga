@@ -7,7 +7,6 @@ use crate::state::types::{Finding, State};
 use crate::state::{history, store};
 use std::fs;
 
-// The active step's open finding `number`, under the state lock the returned guard holds, for a resolve or a decline.
 pub(crate) fn open_finding(chosen: Option<String>, number: &str) -> anyhow::Result<(fs::File, String, Saga, State, usize)> {
   let guard = store::lock()?;
   let Some(name) = shape::pick(chosen)? else {
@@ -27,7 +26,6 @@ pub(crate) fn open_finding(chosen: Option<String>, number: &str) -> anyhow::Resu
   Ok((guard, name, saga, state, place))
 }
 
-// Marks one of the active chapter's findings resolved, the worker's own record of fixing it.
 pub(crate) fn resolve_finding(chosen: Option<String>, number: &str) -> Outcome {
   let (_guard, name, saga, state, place) = open_finding(chosen, number)?;
   let mut state = state;

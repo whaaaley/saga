@@ -13,23 +13,16 @@ fn log_path(name: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(format!("{}.log", name))
 }
 
-// The run's record beside its log: `pid <n>` naming the saga process that supervises it and `started <ms>` as it starts,
-// then `ended <ms>` and `outcome <text>` once it is over.
 fn run_path(name: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(format!("{}.run", name))
 }
 
-// Holds a run record's lock while it is written or checked and closed, so a new run never replaces it between the two.
 fn record_lock(record: &Path) -> Option<fs::File> {
   let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(record.with_extension("lock")).ok()?;
   file.lock().ok()?;
   Some(file)
 }
 
-// Each round's token count, one `<entry> <inner> <round> <new> <cached>` line per round that reported any, kept across
-// every run and keyed by the step's entry and place in it, so a count follows its step when steps are added or moved.
-// A step's kept runs and their record, by the step's entry id and its place in that entry, which follow the step as
-// steps are added or moved.
 fn kept_path(name: &str, entry: &str, inner: usize, kind: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(name).join(format!("{}-{}.{}", entry, inner, kind))
 }
@@ -51,16 +44,12 @@ struct Counts {
   cached: u64,
 }
 
-// The two counts of a line holding exactly the JSON object `{"tokens": {"new": <new>, "cached": <cached>}}`.
 pub(crate) fn token_line(text: &str) -> Option<(u64, u64)> {
   serde_json::from_str::<TokenLine>(text).ok().map(|line| (line.tokens.new, line.tokens.cached))
 }
 
-// One round's token count: its step's entry, the step's place in that entry, the round, then its new and its cached
-// tokens.
 pub(crate) type Count = (String, usize, usize, u64, u64);
 
-// The saga's token counts by step.
 pub(crate) fn tokens(name: &str) -> Vec<Count> {
   let text = fs::read_to_string(tokens_path(name)).unwrap_or_default();
   let read = |line: &str| {
@@ -71,24 +60,17 @@ pub(crate) fn tokens(name: &str) -> Vec<Count> {
   text.lines().filter_map(read).collect()
 }
 
-// The ids shape commands wrote since the latest run began, one `<old> <new>` line each, so that run's later counts land
-// under the written id; a new run begins with current ids and empties it.
 fn stamps_path(name: &str) -> PathBuf {
   PathBuf::from(FOLDER).join(format!("{}.stamps", name))
 }
 
-// Holds the saga's counts for one read and rewrite, so a run reporting tokens and a shape command restamping them in
-// another process never overwrite each other's change.
 fn counts_lock(name: &str) -> std::io::Result<fs::File> {
   let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)))?;
   file.lock()?;
   Ok(file)
 }
 
-// Moves each count kept under an anonymous `@<n>` id to the id a shape command wrote for it, and records the renames
-// for the run in progress.
 pub(crate) fn restamp_tokens(name: &str, stamped: &[(String, String)]) {
-  // A saga no agent has run for has no counts and no run to rename for.
   if stamped.is_empty() || !Path::new(FOLDER).exists() {
     return;
   }
@@ -98,7 +80,6 @@ pub(crate) fn restamp_tokens(name: &str, stamped: &[(String, String)]) {
   if let Err(error) = recorded {
     warn::warn(format!("cannot write {}: {}", stamps_path(name).display(), error));
   }
-  // A step's kept runs move to the written id with its counts.
   for (old, new) in stamped {
     let Ok(listed) = fs::read_dir(PathBuf::from(FOLDER).join(name)) else { break };
     for found in listed.flatten() {
@@ -119,7 +100,6 @@ pub(crate) fn restamp_tokens(name: &str, stamped: &[(String, String)]) {
   }
 }
 
-// The id a shape command wrote for `entry` since the latest run began, or `entry` itself.
 fn restamped(name: &str, entry: &str) -> String {
   let stamps = fs::read_to_string(stamps_path(name)).unwrap_or_default();
   let renames = stamps.lines().filter_map(|line| line.split_once(' '));
@@ -145,8 +125,6 @@ fn now_millis() -> u64 {
   std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
 }
 
-// One builder or reviewer run's log, each line the agent prints appended as it ends, with the unlock id masked.
-// Ending the run closes the file, so a reader still draining that run's output never writes into the next run's log.
 #[derive(Clone)]
 pub(crate) struct Log {
   path: PathBuf,
@@ -154,16 +132,11 @@ pub(crate) struct Log {
   file: Arc<Mutex<Option<fs::File>>>,
   mask: Option<String>,
   warned: Arc<AtomicBool>,
-  // The saga and step a tokens line counts toward, the lock keeping its stdout and stderr readers from racing.
   counted: Option<(String, (String, usize), usize)>,
   counting: Arc<Mutex<()>>,
-  // Where the run's step keeps its runs once it ends, none for a run with no step place.
   kept: Option<(PathBuf, PathBuf)>,
-  // A part log's saga, place and head, appended whole to the saga's log once the run ends.
   part: Option<Part>,
-  // When `begin` started the run, as its record names it, so a later run's record is never taken for this one's.
   started: Option<u64>,
-  // The agent and step its history line names once the run ends, and the lines the run printed, saga's own excluded.
   scored: Arc<Mutex<Option<(String, usize)>>>,
   printed: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -176,7 +149,6 @@ struct Part {
   started: u64,
 }
 
-// Serializes the appends of reviewers of one list that end together, so each run lands whole.
 static APPENDING: Mutex<()> = Mutex::new(());
 
 fn part_path(name: &str, k: usize) -> PathBuf {
@@ -184,20 +156,13 @@ fn part_path(name: &str, k: usize) -> PathBuf {
 }
 
 impl Log {
-  // Empties the saga's log and heads it with `<agent> step <n>: <goal>` as a run starts; a log that cannot be written
-  // warns once and records nothing, the run going on without it.
   pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
-    // A run captures its step's id as it starts, so an id a shape command wrote since then replaces it here.
     let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
     let written = place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner));
-    // The record's lock covers reading the last run through writing this one's head, so a cancelled run's close never lands
-    // between them.
     let _ = fs::create_dir_all(FOLDER);
     let _held = record_lock(&run_path(name));
     let record = fs::read_to_string(run_path(name)).unwrap_or_default();
-    // Another run of the same step adds to its log, so an earlier round's output stays beside the new one; the last
-    // run's place takes any id a shape command wrote for it since.
     let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(name, entry), inner)));
     let same_step = written.is_some() && last == written;
     let started = now_millis();
@@ -225,7 +190,6 @@ impl Log {
       }
     };
     let mut log = Log::over(log_path(name), Some(run_path(name)), file, mask);
-    // Each tokens JSON line the run prints counts toward `round` of the step at `place`, its entry and place in that entry.
     log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
     log.counted = place.map(|place| (String::from(name), place, round));
     log.started = Some(started);
@@ -233,8 +197,6 @@ impl Log {
     log
   }
 
-  // Ends the run with `outcome` only while its record is still this run's, none having started since and none removed it,
-  // holding the record's lock across the check and the write so no new run lands between them.
   pub(crate) fn end_if_owned(&self, outcome: &str) {
     let Some(record) = &self.record else { return };
     let Some(_held) = record_lock(record) else { return };
@@ -244,8 +206,6 @@ impl Log {
     }
   }
 
-  // A reviewer `k` of a list's run, written to its own part log as it arrives and appended whole to the saga's log once
-  // it ends, so reviewers running at once never interleave their lines.
   pub(crate) fn begin_part(name: &str, (k, who): (usize, &str), step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
     let agent = format!("reviewer {}", k);
     let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
@@ -278,8 +238,6 @@ impl Log {
     log
   }
 
-  // Appends the ended part log to the saga's log in one write, after a blank line when it holds a run of the same step
-  // and in its place otherwise, records the run, and removes the part.
   fn append_part(&self, part: &Part, outcome: &str, ended: u64) -> std::io::Result<()> {
     let _held = APPENDING.lock();
     let _record = record_lock(&run_path(&part.name));
@@ -299,12 +257,10 @@ impl Log {
     fs::remove_file(&self.path)
   }
 
-  // A log that records nothing, for a check whose run no log follows.
   pub(crate) fn none() -> Log {
     Log::over(PathBuf::new(), None, None, None)
   }
 
-  // A log writing to `file` at `path`, whose end is recorded in `record` when it has one.
   fn over(path: PathBuf, record: Option<PathBuf>, file: Option<fs::File>, mask: Option<&str>) -> Log {
     Log {
       path,
@@ -322,7 +278,6 @@ impl Log {
     }
   }
 
-  // Appends one line, returning the warning for the run's first write that fails and none after it.
   fn append(&self, line: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(line);
     let text = match &self.mask {
@@ -331,7 +286,6 @@ impl Log {
     };
     let Ok(mut file) = self.file.lock() else { return None };
     let file = file.as_mut()?;
-    // Counting under the open log's lock stops a run whose log has closed adding to counts a restart cleared.
     if let (Some((name, place, round)), Some((new, cached))) = (&self.counted, token_line(&text))
       && let Ok(_held) = self.counting.lock()
       && let Err(error) = add_tokens(name, place, *round, new, cached)
@@ -343,8 +297,6 @@ impl Log {
     first.then(|| format!("cannot write {}: {}", self.path.display(), error))
   }
 
-  // Reads one output stream to its end on a thread of its own, appending each line as it arrives, and copying the
-  // stream whole into `into` for a caller that reads the answer from it.
   pub(crate) fn follow<R: std::io::Read + Send + 'static>(&self, mut stream: R, into: Option<Arc<Mutex<Vec<u8>>>>) -> std::thread::JoinHandle<()> {
     let log = self.clone();
     std::thread::spawn(move || {
@@ -377,15 +329,12 @@ impl Log {
     })
   }
 
-  // Appends one line saga writes itself, such as a check's `tool:` line, warning once when the log cannot take it.
   pub(crate) fn note(&self, line: &str) {
     if let Some(problem) = self.append(line.as_bytes()) {
       warn::warn(problem);
     }
   }
 
-  // Reads a check's output stream to its end on a thread of its own, appending each line as `tool+ <line>` as it
-  // arrives, copying the stream whole into `into`, and echoing it to the terminal stream `echo` names.
   pub(crate) fn follow_tool<R: std::io::Read + Send + 'static>(&self, mut stream: R, into: Option<Arc<Mutex<Vec<u8>>>>) -> std::thread::JoinHandle<()> {
     let log = self.clone();
     std::thread::spawn(move || {
@@ -420,8 +369,6 @@ impl Log {
     })
   }
 
-  // Marks the run over with its outcome, such as `approved` or `check failed`, and closes its file, keeping its lines
-  // until the next run replaces them.
   pub(crate) fn end(&self, outcome: &str) {
     let ended = self.close(outcome);
     let (path, record_from) = match &self.part {
@@ -434,7 +381,6 @@ impl Log {
       }
       None => (self.path.clone(), self.record.clone()),
     };
-    // The step keeps a copy of its runs, so the next step's run replacing the saga's log leaves them readable.
     let Some((log, record)) = &self.kept else { return };
     let made = log.parent().map_or(Ok(()), fs::create_dir_all);
     let copied = made.and_then(|()| fs::copy(&path, log)).and_then(|_| record_from.as_ref().map_or(Ok(0), |from| fs::copy(from, record)));
@@ -443,10 +389,8 @@ impl Log {
     }
   }
 
-  // Returns when the run ended.
   fn close(&self, outcome: &str) -> u64 {
     let at = now_millis();
-    // The history keeps each run's numbers whether or not its log opened, taken once so a second close records nothing.
     let scored = self.scored.lock().ok().and_then(|mut scored| scored.take());
     if let (Some((agent, step)), Some(started)) = (scored, self.started) {
       let printed = self.printed.load(Ordering::SeqCst);
@@ -456,7 +400,6 @@ impl Log {
     let Ok(mut file) = self.file.lock() else { return at };
     let Some(mut closing) = file.take() else { return at };
     let outcome = outcome.lines().next().unwrap_or_default();
-    // The log's own end line lets the window read each round's end and outcome, which the record keeps for the last.
     if let Err(error) = writeln!(closing, "run: ended {} {}", at, outcome) {
       warn::warn(format!("cannot write {}: {}", self.path.display(), error));
     }
@@ -470,8 +413,6 @@ impl Log {
   }
 }
 
-// Waits up to `grace` for each reader to finish, so a descendant that escaped the run's group and keeps its output
-// open never holds the command; a reader still going is left to end on its own once the log is closed.
 pub(crate) fn drain(readers: Vec<std::thread::JoinHandle<()>>, grace: Duration) {
   let deadline = Instant::now() + grace;
   for reader in readers {
@@ -484,7 +425,6 @@ pub(crate) fn drain(readers: Vec<std::thread::JoinHandle<()>>, grace: Duration) 
   }
 }
 
-// Removes the saga's log, as a restart or a drop does.
 pub(crate) fn remove(name: &str) {
   let _ = fs::remove_file(log_path(name));
   let _ = fs::remove_file(run_path(name));
@@ -498,13 +438,10 @@ pub(crate) fn remove(name: &str) {
   let _ = fs::remove_dir_all(PathBuf::from(FOLDER).join(name));
 }
 
-// The value of the run record's line starting `key `.
 fn field<'a>(record: &'a str, key: &str) -> Option<&'a str> {
   record.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(' '))
 }
 
-// The run's state line: `running <started>` while its supervising saga process runs it, else `ended <started> <ended>`
-// and its outcome; a run whose supervisor died without ending it ended at its log's last write, with no outcome.
 fn state_line(record_path: &Path, log: &Path) -> String {
   let record = fs::read_to_string(record_path).unwrap_or_default();
   let started = field(&record, "started").and_then(|at| at.parse::<u64>().ok()).unwrap_or_default();
@@ -521,13 +458,10 @@ fn state_line(record_path: &Path, log: &Path) -> String {
   format!("ended {} {}", started, ended)
 }
 
-// The log as `--agent-output` prints it: its head line, its state line, then every line the agent printed, or nothing
-// when no agent has run.
 pub(crate) fn output(name: &str) -> String {
   printed(&log_path(name), &run_path(name))
 }
 
-// A step's kept runs as `--agent-output --step` prints them, in the same format, or nothing when it kept none.
 pub(crate) fn kept_output(name: &str, entry: &str, inner: usize) -> String {
   printed(&kept_path(name, entry, inner, "log"), &kept_path(name, entry, inner, "run"))
 }
@@ -535,7 +469,6 @@ pub(crate) fn kept_output(name: &str, entry: &str, inner: usize) -> String {
 fn printed(log: &Path, record_path: &Path) -> String {
   let Ok(text) = fs::read_to_string(log) else { return String::new() };
   let Some((first, rest)) = text.split_once('\n') else { return String::new() };
-  // The head names the latest run, kept in its record, since a log holding several runs of a step starts with the first.
   let record = fs::read_to_string(record_path).unwrap_or_default();
   let head = field(&record, "head").unwrap_or(first);
   format!("{}\n{}\n{}", head, state_line(record_path, log), rest)

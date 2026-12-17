@@ -10,7 +10,6 @@ pub(crate) fn verify_run() -> Outcome {
   let hash = keys::hash_key(&token);
   let issued = |name: &String| {
     let Ok(state) = store::read_state(name) else { return false };
-    // A listed reviewer's token lives only until its answer is recorded, as a single run's ends with the attempt.
     let unanswered = |attempt: &Attempt| attempt.ballots.iter().filter(|ballot| ballot.answer.is_none()).filter_map(|ballot| ballot.token.clone()).collect::<Vec<String>>();
     let issued_to = |attempt: &Attempt| attempt.token.iter().cloned().chain(unanswered(attempt)).any(|token| token == hash);
     state.active.iter().cloned().collect::<Vec<_>>().iter().filter_map(|active| active.running.as_ref()).any(issued_to)

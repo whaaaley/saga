@@ -14,13 +14,10 @@ pub(crate) const HAND_OFF: &str = "saga advance hands the work to your reviewer,
 
 pub(crate) const IN_CHECK: &str = "a check cannot change a saga";
 
-// Names the saga in every `saga advance`, `saga resolve` and `saga accept` a text gives that names none yet.
 pub(crate) fn with_saga(text: &str, name: &str) -> String {
   with_flag(text, &["saga advance", "saga resolve", "saga accept"], " --saga ", &print::shell_quoted(name))
 }
 
-// Puts `flag value` after each of `commands` in a text that does not give that flag there, after a written
-// `--saga <name>`, which keeps its place first.
 fn with_flag(text: &str, commands: &[&str], flag: &str, value: &str) -> String {
   let mut named = String::from(text);
   for command in commands {

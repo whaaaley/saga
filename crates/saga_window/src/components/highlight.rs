@@ -6,10 +6,8 @@ use syntect::easy::ScopeRangeIterator;
 use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 
-// A run of a line's text, by byte range, and the palette color it draws in.
 pub type Span = (std::ops::Range<usize>, u32);
 
-// One Dark's syntax colors.
 const KEYWORD: u32 = 0xC678DD;
 const STRING: u32 = 0x98C379;
 const COMMENT: u32 = 0x5C6370;
@@ -17,7 +15,6 @@ const NUMBER: u32 = 0xD19A66;
 const FUNCTION: u32 = 0x61AFEF;
 const TYPE: u32 = 0xE5C07B;
 
-// The color a capture or scope name takes by its first part, the text color for any other.
 fn tone(name: &str) -> u32 {
   match name.split('.').next().unwrap_or(name) {
     "keyword" | "storage" => KEYWORD,
@@ -31,7 +28,6 @@ fn tone(name: &str) -> u32 {
   }
 }
 
-// Each language the window highlights, by the name `language` gives it, and its grammar and queries.
 const LANGUAGES: [&str; 5] = ["rust", "typescript", "tsx", "toml", "markdown"];
 
 fn configuration(language: &str) -> Option<HighlightConfiguration> {
@@ -51,7 +47,6 @@ fn configuration(language: &str) -> Option<HighlightConfiguration> {
   Some(built)
 }
 
-// Each language's configuration and its captures' colors, built once on first use.
 fn configured(language: &str) -> Option<&'static (HighlightConfiguration, Vec<u32>)> {
   static BUILT: OnceLock<HashMap<&'static str, (HighlightConfiguration, Vec<u32>)>> = OnceLock::new();
   let built = BUILT.get_or_init(|| {
@@ -65,7 +60,6 @@ fn configured(language: &str) -> Option<&'static (HighlightConfiguration, Vec<u3
   built.get(language)
 }
 
-// The language a path's extension names, none for one the window does not know.
 pub fn language(path: &str) -> Option<&'static str> {
   let (_, extension) = path.rsplit_once('.')?;
   match extension {
@@ -78,14 +72,12 @@ pub fn language(path: &str) -> Option<&'static str> {
   }
 }
 
-// The path a run-log line names: the text after `Edit ` or `+++ `, a leading `b/` dropped, up to a tab.
 fn named_path(line: &str) -> Option<&str> {
   let path = line.strip_prefix("Edit ").or_else(|| line.strip_prefix("+++ "))?;
   let path = path.split('\t').next().unwrap_or(path);
   Some(path.strip_prefix("b/").unwrap_or(path))
 }
 
-// Adds a span, joining it to the last one when they touch and share a color.
 fn push(drawn: &mut Vec<Span>, range: std::ops::Range<usize>, color: u32) {
   if range.is_empty() {
     return;
@@ -96,7 +88,6 @@ fn push(drawn: &mut Vec<Span>, range: std::ops::Range<usize>, color: u32) {
   }
 }
 
-// A text cut into colored spans covering every byte, the innermost capture deciding each.
 pub fn spans(text: &str, language: &str) -> Vec<Span> {
   let mut drawn = Vec::new();
   let Some((found, colors)) = configured(language) else {
@@ -125,11 +116,9 @@ pub fn spans(text: &str, language: &str) -> Vec<Span> {
   drawn
 }
 
-// Each line of a text cut into its colored spans, the text highlighted as a whole.
 fn lines_spans(lines: &[&str], language: &str) -> Vec<Vec<Span>> {
   let text = lines.join("\n");
   let drawn = spans(&text, language);
-  // The first span that may still reach the current line, so each span is passed over once across all lines.
   let mut first = 0;
   let mut start = 0;
   let mut cut_lines = Vec::new();
@@ -148,7 +137,6 @@ fn lines_spans(lines: &[&str], language: &str) -> Vec<Vec<Span>> {
   cut_lines
 }
 
-// The text of the file `path` names inside `project`, none for a path leaving it or a file it cannot read.
 fn project_file(project: &Path, path: &str) -> Option<String> {
   if project.as_os_str().is_empty() {
     return None;
@@ -161,18 +149,14 @@ fn project_file(project: &Path, path: &str) -> Option<String> {
   std::fs::read_to_string(file).ok()
 }
 
-// The new side's first line number a hunk header gives, as `+<new>` in `@@ -1,2 +<new>,3 @@`.
 fn new_start(header: &str) -> Option<usize> {
   let (_, after) = header.split_once(" +")?;
   let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
   digits.parse().ok()
 }
 
-// A file's lines, each with its spans as the whole file highlights.
 type FileLines = Vec<(String, Vec<Span>)>;
 
-// A hunk under way: its language, the old and new lines its header counts still to come, the next new line's number,
-// and each side's lines by their index in the log.
 struct Hunk {
   language: &'static str,
   left: usize,
@@ -182,8 +166,6 @@ struct Hunk {
   new: Vec<(usize, String, usize)>,
 }
 
-// Draws a finished hunk's lines: each side highlighted as a whole, and an added or context line the file on disk still
-// holds as printed taking the file's own spans at that line.
 fn finish(hunk: Hunk, file: Option<&FileLines>, drawn: &mut [Option<Vec<Span>>]) {
   let old: Vec<&str> = hunk.old.iter().map(|(_, code)| code.as_str()).collect();
   for ((at, _), spans) in hunk.old.iter().zip(lines_spans(&old, hunk.language)) {
@@ -196,9 +178,6 @@ fn finish(hunk: Hunk, file: Option<&FileLines>, drawn: &mut [Option<Vec<Span>>])
   }
 }
 
-// Each line of a run's printed text in order: the code spans of a diff line whose file's language is known, from the
-// `Edit <path>` or `+++ ` line before its block, and none for prose, a hunk header or a diff of an unknown language.
-// Each side of a hunk is highlighted as the file it was, and the file under `project` when it still holds a line.
 pub fn log_spans(lines: &[String], project: &Path) -> Vec<Option<Vec<Span>>> {
   let mut drawn: Vec<Option<Vec<Span>>> = vec![None; lines.len()];
   let mut files: HashMap<String, Option<FileLines>> = HashMap::new();
@@ -267,13 +246,11 @@ pub fn log_spans(lines: &[String], project: &Path) -> Vec<Option<Vec<Span>>> {
   drawn
 }
 
-// The shell syntax bundled in the binary, loaded once on first use.
 fn syntaxes() -> &'static SyntaxSet {
   static SET: OnceLock<SyntaxSet> = OnceLock::new();
   SET.get_or_init(SyntaxSet::load_defaults_nonewlines)
 }
 
-// A command band's command, after its `$`, cut into shell spans, the innermost scope with a color deciding each.
 pub fn command_spans(command: &str) -> Vec<Span> {
   let mut drawn: Vec<Span> = Vec::new();
   let Some(shell) = syntaxes().find_syntax_by_extension("sh") else {
@@ -287,7 +264,6 @@ pub fn command_spans(command: &str) -> Vec<Span> {
         break;
       }
       let names: Vec<String> = stack.as_slice().iter().map(|scope| scope.build_string()).collect();
-      // A comment or string colors everything inside it, its quotes included, and otherwise the innermost colored scope.
       let within = |class: &str| names.iter().any(|name| name.starts_with(class));
       let color = if within("comment") {
         COMMENT
@@ -304,7 +280,6 @@ pub fn command_spans(command: &str) -> Vec<Span> {
   drawn
 }
 
-// A line drawn in its spans' colors, the text left in the color around it where no span covers it.
 pub fn styled(text: String, spans: &[Span]) -> gpui::StyledText {
   let colored = spans.iter().map(|(range, color)| {
     let style = gpui::HighlightStyle {
@@ -322,7 +297,6 @@ mod tests {
   use super::*;
   use std::path::{Path, PathBuf};
 
-  // One Dark's syntax colors, as README.md names them.
   const KEYWORD: u32 = 0xC678DD;
   const STRING: u32 = 0x98C379;
   const COMMENT: u32 = 0x5C6370;
@@ -342,7 +316,6 @@ mod tests {
     text.iter().map(|line| String::from(*line)).collect()
   }
 
-  // A project folder of its own holding each file given, by its path under the folder.
   fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("saga-highlight-{}-{}", name, std::process::id()));
     for (path, text) in files {
@@ -369,7 +342,7 @@ mod tests {
   #[test]
   fn rust_tokens_take_one_dark_colors_by_capture() {
     let rust = language("a.rs").unwrap_or("rust");
-    let line = r#"  let label: String = format("round {}", 1); // first"#;
+    let line = r#"  let label: String = format("round {}", 1); /* first */"#;
 
     let drawn = [
       color_of(line, rust, "let"),
@@ -377,7 +350,7 @@ mod tests {
       color_of(line, rust, "format"),
       color_of(line, rust, "\"round"),
       color_of(line, rust, "1)"),
-      color_of(line, rust, "// first"),
+      color_of(line, rust, "/* first */"),
     ];
 
     assert_eq!(drawn, [Some(KEYWORD), Some(TYPE), Some(FUNCTION), Some(STRING), Some(NUMBER), Some(COMMENT)]);
@@ -431,7 +404,7 @@ mod tests {
   #[test]
   fn every_span_of_a_line_holding_multibyte_text_starts_and_ends_on_a_character_boundary() {
     let rust = language("a.rs").unwrap_or("rust");
-    let line = r#"let name = "café → ok"; // naïve"#;
+    let line = r#"let name = "café → ok"; /* naïve */"#;
 
     let drawn = spans(line, rust);
     let bounded = drawn.iter().all(|(range, _)| line.is_char_boundary(range.start) && line.is_char_boundary(range.end));
@@ -450,7 +423,6 @@ mod tests {
     assert_eq!((plain, keyword), (vec![true, true, false, false, true], Some(KEYWORD)));
   }
 
-  // The color the first byte of line `at` of the printed lines takes, with the project folder given.
   fn first_color(printed: &[&str], project: &Path, at: usize) -> Option<u32> {
     log_spans(&lines(printed), project)[at].as_deref().and_then(|spans| color_at(spans, 0))
   }

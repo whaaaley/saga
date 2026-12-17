@@ -30,7 +30,6 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
   }
   store::refresh_waiting(&names);
 
-  // Work an agent can still do outranks work waiting on the user, which outranks none.
   let mut lifecycles = Vec::new();
   for (index, name) in names.iter().enumerate() {
     let (saga, state) = store::load(name)?;
@@ -61,21 +60,18 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
   Ok(0)
 }
 
-// One line per chapter naming its own gate, held or not.
 pub(crate) fn print_marks(saga: &Saga, name: &str) {
   for (index, chapter) in saga.chapter.iter().enumerate() {
     println!("{} {} {}", name, index + 1, router::gate_name(chapter));
   }
 }
 
-// The steps a run has passed: each step of a worked-past entry and each before an active one's step, held ones excluded.
 pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
   let held: Vec<usize> = progress::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
   let list = state.active.iter().cloned().collect::<Vec<_>>();
   let mut passed = Vec::new();
   for entry in &saga.entries {
     let worked_past = progress::is_worked_past(state, &entry.id);
-    // A paused entry stopped at a held step keeps its place beside the active ones, so the steps before the hold stay passed.
     let reached = list.iter().chain(state.paused.iter()).find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
     let count = if worked_past { entry.count } else { reached };
     passed.extend((entry.first..entry.first + count).filter(|index| !held.contains(index)));
@@ -83,8 +79,6 @@ pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
   passed
 }
 
-// Prints each file the named saga reads as an absolute path, the saga file, its includes in splice order, then the tools
-// config, listing even an include that fails before refusing, so a watcher can wait for it to appear.
 pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
   let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };
   store::check_started(&name)?;
@@ -92,7 +86,6 @@ pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
   print_inputs(&state.saga)
 }
 
-// Prints each file the saga at `path` reads, as `inputs` describes.
 pub(crate) fn print_inputs(path: &str) -> Outcome {
   include::tried_inputs();
   let read = include::read_saga(path);
@@ -105,7 +98,6 @@ pub(crate) fn print_inputs(path: &str) -> Outcome {
   Ok(0)
 }
 
-// Prints the named saga's agent log as it stands, or nothing when no builder or reviewer has run in this run.
 pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcome {
   let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };
   store::check_started(&name)?;
@@ -126,8 +118,6 @@ pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcom
   Ok(0)
 }
 
-// Prints each PNG directly in `.saga/screens/` written since step `step`'s chapter began, as absolute paths in name order,
-// or nothing before that chapter began.
 pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
   let (Some(name), Ok(number)) = (chosen, step.parse::<usize>()) else { return Err(anyhow::Error::msg(USAGE)) };
   store::check_started(&name)?;
@@ -156,7 +146,6 @@ pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
   Ok(0)
 }
 
-// Prints each event of the named saga's run after the `<run>:<seq>` cursor, refusing a run the saga has moved past.
 pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
   let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };
   store::check_started(&name)?;
@@ -186,7 +175,6 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
   }
 }
 
-// Every chapter, milestone and step line of the listing, under whatever heading the caller prints.
 pub(crate) fn print_listing(saga: &Saga, state: &State) {
   let held: Vec<usize> = progress::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
   let passed = passed_places(saga, state);
@@ -194,7 +182,6 @@ pub(crate) fn print_listing(saga: &Saga, state: &State) {
   let list = state.active.iter().cloned().collect::<Vec<_>>();
   let mut labeled = 0;
   let mut milestones = 0;
-  // The chapter each entry sits in, 0 for one before any labeled chapter, so a need names the chapter that shows it.
   let chapter_of: Vec<usize> = saga
     .entries
     .iter()
@@ -250,8 +237,6 @@ pub(crate) fn print_listing(saga: &Saga, state: &State) {
       if label == "active" {
         print_steps(chapter, state);
       }
-      // A held step the user rejected, or a check held by its failures, names why under it; a review's last round
-      // already lists what held it.
       let reviewed = matches!(chapter.check, Check::Verdict {}) && !chapter.by_user;
       let why = state.held.iter().find(|held| progress::index_of(saga, &held.id, held.inner) == Some(index) && held.reason != "by user" && !reviewed);
       if let Some(held) = why.filter(|_| label == "held") {
@@ -280,8 +265,6 @@ pub(crate) fn print_round(round: usize, findings: &[Finding]) {
   }
 }
 
-// ` (round <k>)` on the active chapter past its first round, ` (<k> rounds)` on a chapter worked past in more than one,
-// and always one of them on a goal that itself ends like one, so a reader taking off one suffix keeps the whole goal.
 pub(crate) fn round_suffix(saga: &Saga, state: &State, index: usize, label: &str) -> String {
   let goal = &saga.chapter[index].goal;
   let forced = ends_like_rounds(goal);
@@ -299,7 +282,6 @@ pub(crate) fn round_suffix(saga: &Saga, state: &State, index: usize, label: &str
   }
 }
 
-// Whether text ends in ` (round <k>)` or ` (<k> rounds)`, as a round suffix does.
 pub(crate) fn ends_like_rounds(text: &str) -> bool {
   let Some((_, suffix)) = text.rsplit_once(" (") else { return false };
   let Some(inside) = suffix.strip_suffix(')') else { return false };

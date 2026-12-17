@@ -14,7 +14,6 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-// Writes a temporary file and renames it over the target, so a killed process never leaves half a file.
 pub(crate) fn write_file(path: &str, text: &str) -> anyhow::Result<()> {
   let temporary = format!("{}.{}.tmp", path, std::process::id());
   fs::write(&temporary, text).with_context(|| format!("cannot write {}", temporary))?;
@@ -28,7 +27,6 @@ pub(crate) fn check_started(name: &str) -> anyhow::Result<()> {
   Err(anyhow::anyhow!("no saga named {} is started", name))
 }
 
-// Removes a file, a file already gone counting as removed.
 pub(crate) fn remove_present(path: &Path) -> anyhow::Result<()> {
   match fs::remove_file(path) {
     Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(anyhow::anyhow!("cannot remove {}: {}", path.display(), error)),
@@ -36,7 +34,6 @@ pub(crate) fn remove_present(path: &Path) -> anyhow::Result<()> {
   }
 }
 
-// Every started saga's name, sorted, read from the state files.
 pub(crate) fn started() -> anyhow::Result<Vec<String>> {
   let entries = match fs::read_dir(STATES) {
     Ok(entries) => entries,
@@ -68,7 +65,6 @@ pub(crate) fn state_path(name: &str) -> String {
   format!("{}/{}.toml", STATES, name)
 }
 
-// A state file's bytes as stored, trusting nothing in them, for a recovery that must not read a broken state.
 pub(crate) fn state_bytes(name: &str) -> anyhow::Result<Vec<u8>> {
   let path = state_path(name);
   fs::read(&path).map_err(|error| match error.kind() {
@@ -84,8 +80,6 @@ pub(crate) fn read_state(name: &str) -> anyhow::Result<State> {
   toml::from_str(&body).with_context(|| format!("{} is not valid", path))
 }
 
-// Holds the project's state lock until the returned file drops, so one command at a time checks
-// the state and writes it, and a start and an advance can never both publish.
 pub(crate) fn lock() -> anyhow::Result<fs::File> {
   if !Path::new(STATE_FOLDER).exists() {
     return Err(anyhow::Error::msg(NO_SAGA));
@@ -97,8 +91,6 @@ pub(crate) fn lock() -> anyhow::Result<fs::File> {
   Ok(file)
 }
 
-// Takes and releases the lock once a started saga waits to begin, so the upkeep it runs republishes that saga's begin
-// key for the plan as it now stands before a read shows it.
 pub(crate) fn refresh_waiting(names: &[String]) {
   let waits = names.iter().any(|name| read_state(name).is_ok_and(|state| state.waiting));
   if waits && let Err(problem) = lock() {
@@ -106,7 +98,6 @@ pub(crate) fn refresh_waiting(names: &[String]) {
   }
 }
 
-// Writes a saga's state by rename, selecting a fresh work checkpoint first whenever the work it stands on changed.
 pub(crate) fn write_state(name: &str, state: &State) -> anyhow::Result<State> {
   let mut written = history::with_events(name, with_checkpoint(name, state.clone())?);
   written.decided.retain(|id| request::read_decision(id).is_some_and(|decision| !decision.done));
@@ -123,14 +114,11 @@ pub(crate) fn write_state(name: &str, state: &State) -> anyhow::Result<State> {
   Ok(written)
 }
 
-// Gives each active entry its work checkpoint: the stored one while its work stands, a fresh one once its chapter, fix
-// step or round changes, and for a state from before checkpoints one dated to the state file's own time.
 pub(crate) fn with_checkpoint(name: &str, state: State) -> anyhow::Result<State> {
   let stored = read_state(name).ok().filter(|old| old.run == state.run);
   let modified = fs::metadata(state_path(name)).and_then(|found| found.modified()).ok();
   let same = match (&state.active, stored.as_ref()) {
     (None, Some(old)) => old.complete() == state.complete() && old.active.is_none(),
-    // Stamping an id renames an entry without changing its work, so its stored checkpoint still matches it.
     (Some(active), Some(old)) => old.active.as_ref().is_some_and(|before| {
       let renamed = before.entry == active.entry || (old.checkpoint.is_some() && old.checkpoint == state.checkpoint);
       renamed && before.inner == active.inner && before.fixing == active.fixing && before.rejected == active.rejected
@@ -142,7 +130,6 @@ pub(crate) fn with_checkpoint(name: &str, state: State) -> anyhow::Result<State>
   Ok(State { checkpoint: Some(checkpoint), ..state })
 }
 
-// The kept checkpoint while its file stands, or else a fresh file, dated to the state file's time for unchanged work.
 pub(crate) fn checkpoint_for(name: &str, kept: Option<String>, same: bool, modified: Option<SystemTime>) -> anyhow::Result<String> {
   if let Some(checkpoint) = kept.filter(|path| Path::new(path).is_file()) {
     return Ok(checkpoint);
@@ -153,7 +140,6 @@ pub(crate) fn checkpoint_for(name: &str, kept: Option<String>, same: bool, modif
   };
   fs::create_dir_all(CHECKPOINTS).with_context(|| format!("cannot create {}", CHECKPOINTS))?;
   let mut stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(anyhow::Error::from)?.as_nanos();
-  // Two entries can need a fresh checkpoint in one write, so each takes the next free name.
   while Path::new(&format!("{}/{}-{}", CHECKPOINTS, name, stamp)).exists() {
     stamp += 1;
   }
@@ -163,8 +149,6 @@ pub(crate) fn checkpoint_for(name: &str, kept: Option<String>, same: bool, modif
   Ok(path)
 }
 
-// Reads a saga and its state and works out the active chapter from the state's ids and fingerprints,
-// refusing any edit to passed or active work, so no unworked chapter ever counts as passed.
 pub(crate) fn load(name: &str) -> anyhow::Result<(Saga, State)> {
   let stored = read_state(name)?;
   let saga = include::read_saga(&stored.saga)?;

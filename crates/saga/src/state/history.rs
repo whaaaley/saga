@@ -9,13 +9,10 @@ pub(crate) fn history_path(name: &str) -> String {
   format!("{}/history/{}.log", STATE_FOLDER, name)
 }
 
-// Events a command caused, held until its next state write numbers them and keeps them in that same signed write.
 pub(crate) static STAGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-// Whether this command recorded events, even none, so its history exists afterward as every recording leaves it.
 static RECORDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-// Stages the events a command causes, for the state write that records their cause to carry, so call it before that write.
 pub(crate) fn record(events: &[String]) {
   RECORDED.store(true, std::sync::atomic::Ordering::Relaxed);
   if let Ok(mut staged) = STAGED.lock() {
@@ -23,9 +20,7 @@ pub(crate) fn record(events: &[String]) {
   }
 }
 
-// Numbers the staged events after the run's last one and adds them to the state, dropping those the history already has.
 pub(crate) fn with_events(name: &str, state: State) -> State {
-  // A history that cannot be read keeps every event in the state, so none is dropped before it is appended.
   let logged = read_history(name).map_or(0, |history| logged_seq(&history, state.run));
   let mut next = state;
   next.events.retain(|event| event.seq > logged);
@@ -37,7 +32,6 @@ pub(crate) fn with_events(name: &str, state: State) -> State {
   next
 }
 
-// A history's whole lines, up to its last newline, so a line an append cut off partway, even inside a character, is left out.
 fn read_history(name: &str) -> std::io::Result<String> {
   let bytes = match fs::read(history_path(name)) {
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -47,7 +41,6 @@ fn read_history(name: &str) -> std::io::Result<String> {
   Ok(String::from_utf8_lossy(&bytes[..whole]).into_owned())
 }
 
-// A history line's run, number and event, for a line in the `<run> <seq> <epoch ms> <event>` shape.
 pub(crate) fn history_line(line: &str) -> Option<(u64, usize, &str)> {
   let mut fields = line.splitn(4, ' ');
   let run = fields.next()?.parse().ok()?;
@@ -56,18 +49,14 @@ pub(crate) fn history_line(line: &str) -> Option<(u64, usize, &str)> {
   Some((run, seq, fields.next()?))
 }
 
-// The number of the run's last event in the whole lines of a history.
 fn logged_seq(history: &str, run: u64) -> usize {
   whole_lines(history).filter_map(history_line).filter(|(found, _, _)| *found == run).map(|(_, seq, _)| seq).max().unwrap_or_default()
 }
 
-// A history's lines that end in a newline, leaving out a last line an append cut off partway.
 fn whole_lines(history: &str) -> impl Iterator<Item = &str> {
   history.split_inclusive('\n').filter(|line| line.ends_with('\n')).map(|line| line.trim_end_matches('\n'))
 }
 
-// Appends the state's events the history lacks, each stamped with the time it is written, first dropping a last line an
-// append cut off partway; a failure changes nothing else, the events staying in the state for the next command.
 pub(crate) fn append_events(name: &str, state: &State) -> anyhow::Result<()> {
   use std::io::Write;
   if state.events.is_empty() && !RECORDED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -92,7 +81,6 @@ pub(crate) fn append_events(name: &str, state: &State) -> anyhow::Result<()> {
   append().with_context(|| format!("cannot write {}", history_path(name)))
 }
 
-// The run's events numbered above `after`, from its history and any its state holds that the history lacks.
 pub(crate) fn events_after(name: &str, state: &State, after: usize) -> anyhow::Result<Vec<(usize, String)>> {
   let history = read_history(name).with_context(|| format!("cannot read {}", history_path(name)))?;
   let mut found: Vec<(usize, String)> = whole_lines(&history)
@@ -105,8 +93,6 @@ pub(crate) fn events_after(name: &str, state: &State, after: usize) -> anyhow::R
   Ok(found)
 }
 
-// The pass of one step, followed by its labeled chapter's pass when it was that chapter's last step to pass, then the
-// completion it brings when no step is left.
 pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<String> {
   let mut events = vec![format!("Step {} passed: {}", index + 1, saga.chapter[index].goal)];
   let place = saga.entries.iter().position(|entry| index >= entry.first && index < entry.first + entry.count);
@@ -132,8 +118,6 @@ pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<Str
   events
 }
 
-// The milestone line for entry `place` once it is the last entry of its milestone, which passes when that entry passes or
-// is dropped.
 pub(crate) fn milestone_passed(saga: &Saga, place: usize) -> Option<String> {
   let (number, label, last) = saga::milestone_of(saga, place)?;
   (place == last).then(|| format!("Milestone {} passed: {}", number, label))

@@ -1,14 +1,9 @@
-// How far each looping animation has come at one step of the window's shared timer.
-
-// How many steps a second the spinners and the pulse move on the window's shared timer.
 pub(crate) const ANIMATION_STEPS: u64 = 12;
 
 pub(crate) const ANIMATION_STEP: std::time::Duration = std::time::Duration::from_nanos(1_000_000_000 / ANIMATION_STEPS);
 
-// One pulse of the active chapter's segment, a second and a half of steps.
 pub(crate) const PULSE_STEPS: u64 = ANIMATION_STEPS * 3 / 2;
 
-// The timer step a moment falls on, counted from when the window started, so a redraw between ticks keeps the phase.
 pub(crate) fn step_at(started: std::time::Instant, now: std::time::Instant) -> u64 {
   (now.duration_since(started).as_nanos() / ANIMATION_STEP.as_nanos()) as u64
 }
@@ -17,60 +12,46 @@ static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::n
 
 static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-// Moves the shared step to the moment `now`, run only by the window's timer, so a redraw between ticks keeps the phase.
 pub(crate) fn tick(now: std::time::Instant) {
   SHOWN.store(step_at(*STARTED.get_or_init(|| now), now), std::sync::atomic::Ordering::Relaxed);
 }
 
-// The step the last tick stored, so every spinner and the pulse drawn in one frame agree.
 pub(crate) fn animation_step() -> u64 {
   SHOWN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-// How long a dinging tab's blue takes to fade back to its surface.
 pub(crate) const DING_FADE: std::time::Duration = std::time::Duration::from_secs(1);
 
-// A passed step's row fill `since` its pass was heard, the ding's blue at once fading to the list's background over
-// `DING_FADE`, then none.
 pub(crate) fn pass_pulse(since: std::time::Duration) -> Option<gpui::Rgba> {
   let faded = since.as_secs_f32() / DING_FADE.as_secs_f32();
   (faded < 1.).then(|| crate::style::blend(gpui::rgb(crate::style::DING), gpui::rgb(crate::style::BACKGROUND), faded))
 }
 
-// A spinner's share of a full turn at timer step `step`, a twelfth more each step.
 pub(crate) fn spinner_turn(step: u64) -> f32 {
   (step % 12) as f32 / 12.
 }
 
-// The active chapter's pulse's share of its cycle at timer step `step`, one cycle every `PULSE_STEPS` steps.
 pub(crate) fn pulse_turn(step: u64) -> f32 {
   (step % PULSE_STEPS) as f32 / PULSE_STEPS as f32
 }
 
-// How bright character `index` of a label `length` characters long is at timer step `step`, from 0 for its gray to 1
-// for white: a shine five characters wide walks one character a step, entering before the first and leaving past
-// the last.
 pub(crate) fn shine_level(step: u64, index: usize, length: usize) -> f32 {
   let center = (step % (length as u64 + 4)) as f32 - 2.;
   ((3. - (index as f32 - center).abs()) / 3.).max(0.)
 }
 
-// How far a pulse has risen at timer step `step`, from 0 at its low to 1 at its top, easing in and out each way.
 pub(crate) fn pulse_level(step: u64) -> f32 {
   let turn = pulse_turn(step);
   let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
   gpui::ease_in_out(rise)
 }
 
-// How long a dialog and its overlay take to fade in once it opens.
 pub(crate) const DIALOG_FADE: std::time::Duration = std::time::Duration::from_millis(250);
 
-// The share of its fade a dialog shown `since` ago has passed, held at 1 once it is over.
 pub(crate) fn dialog_fade_share(since: std::time::Duration) -> f32 {
   (since.as_secs_f32() / DIALOG_FADE.as_secs_f32()).min(1.)
 }
 
-// A dialog's opacity once `delta` of its fade has passed, from 0 to 1.
 pub(crate) fn dialog_opacity(delta: f32) -> f32 {
   gpui::ease_out_quint()(delta)
 }

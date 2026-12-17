@@ -2,18 +2,13 @@ use gpui::Rgba;
 
 use gpui::{Div, ParentElement, Styled, div, linear_color_stop, linear_gradient, px};
 
-// The share of the list's view the gradient covers, its height then shared in pixels by the sidebar.
 pub const FADE_SHARE: f32 = 0.25;
 
-// The gradient's height for a list view `view` tall, which the sidebar takes as it is.
 pub fn fade_height(view: f32) -> f32 {
   view * FADE_SHARE
 }
-// How far the content scrolls before the gradient shows in full, so it fades out over the last of the way back to the top.
 const FADE_DISTANCE: f32 = 48.;
 
-// The gradient box `height` tall over a scroll area scrolled down by `scrolled`: its height and its top color, or none
-// at the top.
 pub fn fade_box(scrolled: f32, background: Rgba, height: f32) -> Option<(f32, Rgba)> {
   let strength = (scrolled / FADE_DISTANCE).clamp(0., 1.);
   if strength <= 0. {
@@ -22,7 +17,6 @@ pub fn fade_box(scrolled: f32, background: Rgba, height: f32) -> Option<(f32, Rg
   Some((height, Rgba { a: background.a * strength, ..background }))
 }
 
-// Lays the gradient box `height` tall over the top of `area`, a scroll area scrolled down by `scrolled`, in `background`.
 pub fn scroll_fade(area: Div, scrolled: f32, background: Rgba, height: f32) -> Div {
   let wrapper = div().relative().flex().flex_col().min_h(px(0.)).overflow_hidden().child(area.flex_1().min_h(px(0.)));
   let Some((height, shown)) = fade_box(scrolled, background, height) else { return wrapper };

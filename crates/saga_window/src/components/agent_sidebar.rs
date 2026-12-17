@@ -1,7 +1,3 @@
-// The sidebar beside the window's left column, its full height, showing the shown saga's agent log: a top bar level
-// with the tab bar, which agent runs which step and its goal, the lines the agent printed in the bundled JetBrains
-// Mono, and once the run ended a footer level with the status bar.
-
 use crate::components::agent_output;
 use crate::components::agent_output::{AgentRun, Command, Item, Round, Tone, Verdict};
 use crate::components::diff;
@@ -21,28 +17,20 @@ use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ListAlignment, Lis
 use std::path::Path;
 use std::rc::Rc;
 
-// The space a round's row keeps below it, before whatever the round printed first.
 const ROUND_FOOT: f32 = 8.;
 
 pub(crate) const MONO_SIZE: f32 = 12.;
 const SMALL_SIZE: f32 = 11.;
-// A monospace character's width as a share of its size, for the diff's one-character sign column.
 const MONO_ADVANCE: f32 = 0.6;
 
 pub struct SidebarInput<'a> {
   pub run: Option<&'a AgentRun>,
-  // The first line of stderr from a read that failed, shown above the lines last read.
   pub failure: Option<&'a str>,
   pub width: f32,
-  // How long the run has gone on, or when it ended, for the top bar's right side.
   pub time: Option<String>,
-  // The line a selected step with no kept run shows in place of the log.
   pub none_kept: Option<String>,
-  // The width the empty state's line wraps to, balanced by the caller, which can measure the text.
   pub empty_width: f32,
-  // The pill gliding the log to its newest line, shown while the log is scrolled up from it.
   pub latest: Option<AnyElement>,
-  // The list's gradient height, which the log's gradient takes so both are the same height.
   pub fade: f32,
 }
 
@@ -56,7 +44,6 @@ fn top_bar(run: Option<&AgentRun>, time: Option<String>) -> AnyElement {
   bar.into_any_element()
 }
 
-// The color a printed line's tone takes, `quiet` standing in for plain prose.
 fn tone_color(line: &str, quiet: u32) -> u32 {
   match agent_output::tone(line) {
     Tone::Action => TEXT,
@@ -64,10 +51,8 @@ fn tone_color(line: &str, quiet: u32) -> u32 {
   }
 }
 
-// One printed line in its tone's color, `quiet` standing in for plain prose.
 fn printed_line(line: String, quiet: u32) -> AnyElement {
   let color = tone_color(&line, quiet);
-  // A blank line takes half a line's height, as a blank line among the agent's text does.
   if line.is_empty() {
     return div().h(px(MONO_SIZE * LINE_RATIO / 2.)).into_any_element();
   }
@@ -81,37 +66,27 @@ fn round_title(round: &Round) -> String {
   }
 }
 
-// A round's opening row, the chapter heading's component at the sidebar's size, further below a round before it.
 fn round_row(round: &Round, spaced: bool) -> AnyElement {
-  // A round from a log written before saga marked each run's start has no time to show.
   let began = (round.started > 0).then_some(round.started);
-  // A round several reviewers judged names them after its number, each as its own start line wrote it.
   let names = agent_output::heading_names(round).map(section_heading::Aside::Names);
   let row = section_heading::section_heading(&round_title(round), names, began, rgb(TEXT), rgb(MUTED));
   let row = if spaced { row.pt(px(HEADING_GAP)) } else { row };
   row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
 
-// One item of the log as the lazily laid out list draws it, top to bottom: bands, code blocks, diffs and results
-// flush against each other, and each run of text padded 8px above its first line and below its last, which spaces it
-// from the bands around it, except right under a round's row, whose own foot spaces it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Entry {
-  // A round's heading, holding none of its lines, so output arriving under it leaves the entry unchanged.
-  // A round's heading and whether a gap sets it apart from entries above it.
   Round(Round, bool),
   Commands(Vec<Command>),
   Diff(Vec<Row>),
   Text { line: String, top: bool, bottom: bool },
   Result(Round),
-  // An entry of an earlier step's run, drawn dimmed under the live run's strength.
   Faded(Box<Entry>),
 }
 
 #[derive(Default)]
 struct Log {
   entries: Vec<Entry>,
-  // Whether the last entry is a round's row, whose own foot already spaces what follows it.
   after_round: bool,
 }
 
@@ -135,7 +110,6 @@ impl Log {
     self.after_round = true;
   }
 
-  // A run of text, its first line padded above unless `under_round` lets a round's foot space it.
   fn text(&mut self, lines: Vec<String>, under_round: bool) {
     let top = !(under_round && self.after_round);
     let last = lines.len().saturating_sub(1);
@@ -149,7 +123,6 @@ impl Log {
   }
 }
 
-// A round's commands as one full-width band.
 fn commands_band(commands: &[Command]) -> AnyElement {
   let rows = commands.iter().map(|command| {
     let lines = div().flex_1().min_w(px(0.)).flex().flex_col();
@@ -165,8 +138,6 @@ fn commands_band(commands: &[Command]) -> AnyElement {
   div().px(px(EDGE)).py_1().bg(rgb(BAND)).text_color(rgb(TEXT)).flex().flex_col().children(rows).into_any_element()
 }
 
-// A round's result: a bar naming its verdict with its tokens then its duration, over saga's lines as printed.
-// The bar's text sits 1px low as the status bar's does, since centering counts the descenders.
 fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let (at, outcome) = round.ended.clone().unwrap_or_default();
   let color = match outcome.as_str() {
@@ -185,12 +156,10 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let bar = div().flex().items_center().justify_between().h(px(FOOT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
   let bar = bar.text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO));
   let bar = bar.child(verdict).child(facts);
-  // A round with no saga lines, as a reviewer answering with its JSON line leaves, ends at its bar.
   let lines = (!said.is_empty()).then(|| div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED))));
   div().bg(rgb(BAND)).child(bar).children(lines).children(round.verdict.as_ref().and_then(verdict_view)).into_any_element()
 }
 
-// What a round's verdict draws under its bar: a reject's numbered findings, an escalate's reason, an approve nothing.
 fn verdict_view(verdict: &Verdict) -> Option<AnyElement> {
   let shown = match verdict {
     Verdict::Approve => return None,
@@ -205,13 +174,11 @@ fn verdict_view(verdict: &Verdict) -> Option<AnyElement> {
   Some(div().px(px(EDGE)).py_2().bg(rgb(BAND)).child(shown).into_any_element())
 }
 
-// The agent's own lines, a diff among them drawn as a diff block and every other line exactly as printed.
 fn agent_text(text: Vec<String>, into: &mut Log, project: &Path) {
   for piece in diff::split(&text, project) {
     match piece {
       Piece::Diff(rows) => into.push(Entry::Diff(rows)),
       Piece::Prose(prose) => {
-        // Blank lines before the first line or after the last draw nothing, so the text sits as close to a band as any.
         let first = prose.iter().position(|line| !line.is_empty()).unwrap_or(prose.len());
         let last = prose.iter().rposition(|line| !line.is_empty()).map_or(first, |found| found + 1);
         into.text(prose[first..last].to_vec(), true);
@@ -220,7 +187,6 @@ fn agent_text(text: Vec<String>, into: &mut Log, project: &Path) {
   }
 }
 
-// One round as the sidebar draws it.
 fn round_view(round: Round, into: &mut Log, project: &Path) {
   if !agent_output::joined(&round) {
     into.round(&round);
@@ -229,7 +195,6 @@ fn round_view(round: Round, into: &mut Log, project: &Path) {
   for item in &round.items {
     match item {
       Item::Agent(line) => text.push(line.clone()),
-      // A check's command takes the band alone and what it printed follows on the sidebar's own background.
       Item::Commands(commands) if round.agent.as_deref() == Some("check") => {
         agent_text(std::mem::take(&mut text), into, project);
         for command in commands {
@@ -255,7 +220,6 @@ fn round_view(round: Round, into: &mut Log, project: &Path) {
   }
 }
 
-// The log's lines as the entries the sidebar draws.
 pub(crate) fn entries(lines: &[String], project: &Path) -> Vec<Entry> {
   let mut log = Log::default();
   for round in agent_output::rounds(lines) {
@@ -264,8 +228,6 @@ pub(crate) fn entries(lines: &[String], project: &Path) -> Vec<Entry> {
   log.entries
 }
 
-// A run read off the window's thread with the entries the sidebar draws for it, so the window's thread only lays them
-// out.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Prepared {
   pub(crate) run: AgentRun,
@@ -278,17 +240,14 @@ impl Prepared {
   }
 }
 
-// The run a read printed, with its entries, as the live run, or as an earlier step's run when `past`.
 pub(crate) fn prepare(printed: &str, past: bool, project: &Path) -> Option<Prepared> {
   let run = agent_output::parse(printed)?;
   let entries = if past { run_entries(&run, project) } else { self::entries(&run.lines, project) };
   Some(Prepared::new(run, entries))
 }
 
-// How strongly an earlier step's run draws, dimmed so the live run reads at full strength below it.
 pub(crate) const PAST_RUN_OPACITY: f32 = 0.45;
 
-// One earlier step's run as the entries it draws, dimmed, each round naming its step on its row.
 fn run_entries(run: &AgentRun, project: &Path) -> Vec<Entry> {
   let mut log = Log::default();
   for mut round in agent_output::rounds(&run.lines) {
@@ -298,8 +257,6 @@ fn run_entries(run: &AgentRun, project: &Path) -> Vec<Entry> {
   log.entries.into_iter().map(|entry| Entry::Faded(Box::new(entry))).collect()
 }
 
-// The earlier steps' prepared runs as the log's first entries, oldest first, each run under another opening with the gap
-// a later round takes, so the runs read apart.
 fn stacked(past: &[&Prepared]) -> Vec<Entry> {
   let mut found: Vec<Entry> = Vec::new();
   for run in past {
@@ -315,14 +272,12 @@ fn stacked(past: &[&Prepared]) -> Vec<Entry> {
   found
 }
 
-// The earlier steps' runs as the log's first entries, oldest first, dimmed, each round naming its step on its row.
 #[cfg(test)]
 pub(crate) fn past_entries(past: &[AgentRun], project: &Path) -> Vec<Entry> {
   let prepared: Vec<Prepared> = past.iter().map(|run| Prepared::new(run.clone(), run_entries(run, project))).collect();
   stacked(&prepared.iter().collect::<Vec<_>>())
 }
 
-// One entry drawn in the log's mono text, which each entry carries itself since the list lays it out apart.
 pub(crate) fn draw(entry: &Entry) -> AnyElement {
   let drawn = match entry.clone() {
     Entry::Faded(inner) => return div().opacity(PAST_RUN_OPACITY).child(draw(&inner)).into_any_element(),
@@ -341,21 +296,15 @@ pub(crate) fn draw(entry: &Entry) -> AnyElement {
   text.line_height(px(MONO_SIZE * LINE_RATIO)).text_color(rgb(TEXT)).child(drawn).into_any_element()
 }
 
-// How far past its view the log lays entries out, so a glide or notch meets entries already measured.
 const OVERDRAW: f32 = 400.;
 
-// The height an entry not yet laid out is taken to have, one line, until it is measured.
 const ENTRY_ESTIMATE: f32 = MONO_SIZE * LINE_RATIO;
 
-// The log as the lazily laid out list draws it: its lines as last read, their entries, and the scroll over them, the
-// newest entry held at the foot while the view sits there.
 pub(crate) struct SidebarLog {
   state: ListState,
   pub(crate) scroll: Scroll,
   lines: Vec<String>,
-  // Whether the view sat at, or was landing on, the newest line when lines last arrived, so it glides after them.
   following: bool,
-  // The earlier steps whose runs head the log, so a change to them lays the log out again.
   past: Vec<usize>,
   pub(crate) entries: Rc<Vec<Entry>>,
 }
@@ -373,7 +322,6 @@ impl SidebarLog {
     }
   }
 
-  // Takes the earlier steps' runs to draw above the lines a read printed, laying out again only what changed.
   pub(crate) fn sync(&mut self, past: &[&Prepared], live: Option<&Prepared>) {
     let steps: Vec<usize> = past.iter().map(|run| run.run.step).collect();
     let lines = live.map_or(&[][..], |run| run.run.lines.as_slice());
@@ -381,35 +329,27 @@ impl SidebarLog {
       return;
     }
     self.following = self.entries.is_empty() || self.scroll.overflow() - self.scroll.landing() < 1.;
-    // At its foot the list names no row as its top, so the position is first turned into the row it shows, set half a
-    // pixel above the foot since GPUI turns a position at the foot back into no row.
     let top = (self.following && !self.entries.is_empty()).then(|| {
       self.scroll.jump(self.scroll.scrolled().min(self.scroll.overflow()) - 0.5);
       self.state.logical_scroll_top()
     });
     let mut entries = stacked(past);
     let mut live = live.map_or_else(Vec::new, |run| run.entries.as_ref().clone());
-    // Rounds count from 1 in each run, so the live run's first round under earlier runs is spaced as a later round is.
     if let Some(Entry::Round(_, spaced)) = live.first_mut() {
       *spaced |= !entries.is_empty();
     }
     entries.extend(live);
     let (range, count) = list_rows::changed_range(&self.entries, &entries);
     self.state.splice(range, count);
-    // The list anchors to its foot as entries arrive, so the view is held on the row it showed and glides down from there.
     if let Some(top) = top {
       self.state.scroll_to(top);
     }
-    // New entries count no height until drawn, and a glide toward them needs the list to know how tall they are, so each
-    // takes the estimate while every entry already measured keeps its height as its own estimate.
     let _ = self.state.clone().with_uniform_item_height(px(ENTRY_ESTIMATE));
     self.lines = lines.to_vec();
     self.past = steps;
     self.entries = Rc::new(entries);
   }
 
-  // Glides to the newest line while the view follows it, as the list glides to its active step; a scroll by the user
-  // keeps the following only when it ends at the newest line.
   pub(crate) fn follow(&mut self, window: &mut gpui::Window) {
     if self.scroll.take_turned() {
       self.following = self.scroll.overflow() - self.scroll.landing() < 1.;
@@ -420,18 +360,15 @@ impl SidebarLog {
     self.scroll.follow(self.latest(), window);
   }
 
-  // Whether the view sits at the newest line, where the Latest pill goes.
   pub(crate) fn at_latest(&self) -> bool {
     self.scroll.overflow() - self.scroll.scrolled() < 1.
   }
 
-  // Where the view sits at the newest line, the place the Latest pill glides to.
   pub(crate) fn latest(&self) -> f32 {
     self.scroll.overflow()
   }
 }
 
-// The log's entries in the sidebar, each drawn by `draw`.
 pub(crate) fn log_list(log: &SidebarLog, fade: f32, draw: impl Fn(&Entry) -> AnyElement + 'static) -> AnyElement {
   let entries = log.entries.clone();
   let shown = gpui::list(log.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| draw(&entries[index]));
@@ -454,7 +391,6 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
   let failure = input.failure.map(|failure| div().px(px(EDGE)).pt(px(EDGE)).text_color(rgb(RED)).child(String::from(failure)));
   let Some(run) = input.run else {
     let said = input.none_kept.unwrap_or_else(|| String::from(agent_output::NO_AGENT_YET));
-    // The message wraps to a width of its own, since a bare text in a flex row grows to its length and runs past the edge.
     let message = div().w(px(input.empty_width)).whitespace_normal().text_center().child(said);
     let empty = div().flex_1().min_h(px(0.)).flex().items_center().justify_center().text_color(rgb(MUTED)).child(message);
     return sidebar.children(failure).child(empty).into_any_element();
@@ -477,7 +413,6 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
     .text_size(px(SMALL_SIZE))
     .text_color(rgb(MUTED))
     .child(shine::shine(agent_output::footer(run), rgb(MUTED), run.running));
-  // The log shrinks below its content's height, so long output scrolls rather than running under the footer.
   let log = div().relative().flex_1().min_h(px(0.)).child(log_list(log, input.fade, draw)).children(input.latest);
   let shown = sidebar.child(head).children(failure).child(log).child(footer);
   shown.into_any_element()
@@ -541,7 +476,6 @@ mod tests {
     div().h(px(10.)).child(canvas(move |bounds, _, _| *seen.borrow_mut() = Some(bounds), |_, _, _, _| {}).size_full()).into_any_element()
   }
 
-  // Where `after` puts a marker drawn right under round 2's row.
   fn round(number: usize, agent: Option<&str>) -> Round {
     Round {
       number,
@@ -658,7 +592,6 @@ mod tests {
     cx.draw(point(px(0.), px(0.)), size(px(300.), px(400.)), move |_, cx| cx.new(|_| Shown(shown)).into_any_element());
   }
 
-  // Draws the log as the window does, following its newest line.
   fn draw_following(cx: &mut gpui::VisualTestContext, log: &Rc<RefCell<SidebarLog>>) {
     struct Shown(Rc<RefCell<SidebarLog>>);
     impl Render for Shown {
@@ -797,7 +730,6 @@ mod tests {
     assert_eq!((command, diffs), (Some(true), vec![true, false]));
   }
 
-  // The live run a sidebar test feeds the log, its lines prepared as a read prepares them.
   fn live(lines: &[String]) -> Prepared {
     let run = AgentRun {
       agent: String::from("builder"),
@@ -813,7 +745,6 @@ mod tests {
     Prepared::new(run, entries(lines, Path::new("")))
   }
 
-  // An earlier step's run prepared as a read of it prepares it.
   fn earlier(run: AgentRun) -> Prepared {
     let drawn = run_entries(&run, Path::new(""));
     Prepared::new(run, drawn)

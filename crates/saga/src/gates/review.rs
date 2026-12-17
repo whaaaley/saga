@@ -20,12 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
-// The failing advance that brings a step's count to this holds it when the tools config sets no `saga.round_cap`, so a
-// step the agent cannot pass is never looped on.
 pub(crate) const DEFAULT_ROUND_CAP: usize = 10;
 
-// A review gate's policy: approve passes the chapter, a reject counts one failed advance and opens a round with its
-// findings and fix steps, holding the step at the round cap, and escalate holds it for the user at once.
 pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
   let chapter = &saga.chapter[state.at(saga)];
   let number = state.at(saga) + 1;
@@ -37,7 +33,6 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
     Answer::Reject(text) => {
       let rejected_event = format!("Review rejected on step {}: {}", number, text);
       if state.failures() + 1 >= cap {
-        // A reject that holds the chapter is a round of its own, kept as the last one.
         let mut kept = progress::keep_findings(state);
         let round = Kept {
           id: kept.entry().clone().unwrap_or_default(),
@@ -94,16 +89,12 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   }
   let settled = settled(&state)?;
 
-  // One read of the config gives the command, its check against the approved fingerprint and the attempt's fingerprint,
-  // so a swap between them cannot launch a command other than the one checked.
   let config_path = Path::new("tools.config.json");
   let config_read = fs::read_to_string(config_path);
-  // An unreadable config names its own problem before the comparison that would only say it changed.
   let tools = tools_config_of(config_path, &config_read)?;
   if chapter.agent.is_none() {
     reviewer_of(config_path, &config_read)?;
   }
-  // The reviewer runs from copies of the script bytes the pin hashed, so a script swapped after this check never runs.
   let mut pinned = pin_config(config_path, &config_read, Some(&copy_folder()?));
   let config = pinned.fingerprint;
   if state.config != config {
@@ -117,16 +108,13 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
     return Err(anyhow::Error::msg("cannot copy the reviewer's scripts into saga's state"));
   };
   let listed = setting.is_some_and(serde_json::Value::is_array);
-  // Each reviewer is named by the command the config writes, since the one saga runs is a pinned copy's path.
   let written = commands_of(setting);
   let id = keys::fresh_id()?;
-  // Each listed reviewer answers with its own key, kept on its ballot, while the attempt's own key stays with saga.
   let ids = match listed {
     true => reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?,
     false => vec![id.clone()],
   };
   let token = keys::fresh_id()?;
-  // The reviewer keeps its own session for the run here, outside every pin, so a new thread needs no accept.
   let session = review_folder(&name)?;
   let sessions = match listed {
     true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<anyhow::Result<Vec<PathBuf>>>()?,
@@ -136,7 +124,6 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   let place = progress::place_of(&saga, state.at(&saga));
   let round = state.rejected() + 1;
   let counted = place.clone().map(|(entry, inner)| (entry, inner, round));
-  // Every reviewer starts now, each held until its brief is released, so all of a list review at once.
   let tokens = match listed {
     true => reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?,
     false => vec![token],
@@ -227,7 +214,6 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   outcome::acknowledge(&name, &receipt)?;
   drop(guard);
   println!("{}", receipt.outcome);
-  // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
   match store::load(&name) {
     Ok((fresh, after)) => {
       print::print_saga(&fresh, &after, &name)?;
@@ -243,7 +229,6 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   Ok(receipt.waiter)
 }
 
-// One reviewer's run as saga starts it: its key, brief, session and log, and its ballot when the config lists several.
 struct Reviewing<'a> {
   name: &'a str,
   run: u64,
@@ -258,16 +243,13 @@ struct Reviewing<'a> {
   goal: &'a str,
   counted: Option<(String, usize, usize)>,
   ballot: Option<usize>,
-  // When the review began, so REVIEW_TIMEOUT bounds the whole review rather than each reviewer.
   started: u64,
 }
 
-// A list reviewer's name in its run log: its command's last word, as `codex` for `sh scripts/review --agent codex`.
 fn reviewer_name(command: &str) -> &str {
   command.split_whitespace().last().unwrap_or(command)
 }
 
-// A reviewer's run log: its own part log when it is reviewer `k` of a list, else the saga's log.
 fn run_log(name: &str, k: Option<(usize, &str)>, number: usize, goal: &str, id: &str, counted: Option<(String, usize, usize)>) -> Log {
   match k {
     Some((k, who)) => Log::begin_part(name, (k + 1, who), number, goal, Some(id), counted),
@@ -275,14 +257,11 @@ fn run_log(name: &str, k: Option<(usize, &str)>, number: usize, goal: &str, id: 
   }
 }
 
-// How one reviewer's run ended: the attempt settled, or its answer recorded on its ballot.
 enum Ended {
   Settled(Receipt),
   Voted,
 }
 
-// Releases a launched reviewer with its brief and waits for its answer, by its own unlock or what it printed, asking
-// it once more when its reply holds no verdict line, then stops it and closes its log.
 fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Result<Ended> {
   use std::io::Write;
   let (mut child, mut gathered, mut at_end, mut readers) = launched;
@@ -306,21 +285,17 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
     if job.ballot.is_some_and(|k| vote_of(&now, &job.attempt_hash, k).is_some()) {
       break Ended::Voted;
     }
-    // The exited reviewer stays unreaped until its group is stopped, so its id cannot pass to another process first.
     if exited {
       reap(&store::lock()?, job.name, &mut child);
       exited_at = Some(gates::process::now_millis());
     }
 
-    // A reviewer that exited without unlocking answers through what it printed, which saga presents with the id it holds
-    // once the output ends or OUTPUT_GRACE passes.
     output_ended = output_ended || at_end.try_recv().is_ok();
     let drained = output_ended || exited_at.is_some_and(|at| check::past_deadline(at, gates::process::now_millis(), OUTPUT_GRACE));
     if !answered && exited_at.is_some() && drained {
       answered = true;
       let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
       let answer = printed_answer(&output, &job.id);
-      // A reply with no verdict line goes back once to the same reviewer, whose resumed thread still holds the review.
       if !followed && matches!(&answer, Answer::Escalate(reason) if reason == NO_ANSWER) {
         followed = true;
         answered = false;
@@ -329,8 +304,6 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
         log = run_log(job.name, job.ballot.map(|k| (k, job.who)), job.number, job.goal, &job.id, job.counted.clone());
         let token = keys::fresh_id()?;
         (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &token, &log)?;
-        // The attempt names its new runner under the lock before the follow-up is released, so a recovery after the
-        // supervisor dies stops the live run rather than the reaped one.
         let guard = store::lock()?;
         let now = store::read_state(job.name).ok().filter(|now| now.run == job.run);
         let runner = gates::process::identity(child.id());
@@ -348,7 +321,6 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
           }
         };
         let Some(renamed) = now.and_then(|now| progress::with_attempt(now, &job.attempt_hash, renew)) else {
-          // The run or its attempt moved on meanwhile, so the follow-up never starts on work it was not briefed on.
           gates::process::stop_group(child.id());
           let _ = child.wait();
           answered = true;
@@ -387,11 +359,9 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
     }
     std::thread::sleep(std::time::Duration::from_millis(50));
   };
-  // The review is over once its outcome lands, so a reviewer still running is stopped.
   if exited_at.is_none() {
     reap(&store::lock()?, job.name, &mut child);
   }
-  // What the reviewer printed on either stream lands within OUTPUT_GRACE before the run reads as ended.
   agents::drain(readers, OUTPUT_GRACE);
   let outcome = match &ended {
     Ended::Settled(receipt) => receipt.answer.clone(),
@@ -409,7 +379,6 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
   Ok(ended)
 }
 
-// Presents an answer under the lock, as the attempt's settling or as a reviewer's recorded ballot.
 fn present_answer(id: &str, answer: Answer) -> anyhow::Result<Option<Ended>> {
   let guard = store::lock()?;
   Ok(match keys::unlock_key(&guard, id, answer) {
@@ -419,13 +388,11 @@ fn present_answer(id: &str, answer: Answer) -> anyhow::Result<Option<Ended>> {
   })
 }
 
-// The answer recorded on ballot `k` of the attempt `hash`, none until that reviewer answered.
 fn vote_of(state: &State, hash: &str, k: usize) -> Option<String> {
   let attempt = progress::all_attempts(state).into_iter().find(|attempt| attempt.hash == hash)?;
   attempt.ballots.get(k)?.answer.clone()
 }
 
-// Settles the attempt with every ballot's combined answer, presented with the attempt's own key.
 fn settle_ballots(guard: &fs::File, name: &str, run: u64, number: usize, hash: &str, id: &str) -> anyhow::Result<Receipt> {
   let now = store::read_state(name)?;
   if now.run != run {
@@ -444,8 +411,6 @@ fn settle_ballots(guard: &fs::File, name: &str, run: u64, number: usize, hash: &
   }
 }
 
-// Every reviewer's answer as one: any escalation holds, else any rejection rejects with every finding tagged by its
-// reviewer and numbered across the list, else all approved.
 pub(crate) fn combine(answers: &[Answer]) -> Answer {
   let tagged = |k: usize, text: &str| format!("[{}] {}", k + 1, text);
   let escalation = |(k, answer): (usize, &Answer)| match answer {
@@ -468,7 +433,6 @@ pub(crate) fn combine(answers: &[Answer]) -> Answer {
   Answer::Reject(findings.iter().enumerate().map(|(index, finding)| format!("{}. {}", index + 1, finding)).collect::<Vec<String>>().join("\n"))
 }
 
-// An answer as one ballot string, its kind on the first line and its text after.
 pub(crate) fn encode_answer(answer: &Answer) -> String {
   match answer {
     Answer::Approve => String::from("approve"),
@@ -487,7 +451,6 @@ fn decode_answer(text: &str) -> Answer {
   }
 }
 
-// The one JSON line a reviewer ends its reply with, every key but `verdict` and `id` read only for its own verdict.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Verdict {
@@ -499,13 +462,10 @@ struct Verdict {
   reason: Option<String>,
 }
 
-// A key written with `null` is present but not its type, so it breaks the schema rather than reading as absent.
 fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
   T::deserialize(deserializer).map(Some)
 }
 
-// The answer a reviewer printed: its last line that is not blank, parsed as its JSON verdict, or no answer when that
-// line breaks the schema, so JSON quoted earlier in the reply never counts.
 pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
   let no_answer = || Answer::Escalate(String::from(NO_ANSWER));
   let Some(last) = output.lines().rev().find(|line| !line.trim().is_empty()) else { return no_answer() };
@@ -528,14 +488,10 @@ pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
   }
 }
 
-// The reviewer the user's tools config names, so the working agent never picks its own.
-// The tools config's `saga` object, or none when the file or the key is missing.
 pub(crate) fn tools_config(path: &Path) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
   tools_config_of(path, &fs::read_to_string(path))
 }
 
-// The `saga` object of one read of the tools config, so what is checked and what is used come from the same bytes.
-// Every key the tools config's `saga` object may hold, so any other is refused rather than ignored.
 const SAGA_KEYS: [&str; 7] = ["agent_review", "agent_build", "agents", "round_cap", "features", "issues", "kinds"];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
@@ -584,9 +540,6 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
   Ok(Some(tools.clone()))
 }
 
-// The fingerprint of the tools config's `saga` object, or of the file's bytes when it cannot be read as one, so any
-// edit to what decides a gate changes it.
-// The agent review command the tools config names, empty when it names none or cannot be read.
 pub(crate) fn reviewer_command() -> String {
   let path = Path::new("tools.config.json");
   match tools_config_of(path, &fs::read_to_string(path)) {
@@ -608,23 +561,18 @@ pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>)
   pin_config(path, read, None).fingerprint
 }
 
-// The pin over a config read, and the lines that run its reviewer and issues commands with every project script they
-// name swapped for the copy in `copies` of the bytes hashed, none when no copy folder is given.
 pub(crate) struct ConfigPin {
   pub(crate) fingerprint: String,
   pub(crate) review: Option<Vec<String>>,
   pub(crate) issues: Option<String>,
-  // Each named agent's lines, none for one whose copies could not all be written.
   pub(crate) agents: std::collections::HashMap<String, Option<Vec<String>>>,
 }
 
-// Copies the hashed bytes into `copies` when given, so a script rewritten after the check runs nothing the pin missed.
 pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Option<&Path>) -> ConfigPin {
   let mut review = None;
   let mut issues = None;
   let mut agents = std::collections::HashMap::new();
   let fields = match tools_config_of(path, read) {
-    // Only the reviewer decides a pass, so `round_cap` and every other key stay free to edit.
     Ok(Some(tools)) => {
       let reviewer = tools.get("agent_review").map(|reviewer| reviewer.to_string()).unwrap_or_default();
       let mut fields = vec![String::from("saga"), reviewer];
@@ -638,7 +586,6 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
         });
       }
       review = runs;
-      // Any named agent may answer a review, so the map is pinned as the reviewer is; absent, it adds no field.
       if let Some(named) = tools.get("agents").and_then(serde_json::Value::as_object) {
         fields.push(String::from("agents"));
         fields.push(serde_json::Value::Object(named.clone()).to_string());
@@ -655,8 +602,6 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
           agents.insert(name.clone(), runs);
         }
       }
-      // The window runs the backlog command outside any agent's sandbox, so it is pinned once set; absent, it adds no
-      // field, so a project without one keeps the pin it had.
       if let Some(setting) = tools.get("issues") {
         fields.push(String::from("issues"));
         fields.push(setting.to_string());
@@ -669,8 +614,6 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
     Ok(None) => vec![String::from("none")],
     Err(problem) => vec![String::from("unreadable"), format!("{:#}", problem)],
   };
-  // The window presses what the map names, so it decides passes, with or without a `saga` section; absent, it adds no
-  // field, so a project without one keeps the pin it had.
   let mut fields = fields;
   let config: serde_json::Value = read.as_ref().ok().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
   if let Some(map) = config.get("saga-window").and_then(|window| window.get("auto_accept")) {
@@ -681,16 +624,11 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
   ConfigPin { fingerprint, review, issues, agents }
 }
 
-// A command's pin fields, and the line running it from the copies when a copy folder is given and every copy was
-// written.
 struct PinnedCommand {
   fields: Vec<String>,
   run: Option<String>,
 }
 
-// The project script each part of the command runs and its bytes' digest, so editing the script a command such as
-// `sh scripts/review` runs changes the pin as editing the command does; the script is a part's first word, or the word
-// after an interpreter, and a path outside the project is left out, since an installed tool updates on its own.
 fn pin_command(command: &str, copies: Option<&Path>) -> PinnedCommand {
   let Ok(project) = fs::canonicalize(".") else { return PinnedCommand { fields: Vec::new(), run: None } };
   let mut fields = Vec::new();
@@ -705,8 +643,6 @@ fn pin_command(command: &str, copies: Option<&Path>) -> PinnedCommand {
       _ => Some(first),
     };
     let Some(script) = script else { continue };
-    // A script gone since the config was checked is pinned as missing and leaves no line to run, so it is never run from
-    // whatever lands at its path later.
     let Ok(resolved) = fs::canonicalize(&script.text).map_err(|_| ()).and_then(|resolved| match resolved.starts_with(&project) && resolved.is_file() {
       true => Ok(resolved),
       false => Err(()),
@@ -716,7 +652,6 @@ fn pin_command(command: &str, copies: Option<&Path>) -> PinnedCommand {
       copied = false;
       continue;
     };
-    // An unreadable script is pinned as such and leaves no line to run, so the caller refuses rather than runs it unpinned.
     let Ok(bytes) = fs::read(&resolved) else {
       fields.push(resolved.to_string_lossy().into_owned());
       fields.push(String::from("unreadable"));
@@ -743,8 +678,6 @@ fn pin_command(command: &str, copies: Option<&Path>) -> PinnedCommand {
   PinnedCommand { fields, run }
 }
 
-// Writes the bytes to a file named by their digest in the copy folder, executable by the user alone, renamed into place
-// so a reader never sees half a copy.
 fn write_copy(folder: &Path, digest: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
   use std::io::Write;
   use std::os::unix::fs::OpenOptionsExt;
@@ -757,15 +690,10 @@ fn write_copy(folder: &Path, digest: &str, bytes: &[u8]) -> std::io::Result<Path
   Ok(copy)
 }
 
-// The folder in saga's own state for this project that holds the pinned scripts' copies, outside the project.
 pub(crate) fn copy_folder() -> anyhow::Result<PathBuf> {
   request::project_state_folder().map(|folder| folder.join("scripts")).ok_or_else(|| String::from(NO_KEY_FOLDER)).map_err(anyhow::Error::msg)
 }
 
-// The commands a shell line runs, each as its words: an unquoted `|`, `;` or `&` ends a command, a single- or
-// double-quoted run stays inside one word without its quotes, and a backslash outside single quotes keeps the next
-// character as written, so a script path holding a space or a separator stays one word.
-// A word of a shell line and the bytes it spans as written, its quotes and backslashes included.
 struct Word {
   text: String,
   span: std::ops::Range<usize>,
@@ -809,7 +737,6 @@ fn shell_parts(line: &str) -> Vec<Vec<Word>> {
           let text = std::mem::take(&mut word);
           part.push(Word { text, span: begun..end });
         }
-        // A newline ends a command as `;` does, so a script on a later line is pinned like any other.
         if !character.is_whitespace() || character == '\n' {
           parts.push(Vec::new());
         }
@@ -829,7 +756,6 @@ fn shell_parts(line: &str) -> Vec<Vec<Word>> {
   parts
 }
 
-// The programs that run a script named after them, so the script, not the program, is what the pin covers.
 static INTERPRETERS: LazyLock<HashSet<&str>> = LazyLock::new(|| ["sh", "bash", "dash", "zsh", "python", "python3", "node", "deno", "perl", "ruby"].into_iter().collect());
 
 pub(crate) const CONFIG_CHANGED: &str = "tools.config.json changed since saga start: the user accepts it in the window";
@@ -841,7 +767,6 @@ pub(crate) fn refuse_changed_config(state: &State) -> anyhow::Result<()> {
   Err(anyhow::Error::msg(CONFIG_CHANGED))
 }
 
-// The commands a setting names: a string's one command, or each string of a list, which `tools_config_of` already checked.
 fn commands_of(setting: Option<&serde_json::Value>) -> Vec<String> {
   match setting {
     Some(serde_json::Value::String(command)) => vec![command.clone()],
@@ -866,8 +791,6 @@ pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> anyhow
   Ok(reviewer.to_string())
 }
 
-// The failing advance that holds a step: the tools config's `saga.round_cap`, a whole number of at least 1, else
-// DEFAULT_ROUND_CAP.
 pub(crate) fn round_cap() -> anyhow::Result<usize> {
   let path = PathBuf::from("tools.config.json");
   let Some(tools) = tools_config(&path)? else { return Ok(DEFAULT_ROUND_CAP) };
@@ -878,8 +801,6 @@ pub(crate) fn round_cap() -> anyhow::Result<usize> {
   }
 }
 
-// What the reviewer reads on standard input, the chapter under review first and the unlock id on the last line.
-// The brief's line teaching the JSON line `printed_answer` reads, so the two never drift apart.
 pub(crate) fn verdict_instruction(id: &str) -> String {
   format!(
     "End your reply with one JSON line and nothing after it: {{\"verdict\": \"approve\", \"id\": \"{id}\"}} when nothing is wrong, {{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"path:line: ...\"]}} with each finding one string, or {{\"verdict\": \"escalate\", \"id\": \"{id}\", \"reason\": \"...\"}} with the reason only the user can decide.",
@@ -889,7 +810,6 @@ pub(crate) fn verdict_instruction(id: &str) -> String {
 
 const DECISIONS: &str = ".saga/decisions.md";
 
-// The working agent wrote both the decision log and its declines, so the brief offers them as claims the reviewer checks.
 fn settled(state: &State) -> anyhow::Result<Vec<String>> {
   let mut lines = Vec::new();
   if Path::new(DECISIONS).exists() {
@@ -930,7 +850,6 @@ pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) ->
   format!("{}\n", lines.join("\n"))
 }
 
-// Fills each `{name}` of the template in one pass, so a value holding braces is written as it stands, never filled again.
 fn fill(template: &str, values: &[(&str, String)]) -> String {
   let mut filled = String::new();
   let mut rest = template;
@@ -952,13 +871,8 @@ fn fill(template: &str, values: &[(&str, String)]) -> String {
 
 const NO_ANSWER: &str = "the reviewer gave no answer";
 
-// The reviewer, its gathered output, the signal that its output ended, and the readers draining its output and errors
-// into the agent log.
 type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>, Vec<std::thread::JoinHandle<()>>);
 
-// Starts the reviewer in its own group, held until its input is released, its output gathering as it arrives, so a
-// child that escaped the group and holds the output open never keeps the printed answer from applying.
-// Each run, a follow-up included, empties the agent log and writes its output and errors there as they arrive.
 fn launch(reviewer: &str, session: &Path, token: &str, log: &Log) -> anyhow::Result<Launched> {
   use std::os::unix::process::CommandExt;
   let mut command = Command::new("sh");
@@ -983,20 +897,16 @@ fn launch(reviewer: &str, session: &Path, token: &str, log: &Log) -> anyhow::Res
   Ok((child, gathered, at_end, readers))
 }
 
-// Stops a reviewer's group and reaps it, then forgets its runner under the lock `guard` holds.
 fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
   gates::process::stop_group(child.id());
   let _ = child.wait();
   runners::forget_runner(guard, name, child.id());
 }
 
-// The saga's reviewer session folder, in saga's own state folder outside the project, so the agent under review cannot
-// point the reviewer at another thread by writing a file in its tree.
 pub(crate) fn session_folder(name: &str) -> Option<PathBuf> {
   Some(request::project_state_folder()?.join("review").join(name))
 }
 
-// The saga's reviewer session folder, created when missing, as an absolute path the reviewer reads wherever it runs.
 pub(crate) fn review_folder(name: &str) -> anyhow::Result<PathBuf> {
   let folder = session_folder(name).ok_or(String::from("no folder for the reviewer session: set XDG_STATE_HOME or HOME")).map_err(anyhow::Error::msg)?;
   create_folder(&folder)
@@ -1007,8 +917,6 @@ fn create_folder(folder: &Path) -> anyhow::Result<PathBuf> {
   Ok(folder.to_path_buf())
 }
 
-// Why a pinned configured command is refused: a placeholder `allowed` does not hold, a placeholder where its script
-// stands, or a construct saga cannot read for the script it runs, its placeholders read as plain words.
 fn refused_command(command: &str, key: &str, allowed: &[&str]) -> Option<String> {
   if let Some(refused) = placeholders::refused(command, key, allowed) {
     return Some(refused);
@@ -1029,9 +937,6 @@ fn refused_command(command: &str, key: &str, allowed: &[&str]) -> Option<String>
   unpinnable(&neutral).map(|construct| format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct))
 }
 
-// The first construct in a command that runs code the pin never reads, none when every part runs a project script, as its
-// first word or after an interpreter, so the check fails closed: an installed tool reads files and runs code its own way,
-// which no pin sees, so it goes inside a project script.
 fn unpinnable(command: &str) -> Option<String> {
   let mut quote = None;
   let mut characters = command.chars().peekable();
@@ -1039,8 +944,6 @@ fn unpinnable(command: &str) -> Option<String> {
     match (quote, character) {
       (Some('\''), '\'') | (Some('"'), '"') => quote = None,
       (Some('\''), _) => {}
-      // The shell keeps a backslash inside double quotes and joins lines at an escaped newline, where saga's splitter does
-      // neither.
       (Some(_), '\\') => return Some(character.to_string()),
       (None, '\\') if characters.peek() == Some(&'\n') => return Some(character.to_string()),
       (None, '\\') => {

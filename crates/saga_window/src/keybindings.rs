@@ -1,6 +1,3 @@
-// Every shortcut the window answers, in one table the key bindings and the shortcuts dialog both read, so a key bound
-// is a key listed.
-
 use crate::components::shortcuts::Shortcut;
 use gpui::{KeyBinding, actions};
 
@@ -32,7 +29,6 @@ actions!(
   ]
 );
 
-// One shortcut: its keys as GPUI parses them, and what the shortcuts dialog says it does, none for a key it leaves out.
 struct Entry {
   binding: KeyBinding,
   keys: &'static str,
@@ -47,14 +43,12 @@ fn entry<A: gpui::Action>(keys: &'static str, action: A, does: Option<&'static s
   }
 }
 
-// The order the shortcuts dialog lists them in.
 fn table() -> Vec<Entry> {
   vec![
     entry("ctrl-h", PreviousTab, Some("Show the tab to the left")),
     entry("ctrl-l", NextTab, Some("Show the tab to the right")),
     entry("ctrl-shift-h", MoveTabLeft, Some("Move the shown tab left")),
     entry("ctrl-shift-l", MoveTabRight, Some("Move the shown tab right")),
-    // A desktop that turns Ctrl+H and Ctrl+L into tab keys for every app sends these instead, so both reach the tabs.
     entry("ctrl-pageup", PreviousTab, None),
     entry("ctrl-pagedown", NextTab, None),
     entry("ctrl-shift-pageup", MoveTabLeft, None),
@@ -99,7 +93,6 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
     .collect()
 }
 
-// Keys as the dialog names them, from GPUI's form, as `ctrl-shift-h` reads `Ctrl+Shift+H`.
 pub(crate) fn shown_keys(keys: &str) -> String {
   let word = |part: &str| match part {
     "escape" => String::from("Esc"),
@@ -128,7 +121,6 @@ mod tests {
     shortcuts().into_iter().find(|shortcut| shortcut.keys == keys).map(|shortcut| shortcut.action)
   }
 
-  // Whether `keys` is bound to `action` in the table the window binds.
   fn binds(keys: &str, action: &dyn gpui::Action) -> bool {
     table().iter().any(|entry| entry.keys == keys && entry.binding.action().partial_eq(action))
   }

@@ -5,12 +5,10 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-// The library `saga init` copies, each folder's files in name order, as this repository holds them.
 include!(concat!(env!("OUT_DIR"), "/library.rs"));
 
 const AGENT_REVIEW_PROMPT: &str = "agent review command (the reviewer saga advance runs on a review step, such as sh scripts/review --agent codex, which prints its progress for the window): ";
 
-// Asks for the agent review command when none is set, writing the tools config only when it changed.
 fn ask_agent_review() -> anyhow::Result<()> {
   let path = "tools.config.json";
   let unreadable = |reason: &str| format!("cannot read {}: {}", path, reason);
@@ -42,9 +40,6 @@ fn ask_agent_review() -> anyhow::Result<()> {
   Ok(())
 }
 
-// The config text with `saga.agent_review` set to the JSON `value`, every other byte as the user wrote it: an empty
-// value replaced where it stands, else the key added at the end of the `saga` object, else a `saga` object added at the
-// end of the root.
 fn with_agent_review(text: &str, value: &str) -> Option<String> {
   let root = members(text, text.find('{')?)?;
   let Some(saga) = root.members.iter().find(|member| member.key == "saga") else {
@@ -57,7 +52,6 @@ fn with_agent_review(text: &str, value: &str) -> Option<String> {
   Some(appended(text, &inner, &format!("\"agent_review\": {}", value)))
 }
 
-// `member` added as the last member of an object, after a comma on the last member's line, or alone in an empty one.
 fn appended(text: &str, object: &Object, member: &str) -> String {
   match object.members.last() {
     Some(last) => {
@@ -67,7 +61,6 @@ fn appended(text: &str, object: &Object, member: &str) -> String {
       let separator = if multiline { format!(",\n{}", indent) } else { String::from(", ") };
       format!("{}{}{}{}", &text[..last.end], separator, member, &text[last.end..])
     }
-    // An empty object keeps whatever space it held, with the member after its opening brace.
     None => format!("{} {}{}", &text[..object.open + 1], member, &text[object.open + 1..]),
   }
 }
@@ -85,8 +78,6 @@ struct Object {
   members: Vec<Member>,
 }
 
-// The members of the object opening at byte `open`, each with its key and its value's span, and the object's closing
-// brace; none when the text there is not an object.
 fn members(text: &str, open: usize) -> Option<Object> {
   let bytes = text.as_bytes();
   if bytes.get(open) != Some(&b'{') {
@@ -127,8 +118,6 @@ fn skip_space(bytes: &[u8], from: usize) -> usize {
   at
 }
 
-// The byte after the JSON value starting at `start`: a string to its closing quote, an object or array to its matching
-// bracket, any other value to the next comma, bracket or space.
 fn value_end(bytes: &[u8], start: usize) -> Option<usize> {
   let mut depth = 0;
   let mut quoted = false;

@@ -23,7 +23,6 @@ pub(crate) fn current(chosen: Option<String>) -> Outcome {
   Ok(0)
 }
 
-// Prints every in-progress saga's chapter, then every held saga's held chapters, or `complete` when neither is left.
 pub(crate) fn print_waiting() -> anyhow::Result<()> {
   let mut shown = Vec::new();
   for wanted in [Lifecycle::InProgress, Lifecycle::Held, Lifecycle::Waiting] {

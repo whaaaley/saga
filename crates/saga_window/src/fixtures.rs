@@ -39,7 +39,6 @@ pub(crate) fn listing(project: &str, sagas: &[(&str, bool)]) -> (std::path::Path
   (std::path::PathBuf::from(project), found)
 }
 
-// A marks listing naming no chapter, so a view under test shows no marks.
 pub(crate) fn unmarked() -> Run {
   Run::Exited {
     code: 1,
@@ -110,7 +109,6 @@ pub(crate) fn tabs(names: &[&str], shown: usize) -> SagaTabs {
   SagaTabs { tabs: found, closed: Vec::new(), shown }
 }
 
-// The names left and the shown index, so closing compares apart from the closed list.
 pub(crate) fn left(tabs: SagaTabs) -> (Vec<String>, usize) {
   let mut names = Vec::new();
   for tab in tabs.tabs {
@@ -185,7 +183,6 @@ pub(crate) fn listing_of(runs: Vec<(RunKey, Option<Seen>)>) -> Vec<ProjectPoll> 
   vec![(PathBuf::from("/a"), Some(runs))]
 }
 
-// The notices after a first poll reading `first` and a second reading `second`, with no tab shown.
 pub(crate) fn two_polls(first: Option<Seen>, second: Option<Seen>) -> Notices {
   let known = notices::noticed(&Notices::default(), &listing_of(vec![(plan_run(7), first)]), None);
   notices::noticed(&known, &listing_of(vec![(plan_run(7), second)]), None)
@@ -199,7 +196,6 @@ pub(crate) fn bundled(name: &str) -> Vec<u8> {
   bytes
 }
 
-// What `played_through` handed a player that saves its standard input, removing the saved file after.
 pub(crate) fn chapter(label: Label, steps: usize) -> ChapterLine {
   let step = Step {
     label: StepLabel::Open,

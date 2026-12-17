@@ -4,14 +4,10 @@ use anyhow::Context;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-// A name with no slash and no .toml ending means <folder>/<name>.toml, sagas/ to start and chapters/ to include; anything
-// else is a path.
 pub(crate) fn resolve(folder: &str, name: &str) -> String {
   if name.contains('/') || name.ends_with(".toml") { String::from(name) } else { format!("{}/{}.toml", folder, name) }
 }
 
-// A saga argument as a path: a bare name is the reusable `sagas/<name>.toml`, or the one-off `.saga/sagas/<name>.toml`
-// when only that exists, so a name in both or neither is refused rather than guessed.
 pub(crate) fn resolve_saga(argument: &str) -> anyhow::Result<String> {
   let reusable = resolve("sagas", argument);
   if reusable != format!("sagas/{}.toml", argument) {
@@ -26,12 +22,10 @@ pub(crate) fn resolve_saga(argument: &str) -> anyhow::Result<String> {
   }
 }
 
-// A saga's name is its file's stem, as `plan` for `sagas/plan.toml`.
 pub(crate) fn stem(path: &str) -> String {
   Path::new(path).file_stem().map_or_else(|| String::from(path), |found| found.to_string_lossy().into_owned())
 }
 
-// Every saga file this command tried to read, in the order it tried them, so `--inputs` can list what a saga depends on.
 static TRIED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn tried(path: &str) {
@@ -42,8 +36,6 @@ fn tried(path: &str) {
   }
 }
 
-// The folder a dropped run's chapter copies sit in while saga stats reads that run, so a chapter changed or deleted since
-// the drop never changes its score.
 static KEPT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 pub(crate) fn read_kept_saga(path: &str, includes: PathBuf) -> anyhow::Result<Saga> {
@@ -54,8 +46,6 @@ pub(crate) fn read_kept_saga(path: &str, includes: PathBuf) -> anyhow::Result<Sa
   read
 }
 
-// The saga files read since the last call, the started one first and then each include in splice order; upkeep reads
-// other sagas before a command runs, so a caller takes once before its own read and keeps what the second take returns.
 pub(crate) fn tried_inputs() -> Vec<String> {
   TRIED.lock().map(|mut paths| std::mem::take(&mut *paths)).unwrap_or_default()
 }
@@ -66,7 +56,6 @@ pub(crate) fn read_saga(path: &str) -> anyhow::Result<Saga> {
   saga_from(path, &text)
 }
 
-// Reads a saga from text, so a reorganizing command can check its edit before writing it.
 pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
   let (name, spliced) = splice(path, text, Vec::new())?;
   let kinds = crate::features::kinds()?;
@@ -136,11 +125,8 @@ pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
   Ok(Saga { name, chapter, entries })
 }
 
-// One top-level entry as spliced: its written id, the label of the group it starts, the label of the milestone it starts,
-// and its chapters.
 pub(crate) type Spliced = (Option<String>, Option<String>, Option<String>, Option<String>, Option<Vec<String>>, Vec<Chapter>);
 
-// Status prints each name, label and goal on one line the window parses, so a control character could forge a row.
 fn printable(what: &str, text: &str, path: &str) -> anyhow::Result<()> {
   if text.chars().any(char::is_control) {
     return Err(anyhow::anyhow!("{} in {} holds a control character, which saga refuses since status prints it on one line", what, path));
@@ -148,8 +134,6 @@ fn printable(what: &str, text: &str, path: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-// Returns a saga file's name and its top-level entries, each included saga spliced in.
-// `open` holds the files being spliced right now, so a file meeting itself again is a cycle.
 pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Result<(String, Vec<Spliced>)> {
   let file: SagaFile = toml::from_str(text).with_context(|| format!("{} is not a valid saga", path))?;
   if let Some(version) = file.version.filter(|version| *version != SAGA_VERSION) {
@@ -197,7 +181,6 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
       }
       continue;
     }
-    // An included saga is a method whose order is its meaning, so only the started file orders entries by need.
     if !open.is_empty() && entry.needs.is_some() {
       return Err(anyhow::anyhow!("needs in {} is allowed only in the started saga file", path));
     }
@@ -274,7 +257,6 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
   Ok((file.name, entries))
 }
 
-// The label of a milestone entry, refusing the old flag, an empty label and an entry holding anything else.
 fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, path: &str) -> anyhow::Result<String> {
   let Some(label) = value.as_str() else {
     return Err(anyhow::anyhow!(
@@ -296,7 +278,6 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
   Ok(String::from(label))
 }
 
-// Every chapter of an included saga, spliced.
 pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<Chapter>> {
   let included_path = resolve("chapters", included);
   tried(&included_path);
@@ -307,7 +288,6 @@ pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::
   Ok(included_entries.into_iter().flat_map(|(_, _, _, _, _, chapters)| chapters).collect())
 }
 
-// A gate's fix steps, each a command or file check, so no step waits on a reviewer or the user.
 pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<Chapter>> {
   let steps = spliced_chapters(gate, inside)?;
   for step in &steps {
@@ -318,7 +298,6 @@ pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<
   Ok(steps)
 }
 
-// A text holding a newline would break every reader of the one-line `next:`.
 pub(crate) fn check_texts(texts: &Texts, path: &str) -> anyhow::Result<()> {
   let written = [&texts.next, &texts.next_review, &texts.next_dirty];
   if written.iter().any(|text| text.as_deref().is_some_and(|line| line.contains('\n'))) {
@@ -327,10 +306,8 @@ pub(crate) fn check_texts(texts: &Texts, path: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-// The placeholders a review brief fills, each with a value saga already holds.
 pub(crate) const BRIEF_PLACEHOLDERS: [&str; 4] = ["goal", "project", "saga", "step"];
 
-// A brief goes only on an agent review, holds more than whitespace, and names only placeholders saga fills.
 fn check_brief(brief: &str, is_agent: bool, path: &str) -> anyhow::Result<()> {
   if !is_agent {
     return Err(anyhow::anyhow!("brief is allowed only on an agent_review step, in {}", path));
@@ -348,7 +325,6 @@ fn check_brief(brief: &str, is_agent: bool, path: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-// A sections gate needs at least one heading, each one nonblank line, since a heading is matched as a whole line.
 fn check_sections(sections: &[String], path: &str) -> anyhow::Result<()> {
   if sections.is_empty() {
     return Err(anyhow::anyhow!("sections in {} must list at least one heading", path));
@@ -359,7 +335,6 @@ fn check_sections(sections: &[String], path: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-// The folder a command or file check runs in, when it names one.
 pub(crate) fn folder_of(check: &Check) -> Option<&String> {
   match check {
     Check::Command { cwd, .. } | Check::Build { cwd, .. } | Check::Exists { cwd, .. } | Check::Updated { cwd, .. } | Check::Sections { cwd, .. } => cwd.as_ref(),

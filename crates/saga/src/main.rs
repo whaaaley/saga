@@ -11,8 +11,6 @@ use crate::trust::stale::Failure;
 use std::path::Path;
 use std::process::exit;
 
-// Every print goes through `output::print::write`, so a reader that closed its end drops the rest of the output
-// rather than panicking the command partway through its work.
 macro_rules! println {
   () => {
     $crate::output::print::write(format_args!("\n"))
@@ -97,10 +95,8 @@ mod state {
 
 const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--auto | --verbose] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | update | verify-run | issues | window [<project>...]";
 
-// Every command either finishes with an exit code, or fails with a message and exit 2.
 type Outcome = anyhow::Result<i32>;
 
-// A press's outcome, whose failure keeps whether the request it answered had moved on.
 type Pressed = Result<i32, Failure>;
 
 fn main() {
@@ -108,20 +104,15 @@ fn main() {
   let words: Vec<&str> = args.iter().map(|arg| arg.as_str()).collect();
 
   let is_window = matches!(words.as_slice(), ["window", ..]);
-  // Lint promises to write nothing, so it leaves the registry as it found it.
   let is_lint = matches!(words.as_slice(), ["lint", ..] | ["show", ..]);
-  // The window and hooks read list and status, so their refusals stay one line.
   let is_read = matches!(words.as_slice(), ["window", ..] | ["list", ..] | ["status", ..]);
   let outcome = match words.as_slice() {
     ["window", ..] => window::window(args[1..].to_vec()),
-    // Copying the library needs no started saga, so it skips the layout check every other command runs first.
     ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(anyhow::Error::msg(IN_CHECK)),
     ["init"] => init::init(),
     ["init", ..] => Err(anyhow::Error::msg(USAGE)),
-    // Linting reads only the saga file, so it skips the layout check too.
     ["lint", saga] => lint::lint(saga),
     ["lint", ..] => Err(anyhow::Error::msg(USAGE)),
-    // Showing reads only the saga file and writes nothing, as lint does.
     ["show", "--marks", saga] => show::marks(saga),
     ["show", "--inputs", saga] => show::inputs(saga),
     ["show", saga] if !saga.starts_with('-') => show::show(saga),
@@ -141,7 +132,6 @@ fn main() {
       2
     }
   };
-  // Enrolling comes after the command's own output, so its one warning line never interrupts it.
   let found_saga = !is_window && !is_lint && store::started().is_ok_and(|names| !names.is_empty());
   if found_saga && let Err(problem) = registry::enroll() {
     warn::warn(format!("{:#}", problem));
@@ -153,28 +143,23 @@ fn main() {
 }
 
 fn run(words: Vec<&str>) -> Outcome {
-  // `--saga <name>` always follows the command word, so it comes off before the rest is matched.
   let (chosen, words) = match words.as_slice() {
     [_, "--saga", name, ..] => (Some(name.to_string()), [&words[..1], &words[3..]].concat()),
     _ => (None, words),
   };
   let bare = chosen.is_none();
-  // A check reads saga but never changes it, so its result stays the check's own.
   let is_write = !matches!(words.as_slice(), ["current"] | ["status", ..] | ["list"]);
   if is_write && std::env::var_os("SAGA_CHECK").is_some() {
     return Err(anyhow::Error::msg(IN_CHECK));
   }
   let deciding = matches!(words.as_slice(), ["decide", ..]);
-  // A press cut off midway, or a drop that waited on a run, finishes before any command reads the saga it acted on.
   if !deciding && std::env::var_os("SAGA_CHECK").is_none() {
     decide::finish_decisions();
   }
-  // A read runs the same upkeep as a write, so a cut-off drop finishes and every request is repaired before it shows.
   if !is_write && std::env::var_os("SAGA_CHECK").is_none() && Path::new(STATE_FOLDER).exists() {
     let _ = store::lock();
   }
   let outcome = route(&words, chosen, bare);
-  // A drop pressed while this command's check or review ran waits for it, so the command carries it out once done.
   if !deciding && std::env::var_os("SAGA_CHECK").is_none() {
     decide::finish_decisions();
   }

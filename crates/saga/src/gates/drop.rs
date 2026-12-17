@@ -25,14 +25,11 @@ pub(crate) struct DropFlags {
   pub(crate) name: String,
   pub(crate) reason: Option<String>,
   pub(crate) run: Option<String>,
-  // The hash of the drop request's key, set only by the window's press through `saga decide`.
   pub(crate) hash: Option<String>,
   pub(crate) keep: bool,
-  // The `--chapter` list as written, read by `chapter_list` once the drop runs, so a malformed one gets its own refusal.
   pub(crate) chapter: Option<String>,
 }
 
-// The drop's flags, its saga named by `--saga` when `chosen` holds it, or else by the last word.
 pub(crate) fn drop_flags(chosen: Option<String>, words: &[&str]) -> Option<DropFlags> {
   let (name, flags) = match chosen {
     Some(chosen) => (chosen, words),
@@ -64,31 +61,24 @@ pub(crate) fn drop_flags(chosen: Option<String>, words: &[&str]) -> Option<DropF
   Some(found)
 }
 
-// One drop, written before anything is removed and marked done once everything is gone, so a drop cut off midway
-// finishes at the next command.
 #[derive(Serialize, Deserialize)]
 struct Record {
   saga: String,
   run: String,
   reason: String,
   time: u64,
-  // A broken state's byte digest, the only thing that names the state such a drop discards.
   digest: String,
-  // How the run ended, `completed` or `dropped`, and the random id naming a broken run's kept folder.
   #[serde(default)]
   ended: String,
   #[serde(default)]
   kept: String,
-  // The kept folder's name, chosen once before copying, so a restored run dropped again keeps beside its earlier copy.
   #[serde(default)]
   folder: String,
-  // The window decision this drop carries out, so a recovery finds it done.
   #[serde(default)]
   decision: String,
   done: bool,
 }
 
-// What a drop of `name` discards, bound into its key: the run and work as they stand, or a broken state's bytes.
 struct Discard {
   run: String,
   digest: String,
@@ -109,8 +99,6 @@ fn discard(name: &str, reason: &str) -> anyhow::Result<Discard> {
     });
   };
   outcome::refuse_any(&stored)?;
-  // A changed saga binds the drop to the change on disk, so a key shown for one edit discards no later one; a saga
-  // file or chapter that can no longer be read binds it to the state's bytes, as a broken state does.
   let proposed = match accept::proposal(name) {
     Ok((Proposal::Clean, _)) => String::from("clean"),
     Ok((Proposal::Changed { binding } | Proposal::Broken { binding }, _)) => binding,
@@ -129,7 +117,6 @@ fn discard(name: &str, reason: &str) -> anyhow::Result<Discard> {
   })
 }
 
-// Files a drop request for `name` under its caller's lock, for a discard only the user may approve.
 pub(crate) fn request_drop(name: &str, reason: &str) -> anyhow::Result<()> {
   let found = discard(name, reason)?;
   keys::publish_drop_key(name, &found.binding, reason, &found.run, None)
@@ -159,7 +146,6 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
   if reason.chars().any(char::is_control) {
     return Err(anyhow::Error::msg("a drop reason is one line: it holds no newline or other control character").into());
   }
-  // The store lock held from the top keeps every hook from starting another check before the drop acts.
   crate::commands::decide::stop_auto_check_locked(&_lock, name)?;
   if runners::has_live_runners(name) {
     return Err(anyhow::anyhow!("a check or review of {} is running; wait for it to finish", name).into());
@@ -171,7 +157,6 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
     return Ok(drop_chapters(name, &chapter_list(&list, name)?, &reason, flags.hash.as_deref())?);
   }
   let found = discard(name, &reason)?;
-  // A key given is always checked, so a stale press never drops a saga that has since become free to drop.
   if let Some(key) = &flags.hash {
     if let Err(failure) = keys::take_drop_key(name, key, Some(&found.binding)) {
       if keys::drop_key_matches(name, key) && !found.free {
@@ -220,7 +205,6 @@ fn write_record(op: &str, record: &Record) -> anyhow::Result<()> {
   store::write_file(&record_path(op), &sign::sealed(Sealed::Drop, op, &text)?)
 }
 
-// Removes everything a run of `name` keeps; each part is gone already or goes now, so a second pass finishes the first.
 fn remove_saga(name: &str) -> anyhow::Result<()> {
   runners::stop_runners(name);
   for path in [store::state_path(name), history::history_path(name)] {
@@ -232,7 +216,6 @@ fn remove_saga(name: &str) -> anyhow::Result<()> {
   keys::retire_drop_key(name);
   keys::retire_restore_key(name);
   keys::retire_begin_key(name);
-  // Each retire ignores what it cannot remove, so whatever is left keeps the drop pending for the next command.
   let records = [runners::runners_path(name), format!("{}/{}.accept", STATES, name), format!("{}/{}.drop", STATES, name), format!("{}/{}.begin", STATES, name)];
   if let Some(path) = records.into_iter().map(PathBuf::from).find(|path| path.exists()) {
     return Err(anyhow::anyhow!("cannot remove {}", path.display()));
@@ -243,7 +226,6 @@ fn remove_saga(name: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-// Each drop record that passes its seal, read as the caller asks for it, with the operation id its file is named for.
 fn drop_records() -> impl Iterator<Item = (String, Record)> {
   let read = |path: PathBuf| {
     let op = path.file_stem()?.to_str()?.to_string();
@@ -253,13 +235,10 @@ fn drop_records() -> impl Iterator<Item = (String, Record)> {
   fs::read_dir(DROPPED).into_iter().flatten().flatten().filter_map(move |entry| read(entry.path()))
 }
 
-// Whether a finished drop record carried out window decision `id`, so an unfinished one still finishes first.
 pub(crate) fn drop_carries(id: &str) -> bool {
   drop_records().any(|(_, record)| record.done && record.decision == id)
 }
 
-// Finishes each drop cut off before it was done, only while the state it names is still there or already gone, so a
-// new run of the same name is never touched; a record that fails its seal is ignored.
 pub(crate) fn finish_drops() {
   for (op, mut record) in drop_records() {
     if record.done {
@@ -282,8 +261,6 @@ pub(crate) fn finish_drops() {
   }
 }
 
-// The kept folder's name: the run's id, or a broken run's random id, since its run is unknown.
-// `base`, or `base-<n>` with the first free number from 2 once a restored run's earlier copy holds `base`.
 fn free_folder(base: &str) -> String {
   let taken = |name: &String| PathBuf::from(KEPT).join(name).exists();
   std::iter::once(String::from(base)).chain((2..).map(|number| format!("{}-{}", base, number))).find(|name| !taken(name)).unwrap_or_default()
@@ -299,8 +276,6 @@ fn kept_name(record: &Record) -> String {
   }
 }
 
-// Copies the run into its kept folder, built aside and renamed into place whole, so a folder in place is a full copy;
-// a run already kept, or one whose state a cut-off drop already removed, is left as it is.
 fn keep_run(record: &Record) -> anyhow::Result<()> {
   let name = kept_name(record);
   let finished = PathBuf::from(KEPT).join(&name);
@@ -344,7 +319,6 @@ struct KeptRecord {
   missing: Vec<String>,
 }
 
-// Copies the saga file and every chapter it includes, through nested includes, returning each path it could not read.
 fn keep_sources(folder: &Path, source: Option<String>) -> std::io::Result<Vec<String>> {
   let Some(source) = source else { return Ok(vec![String::from("saga.toml")]) };
   let Ok(text) = fs::read_to_string(&source) else { return Ok(vec![String::from("saga.toml")]) };
@@ -371,9 +345,6 @@ fn keep_sources(folder: &Path, source: Option<String>) -> std::io::Result<Vec<St
   Ok(missing)
 }
 
-// Where an included chapter's copy goes under the kept `includes/`: the path the loader read, with a root written `@root` and
-// each `..` written `@up`, and a name of its own starting with `@` given one more, so every distinct path keeps its own
-// copy inside the folder.
 pub(crate) fn kept_path(path: &str) -> PathBuf {
   let part = |component: std::path::Component| match component {
     std::path::Component::Normal(name) => {
@@ -387,7 +358,6 @@ pub(crate) fn kept_path(path: &str) -> PathBuf {
   Path::new(path).components().map(part).collect()
 }
 
-// The chapter names a saga or chapter file includes with `saga = "<name>"`.
 fn includes(text: &str) -> Vec<String> {
   let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
   let steps = table.get("step").and_then(|steps| steps.as_array()).cloned().unwrap_or_default();
@@ -408,8 +378,6 @@ fn read_only_tree(folder: &Path) -> std::io::Result<()> {
   Ok(())
 }
 
-// The chapters a `--chapter` list names, in rising order with each once: numbers and `<a>-<b>` ranges joined by commas.
-// A range is checked against the chapters `name` holds before it is expanded, so a huge one refuses rather than fills memory.
 pub(crate) fn chapter_list(text: &str, name: &str) -> anyhow::Result<Vec<usize>> {
   let held = store::load(name).map_or(0, |(saga, _)| saga.entries.iter().filter(|entry| entry.group.is_some()).count());
   let refused = || String::from("--chapter takes chapter numbers and ranges such as 3,5-7");
@@ -435,7 +403,6 @@ pub(crate) fn chapter_list(text: &str, name: &str) -> anyhow::Result<Vec<usize>>
   Ok(chapters)
 }
 
-// `chapter 3`, or `chapters 2, 3` for several, as every chapter drop line names them.
 pub(crate) fn chapters_named(numbers: &[usize]) -> String {
   let listed: Vec<String> = numbers.iter().map(usize::to_string).collect();
   match numbers {
@@ -444,7 +411,6 @@ pub(crate) fn chapters_named(numbers: &[usize]) -> String {
   }
 }
 
-// The entries of chapter `number`, counted as `saga status` prints its `chapter <n>:` lines.
 fn chapter_entries(saga: &Saga, number: usize) -> Option<Vec<usize>> {
   let starts: Vec<usize> = saga.entries.iter().enumerate().filter(|(_, entry)| entry.group.is_some()).map(|(place, _)| place).collect();
   let first = *starts.get(number.checked_sub(1)?)?;
@@ -452,14 +418,11 @@ fn chapter_entries(saga: &Saga, number: usize) -> Option<Vec<usize>> {
   Some((first..end).collect())
 }
 
-// The number `saga status` prints for the chapter holding entry `id`, none once no entry carries it.
 pub(crate) fn chapter_number(saga: &Saga, id: &str) -> Option<usize> {
   let place = saga.entries.iter().position(|entry| entry.id == id)?;
   Some(saga.entries[..=place].iter().filter(|entry| entry.group.is_some()).count())
 }
 
-// The numbers of the chapters a waiting chapter drop of `name` names, as the saga file now numbers them, in the order
-// the request was asked in, which its binding follows.
 pub(crate) fn pending_drop_numbers(name: &str) -> Option<Result<Vec<usize>, Failure>> {
   let ids = keys::pending_drop_chapters(name)?;
   let stale = || stale::stale(Stale::Replaced, format!("the chapter drop request of {} is stale: its chapter is gone from the saga", name));
@@ -471,8 +434,6 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   let (saga, state) = store::load(name)?;
   outcome::refuse_any(&state)?;
   let mut chapters = Vec::new();
-  // A press binds the chapters in the order they were asked in, so each chapter's work stays tied to its own target
-  // however a move has since renumbered them.
   let asked = match key {
     Some(_) => pending_drop_numbers(name).transpose()?.unwrap_or_else(|| numbers.to_vec()),
     None => numbers.to_vec(),
@@ -503,10 +464,7 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   let firsts: Vec<String> = chapters.iter().map(|(_, _, ids)| ids[0].clone()).collect();
   let named = chapters_named(numbers);
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
-  // The chapter's work binds the drop, never its number, which an add or move before it changes.
   let mut fields = vec![String::from("drop-chapter"), project, String::from(name), state.run.to_string(), String::from(reason), review::config_fingerprint()];
-  // Each entry's work binds it rather than its id, which a reshape stamps on an entry written without one, each chapter's
-  // works in the order its target was asked in.
   let work = |&place: &usize| pin::fingerprint(&saga, place, saga.entries[place].count);
   fields.extend(chapters.iter().map(|(_, places, _)| places.iter().map(work).collect::<Vec<_>>().join(" ")));
   let binding = pin::hash_fields(&fields);
@@ -516,7 +474,6 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
     print::print_lines(print::hint_lines("the user drops it with the window's Drop or keeps it with Keep"));
     return Ok(3);
   };
-  // A drop that moved on since it was asked is asked again as it now stands, so the window shows a Drop that works.
   if let Err(failure) = keys::take_drop_key(name, key, Some(&binding)) {
     if keys::drop_key_matches(name, key) {
       keys::publish_drop_key(name, &binding, reason, &state.run.to_string(), Some((&named, &firsts)))?;
@@ -527,7 +484,6 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
     request::retire_slot(name, &keys::held_slot(held));
   }
   let before = state.held.iter().filter(|held| !ids.contains(&held.id)).count();
-  // A milestone whose last entry already passed reported its pass then, so only a drop that finishes it reports one.
   let finished = |id: &str| progress::is_worked_past(&state, id) && !state.held.iter().any(|held| held.id == id) || progress::is_dropped(&state, id);
   let finishing: Vec<usize> = places.iter().copied().filter(|&place| !finished(&saga.entries[place].id)).collect();
   let (dropped, held_steps) = dropping::drop_entries(&saga, state, &ids, reason);

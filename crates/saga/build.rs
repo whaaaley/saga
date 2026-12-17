@@ -1,6 +1,3 @@
-// Writes the library saga init copies, every file in library/chapters/, library/sagas/ then library/scores/, each in name order, so a
-// file added to either folder is embedded with no list to keep.
-
 use std::env;
 use std::fmt::Write;
 use std::fs;

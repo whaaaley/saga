@@ -11,7 +11,6 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<
   let Some(current) = current else {
     return vec![(String::from("state"), format!("complete: all {} chapters passed", total))];
   };
-  // A saga waiting to begin has no gate, check or next step yet, only what `current` says and its hint.
   if current.waiting {
     return vec![
       (String::from("begin"), String::from("the saga waits for you to begin it; nothing runs until then")),
@@ -21,8 +20,6 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<
   let labelled = |label: &'static str, lines: &'a [String]| lines.iter().map(move |line| (String::from(label), line.clone()));
   let mut rows: Vec<(String, String)> = labelled("held", &current.held).collect();
   rows.extend(labelled("blocked", &current.blocked));
-  // The gate row is keyed by the gate's kind and says only where it stands: the user's sign-off, a running review or
-  // check, a rejected round, a review waiting to start, or the check itself.
   let check = current.check.strip_prefix("command ").unwrap_or(&current.check);
   let waiting = match current.running.as_deref() {
     _ if !current.held.is_empty() => String::from("held for your sign-off, accept or reject"),
@@ -50,7 +47,6 @@ pub(crate) struct ConfigChange {
   pub(crate) now: String,
 }
 
-// Each `changed tools.config.json: <key>` block of an accept preview, with the `was:` and `now:` lines under it.
 fn config_changes(stdout: &str) -> Vec<ConfigChange> {
   let mut changes: Vec<ConfigChange> = Vec::new();
   for line in stdout.lines() {
@@ -69,22 +65,18 @@ fn config_changes(stdout: &str) -> Vec<ConfigChange> {
   changes
 }
 
-// What the sign-off buttons act on: chapters whose work changed, the first held chapter, or a complete saga.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) enum Waiting {
   Changed(Vec<String>),
-  // A tools config changed alone: each changed key with its old and new value.
   ChangedConfig(Vec<ConfigChange>),
   Drop(String),
   DropChapter { numbers: Vec<usize>, reason: String },
   Held { number: usize, goal: String },
-  // A check held by its failures, which the user retries or sends back to the agent.
   Failed { number: usize, goal: String },
   Complete,
   Begin,
 }
 
-// The band's buttons for one saga, each the `saga` arguments its button runs, Reject absent where nothing can be refused.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct SignOff {
   pub(crate) waiting: Waiting,
@@ -92,16 +84,12 @@ pub(crate) struct SignOff {
   pub(crate) reject: Option<Vec<String>>,
 }
 
-// One poll's sign-offs for a saga: what the band and the dialog act on, and each held step's own row buttons.
 #[derive(Debug, PartialEq, Clone, Default)]
 pub(crate) struct SignOffs {
   pub(crate) target: Option<SignOff>,
   pub(crate) rows: Vec<(usize, SignOff)>,
-  // The saga's agent log as `--agent-output` printed it, or the first line of its stderr, read with the same poll.
   pub(crate) agent: Option<Result<crate::tabs::AgentRead, String>>,
-  // The step whose kept runs that read asked for, none for the run in progress.
   pub(crate) agent_step: Option<usize>,
-  // Each held step's screenshots, as its `--screens` read listed them.
   pub(crate) screens: Vec<(usize, Vec<crate::screens::Screen>)>,
 }
 
@@ -111,22 +99,17 @@ pub(crate) enum Focus {
   Accept,
 }
 
-// Each request's pair of presses, as `saga decide` takes them, its key added only when pressed.
 fn decide(id: &str, accept: &str, reject: &str) -> (Vec<String>, Option<Vec<String>>) {
   let press = |answer: &str| vec![String::from("decide"), String::from(id), String::from(answer)];
   (press(accept), Some(press(reject)))
 }
 
-// Changed work outranks the rest, since every other command refuses a changed saga, and an edit `saga accept` refuses
-// shows no buttons at all.
-// Changed work, a drop and a Begin each take the request saga filed for it, showing no buttons without one.
 pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>, request: Option<&str>) -> Option<SignOff> {
   let run = run.to_string();
   let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
   match preview {
     Run::Exited { code: 1, stdout, .. } => {
       let asked = |prefix: &str| stdout.lines().find_map(|line| line.strip_prefix(prefix));
-      // A reviewer change beside changed steps lists both, so the dialog never hides work its Accept approves.
       let changed_steps = stdout.lines().any(|line| line.starts_with("changed ") && !line.starts_with("changed tools.config.json"));
       let waiting = if let Some(asked) = asked("chapter drop requested: ") {
         let (number, reason) = asked.split_once(": ")?;
@@ -149,7 +132,6 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
     _ => return None,
   }
   let View::Saga { status, complete, current, .. } = view else { return None };
-  // A waiting saga takes its begin request, since nothing else waits on it.
   if current.as_ref().is_some_and(|current| current.waiting) {
     let (accept, reject) = decide(request?, "accept", "reject");
     return Some(SignOff { waiting: Waiting::Begin, accept, reject });
@@ -167,9 +149,6 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   })
 }
 
-// The Accept and Reject each held step's own row carries, by step number, for every held step whose key is there.
-// Changed work leaves no row buttons, since every unlock refuses a changed saga, while a waiting drop keeps them, since
-// each request keeps its own buttons.
 pub(crate) fn row_sign_offs(view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
   let signable = match preview {
     Run::Exited { code: 0, .. } => true,
@@ -182,7 +161,6 @@ pub(crate) fn row_sign_offs(view: &View, preview: &Run, key: &dyn Fn(usize) -> O
   held_sign_offs(view, key)
 }
 
-// Each held step's pair of presses, in list order, skipping a step with no request, which has nothing to press with.
 fn held_sign_offs(view: &View, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
   let View::Saga { status, .. } = view else { return Vec::new() };
   let held = status.chapters.iter().filter(|chapter| chapter.label == Label::Held);
@@ -191,7 +169,6 @@ fn held_sign_offs(view: &View, key: &dyn Fn(usize) -> Option<String>) -> Vec<(us
       let id = key(chapter.number)?;
       let (number, goal) = (chapter.number, chapter.goal.clone());
       let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
-      // A failed check's Accept sends it back to the agent and its Reject retries it, as the dialog words them.
       let (waiting, (accept, reject)) = match failed {
         true => (Waiting::Failed { number, goal }, decide(&id, "send-back", "accept")),
         false => (Waiting::Held { number, goal }, decide(&id, "accept", "reject")),
@@ -202,7 +179,6 @@ fn held_sign_offs(view: &View, key: &dyn Fn(usize) -> Option<String>) -> Vec<(us
     .collect()
 }
 
-// Whether the band carries the buttons for a sign-off, rather than the held step's own row.
 pub(crate) fn unheld(sign_off: &SignOff) -> bool {
   !matches!(sign_off.waiting, Waiting::Held { .. } | Waiting::Failed { .. })
 }
@@ -218,8 +194,6 @@ pub(crate) fn focus_moved(focus: Focus, rejectable: bool) -> Focus {
 pub(crate) fn button_failure(run: &Run) -> Option<String> {
   match run {
     Run::Exited { code: 0, .. } => None,
-    // saga warns on stderr and prints its outcome on stdout, so the first line of either that is no warning names the
-    // failure, and only a press that printed nothing else shows its first line as it was.
     Run::Exited { stdout, stderr, .. } => {
       let lines = || stderr.lines().chain(stdout.lines()).filter(|line| !line.trim().is_empty());
       let failure = lines().find(|line| !line.starts_with("warning: ")).or_else(|| lines().next());
@@ -230,7 +204,6 @@ pub(crate) fn button_failure(run: &Run) -> Option<String> {
   }
 }
 
-// A failed press of another tool's request, naming that tool when it could not be run at all.
 pub(crate) fn tool_failure(run: &Run, tool: &str) -> Option<String> {
   match run {
     Run::NotFound => Some(format!("{} not found on the window's PATH", tool)),
@@ -238,14 +211,12 @@ pub(crate) fn tool_failure(run: &Run, tool: &str) -> Option<String> {
   }
 }
 
-// The file standing at the window's executable path: its inode, and whether it is a regular file.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) struct Standing {
   pub(crate) inode: u64,
   pub(crate) regular: bool,
 }
 
-// The inode of a newer build to replace the window with, if it should restart now.
 pub(crate) fn replacement(started: Option<u64>, standing: Option<Standing>, busy: bool, failed: Option<u64>) -> Option<u64> {
   let (Some(started), Some(standing)) = (started, standing) else { return None };
   let stale = standing.regular && standing.inode != started && Some(standing.inode) != failed;
@@ -255,27 +226,20 @@ pub(crate) fn replacement(started: Option<u64>, standing: Option<Standing>, busy
   Some(standing.inode)
 }
 
-// The arguments the replacement window starts with: every project the window watches, in order.
 pub(crate) fn restart_arguments(projects: &[PathBuf]) -> Vec<std::ffi::OsString> {
   projects.iter().map(|project| project.as_os_str().to_owned()).collect()
 }
 
-// Saves the window's settings, then replaces the window with the build at `executable`, returning only when that
-// fails, with the reason for the caller's warning line.
 pub(crate) fn restart(executable: &Path, projects: &[PathBuf], save: &mut dyn FnMut()) -> String {
   use std::os::unix::process::CommandExt;
   save();
   let error = Command::new(executable).args(restart_arguments(projects)).exec();
-  // An exec resets SIGPIPE to its default before trying, so a failed one would let a later write to a closed pipe kill
-  // the window; Rust starts every program with it ignored, and this puts that back.
-  // SAFETY: signal takes plain integers and changes only this process's handling of SIGPIPE.
   unsafe {
     libc::signal(libc::SIGPIPE, libc::SIG_IGN);
   }
   format!("cannot start the new build {}: {}", executable.display(), error)
 }
 
-// The file standing at a path, or none while the path holds nothing, as mid-install.
 pub(crate) fn standing_at(path: &Path) -> Option<Standing> {
   use std::os::unix::fs::MetadataExt;
   let metadata = fs::metadata(path).ok()?;
@@ -285,7 +249,6 @@ pub(crate) fn standing_at(path: &Path) -> Option<Standing> {
   })
 }
 
-// A saga whose sign-off command runs: the run it was pressed on, and once it exits the last poll started by then.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Pressing {
   pub(crate) run: u64,
@@ -294,7 +257,6 @@ pub(crate) struct Pressing {
 
 pub(crate) type Busy = HashMap<SagaTab, Pressing>;
 
-// The command a press runs and the saga marked busy, or nothing for a busy saga or a Reject not shown.
 pub(crate) fn press(busy: &Busy, tab: &SagaTab, run: u64, sign_off: &SignOff, accept: bool) -> Option<(Busy, Vec<String>)> {
   if busy.contains_key(tab) {
     return None;
@@ -313,14 +275,12 @@ pub(crate) fn finished(busy: &Busy, tab: &SagaTab, polls_started: u64) -> Busy {
   after
 }
 
-// A poll frees each saga whose command exited before that poll started, so the buttons act on what it shows.
 pub(crate) fn released(busy: &Busy, started: u64) -> Busy {
   let mut after = busy.clone();
   after.retain(|_, pressing| pressing.exited_at.is_none_or(|at| at >= started));
   after
 }
 
-// A failure belongs to the saga and run it was pressed on, so a restart meanwhile shows none.
 pub(crate) fn failure_for(busy: &Busy, tab: &SagaTab, run: u64, result: &Run) -> Option<String> {
   let pressing = busy.get(tab)?;
   if pressing.run != run {
@@ -329,13 +289,11 @@ pub(crate) fn failure_for(busy: &Busy, tab: &SagaTab, run: u64, result: &Run) ->
   button_failure(result)
 }
 
-// A command's result, checked against the saga's run when it finished, so a restart meanwhile drops its failure.
 pub(crate) fn completed(busy: &Busy, tab: &SagaTab, current_run: Option<u64>, polls_started: u64, result: &Run) -> (Busy, Option<String>) {
   let failure = current_run.and_then(|run| failure_for(busy, tab, run, result));
   (finished(busy, tab, polls_started), failure)
 }
 
-// Ctrl+P does nothing while the sign-off dialog is open, as no shortcut but its own acts there.
 pub(crate) fn toggled_switcher(switcher: Option<usize>, signing: bool, first: usize) -> Option<usize> {
   match (switcher, signing) {
     (_, true) => switcher,
@@ -344,7 +302,6 @@ pub(crate) fn toggled_switcher(switcher: Option<usize>, signing: bool, first: us
   }
 }
 
-// An accept preview refusing an edit made after the saga's other reads shows that refusal, as any exit 2 does.
 pub(crate) fn previewed(view: View, preview: &Run) -> View {
   match preview {
     Run::Exited { code: 2, stderr, .. } if !stderr.lines().any(|line| line.ends_with(RUNNING_REFUSAL)) => View::Refused(stderr.trim().to_string()),
@@ -352,17 +309,12 @@ pub(crate) fn previewed(view: View, preview: &Run) -> View {
   }
 }
 
-// The ending of saga's refusal while a check or review runs, which is the saga at work rather than a fault, so the tab
-// keeps drawing its steps with the step running.
 pub(crate) const RUNNING_REFUSAL: &str = "is running; wait for it to finish";
 
-// Whether the saga's drop waits on the user, which keeps its tab when saga refuses to read it, since a drop is the one
-// request such a tab draws buttons for, the strip keeping the rest.
 pub(crate) fn waiting(requests: &[Filed], name: &str) -> bool {
   refused_drop(requests, name).is_some()
 }
 
-// The drop a saga saga refuses to read still waits on, from its request file alone, since every read of it refuses.
 pub(crate) fn refused_drop(requests: &[Filed], name: &str) -> Option<SignOff> {
   let filed = requests.iter().find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "drop")?;
   let (accept, reject) = decide(&filed.id, "accept", "reject");
@@ -373,26 +325,20 @@ pub(crate) fn refused_drop(requests: &[Filed], name: &str) -> Option<SignOff> {
   })
 }
 
-// The line naming what a sign-off on the saga's header decides: only a complete saga's, since changed work refuses
-// every read and shows its Accept under that refusal instead.
 pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
   match waiting {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
-    // A change that leaves reads standing, as the reviewer command's, shows the saga, so its Accept sits on the header.
     Waiting::Changed(changed) => Some(format!("{} changed outside saga: Accept takes the change", changed.join(", "))),
     Waiting::ChangedConfig(_) => Some(String::from("tools.config.json changed outside saga: Accept takes the change")),
     _ => None,
   }
 }
 
-// A saga saga refuses is left out of the window, unless the refusal is work changed outside saga that the user can
-// accept, which shows with its Accept under the refusal, or a request of the saga's waits on the user.
 pub(crate) fn shown(view: &View, preview: &Run, waiting: bool) -> bool {
   let changed = matches!(preview, Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("changed ")));
   changed || waiting || !matches!(view, View::Refused(_))
 }
 
-// The Reject and Accept buttons' words: a drop request's keep and drop, every other sign-off's reject and accept.
 pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
   match waiting {
     Waiting::Drop(_) | Waiting::DropChapter { .. } => ("Keep", "Drop"),
@@ -402,13 +348,11 @@ pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
   }
 }
 
-// The word on the button a press used, its accept or its reject side.
 pub(crate) fn pressed_label(waiting: &Waiting, accept: bool) -> &'static str {
   let (reject, accepted) = button_labels(waiting);
   if accept { accepted } else { reject }
 }
 
-// The band's rows as label, number and value, the active step's number on its first row.
 pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) -> Vec<(String, String, String)> {
   let numbered = |(index, (label, value)): (usize, (String, String))| {
     let number = active.filter(|_| index == 0).map(|active| active.to_string()).unwrap_or_default();
@@ -430,8 +374,6 @@ pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   }
 }
 
-// What a sign-off dialog acts on: the header's sign-off, a held or failed step's row by number, or a strip request by
-// its project, tool and id, since ids are unique only within one tool's requests in one project.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) enum DialogTarget {
   Header,
@@ -439,13 +381,10 @@ pub(crate) enum DialogTarget {
   Request { project: PathBuf, tool: String, id: String },
 }
 
-// The dialog Esc or a close button records as dismissed: the sign-off dialog that was open, if any, since another
-// dialog holds no request.
 pub(crate) fn dismissal(open: Option<&DialogTarget>) -> Option<DialogTarget> {
   open.cloned()
 }
 
-// The strip request a target names, out of each project's filed requests.
 pub(crate) fn requested<'a>(requests: &'a HashMap<PathBuf, Vec<Filed>>, target: &DialogTarget) -> Option<(&'a PathBuf, &'a Filed)> {
   let DialogTarget::Request { project, tool, id } = target else { return None };
   let (folder, filed) = requests.get_key_value(project)?;
@@ -453,8 +392,6 @@ pub(crate) fn requested<'a>(requests: &'a HashMap<PathBuf, Vec<Filed>>, target: 
   Some((folder, found))
 }
 
-// The kinds of saga request the header's buttons press, by what the accept preview shows: a drop stands only while the
-// preview names it, so a stale drop request beside a changed config never takes the config's Accept.
 pub(crate) fn request_kinds(preview: &Run, view: &View) -> &'static [&'static str] {
   let Run::Exited { stdout, .. } = preview else { return &[] };
   if stdout.lines().any(|line| line.starts_with("chapter drop requested: ")) {
@@ -469,7 +406,6 @@ pub(crate) fn request_kinds(preview: &Run, view: &View) -> &'static [&'static st
   &["accept"]
 }
 
-// What an open dialog was opened on, so Enter acts only while the same saga, run and request still stand there.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Opened {
   pub(crate) tab: SagaTab,
@@ -485,8 +421,6 @@ pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
   found && !busy
 }
 
-// Ctrl+Enter's target: changed work or a drop on the header first, then the first held or failed row, then the header's
-// Begin or Complete.
 pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
   let header = sign_offs.target.as_ref();
   if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::ChangedConfig(_) | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
@@ -498,21 +432,15 @@ pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
   header.map(|_| DialogTarget::Header)
 }
 
-// One sign-off waiting on the user as one read shows it: a saga tab's target with what waits there, or a strip request.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) struct Waited {
   pub(crate) tab: Option<SagaTab>,
   pub(crate) run: u64,
   pub(crate) target: DialogTarget,
   pub(crate) waiting: Option<Waiting>,
-  // A strip request's project, tool, kind and title, empty for a saga's own sign-off.
   pub(crate) request: String,
 }
 
-// The seen sign-offs still waiting, every one on the window's first read, and the first waiting one not yet seen, which
-// the caller marks seen only once its dialog opens, so one skipped behind an open dialog opens later. A seen sign-off
-// stays seen while a read shows nothing else at its tab, run and target, since a running check hides it from one read,
-// so it opens once rather than at each read it returns in.
 pub(crate) fn newly_waiting(seen: Option<&HashSet<Waited>>, now: &[Waited]) -> (HashSet<Waited>, Option<Waited>) {
   let Some(seen) = seen else { return (now.iter().cloned().collect(), None) };
   let replaced = |waited: &Waited| now.iter().any(|shown| place(shown) == place(waited));
@@ -522,8 +450,6 @@ pub(crate) fn newly_waiting(seen: Option<&HashSet<Waited>>, now: &[Waited]) -> (
   (kept, now.iter().find(|waited| !known(waited)).cloned())
 }
 
-// Where a sign-off waits: its tab, run and target, a strip request by its tool and title rather than its id, since a
-// reissued request keeps its place under a new id.
 type Place<'a> = (Option<&'a SagaTab>, u64, Option<&'a DialogTarget>, &'a str);
 
 fn place(waited: &Waited) -> Place<'_> {
@@ -537,12 +463,10 @@ fn identity(waited: &Waited) -> (Place<'_>, Option<&Waiting>) {
   (place(waited), waited.waiting.as_ref())
 }
 
-// Whether the header's sign-off is its own rather than a held or failed step its row already carries.
 pub(crate) fn header_own(waiting: &Waiting) -> bool {
   !matches!(waiting, Waiting::Held { .. } | Waiting::Failed { .. })
 }
 
-// Every dialog opens on its affirmative button, whether it opened by itself or a press raised it, so Enter accepts.
 pub(crate) const OPENING_FOCUS: Focus = Focus::Accept;
 
 pub(crate) fn dialog_hint(labels: (&str, &str), focus: Focus) -> String {
@@ -557,7 +481,6 @@ pub(crate) fn request_title(tool: &str) -> String {
   format!("REQUEST FROM {}", tool.to_uppercase())
 }
 
-// `chapter 3`, or `chapters 2, 3` for several, as saga names a chapter drop's chapters.
 pub(crate) fn chapters_named(numbers: &[usize]) -> String {
   let listed: Vec<String> = numbers.iter().map(usize::to_string).collect();
   match numbers {
@@ -807,7 +730,6 @@ mod tests {
     std::fs::create_dir_all(&folder).unwrap();
     let build = folder.join("saga-window");
     std::fs::write(&build, "not a program").unwrap();
-    // The save removes the build, so only a start attempted after the save finds no file.
     let mut save = || std::fs::remove_file(&build).unwrap();
 
     let reason = super::restart(&build, &[], &mut save);

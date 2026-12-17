@@ -14,8 +14,6 @@ pub(crate) fn socket_path(runtime: Option<&std::ffi::OsStr>) -> Option<PathBuf> 
   runtime.map(|folder| Path::new(folder).join("saga-window.sock"))
 }
 
-// Listens on the socket, replacing one a crashed window left, and refusing while another window answers on it.
-// Starters hold a lock beside the socket while they look, so two never both take a stale socket for their own.
 pub(crate) fn listen(path: &Path) -> std::io::Result<UnixListener> {
   let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock"))?;
   lock.lock()?;
@@ -25,7 +23,6 @@ pub(crate) fn listen(path: &Path) -> std::io::Result<UnixListener> {
         Ok(_) => return Err(error),
         Err(connecting) => connecting.kind() == ErrorKind::ConnectionRefused,
       };
-      // Only a socket nothing answers on is a crashed window's, so any other file there is left as it is.
       let is_socket = fs::symlink_metadata(path)?.file_type().is_socket();
       if !refused || !is_socket {
         return Err(std::io::Error::new(ErrorKind::AlreadyExists, format!("{} is not a window's socket", path.display())));
@@ -37,11 +34,8 @@ pub(crate) fn listen(path: &Path) -> std::io::Result<UnixListener> {
   }
 }
 
-// How long a sender keeps trying a window that closed its request unanswered, as one restarting onto a new build does.
 pub(crate) const RESEND_FOR: Duration = Duration::from_secs(30);
 
-// Sends the projects to the window answering on the socket, false when none answers. A window answers with one byte once
-// the projects joined its list, and one that closes the request unanswered is sent it again until RESEND_FOR passes.
 pub(crate) fn send(path: &Path, projects: &[PathBuf]) -> bool {
   let mut bytes = Vec::new();
   for project in projects {
@@ -65,7 +59,6 @@ pub(crate) fn send(path: &Path, projects: &[PathBuf]) -> bool {
   }
 }
 
-// Whether the window took one request, answering it before closing.
 pub(crate) fn answered(mut stream: UnixStream, bytes: &[u8]) -> bool {
   let written = stream.write_all(bytes).and_then(|_| stream.shutdown(std::net::Shutdown::Write));
   let timed = stream.set_read_timeout(Some(RESEND_FOR));
@@ -73,7 +66,6 @@ pub(crate) fn answered(mut stream: UnixStream, bytes: &[u8]) -> bool {
   written.is_ok() && timed.is_ok() && stream.read(&mut answer).is_ok_and(|count| count == 1)
 }
 
-// The watched projects after a request: every watched one in its place, then each requested one not yet watched, once.
 pub(crate) fn with_requested(watched: &[PathBuf], requested: Vec<PathBuf>) -> Vec<PathBuf> {
   let mut projects = watched.to_vec();
   for project in requested {
@@ -84,7 +76,6 @@ pub(crate) fn with_requested(watched: &[PathBuf], requested: Vec<PathBuf>) -> Ve
   projects
 }
 
-// One request file the window reads: who filed it, what it asks, and the saga it belongs to when saga filed it.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Filed {
   pub(crate) id: String,
@@ -95,24 +86,20 @@ pub(crate) struct Filed {
   pub(crate) saga: String,
 }
 
-// The user's state folder, the one the registry sits in.
 pub(crate) fn state_home() -> Option<PathBuf> {
   let registry = projects::registry_under(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())?;
   registry.parent().and_then(Path::parent).map(Path::to_path_buf)
 }
 
-// Whether a tool name is a bare command name, so a press runs that command from PATH and never a path a request names.
 pub(crate) fn plain_tool(tool: &str) -> bool {
   !tool.is_empty() && tool.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-') && !tool.starts_with('-')
 }
 
-// Every request filed for a project by every tool, each read whole beside its key, in id order within each tool.
 pub(crate) fn project_requests(project: &Path) -> Vec<Filed> {
   let Some(home) = state_home() else { return Vec::new() };
   requests_under(&home, project)
 }
 
-// The requests under one state folder: each tool's in saga's unlock folder, then parity's in its own.
 pub(crate) fn requests_under(home: &Path, project: &Path) -> Vec<Filed> {
   let relative = project.strip_prefix("/").unwrap_or(project);
   let mut found = Vec::new();
@@ -127,7 +114,6 @@ pub(crate) fn requests_under(home: &Path, project: &Path) -> Vec<Filed> {
   found
 }
 
-// The requests in one folder that `tool` filed, in id order.
 fn requests_in(folder: &Path, tool: &str) -> Vec<Filed> {
   let Ok(files) = fs::read_dir(folder) else { return Vec::new() };
   let mut paths: Vec<PathBuf> = files
@@ -141,7 +127,6 @@ fn requests_in(folder: &Path, tool: &str) -> Vec<Filed> {
     let Some(table) = fs::read_to_string(&path).ok().and_then(|text| text.parse::<toml::Table>().ok()) else { continue };
     let field = |name: &str| table.get(name).and_then(|value| value.as_str()).unwrap_or_default().to_string();
     let id = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
-    // A request names the tool whose folder holds it and a hex id, or it is no request to press.
     if field("tool") != tool || id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
       continue;
     }
@@ -157,16 +142,13 @@ fn requests_in(folder: &Path, tool: &str) -> Vec<Filed> {
   found
 }
 
-// The id of saga's request of a kind for one saga, the kinds given in order of preference.
 pub(crate) fn saga_request(requests: &[Filed], name: &str, kinds: &[&str]) -> Option<String> {
   kinds
     .iter()
     .find_map(|kind| requests.iter().find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == *kind).map(|filed| filed.id.clone()))
 }
 
-// The id of saga's sign-off request for a held step, found by the step number its title names.
 pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Option<String> {
-  // The title opens with the saga and step, so a goal holding ": step <n>. " never names another step's request.
   let named = format!("{}: step {}. ", name, number);
   requests
     .iter()
@@ -174,7 +156,6 @@ pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Opt
     .map(|filed| filed.id.clone())
 }
 
-// One row of the requests strip: the request, the project it was filed in, and its buttons' labels, Reject's first.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct StripRow {
   pub(crate) project: PathBuf,
@@ -183,7 +164,6 @@ pub(crate) struct StripRow {
   pub(crate) labels: (&'static str, &'static str),
 }
 
-// One strip line's identity, its project, tool and kind, which stays while the requests on it are answered one by one.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Line {
   project: PathBuf,
@@ -205,15 +185,10 @@ impl Line {
   }
 }
 
-// The requests of a batch the user saw in its dialog, in the batch's order, so one filed after it opened is never
-// pressed unseen.
 pub(crate) fn seen_only(batch: &[Filed], shown: &[String]) -> Vec<Filed> {
   batch.iter().filter(|filed| shown.contains(&filed.id)).cloned().collect()
 }
 
-// Presses each request of a batch in order, one at a time, stopping at the first press that fails, and returns how many
-// passed.
-// The arguments a press on one request runs, before its own key is added from that request's key file.
 pub(crate) fn decide_command(filed: &Filed, accept: bool) -> Vec<String> {
   let answer = if accept { "accept" } else { "reject" };
   vec![String::from("decide"), filed.id.clone(), String::from(answer)]
@@ -223,14 +198,10 @@ pub(crate) fn run_batch<T>(batch: &[T], mut press: impl FnMut(&T) -> bool) -> us
   batch.iter().take_while(|item| press(item)).count()
 }
 
-// Each press of a batch as it runs: its request and its command with that request's own key, or none when any request's
-// key cannot be read, so no batch runs part-keyed.
 pub(crate) fn batch_presses(home: &Path, project: &Path, batch: &[Filed], accept: bool) -> Option<Vec<(Filed, Vec<String>)>> {
   batch.iter().map(|filed| Some((filed.clone(), with_key_under(home, project, &filed.tool, decide_command(filed, accept))?))).collect()
 }
 
-// The strip's rows: every other tool's request in every watched project, then saga's drop request of each saga with no
-// tab in any watched project, which has nowhere else to be pressed.
 pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) -> Vec<StripRow> {
   let has_tab = |project: &Path, saga: &str| known.iter().any(|tab| tab.project == project && tab.saga == saga);
   let mut others = Vec::new();
@@ -244,7 +215,6 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) 
         labels,
       };
       if request.tool != "saga" {
-        // A request joins the line of the first like request of its project, so a run of like requests folds into one.
         let matches = |other: &&mut StripRow| &other.project == project && other.filed.tool == request.tool && other.filed.kind == request.kind;
         let like = others.iter_mut().find(matches);
         match like {
@@ -257,7 +227,6 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) 
       } else if request.tool == "saga" && request.kind == "drop" && !has_tab(project, &request.saga) && started(project, &request.saga) {
         drops.push(row(("Keep", "Drop")));
       } else if request.tool == "saga" && request.kind == "restore" && !started(project, &request.saga) {
-        // A run not started has no tab to carry its restore, so the strip does.
         drops.push(row(("Leave", "Restore")));
       }
     }
@@ -266,19 +235,15 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) 
   others
 }
 
-// Whether a saga's state is still on disk, since a drop request for a saga already gone has nothing left to drop.
 fn started(project: &Path, saga: &str) -> bool {
   project.join(".saga/state").join(format!("{}.toml", saga)).exists()
 }
 
-// The folder `tool` files a project's requests in.
 pub(crate) fn request_folder(home: &Path, project: &Path, tool: &str) -> PathBuf {
   let relative = project.strip_prefix("/").unwrap_or(project);
   home.join("saga/unlock").join(relative).join(tool)
 }
 
-// The press stream's line for a press: its time, then its tool, request id, kind, title, answer and outcome, joined by
-// tabs, a tab, carriage return or newline inside any field written as a space so the line keeps seven fields.
 pub(crate) fn press_line(millis: u128, fields: [&str; 6]) -> String {
   let mut line = millis.to_string();
   for field in fields {
@@ -289,12 +254,10 @@ pub(crate) fn press_line(millis: u128, fields: [&str; 6]) -> String {
   line
 }
 
-// The press stream's line for a request's sign-off dialog closed without a press.
 pub(crate) fn dismissal_line(millis: u128, filed: &Filed) -> String {
   press_line(millis, [&filed.tool, &filed.id, &filed.kind, &filed.title, "dismiss", "dismissed"])
 }
 
-// A press's outcome from its tool's run: `acted` on exit 0, `stale` on a stale-request refusal, else `failed: <reason>`.
 pub(crate) fn press_outcome(run: &crate::parse::Run) -> String {
   match run {
     crate::parse::Run::Exited { code: 0, .. } => String::from("acted"),
@@ -305,22 +268,17 @@ pub(crate) fn press_outcome(run: &crate::parse::Run) -> String {
   }
 }
 
-// Appends one line to the project's press stream in saga's state folder for it, creating the file and folder.
 pub(crate) fn append_press(home: &Path, project: &Path, line: &str) -> std::io::Result<()> {
   let folder = home.join("saga").join(project.strip_prefix("/").unwrap_or(project));
   fs::create_dir_all(&folder)?;
-  // One write of the whole line in append mode, so two writers never interleave inside a line.
   fs::OpenOptions::new().create(true).append(true).open(folder.join("presses.log"))?.write_all(line.as_bytes())
 }
 
-// The request a `decide` command answers, read before it runs, since a press that acts removes the request's files.
 pub(crate) fn pressed_request(project: &Path, command: &[String]) -> Option<Filed> {
   let id = command.get(1)?;
   project_requests(project).into_iter().find(|filed| filed.id == *id)
 }
 
-// Records a press in the project's press stream once its command has exited, warning on stderr when the line cannot
-// be written.
 pub(crate) fn record_press(project: &Path, filed: Option<&Filed>, command: &[String], run: &crate::parse::Run) {
   let Some((id, answer)) = pressed(command) else { return };
   let Some(home) = state_home() else { return };
@@ -332,20 +290,15 @@ pub(crate) fn record_press(project: &Path, filed: Option<&Filed>, command: &[Str
   }
 }
 
-// The `<tool>:<kind>` keys a project's `saga status --auto-accept` printed, none when it exited otherwise than 0.
 pub(crate) fn auto_accepted(run: &crate::parse::Run) -> std::collections::HashSet<String> {
   let crate::parse::Run::Exited { code: 0, stdout, .. } = run else { return Default::default() };
   stdout.lines().filter_map(|line| line.strip_suffix(" always")).map(String::from).collect()
 }
 
-// The requests the window presses for the user: each whose `<tool>:<kind>` the approved map marks always, and that it
-// has not pressed before, so a failed press leaves its request to the user until a new one replaces it.
 pub(crate) fn auto_presses(always: &std::collections::HashSet<String>, requests: &[Filed], tried: &std::collections::HashSet<String>) -> Vec<Filed> {
   requests.iter().filter(|filed| always.contains(&format!("{}:{}", filed.tool, filed.kind)) && !tried.contains(&filed.id)).cloned().collect()
 }
 
-// The request id and answer a command presses, when it answers a request as `decide <id> <answer>`, so a command that
-// answers none, as the drop closing a complete saga, is no press.
 pub(crate) fn pressed(command: &[String]) -> Option<(&str, &str)> {
   match command {
     [verb, id, answer, ..] if verb == "decide" => Some((id, answer)),
@@ -353,7 +306,6 @@ pub(crate) fn pressed(command: &[String]) -> Option<(&str, &str)> {
   }
 }
 
-// Records a request's sign-off dialog closed without a press, warning on stderr when the line cannot be written.
 pub(crate) fn record_dismissal(project: &Path, filed: &Filed) {
   let Some(home) = state_home() else { return };
   let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis());
@@ -362,12 +314,10 @@ pub(crate) fn record_dismissal(project: &Path, filed: &Filed) {
   }
 }
 
-// A pressed `decide` with its request's key added, read from the key file only now so no key sits in what a poll shows.
 pub(crate) fn with_key(project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
   with_key_under(&state_home()?, project, tool, command)
 }
 
-// The same, reading the key under a given state folder.
 pub(crate) fn with_key_under(home: &Path, project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
   let ["decide", id, ..] = command.iter().map(String::as_str).collect::<Vec<_>>()[..] else { return Some(command) };
   let folder = request_folder(home, project, tool);
@@ -377,14 +327,10 @@ pub(crate) fn with_key_under(home: &Path, project: &Path, tool: &str, command: V
   Some(keyed)
 }
 
-// The projects to watch: every one given or sent, then each registered one still on disk, once, so a registered project
-// with no started saga still shows its requests and a saga started there later.
 pub(crate) fn watched(given: &[PathBuf], registered: Vec<PathBuf>) -> Vec<PathBuf> {
   with_requested(given, registered.into_iter().filter(|project| !given.contains(project) && project.is_dir()).collect())
 }
 
-// Whether any saga started in a project declares the current version, so a project holding only sagas written for
-// another format is left out whole, even where its listing refuses before any one saga is read.
 pub(crate) fn holds_current_saga(project: &Path) -> bool {
   let Ok(entries) = fs::read_dir(project.join(".saga/state")) else { return false };
   entries.flatten().any(|entry| {
@@ -394,7 +340,6 @@ pub(crate) fn holds_current_saga(project: &Path) -> bool {
   })
 }
 
-// Hands each request the socket receives to the window, reading each under a bound so a stuck sender never stops the rest.
 pub(crate) fn receive(listener: UnixListener, requests: mpsc::Sender<(Vec<PathBuf>, UnixStream)>) {
   for connection in listener.incoming() {
     let Ok(mut stream) = connection else { continue };
@@ -411,7 +356,6 @@ pub(crate) fn receive(listener: UnixListener, requests: mpsc::Sender<(Vec<PathBu
   }
 }
 
-// Tells each sender its projects joined the window's list.
 pub(crate) fn answer(senders: Vec<UnixStream>) {
   for mut sender in senders {
     let _ = sender.write_all(b"\n");
@@ -813,7 +757,6 @@ mod tests {
     let folder = fixtures::socket_folder("stale");
     let path = folder.join("saga-window.sock");
     drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
-    // A process another test forks can hold the dropped listener until it execs, so the socket is stale only once it refuses.
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while std::os::unix::net::UnixStream::connect(&path).is_ok() && std::time::Instant::now() < deadline {
       std::thread::sleep(Duration::from_millis(10));
@@ -849,7 +792,6 @@ mod tests {
     let folder = fixtures::socket_folder("race");
     let path = folder.join("saga-window.sock");
 
-    // One race rarely interleaves badly, so many rounds make a lost lock show.
     let winners: Vec<usize> = (0..20)
       .map(|_| {
         let _ = std::fs::remove_file(&path);

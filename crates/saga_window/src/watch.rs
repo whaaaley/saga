@@ -3,31 +3,22 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-// How long the watcher gathers changes before reading, so one command's several writes cause one read.
 pub(crate) const WATCH_SETTLE: std::time::Duration = std::time::Duration::from_millis(50);
-// The longest a batch gathers after its first change, so a stream of writes still reads as it goes.
 pub(crate) const WATCH_SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_millis(100);
 
-// A change the window wants to hear: any entry of `folder`, or only the one named `name` when set.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) struct Wanted {
   pub(crate) folder: PathBuf,
   pub(crate) name: Option<String>,
 }
 
-// What the kernel reported for a watch.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Heard {
   Changed { folder: PathBuf, name: String },
-  // The folder was deleted, renamed or replaced, ending its watch.
   Lost(PathBuf),
   Overflow,
 }
 
-// Every change a project's reads depend on: its own folders, its requests under the state home, and each input its
-// sagas read.
-// Every tool's request folder is watched, and the folder holding them all, so a tool filing its first request wakes the
-// read that then watches its folder too.
 pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -> Vec<Wanted> {
   let relative = project.strip_prefix("/").unwrap_or(project);
   let folder = |path: PathBuf| Wanted { folder: path, name: None };
@@ -63,12 +54,10 @@ pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -
   found
 }
 
-// The folder a watch is placed on: the wanted folder once it exists, else its nearest existing ancestor.
 pub(crate) fn armed_at(folder: &Path, exists: &dyn Fn(&Path) -> bool) -> PathBuf {
   folder.ancestors().find(|found| exists(found)).unwrap_or(Path::new("/")).to_path_buf()
 }
 
-// The projects a settled batch of reports changes, each project with what it wants; an overflow changes them all.
 pub(crate) fn changed_projects(wanted: &[(PathBuf, Wanted)], heard: &[Heard]) -> Vec<PathBuf> {
   let mut found: Vec<PathBuf> = Vec::new();
   for (project, want) in wanted {
@@ -84,7 +73,6 @@ pub(crate) fn changed_projects(wanted: &[(PathBuf, Wanted)], heard: &[Heard]) ->
   found
 }
 
-// The sagas whose agent log a settled batch changed, each with its project, so only their run output is read again.
 pub(crate) fn changed_agent_logs(wanted: &[(PathBuf, Wanted)], heard: &[Heard]) -> Vec<(PathBuf, String)> {
   let mut found: Vec<(PathBuf, String)> = Vec::new();
   for (project, want) in wanted {
@@ -100,7 +88,6 @@ pub(crate) fn changed_agent_logs(wanted: &[(PathBuf, Wanted)], heard: &[Heard]) 
   found
 }
 
-// The saga whose agent log or part log `name` in `folder` is, when `folder` is a project's `.saga/agents`.
 fn agent_log<'a>(folder: &Path, name: &'a str) -> Option<&'a str> {
   if !folder.ends_with(".saga/agents") {
     return None;
@@ -108,7 +95,6 @@ fn agent_log<'a>(folder: &Path, name: &'a str) -> Option<&'a str> {
   name.strip_suffix(".log").or_else(|| name.strip_suffix(".part").and_then(|part| part.rsplit_once('.').map(|(saga, _)| saga)))
 }
 
-// A saga's inputs after an `--inputs` read: the list replaces the old one when it exits 0, and joins it when it exits 2.
 pub(crate) fn inputs_after(old: &[PathBuf], listed: &[PathBuf], code: i32) -> Vec<PathBuf> {
   if code == 0 {
     return listed.to_vec();
@@ -118,48 +104,34 @@ pub(crate) fn inputs_after(old: &[PathBuf], listed: &[PathBuf], code: i32) -> Ve
   joined
 }
 
-// One inotify descriptor holding every wanted change, each placed on its folder or nearest existing ancestor.
 pub(crate) struct Watcher {
   descriptor: std::os::fd::OwnedFd,
   wanted: Vec<(PathBuf, Wanted)>,
-  // Each watch's descriptor with the folder it sits on.
   watches: HashMap<i32, PathBuf>,
-  // Projects whose watch was placed after their last read, so the next wait reads them for a change made in between.
   pending: Vec<PathBuf>,
-  // Places one watch, returning its descriptor or -1, as inotify_add_watch does.
   place: Place,
-  // Folders whose watch could not be placed, as when the user's inotify watches run out, each warned about once.
   unwatched: Vec<PathBuf>,
-  // When the projects reading an unwatched folder are next read, so a change there still shows.
   reread_at: Option<std::time::Instant>,
-  // The sagas whose agent log the last wait heard change, read again alone rather than with their whole project.
   agent_logs: Vec<(PathBuf, String)>,
 }
 
-// How often a project with a folder the watcher could not watch is read anyway.
 pub(crate) const UNWATCHED_REREAD: std::time::Duration = std::time::Duration::from_secs(2);
 
 type Place = fn(i32, &std::ffi::CStr, u32) -> i32;
 
 fn add_watch(fd: i32, path: &std::ffi::CStr, mask: u32) -> i32 {
-  // SAFETY: `path` is a valid NUL-terminated string for the length of the call.
   unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) }
 }
 
-// Every write, creation, removal or rename inside a folder, and the folder's own loss, which ends its watch; opening and
-// closing a file unwritten is left out, since every saga command opens `.saga/lock` writable and its read would wake
-// the window again.
 const WATCH_MASK: u32 = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MODIFY | libc::IN_MOVED_FROM | libc::IN_MOVED_TO | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_ONLYDIR;
 
 impl Watcher {
   pub(crate) fn new() -> std::io::Result<Watcher> {
     use std::os::fd::FromRawFd;
-    // SAFETY: inotify_init1 takes only flags and returns a new descriptor or -1.
     let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
     if raw < 0 {
       return Err(std::io::Error::last_os_error());
     }
-    // SAFETY: `raw` is a descriptor this call just opened and nothing else owns.
     let descriptor = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
     Ok(Watcher {
       descriptor,
@@ -173,9 +145,7 @@ impl Watcher {
     })
   }
 
-  // Replaces a project's wanted changes, placing a watch for each.
   pub(crate) fn set(&mut self, project: &Path, wanted: Vec<Wanted>) {
-    // A new subscription on a folder already watched heard nothing before now, so its project is read once as well.
     let gained = wanted.iter().any(|want| !self.wanted.iter().any(|(found, had)| found == project && had == want));
     if gained && !self.pending.iter().any(|found| found == project) {
       self.pending.push(project.to_path_buf());
@@ -189,20 +159,16 @@ impl Watcher {
     }
   }
 
-  // The folder each wanted change sits on now.
   fn placements(&self) -> Vec<PathBuf> {
     self.wanted.iter().map(|(_, want)| armed_at(&want.folder, &|path| path.is_dir())).collect()
   }
 
-  // Places a watch on every folder a wanted change sits on and removes the rest, returning the projects whose placement
-  // moved, so each is read once in case a change landed while its watch was missing.
   fn rearm(&mut self) -> Vec<PathBuf> {
     use std::os::fd::AsRawFd;
     let placements = self.placements();
     let fd = self.descriptor.as_raw_fd();
     let stale: Vec<i32> = self.watches.iter().filter(|(_, folder)| !placements.contains(folder)).map(|(watch, _)| *watch).collect();
     for watch in stale {
-      // SAFETY: `fd` is this watcher's open descriptor and `watch` one it gave out; a watch already gone fails harmlessly.
       unsafe { libc::inotify_rm_watch(fd, watch) };
       self.watches.remove(&watch);
     }
@@ -231,7 +197,6 @@ impl Watcher {
     } else if self.reread_at.is_none() {
       self.reread_at = Some(std::time::Instant::now() + UNWATCHED_REREAD);
     }
-    // Every subscriber of a newly placed folder is read, not only the project that asked for it.
     for ((project, _), folder) in self.wanted.iter().zip(&placements) {
       let placed = !before.contains(folder) && !self.unwatched.contains(folder);
       if placed && !moved.contains(project) {
@@ -241,7 +206,6 @@ impl Watcher {
     moved
   }
 
-  // Whether the descriptor has reports within `timeout`.
   fn ready(&self, timeout: std::time::Duration) -> bool {
     use std::os::fd::AsRawFd;
     let mut poll = libc::pollfd {
@@ -250,17 +214,14 @@ impl Watcher {
       revents: 0,
     };
     let millis = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-    // SAFETY: `poll` is one valid pollfd for the length of the call.
     unsafe { libc::poll(&mut poll, 1, millis) > 0 }
   }
 
-  // Every report waiting on the descriptor, each named by the folder its watch sits on.
   fn drain(&mut self) -> Vec<Heard> {
     use std::os::fd::AsRawFd;
     let mut heard = Vec::new();
     let mut buffer = [0u8; 16 * 1024];
     loop {
-      // SAFETY: the buffer is writable for its whole length.
       let read = unsafe { libc::read(self.descriptor.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
       let Ok(length) = usize::try_from(read) else { break };
       if length == 0 {
@@ -269,7 +230,6 @@ impl Watcher {
       let mut at = 0;
       let header = std::mem::size_of::<libc::inotify_event>();
       while at + header <= length {
-        // SAFETY: the kernel wrote a whole event header at `at`, which may be unaligned.
         let event: libc::inotify_event = unsafe { std::ptr::read_unaligned(buffer[at..].as_ptr().cast()) };
         let name_length = event.len as usize;
         let name_bytes = &buffer[at + header..at + header + name_length];
@@ -291,8 +251,6 @@ impl Watcher {
     heard
   }
 
-  // Blocks up to `timeout` for a change, then gathers changes for `WATCH_SETTLE`, at most `WATCH_SETTLE_LIMIT` in all,
-  // and returns the projects they change, rearming any watch a folder's loss or arrival moved; empty when nothing changed.
   pub(crate) fn wait(&mut self, timeout: std::time::Duration) -> Vec<PathBuf> {
     if !self.pending.is_empty() {
       return std::mem::take(&mut self.pending);
@@ -300,7 +258,6 @@ impl Watcher {
     let now = std::time::Instant::now();
     let until_reread = self.reread_at.map_or(timeout, |at| at.saturating_duration_since(now).min(timeout));
     if !self.ready(until_reread) {
-      // A poll can return a little before its timeout, which would leave the reread not yet due.
       if let Some(at) = self.reread_at.filter(|at| *at <= now + timeout) {
         std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
       }
@@ -314,7 +271,6 @@ impl Watcher {
         break;
       }
     }
-    // A report on an ancestor standing in for a missing folder may be that folder appearing, so it reads the project.
     let placements = self.placements();
     let mut reports = heard.clone();
     for ((_, want), placed) in self.wanted.iter().zip(&placements) {
@@ -334,8 +290,6 @@ impl Watcher {
     changed
   }
 
-  // Once the slow timer comes due, retries every watch that could not be placed and returns each project reading an
-  // unwatched folder, whose changes no report would bring.
   fn reread_unwatched(&mut self) -> Vec<PathBuf> {
     let due = self.reread_at.is_some_and(|at| std::time::Instant::now() >= at);
     if !due {
@@ -353,13 +307,8 @@ impl Watcher {
   }
 }
 
-// How long the watcher thread waits for a change before reporting an empty batch, so the loop sees projects sent over
-// the socket without running any command.
 const WATCH_IDLE: std::time::Duration = std::time::Duration::from_millis(250);
 
-// Starts the thread that owns the watcher: it applies each project's wanted changes as they arrive and reports each
-// settled batch of changed projects, an empty one when nothing changed; a watcher that cannot start reports nothing.
-// One settled batch: the projects to read whole, and the sagas whose agent log alone changed.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Batch {
   pub(crate) projects: Vec<PathBuf>,
@@ -387,8 +336,6 @@ pub(crate) fn start_watcher(sets: std::sync::mpsc::Receiver<(PathBuf, Vec<Wanted
   std::sync::Arc::new(std::sync::Mutex::new(batches))
 }
 
-// Every batch of changed projects queued since the last poll as one, blocking for the first, or `None` once the watcher
-// is gone; the watcher sends a batch per change and per idle tick, so reading one per poll falls behind busy agents.
 pub(crate) fn next_batches(batches: &std::sync::mpsc::Receiver<Batch>) -> Option<Batch> {
   let mut merged = batches.recv().ok()?;
   for batch in batches.try_iter() {
@@ -406,8 +353,6 @@ pub(crate) fn next_batches(batches: &std::sync::mpsc::Receiver<Batch>) -> Option
   Some(merged)
 }
 
-// The folders the window watches for itself: the registry's, so a newly registered project joins, and its executable's,
-// so a new build replaces it.
 pub(crate) fn window_folders() -> Vec<PathBuf> {
   let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
   let executable = env::current_exe().ok();
@@ -475,7 +420,6 @@ mod tests {
     assert_eq!(tools, expected.iter().collect::<Vec<_>>());
   }
 
-  // A fresh folder under the system temp folder, removed when dropped.
   struct Scratch(PathBuf);
 
   impl Scratch {
@@ -495,7 +439,6 @@ mod tests {
 
   const PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
 
-  // Waits until a batch names `project`, so batches from earlier changes are passed over.
   fn heard_project(watcher: &mut Watcher, project: &Path) -> bool {
     (0..5).any(|_| watcher.wait(PATIENCE).iter().any(|found| found == project))
   }

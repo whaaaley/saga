@@ -1,7 +1,6 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-// Listed weakest first, since a poll plays only its strongest cue, so two sounds never overlap.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
 pub(crate) enum Ding {
   Step,
@@ -14,20 +13,16 @@ pub(crate) fn ding_command() -> Vec<String> {
   vec![String::from("paplay")]
 }
 
-// The player the `window.toml` under the config folders names, and its warning naming that file, as `play` runs them.
 pub(crate) fn configured_player(config_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> (Vec<String>, Option<String>) {
   let Some(path) = crate::layout::layout_path(config_home, home) else { return (ding_command(), None) };
   let (player, warning) = sound_player(std::fs::read_to_string(&path));
   (player, warning.map(|_| malformed(&path.display().to_string())))
 }
 
-// The warning for a malformed `sound_command` in the file `file` names.
 fn malformed(file: &str) -> String {
   format!("warning: sound_command in {} is not a list of nonempty strings; sounds play through paplay", file)
 }
 
-// The player `window.toml` names, and a warning when its `sound_command` is malformed; a file that is missing, unreadable
-// or not TOML, or that sets no `sound_command`, plays through paplay with no warning.
 pub(crate) fn sound_player(read: std::io::Result<String>) -> (Vec<String>, Option<String>) {
   let Ok(text) = read else { return (ding_command(), None) };
   let Ok(table) = toml::from_str::<toml::Table>(&text) else { return (ding_command(), None) };
@@ -48,10 +43,8 @@ pub(crate) fn sound(ding: Ding) -> &'static [u8] {
   }
 }
 
-// Runs `player` with the ding's sound on its standard input, returning how it exited.
 pub(crate) fn played_through(player: &[String], ding: Ding) -> std::io::Result<std::process::ExitStatus> {
   let mut child = Command::new(&player[0]).args(&player[1..]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-  // A player that exits without reading fails the write, which is ignored, so the child is reaped either way.
   if let Some(mut input) = child.stdin.take() {
     let _ = input.write_all(sound(ding));
   }

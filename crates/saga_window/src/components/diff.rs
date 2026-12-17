@@ -1,25 +1,16 @@
-// The diff component's logic that needs no display: finding each unified diff among an agent's lines and reading it into
-// hunk headers and signed rows, and the colors each row is drawn in. Every place the window shows a diff draws from these.
-
-// What a stretch of the agent's lines is: prose drawn as it was printed, or a diff drawn as one block.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
   Prose(Vec<String>),
   Diff(Vec<Row>),
 }
 
-// One row of a diff block.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
-  // A hunk header, `@@ -<old>[,<count>] +<new>[,<count>] @@` and any text after it, as printed.
   Hunk(String),
-  // A line under a hunk header, its sign taken off its text, and its code's colored spans, none when its language is unknown.
   Line(Kind, String, Option<Vec<super::highlight::Span>>),
-  // A `\ No newline at end of file` line, as printed, drawn with no sign.
   NoNewline(String),
 }
 
-// Which side of a hunk a line belongs to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
   Added,
@@ -27,12 +18,10 @@ pub enum Kind {
   Context,
 }
 
-// The added and removed colors, and the alpha of their rows' tint, 8 percent of 255.
 pub const ADDED: u32 = 0x3dd68c;
 pub const REMOVED: u32 = 0xf2555a;
 const TINT_ALPHA: u32 = 0x14;
 
-// The agent's lines split into prose and diffs, in order.
 pub fn split(lines: &[String], project: &std::path::Path) -> Vec<Piece> {
   let mut pieces = Vec::new();
   let mut prose: Vec<String> = Vec::new();
@@ -60,7 +49,6 @@ pub fn split(lines: &[String], project: &std::path::Path) -> Vec<Piece> {
   pieces
 }
 
-// Where the hunks start after the file headers opening at `at`, none when no file header opens there.
 fn headers_end(lines: &[String], at: usize) -> Option<usize> {
   let line = &lines[at];
   if line.starts_with("diff --git ") {
@@ -74,7 +62,6 @@ fn headers_end(lines: &[String], at: usize) -> Option<usize> {
   (line.starts_with("--- ") && follows).then_some(at + 2)
 }
 
-// Whether a line after `diff --git ` is one of git's own file headers, the only lines skipped before the hunks.
 fn metadata(line: &str) -> bool {
   const PREFIXES: [&str; 14] = [
     "index ",
@@ -95,7 +82,6 @@ fn metadata(line: &str) -> bool {
   PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
 
-// The old and new counts of a hunk header, none when the line is not one.
 pub fn header(line: &str) -> Option<(usize, usize)> {
   let rest = line.strip_prefix("@@ -")?;
   let (ranges, _) = rest.split_once(" @@")?;
@@ -113,8 +99,6 @@ fn count(range: &str) -> Option<usize> {
   }
 }
 
-// The rows of the hunks starting at `at` and the line after them, none when no hunk header parses there.
-// `highlighted` holds each line's code spans, as `log_spans` reads them, in step with `lines`.
 fn hunks(lines: &[String], at: usize, highlighted: &[Option<Vec<super::highlight::Span>>]) -> Option<(Vec<Row>, usize)> {
   let mut rows = Vec::new();
   let mut at = at;
@@ -148,7 +132,6 @@ fn hunks(lines: &[String], at: usize, highlighted: &[Option<Vec<super::highlight
   (!rows.is_empty()).then_some((rows, at))
 }
 
-// The text color of a line of this kind, as `0xRRGGBB`, a context line's left to the caller's muted color.
 pub fn color(kind: Kind) -> u32 {
   match kind {
     Kind::Added => ADDED,
@@ -157,7 +140,6 @@ pub fn color(kind: Kind) -> u32 {
   }
 }
 
-// The background of a row of this kind, as `0xRRGGBBAA`, none for a context line.
 pub fn tint(kind: Kind) -> Option<u32> {
   match kind {
     Kind::Context => None,

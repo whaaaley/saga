@@ -2,7 +2,6 @@ use crate::format::saga::{Entry, Saga};
 use crate::state::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State};
 use crate::trust::pin;
 
-// A rejected review's reason as findings: one per line starting `<k>. `, counting up from 1, or the whole reason as one.
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
   let lines: Vec<String> = reason.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect();
   let mut starts = Vec::new();
@@ -18,7 +17,6 @@ pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
       declined: None,
     }];
   }
-  // Each finding runs to the next numbered line, its own lines joined, so every finding stays one line.
   let ends = starts.iter().skip(1).copied().chain(std::iter::once(lines.len()));
   starts
     .iter()
@@ -36,7 +34,6 @@ pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
     .collect()
 }
 
-// Saves the active chapter's round count once it took more than one round, before the chapter unlocks.
 pub(crate) fn record_rounds(state: State) -> State {
   if state.rejected() == 0 {
     return state;
@@ -50,7 +47,6 @@ pub(crate) fn record_rounds(state: State) -> State {
   State { rounds, ..state }
 }
 
-// Moves the live findings into the kept rounds under the active chapter, numbered by the round that found them.
 pub(crate) fn keep_findings(state: State) -> State {
   if state.findings().is_empty() {
     return state;
@@ -67,14 +63,11 @@ pub(crate) fn keep_findings(state: State) -> State {
   next
 }
 
-// Every attempt a state carries: each active entry's, then the detached ones.
 pub(crate) fn all_attempts(state: &State) -> Vec<Attempt> {
   let carried = state.running().clone();
   carried.into_iter().chain(state.detached.iter().cloned()).collect()
 }
 
-// The state with the attempt `hash` names moved to `gate` and run by `runner`, as a build turning to its check, or none
-// once no attempt holds it.
 pub(crate) fn with_phase(mut state: State, hash: &str, gate: Gate, runner: Option<Identity>) -> Option<State> {
   let found = state.active.as_mut().and_then(|active| active.running.as_mut()).filter(|attempt| attempt.hash == hash)?;
   found.gate = gate;
@@ -83,7 +76,6 @@ pub(crate) fn with_phase(mut state: State, hash: &str, gate: Gate, runner: Optio
   Some(state)
 }
 
-// Changes the attempt whose key hashes to `hash`, or gives None when no attempt carries it.
 pub(crate) fn with_attempt(mut state: State, hash: &str, change: impl FnOnce(&mut Attempt)) -> Option<State> {
   let carried = state.active.as_mut().and_then(|active| active.running.as_mut());
   change(carried.into_iter().chain(state.detached.iter_mut()).find(|attempt| attempt.hash == hash)?);
@@ -102,7 +94,6 @@ pub(crate) fn without(held: &[Held], target: usize) -> Vec<Held> {
   held.iter().enumerate().filter(|(index, _)| *index != target).map(|(_, each)| each.clone()).collect()
 }
 
-// Each held chapter's place among the spliced chapters, in order.
 pub(crate) fn held_places(saga: &Saga, state: &State) -> Vec<(usize, Held)> {
   let mut places: Vec<(usize, Held)> = state.held.iter().map(|held| (held_index(saga, held), held.clone())).collect();
   places.sort_by_key(|(index, _)| *index);
@@ -129,8 +120,6 @@ pub(crate) fn is_zero(count: &usize) -> bool {
   *count == 0
 }
 
-// A chapter's place among the spliced chapters from its entry's id and its place in that entry.
-// The entry and place in it of the chapter at `index`, which stay the chapter's own as chapters are added or moved.
 pub(crate) fn place_of(saga: &Saga, index: usize) -> Option<(String, usize)> {
   let entry = saga.entries.iter().find(|entry| entry.first <= index && index < entry.first + entry.count)?;
   Some((entry.id.clone(), index - entry.first))
@@ -140,13 +129,10 @@ pub(crate) fn index_of(saga: &Saga, id: &str, inner: usize) -> Option<usize> {
   saga.entries.iter().find(|entry| entry.id == id).map(|entry| entry.first + inner)
 }
 
-// Works out the active chapters of a stored state against a saga, as `load` does.
 pub(crate) fn settle(saga: &Saga, stored: State) -> anyhow::Result<State> {
   settle_for(saga, stored, None)
 }
 
-// Settles as `settle` does, except that an outcome for the entry `deciding` overlooks edits to other active entries'
-// work, which stay unaccepted in the state for the next command to refuse.
 pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> anyhow::Result<State> {
   let list: Vec<Active> = stored.active.iter().cloned().collect();
   if let Some(problem) = list.iter().find_map(|active| missing_active(saga, &stored, active)) {
@@ -156,7 +142,6 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return Err(anyhow::Error::msg(problem));
   }
 
-  // Each worked-past entry still holds the chapters that passed, or reopens for chapters appended to it.
   for (position, passed) in stored.passed.iter().enumerate() {
     match passed_break(saga, &stored, passed) {
       Passing::Kept => continue,
@@ -182,7 +167,6 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return Ok(stored);
   }
   let Some(first) = list.into_iter().next() else {
-    // With no entry active, the earliest met one opens, as when a hold an entry waited on passes or an entry is added.
     let state = match next_met(saga, &stored).filter(|_| stored.held.is_empty()) {
       Some(entry) => place(saga, stored, entry, 0),
       None => finish(stored),
@@ -192,8 +176,6 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
   Ok(State { active: Some(first), ..stored })
 }
 
-// Every refusal `settle` would give for the file as it stands, one per broken entry rather than the first alone, so
-// `saga lint` names each break a hand edit made, through the same checks every command runs.
 pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
   let list: Vec<Active> = stored.active.iter().cloned().collect();
   let mut found: Vec<String> = list.iter().filter_map(|active| missing_active(saga, stored, active)).collect();
@@ -211,7 +193,6 @@ pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
   found
 }
 
-// How a worked-past entry stands against the file: as it passed, edited, or grown by chapters appended to it.
 enum Passing {
   Kept,
   Changed(String),
@@ -223,7 +204,6 @@ fn missing_active(saga: &Saga, stored: &State, active: &Active) -> Option<String
   gone.then(|| format!("{} no longer holds the active entry {}; restore it", stored.saga, active.entry))
 }
 
-// A held chapter stands in an entry worked past, or in an active or paused entry before its next chapter.
 fn held_break(saga: &Saga, stored: &State, held: &Held) -> Option<String> {
   let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
     return Some(format!("{} no longer holds the held entry {}; restore it", stored.saga, held.id));
@@ -259,10 +239,7 @@ fn dropped_need(saga: &Saga, stored: &State, place: usize) -> Option<String> {
 fn open_break(saga: &Saga, stored: &State, place: usize) -> Option<String> {
   let entry = &saga.entries[place];
   let open = is_worked_past(stored, &entry.id) || is_active(stored, &entry.id);
-  // Written needs cannot hide untouched work inserted before an entry already opened. Entries already being
-  // worked, or set aside for the user, keep the parallel and held-work scheduling they opened under.
   if open && entry.written && !entry.needs.is_empty() {
-    // An earlier entry is untouched when nothing worked, opened, paused or dropped it, checked in that order.
     let untouched = |id: &str| {
       let started = is_worked_past(stored, id) || is_active(stored, id);
       let set_aside = || is_paused(stored, id) || is_dropped(stored, id);
@@ -279,7 +256,6 @@ fn open_break(saga: &Saga, stored: &State, place: usize) -> Option<String> {
     }
   }
   let problem = unmet(saga, stored, place).filter(|_| open)?;
-  // An implicit need is only the file's order, so a passed entry put after unfinished work is a reorder to undo.
   let reordered = !entry.written && is_worked_past(stored, &entry.id);
   let unfinished = entry.needs.iter().filter_map(|need| kept_need(saga, stored, need)).find(|need| !is_worked_past(stored, need));
   if let Some(after) = unfinished.filter(|_| reordered) {
@@ -298,8 +274,6 @@ fn active_break(saga: &Saga, stored: &State, active: &Active) -> Option<String> 
   changed.then(|| format!("the active entry {} changed at or before its active step in {}; restore it", active.entry, stored.saga))
 }
 
-// Reopens the worked-past entry at `position` for the chapters appended to it, unless an entry that cannot start over
-// needs it; an active entry needing it only as the entry before it is displaced and starts over when reached.
 pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize, deciding: Option<&str>) -> anyhow::Result<State> {
   let passed = &stored.passed[position];
   let id = &passed.id;
@@ -321,7 +295,6 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
     }
   }
   let reopened = fresh_active(saga, entry, passed.pins.len());
-  // The reopened entry takes the displaced one's place, or else waits behind the active one until it is worked past.
   let held_elsewhere = stored.held.iter().any(|held| !is_displaced(&held.id));
   let primary_gone = (stored.entry().as_ref().is_some_and(is_displaced) || stored.entry().is_none()) && !held_elsewhere;
   let mut paused: Vec<Active> = stored.paused.iter().filter(|active| !is_displaced(&active.entry)).cloned().collect();
@@ -344,7 +317,6 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
   settle_for(saga, reopened_state, deciding)
 }
 
-// Makes the chapter at `inner` within the entry active.
 pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> State {
   let id = &saga.entries[entry].id;
   let mut began = state.began.clone();
@@ -355,7 +327,6 @@ pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> St
   State {
     began,
     active: Some(fresh_active(saga, entry, inner)),
-    // A newly placed chapter is new work, so it never inherits the checkpoint of the chapter before it.
     checkpoint: None,
     ..state
   }
@@ -372,7 +343,6 @@ pub(crate) fn passed_entry(saga: &Saga, entry: usize) -> Passed {
   }
 }
 
-// The state with no failures, rejections, fix step or findings carried over from the chapter it leaves.
 pub(crate) fn cleared(mut state: State) -> State {
   for active in state.active.iter_mut() {
     active.failures = 0;
@@ -383,7 +353,6 @@ pub(crate) fn cleared(mut state: State) -> State {
   state
 }
 
-// Unlocks the chapter after the active one, clearing the failure count, the round and any fix step, so none carries over.
 pub(crate) fn step(saga: &Saga, state: State) -> State {
   let entry = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
   let inner = state.inner().unwrap_or_default() + 1;
@@ -395,7 +364,6 @@ pub(crate) fn step(saga: &Saga, state: State) -> State {
   open_next(saga, State { passed, ..cleared })
 }
 
-// The state with the first listed entry as its one active entry, or none once the list is empty.
 pub(crate) fn with_active(state: State, list: Vec<Active>) -> State {
   State { active: list.into_iter().next(), ..state }
 }
@@ -408,19 +376,15 @@ pub(crate) fn is_paused(state: &State, id: &str) -> bool {
   state.paused.iter().any(|paused| paused.entry == id)
 }
 
-// Sets an active entry's next step aside behind its held user step, so the chapter waits on the user's sign-off.
 pub(crate) fn pause(saga: &Saga, mut state: State, active: Active) -> State {
   state.paused.push(active);
   open_next(saga, State { active: None, ..state })
 }
 
-// Opens the step set aside behind the held step `id` passed at `inner`, if one waits on it, as the step worked on when
-// no other is.
 pub(crate) fn resume(state: State, id: &str, inner: usize) -> State {
   let Some(place) = state.paused.iter().position(|paused| paused.entry == id && paused.inner == inner + 1) else {
     return state;
   };
-  // With another entry active, the resumed step waits behind it, ready, until that entry is worked past.
   if state.active.is_some() {
     return state;
   }
@@ -433,7 +397,6 @@ pub(crate) fn is_dropped(state: &State, id: &str) -> bool {
   state.dropped.iter().any(|dropped| dropped.id == id)
 }
 
-// The need an entry's implicit need on `need` stands for: the nearest entry before it the user did not drop.
 fn kept_need(saga: &Saga, state: &State, need: &str) -> Option<String> {
   let place = saga.entries.iter().position(|found| found.id == need)?;
   saga.entries[..=place].iter().rev().map(|found| found.id.clone()).find(|id| !is_dropped(state, id))
@@ -443,8 +406,6 @@ pub(crate) fn is_active(state: &State, id: &str) -> bool {
   state.active.as_ref().is_some_and(|active| active.entry == id)
 }
 
-// Why an entry's need is not met, naming the first such need, or none once every need is: a written need once its
-// entry is worked past holding nothing for the user, the entry before it once that entry is worked past.
 pub(crate) fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> {
   let found = &saga.entries[entry];
   for written in &found.needs {
@@ -466,7 +427,6 @@ pub(crate) fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> 
   None
 }
 
-// Each entry's held chapters it waits on, by a written need or through a need itself waiting, in chapter order.
 pub(crate) fn waiting(saga: &Saga, state: &State) -> Vec<Vec<usize>> {
   let held = held_places(saga, state);
   let mut waits: Vec<Vec<usize>> = Vec::new();
@@ -488,7 +448,6 @@ pub(crate) fn waiting(saga: &Saga, state: &State) -> Vec<Vec<usize>> {
   waits
 }
 
-// The earliest entry neither worked past nor active whose needs are all met.
 pub(crate) fn next_met(saga: &Saga, state: &State) -> Option<usize> {
   (0..saga.entries.len()).find(|&entry| {
     let id = &saga.entries[entry].id;
@@ -496,15 +455,12 @@ pub(crate) fn next_met(saga: &Saga, state: &State) -> Option<usize> {
   })
 }
 
-// Once the active entry is worked past, makes the earliest met entry active, or else leaves none active.
 pub(crate) fn open_next(saga: &Saga, state: State) -> State {
   let mut cleared = cleared(state);
   cleared.active.iter_mut().for_each(|active| active.running = None);
   open_earliest(saga, &cleared).unwrap_or_else(|| finish(cleared))
 }
 
-// Makes active the earliest entry in file order that may go on: a paused entry no hold stops any longer, whose hold
-// passed or that reopened for appended steps while another entry was active, or an untouched entry whose needs are met.
 fn open_earliest(saga: &Saga, state: &State) -> Option<State> {
   if !state.held.is_empty() {
     return None;
@@ -526,7 +482,6 @@ fn open_earliest(saga: &Saga, state: &State) -> Option<State> {
   }
 }
 
-// Makes the earliest met entry active once nothing is, as when the last hold a blocked entry waited on passes.
 pub(crate) fn wake(saga: &Saga, state: State) -> State {
   if state.active.is_some() {
     return state;
@@ -552,12 +507,10 @@ pub(crate) fn in_file_order(saga: &Saga, mut list: Vec<Active>) -> Vec<Active> {
   list
 }
 
-// Whether an entry neither worked past nor active waits on a hold.
 pub(crate) fn is_blocked(state: &State, entry: &Entry, waits: &[usize]) -> bool {
   !waits.is_empty() && !is_worked_past(state, &entry.id) && !is_active(state, &entry.id)
 }
 
-// ` (needs <m>, <k>)` naming the held chapters an entry waits on.
 pub(crate) fn needs_suffix(waits: &[usize]) -> String {
   let listed: Vec<String> = waits.iter().map(|index| (index + 1).to_string()).collect();
   format!(" (needs {})", listed.join(", "))

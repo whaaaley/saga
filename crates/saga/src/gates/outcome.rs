@@ -9,7 +9,6 @@ use crate::state::{history, runners, store};
 use crate::trust::stale::{self, Failure, Stale};
 use crate::trust::{pin, request};
 
-// The answer an opener presents with a gate's key.
 pub(crate) enum Answer {
   Approve,
   Reject(String),
@@ -17,17 +16,13 @@ pub(crate) enum Answer {
   SendBack,
 }
 
-// What presenting a key did: applied an outcome, replayed one a receipt kept, or consumed a held check's user key and
-// started its retry, whose own key the caller presents once the check returns.
 pub(crate) enum Unlocked {
   Applied { name: String, receipt: Receipt },
   Replayed { name: String, receipt: Receipt },
   Retry { name: String, id: String, launched: Launched, check: Check },
-  // A listed reviewer's answer, recorded on its ballot for the combined outcome to settle.
   Recorded,
 }
 
-// The chapter or fix step an attempt decides, and the work fingerprint it was issued for.
 pub(crate) struct Target {
   pub(crate) entry: String,
   pub(crate) inner: usize,
@@ -36,8 +31,6 @@ pub(crate) struct Target {
   pub(crate) whole: String,
 }
 
-// Starts the check's runner blocked, then writes the attempt that owns it in one state write, returning the
-// attempt's key, which only the caller holds.
 pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>, quiet: bool) -> anyhow::Result<(String, Launched, State)> {
   let state = store::with_checkpoint(name, state)?;
   let checkpoint = state.checkpoint.clone().unwrap_or_default();
@@ -60,8 +53,6 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
     fixing: target.fixing,
     work: target.work,
     whole: target.whole,
-    // The fingerprint the user approved, never a fresh read, so a config changed after the caller's check cancels the
-    // attempt at its outcome rather than being recorded as approved.
     config: state.config.clone(),
     started: process::now_millis(),
     supervisor: process::own_identity()?,
@@ -87,7 +78,6 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
   Ok((id, launched, written))
 }
 
-// Applies an answer to the running attempt, or cancels it when the work it was issued for changed meanwhile.
 pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer) -> anyhow::Result<Receipt> {
   let mut hashes = vec![attempt.hash.clone()];
   hashes.extend(attempt.consumed.clone());
@@ -105,13 +95,10 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
   let (Ok(saga), true) = (read, unchanged) else {
     return cancel(name, cleared, &attempt, hashes);
   };
-  // A file failing the needs refusal decides nothing, as an edit to the attempt's own work does not.
   let deciding = Some(attempt.entry.as_str());
   let Ok(settled) = progress::settle_for(&saga, cleared.clone(), deciding) else {
     return cancel(name, cleared, &attempt, hashes);
   };
-  // Appended chapters can displace the entry an attempt decides, which then decides nothing.
-  // A retry stands while its hold does, and a check or review while its entry is active; displacement ends either.
   let standing_active = match attempt.gate {
     Gate::Retry => settled.held.iter().any(|held| held.id == attempt.entry && held.inner == attempt.inner),
     Gate::Check | Gate::Build | Gate::Review => progress::is_active(&settled, &attempt.entry),
@@ -155,8 +142,6 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
   Ok(receipt)
 }
 
-// An attempt whose work changed while it ran counts nothing; a review's chapter starts over on its new wording, and a
-// held check's retry keeps its hold under a fresh key.
 pub(crate) fn cancel(name: &str, cleared: State, attempt: &Attempt, hashes: Vec<String>) -> anyhow::Result<Receipt> {
   let reason = format!("{} changed during the {}", cleared.saga, gate_word(attempt.gate));
   cancel_because(name, cleared, attempt, hashes, reason)
@@ -196,11 +181,8 @@ pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hash
   Ok(receipt)
 }
 
-// The state an outcome leaves, its printed outcome, its history events, the unlock's and the waiter's exit codes, and
-// whether a hold it made has no published key.
 pub(crate) type Applied = (State, String, Vec<String>, i32, i32, bool);
 
-// A held check's retry: a pass passes the held chapter, and anything else keeps the hold under a fresh key, counting nothing.
 pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Attempt, answer: Answer) -> anyhow::Result<Applied> {
   let Some(place) = state.held.iter().position(|held| held.id == attempt.entry && held.inner == attempt.inner) else {
     return Err(anyhow::Error::msg("the held step this retry checks is no longer held"));
@@ -217,12 +199,9 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
   }
 }
 
-// A user key presented for a held chapter: approve passes it, or for a held check starts a fresh check attempt in the
-// same write that consumes the key, and reject keeps the hold with the user's reason under a fresh key.
 pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer) -> Result<Unlocked, Failure> {
   let saga = include::read_saga(&stored.saga)?;
   let state = progress::settle(&saga, stored)?;
-  // Settling can displace an earlier hold, so the hold is found again by its key rather than by its old place.
   let Some(place) = state.held.iter().position(|held| held.key == hash) else {
     return Err(stale::stale(Stale::Replaced, String::from("no gate waits on that key")));
   };
@@ -230,15 +209,11 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
   let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
     return Err(Failure::from(format!("{} no longer holds the held entry {}; restore it", state.saga, held.id)));
   };
-  // An edit to any step this pin spans already exits 2 at every command as a passed step's change, so this check
-  // catches only a key pressed from before the user accepted such a change, which re-keyed every held step.
   if pin::fingerprint(&saga, entry, held.inner + 1) != held.work {
     return Err(stale::stale(Stale::Replaced, format!("step {} changed since its key was issued; run saga accept", progress::held_index(&saga, &held) + 1)));
   }
   let index = progress::held_index(&saga, &held);
   let number = state.attempts + 1;
-  // A held command check's request can offer Reject, which sends it back as Send back does, so no rejected check holds
-  // again and refiles its request.
   let command_check = !saga.chapter[index].by_user && !matches!(saga.chapter[index].check, Check::Verdict {});
   let answer = match answer {
     Answer::Reject(_) if command_check => Answer::SendBack,
@@ -247,13 +222,10 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
   let (state, outcome, events, code, keyless) = match answer {
     Answer::Escalate(_) => return Err(Failure::from("a held step takes approve or reject")),
     Answer::SendBack if saga.chapter[index].by_user => return Err(Failure::from("a held user step takes approve or reject")),
-    // Sending a held check back reopens it to the agent with a fresh count, its key retired with the hold.
     Answer::SendBack => {
       request::retire_slot(name, &keys::held_slot(&held));
       let rest = progress::without(&state.held, place);
-      // A hold counts its entry worked past so later work goes on, so reopening it takes that record back.
       let passed = state.passed.iter().filter(|record| record.id != held.id).cloned().collect();
-      // No entry is active while a step is held, so the sent-back step becomes the one active entry.
       let reopened = State {
         held: rest,
         passed,
@@ -313,7 +285,6 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
   Ok(Unlocked::Applied { name: String::from(name), receipt })
 }
 
-// Removes a receipt its waiter read, matching its attempt number and every key it consumed.
 pub(crate) fn acknowledge(name: &str, receipt: &Receipt) -> anyhow::Result<()> {
   let state = store::read_state(name)?;
   let receipts: Vec<Receipt> = state.receipts.iter().filter(|kept| kept.number != receipt.number || kept.hashes != receipt.hashes).cloned().collect();
@@ -332,7 +303,6 @@ pub(crate) fn gate_word(gate: Gate) -> &'static str {
   }
 }
 
-// Refuses work on a run the user has not begun, since no step of it is active yet.
 pub(crate) fn refuse_waiting(name: &str, state: &State) -> anyhow::Result<()> {
   if state.waiting {
     return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
@@ -340,7 +310,6 @@ pub(crate) fn refuse_waiting(name: &str, state: &State) -> anyhow::Result<()> {
   Ok(())
 }
 
-// Refuses a write to the active chapter a state works on while its check or review runs, naming it.
 pub(crate) fn refuse_running(state: &State) -> anyhow::Result<()> {
   match &state.running() {
     Some(attempt) => Err(anyhow::Error::msg(running_message(state, attempt, ""))),
@@ -348,7 +317,6 @@ pub(crate) fn refuse_running(state: &State) -> anyhow::Result<()> {
   }
 }
 
-// Refuses a write to the whole saga while any check or review of it runs, naming the saga.
 pub(crate) fn refuse_any(state: &State) -> anyhow::Result<()> {
   match progress::all_attempts(state).first() {
     Some(attempt) => Err(anyhow::Error::msg(running_message(state, attempt, &format!(" of {}", state.saga)))),
@@ -361,8 +329,6 @@ pub(crate) fn running_message(state: &State, attempt: &Attempt, of: &str) -> Str
   format!("a {} of step {}{} is running; wait for it to finish", gate_word(attempt.gate), index + 1, of)
 }
 
-// Rejects an attempt whose supervising saga is gone, stopping its runner first, so a crashed check or review never
-// leaves the saga locked; a live one is left alone.
 pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<State> {
   let mut state = stored;
   for attempt in progress::all_attempts(&state) {
@@ -380,18 +346,15 @@ pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<State> {
   Ok(state)
 }
 
-// The upkeep every command taking the lock runs first, for every started saga.
 pub(crate) fn maintain() {
   drop::finish_drops();
   let Ok(names) = store::started() else { return };
   for name in names {
     let read = store::read_state(&name);
-    // A complete saga whose file is gone holds no step or request left to keep, as saga list leaves it out.
     if let Ok(stored) = &read
       && stored.complete()
       && !std::path::Path::new(&stored.saga).exists()
     {
-      // The command that caused these events already warned that it could not append them.
       let _ = history::append_events(&name, stored);
       continue;
     }
@@ -399,7 +362,6 @@ pub(crate) fn maintain() {
       warn::warn(format!("{:#}", problem));
     }
     let Ok(stored) = read else { continue };
-    // The command that caused these events already warned that it could not append them.
     let _ = history::append_events(&name, &stored);
     match recover(&name, stored) {
       Ok(recovered) => {

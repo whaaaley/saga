@@ -1,6 +1,3 @@
-// The issues sidebar at the window's left, its full height, showing the shown project's backlog: a top bar level with
-// the tab bar, the in-progress issues under ACTIVE and the open ones under NEXT, each with its dependencies under it.
-
 use crate::animation;
 use crate::icons::{CHECKED_PATH, LOCK_PATH, SPINNER_PATH, UNCHECKED_PATH};
 use crate::issues;
@@ -12,19 +9,14 @@ pub(crate) const ISSUES_SIDEBAR_WIDTH: f32 = 380.;
 
 const SMALL_SIZE: f32 = 11.;
 const META_SIZE: f32 = 12.;
-// How far each level of dependencies sits in from the one above it.
 const DEP_INDENT: f32 = 24.;
 
 pub struct IssuesInput<'a> {
   pub issues: &'a [Issue],
-  // The shown project, which a path link must resolve inside.
   pub project: &'a std::path::Path,
-  // The first line of stderr from a read that failed, shown above the backlog last read.
   pub failure: Option<&'a str>,
 }
 
-// An issue's state icon at `size`: a turning spinner in progress, a check once closed, a lock while waiting on an issue
-// not closed, and an open circle otherwise.
 fn state_icon(issue: Option<&Issue>, all: &[Issue], size: f32) -> AnyElement {
   let (path, color) = match issue {
     Some(issue) if issue.status == IssueStatus::InProgress => (SPINNER_PATH, BLUE),
@@ -39,7 +31,6 @@ fn state_icon(issue: Option<&Issue>, all: &[Issue], size: f32) -> AnyElement {
   icon.into_any_element()
 }
 
-// The id, `P<n>` and labels, joined by ` / `.
 fn meta(issue: &Issue) -> String {
   let mut parts = vec![issue.id.clone()];
   if let Some(priority) = issue.priority {
@@ -82,7 +73,6 @@ fn issue_row(index: usize, issue: &Issue, all: &[Issue], project: &std::path::Pa
   let mut row = div().id(("issue", index)).flex().items_start().gap_3().px(px(EDGE)).py_2().child(icon).child(text);
   if let Some(link) = issue.link.as_deref().and_then(|link| issues::openable(link, project)) {
     row = row.cursor_pointer().on_click(move |_, _, _| {
-      // The link passes to xdg-open as one argument, never through a shell.
       let _ = std::process::Command::new("xdg-open").arg(&link).spawn();
     });
   }

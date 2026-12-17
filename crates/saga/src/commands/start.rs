@@ -27,7 +27,6 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   if replacing && let Ok(old) = store::read_state(&name) {
     outcome::refuse_any(&old)?;
   }
-  // A changed or broken state is the user's to discard, so starting again files its drop rather than going around it.
   if replacing && let Err(refusal) = accept::authorize_discard(&name) {
     drop::request_drop(&name, "changed outside saga")?;
     return Err(refusal);
@@ -39,7 +38,6 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     if old.saga != path {
       return Err(anyhow::anyhow!("{} was started from {}; drop it or start with --force", name, old.saga));
     }
-    // A saga whose file is gone or broken since can no longer reopen it, so its saved flags decide.
     let unfinished = match store::load(&name) {
       Ok((_, loaded)) => progress::lifecycle(&loaded) != Lifecycle::Complete,
       Err(_) => progress::lifecycle(&old) != Lifecycle::Complete,
@@ -59,7 +57,6 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     ..State::default()
   };
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(anyhow::Error::from)?;
-  // The old run's keys open nothing now, so its key files go before the new run's holds publish theirs.
   if replacing {
     runners::stop_runners(&name);
     keys::retire_keys(&name);
@@ -67,15 +64,12 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     keys::retire_drop_key(&name);
     keys::retire_begin_key(&name);
   }
-  // A new run starts its reviewer on a fresh session.
   if let Some(session) = review::session_folder(&name) {
     let _ = fs::remove_dir_all(session);
   }
   let _ = fs::remove_dir_all(Path::new(".saga/build").join(&name));
   crate::state::agents::remove(&name);
-  // A new run supersedes any kept run's restore request, which could no longer restore over it.
   keys::retire_restore_key(&name);
-  // The begin key goes out before the state naming the run, so a waiting run always has a key the user can press.
   let keyed = keys::refresh_begin_key(&name, &saga, &fresh);
   if replacing {
     history::record(&[format!("Saga restarted: {}", name)]);
@@ -92,7 +86,6 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   Ok(0)
 }
 
-// The user's Begin: makes a waiting run's first step active, recording the saga as the key was shown it.
 pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
   let _lock = store::lock()?;
   store::check_started(name)?;
@@ -102,7 +95,6 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
     return Err(stale::stale(Stale::Replaced, format!("{} has already begun", name)));
   }
   let saga = include::read_saga(&stored.saga)?;
-  // One read of the tools config is both what the key is checked against and what the begun run records.
   let config = review::config_fingerprint();
   keys::take_begin_key(name, hash, &keys::begin_binding(name, &saga, &stored, &config))?;
   let begun = State {
@@ -112,7 +104,6 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
     auto_accept: crate::features::auto_accept_always(),
     ..stored
   };
-  // A saga opening on a user gate holds it in the one write that begins the run.
   let (state, held_steps, published) = keys::hold_user_gates(name, &saga, progress::open_next(&saga, begun));
   if !held_steps.is_empty() {
     history::record(&keys::held_events(&held_steps));
@@ -132,7 +123,6 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
   Ok(0)
 }
 
-// A path as the shell reads it back: bare when it holds only safe characters, else single-quoted with each `'` escaped.
 fn shell_word(text: &str) -> String {
   let safe = !text.is_empty() && text.chars().all(|letter| letter.is_ascii_alphanumeric() || "/._-".contains(letter));
   if safe {

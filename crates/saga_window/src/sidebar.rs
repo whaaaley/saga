@@ -1,11 +1,9 @@
 use std::collections::HashMap;
 
-// The agent output sidebar's switch: whether a project turned it off, as its `--agent-output` read reports.
 pub(crate) fn turned_off(printed: &str) -> bool {
   printed == "sidebar off\n"
 }
 
-// The `--agent-output` read of a saga: the run in progress, or the kept runs of the step the user selected.
 pub(crate) fn agent_command(saga: &str, selected: Option<usize>) -> Vec<String> {
   let mut command = vec![String::from("status"), String::from("--saga"), String::from(saga), String::from("--agent-output")];
   if let Some(step) = selected {
@@ -14,8 +12,6 @@ pub(crate) fn agent_command(saga: &str, selected: Option<usize>) -> Vec<String> 
   command
 }
 
-// The selection a click on step `clicked` leaves: an earlier step that ran an agent or check is selected, and the active
-// step's row or the selected row clicked again clears the selection.
 pub(crate) fn selection_after_click(selected: Option<usize>, clicked: usize, active: Option<usize>, ran: bool) -> Option<usize> {
   if active == Some(clicked) || selected == Some(clicked) {
     return None;
@@ -23,28 +19,22 @@ pub(crate) fn selection_after_click(selected: Option<usize>, clicked: usize, act
   if ran { Some(clicked) } else { selected }
 }
 
-// The tabs whose selection turning raw mode on clears, every tab with one, so the run output raw mode shows, and the
-// sidebar's, are each tab's live run, and each of them reads its live run again; turning it off clears none.
 pub(crate) fn cleared_by_raw<T: Clone>(selected: &HashMap<T, usize>, raw: bool) -> Vec<T> {
   if raw { selected.keys().cloned().collect() } else { Vec::new() }
 }
 
-// Whether a read made for `read` still shows, the tab's selection now being `selected`.
 pub(crate) fn read_applies(read: Option<usize>, selected: Option<usize>) -> bool {
   read == selected
 }
 
-// The selection a refreshed list keeps: the selected step while the list still holds it, none once it is gone.
 pub(crate) fn kept_selection(selected: Option<usize>, steps: &[usize]) -> Option<usize> {
   selected.filter(|step| steps.contains(step))
 }
 
-// The muted line a selected step with no kept run shows.
 pub(crate) fn no_kept_run(step: usize) -> String {
   format!("No run kept for step {}: it ran before saga kept each step's run.", step)
 }
 
-// The earlier steps of the chapter holding `active` whose runs the sidebar draws above the run in progress, oldest first.
 pub(crate) fn past_steps(chapters: &[crate::parse::ChapterLine], active: usize) -> Vec<usize> {
   let mut found = Vec::new();
   for line in chapters {
@@ -61,7 +51,6 @@ pub(crate) fn past_steps(chapters: &[crate::parse::ChapterLine], active: usize) 
   Vec::new()
 }
 
-// Which of `past` the window has not read yet, since a passed step's runs never change.
 pub(crate) fn unread<T>(past: &[usize], kept: &std::collections::HashMap<usize, T>) -> Vec<usize> {
   past.iter().copied().filter(|step| !kept.contains_key(step)).collect()
 }

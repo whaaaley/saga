@@ -1,6 +1,3 @@
-// The Accept and Reject buttons a saga waiting on the user shows, small at the band's right and large in the sign-off
-// dialog, where a ring marks the button Enter runs.
-
 use crate::components::dialog;
 use crate::components::dialog::SIGN_OFF_WIDTH;
 use crate::components::fade;
@@ -9,23 +6,16 @@ use crate::style::{BACKGROUND, LINE, LINE_RATIO, MUTED, PANEL, RED, TEXT};
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
 use std::rc::Rc;
 
-// Called with true for Accept and false for Reject.
 pub type Pressed = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 pub struct SignOffButtons {
   pub rejectable: bool,
-  // While a button's command runs, both show dimmed and take no clicks.
   pub busy: bool,
   pub on_press: Pressed,
-  // The line naming what the buttons decide, shown above them on a row, as a drop request's saga and reason.
   pub title: Option<String>,
-  // The Reject and Accept buttons' words.
   pub labels: (&'static str, &'static str),
-  // The held step whose own row carries these buttons, or none for the band.
   pub row: Option<usize>,
-  // Accept's fill, which the Tab ring around either button takes too.
   pub accent: u32,
-  // Which of the pair Tab ringed, its accept or its reject, none while neither is.
   pub ringed: Option<bool>,
 }
 
@@ -56,7 +46,6 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
   if large || buttons.ringed != Some(accept) {
     return shown.into_any_element();
   }
-  // The ring sits outside the button's box, so ringing a button moves nothing beside it.
   let out = -(RING_GAP + RING_WIDTH);
   let ring = div()
     .absolute()
@@ -75,10 +64,8 @@ pub fn band_buttons(buttons: &SignOffButtons) -> AnyElement {
   row.children(buttons.rejectable.then(|| button(false, false, buttons))).into_any_element()
 }
 
-// Opens what a fact row names, as its screenshot or design.
 pub type Open = Rc<dyn Fn(&mut Window, &mut App)>;
 
-// One row of a chapter sign-off's facts, its value in `color` and opened on a click when `open` is set.
 pub struct Fact {
   pub key: &'static str,
   pub value: String,
@@ -89,26 +76,19 @@ pub struct Fact {
 pub struct SignOffDialog {
   pub title: String,
   pub lines: Vec<String>,
-  // The requests a folded line answers together, muted and scrolling under its summary.
   pub listed: Vec<String>,
-  // The held step under a chapter's label, muted.
   pub note: Option<String>,
   pub facts: Vec<Fact>,
-  // A held step's screenshots, drawn under its lines and scrolling past the lines' height.
   pub screens: Option<AnyElement>,
-  // Which button Enter runs, Accept or Reject, or none before one is chosen.
   pub focus: Option<bool>,
   pub buttons: SignOffButtons,
   pub hint: String,
 }
 
-// The dialog button's corner, which the ring around it rounds out from.
 const DIALOG_RADIUS: f32 = 8.;
 const RING_GAP: f32 = 3.;
 const RING_WIDTH: f32 = 2.;
 
-// The focused button sits in a ring a few pixels out, and the other in a clear one, so moving focus shifts nothing; the
-// ring's corner is the button's plus the gap and border, so both curves stay concentric.
 fn ringed(focused: bool, accent: u32, shown: AnyElement) -> AnyElement {
   let ring = if focused { rgb(accent).into() } else { transparent_black() };
   let radius = DIALOG_RADIUS + RING_GAP + RING_WIDTH;
@@ -133,8 +113,6 @@ pub fn sign_off_dialog(shown: SignOffDialog, opacity: f32) -> AnyElement {
   dialog::dialog("sign-off", SIGN_OFF_WIDTH, opacity, content)
 }
 
-// The tallest the dialog's lines grow before they scroll, so a request with hundreds of detail lines keeps the buttons
-// in the window.
 const LINES_HEIGHT: f32 = 320.;
 
 fn listed_lines(lines: Vec<String>) -> AnyElement {
@@ -147,7 +125,6 @@ fn dialog_lines(lines: Vec<String>) -> AnyElement {
   div().id("dialog-lines").flex().flex_col().gap_2().max_h(px(LINES_HEIGHT)).overflow_y_scroll().children(shown).into_any_element()
 }
 
-// The card's inset, which the facts table reaches past so it runs edge to edge.
 const CARD_INSET: f32 = 24.;
 const FACT_KEY_WIDTH: f32 = 108.;
 
@@ -155,8 +132,6 @@ fn facts_table(facts: Vec<Fact>) -> AnyElement {
   let rows = facts.into_iter().enumerate().map(|(index, fact)| {
     let key = div().flex_none().w(px(FACT_KEY_WIDTH)).text_color(rgb(MUTED)).child(fact.key);
     let value = div().id(("fact", index)).flex_1().min_w_0().overflow_hidden().text_color(rgb(fact.color));
-    // A file's path stays one line and fades at the edge, since a click opens the whole file, while any other fact, as
-    // the step On accept runs, wraps whole so the user reads all of it before pressing.
     let value = match fact.open {
       Some(open) => {
         let path = fade::trailing(fact.value, Fill { background: rgb(PANEL), hovered: None });
@@ -176,7 +151,6 @@ mod tests {
   use gpui::{AppContext, Bounds, Context, Pixels, Render, canvas, point, size};
   use std::cell::RefCell;
 
-  // How tall the facts table draws one fact holding `value` at a narrow width, by where a marker after it lands.
   fn fact_height(cx: &mut gpui::TestAppContext, value: &str, opens: bool) -> Option<f32> {
     let cx = cx.add_empty_window();
     let after: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));

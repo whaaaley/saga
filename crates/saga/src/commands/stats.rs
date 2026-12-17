@@ -11,10 +11,8 @@ use anyhow::Context;
 use std::fmt::Write;
 use std::fs;
 
-// One history event: when it happened and what it says.
 type Event = (u64, String);
 
-// A step's own numbers, counted from the events naming it and the state's rounds.
 #[derive(Default)]
 struct Step {
   first: Option<u64>,
@@ -74,12 +72,10 @@ pub(crate) fn stats(chosen: Option<String>, run: Option<&str>) -> Outcome {
   Ok(0)
 }
 
-// An event's header, the text before its first `: `, so a goal or reason after it never reads as the event's kind.
 fn header(text: &str) -> &str {
   text.split_once(": ").map_or(text, |(head, _)| head)
 }
 
-// The step number an event's header names, as `Step <n> ...` or `... on step <n>`.
 fn step_of(head: &str) -> Option<usize> {
   let rest = head.strip_prefix("Step ").or_else(|| head.split_once(" on step ").map(|(_, rest)| rest))?;
   rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
@@ -110,7 +106,6 @@ fn count_steps(saga: &Saga, state: &State, events: &[Event], counted: &[agents::
     }
     previous = *at;
   }
-  // A count or kept round of a place the saga file no longer holds belongs to no step, so it is left out.
   let place = |id: &str, inner: usize| saga.entries.iter().any(|entry| entry.id == id && inner < entry.count).then(|| progress::index_of(saga, id, inner)).flatten();
   let tokens = counted.iter().filter_map(|(entry, inner, _, new, cached)| Some((place(entry, *inner)?, new, cached)));
   for (index, new, cached) in tokens {
@@ -131,7 +126,6 @@ fn count_steps(saga: &Saga, state: &State, events: &[Event], counted: &[agents::
 }
 
 fn render(name: &str, saga: &Saga, state: &State, events: &[Event], steps: &[Step], includes: &[String]) -> String {
-  // Each chapter's entries, chapter 0 holding the entries before the first labeled one.
   let mut chapters: Vec<(String, String, Vec<usize>)> = Vec::new();
   for (place, entry) in saga.entries.iter().enumerate() {
     if entry.group.is_some() || chapters.is_empty() {
@@ -196,8 +190,6 @@ fn render(name: &str, saga: &Saga, state: &State, events: &[Event], steps: &[Ste
   out
 }
 
-// The chapter file each top-level entry of the saga file includes, or an empty string for a written step, in
-// entry order; a milestone entry starts no entry of its own, so it is left out.
 fn includes(saga: &Saga, file: &str) -> Vec<String> {
   let text = fs::read_to_string(file).unwrap_or_default();
   let table: toml::Table = toml::from_str(&text).unwrap_or_default();

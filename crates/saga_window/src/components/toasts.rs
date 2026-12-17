@@ -1,5 +1,3 @@
-// The toasts stacked at the window's top right, under the saga's header, newest first, each with its close button.
-
 use crate::components::close_button;
 use crate::style::{GLYPH_SIZE, LINE_RATIO, LIT, MUTED, SURFACE, TEXT};
 use gpui::{AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
@@ -11,7 +9,6 @@ pub struct ToastCard {
   pub color: u32,
   pub title: String,
   pub body: String,
-  // Whether a click on the card jumps to the step it names, which lights it under the pointer.
   pub jumps: bool,
 }
 

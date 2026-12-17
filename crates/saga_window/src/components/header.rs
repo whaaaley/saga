@@ -1,5 +1,3 @@
-// The saga's header: its passed count, name and state above a bar of one segment per chapter.
-
 use crate::parse::{Label, Status};
 use crate::style::{AMBER, BLUE, EDGE, GREEN, LINE, MILESTONE_DIM, MUTED, PULSE_LOW, RED, SEGMENT_GAP};
 use crate::{animation, parse, style};
@@ -36,12 +34,8 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
   let ends = milestone_ends(status);
   let blocks = folded_blocks(status);
   let fold = blocks.last().copied().unwrap_or(0);
-  // The folded blocks shrink toward half their resting width to keep within FOLD_SHARE of the bar, and past that floor
-  // the part outgrows the share rather than hide a passed milestone's block or tick.
-  // Every block at its floor, each with its gap and tick, and a gap between blocks, which the share never cuts below.
   let floor = blocks.len() as f32 * (FOLDED_BLOCK / 2. + 2. * SEGMENT_GAP + 2.) - SEGMENT_GAP;
   let mut folded_part = div().flex().flex_shrink(1.).max_w(relative(FOLD_SHARE)).min_w(px(floor.max(0.))).items_center();
-  // Only the blocks shrink inside the cap, so every tick keeps the bar's one gap on both sides.
   let tick_gap = || div().flex_none().w(px(SEGMENT_GAP));
   for (index, _) in blocks.iter().enumerate() {
     if index > 0 {
@@ -51,10 +45,8 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
     folded_part = folded_part.child(block).child(tick_gap()).child(tick(BLUE));
   }
   let shown: Vec<Track> = tracks(status).into_iter().filter(|track| track.first >= fold).collect();
-  // Every gap together takes at most GAP_SHARE of the bar, so a saga of hundreds of chapters keeps its tracks visible.
   let gap = || div().flex_none().w(px(SEGMENT_GAP)).max_w(relative(GAP_SHARE / shown.len().max(1) as f32));
   let mut bar = div().flex().items_center().child(folded_part);
-  // A gap beside a tick keeps the bar's one gap whatever the chapter count, so every tick sits evenly between its tracks.
   let mut after_tick = fold > 0;
   for (index, track) in shown.iter().enumerate() {
     if after_tick {
@@ -72,14 +64,11 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
   bar
 }
 
-// The index of each milestone's last segment, with whether its last step has passed, which passes the milestone.
 pub fn milestone_ends(status: &Status) -> std::collections::HashMap<usize, bool> {
   let finished = |index: usize| matches!(status.chapters[index].label, Label::Passed | Label::Dropped);
   status.milestones.iter().map(|&last| (last, finished(last))).collect()
 }
 
-// How many leading segments fold into one passed block: those before the latest passed milestone's tick, only while
-// every one of them is passed or dropped, so unfinished work before a milestone never hides in the block.
 pub fn folded(status: &Status) -> usize {
   let mut ends: Vec<(usize, bool)> = milestone_ends(status).into_iter().collect();
   ends.sort_unstable();
@@ -87,7 +76,6 @@ pub fn folded(status: &Status) -> usize {
   ends.iter().rev().find(|(end, passed)| *passed && settled(*end)).map_or(0, |(end, _)| end + 1)
 }
 
-// The folded blocks the bar draws, one per passed milestone, each the count of leading segments through its tick.
 pub fn folded_blocks(status: &Status) -> Vec<usize> {
   let fold = folded(status);
   let mut ends: Vec<usize> = status.milestones.iter().map(|&end| end + 1).filter(|&end| end <= fold).collect();
@@ -95,8 +83,6 @@ pub fn folded_blocks(status: &Status) -> Vec<usize> {
   ends
 }
 
-// One chapter's track in the bar: its steps passed, held and in all, whether it holds the active step, and the index
-// of its first step, which milestone ends and folding count from.
 #[derive(Default)]
 pub struct Track {
   pub passed: usize,
@@ -106,7 +92,6 @@ pub struct Track {
   pub first: usize,
 }
 
-// The bar's tracks, one per chapter, the steps before the first labeled chapter one of their own, a dropped chapter none.
 pub fn tracks(status: &Status) -> Vec<Track> {
   let mut found: Vec<Track> = Vec::new();
   for (index, step) in status.chapters.iter().enumerate() {
@@ -128,16 +113,12 @@ pub fn tracks(status: &Status) -> Vec<Track> {
   found
 }
 
-// The most of the bar's width every gap between tracks takes together.
 pub const GAP_SHARE: f32 = 0.25;
 
-// The most of the bar's width the passed milestones' blocks take together while they can still shrink.
 pub const FOLD_SHARE: f32 = 0.4;
 
-// A passed milestone's folded block at rest, its widest, shrinking to half that before the bar gives it less room.
 const FOLDED_BLOCK: f32 = 40.;
 
-// The header's state word and its color, a pending drop outranking every other state since its buttons decide the run.
 pub fn header_state(complete: bool, held: bool, dropping: bool, waiting: bool) -> (&'static str, u32) {
   if dropping {
     ("DROP REQUESTED", AMBER)
@@ -152,7 +133,6 @@ pub fn header_state(complete: bool, held: bool, dropping: bool, waiting: bool) -
   }
 }
 
-// `signing` is a sign-off about the whole saga, its line naming what it decides above its buttons.
 pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiting: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
   let (word, color) = header_state(complete, held, dropping, waiting);
   let state = div().text_color(rgb(color)).child(word);
