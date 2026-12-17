@@ -1999,7 +1999,7 @@ fn main() {
       exit(2);
     }
   };
-  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref(), launch.all, &projects).filter(|_| opening.is_none());
+  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref()).filter(|_| opening.is_none());
   let listener = match &socket {
     Some(path) if socket::send(path, &projects) => exit(0),
     Some(path) => match socket::listen(path) {
