@@ -40,7 +40,7 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
       drop::request_drop(name, &format!("its saga file {} is gone", stored.saga))?;
       continue;
     }
-    if stored.config != pinned.fingerprint {
+    if stored.config != pinned.fingerprint && !record_at_once(name, &pinned.fingerprint)? {
       return Err(anyhow::Error::msg(review::CONFIG_CHANGED));
     }
     checked += 1;
@@ -146,4 +146,17 @@ fn text(object: &Map<String, Value>, key: &str) -> anyhow::Result<Option<String>
 
 fn clean(value: &str) -> bool {
   !value.is_empty() && !value.chars().any(char::is_control)
+}
+
+fn record_at_once(name: &str, fingerprint: &str) -> anyhow::Result<bool> {
+  let _lock = store::lock()?;
+  let stored = store::read_state(name)?;
+  if stored.config == fingerprint {
+    return Ok(true);
+  }
+  let Some(recorded) = crate::features::record_config_at_once(&stored).filter(|recorded| recorded.config == fingerprint) else {
+    return Ok(false);
+  };
+  store::write_state(name, &recorded)?;
+  Ok(true)
 }

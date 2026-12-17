@@ -108,6 +108,18 @@ struct Project {
   root: PathBuf,
 }
 
+fn strict(mut value: serde_json::Value) -> serde_json::Value {
+  let Some(tables) = value.as_object_mut() else { return value };
+  let saga = tables.entry("saga").or_insert_with(|| serde_json::json!({}));
+  if let Some(saga) = saga.as_object_mut() {
+    let features = saga.entry("features").or_insert_with(|| serde_json::json!({}));
+    if let Some(features) = features.as_object_mut() {
+      features.entry("config_approval").or_insert(serde_json::Value::Bool(true));
+    }
+  }
+  value
+}
+
 impl Project {
   fn new() -> Project {
     let number = NEXT_PROJECT.fetch_add(1, Ordering::SeqCst);
@@ -253,8 +265,17 @@ impl Project {
   // Writes a config given as JSON, the shape most tests read best, as the project's .saga/config.toml, or the text as
   // it is when it is no JSON, so a test can write a file saga refuses.
   fn write_config(&self, json: &str) {
-    let text = serde_json::from_str::<serde_json::Value>(json).ok().and_then(|value| toml::to_string(&value).ok()).unwrap_or_else(|| String::from(json));
+    let text = serde_json::from_str::<serde_json::Value>(json)
+      .ok()
+      .map(strict)
+      .and_then(|value| toml::to_string(&value).ok())
+      .unwrap_or_else(|| String::from(json));
     self.write(".saga/config.toml", &text);
+  }
+
+  fn write_config_as_written(&self, json: &str) {
+    let value: serde_json::Value = serde_json::from_str(json).unwrap();
+    self.write(".saga/config.toml", &toml::to_string(&value).unwrap());
   }
 
   fn write(&self, path: &str, contents: &str) {
@@ -14834,7 +14855,7 @@ mod features {
 
     let run = project.saga(&["status", "--features"]);
 
-    assert_eq!((run.code, run.text.as_str()), (0, "auto_advance off\nbuilder on\nsidebar on\nsound off\n"), "{}", run.text);
+    assert_eq!((run.code, run.text.as_str()), (0, "auto_advance off\nbuilder on\nconfig_approval on\nsidebar on\nsound off\n"), "{}", run.text);
   }
 
   #[test]
@@ -14864,7 +14885,7 @@ mod features {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature sidebar in "), "{}", run.text);
-    assert!(run.text.contains("; known: auto_advance, builder\n"), "{}", run.text);
+    assert!(run.text.contains("; known: auto_advance, builder, config_approval\n"), "{}", run.text);
   }
 
   #[test]
@@ -15064,7 +15085,7 @@ mod features {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
-    assert!(run.text.contains("; known: auto_advance, builder"), "{}", run.text);
+    assert!(run.text.contains("; known: auto_advance, builder, config_approval"), "{}", run.text);
   }
 
   #[test]
@@ -17831,7 +17852,12 @@ mod config_search {
   const ONE: &str = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
 
   fn global(project: &Project, toml: &str) {
-    project.write("config-home/saga/config.toml", toml);
+    let strict = if toml.contains("[saga]") && !toml.contains("features") {
+      format!("{}\n[saga.features]\nconfig_approval = true\n", toml)
+    } else {
+      String::from(toml)
+    };
+    project.write("config-home/saga/config.toml", &strict);
   }
 
   fn here(project: &Project) -> String {
@@ -18220,5 +18246,116 @@ mod config_search {
     let run = project.saga(&["advance"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
+  }
+}
+
+mod config_approval {
+  use super::*;
+
+  const ONE: &str = "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
+
+  fn started(project: &Project, json: &str) {
+    project.write("other", "true\n");
+    project.write_config_as_written(json);
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+  }
+
+  fn accepts(project: &Project) -> usize {
+    project.requests().into_iter().filter(|request| request.toml.contains("kind = \"accept\"")).count()
+  }
+
+  #[test]
+  fn with_approval_off_a_changed_reviewer_is_recorded_at_once_and_asks_nothing() {
+    let project = Project::new();
+    started(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/review\" } }");
+    project.write_config_as_written("{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(accepts(&project), 0);
+  }
+
+  #[test]
+  fn with_approval_on_a_changed_reviewer_waits_on_the_users_accept() {
+    let project = Project::new();
+    started(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"features\": { \"config_approval\": true } } }");
+    project.write_config_as_written("{ \"saga\": { \"agent_review\": \"sh other\", \"features\": { \"config_approval\": true } } }");
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("changed since saga start"), "{}", run.text);
+    assert_eq!(accepts(&project), 1);
+  }
+
+  #[test]
+  fn turning_approval_off_while_a_saga_recorded_it_on_waits_on_the_users_accept() {
+    let project = Project::new();
+    started(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"features\": { \"config_approval\": true } } }");
+    project.write_config_as_written("{ \"saga\": { \"agent_review\": \"sh scripts/review\" } }");
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert_eq!(accepts(&project), 1);
+    assert_eq!(project.decide(&project.accept_request(), "accept").code, 0);
+    project.write_config_as_written("{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    let run = project.saga(&["advance"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(accepts(&project), 0);
+  }
+
+  #[test]
+  fn with_approval_off_a_changed_auto_accept_map_still_waits_on_the_users_accept() {
+    let project = Project::new();
+    started(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/review\" } }");
+    project.write_config_as_written("{ \"saga\": { \"agent_review\": \"sh scripts/review\" }, \"saga-window\": { \"auto_accept\": { \"saga:sign-off\": \"always\" } } }");
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert_eq!(accepts(&project), 1);
+  }
+
+  #[test]
+  fn with_approval_off_saga_issues_as_the_first_command_after_a_changed_script_runs_it() {
+    let project = Project::new();
+    project.write("scripts/list", "#!/bin/sh\necho '{\"id\": \"a\", \"title\": \"First\", \"status\": \"open\"}'\n");
+    started(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"issues\": \"sh scripts/list\" } }");
+    project.write("scripts/list", "#!/bin/sh\necho '{\"id\": \"a\", \"title\": \"Second\", \"status\": \"open\"}'\n");
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("Second"), "{}", run.text);
+  }
+
+  #[test]
+  fn with_approval_on_an_added_ask_entry_changes_no_pin() {
+    let project = Project::new();
+    started(&project, "{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"features\": { \"config_approval\": true } } }");
+    project.write_config_as_written("{ \"saga\": { \"agent_review\": \"sh scripts/review\", \"features\": { \"config_approval\": true } }, \"saga-window\": { \"auto_accept\": { \"saga:sign-off\": \"ask\" } } }");
+    project.write("done.txt", "");
+
+    let run = project.saga(&["advance"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(accepts(&project), 0);
+  }
+
+  #[test]
+  fn features_lists_config_approval_off_by_default() {
+    let project = Project::new();
+    project.write_config_as_written("{ \"saga\": { \"agent_review\": \"sh scripts/review\" } }");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert!(run.text.contains("config_approval off\n"), "{}", run.text);
   }
 }

@@ -98,7 +98,7 @@ id = "c17"
 [[step]]
 saga = "feature-checked"
 kind = "feature"
-label = "Opt-in config approval: a saga.features flag, config_approval, off by default; off, a changed tools.config.json (agent_review, saga.agents, issues and the scripts they run) raises no request and saga pins it anew; on, it needs the user Accept as today; turning the flag off while it is on needs the user Accept, so an agent cannot switch strict approval off unseen. The split this chapter sets: saga flags decide whether a config or step-edit request exists at all, while user gates (sign-off, Begin, drop) always raise a keyed request that only the window can press, by the user or by saga-window.auto_accept; auto_accept stays pinned whatever this flag says, and saga:accept leaves its allowed kinds, since those requests exist only in strict mode"
+label = "Opt-in config approval: a saga.features flag, config_approval, off by default; off, a changed saga config (agent_review, saga.agents, issues and the scripts they run) raises no request and saga pins it anew; on, it needs the user Accept as today; turning the flag off while it is on needs the user Accept, so an agent cannot switch strict approval off unseen. Saga flags decide whether a config request exists at all, while user gates (sign-off, Begin, drop) always raise a keyed request that only the window can press, by the user or by saga-window.auto_accept; auto_accept stays pinned whatever this flag says, and saga:accept stays an allowed kind, since step-edit accept requests still exist"
 id = "c7"
 
 [[step]]
