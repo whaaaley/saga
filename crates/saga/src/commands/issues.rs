@@ -1,13 +1,12 @@
-use crate::gates::{drop, process, review};
+use crate::gates::check::OUTPUT_GRACE;
+use crate::gates::{drop, review, spawn};
+use crate::state::agents::Log;
 use crate::state::store;
 use anyhow::Context;
 use serde_json::{Map, Value};
-use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub(crate) const ISSUES_TIMEOUT: Duration = Duration::from_secs(30);
@@ -66,33 +65,22 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
 }
 
 fn run(issues: &str) -> anyhow::Result<String> {
-  let mut command = Command::new("sh");
-  command.args(["-c", issues]).process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+  let mut command = spawn::command(issues, spawn::Start::Now, &[], None);
+  command.stdout(Stdio::piped()).stderr(Stdio::piped());
   let mut child = command.spawn().with_context(|| "could not start saga.issues")?;
-  let pid = child.id();
-  let drain = |stream: Option<Box<dyn Read + Send>>| {
-    thread::spawn(move || {
-      let mut bytes = Vec::new();
-      if let Some(mut stream) = stream {
-        let _ = stream.read_to_end(&mut bytes);
-      }
-      bytes
-    })
-  };
-  let stdout = drain(child.stdout.take().map(|stream| Box::new(stream) as Box<dyn Read + Send>));
-  let stderr = drain(child.stderr.take().map(|stream| Box::new(stream) as Box<dyn Read + Send>));
-  let (sender, receiver) = mpsc::channel();
-  thread::spawn(move || {
-    let status = child.wait();
-    let out = stdout.join().unwrap_or_default();
-    let err = stderr.join().unwrap_or_default();
-    let _ = sender.send((status, out, err));
-  });
-  let Ok((status, out, err)) = receiver.recv_timeout(ISSUES_TIMEOUT) else {
-    process::stop_group(pid);
-    return Err(anyhow::Error::msg("saga.issues timed out"));
-  };
-  let status = status.with_context(|| "saga.issues could not be waited on")?;
+  let (out, err) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+  let log = Log::none();
+  let readers: Vec<_> = [
+    child.stdout.take().map(|stream| log.follow(stream, Some(Arc::clone(&out)))),
+    child.stderr.take().map(|stream| log.follow(stream, Some(Arc::clone(&err)))),
+  ]
+  .into_iter()
+  .flatten()
+  .collect();
+  let waited = spawn::wait_for(&mut child, &readers, ISSUES_TIMEOUT, Duration::from_millis(20)).with_context(|| "saga.issues could not be waited on")?;
+  let whole = spawn::drain(readers, OUTPUT_GRACE);
+  let Some(status) = waited.exit().filter(|_| whole) else { return Err(anyhow::Error::msg("saga.issues timed out")) };
+  let (out, err) = (take(&out), take(&err));
   let err = String::from_utf8_lossy(&err);
   let out = String::from_utf8(out).map_err(|_| String::from("saga.issues printed text that is not UTF-8")).map_err(anyhow::Error::msg)?;
   if !status.success() {
@@ -159,4 +147,8 @@ fn record_at_once(name: &str, fingerprint: &str) -> anyhow::Result<bool> {
   };
   store::write_state(name, &recorded)?;
   Ok(true)
+}
+
+fn take(held: &Arc<Mutex<Vec<u8>>>) -> Vec<u8> {
+  held.lock().map(|mut bytes| std::mem::take(&mut *bytes)).unwrap_or_default()
 }

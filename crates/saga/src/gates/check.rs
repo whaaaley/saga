@@ -5,17 +5,16 @@ use crate::gates::keys;
 use crate::gates::outcome::{Answer, Applied};
 use crate::progression::next::{self, Settled};
 use crate::progression::{holding, passing, progress};
-use crate::state::agents::{self, Log};
+use crate::state::agents::Log;
 use crate::state::store;
 use crate::state::types::State;
 use anyhow::Context;
+use std::ffi::OsStr;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 pub(crate) const RELEASE: &[u8] = b"go\n";
-
-pub(crate) const RELEASED_THEN: &str = "IFS= read -r released && [ \"$released\" = go ] || exit 125; {run}";
 
 pub(crate) const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
@@ -38,20 +37,14 @@ impl Launched {
 }
 
 pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> anyhow::Result<Launched> {
-  use std::os::unix::process::CommandExt;
   let (Check::Command { run, output, cwd } | Check::Build { run, output, cwd }) = check else {
     return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
   };
   if cwd.as_ref().is_some_and(|cwd| !Path::new(cwd).is_dir()) {
     return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
   }
-  let mut command = Command::new("sh");
-  command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\" < /dev/null").as_str(), "sh", run]).process_group(0).stdin(Stdio::piped());
   let checkpoint = std::path::absolute(checkpoint).unwrap_or_else(|_| Path::new(checkpoint).to_path_buf());
-  command.env("SAGA_CHECK", "1").env("SAGA_STATE", checkpoint);
-  if let Some(cwd) = cwd {
-    command.current_dir(cwd);
-  }
+  let mut command = gates::spawn::command(run, gates::spawn::Start::ReleasedWithNoInput, &[("SAGA_CHECK", OsStr::new("1")), ("SAGA_STATE", checkpoint.as_os_str())], cwd.as_deref());
   if quiet {
     command.stdout(if output.is_some() { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::null());
   } else {
@@ -120,23 +113,10 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answe
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(RELEASE);
   }
-  let started = gates::process::now_millis();
-  let status = loop {
-    if gates::process::exited_unreaped(child.id()) {
-      gates::process::stop_group(child.id());
-      match child.wait() {
-        Ok(status) => break Some(status),
-        Err(error) => return Answer::Reject(format!("could not wait for `{}`: {}", run, error)),
-      }
-    }
-    if past_deadline(started, gates::process::now_millis(), CHECK_TIMEOUT) {
-      gates::process::stop_group(child.id());
-      let _ = child.wait();
-      break None;
-    }
-    std::thread::sleep(std::time::Duration::from_millis(20));
-  };
-  agents::drain(readers, OUTPUT_GRACE);
+  let waited = gates::spawn::wait(&mut child, CHECK_TIMEOUT, std::time::Duration::from_millis(20)).map_err(|error| format!("could not wait for `{}`: {}", run, error));
+  let why = waited.as_ref().err().cloned();
+  let status = if let Ok(waited) = waited { waited.exit() } else { return Answer::Reject(why.unwrap_or_default()) };
+  crate::gates::spawn::drain(readers, OUTPUT_GRACE);
   let printed = printed.and_then(|printed| printed.lock().map(|mut bytes| std::mem::take(&mut *bytes)).ok());
   let Some(status) = status else { return Answer::Reject(String::from("check timed out")) };
   let met = status.success();
@@ -187,10 +167,6 @@ fn updated_answer(path: &str, checkpoint: &str) -> Answer {
   }
 }
 
-pub(crate) fn past_deadline(started: u64, now: u64, limit: std::time::Duration) -> bool {
-  now.saturating_sub(started) >= limit.as_millis() as u64
-}
-
 pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
   let chapter = &saga.chapter[state.at(saga)];
   let number = state.at(saga) + 1;
@@ -230,25 +206,4 @@ pub(crate) fn check_run(name: &str, run: Option<&str>) -> anyhow::Result<()> {
     return Ok(());
   }
   Err(anyhow::anyhow!("{} was restarted since run {}; it acts on no other run", name, run))
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-  use std::time::Duration;
-
-  #[test]
-  fn a_deadline_is_past_once_the_limit_has_elapsed() {
-    assert!(past_deadline(1_000, 2_000, Duration::from_millis(1_000)));
-  }
-
-  #[test]
-  fn a_deadline_is_not_past_one_millisecond_before_the_limit() {
-    assert!(!past_deadline(1_000, 1_999, Duration::from_millis(1_000)));
-  }
-
-  #[test]
-  fn a_clock_behind_the_start_is_not_past_the_deadline() {
-    assert!(!past_deadline(2_000, 1_000, Duration::from_millis(1)));
-  }
 }

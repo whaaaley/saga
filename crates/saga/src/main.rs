@@ -74,6 +74,7 @@ mod gates {
   pub(crate) mod restore;
   pub(crate) mod review;
   pub(crate) mod router;
+  pub(crate) mod spawn;
 }
 mod output {
   pub(crate) mod print;
