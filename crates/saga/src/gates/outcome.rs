@@ -88,7 +88,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     (attempt.inner < saga.entries[entry].count).then_some(entry)
   });
   if attempt.config != review::config_fingerprint() {
-    let reason = format!("tools.config.json changed while the {} ran", gate_word(attempt.gate));
+    let reason = format!("the saga config changed while the {} ran", gate_word(attempt.gate));
     return cancel_because(name, cleared, &attempt, hashes, reason);
   }
   let unchanged = matches!((&read, standing), (Ok(saga), Some(entry)) if pin::fingerprint(saga, entry, attempt.inner + 1) == attempt.work);

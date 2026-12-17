@@ -1,24 +1,23 @@
 # Recommended setup
 
-saga starts and supervises the `agent_review` and `agent_build` commands `tools.config.json` names, but confines none of them, so how far an agent can reach is up to the setup around it.
+saga starts and supervises the `agent_review` and `agent_build` commands the saga config names, but confines none of them, so how far an agent can reach is up to the setup around it.
 This is the setup we run on Linux, one section per tool, each saying what it does for saga, how we configure it, and what it does not cover.
 Copy what fits.
 
 ## Agents through scripts/review and scripts/build
 
-We name this repository's two scripts in `tools.config.json`, Codex reviewing and Antigravity building:
+We name this repository's two scripts in its own `.saga/config.toml`, Codex reviewing and Antigravity building:
 
-```json
-{
-  "saga": {
-    "agent_review": "sh scripts/review",
-    "agent_build": "sh scripts/build --conversation <id>"
-  }
-}
+```toml
+[saga]
+agent_review = "sh scripts/review"
+agent_build = "sh scripts/build --conversation <id>"
 ```
 
+A command set in `.saga/config.toml` runs its script from the project folder; the same table in the global `~/.config/saga/config.toml`, top-level or under `[project."<path>"]`, runs it from `~/.config/saga/` instead, as the README's "Where saga finds its config" states.
+
 Each script runs `saga verify-run` first, so an agent started by hand is refused.
-`scripts/build` hands the brief to `agy -p` with the arguments the tools config gives it, so `--conversation <id>` resumes one conversation.
+`scripts/build` hands the brief to `agy -p` with the arguments the saga config gives it, so `--conversation <id>` resumes one conversation.
 `scripts/review` hands the brief to codex through `via`, keeping one codex session per saga run in `SAGA_REVIEW_DIR`, as the README states.
 
 ### via for scripts/review
@@ -115,7 +114,7 @@ jail() {
 }
 ```
 
-`tools.config.json` keeps naming the scripts as above.
+The saga config keeps naming the scripts as above.
 
 Neither script hands its agent a file of its own: the brief goes in on standard input and the reply comes back on standard output, so nothing needs a folder both sides of the sandbox see.
 

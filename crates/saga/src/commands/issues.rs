@@ -2,7 +2,6 @@ use crate::gates::{drop, process, review};
 use crate::state::store;
 use anyhow::Context;
 use serde_json::{Map, Value};
-use std::fs;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -16,9 +15,9 @@ pub(crate) const ISSUES_TIMEOUT: Duration = Duration::from_secs(30);
 const KEYS: [&str; 7] = ["id", "title", "status", "priority", "labels", "deps", "link"];
 
 pub(crate) fn issues() -> anyhow::Result<i32> {
-  let path = Path::new("tools.config.json");
+  let (path, read) = crate::config::load();
+  let path = path.as_path();
   let not_a_command = || format!("cannot read {}: saga.issues is not a command", path.display());
-  let read = fs::read_to_string(path);
   let tools = review::tools_config_of(path, &read)?.unwrap_or_default();
   let Some(setting) = tools.get("issues") else {
     println!("issues off");

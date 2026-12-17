@@ -13,9 +13,13 @@ pub(crate) struct Layout {
 
 pub(crate) fn layout_path(config_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
   match config_home.filter(|folder| !folder.is_empty()) {
-    Some(folder) => Some(Path::new(folder).join("saga/window.toml")),
-    None => home.filter(|folder| !folder.is_empty()).map(|home| Path::new(home).join(".config/saga/window.toml")),
+    Some(folder) => Some(Path::new(folder).join("saga/tabs.toml")),
+    None => home.filter(|folder| !folder.is_empty()).map(|home| Path::new(home).join(".config/saga/tabs.toml")),
   }
+}
+
+pub(crate) fn config_path(config_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+  layout_path(config_home, home).map(|path| path.with_file_name("config.toml"))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -118,6 +122,14 @@ pub(crate) fn still_closed(closed: &[(SagaTab, u64)], found: &[(PathBuf, Vec<Lis
   closed.iter().filter(kept).cloned().collect()
 }
 
+pub(crate) fn still_started(order: &[SagaTab], found: &[(PathBuf, Vec<Listed>)]) -> Vec<SagaTab> {
+  let kept = |tab: &&SagaTab| match found.iter().find(|(project, _)| *project == tab.project) {
+    None => true,
+    Some((_, sagas)) => sagas.iter().any(|saga| saga.name == tab.saga),
+  };
+  order.iter().filter(kept).cloned().collect()
+}
+
 pub(crate) fn last_event(history: &str) -> Option<(u64, String)> {
   let line = history.lines().rev().find(|line| !line.is_empty())?;
   let mut fields = line.splitn(4, ' ');
@@ -173,12 +185,36 @@ mod tests {
   }
 
   #[test]
+  fn a_saved_tab_whose_project_lists_no_such_saga_is_dropped_while_an_unread_project_keeps_its_tabs() {
+    let tab = |project: &str, saga: &str| SagaTab {
+      project: PathBuf::from(project),
+      saga: String::from(saga),
+    };
+    let listed = |name: &str| Listed {
+      name: String::from(name),
+      lifecycle: crate::tabs::Lifecycle::InProgress,
+      run: 1,
+    };
+    let order = vec![tab("/a", "gone"), tab("/a", "kept"), tab("/b", "other")];
+
+    let pruned = still_started(&order, &[(PathBuf::from("/a"), vec![listed("kept")])]);
+
+    assert_eq!(pruned, vec![tab("/a", "kept"), tab("/b", "other")]);
+  }
+
+  #[test]
+  fn the_config_sits_beside_the_saved_tabs() {
+    let home = std::ffi::OsString::from("/home/user");
+    assert_eq!(config_path(None, Some(&home)), Some(PathBuf::from("/home/user/.config/saga/config.toml")));
+  }
+
+  #[test]
   fn the_layout_lives_under_the_config_folder() {
     let config = std::ffi::OsString::from("/config");
     let home = std::ffi::OsString::from("/home/user");
 
-    assert_eq!(layout_path(Some(&config), Some(&home)), Some(PathBuf::from("/config/saga/window.toml")));
-    assert_eq!(layout_path(None, Some(&home)), Some(PathBuf::from("/home/user/.config/saga/window.toml")));
+    assert_eq!(layout_path(Some(&config), Some(&home)), Some(PathBuf::from("/config/saga/tabs.toml")));
+    assert_eq!(layout_path(None, Some(&home)), Some(PathBuf::from("/home/user/.config/saga/tabs.toml")));
     assert_eq!(layout_path(None, None), None);
   }
 

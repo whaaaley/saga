@@ -275,7 +275,7 @@ pub(crate) fn publish_accept_key(name: &str, binding: &str) -> anyhow::Result<()
     binding,
   };
   let config = review::config_fingerprint();
-  let moved = accept_record(name).map(|(_, old_config)| if old_config == config { "the saga files" } else { "tools.config.json" });
+  let moved = accept_record(name).map(|(_, old_config)| if old_config == config { "the saga files" } else { "the saga config" });
   let bound = format!("{}\n{}\n{}", binding, config, moved.unwrap_or_default());
   publish_binding_key(name, "accept", asking, &accept_record_path(name), Sealed::Accept, &bound)
 }
@@ -379,7 +379,7 @@ pub(crate) fn take_drop_key(name: &str, given: &str, binding: Option<&str>) -> R
     return Err(opens_nothing);
   }
   if binding.is_some_and(|binding| binding != bound) {
-    return Err(stale::stale(Stale::Replaced, format!("that drop key is stale: {}, its reason, work or tools config changed since the drop was asked", name)));
+    return Err(stale::stale(Stale::Replaced, format!("that drop key is stale: {}, its reason, work or saga config changed since the drop was asked", name)));
   }
   Ok(())
 }
@@ -408,6 +408,7 @@ pub(crate) fn take_accept_key(name: &str, given: &str, binding: &str) -> Result<
   let (Some(hash), Some(bound)) = (lines.next(), lines.next()) else { return Err(opens_nothing) };
   let config = lines.next();
   let replaced = lines.next().filter(|moved| !moved.is_empty());
+  let moved = if config == Some(review::config_fingerprint().as_str()) { "the saga files" } else { "the saga config" };
   if given != hash {
     return match replaced {
       Some(moved) => Err(stale::stale(Stale::Shown, format!("accept request is stale: {} changed again", moved))),
@@ -415,7 +416,6 @@ pub(crate) fn take_accept_key(name: &str, given: &str, binding: &str) -> Result<
     };
   }
   if bound != binding {
-    let moved = if config == Some(review::config_fingerprint().as_str()) { "the saga files" } else { "tools.config.json" };
     publish_accept_key(name, binding)?;
     return Err(stale::stale(Stale::Shown, format!("accept request is stale: {} changed again", moved)));
   }

@@ -14,16 +14,15 @@ const WINDOW: [&str; 2] = [SIDEBAR, SOUND];
 const OFF_BY_DEFAULT: [&str; 1] = [AUTO_ADVANCE];
 
 pub(crate) fn enabled(name: &str) -> anyhow::Result<bool> {
-  let path = Path::new("tools.config.json");
+  let (path, read) = crate::config::load();
   let default = !OFF_BY_DEFAULT.contains(&name);
-  let Some(tools) = review::tools_config_of(path, &std::fs::read_to_string(path))? else { return Ok(default) };
+  let Some(tools) = review::tools_config_of(&path, &read)? else { return Ok(default) };
   Ok(tools.get("features").and_then(|features| features.get(name)).and_then(serde_json::Value::as_bool).unwrap_or(default))
 }
 
 pub(crate) fn window_enabled(name: &str) -> anyhow::Result<bool> {
-  let path = Path::new("tools.config.json");
-  let read = std::fs::read_to_string(path);
-  review::tools_config_of(path, &read)?;
+  let (path, read) = crate::config::load();
+  review::tools_config_of(&path, &read)?;
   let config: serde_json::Value = read.ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
   Ok(config.get("saga-window").and_then(|window| window.get(name)).and_then(serde_json::Value::as_bool).unwrap_or(true))
 }
@@ -66,8 +65,7 @@ fn refuse_bad_auto_accept(path: &Path, value: &serde_json::Value) -> anyhow::Res
 }
 
 pub(crate) fn auto_accept_always() -> String {
-  let path = Path::new("tools.config.json");
-  let text = std::fs::read_to_string(path).unwrap_or_default();
+  let text = crate::config::load().1.unwrap_or_default();
   let config: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
   let Some(map) = config.get("saga-window").and_then(|window| window.get(AUTO_ACCEPT)).and_then(serde_json::Value::as_object) else {
     return String::new();
@@ -78,8 +76,8 @@ pub(crate) fn auto_accept_always() -> String {
 }
 
 pub(crate) fn auto_accept() -> crate::Outcome {
-  let path = Path::new("tools.config.json");
-  review::tools_config_of(path, &std::fs::read_to_string(path))?;
+  let (path, read) = crate::config::load();
+  review::tools_config_of(&path, &read)?;
   let config = review::config_fingerprint();
   let current = auto_accept_always();
   let mut begun = 0;
@@ -118,8 +116,9 @@ pub(crate) fn refuse_unknown(path: &Path, tools: &serde_json::Map<String, serde_
 const KIND_COLORS: [&str; 5] = ["blue", "green", "red", "amber", "muted"];
 
 pub(crate) fn kinds() -> anyhow::Result<std::collections::HashMap<String, String>> {
-  let path = Path::new("tools.config.json");
-  let text = std::fs::read_to_string(path).unwrap_or_default();
+  let (path, read) = crate::config::load();
+  let path = path.as_path();
+  let text = read.unwrap_or_default();
   let config: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
   let Some(tools) = config.get("saga").and_then(serde_json::Value::as_object) else { return Ok(Default::default()) };
   refuse_bad_kinds(path, tools)?;
@@ -155,8 +154,9 @@ pub(crate) fn list() -> crate::Outcome {
 }
 
 pub(crate) fn agents() -> anyhow::Result<std::collections::HashMap<String, (bool, Vec<String>)>> {
-  let path = Path::new("tools.config.json");
-  let text = std::fs::read_to_string(path).unwrap_or_default();
+  let (path, read) = crate::config::load();
+  let path = path.as_path();
+  let text = read.unwrap_or_default();
   let config: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
   let Some(tools) = config.get("saga").and_then(serde_json::Value::as_object) else { return Ok(Default::default()) };
   refuse_bad_agents(path, tools)?;

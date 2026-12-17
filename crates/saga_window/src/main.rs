@@ -1783,6 +1783,9 @@ impl SagaWindow {
     self.layout.closed = still;
     self.tabs.closed = self.layout.closed.iter().map(|(tab, _)| tab.clone()).collect();
     let was_shown = self.tabs.tabs.get(self.tabs.shown).cloned();
+    let pruned = layout::still_started(&self.layout.order, &found);
+    let reopened = reopened || pruned != self.layout.order;
+    self.layout.order = pruned;
     self.tabs = tabs::reconciled(&self.tabs, found);
     self.tabs.tabs = layout::ordered(&self.layout.order, self.tabs.tabs.clone());
     self.layout.order = layout::merged_order(&self.layout.order, &self.tabs.tabs);

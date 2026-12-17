@@ -18,8 +18,24 @@ pub(crate) fn resolve_saga(argument: &str) -> anyhow::Result<String> {
     (true, true) => Err(anyhow::anyhow!("{} is in both sagas/ and .saga/sagas/: rename one", argument)),
     (false, true) => Ok(one_off),
     (true, false) => Ok(reusable),
-    (false, false) => Err(anyhow::anyhow!("no saga {}: neither {} nor {} exists", argument, reusable, one_off)),
+    (false, false) => {
+      let folders = crate::config::search_folders();
+      if let Some(found) = folders.iter().skip(1).map(|folder| folder.join(&reusable)).find(|path| path.is_file()) {
+        return Ok(found.display().to_string());
+      }
+      let looked: Vec<String> = folders.iter().map(|folder| folder.join("sagas").display().to_string()).collect();
+      Err(anyhow::anyhow!("no saga {}: looked in {}", argument, looked.join(", ")))
+    }
   }
+}
+
+pub(crate) fn resolve_chapter(name: &str) -> String {
+  let local = resolve("chapters", name);
+  if local != format!("chapters/{}.toml", name) || Path::new(&local).exists() {
+    return local;
+  }
+  let found = crate::config::search_folders().into_iter().skip(1).map(|folder| folder.join(&local)).find(|path| path.is_file());
+  found.map_or(local, |path| path.display().to_string())
 }
 
 pub(crate) fn stem(path: &str) -> String {
@@ -82,7 +98,7 @@ pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
       Some(_) if group.is_none() => return Err(anyhow::anyhow!("entry {} in {} has a kind but no label", id, path)),
       Some(kind) => match kinds.get(&kind) {
         Some(color) => Some((kind, color.clone())),
-        None => return Err(anyhow::anyhow!("entry {} in {} has kind {}, which saga.kinds in tools.config.json does not name", id, path, kind)),
+        None => return Err(anyhow::anyhow!("entry {} in {} has kind {}, which saga.kinds in the saga config does not name", id, path, kind)),
       },
     };
     let needs = match &written {
@@ -106,7 +122,7 @@ pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
     for named in std::iter::once(step).chain(fixes) {
       let Some(agent) = &named.agent else { continue };
       match agents.get(agent) {
-        None => return Err(anyhow::anyhow!("step {} of {} names agent {}, which saga.agents in tools.config.json does not name", index + 1, path, agent)),
+        None => return Err(anyhow::anyhow!("step {} of {} names agent {}, which saga.agents in the saga config does not name", index + 1, path, agent)),
         Some((true, _)) if matches!(named.check, Check::Build { .. }) => {
           return Err(anyhow::anyhow!("step {} of {} names agent {}, a list, which only an agent_review step takes", index + 1, path, agent));
         }
@@ -279,7 +295,7 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
 }
 
 pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<Chapter>> {
-  let included_path = resolve("chapters", included);
+  let included_path = resolve_chapter(included);
   tried(&included_path);
   let kept = KEPT.lock().ok().and_then(|kept| kept.clone());
   let source = kept.map_or_else(|| PathBuf::from(&included_path), |root| root.join(crate::gates::drop::kept_path(&included_path)));
@@ -292,7 +308,7 @@ pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<
   let steps = spliced_chapters(gate, inside)?;
   for step in &steps {
     if matches!(step.check, Check::Verdict {}) {
-      return Err(anyhow::anyhow!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, resolve("chapters", gate)));
+      return Err(anyhow::anyhow!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, resolve_chapter(gate)));
     }
   }
   Ok(steps)
