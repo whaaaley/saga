@@ -34,6 +34,40 @@ struct Sample {
 
 const SAMPLES: &[Sample] = &[
   Sample {
+    rule: r#"Rust tests test Rust code"#,
+    value: r#"\.\./\.\./[^"\n]*\.md""#,
+    passes: &[
+      r#"project.write("PLAN.md", "");
+"#,
+      r#"openable("../outside.md", &project)
+"#,
+      r#"fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../canon.toml"))
+"#,
+    ],
+    fails: &[
+      r#"fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md"))
+"#,
+      r#"fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/setup.md"))
+"#,
+    ],
+  },
+  Sample {
+    rule: r#"Rust tests test Rust code"#,
+    value: r#"repo\(\)\.join\("[^"\n]*\.md""#,
+    passes: &[
+      r#"repo().join("canon.toml")
+"#,
+      r#"root.join("README.md")
+"#,
+    ],
+    fails: &[
+      r#"repo().join("docs/agent-interface.md")
+"#,
+      r#"repo().join("SKILL.md")
+"#,
+    ],
+  },
+  Sample {
     rule: r#"Rules sit under a category comment"#,
     value: r#"\A[^#]*\[\[rule\]\]"#,
     passes: &[r#"# Agents

@@ -817,6 +817,26 @@ Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
+title = "Rust tests test Rust code"
+paths = ["crates/*/tests/**", "crates/*/src/**", "!crates/saga/tests/canon_patterns.rs"]
+claims = [
+  { op = "not matches", value = '\.\./\.\./[^"\n]*\.md"' },
+  { op = "not matches", value = 'repo\(\)\.join\("[^"\n]*\.md"' },
+]
+why = """
+A Rust test exercises Rust code: it never reads the repository's markdown, such as README.md, SKILL.md or docs/, to check what a document says.
+A document is kept true by review, not by a test, since a test on its wording only pins prose.
+Markdown a test writes into a throwaway project as a saga's input, such as PLAN.md in a temporary folder, is fixture data and is allowed.
+Decided by Dustin on 2026-12-17.
+"""
+
+[[rule.rejected]]
+option = "Tests that check a document's sections or quoted lines"
+why = """
+They lock in wording instead of behaviour, and every review finding on a document became another prose test.
+"""
+
+[[rule]]
 title = "One check script per project"
 paths = ["chapters/tweak.toml"]
 claims = [
