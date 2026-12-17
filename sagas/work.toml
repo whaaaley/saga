@@ -175,6 +175,55 @@ label = "A passing command or file gate runs the next command or file gate at on
 id = "c28"
 
 [[step]]
+saga = "audit"
+kind = "audit"
+label = "Progression redesign ideation: stop and go instead of explicit advancing. Lay out two approaches side by side in .saga/audit.md, the chained saga advance as chapter 30 built it, and a progression that runs as a stream of events: every command and file gate fires on its own as the work before it passes, with no manual saga advance, and the run stops only where things do not go well (a failing command gate, a rejected or escalated agent review, a held or user step), each stop answered by a fix and a retry of that past state, which then goes on by itself. For each, say how it fits the later chapters (sidebar collapse, auto_advance, saga wait, change approval), what it changes in the README contract and the Progression interface, and its risks. Recommend one. At sign-off the user picks the approach; the follow-up chapters implement it, and any later chapter the pick supersedes is named for the user to drop"
+id = "c30"
+
+[[step]]
+saga = "bugfix-checked"
+kind = "bugfix"
+label = "Accept keeps blocking the run: a saga config change (as removing saga-window.auto_accept) leaves saga advance refusing with the saga config changed since saga start while the request that would clear it sits on another saga's tab (here review-outlives-advance: accept changes, covering work), so the user cannot find the Accept the refusal asks for, and saga accept --saga work can print nothing to accept; trace every accept failure in the press stream, the history logs and the .saga audits, reproduce each, and fix so a refusal always names the request that clears it and that request shows on every saga tab it covers"
+id = "c38"
+
+[[step]]
+saga = "audit"
+kind = "audit"
+label = "Stop and go stream helper ideation: design a small Rust stream helper for a library crate, modeled on the onclick stream helpers in ~/work/projects/onclick/services/platform/server/src/utils/stream (createGate with open, close and wait(signal); createBus with a fresh stream per subscriber; createGatedBus draining queued events in order once a gate opens), so a progression reads as a loop over a stream of step events that runs while the gate is open and stops when a gate closes: a failing command gate, a rejected or escalated review, a held or user step, each reopened by a fix, a retry or the user. Lay out in .saga/audit.md how saga would drive its stop and go progression through it (one driver loop, no explicit saga advance), which Rust primitives it rests on (std threads and channels or a blocking iterator, versus an async runtime), how it is tested on its own, and how it compares with the approach chapter 31 recommends. At sign-off the user decides whether the helper is adopted; the follow-up chapters build it in the library and move progression onto it, and any chapter it supersedes is named for the user to drop"
+id = "c31"
+
+[[step]]
+saga = "audit"
+kind = "audit"
+label = "Agent interface audit, all of saga: every way any agent meets saga, the working agent, the reviewer and the builder alike, mapped across the whole CLI and documented in full in docs/agent-interface.md for the user to review: every command an agent runs (start, current, advance or its stop and go successor, resolve, decline, add, move, label, accept, drop, restore, status, list, show, lint, stats, issues, wait, unlock, verify-run, init) with its arguments, exit codes and every block it prints, word for word with an example; the hint, skill and next lines and when each is printed; every hook point (session start, agent stop, idle) and what it prints; every saga wait wake line; the reviewer's brief, its verdict line and follow-up; the builder's brief; and the environment each run is given. The audit then proposes the interface as it stands under stop and go (chapter 31) on the driver chapter 32 settles, settling the one stop message, which stops wake the agent, how much check output a stop carries and whether passed reviews are listed, and the README and SKILL.md point to the document"
+id = "c36"
+
+[[step]]
+label = "Release before the progression redesign: squash the local commits not yet on origin/main into a few Conventional Commits, push to main and let the release workflow tag a new release"
+goal = "Write .saga/release.md listing every commit in git log origin/main..HEAD and the squashed commits it proposes, each a Conventional Commits subject of at most 72 characters with the commits it folds in, keeping every other session's uncommitted files out of it"
+check = { gate = "command_succeed", run = "test .saga/release.md -nt \"$SAGA_STATE\" && grep -q \"origin/main\" .saga/release.md" }
+id = "c32"
+
+[[step]]
+goal = "Show the user .saga/release.md, while this step waits on their sign-off of the squash plan"
+check = { gate = "user_review" }
+id = "c33"
+
+[[step]]
+goal = "Squash the local commits as the signed-off .saga/release.md lists, rewriting only commits not yet on origin/main, so the tree and its uncommitted files are unchanged"
+check = { gate = "command_succeed", run = "git merge-base --is-ancestor origin/main HEAD && test \"$(git rev-list --count origin/main..HEAD)\" -le \"$(grep -c \"^- \" .saga/release.md)\" && git diff --quiet ORIG_HEAD HEAD" }
+id = "c34"
+
+[[step]]
+saga = "push"
+id = "c35"
+
+[[step]]
+saga = "feature-checked"
+label = "Stop and go progression: saga runs by itself through every gate that passes and stops only where the agent or the user must answer, as chapter 31 proposes, on the driver chapter 32 settles and through the agent interface chapter 33 designs: Progression::step answering Go or Stop, one locked progression::run loop tested with a scripted fake driver, saga retry and the last saga resolve or decline going on by themselves, saga decide going on past a passed hold, an accepted config and Begin, the one stop message through the Stop hook and saga wait, and saga advance, saga advance --auto and the auto_advance feature removed with no alias"
+id = "c37"
+
+[[step]]
 saga = "feature-checked"
 label = "The window sidebar draws each passed chained check round collapsed to its head row and result bar, opening on click"
 id = "c29"
