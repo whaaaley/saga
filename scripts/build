@@ -1,5 +1,4 @@
 #!/bin/sh
-# usage: scripts/build <codex session id>
 set -eu
 saga verify-run || exit 2
-exec codex exec resume "$1" -c 'sandbox_mode="workspace-write"' -
+exec agy -p "$(cat)" "$@"

@@ -6,33 +6,90 @@ Copy what fits.
 
 ## Agents through scripts/review and scripts/build
 
-We name this repository's two scripts in `tools.config.json`, Codex reviewing and Claude Code building:
+We name this repository's two scripts in `tools.config.json`, Codex reviewing and Antigravity building:
 
 ```json
 {
   "saga": {
-    "agent_review": "sh scripts/review <session id>",
-    "agent_build": "sh scripts/build <session id>"
+    "agent_review": "sh scripts/review",
+    "agent_build": "sh scripts/build --conversation <id>"
   }
 }
 ```
 
-Each script resumes the Codex session id the tools config passes it, and runs `saga verify-run` first, so an agent started by hand is refused.
+Each script runs `saga verify-run` first, so an agent started by hand is refused.
+`scripts/build` hands the brief to `agy -p` with the arguments the tools config gives it, so `--conversation <id>` resumes one conversation.
+`scripts/review` hands the brief to codex through `via`, keeping one codex session per saga run in `SAGA_REVIEW_DIR`, as the README states.
 
-What Codex enforces on its own:
+### via for scripts/review
 
-- Codex in its `workspace-write` sandbox can write anywhere in the project, and in `read-only` it writes nothing.
+`scripts/review` runs two `via` targets, `codex` to start a session and `codex-resume` to resume one, which a copy of the script needs in the user's `~/.config/via/via.toml`:
 
-Checked by running it with codex-cli 0.156.1.
-Unverified: whether Codex keeps a resumed session's sandbox when the session started under another.
+```toml
+[target.codex]
+argv = ["codex", "exec", "--json", "--skip-git-repo-check", "-c", "approval_policy=\"never\""]
+output = ["jq", "-n", "--unbuffered", "-r", "-f", "codex.jq"]
+flags.p = ["{}"]
+flags.model = ["--model", "{}"]
+flags.effort = ["-c", "model_reasoning_effort=\"{}\""]
+flags.sandbox = ["-c", "sandbox_mode=\"{}\""]
+
+[target.codex-resume]
+argv = ["codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", "approval_policy=\"never\""]
+output = ["jq", "-n", "--unbuffered", "-r", "-f", "codex.jq"]
+flags.session = ["{}"]
+flags.p = ["{}"]
+flags.model = ["--model", "{}"]
+flags.effort = ["-c", "model_reasoning_effort=\"{}\""]
+flags.sandbox = ["-c", "sandbox_mode=\"{}\""]
+```
+
+Both read codex's JSON events through `~/.config/via/codex.jq`, which prints `session: <id>` when a session starts, so the script keeps the id, `tool: <command>` as each command starts, the tokens line, and the final answer last, where saga reads the verdict:
+
+```jq
+# Turns `codex exec --json` events into saga's agent lines: `tool: <command>` as each command starts, the agent's
+# commentary as text, then once the turn ends the tokens line and the final answer last, since saga reads the last
+# line as the verdict and codex reports usage only after the answer.
+# A new thread prints `session: <id>` first, so a script can resume it.
+# Error items (codex config warnings) are dropped.
+foreach inputs as $event ({final: null, lines: []};
+  .lines = []
+  | ($event.item // {}) as $item
+  | if $event.type == "thread.started"
+    then .lines = ["session: \($event.thread_id)"]
+    elif $event.type == "item.started" and $item.type == "command_execution"
+    then .lines = ["tool: \($item.command | .[0:200])"]
+    elif $event.type == "item.completed" and $item.type == "agent_message" and $item.phase == "final_answer"
+    then .final = $item.text
+    elif $event.type == "item.completed" and $item.type == "agent_message"
+    then .lines = [$item.text]
+    elif $event.type == "turn.completed"
+    then ($event.usage // {}) as $usage
+      | .lines = [
+          ({tokens: {new: (($usage.input_tokens // 0) - ($usage.cached_input_tokens // 0)), cached: ($usage.cached_input_tokens // 0)}} | tojson)
+        ] + (if .final then [.final] else [] end)
+      | .final = null
+    else . end;
+  .lines[])
+```
+
+What Antigravity enforces on its own:
+
+- Antigravity limits no paths or commands before acting, so the reviewer and the builder can each edit anything in the project and run any command.
+
+Checked by running it with the Antigravity CLI as saga's reviewer and builder, each resuming its own conversation.
+Unverified: whether a reviewer told to only read leaves every file as it found it.
 
 ## bubblewrap around every agent
 
 bubblewrap (`bwrap`) runs a program in its own view of the file system, which the kernel enforces: the whole disk is mounted read-only and only the folders listed are writable, so a write anywhere else fails with `Read-only file system` whichever tool the agent uses, a shell command or its own edit tool alike.
 It needs no root, only unprivileged user namespaces, which Debian enables by default.
 
-We wrap only the agent, never the whole script, since `scripts/review` settles the verdict with `saga unlock`, which must write saga's state outside the sandbox.
-In the project's own copy of each script we define a `jail` function and put it in front of each agent command, as `exec jail codex exec resume "$1" -c 'sandbox_mode="read-only"' -`, leaving `saga verify-run` and `saga unlock` outside it.
+We wrap only the agent, never the whole script, since `saga verify-run` reads saga's state outside the sandbox.
+The reviewer answers by printing its verdict as its reply's last line, which saga reads from the script's output, so nothing inside the sandbox writes saga's state.
+`scripts/review` keeps the session id codex prints in `$SAGA_REVIEW_DIR/session`, which the reviewer's sandbox leaves writable.
+In the project's own copy of each script we define a `jail` function and put it in front of each agent command, calling it directly, as `jail agy -p "$(cat)" "$@"`, since `exec` runs only a program on the PATH and never a shell function.
+`saga verify-run` stays outside it.
 
 The builder's copy lets the agent write only the folders it works in, its session folder and the agent's own state folder, where its login and sessions live:
 
@@ -42,8 +99,7 @@ jail() {
     --bind "$PWD/src" "$PWD/src" \
     --bind "$PWD/tests" "$PWD/tests" \
     --bind "$SAGA_BUILD_DIR" "$SAGA_BUILD_DIR" \
-    --bind "$HOME/.claude" "$HOME/.claude" \
-    --bind "$HOME/.claude.json" "$HOME/.claude.json" \
+    --bind "$HOME/.gemini" "$HOME/.gemini" \
     -- "$@"
 }
 ```
@@ -61,13 +117,14 @@ jail() {
 
 `tools.config.json` keeps naming the scripts as above.
 
-Each script hands files to its agent through `mktemp`, such as the file Codex writes its last reply to with `-o`, and the sandbox's own `/tmp` hides those from the script, so the copy sets `TMPDIR` to its session folder, `SAGA_REVIEW_DIR` or `SAGA_BUILD_DIR`, before its first `mktemp`, where both sides see them.
+Neither script hands its agent a file of its own: the brief goes in on standard input and the reply comes back on standard output, so nothing needs a folder both sides of the sandbox see.
 
 A file the builder may change, such as `README.md`, is granted as its folder rather than as the file alone.
 Claude Code's Write tool saves to a temporary file beside the target and renames it over it, and a file bound on its own cannot be replaced that way, so the save fails.
 
-Codex wraps each shell command in a bubblewrap sandbox of its own, which fails inside ours when it cannot write the files it sets up in the project.
-In the copy we change the `sandbox_mode` the script passes Codex, `workspace-write` in `scripts/build` and `read-only` in `scripts/review`, to `danger-full-access`, since ours already confines it.
+Codex wraps each shell command in a bubblewrap sandbox of its own, which fails inside ours when it cannot set up its files.
+In the reviewer's copy we change `--sandbox read-only`, the flag `scripts/review` passes `via`, to `--sandbox danger-full-access`, since ours already confines it.
+The builder runs `agy`, which has no sandbox of its own to turn off.
 
 Checked by running it with bubblewrap 0.12.0, Claude Code and Codex: with only `src/` writable, Claude's Write tool and its shell were both refused outside it, and Codex's edit tool was refused outside it.
 Unverified: whether Codex's shell commands and its patch tool stay inside the writable folders, since its shell never ran and its patch tool failed on its own error before writing.
