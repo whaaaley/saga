@@ -4,18 +4,58 @@ saga verify-run || exit 2
 # Hands the brief on standard input to codex through the user's via.toml, read-only, keeping one codex session per
 # saga run as One reviewer session per saga run states: saga gives each run its own SAGA_REVIEW_DIR and clears it when the saga starts over, so
 # the first review of a run starts a session and keeps the id codex prints there, and every later one resumes it.
-# via's output filter prints the session id, each command as it starts, this run's token use for saga to count, then
+# via's output filter prints the session id, each command as it starts, the session's running token sums, then
 # the reply, whose last line saga reads as the verdict. Other arguments override or add to the flags.
+# codex reports a session's running sums, so this script keeps the last sums beside the session id in
+# $SAGA_REVIEW_DIR/tokens and prints each launch's own cost as one token line just before the reply's last line, as
+# A token line is one launch's cost states, printing none when it cannot tell what this launch spent.
 dir=${SAGA_REVIEW_DIR:?saga sets SAGA_REVIEW_DIR for a review}
-if [ -s "$dir/session" ]; then
-  exec via codex-resume --session "$(cat "$dir/session")" --model gpt-6.2-sol --effort low --sandbox read-only "$@" --p -
-fi
 status="$dir/status"
-{ via codex --model gpt-6.2-sol --effort low --sandbox read-only "$@" --p - && echo 0 >"$status" || echo $? >"$status"; } |
+kept="$dir/tokens"
+if [ -s "$dir/session" ]; then
+  session=$(cat "$dir/session")
+  set -- codex-resume --session "$session" --model gpt-6.2-sol --effort low --sandbox read-only "$@" --p -
+else
+  session=
+  set -- codex --model gpt-6.2-sol --effort low --sandbox read-only "$@" --p -
+fi
+was=$(cat "$kept" 2>/dev/null || true)
+rm -f "$kept"
+{ via "$@" && echo 0 >"$status" || echo $? >"$status"; } | {
+  started=$session
+  sums=
+  reported=
+  pending=
+  held=
   while IFS= read -r line; do
-    printf '%s\n' "$line"
     case $line in
-      "session: "*) [ -s "$dir/session" ] || printf '%s\n' "${line#session: }" >"$dir/session" ;;
+      '{"tokens":'*)
+        reported=1
+        sums=$(printf '%s\n' "$line" | sed -En 's/^\{"tokens":\{"new":(0|[1-9][0-9]*),"cached":(0|[1-9][0-9]*)\}\}$/\1 \2/p')
+        continue
+        ;;
+      "session: "*)
+        started=${line#session: }
+        [ -s "$dir/session" ] || printf '%s\n' "$started" >"$dir/session"
+        ;;
     esac
+    [ -z "$held" ] || printf '%s\n' "$pending"
+    pending=$line
+    held=1
   done
+  if [ -n "$reported" ] && [ -n "$sums" ] && [ -n "$started" ]; then
+    set -- $sums
+    if [ -z "$session" ] && [ -n "$started" ]; then
+      printf '{"tokens":{"new":%s,"cached":%s}}\n' "$1" "$2"
+    elif [ -n "$session" ] && [ "$started" = "$session" ] && [ "${was%% *}" = "$session" ] &&
+      [ "$(printf '%s\n' "$was" | wc -l)" -eq 1 ] &&
+      printf '%s\n' "${was#* }" | grep -Eqx '(0|[1-9][0-9]*) (0|[1-9][0-9]*)' &&
+      set -- "$@" ${was#* } &&
+      [ "$3" -le "$1" ] && [ "$4" -le "$2" ]; then
+      printf '{"tokens":{"new":%s,"cached":%s}}\n' "$(($1 - $3))" "$(($2 - $4))"
+    fi
+    printf '%s %s %s\n' "$started" "$1" "$2" >"$kept"
+  fi
+  [ -z "$held" ] || printf '%s\n' "$pending"
+}
 exit "$(cat "$status")"

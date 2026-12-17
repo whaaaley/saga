@@ -90,6 +90,23 @@ label = "Review tokens per launch: scripts/review turns the codex session's runn
 id = "c11"
 
 [[step]]
+label = "Shared config Accept on every tab: one config change that moves several sagas of a project is one request and one dialog, which the window pins to the top of every saga tab header of that project, not only the first saga by name, so whichever tab the user watches shows it, and one Accept or Reject answers it for all"
+kind = "bugfix"
+saga = "bugfix-checked"
+id = "c17"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Opt-in config approval: a saga.features flag, config_approval, off by default; off, a changed tools.config.json (agent_review, saga.agents, issues and the scripts they run) raises no request and saga pins it anew; on, it needs the user Accept as today; turning the flag off while it is on needs the user Accept, so an agent cannot switch strict approval off unseen. The split this chapter sets: saga flags decide whether a config or step-edit request exists at all, while user gates (sign-off, Begin, drop) always raise a keyed request that only the window can press, by the user or by saga-window.auto_accept; auto_accept stays pinned whatever this flag says, and saga:accept leaves its allowed kinds, since those requests exist only in strict mode"
+id = "c7"
+
+[[step]]
+label = "Clean up what moved to the global config: remove from this repository whatever now lives in ~/.config/saga, such as tools.config.json leftovers and project copies of agent scripts the global config runs, so the repository holds only what the project itself needs"
+saga = "tweak-checked"
+id = "c18"
+
+[[step]]
 saga = "feature-checked"
 kind = "feature"
 label = "Reviewer reading guidance: the review brief suggests the reviewer start from git diff --stat and read whatever it needs to judge, with no cap on what it reads, kept only if the median input tokens of three fresh-session runs of one passed review step's brief, with the instruction, fell against three without it"
@@ -118,12 +135,6 @@ saga = "ui-feature-checked"
 kind = "feature"
 label = "Show the reviewer model: the window shows which model the reviewer of the shown run uses, at the bottom right of the status bar under the run log sidebar, read from what the run printed (such as a model line the via filter adds) and never from a harness saga names, so saga stays harness-agnostic"
 id = "c6"
-
-[[step]]
-saga = "feature-checked"
-kind = "feature"
-label = "Opt-in config approval: a saga.features flag, config_approval, off by default; off, a changed tools.config.json (agent_review, saga.agents, issues and the scripts they run) raises no request and saga pins it anew; on, it needs the user Accept as today; turning the flag off while it is on needs the user Accept, so an agent cannot switch strict approval off unseen. The split this chapter sets: saga flags decide whether a config or step-edit request exists at all, while user gates (sign-off, Begin, drop) always raise a keyed request that only the window can press, by the user or by saga-window.auto_accept; auto_accept stays pinned whatever this flag says, and saga:accept leaves its allowed kinds, since those requests exist only in strict mode"
-id = "c7"
 
 [[step]]
 saga = "feature-checked"

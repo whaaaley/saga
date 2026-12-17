@@ -43,7 +43,7 @@ flags.effort = ["-c", "model_reasoning_effort=\"{}\""]
 flags.sandbox = ["-c", "sandbox_mode=\"{}\""]
 ```
 
-Both read codex's JSON events through `~/.config/via/codex.jq`, which prints `session: <id>` when a session starts, so the script keeps the id, `tool: <command>` as each command starts, the tokens line, and the final answer last, where saga reads the verdict:
+Both read codex's JSON events through `~/.config/via/codex.jq`, which prints `session: <id>` when a session starts, so the script keeps the id, `tool: <command>` as each command starts, the tokens line when codex reported both counts, never a zero standing in for a missing one, and the final answer last, where saga reads the verdict:
 
 ```jq
 # Turns `codex exec --json` events into saga's agent lines: `tool: <command>` as each command starts, the agent's
@@ -64,9 +64,9 @@ foreach inputs as $event ({final: null, lines: []};
     then .lines = [$item.text]
     elif $event.type == "turn.completed"
     then ($event.usage // {}) as $usage
-      | .lines = [
-          ({tokens: {new: (($usage.input_tokens // 0) - ($usage.cached_input_tokens // 0)), cached: ($usage.cached_input_tokens // 0)}} | tojson)
-        ] + (if .final then [.final] else [] end)
+      | .lines = (if ($usage.input_tokens | type) == "number" and ($usage.cached_input_tokens | type) == "number"
+          then [({tokens: {new: ($usage.input_tokens - $usage.cached_input_tokens), cached: $usage.cached_input_tokens}} | tojson)]
+          else [] end) + (if .final then [.final] else [] end)
       | .final = null
     else . end;
   .lines[])
