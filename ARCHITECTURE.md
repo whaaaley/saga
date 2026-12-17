@@ -13,3 +13,7 @@ A change to what those commands print is a change to the window's contract, so b
 The window's crate alone depends on gpui, so `cargo install --path crates/saga` builds the CLI without compiling a UI framework.
 
 `assets/`, `chapters/`, `sagas/`, `scripts/` and `docs/` stay at the repository root, since projects copy `scripts/review` and `scripts/build` by path and `saga init` copies the library from there.
+
+## Shared code
+
+A pure function moves into a shared module only once more than one place calls it; one with a single caller stays beside it, since a helper holding one caller's logic sends the reader elsewhere for nothing.

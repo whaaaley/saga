@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# Checks the decide-to-canon migration ledger, .saga/canon-ledger.md, so no decision is lost:
+# every decision in decisions.toml as committed in 50802b0, the last commit holding it, has exactly one ledger line, written as
+#   - D-0001 -> rule: <rule title>
+#   - D-0002 -> rejected: <option> in <rule title>
+# and, with --canon, every rule and rejected option a line names exists in canon.toml.
+# Exits 0 when the ledger holds, 1 naming each problem, 2 when it cannot read its inputs.
+import re
+import subprocess
+import sys
+import tomllib
+
+LEDGER = ".saga/canon-ledger.md"
+LINE = re.compile(r"^- (D-\d{4}) -> (?:rule: (?P<rule>.+)|rejected: (?P<option>.+?) in (?P<owner>.+))$")
+
+
+def main() -> int:
+    try:
+        committed = subprocess.run(["git", "show", "50802b0:decisions.toml"], capture_output=True, check=True).stdout
+        ids = [decision["id"] for decision in tomllib.loads(committed.decode())["decision"]]
+        text = open(LEDGER, encoding="utf-8").read()
+    except (OSError, subprocess.CalledProcessError, tomllib.TOMLDecodeError, KeyError) as error:
+        print(f"canon-ledger: cannot read inputs: {error}", file=sys.stderr)
+        return 2
+    problems, seen = [], {}
+    for line in text.splitlines():
+        if line.startswith("- D-"):
+            match = LINE.match(line)
+            if not match:
+                problems.append(f"malformed ledger line: {line}")
+                continue
+            seen.setdefault(match.group(1), []).append(match)
+    for decision in ids:
+        count = len(seen.get(decision, []))
+        if count != 1:
+            problems.append(f"{decision} has {count} ledger lines, want 1")
+    for extra in sorted(set(seen) - set(ids)):
+        problems.append(f"{extra} is in the ledger but not in decisions.toml")
+    if "--canon" in sys.argv[1:]:
+        try:
+            rules = tomllib.load(open("canon.toml", "rb")).get("rule", [])
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            print(f"canon-ledger: cannot read canon.toml: {error}", file=sys.stderr)
+            return 2
+        titles = {rule["title"]: rule for rule in rules}
+        for decision, matches in sorted(seen.items()):
+            for match in matches:
+                title = match.group("rule") or match.group("owner")
+                if title not in titles:
+                    problems.append(f"{decision} names rule {title!r}, which canon.toml does not hold")
+                elif match.group("option"):
+                    options = [rejected.get("option") for rejected in titles[title].get("rejected", [])]
+                    if match.group("option") not in options:
+                        problems.append(f"{decision} names rejected option {match.group('option')!r}, which rule {title!r} does not list")
+    for problem in problems:
+        print(problem)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

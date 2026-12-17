@@ -60,7 +60,7 @@ case "${1:-}" in
     fi
     ;;
   decisions)
-    decide check
+    canon check
     ;;
   *)
     echo "usage: scripts/check lint|test|cov|decisions" >&2
