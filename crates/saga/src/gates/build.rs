@@ -1,18 +1,17 @@
 use crate::features;
 use crate::format::include::folder_of;
 use crate::format::saga::{Chapter, Check, Saga};
-use crate::gates::check::{Launched, OUTPUT_GRACE, RELEASE, RELEASED_THEN};
+use crate::gates::check::{Launched, OUTPUT_GRACE, RELEASE};
 use crate::gates::outcome::Answer;
 use crate::gates::{check, keys, process, review, router};
 use crate::progression::progress;
 use crate::state::agents::Log;
 use crate::state::types::{Attempt, Gate, State};
-use crate::state::{agents, runners, store};
+use crate::state::{runners, store};
 use anyhow::Context;
 use std::io::Write;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 pub(crate) const BUILD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
@@ -140,13 +139,15 @@ pub(crate) enum Built {
 fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) -> anyhow::Result<Built> {
   let folder = std::env::current_dir().map_err(anyhow::Error::from)?.join(".saga/build").join(name);
   std::fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
-  let blocked = RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"");
   let token = keys::fresh_id()?;
-  let mut command = Command::new("sh");
   let build_dir = format!("{}/", folder.display());
   let expanded = crate::gates::placeholders::expand(builder, "build_dir", std::path::Path::new(&build_dir));
-  command.args(["-c", blocked.as_str(), "sh", expanded.as_str()]).env("SAGA_BUILD_DIR", build_dir).env("SAGA_RUN_TOKEN", &token).process_group(0);
-  command.stdin(Stdio::piped());
+  let mut command = crate::gates::spawn::command(
+    &expanded,
+    crate::gates::spawn::Start::Released,
+    &[("SAGA_BUILD_DIR", std::ffi::OsStr::new(&build_dir)), ("SAGA_RUN_TOKEN", std::ffi::OsStr::new(&token))],
+    None,
+  );
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
   let mut child = command.spawn().with_context(|| format!("could not start the builder `{}`", builder))?;
   let readers: Vec<_> = [child.stdout.take().map(|out| log.follow(out, None)), child.stderr.take().map(|err| log.follow(err, None))].into_iter().flatten().collect();
@@ -170,37 +171,8 @@ fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) 
   if let Some(mut input) = child.stdin.take() {
     std::thread::spawn(move || input.write_all(&[RELEASE, brief.as_bytes()].concat()));
   }
-  let started = process::now_millis();
-  let built = loop {
-    if process::exited_unreaped(child.id()) {
-      break Built::Exited;
-    }
-    if timed_out(started, process::now_millis()) {
-      break Built::TimedOut;
-    }
-    std::thread::sleep(Duration::from_millis(100));
-  };
-  process::stop_group(child.id());
-  let _ = child.wait();
-  agents::drain(readers, OUTPUT_GRACE);
+  let waited = crate::gates::spawn::wait(&mut child, BUILD_TIMEOUT, Duration::from_millis(100));
+  let built = if waited.is_ok_and(|waited| waited.exit().is_none()) { Built::TimedOut } else { Built::Exited };
+  crate::gates::spawn::drain(readers, OUTPUT_GRACE);
   Ok(built)
-}
-
-fn timed_out(started: u64, now: u64) -> bool {
-  now.saturating_sub(started) >= BUILD_TIMEOUT.as_millis() as u64
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_build_times_out_once_the_limit_has_elapsed() {
-    assert!(timed_out(1_000, 1_000 + BUILD_TIMEOUT.as_millis() as u64));
-  }
-
-  #[test]
-  fn a_build_has_not_timed_out_one_millisecond_before_the_limit() {
-    assert!(!timed_out(1_000, 999 + BUILD_TIMEOUT.as_millis() as u64));
-  }
 }

@@ -327,7 +327,7 @@ Decided by Dustin on 2026-12-11.
 title = "Composed from core sagas"
 paths = ["crates/saga/src/gates/check.rs"]
 claims = [
-  { op = "contains", value = "command.env(\"SAGA_CHECK\", \"1\").env(\"SAGA_STATE\", checkpoint);" },
+  { op = "contains", value = "&[(\"SAGA_CHECK\", OsStr::new(\"1\")), (\"SAGA_STATE\", checkpoint.as_os_str())]" },
 ]
 why = """
 A step holding `saga = "<name>"` splices in that file's steps, so the project's sagas compose from shared chapters rather than copies that drift, and a step writing a file checks it is newer than `$SAGA_STATE`, which saga sets for every command check, so a file the project already held cannot pass a step no one worked.

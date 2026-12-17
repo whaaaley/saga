@@ -1,16 +1,16 @@
 use crate::commands::shape;
 use crate::features;
 use crate::format::saga::{Check, Saga};
-use crate::gates::check::{OUTPUT_GRACE, RELEASE, RELEASED_THEN, REVIEW_TIMEOUT};
+use crate::gates::check::{OUTPUT_GRACE, RELEASE, REVIEW_TIMEOUT};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Applied, Unlocked};
-use crate::gates::{check, keys, outcome, placeholders};
+use crate::gates::{keys, outcome, placeholders};
 use crate::output::{print, warn};
 use crate::progression::next::{self, Settled};
 use crate::progression::{holding, passing, progress};
 use crate::state::agents::Log;
 use crate::state::types::{Attempt, Ballot, Gate, Kept, Lifecycle, Receipt, State};
-use crate::state::{agents, history, runners, store};
+use crate::state::{history, runners, store};
 use crate::trust::{pin, request};
 use crate::{Outcome, gates};
 use anyhow::Context;
@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::LazyLock;
 
 pub(crate) const DEFAULT_ROUND_CAP: usize = 10;
@@ -266,15 +266,15 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
   use std::io::Write;
   let (mut child, mut gathered, mut at_end, mut readers) = launched;
   let mut exited_at: Option<u64> = None;
+  let watch = crate::gates::spawn::Watch::new(job.started, REVIEW_TIMEOUT, OUTPUT_GRACE);
   let mut output_ended = false;
   let mut answered = false;
   let mut followed = false;
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(&[RELEASE, job.brief.as_bytes()].concat());
   }
-  let started = job.started;
   let ended = loop {
-    let exited = exited_at.is_none() && gates::process::exited_unreaped(child.id());
+    let exited = watch.newly_exited(exited_at, &child);
     let Ok(now) = store::read_state(job.name) else { return Err(anyhow::Error::msg("the result was lost to a restart")) };
     if now.run != job.run {
       return Err(anyhow::Error::msg("the result was lost to a restart"));
@@ -291,15 +291,14 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
     }
 
     output_ended = output_ended || at_end.try_recv().is_ok();
-    let drained = output_ended || exited_at.is_some_and(|at| check::past_deadline(at, gates::process::now_millis(), OUTPUT_GRACE));
-    if !answered && exited_at.is_some() && drained {
+    if !answered && exited_at.is_some() && watch.drained(exited_at, output_ended) {
       answered = true;
       let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
       let answer = printed_answer(&output, &job.id);
       if !followed && matches!(&answer, Answer::Escalate(reason) if reason == NO_ANSWER) {
         followed = true;
         answered = false;
-        agents::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
+        crate::gates::spawn::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
         log.end("no verdict");
         log = run_log(job.name, job.ballot.map(|k| (k, job.who)), job.number, job.goal, &job.id, job.counted.clone());
         let token = keys::fresh_id()?;
@@ -347,11 +346,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
       }
       continue;
     }
-    if check::past_deadline(started, gates::process::now_millis(), REVIEW_TIMEOUT) {
-      if exited_at.is_none() {
-        reap(&store::lock()?, job.name, &mut child);
-        exited_at = Some(gates::process::now_millis());
-      }
+    if watch.stop_if_timed_out(&child) {
       if let Some(ended) = present_answer(&job.id, Answer::Reject(String::from("review timed out")))? {
         break ended;
       }
@@ -362,7 +357,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
   if exited_at.is_none() {
     reap(&store::lock()?, job.name, &mut child);
   }
-  agents::drain(readers, OUTPUT_GRACE);
+  crate::gates::spawn::drain(readers, OUTPUT_GRACE);
   let outcome = match &ended {
     Ended::Settled(receipt) => receipt.answer.clone(),
     Ended::Voted => {
@@ -902,12 +897,14 @@ const NO_ANSWER: &str = "the reviewer gave no answer";
 type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>, Vec<std::thread::JoinHandle<()>>);
 
 fn launch(reviewer: &str, session: &Path, token: &str, log: &Log) -> anyhow::Result<Launched> {
-  use std::os::unix::process::CommandExt;
-  let mut command = Command::new("sh");
   let expanded = placeholders::expand(reviewer, "review_dir", session);
-  command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\"").as_str(), "sh", expanded.as_str()]).process_group(0);
-  command.env("SAGA_REVIEW_DIR", session).env("SAGA_RUN_TOKEN", token);
-  let spawned = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+  let mut command = crate::gates::spawn::command(
+    &expanded,
+    crate::gates::spawn::Start::Released,
+    &[("SAGA_REVIEW_DIR", session.as_os_str()), ("SAGA_RUN_TOKEN", std::ffi::OsStr::new(token))],
+    None,
+  );
+  let spawned = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
   let mut child = spawned.with_context(|| format!("could not start the reviewer `{}`", reviewer))?;
   let gathered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
   let (ended, at_end) = std::sync::mpsc::channel::<()>();

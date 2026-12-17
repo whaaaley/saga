@@ -5,7 +5,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 const FOLDER: &str = ".saga/agents";
 
@@ -261,6 +260,12 @@ impl Log {
     Log::over(PathBuf::new(), None, None, None)
   }
 
+  #[cfg(test)]
+  pub(crate) fn into_file(path: PathBuf) -> Log {
+    let file = fs::File::create(&path).ok();
+    Log::over(path, None, file, None)
+  }
+
   fn over(path: PathBuf, record: Option<PathBuf>, file: Option<fs::File>, mask: Option<&str>) -> Log {
     Log {
       path,
@@ -410,18 +415,6 @@ impl Log {
       warn::warn(format!("cannot write {}: {}", record.display(), error));
     }
     at
-  }
-}
-
-pub(crate) fn drain(readers: Vec<std::thread::JoinHandle<()>>, grace: Duration) {
-  let deadline = Instant::now() + grace;
-  for reader in readers {
-    while !reader.is_finished() && Instant::now() < deadline {
-      std::thread::sleep(Duration::from_millis(10));
-    }
-    if reader.is_finished() {
-      let _ = reader.join();
-    }
   }
 }
 

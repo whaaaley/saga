@@ -6214,16 +6214,12 @@ mod other_tools {
     found
   }
 
-  // Every spawn the CLI makes, each written out whole: `sh` running the reviewer, the builder or a check's `run`, the
-  // command the user wrote, as its `$1`, and saga's own two executables, so any other program or argument no longer
-  // matches.
-  const SPAWNS: [&str; 6] = [
-    "  let mut command = Command::new(\"sh\");\n  let expanded = placeholders::expand(reviewer, \"review_dir\", session);\n  command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\"\").as_str(), \"sh\", expanded.as_str()])",
-    "  let mut command = Command::new(\"sh\");\n  let build_dir = format!(\"{}/\", folder.display());\n  let expanded = crate::gates::placeholders::expand(builder, \"build_dir\", std::path::Path::new(&build_dir));\n  command.args([\"-c\", blocked.as_str(), \"sh\", expanded.as_str()])",
-    "  let mut command = Command::new(\"sh\");\n  command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\" < /dev/null\").as_str(), \"sh\", run])",
+  // Every spawn the CLI makes, each written out whole: `sh` running the command the user wrote, the reviewer, builder,
+  // issues or a check's `run`, and saga's own two executables, so any other program or argument no longer matches.
+  const SPAWNS: [&str; 3] = [
+    "  let mut command = Command::new(\"sh\");\n  match start {\n    Start::Now => command.args([\"-c\", run]).stdin(Stdio::null()),\n    Start::Released => command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\"\").as_str(), \"sh\", run]).stdin(Stdio::piped()),\n    Start::ReleasedWithNoInput => command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\" < /dev/null\").as_str(), \"sh\", run]).stdin(Stdio::piped()),",
     "  let mut found = Vec::new();\n  if let Ok(executable) = std::env::current_exe() {\n    found.push(executable.with_file_name(\"saga-window\"));\n  }\n  found.push(PathBuf::from(\"saga-window\"));\n  for program in found {\n    if let Ok(status) = Command::new(program)",
     "    let Ok(program) = std::env::current_exe() else { return };\n    let _ = Command::new(program)",
-    "  let mut command = Command::new(\"sh\");\n  command.args([\"-c\", issues])",
   ];
 
   // Whether every spawn in `text` is one of SPAWNS, reaching `Command` under no other name.
@@ -6234,17 +6230,15 @@ mod other_tools {
 
   #[test]
   fn a_spawn_of_a_program_saga_chose_is_found() {
-    let [reviewer, builder, check, window, decide, issues] = SPAWNS;
+    let [sh, window, decide] = SPAWNS;
     let mutated = [
       String::from("Command::new(\"curl\")"),
       String::from("let program = \"curl\";\nCommand::new(program)"),
       String::from("use std::process::Command as Run;"),
-      reviewer.replace("\"sh\", expanded.as_str()]", "\"sh\", \"curl\"]"),
-      builder.replace("blocked.as_str()", "\"curl x\""),
-      check.replace("\"sh\", run]", "\"sh\", \"curl\"]"),
+      sh.replace("Start::Now => command.args([\"-c\", run])", "Start::Now => command.args([\"curl\", run])"),
+      sh.replace("\"sh\", run]).stdin(Stdio::piped()),\n    Start::ReleasedWithNoInput", "\"curl\", run]).stdin(Stdio::piped()),\n    Start::ReleasedWithNoInput"),
       window.replace("PathBuf::from(\"saga-window\")", "PathBuf::from(\"curl\")"),
       decide.replace("    let _ = Command::new(program)", "    let program = \"curl\";\n    let _ = Command::new(program)"),
-      issues.replace("\"-c\", issues]", "\"curl\", issues]"),
     ];
     for text in &mutated {
       assert!(!spawns_only_its_own(text), "{}", text);
@@ -15471,6 +15465,20 @@ mod pinned_scripts {
 
     assert!(!project.root.join(".swapped").exists(), "the swapped reviewer ran: {}", run.text);
     assert!(run.text.contains("the saga config changed while the review ran"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_issue_a_helper_prints_after_the_issues_script_exits_is_still_read() {
+    let project = Project::new();
+    project.write("scripts/list", "#!/bin/sh\n(sleep 1; echo '{\"id\": \"a\", \"title\": \"Late\", \"status\": \"open\"}') &\nexit 0\n");
+    project.write_config("{ \"saga\": { \"issues\": \"sh scripts/list\" } }");
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Work\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n");
+    assert_eq!(project.saga(&["start", "one"]).code, 0);
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("Late"), "{}", run.text);
   }
 
   #[test]

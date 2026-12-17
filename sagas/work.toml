@@ -129,6 +129,11 @@ label = "One spawn for every project command: gates/spawn.rs launches the review
 id = "c24"
 
 [[step]]
+saga = "tdd-checked"
+label = "One wait for every project command: gates/spawn.rs also owns the deadline, the output grace and streaming lines into the agent log, tested on its own, the reviewer, builder, issues and check callers keeping only what they do with the output"
+id = "c25"
+
+[[step]]
 saga = "feature-checked"
 label = "Saga hooks: [saga.hooks] with review, build and issues replaces agent_review, agent_build and issues outright, documented in a README Hooks section with the decision in canon.toml"
 id = "c22"
