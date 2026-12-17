@@ -211,7 +211,7 @@ fn reviewer_name(command: &str) -> &str {
 fn run_log(name: &str, k: Option<(usize, &str)>, number: usize, goal: &str, id: &str, counted: Option<(String, usize, usize)>) -> Log {
   match k {
     Some((k, who)) => Log::begin_part(name, (k + 1, who), number, goal, Some(id), counted),
-    None => Log::begin(name, "reviewer", number, goal, Some(id), counted),
+    None => Log::begin(name, "reviewer", number, goal, Some(id), counted, false),
   }
 }
 
