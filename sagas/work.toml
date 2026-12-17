@@ -35,6 +35,57 @@ label = "Reviewer token performance: each codex review round costs about 150k ne
 id = "c3"
 
 [[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "A reviewer session per saga run, as One reviewer session per saga run states: scripts/review starts a codex session when SAGA_REVIEW_DIR holds none and resumes it otherwise, and agent_review returns to sh scripts/review with no session id"
+id = "c12"
+
+[[step]]
+saga = "bugfix-checked"
+kind = "bugfix"
+label = "One Accept per config change: a change to the project's tools.config.json raises one accept request for the project, covering every started saga whose pin it changes, so one press records the new pin in every one of them, instead of one request and one press per saga"
+id = "c14"
+
+[[step]]
+saga = "tweak-checked"
+label = "No comments in Rust sources: remove every // comment from crates/**/*.rs outside crates/*/tests, keeping /// and //! doc comments and comments holding only an upstream issue URL, moving any limitation or workaround worth keeping into README.md or ARCHITECTURE.md, until canon check passes the rule Rust code holds no comments but upstream URLs"
+id = "c13"
+
+[[step]]
+saga = "tweak-checked"
+label = "No decision numbers: remove every D-nnnn and decision <n> reference from canon.toml whys, PLAN.md, TODO.md, README.md, ARCHITECTURE.md, docs, chapters, scripts and code, naming the decision by its canon rule title instead, and drop the numbers from chapters/canon-rules.toml and chapters/plan-check.toml so .saga/decisions.md lists rule titles alone; scripts/canon-ledger, a migration tool, is removed with its ledger"
+id = "c15"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Per-computer saga config, issue #36: saga reads its settings from the project tools.config.json, then each tools.config.json in the folders above it up to the user home, then $XDG_CONFIG_HOME/saga/config.json (~/.config/saga), merged key by key with the nearest winning, so a project overrides only round_cap and still inherits the reviewer; the per-computer file may set saga.reviewers keyed by absolute project path, each a reviewer command, so each person picks the reviewer for a project, one per project, without the project holding it; sagas/ and chapters/ are found the same way, the project first, then the folders above, then ~/.config/saga; agent_review may name a script outside the project, hashed and run from a frozen copy as a project script is, so no shim is needed; every file read is pinned and the sources are shown as the run starts, and .saga/ stays in the project"
+id = "c41"
+
+[[step]]
+saga = "tweak-checked"
+label = "Tested rule patterns: once canon checks the passes and fails samples a claim carries, give every matches and not matches claim in canon.toml samples that pass and samples that fail, the comment rule's issue URL, bare URL, numbered URL and prose cases among them, so canon check proves each pattern before it reads a file"
+id = "c40"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Review tokens per launch: scripts/review turns the codex session's running token sums into each launch's own cost, keeping the session's last sums beside its id in SAGA_REVIEW_DIR and printing no token line when they are missing or name another session, so round counts, the window's labels and saga stats show what a round cost; the README defines a token line as one launch's cost, and canon gains the rule A token line is one launch's cost"
+id = "c11"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Reviewer reading guidance: the review brief suggests the reviewer start from git diff --stat and read whatever it needs to judge, with no cap on what it reads, kept only if the median input tokens of three fresh-session runs of one passed review step's brief, with the instruction, fell against three without it"
+id = "c10"
+
+[[step]]
+saga = "audit"
+kind = "audit"
+label = "Saga hooks and scripts: today saga runs project scripts through tools.config.json (agent_review, agent_build, issues), chapters run others in their checks (scripts/check, scripts/screens), and the rest are the developer's own tools (capture, sounds, align-icons, ci, canon-ledger), all in one scripts/ folder, while the library holds chapters, sagas and the rubric but no scripts and saga init copies none; map every script by who runs it and when, and propose saga hooks, a defined set of named points saga runs a project command at, as git and Claude Code hooks are, documented in the README with the decision in canon.toml, how hooks differ from scripts a user or a chapter runs, whether the library ships default hooks and scripts, and how a project takes them, copied and owned as saga init copies chapters today, or kept versioned beside the library and updated, with the follow-up chapters that land it"
+id = "c16"
+
+[[step]]
 saga = "audit"
 kind = "audit"
 label = "Progression system review: how a saga moves from step to step, across crates/saga/src/progress.rs, crates/saga/src/progression/, the gates and every command that advances, holds or wakes; the target is one isolated progression package with its own interface, tested on its own without the CLI, in which a passing command gate fires the next command gate at once, each showing in the sidebar and collapsing, until a step that must pause, an agent review, an agent build or a user gate, waits for the run before it to finish and then fires immediately; the proposal names the follow-up chapters, an extraction chapter and then a test chapter proving command gates chain boom, boom, boom to the first pausing gate"

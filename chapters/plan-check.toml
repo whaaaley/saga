@@ -2,7 +2,7 @@ version = 1
 name = "Plan check"
 
 [[step]]
-goal = "Check the plan against canon.toml, through canon show for the files the plan touches: write into .saga/plan-check.md each decision the plan touches, by its rule title, with its D-number where it has one, and how the plan keeps it, revising the plan wherever it would break one, then run canon check"
+goal = "Check the plan against canon.toml, through canon show for the files the plan touches: write into .saga/plan-check.md each decision the plan touches, by its rule title, and how the plan keeps it, revising the plan wherever it would break one, then run canon check"
 # Why: a plan that breaks a settled decision is caught while it is a paragraph, before a build has to be reverted.
 check = { gate = "command_succeed", run = "test .saga/plan-check.md -nt \"$SAGA_STATE\" && grep -q . .saga/plan-check.md && canon check" }
 
