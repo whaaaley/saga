@@ -143,9 +143,15 @@ fn requests_in(folder: &Path, tool: &str) -> Vec<Filed> {
 }
 
 pub(crate) fn saga_request(requests: &[Filed], name: &str, kinds: &[&str]) -> Option<String> {
-  kinds
-    .iter()
-    .find_map(|kind| requests.iter().find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == *kind).map(|filed| filed.id.clone()))
+  let fits = |filed: &&Filed, kind: &str| {
+    filed.tool == "saga"
+      && if kind == SHARED_ACCEPT {
+        filed.kind == "accept" && covers(&filed.detail, name)
+      } else {
+        filed.saga == name && filed.kind == kind
+      }
+  };
+  kinds.iter().find_map(|kind| requests.iter().find(|filed| fits(filed, kind)).map(|filed| filed.id.clone()))
 }
 
 pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Option<String> {
@@ -154,6 +160,12 @@ pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Opt
     .iter()
     .find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "sign-off" && filed.title.starts_with(&named))
     .map(|filed| filed.id.clone())
+}
+
+pub(crate) const SHARED_ACCEPT: &str = "accept of another saga";
+
+fn covers(detail: &str, name: &str) -> bool {
+  detail.split_once("; covers ").is_some_and(|(_, peers)| peers.split(", ").any(|peer| peer == name))
 }
 
 #[derive(Debug, PartialEq, Clone)]

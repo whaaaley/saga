@@ -7318,6 +7318,7 @@ mod fingerprints {
     assert_eq!(project.saga(&["advance", "--saga", "twin"]).code, 2);
     let accepts: Vec<Request> = project.requests().into_iter().filter(|request| request.toml.contains("kind = \"accept\"")).collect();
     assert_eq!(accepts.len(), 1, "{:?}", accepts);
+    assert!(accepts[0].toml.contains("detail = \"work already done changed outside saga; covers twin\""), "{}", accepts[0].toml);
     let accepted = project.decide(&accepts[0], "accept");
 
     assert_eq!(accepted.code, 0, "{}", accepted.text);

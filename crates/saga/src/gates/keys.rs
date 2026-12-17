@@ -259,6 +259,13 @@ pub(crate) fn broken_binding(name: &str) -> anyhow::Result<String> {
   Ok(hasher.finalize().iter().map(|byte| format!("{:02x}", byte)).collect())
 }
 
+fn accept_detail(peers: &[String]) -> String {
+  match peers.is_empty() {
+    true => String::from("work already done changed outside saga"),
+    false => format!("work already done changed outside saga; covers {}", peers.join(", ")),
+  }
+}
+
 pub(crate) fn publish_accept_key(name: &str, binding: &str) -> anyhow::Result<()> {
   let peers = accept::config_target(name).map(|now| accept::config_peers(name, &now)).unwrap_or_default();
   if peers.iter().any(|peer| peer.as_str() < name) {
@@ -271,7 +278,7 @@ pub(crate) fn publish_accept_key(name: &str, binding: &str) -> anyhow::Result<()
   let asking = Asking {
     kind: "accept",
     title: format!("{}: accept changes", name),
-    detail: String::from("work already done changed outside saga"),
+    detail: accept_detail(&peers),
     binding,
   };
   let config = review::config_fingerprint();
