@@ -3,9 +3,9 @@ use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::{outcome, router};
 use crate::output::texts;
 use crate::output::texts::{HAND_OFF, HELD_NEXT, SKILL_LINE};
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::types::{Gate, Lifecycle, State};
 use crate::state::store;
-use crate::state::types::{Gate, Lifecycle, State};
 use std::fmt::Arguments;
 use std::io;
 use std::io::ErrorKind;
@@ -20,7 +20,7 @@ pub(crate) fn write(text: Arguments) {
 }
 
 pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
-  match progress::lifecycle(state) {
+  match machine::lifecycle(state) {
     Lifecycle::Waiting => {
       println!("{}: waits for the user to begin it", saga.name);
       print_waiting_guide(name)?;
@@ -36,13 +36,13 @@ pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> anyhow::Resu
 
 pub(crate) fn print_held(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
   println!("{}: held", saga.name);
-  for (index, held) in progress::held_places(saga, state) {
+  for (index, held) in machine::held_places(saga, state) {
     println!("held: {}. {} ({})", index + 1, saga.chapter[index].goal, held.reason);
   }
-  let waits = progress::waiting(saga, state);
+  let waits = machine::waiting(saga, state);
   for (place, entry) in saga.entries.iter().enumerate() {
-    if progress::is_blocked(state, entry, &waits[place]) {
-      println!("blocked: {}. {}{}", entry.first + 1, saga.chapter[entry.first].goal, progress::needs_suffix(&waits[place]));
+    if machine::is_blocked(state, entry, &waits[place]) {
+      println!("blocked: {}. {}{}", entry.first + 1, saga.chapter[entry.first].goal, machine::needs_suffix(&waits[place]));
     }
   }
   print_held_guide(name)
@@ -62,7 +62,7 @@ pub(crate) fn print_held_guide(name: &str) -> anyhow::Result<()> {
 }
 
 pub(crate) fn print_after(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
-  match progress::lifecycle(state) {
+  match machine::lifecycle(state) {
     Lifecycle::Waiting => print_waiting_guide(name),
     Lifecycle::InProgress => print_guide(saga, state, name),
     Lifecycle::Held => print_held_guide(name),

@@ -3,7 +3,8 @@ use crate::commands::shape;
 use crate::format::saga::Saga;
 use crate::gates::outcome;
 use crate::output::print;
-use crate::state::types::{Finding, State};
+use crate::progression::machine;
+use crate::progression::types::{Finding, State};
 use crate::state::{history, store};
 use std::fs;
 
@@ -28,11 +29,7 @@ pub(crate) fn open_finding(chosen: Option<String>, number: &str) -> anyhow::Resu
 
 pub(crate) fn resolve_finding(chosen: Option<String>, number: &str) -> Outcome {
   let (_guard, name, saga, state, place) = open_finding(chosen, number)?;
-  let mut state = state;
-  let Some(active) = state.active.as_mut() else { unreachable!("an open finding belongs to the active entry") };
-  let findings = &mut active.findings;
-  findings[place].resolved = true;
-  let resolved = state;
+  let resolved = machine::closed_finding(state, place, None);
   if resolved.findings().iter().all(Finding::closed) {
     history::record(&[format!("Findings cleared on step {}", resolved.at(&saga) + 1)]);
   }

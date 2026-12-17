@@ -5,8 +5,9 @@ use crate::format::include;
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::{check, drop, keys, outcome, review};
 use crate::output::print;
-use crate::progression::progress;
-use crate::state::types::{Lifecycle, STATE_FOLDER, STATES, State};
+use crate::progression::machine;
+use crate::progression::machine::{Event, Progression};
+use crate::progression::types::{Lifecycle, STATE_FOLDER, STATES, State};
 use crate::state::{history, runners, store};
 use crate::trust::stale::{self, Stale};
 use std::fs;
@@ -38,10 +39,7 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     if old.saga != path {
       return Err(anyhow::anyhow!("{} was started from {}; drop it or start with --force", name, old.saga));
     }
-    let unfinished = match store::load(&name) {
-      Ok((_, loaded)) => progress::lifecycle(&loaded) != Lifecycle::Complete,
-      Err(_) => progress::lifecycle(&old) != Lifecycle::Complete,
-    };
+    let unfinished = store::load(&name).map_or_else(|_| machine::lifecycle(&old), |(_, loaded)| machine::lifecycle(&loaded)) != Lifecycle::Complete;
     if unfinished {
       return Err(anyhow::anyhow!("{} is not complete; finish it or start with --force", name));
     }
@@ -51,11 +49,10 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   let fresh = State {
     saga: path,
     run,
-    waiting: true,
     config: review::config_fingerprint(),
     reviewer: review::reviewer_command(),
     config_approval: crate::features::strict(),
-    ..State::default()
+    ..machine::fresh(true)
   };
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(anyhow::Error::from)?;
   if replacing {
@@ -108,22 +105,22 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
   let config = review::config_fingerprint();
   keys::take_begin_key(name, hash, &keys::begin_binding(name, &saga, &stored, &config))?;
   let begun = State {
-    waiting: false,
     config,
     reviewer: review::reviewer_command(),
     auto_accept: crate::features::auto_accept_always(),
     config_approval: crate::features::strict(),
     ..stored
   };
-  let (state, held_steps, published) = keys::hold_user_gates(name, &saga, progress::open_next(&saga, begun));
-  if !held_steps.is_empty() {
-    history::record(&keys::held_events(&held_steps));
+  let applied = Progression::new(&saga, begun).apply(Event::Begin)?;
+  let (state, published) = keys::publish_new_holds(name, &saga, applied.state, applied.holds_from);
+  if !applied.events.is_empty() {
+    history::record(&applied.events);
   }
   store::write_state(name, &state)?;
   keys::retire_begin_key(name);
   println!("begun {}", name);
-  keys::report_holds(&held_steps);
-  if progress::lifecycle(&state) == Lifecycle::Complete {
+  print::print_lines(applied.line.lines().map(String::from).collect());
+  if machine::lifecycle(&state) == Lifecycle::Complete {
     print::print_saga(&saga, &state, name)?;
   } else {
     print::print_chapter(&saga, &state, name)?;

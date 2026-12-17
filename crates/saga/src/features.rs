@@ -83,12 +83,12 @@ pub(crate) fn strict() -> bool {
   enabled(CONFIG_APPROVAL).unwrap_or(true)
 }
 
-pub(crate) fn record_config_at_once(state: &crate::state::types::State) -> Option<crate::state::types::State> {
+pub(crate) fn record_config_at_once(state: &crate::progression::types::State) -> Option<crate::progression::types::State> {
   let (path, read) = crate::config::load();
   record_config_of(state, &path, &read)
 }
 
-pub(crate) fn record_config_of(state: &crate::state::types::State, path: &Path, read: &std::io::Result<String>) -> Option<crate::state::types::State> {
+pub(crate) fn record_config_of(state: &crate::progression::types::State, path: &Path, read: &std::io::Result<String>) -> Option<crate::progression::types::State> {
   review::tools_config_of(path, read).ok()?;
   let parsed: serde_json::Value = read.as_ref().ok().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
   let strict = parsed.pointer("/saga/features/config_approval") == Some(&serde_json::Value::Bool(true));
@@ -96,7 +96,7 @@ pub(crate) fn record_config_of(state: &crate::state::types::State, path: &Path, 
   if state.config == config || state.config_approval || strict || state.auto_accept != always_of(&parsed) {
     return None;
   }
-  Some(crate::state::types::State {
+  Some(crate::progression::types::State {
     config,
     reviewer: review::reviewer_command_of(path, read),
     ..state.clone()
@@ -227,7 +227,7 @@ mod tests {
   fn a_snapshot_with_a_new_always_key_is_never_recorded_at_once() {
     let path = std::path::PathBuf::from("/nowhere/.saga/config.toml");
     let read = Ok(String::from("{\"saga\": {\"hooks.review\": \"sh scripts/review\"}, \"saga-window\": {\"auto_accept\": {\"saga:sign-off\": \"always\"}}}"));
-    let state = crate::state::types::State {
+    let state = crate::progression::types::State {
       config: String::from("old"),
       ..Default::default()
     };
@@ -239,7 +239,7 @@ mod tests {
   fn a_snapshot_with_no_reviewer_is_recorded_at_once_from_that_snapshot() {
     let path = std::path::PathBuf::from("/nowhere/.saga/config.toml");
     let read = Ok(String::from("{\"saga\": {\"round_cap\": 3}}"));
-    let state = crate::state::types::State {
+    let state = crate::progression::types::State {
       config: String::from("old"),
       reviewer: String::from("sh scripts/review"),
       ..Default::default()

@@ -6,9 +6,9 @@ use crate::format::saga::Saga;
 use crate::gates::outcome::{Answer, Unlocked};
 use crate::gates::{check, outcome, review};
 use crate::output::print;
-use crate::progression::{holding, progress};
+use crate::progression::machine;
+use crate::progression::types::{Attempt, Gate, Held, STATES, State};
 use crate::state::agents::Log;
-use crate::state::types::{Attempt, Gate, Held, STATES, State};
 use crate::state::{runners, store};
 use crate::trust::request::{Asking, NO_REQUEST_FOLDER};
 use crate::trust::sign::Sealed;
@@ -19,14 +19,9 @@ use std::fs;
 
 pub(crate) const NO_KEY_FOLDER: &str = NO_REQUEST_FOLDER;
 
-pub(crate) fn hold(name: &str, saga: &Saga, state: State, reason: String) -> (State, bool) {
-  let before = state.held.len();
-  publish_new_holds(name, saga, holding::set_aside(saga, state, reason), before)
-}
-
 pub(crate) fn hold_user_gates(name: &str, saga: &Saga, state: State) -> (State, Vec<(usize, String)>, bool) {
   let before = state.held.len();
-  let (state, held_steps) = holding::set_aside_user_steps(saga, state);
+  let (state, held_steps) = machine::set_aside_user_steps(saga, state);
   let (state, published) = publish_new_holds(name, saga, state, before);
   (state, held_steps, published)
 }
@@ -34,7 +29,7 @@ pub(crate) fn hold_user_gates(name: &str, saga: &Saga, state: State) -> (State, 
 pub(crate) fn publish_new_holds(name: &str, saga: &Saga, state: State, before: usize) -> (State, bool) {
   let mut state = state;
   let mut published = true;
-  for held in state.held.iter_mut().skip(before) {
+  for held in machine::holds_mut(&mut state).skip(before) {
     published &= publish_key(name, saga, held);
   }
   (state, published)
@@ -64,11 +59,11 @@ pub(crate) fn unlock_hashed(_guard: &fs::File, hash: &str, answer: Answer) -> Re
   let hash = String::from(hash);
   for name in store::started()? {
     let Ok(stored) = store::read_state(&name) else { continue };
-    let balloted = progress::all_attempts(&stored).into_iter().find(|attempt| attempt.ballots.iter().any(|ballot| ballot.hash == hash));
+    let balloted = machine::all_attempts(&stored).into_iter().find(|attempt| attempt.ballots.iter().any(|ballot| ballot.hash == hash));
     if let Some(attempt) = balloted {
       return record_ballot(&name, stored, &attempt.hash, &hash, &answer);
     }
-    if let Some(attempt) = progress::all_attempts(&stored).into_iter().find(|attempt| attempt.hash == hash) {
+    if let Some(attempt) = machine::all_attempts(&stored).into_iter().find(|attempt| attempt.hash == hash) {
       let receipt = outcome::settle_attempt(&name, stored, attempt, answer)?;
       return Ok(Unlocked::Applied { name, receipt });
     }
@@ -91,7 +86,7 @@ fn record_ballot(name: &str, stored: State, attempt: &str, hash: &str, answer: &
       ballot.answer.get_or_insert(encoded.clone());
     }
   };
-  let Some(voted) = progress::with_attempt(stored, attempt, vote) else {
+  let Some(voted) = machine::with_attempt(stored, attempt, vote) else {
     return Err(stale::stale(Stale::Replaced, String::from("no gate waits on that key")));
   };
   if answered {
@@ -168,7 +163,7 @@ pub(crate) fn publish_key(name: &str, saga: &Saga, held: &mut Held) -> bool {
 }
 
 fn held_title(name: &str, saga: &Saga, held: &Held) -> String {
-  let index = progress::held_index(saga, held);
+  let index = machine::held_index(saga, held);
   format!("{}: step {}. {}", name, index + 1, saga.chapter.get(index).map(|chapter| chapter.goal.clone()).unwrap_or_default())
 }
 
@@ -218,7 +213,7 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> anyhow::Result<()> {
   retire_held_slots(name, &held.iter().map(held_slot).collect::<Vec<_>>());
   request::remove_orphan_keys();
   if changed {
-    store::write_state(name, &State { held, ..stored })?;
+    store::write_state(name, &machine::with_held(stored, held))?;
   }
   if failed { Err(anyhow::Error::msg(NO_KEY_FOLDER)) } else { Ok(()) }
 }

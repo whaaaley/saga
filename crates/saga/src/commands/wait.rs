@@ -1,9 +1,8 @@
 use crate::Outcome;
 use crate::gates::process;
 use crate::output::{print, warn};
-use crate::progression::progress;
+use crate::progression::machine::Progression;
 use crate::state::store;
-use crate::state::types::Lifecycle;
 use crate::trust::request;
 use crate::trust::sign::NO_STATE_FOLDER;
 use anyhow::Context;
@@ -20,7 +19,7 @@ const WAIT_SETTLE: Duration = Duration::from_millis(50);
 
 const STREAM: &str = "presses.log";
 
-type Step = (String, u64, String, usize, Option<usize>, usize, usize);
+type Step = crate::progression::machine::StepKey;
 
 pub(crate) fn wait(session: Option<&str>) -> Outcome {
   let state = request::project_state_folder().ok_or(NO_STATE_FOLDER).map_err(anyhow::Error::msg)?;
@@ -98,10 +97,8 @@ fn wake(fresh: BTreeSet<String>, acted: Option<String>, pressed: Option<String>,
 fn actionable() -> BTreeSet<Step> {
   let mut steps = BTreeSet::new();
   for name in store::started().unwrap_or_default() {
-    let Ok((_, state)) = store::load(&name) else { continue };
-    let acting = progress::lifecycle(&state) == Lifecycle::InProgress && state.running().is_none();
-    let place = state.entry().clone().zip(state.inner()).filter(|_| acting);
-    steps.extend(place.map(|(entry, inner)| (name, state.run, entry, inner, state.fixing(), state.rejected(), state.attempts)));
+    let Ok((saga, state)) = store::load(&name) else { continue };
+    steps.extend(Progression::new(&saga, state).acting(&name));
   }
   steps
 }

@@ -1,13 +1,9 @@
 use crate::format::include::folder_of;
-use crate::format::saga::{Check, Saga};
+use crate::format::saga::Check;
 use crate::gates;
-use crate::gates::keys;
-use crate::gates::outcome::{Answer, Applied};
-use crate::progression::next::{self, Settled};
-use crate::progression::{holding, passing, progress};
+use crate::gates::outcome::Answer;
 use crate::state::agents::Log;
 use crate::state::store;
-use crate::state::types::State;
 use anyhow::Context;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -164,39 +160,6 @@ fn updated_answer(path: &str, checkpoint: &str) -> Answer {
     Ok(found) if found.is_file() && found.len() == 0 => Answer::Reject(format!("{} is empty", path)),
     Ok(_) => Answer::Reject(format!("{} was not written this step", path)),
     Err(_) => Answer::Reject(format!("{} is not a file", path)),
-  }
-}
-
-pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
-  let chapter = &saga.chapter[state.at(saga)];
-  let number = state.at(saga) + 1;
-  let (verdict, why) = next::verdict_of(answer, false)?;
-  match next::settle(false, verdict, state.failures(), cap, state.fixing(), chapter.steps.len()) {
-    Settled::NextFix(fixing) => {
-      let passed = state.fixing().unwrap_or_default() + 1;
-      let mut next = state;
-      next.active.iter_mut().for_each(|active| active.fixing = fixing);
-      Ok((next, format!("passed fix {}", passed), Vec::new(), 0, 0, false))
-    }
-    Settled::Pass => Ok(passing::pass_active(saga, state)),
-    Settled::Hold => {
-      let failed = state.failures() + 1;
-      let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
-      let inner = state.inner().unwrap_or_default();
-      let (mut held, published) = keys::hold(name, saga, progress::record_rounds(progress::keep_findings(state)), why.clone());
-      if let Some(newest) = held.held.last_mut() {
-        newest.failed = failed;
-      }
-      let events = vec![format!("Check failed on step {}: {}", number, why), format!("Step {} held: {}", number, chapter.goal)];
-      Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, why), events, 0, 0, !published))
-    }
-    Settled::Fail | Settled::EnterFixes => {
-      let failures = state.failures() + 1;
-      let events = vec![format!("Check failed on step {}: {}", number, why)];
-      let mut next = state;
-      next.active.iter_mut().for_each(|active| active.failures = failures);
-      Ok((next, format!("not yet: {}", why), events, 0, 1, false))
-    }
   }
 }
 

@@ -3,13 +3,12 @@ use crate::features;
 use crate::format::saga::{Check, Saga};
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, REVIEW_TIMEOUT};
 use crate::gates::keys::NO_KEY_FOLDER;
-use crate::gates::outcome::{Answer, Applied, Unlocked};
+use crate::gates::outcome::{Answer, Unlocked};
 use crate::gates::{keys, outcome, placeholders};
 use crate::output::{print, warn};
-use crate::progression::next::{self, Settled};
-use crate::progression::{holding, passing, progress};
+use crate::progression::machine;
+use crate::progression::types::{Attempt, Ballot, Gate, Lifecycle, Receipt, State};
 use crate::state::agents::Log;
-use crate::state::types::{Attempt, Ballot, Gate, Kept, Lifecycle, Receipt, State};
 use crate::state::{history, runners, store};
 use crate::trust::{pin, request};
 use crate::{Outcome, gates};
@@ -22,46 +21,6 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 
 pub(crate) const DEFAULT_ROUND_CAP: usize = 10;
-
-pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
-  let chapter = &saga.chapter[state.at(saga)];
-  let number = state.at(saga) + 1;
-  let held_event = format!("Step {} held: {}", number, chapter.goal);
-  let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
-  let inner = state.inner().unwrap_or_default();
-  let (verdict, text) = next::verdict_of(answer, true)?;
-  let rejected_event = format!("Review rejected on step {}: {}", number, text);
-  match next::settle(true, verdict, state.failures(), cap, None, chapter.steps.len()) {
-    Settled::Pass | Settled::NextFix(_) => Ok(passing::pass_active(saga, state)),
-    Settled::Hold if verdict == next::Verdict::Escalate => {
-      let (held, published) = keys::hold(name, saga, progress::record_rounds(progress::keep_findings(state)), text.clone());
-      Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, text), vec![held_event], 0, 0, !published))
-    }
-    Settled::Hold => {
-      let mut kept = progress::keep_findings(state);
-      let round = Kept {
-        id: kept.entry().clone().unwrap_or_default(),
-        inner: kept.inner().unwrap_or_default(),
-        round: kept.rejected() + 1,
-        findings: progress::split_findings(&text),
-      };
-      kept.kept.push(round);
-      let (held, published) = keys::hold(name, saga, progress::record_rounds(kept), text.clone());
-      Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published))
-    }
-    settled @ (Settled::Fail | Settled::EnterFixes) => {
-      let entering = settled == Settled::EnterFixes;
-      let mut rejected = progress::keep_findings(state);
-      for active in rejected.active.iter_mut() {
-        active.findings = progress::split_findings(&text);
-        active.failures += 1;
-        active.rejected += 1;
-        active.fixing = if entering { Some(0) } else { None };
-      }
-      Ok((rejected, format!("not yet: {}", text), vec![rejected_event], 0, 1, false))
-    }
-  }
-}
 
 pub(crate) fn review(chosen: Option<String>) -> Outcome {
   let guard = store::lock()?;
@@ -121,7 +80,7 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
     false => vec![session],
   };
   let goal = saga.chapter[state.at(&saga)].goal.clone();
-  let place = progress::place_of(&saga, state.at(&saga));
+  let place = machine::place_of(&saga, state.at(&saga));
   let round = state.rejected() + 1;
   let counted = place.clone().map(|(entry, inner)| (entry, inner, round));
   let tokens = match listed {
@@ -169,8 +128,7 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
     auto: false,
   };
   let run = state.run;
-  let mut issued = State { attempts: attempt_number, ..state };
-  issued.active.iter_mut().for_each(|active| active.running = Some(attempt.clone()));
+  let issued = machine::started(state, attempt.clone());
   let (opened, held_steps, published) = keys::hold_user_gates(&name, &saga, issued);
   if !held_steps.is_empty() {
     history::record(&keys::held_events(&held_steps));
@@ -217,7 +175,7 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   match store::load(&name) {
     Ok((fresh, after)) => {
       print::print_saga(&fresh, &after, &name)?;
-      if progress::lifecycle(&after) == Lifecycle::Complete {
+      if machine::lifecycle(&after) == Lifecycle::Complete {
         print::print_after(&fresh, &after, &name)?;
       }
     }
@@ -319,7 +277,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
             }
           }
         };
-        let Some(renamed) = now.and_then(|now| progress::with_attempt(now, &job.attempt_hash, renew)) else {
+        let Some(renamed) = now.and_then(|now| machine::with_attempt(now, &job.attempt_hash, renew)) else {
           gates::process::stop_group(child.id());
           let _ = child.wait();
           answered = true;
@@ -384,7 +342,7 @@ fn present_answer(id: &str, answer: Answer) -> anyhow::Result<Option<Ended>> {
 }
 
 fn vote_of(state: &State, hash: &str, k: usize) -> Option<String> {
-  let attempt = progress::all_attempts(state).into_iter().find(|attempt| attempt.hash == hash)?;
+  let attempt = machine::all_attempts(state).into_iter().find(|attempt| attempt.hash == hash)?;
   attempt.ballots.get(k)?.answer.clone()
 }
 
@@ -396,7 +354,7 @@ fn settle_ballots(guard: &fs::File, name: &str, run: u64, number: usize, hash: &
   if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == number) {
     return Ok(found.clone());
   }
-  let Some(attempt) = progress::all_attempts(&now).into_iter().find(|attempt| attempt.hash == hash) else {
+  let Some(attempt) = machine::all_attempts(&now).into_iter().find(|attempt| attempt.hash == hash) else {
     return Err(anyhow::Error::msg("the result was lost to a restart"));
   };
   let answers: Vec<Answer> = attempt.ballots.iter().map(|ballot| ballot.answer.as_deref().map_or_else(|| Answer::Escalate(String::from(NO_ANSWER)), decode_answer)).collect();
@@ -419,7 +377,7 @@ pub(crate) fn combine(answers: &[Answer]) -> Answer {
   let mut findings = Vec::new();
   for (k, answer) in answers.iter().enumerate() {
     if let Answer::Reject(text) = answer {
-      findings.extend(progress::split_findings(text).into_iter().map(|finding| tagged(k, &finding.text)));
+      findings.extend(machine::split_findings(text).into_iter().map(|finding| tagged(k, &finding.text)));
     }
   }
   if findings.is_empty() {

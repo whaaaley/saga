@@ -4,9 +4,9 @@ use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::check::{Launched, OUTPUT_GRACE, RELEASE};
 use crate::gates::outcome::Answer;
 use crate::gates::{check, keys, process, review, router};
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::types::{Attempt, Gate, State};
 use crate::state::agents::Log;
-use crate::state::types::{Attempt, Gate, State};
 use crate::state::{runners, store};
 use anyhow::Context;
 use std::io::Write;
@@ -83,7 +83,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
     builder,
     brief,
     step: state.at(saga) + 1,
-    counted: progress::place_of(saga, state.at(saga)).map(|(entry, inner)| (entry, inner, state.rejected() + 1)),
+    counted: machine::place_of(saga, state.at(saga)).map(|(entry, inner)| (entry, inner, state.rejected() + 1)),
     goal: working.goal.clone(),
   };
   Ok(Some(prepared))
@@ -101,7 +101,7 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
   let answer = match run_builder(&prepared.builder, prepared.brief, name, &hash, &log) {
     Ok(Built::Exited) => {
       let guard = store::lock()?;
-      let checking = store::read_state(name).ok().and_then(|now| progress::with_phase(now, &hash, Gate::Check, pid.and_then(process::identity)));
+      let checking = store::read_state(name).ok().and_then(|now| machine::with_phase(now, &hash, Gate::Check, pid.and_then(process::identity)));
       let Some(checking) = checking else {
         drop(guard);
         check::discard(launched);
@@ -157,7 +157,7 @@ fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) 
     attempt.runner = identity.clone();
     attempt.token = Some(keys::hash_key(&token));
   };
-  let named = store::read_state(name).ok().and_then(|state| progress::with_attempt(state, hash, start));
+  let named = store::read_state(name).ok().and_then(|state| machine::with_attempt(state, hash, start));
   let Some(named) = named else {
     process::stop_group(child.id());
     let _ = child.wait();

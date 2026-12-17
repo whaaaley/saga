@@ -7,8 +7,8 @@ use crate::gates::outcome::Answer;
 use crate::gates::{drop, keys, process, restore, review};
 use crate::output::texts::NO_SAGA;
 use crate::output::warn;
-use crate::progression::progress;
-use crate::state::types::STATE_FOLDER;
+use crate::progression::machine;
+use crate::progression::types::STATE_FOLDER;
 use crate::state::{runners, store};
 use crate::trust::request;
 use crate::trust::request::Decision;
@@ -48,7 +48,7 @@ fn holds_user_step(name: &str, slot: &str) -> bool {
     .held
     .iter()
     .find(|held| keys::held_slot(held) == slot)
-    .is_some_and(|held| saga.chapter.get(progress::held_index(&saga, held)).is_some_and(|chapter| chapter.by_user))
+    .is_some_and(|held| saga.chapter.get(machine::held_index(&saga, held)).is_some_and(|chapter| chapter.by_user))
 }
 
 const WINDOW_CODE: &str = "the window code must be one line of at most 128 hex digits";
@@ -107,7 +107,7 @@ pub(crate) fn stop_auto_check_locked(guard: &fs::File, name: &str) -> anyhow::Re
     process::stop_group(runner.pid);
     runners::forget_runner(guard, name, runner.pid);
   }
-  store::write_state(name, &progress::without_attempt(state, &running.hash))?;
+  store::write_state(name, &machine::without_attempt(state, &running.hash))?;
   Ok(())
 }
 

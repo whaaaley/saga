@@ -2,7 +2,7 @@ use crate::Outcome;
 use crate::Pressed;
 use crate::gates::keys;
 use crate::output::{print, warn};
-use crate::state::types::State;
+use crate::progression::types::State;
 use crate::state::{history, store};
 use crate::trust::sign::Sealed;
 use crate::trust::stale::{self, Stale};

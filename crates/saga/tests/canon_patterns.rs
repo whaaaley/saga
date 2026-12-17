@@ -136,10 +136,10 @@ let name = folder.join("a");
   },
   Sample {
     rule: r#"A check gate settles its attempt through the same outcome path"#,
-    value: r#"Gate::Check \| Gate::Build => check::check_outcome\("#,
-    passes: &[r#"  Gate::Check | Gate::Build => check::check_outcome(state, attempt),
+    value: r#"Event::Checked \{ answer, cap \}"#,
+    passes: &[r#"  let event = if gate == Gate::Review { Event::Reviewed { answer, cap } } else { Event::Checked { answer, cap } };
 "#],
-    fails: &[r#"  Gate::Check => check::check_outcome(state, attempt),
+    fails: &[r#"  Gate::Check | Gate::Build => check::check_outcome(state, attempt),
 "#],
   },
   Sample {

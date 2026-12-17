@@ -24,13 +24,13 @@ pub(crate) struct State {
   pub(crate) config_approval: bool,
   #[serde(flatten)]
   pub(crate) active: Option<Active>,
-  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) attempts: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) checkpoint: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) decided: Vec<String>,
-  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) seq: usize,
   #[serde(default)]
   pub(crate) passed: Vec<Passed>,
@@ -97,7 +97,7 @@ impl State {
 
   pub(crate) fn at(&self, saga: &crate::format::saga::Saga) -> usize {
     let entry = self.active.as_ref().map(|active| (active.entry.as_str(), active.inner));
-    entry.and_then(|(id, inner)| crate::progression::progress::index_of(saga, id, inner)).unwrap_or(0)
+    entry.and_then(|(id, inner)| crate::progression::machine::index_of(saga, id, inner)).unwrap_or(0)
   }
 }
 
@@ -112,9 +112,9 @@ pub(crate) struct Active {
   pub(crate) entry: String,
   pub(crate) inner: usize,
   pub(crate) worked: String,
-  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) failures: usize,
-  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) rejected: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) fixing: Option<usize>,
@@ -139,7 +139,7 @@ pub(crate) struct Held {
   pub(crate) key: String,
   #[serde(default)]
   pub(crate) work: String,
-  #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
+  #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) failed: usize,
 }
 
@@ -257,4 +257,8 @@ pub(crate) enum Lifecycle {
 pub(crate) struct Began {
   pub(crate) id: String,
   pub(crate) at: u64,
+}
+
+pub(crate) fn is_zero(count: &usize) -> bool {
+  *count == 0
 }

@@ -5,8 +5,9 @@ use crate::format::saga::Saga;
 use crate::gates::keys::{NO_KEY_FOLDER, Proposal};
 use crate::gates::{check, keys, outcome, review};
 use crate::output::{print, warn};
-use crate::progression::{dropping, progress};
-use crate::state::types::{Lifecycle, STATES};
+use crate::progression::machine;
+use crate::progression::machine::{Event, Progression};
+use crate::progression::types::{Lifecycle, STATES};
 use crate::state::{history, runners, store};
 use crate::trust::sign::Sealed;
 use crate::trust::stale::{self, Failure, Stale};
@@ -104,7 +105,7 @@ fn discard(name: &str, reason: &str) -> anyhow::Result<Discard> {
     Ok((Proposal::Changed { binding } | Proposal::Broken { binding }, _)) => binding,
     Err(_) => keys::broken_binding(name)?,
   };
-  let free = proposed == "clean" && store::load(name).is_ok_and(|(_, state)| progress::lifecycle(&state) == Lifecycle::Complete);
+  let free = proposed == "clean" && store::load(name).is_ok_and(|(_, state)| machine::lifecycle(&state) == Lifecycle::Complete);
   let run = stored.run.to_string();
   let mut fields = vec![String::from("drop"), project, String::from(name), run.clone(), String::from(reason), review::config_fingerprint(), proposed];
   fields.extend(stored.passed.iter().map(|record| format!("{} {}", record.id, record.pins.join(" "))));
@@ -443,7 +444,7 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
       return Err(anyhow::anyhow!("{} holds no chapter {}", name, number));
     };
     let ids: Vec<String> = places.iter().map(|&place| saga.entries[place].id.clone()).collect();
-    let done = ids.iter().all(|id| progress::is_worked_past(&state, id) && !state.held.iter().any(|held| &held.id == id));
+    let done = ids.iter().all(|id| machine::is_worked_past(&state, id) && !state.held.iter().any(|held| &held.id == id));
     if done {
       return Err(anyhow::anyhow!("chapter {} of {} is already done", number, name));
     }
@@ -452,7 +453,7 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   let places: Vec<usize> = chapters.iter().flat_map(|(_, places, _)| places.iter().copied()).collect();
   let ids: Vec<String> = chapters.iter().flat_map(|(_, _, ids)| ids.iter().cloned()).collect();
   for (place, entry) in saga.entries.iter().enumerate() {
-    if places.contains(&place) || !entry.written || progress::is_dropped(&state, &entry.id) {
+    if places.contains(&place) || !entry.written || machine::is_dropped(&state, &entry.id) {
       continue;
     }
     for need in &entry.needs {
@@ -483,14 +484,13 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   for held in state.held.iter().filter(|held| ids.contains(&held.id)) {
     request::retire_slot(name, &keys::held_slot(held));
   }
-  let before = state.held.iter().filter(|held| !ids.contains(&held.id)).count();
-  let finished = |id: &str| progress::is_worked_past(&state, id) && !state.held.iter().any(|held| held.id == id) || progress::is_dropped(&state, id);
+  let finished = |id: &str| machine::is_worked_past(&state, id) && !state.held.iter().any(|held| held.id == id) || machine::is_dropped(&state, id);
   let finishing: Vec<usize> = places.iter().copied().filter(|&place| !finished(&saga.entries[place].id)).collect();
-  let (dropped, held_steps) = dropping::drop_entries(&saga, state, &ids, reason);
-  let (next, published) = keys::publish_new_holds(name, &saga, dropped, before);
+  let applied = Progression::new(&saga, state).apply(Event::DropChapters { ids, reason: String::from(reason) })?;
+  let (next, published) = keys::publish_new_holds(name, &saga, applied.state, applied.holds_from);
   let mut events: Vec<String> = numbers.iter().map(|number| format!("Chapter {} dropped: {}", number, reason)).collect();
   events.extend(finishing.iter().filter_map(|&place| history::milestone_passed(&saga, place)));
-  events.extend(keys::held_events(&held_steps));
+  events.extend(applied.events);
   history::record(&events);
   store::write_state(name, &next)?;
   keys::retire_drop_key(name);

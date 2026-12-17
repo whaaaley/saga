@@ -2,9 +2,9 @@ use crate::Outcome;
 use crate::format::include;
 use crate::format::saga::Saga;
 use crate::gates::router;
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::types::{STATE_FOLDER, State};
 use crate::state::history::history_path;
-use crate::state::types::{STATE_FOLDER, State};
 use crate::state::{agents, store};
 use crate::trust::sign::{self, Sealed};
 use anyhow::Context;
@@ -106,7 +106,7 @@ fn count_steps(saga: &Saga, state: &State, events: &[Event], counted: &[agents::
     }
     previous = *at;
   }
-  let place = |id: &str, inner: usize| saga.entries.iter().any(|entry| entry.id == id && inner < entry.count).then(|| progress::index_of(saga, id, inner)).flatten();
+  let place = |id: &str, inner: usize| saga.entries.iter().any(|entry| entry.id == id && inner < entry.count).then(|| machine::index_of(saga, id, inner)).flatten();
   let tokens = counted.iter().filter_map(|(entry, inner, _, new, cached)| Some((place(entry, *inner)?, new, cached)));
   for (index, new, cached) in tokens {
     steps[index].new += new;
@@ -117,7 +117,7 @@ fn count_steps(saga: &Saga, state: &State, events: &[Event], counted: &[agents::
     steps[index].findings += findings.len() as u64;
     steps[index].declined += findings.iter().filter(|finding| finding.declined.is_some()).count() as u64;
   }
-  let live = state.entry().as_ref().and_then(|entry| progress::index_of(saga, entry, state.inner().unwrap_or_default()));
+  let live = state.entry().as_ref().and_then(|entry| machine::index_of(saga, entry, state.inner().unwrap_or_default()));
   if let Some(step) = live.and_then(|index| steps.get_mut(index)) {
     step.findings += state.findings().len() as u64;
     step.declined += state.findings().iter().filter(|finding| finding.declined.is_some()).count() as u64;

@@ -1,9 +1,9 @@
 use crate::Outcome;
 use crate::output::print;
 use crate::output::texts::NO_SAGA;
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::types::Lifecycle;
 use crate::state::store;
-use crate::state::types::Lifecycle;
 
 pub(crate) fn current(chosen: Option<String>) -> Outcome {
   if let Some(name) = chosen {
@@ -28,7 +28,7 @@ pub(crate) fn print_waiting() -> anyhow::Result<()> {
   for wanted in [Lifecycle::InProgress, Lifecycle::Held, Lifecycle::Waiting] {
     for name in store::started()? {
       let (saga, state) = store::load(&name)?;
-      if progress::lifecycle(&state) == wanted {
+      if machine::lifecycle(&state) == wanted {
         shown.push((saga, state, name));
       }
     }

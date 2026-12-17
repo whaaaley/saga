@@ -2,9 +2,9 @@ use crate::format::include;
 use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::router;
 use crate::output::texts::NO_SAGA;
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::types::{Finding, Lifecycle, State};
 use crate::state::agents::Count;
-use crate::state::types::{Finding, Lifecycle, State};
 use crate::state::{agents, history, store};
 use crate::{Outcome, USAGE};
 use anyhow::Context;
@@ -37,7 +37,7 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
       print_marks(&saga, name);
     } else if view == View::Tokens {
       let counted = agents::tokens(name);
-      let numbering = |(entry, inner, round, new, cached): Count| Some((progress::index_of(&saga, &entry, inner)? + 1, round, new, cached));
+      let numbering = |(entry, inner, round, new, cached): Count| Some((machine::index_of(&saga, &entry, inner)? + 1, round, new, cached));
       let mut numbered: Vec<(usize, usize, u64, u64)> = counted.into_iter().filter_map(numbering).collect();
       numbered.sort_unstable();
       for (step, round, new, cached) in numbered {
@@ -49,7 +49,7 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
       }
       print_status(&saga, &state);
     }
-    lifecycles.push(progress::lifecycle(&state));
+    lifecycles.push(machine::lifecycle(&state));
   }
   if lifecycles.contains(&Lifecycle::InProgress) {
     return Ok(1);
@@ -67,11 +67,11 @@ pub(crate) fn print_marks(saga: &Saga, name: &str) {
 }
 
 pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
-  let held: Vec<usize> = progress::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+  let held: Vec<usize> = machine::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
   let list = state.active.iter().cloned().collect::<Vec<_>>();
   let mut passed = Vec::new();
   for entry in &saga.entries {
-    let worked_past = progress::is_worked_past(state, &entry.id);
+    let worked_past = machine::is_worked_past(state, &entry.id);
     let reached = list.iter().chain(state.paused.iter()).find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
     let count = if worked_past { entry.count } else { reached };
     passed.extend((entry.first..entry.first + count).filter(|index| !held.contains(index)));
@@ -112,7 +112,7 @@ pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcom
     return Ok(0);
   };
   let (saga, _) = store::load(&name)?;
-  let place = step.parse::<usize>().ok().and_then(|number| progress::place_of(&saga, number.checked_sub(1)?));
+  let place = step.parse::<usize>().ok().and_then(|number| machine::place_of(&saga, number.checked_sub(1)?));
   let Some((entry, inner)) = place else {
     return Err(anyhow::anyhow!("no step {} in {}", step, name));
   };
@@ -172,15 +172,15 @@ pub(crate) fn print_status(saga: &Saga, state: &State) {
     println!("{}", saga.name);
   }
   print_listing(saga, state);
-  if progress::lifecycle(state) == Lifecycle::Complete {
+  if machine::lifecycle(state) == Lifecycle::Complete {
     println!("complete");
   }
 }
 
 pub(crate) fn print_listing(saga: &Saga, state: &State) {
-  let held: Vec<usize> = progress::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+  let held: Vec<usize> = machine::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
   let passed = passed_places(saga, state);
-  let waits = progress::waiting(saga, state);
+  let waits = machine::waiting(saga, state);
   let list = state.active.iter().cloned().collect::<Vec<_>>();
   let mut labeled = 0;
   let mut milestones = 0;
@@ -194,7 +194,7 @@ pub(crate) fn print_listing(saga: &Saga, state: &State) {
     .collect();
   for (place, entry) in saga.entries.iter().enumerate() {
     let active = list.iter().find(|active| active.entry == entry.id);
-    let blocked = progress::is_blocked(state, entry, &waits[place]);
+    let blocked = machine::is_blocked(state, entry, &waits[place]);
     if let Some(label) = &entry.milestone {
       milestones += 1;
       println!("milestone {}: {}", milestones, label);
@@ -233,21 +233,21 @@ pub(crate) fn print_listing(saga: &Saga, state: &State) {
         None if blocked => "blocked",
         _ => "locked",
       };
-      let needs = if label == "blocked" { progress::needs_suffix(&waits[place]) } else { String::new() };
+      let needs = if label == "blocked" { machine::needs_suffix(&waits[place]) } else { String::new() };
       let rounds = round_suffix(saga, state, index, label);
       println!("  {:<7} {}. {}{}{}", label, index + 1, chapter.goal, rounds, needs);
       if label == "active" {
         print_steps(chapter, state);
       }
       let reviewed = matches!(chapter.check, Check::Verdict {}) && !chapter.by_user;
-      let why = state.held.iter().find(|held| progress::index_of(saga, &held.id, held.inner) == Some(index) && held.reason != "by user" && !reviewed);
+      let why = state.held.iter().find(|held| machine::index_of(saga, &held.id, held.inner) == Some(index) && held.reason != "by user" && !reviewed);
       if let Some(held) = why.filter(|_| label == "held") {
         match held.failed {
           0 => println!("    {:<7} {}", if chapter.by_user { "rejected" } else { "failed" }, held.reason),
           count => println!("    failed  {} times: {}", count, held.reason),
         }
       }
-      for round in state.kept.iter().filter(|round| progress::index_of(saga, &round.id, round.inner) == Some(index)) {
+      for round in state.kept.iter().filter(|round| machine::index_of(saga, &round.id, round.inner) == Some(index)) {
         print_round(round.round, &round.findings);
       }
       if label == "active" && !state.findings().is_empty() {
@@ -276,7 +276,7 @@ pub(crate) fn round_suffix(saga: &Saga, state: &State, index: usize, label: &str
     }
     return format!(" (round {})", state.rejected() + 1);
   }
-  let found = state.rounds.iter().find(|record| progress::index_of(saga, &record.id, record.inner) == Some(index));
+  let found = state.rounds.iter().find(|record| machine::index_of(saga, &record.id, record.inner) == Some(index));
   match found {
     Some(record) => format!(" ({} rounds)", record.rounds),
     None if forced => String::from(" (1 rounds)"),

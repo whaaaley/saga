@@ -1,6 +1,6 @@
 use crate::format::saga::Saga;
 use crate::progression::progress;
-use crate::state::types::{Held, State};
+use crate::progression::types::{Held, State};
 use crate::trust::pin;
 
 pub(crate) fn set_aside(saga: &Saga, state: State, reason: String) -> State {

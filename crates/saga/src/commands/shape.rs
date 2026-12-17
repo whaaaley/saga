@@ -3,9 +3,9 @@ use crate::format::saga::Saga;
 use crate::gates::{keys, outcome};
 use crate::output::texts::{EDITED, NO_SAGA};
 use crate::output::{print, warn};
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::types::{Attempt, State};
 use crate::state::store;
-use crate::state::types::{Active, Attempt, Began, Dropped, Held, Kept, Passed, Rounds, State};
 use crate::trust::{pin, request};
 use crate::{Outcome, USAGE};
 use anyhow::Context;
@@ -39,10 +39,10 @@ pub(crate) fn move_entry(chosen: Option<String>, number: &str, side: &str, targe
   let code = reshape(chosen, &[number, target], |saga, state, tables| {
     let source = entry_of(saga, number)?;
     let destination = entry_of(saga, target)?;
-    if progress::is_worked_past(state, &saga.entries[source].id) {
+    if machine::is_worked_past(state, &saga.entries[source].id) {
       return Err(anyhow::anyhow!("step {} has passed, so its entry stays where it was worked", number));
     }
-    if progress::is_active(state, &saga.entries[source].id) {
+    if machine::is_active(state, &saga.entries[source].id) {
       return Err(anyhow::anyhow!("step {} is in an active entry, which stays where the agent is working", number));
     }
     let (source, destination) = (table_of(&tables, source), table_of(&tables, destination));
@@ -109,7 +109,7 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
   crate::commands::decide::stop_auto_check_locked(&_lock, &name)?;
   let (saga, state) = store::load(&name)?;
   let named_ids: Vec<&str> = named.iter().filter_map(|number| entry_of(&saga, number).ok()).map(|entry| saga.entries[entry].id.as_str()).collect();
-  for attempt in progress::all_attempts(&state) {
+  for attempt in machine::all_attempts(&state) {
     let Some(entry) = saga.entries.iter().find(|found| found.id == attempt.entry) else { continue };
     let touched = named_ids.iter().any(|id| *id == entry.id || entry.needs.iter().any(|need| need == id));
     if touched {
@@ -150,24 +150,6 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     Some((_, stamp)) => stamp.clone(),
     None => id,
   };
-  let passed = state.passed.iter().cloned().map(|entry| Passed { id: renamed(entry.id.clone()), ..entry }).collect();
-  let held = state.held.iter().cloned().map(|chapter| Held { id: renamed(chapter.id.clone()), ..chapter }).collect();
-  let rounds = state
-    .rounds
-    .iter()
-    .map(|record| Rounds {
-      id: renamed(record.id.clone()),
-      ..record.clone()
-    })
-    .collect();
-  let kept = state
-    .kept
-    .iter()
-    .map(|round| Kept {
-      id: renamed(round.id.clone()),
-      ..round.clone()
-    })
-    .collect();
   let restamp_attempt = |attempt: Attempt| {
     let entry = renamed(attempt.entry.clone());
     if entry == attempt.entry {
@@ -177,31 +159,8 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     let whole = if unchanged { pin::entry_whole(&reshaped_saga, &entry) } else { attempt.whole.clone() };
     Attempt { whole, entry, ..attempt }
   };
-  let restamped = State {
-    passed,
-    held,
-    rounds,
-    kept,
-    paused: state
-      .paused
-      .iter()
-      .cloned()
-      .map(|active| Active {
-        entry: renamed(active.entry.clone()),
-        ..active
-      })
-      .collect(),
-    dropped: state.dropped.iter().cloned().map(|dropped| Dropped { id: renamed(dropped.id.clone()), ..dropped }).collect(),
-    began: state.began.iter().map(|began| Began { id: renamed(began.id.clone()), at: began.at }).collect(),
-    active: state.active.clone().map(|active| Active {
-      entry: renamed(active.entry.clone()),
-      running: active.running.clone().map(restamp_attempt),
-      ..active
-    }),
-    detached: state.detached.iter().cloned().map(restamp_attempt).collect(),
-    ..state
-  };
-  progress::settle(&reshaped_saga, restamped.clone())?;
+  let restamped = machine::renamed(&state, &renamed, &restamp_attempt);
+  machine::settle(&reshaped_saga, restamped.clone())?;
   store::write_file(&restamped.saga, &written)?;
   keys::restamp_drop_chapter(&name, &stamped)?;
   for (old, new) in state.held.iter().zip(&restamped.held) {

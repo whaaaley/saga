@@ -1,6 +1,6 @@
 use crate::format::saga::Saga;
+use crate::progression::types::{Active, Dropped, State};
 use crate::progression::{holding, progress};
-use crate::state::types::{Active, Dropped, State};
 
 pub(crate) fn drop_entries(saga: &Saga, state: State, ids: &[String], reason: &str) -> (State, Vec<(usize, String)>) {
   let waiting = state.waiting;

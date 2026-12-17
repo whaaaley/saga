@@ -1,5 +1,5 @@
 use crate::format::projects;
-use crate::state::types::STATES;
+use crate::progression::types::STATES;
 use anyhow::Context;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
