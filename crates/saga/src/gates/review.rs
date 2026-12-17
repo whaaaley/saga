@@ -6,6 +6,7 @@ use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Applied, Unlocked};
 use crate::gates::{check, keys, outcome, placeholders};
 use crate::output::{print, warn};
+use crate::progression::next::{self, Settled};
 use crate::progression::{holding, passing, progress};
 use crate::state::agents::Log;
 use crate::state::types::{Attempt, Ballot, Gate, Kept, Lifecycle, Receipt, State};
@@ -28,25 +29,29 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
   let held_event = format!("Step {} held: {}", number, chapter.goal);
   let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
   let inner = state.inner().unwrap_or_default();
-  match answer {
-    Answer::Approve => Ok(passing::pass_active(saga, state)),
-    Answer::Reject(text) => {
-      let rejected_event = format!("Review rejected on step {}: {}", number, text);
-      if state.failures() + 1 >= cap {
-        let mut kept = progress::keep_findings(state);
-        let round = Kept {
-          id: kept.entry().clone().unwrap_or_default(),
-          inner: kept.inner().unwrap_or_default(),
-          round: kept.rejected() + 1,
-          findings: progress::split_findings(&text),
-        };
-        kept.kept.push(round);
-        let (held, published) = keys::hold(name, saga, progress::record_rounds(kept), text.clone());
-        return Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published));
-      }
-      let entering = !chapter.steps.is_empty();
-      let kept = progress::keep_findings(state);
-      let mut rejected = kept;
+  let (verdict, text) = next::verdict_of(answer, true)?;
+  let rejected_event = format!("Review rejected on step {}: {}", number, text);
+  match next::settle(true, verdict, state.failures(), cap, None, chapter.steps.len()) {
+    Settled::Pass | Settled::NextFix(_) => Ok(passing::pass_active(saga, state)),
+    Settled::Hold if verdict == next::Verdict::Escalate => {
+      let (held, published) = keys::hold(name, saga, progress::record_rounds(progress::keep_findings(state)), text.clone());
+      Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, text), vec![held_event], 0, 0, !published))
+    }
+    Settled::Hold => {
+      let mut kept = progress::keep_findings(state);
+      let round = Kept {
+        id: kept.entry().clone().unwrap_or_default(),
+        inner: kept.inner().unwrap_or_default(),
+        round: kept.rejected() + 1,
+        findings: progress::split_findings(&text),
+      };
+      kept.kept.push(round);
+      let (held, published) = keys::hold(name, saga, progress::record_rounds(kept), text.clone());
+      Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, text), vec![rejected_event, held_event], 0, 0, !published))
+    }
+    settled @ (Settled::Fail | Settled::EnterFixes) => {
+      let entering = settled == Settled::EnterFixes;
+      let mut rejected = progress::keep_findings(state);
       for active in rejected.active.iter_mut() {
         active.findings = progress::split_findings(&text);
         active.failures += 1;
@@ -55,11 +60,6 @@ pub(crate) fn review_outcome(name: &str, saga: &Saga, state: State, answer: Answ
       }
       Ok((rejected, format!("not yet: {}", text), vec![rejected_event], 0, 1, false))
     }
-    Answer::Escalate(reason) => {
-      let (held, published) = keys::hold(name, saga, progress::record_rounds(progress::keep_findings(state)), reason.clone());
-      Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, reason), vec![held_event], 0, 0, !published))
-    }
-    Answer::SendBack => Err(anyhow::Error::msg("a review gate takes approve, reject or escalate")),
   }
 }
 

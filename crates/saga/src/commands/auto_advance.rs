@@ -4,9 +4,10 @@ use crate::features;
 use crate::format::saga::Check;
 use crate::gates::outcome::Answer;
 use crate::gates::{check, keys, outcome};
+use crate::progression::next::{self, Mode, Next};
 use crate::progression::progress;
 use crate::state::agents::Log;
-use crate::state::types::{Gate, State};
+use crate::state::types::Gate;
 use crate::state::{runners, store};
 
 pub(crate) fn auto_advance(chosen: Option<String>) -> Outcome {
@@ -28,16 +29,14 @@ fn advance_quietly(name: &str) -> Outcome {
   let guard = store::lock()?;
   let Ok((saga, loaded)) = store::load(name) else { return Ok(0) };
   let state = loaded;
-  if crate::gates::review::refuse_changed_config(&state).is_err() || crate::commands::decide::press_in_progress() {
-    return Ok(0);
-  }
-  let open = state.findings().iter().any(|finding| !finding.closed());
-  let review_gate = matches!(saga.chapter[state.at(&saga)].check, Check::Verdict {}) && !saga.chapter[state.at(&saga)].by_user;
-  if review_gate && !state.complete() && state.fixing().is_none() && !open && state.running().is_none() && state.entry().is_some() {
-    return advance::advance_locked(guard, Some(String::from(name)), false);
-  }
-  if !eligible(&saga.chapter[state.at(&saga)].check, saga.chapter[state.at(&saga)].by_user, &state) {
-    return Ok(0);
+  let facts = next::Facts {
+    pressing: crate::commands::decide::press_in_progress(),
+    ..next::facts(&saga, &state)
+  };
+  match next::decide(facts, Mode::Auto) {
+    Next::Review => return advance::advance_locked(guard, Some(String::from(name)), false),
+    Next::Run => {}
+    _ => return Ok(0),
   }
   let check = saga.chapter[state.at(&saga)].check.clone();
   let goal = saga.chapter[state.at(&saga)].goal.clone();
@@ -73,10 +72,4 @@ fn advance_quietly(name: &str) -> Outcome {
   let stored = store::read_state(name)?;
   store::write_state(name, &progress::without_attempt(stored, &keys::hash_key(&id)))?;
   Ok(0)
-}
-
-fn eligible(gate: &Check, by_user: bool, state: &State) -> bool {
-  let open = state.findings().iter().any(|finding| !finding.closed());
-  let agent_check = matches!(gate, Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. });
-  agent_check && !by_user && !state.complete() && state.fixing().is_none() && !open && state.running().is_none() && state.entry().is_some()
 }

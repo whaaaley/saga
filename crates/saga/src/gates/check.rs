@@ -3,6 +3,7 @@ use crate::format::saga::{Check, Saga};
 use crate::gates;
 use crate::gates::keys;
 use crate::gates::outcome::{Answer, Applied};
+use crate::progression::next::{self, Settled};
 use crate::progression::{holding, passing, progress};
 use crate::state::agents::{self, Log};
 use crate::state::store;
@@ -193,15 +194,16 @@ pub(crate) fn past_deadline(started: u64, now: u64, limit: std::time::Duration) 
 pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
   let chapter = &saga.chapter[state.at(saga)];
   let number = state.at(saga) + 1;
-  match (answer, state.fixing()) {
-    (Answer::Approve, Some(index)) => {
-      let fixing = if index + 1 < chapter.steps.len() { Some(index + 1) } else { None };
+  let (verdict, why) = next::verdict_of(answer, false)?;
+  match next::settle(false, verdict, state.failures(), cap, state.fixing(), chapter.steps.len()) {
+    Settled::NextFix(fixing) => {
+      let passed = state.fixing().unwrap_or_default() + 1;
       let mut next = state;
       next.active.iter_mut().for_each(|active| active.fixing = fixing);
-      Ok((next, format!("passed fix {}", index + 1), Vec::new(), 0, 0, false))
+      Ok((next, format!("passed fix {}", passed), Vec::new(), 0, 0, false))
     }
-    (Answer::Approve, None) => Ok(passing::pass_active(saga, state)),
-    (Answer::Reject(why), _) if state.failures() + 1 >= cap => {
+    Settled::Pass => Ok(passing::pass_active(saga, state)),
+    Settled::Hold => {
       let failed = state.failures() + 1;
       let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
       let inner = state.inner().unwrap_or_default();
@@ -212,14 +214,13 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
       let events = vec![format!("Check failed on step {}: {}", number, why), format!("Step {} held: {}", number, chapter.goal)];
       Ok((holding::past_hold(saga, held, place, inner), format!("held step {}: {}", number, why), events, 0, 0, !published))
     }
-    (Answer::Reject(why), _) => {
+    Settled::Fail | Settled::EnterFixes => {
       let failures = state.failures() + 1;
       let events = vec![format!("Check failed on step {}: {}", number, why)];
       let mut next = state;
       next.active.iter_mut().for_each(|active| active.failures = failures);
       Ok((next, format!("not yet: {}", why), events, 0, 1, false))
     }
-    (Answer::Escalate(_) | Answer::SendBack, _) => Err(anyhow::Error::msg("a check gate takes approve or reject")),
   }
 }
 
