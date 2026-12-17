@@ -6525,12 +6525,12 @@ mod init {
   }
 
   #[test]
-  fn the_decisions_gate_passes_only_on_a_fresh_file_holding_text() {
+  fn the_canon_rules_gate_passes_only_on_a_fresh_file_holding_text() {
     let project = Project::new();
-    project.write("chapters/decisions.toml", &own_file("chapters/decisions.toml"));
+    project.write("chapters/canon-rules.toml", &own_file("chapters/canon-rules.toml"));
     project.write(".saga/decisions.md", "none\n");
-    project.write("sagas/decide.toml", "version = 1\nname = \"Decide\"\n\n[[step]]\nsaga = \"decisions\"\n");
-    project.saga(&["start", "decide"]);
+    project.write("sagas/rules.toml", "version = 1\nname = \"Rules\"\n\n[[step]]\nsaga = \"canon-rules\"\n");
+    project.saga(&["start", "rules"]);
     std::thread::sleep(std::time::Duration::from_millis(20));
 
     let stale = project.saga(&["advance"]);
@@ -6546,12 +6546,12 @@ mod init {
   }
 
   #[test]
-  fn each_composed_chapter_starts_with_the_decisions_check() {
+  fn each_composed_chapter_starts_with_the_canon_rules_check() {
     for name in ["feature", "bugfix", "ui-feature", "ui-tweak"] {
       let text = own_file(&format!("chapters/{}.toml", name));
       let first = text.find("[[step]]").map(|at| &text[at..]).unwrap_or("");
 
-      assert!(first.starts_with("[[step]]\nsaga = \"decisions\""), "{}: {}", name, first);
+      assert!(first.starts_with("[[step]]\nsaga = \"canon-rules\""), "{}: {}", name, first);
     }
   }
 

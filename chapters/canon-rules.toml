@@ -1,5 +1,5 @@
 version = 1
-name = "Decisions"
+name = "Canon rules"
 
 [[step]]
 goal = "Run canon show on the files the work touches and write into .saga/decisions.md each settled decision the work must follow, by its rule title as canon.toml holds it, with the D-number its why names where it has one, or none when canon shows none, stopping for the user if canon.toml cannot be read"

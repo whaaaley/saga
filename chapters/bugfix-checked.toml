@@ -2,7 +2,7 @@ version = 1
 name = "Bug fix"
 
 [[step]]
-saga = "decisions"
+saga = "canon-rules"
 
 [[step]]
 goal = "Reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed"
