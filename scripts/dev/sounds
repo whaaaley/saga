@@ -2,7 +2,7 @@
 # Writes the window's four sounds into crates/saga_window/assets/sounds/ from sox sine notes, played one after another with no two at once.
 set -eu
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
