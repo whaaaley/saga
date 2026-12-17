@@ -102,7 +102,7 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   }
   let (runs, setting) = match &chapter.agent {
     Some(agent) => (pinned.agents.remove(agent).flatten(), tools.as_ref().and_then(|tools| tools.get("agents")?.get(agent))),
-    None => (pinned.review, tools.as_ref().and_then(|tools| tools.get("agent_review"))),
+    None => (pinned.review, tools.as_ref().and_then(|tools| tools.get(crate::config::REVIEW))),
   };
   let Some(reviewers) = runs else {
     return Err(anyhow::Error::msg("cannot copy the reviewer's scripts into saga's state"));
@@ -483,7 +483,7 @@ pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
   }
 }
 
-const SAGA_KEYS: [&str; 7] = ["agent_review", "agent_build", "agents", "round_cap", "features", "issues", "kinds"];
+const SAGA_KEYS: [&str; 7] = [crate::config::REVIEW, crate::config::BUILD, "agents", "round_cap", "features", crate::config::ISSUES, "kinds"];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
   let text = match read {
@@ -500,21 +500,21 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
   if let Some(unknown) = tools.keys().find(|key| !SAGA_KEYS.contains(&key.as_str())) {
     return Err(anyhow::Error::msg(unreadable(&format!("saga.{} is not a saga setting", unknown))));
   }
-  if let Some(serde_json::Value::Array(listed)) = tools.get("agent_review") {
+  if let Some(serde_json::Value::Array(listed)) = tools.get(crate::config::REVIEW) {
     let blank = |item: &serde_json::Value| item.as_str().is_none_or(|command| command.trim().is_empty());
     if listed.is_empty() || listed.iter().any(blank) {
-      return Err(anyhow::Error::msg(unreadable("saga.agent_review must name at least one command")));
+      return Err(anyhow::Error::msg(unreadable("saga.hooks.review must name at least one command")));
     }
   }
-  for (key, allowed) in [("agent_review", &["review_dir"][..]), ("issues", &[][..])] {
+  for (key, allowed) in [(crate::config::REVIEW, &["review_dir"][..]), (crate::config::ISSUES, &[][..])] {
     for command in commands_of(tools.get(key)) {
       if let Some(refused) = refused_command(&command, key, allowed) {
         return Err(anyhow::Error::msg(unreadable(&refused)));
       }
     }
   }
-  if let Some(serde_json::Value::String(command)) = tools.get("agent_build")
-    && let Some(refused) = placeholders::refused(command, "agent_build", &["build_dir"])
+  if let Some(serde_json::Value::String(command)) = tools.get(crate::config::BUILD)
+    && let Some(refused) = placeholders::refused(command, crate::config::BUILD, &["build_dir"])
   {
     return Err(anyhow::Error::msg(unreadable(&refused)));
   }
@@ -538,7 +538,7 @@ pub(crate) fn reviewer_command() -> String {
 
 pub(crate) fn reviewer_command_of(path: &Path, read: &std::io::Result<String>) -> String {
   match tools_config_of(path, read) {
-    Ok(Some(tools)) => match tools.get("agent_review") {
+    Ok(Some(tools)) => match tools.get(crate::config::REVIEW) {
       Some(serde_json::Value::String(command)) => command.clone(),
       Some(listed @ serde_json::Value::Array(_)) => listed.to_string(),
       _ => String::new(),
@@ -569,10 +569,10 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
   let mut agents = std::collections::HashMap::new();
   let fields = match tools_config_of(path, read) {
     Ok(Some(tools)) => {
-      let reviewer = tools.get("agent_review").map(|reviewer| reviewer.to_string()).unwrap_or_default();
+      let reviewer = tools.get(crate::config::REVIEW).map(|reviewer| reviewer.to_string()).unwrap_or_default();
       let mut fields = vec![String::from("saga"), reviewer];
       let mut runs = Some(Vec::new());
-      for command in commands_of(tools.get("agent_review")) {
+      for command in commands_of(tools.get(crate::config::REVIEW)) {
         let pinned = pin_command(&command, copies);
         fields.extend(pinned.fields);
         runs = runs.zip(pinned.run).map(|(mut runs, run)| {
@@ -597,7 +597,7 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
           agents.insert(name.clone(), runs);
         }
       }
-      if let Some(setting) = tools.get("issues") {
+      if let Some(setting) = tools.get(crate::config::ISSUES) {
         fields.push(String::from("issues"));
         fields.push(setting.to_string());
         let pinned = pin_command(setting.as_str().unwrap_or_default(), copies);
@@ -799,14 +799,14 @@ fn commands_of(setting: Option<&serde_json::Value>) -> Vec<String> {
 }
 
 pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<String> {
-  let unset = format!("no agent review set: run saga init or add saga.agent_review to {}", path.display());
+  let unset = format!("no agent review set: run saga init or add saga.hooks.review to {}", path.display());
   let Some(tools) = tools_config_of(path, read)? else { return Err(anyhow::Error::msg(unset)) };
-  let Some(reviewer) = tools.get("agent_review") else { return Err(anyhow::Error::msg(unset)) };
+  let Some(reviewer) = tools.get(crate::config::REVIEW) else { return Err(anyhow::Error::msg(unset)) };
   if reviewer.is_array() {
     return Ok(reviewer.to_string());
   }
   let Some(reviewer) = reviewer.as_str() else {
-    return Err(anyhow::anyhow!("cannot read {}: saga.agent_review is neither a string nor a list", path.display()));
+    return Err(anyhow::anyhow!("cannot read {}: saga.hooks.review is neither a command nor a list of commands", path.display()));
   };
   if reviewer.trim().is_empty() {
     return Err(anyhow::Error::msg(unset));

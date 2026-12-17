@@ -226,7 +226,7 @@ mod tests {
   #[test]
   fn a_snapshot_with_a_new_always_key_is_never_recorded_at_once() {
     let path = std::path::PathBuf::from("/nowhere/.saga/config.toml");
-    let read = Ok(String::from("{\"saga\": {\"agent_review\": \"sh scripts/review\"}, \"saga-window\": {\"auto_accept\": {\"saga:sign-off\": \"always\"}}}"));
+    let read = Ok(String::from("{\"saga\": {\"hooks.review\": \"sh scripts/review\"}, \"saga-window\": {\"auto_accept\": {\"saga:sign-off\": \"always\"}}}"));
     let state = crate::state::types::State {
       config: String::from("old"),
       ..Default::default()
