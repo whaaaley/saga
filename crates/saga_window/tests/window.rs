@@ -5,43 +5,6 @@ use std::process::Command;
 #[allow(dead_code)]
 mod style;
 
-// Every family name a TrueType font's name table gives, its name ids 1 and 16, decoded from UTF-16 or Latin-1.
-fn font_families(font: &[u8]) -> Vec<String> {
-  let read16 = |at: usize| usize::from(u16::from_be_bytes([font[at], font[at + 1]]));
-  let read32 = |at: usize| u32::from_be_bytes([font[at], font[at + 1], font[at + 2], font[at + 3]]) as usize;
-  let tables = read16(4);
-  let name = (0..tables)
-    .map(|table| 12 + table * 16)
-    .find(|&record| &font[record..record + 4] == b"name")
-    .map(|record| read32(record + 8))
-    .expect("a name table");
-  let (count, strings) = (read16(name + 2), name + read16(name + 4));
-  let mut families = Vec::new();
-  for record in (0..count).map(|index| name + 6 + index * 12) {
-    if ![1, 16].contains(&read16(record + 6)) {
-      continue;
-    }
-    let (platform, length, offset) = (read16(record), read16(record + 8), read16(record + 10));
-    let bytes = &font[strings + offset..strings + offset + length];
-    let text = if platform == 1 {
-      bytes.iter().map(|&byte| char::from(byte)).collect()
-    } else {
-      String::from_utf16_lossy(&bytes.chunks(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect::<Vec<_>>())
-    };
-    families.push(text);
-  }
-  families
-}
-
-#[test]
-fn the_bundled_monospace_font_is_the_family_the_window_draws_code_in() {
-  let font = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
-
-  let families = font_families(font);
-
-  assert!(families.iter().any(|family| family == style::MONO_FAMILY), "{families:?}");
-}
-
 #[test]
 fn a_later_project_that_is_not_a_directory_exits_2_with_usage_and_no_display() {
   let runtime = Runtime::new("later");

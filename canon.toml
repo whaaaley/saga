@@ -766,7 +766,7 @@ Modeled on canon's rule that the root holds only its allowed folders.
 
 [[rule]]
 title = "Root holds only saga's allowed files"
-paths = ["*", "!.gitignore", "!AGENTS.md", "!ARCHITECTURE.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!canon.toml", "!rustfmt.toml", "!tools.config.json"]
+paths = ["*", "!.gitignore", "!AGENTS.md", "!ARCHITECTURE.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!canon.toml", "!canon_patterns.rs", "!rustfmt.toml", "!tools.config.json"]
 kind = "file"
 forbidden = true
 why = """
@@ -818,15 +818,17 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Rust tests test Rust code"
-paths = ["crates/*/tests/**", "crates/*/src/**", "!crates/saga/tests/canon_patterns.rs"]
+paths = ["crates/*/tests/**", "crates/*/src/**", "!canon_patterns.rs"]
 claims = [
   { op = "not matches", value = '\.\./\.\./[^"\n]*\.md"' },
   { op = "not matches", value = 'repo\(\)\.join\("[^"\n]*\.md"' },
 ]
 why = """
-A Rust test exercises Rust code: it never reads the repository's markdown, such as README.md, SKILL.md or docs/, to check what a document says.
+A Rust test exercises Rust code and nothing else: it never tests a markdown document, a shell script, a chapter or saga TOML, a font or any other file of the repository for what that file says or does.
+To test what another file does, write Rust code that does something with that file and test that Rust code.
 A document is kept true by review, not by a test, since a test on its wording only pins prose.
-Markdown a test writes into a throwaway project as a saga's input, such as PLAN.md in a temporary folder, is fixture data and is allowed.
+A file a test writes into a throwaway project as a saga's input, such as PLAN.md in a temporary folder, is fixture data the Rust under test reads, and is allowed.
+No exceptions. canon_patterns.rs, beside canon.toml, tests only the regexp patterns it holds itself.
 Decided by Dustin on 2026-12-17.
 """
 
@@ -1871,14 +1873,15 @@ Decided by Dustin on 2026-12-11.
 
 [[rule]]
 title = "Every canon pattern has its test"
-paths = ["crates/saga/tests/canon_patterns.rs"]
+paths = ["canon_patterns.rs"]
 claims = [
-  { op = "contains", value = "fn every_pattern_claim_in_canon_has_samples_that_pass_and_samples_that_fail()" },
-  { op = "contains", value = "fn every_pattern_accepts_its_passes_samples_and_refuses_its_fails_samples()" },
+  { op = "contains", value = "fn every_canon_pattern_matches_its_samples()" },
+  { op = "contains", value = "Regex::new(&format!(\"(?m){}\", pattern.value))" },
+  { op = "not matches", value = '^use (toml|std::fs)' },
 ]
 why = """
-Every matches and not matches claim in canon.toml has samples it must accept and samples it must refuse, in the one test file crates/saga/tests/canon_patterns.rs, which fails when a pattern lacks them or misjudges one, so each pattern is proved before canon reads a file with it.
-canon stays unchanged: the patterns are tested in Rust, the regex crate standing in for canon's own matcher, each with the (?m) canon adds.
+canon_patterns.rs, at the repository root beside canon.toml as canon keeps canon_patterns_test.go, lists each regexp pattern canon.toml uses, with texts it must match and texts it must not, and its one test compiles each pattern with the (?m) canon adds and checks it against its own samples, so each pattern is proved before canon reads a file with it.
+The test reads no TOML and no file: it holds only patterns, and canon.toml uses those same patterns, as canon's own canon_test.go does.
 Decided by Dustin on 2026-12-17.
 """
 
