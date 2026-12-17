@@ -2,7 +2,7 @@ version = 1
 name = "UI feature"
 
 [[step]]
-saga = "decisions"
+saga = "canon-rules"
 
 [[step]]
 saga = "design"

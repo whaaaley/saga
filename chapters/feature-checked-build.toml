@@ -2,7 +2,7 @@ version = 1
 name = "Feature"
 
 [[step]]
-saga = "decisions"
+saga = "canon-rules"
 
 [[step]]
 saga = "contract-build"

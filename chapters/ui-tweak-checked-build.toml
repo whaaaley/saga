@@ -2,7 +2,7 @@ version = 1
 name = "UI tweak"
 
 [[step]]
-saga = "decisions"
+saga = "canon-rules"
 
 [[step]]
 saga = "tweak-checked-build"

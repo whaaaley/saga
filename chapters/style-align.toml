@@ -2,7 +2,7 @@ version = 1
 name = "Style align"
 
 [[step]]
-saga = "decisions"
+saga = "canon-rules"
 
 [[step]]
 goal = "Bring the code in line with the project's style guide, fixing each rule it breaks by hand, until format, lint and tests pass"
