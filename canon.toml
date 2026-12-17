@@ -27,7 +27,7 @@ claims = [
 why = """
 A decision that bounds what the code may do is written into canon.toml as a rule with claims, and canon check holds every file a rule governs to its claims, so a broken boundary fails the check.
 Before the move to canon it was a decide claim in a decisions file, held by a test of its own.
-Decided by Dustin on 2026-12-10, as D-0115.
+Decided by Dustin on 2026-12-10.
 """
 
 # What saga does
@@ -40,7 +40,7 @@ claims = [
 ]
 why = """
 saga shows the agent only the active step and refuses to unlock the next until its check passes, since a to-do list shows everything and lets the agent pick, which skips the loop the work needs.
-Decided by Dustin on 2026-12-02, as D-0007.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -51,7 +51,7 @@ claims = [
 ]
 why = """
 saga's own development runs its own sagas, so every change since the first version is stepped through by saga itself, since a to-do list would let the work skip the loop saga exists to hold.
-Decided by Dustin on 2026-12-02, as D-0010.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -63,7 +63,7 @@ claims = [
 ]
 why = """
 saga sits beside parity and is published under the MIT license, as parity is.
-Decided by Dustin on 2026-12-02, as D-0011.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -75,7 +75,7 @@ claims = [
 ]
 why = """
 saga holds no code for any one agent harness: it keeps its own state and reports through its exit codes, so any harness that can wait on a command drives it, and hooks for one harness are its user's configuration, never saga's.
-Decided by Dustin on 2026-12-02, as D-0012.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -92,7 +92,7 @@ saga assumes nothing about which tools a user runs: no code or README text names
 The window runs each tool's own command for a press and records only what it ran, so one press pipeline serves every tool without saga knowing any of them.
 It rejects reading the shared request folder to learn of other tools' presses, which was built and reverted.
 The window crate joins these files once its parity and decided-record reading is removed.
-Decided by Dustin on 2026-12-10, as D-0004.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -103,7 +103,7 @@ claims = [
 ]
 why = """
 saga stays agent-agnostic and runs whatever agent commands the user configures; sandboxing them is a recommended setup the user installs, never code in saga.
-Decided by Dustin on 2026-12-09, as D-0110.
+Decided by Dustin on 2026-12-09.
 """
 
 [[rule]]
@@ -115,7 +115,7 @@ claims = [
 why = """
 A project runs any number of sagas at once, each known by its file stem and kept in its own state file, so a planning saga starts beside an unfinished build without touching it.
 Every next: line names --saga whenever more than one saga is started, so the command it gives never refuses, and a complete saga stays listed until dropped.
-Decided by Dustin on 2026-12-02, as D-0031.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule.rejected]]
@@ -123,7 +123,7 @@ option = "The remaining work as one epic"
 why = """
 Open work ran as one ordered saga rather than a saga per item, so the order held where later parts built on earlier ones.
 It describes how work was planned at the time, which no text in the tree states, so it carries no claim.
-Decided by Dustin on 2026-12-02, as D-0033.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -135,7 +135,7 @@ claims = [
 why = """
 The repository is under git, so the commit chapter commits for real, each commit still waiting on the user's word.
 Since the move to canon it is checked in chapters/commit.toml: contains `git log`.
-Decided by Dustin on 2026-12-02, as D-0039.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -147,7 +147,7 @@ claims = [
 ]
 why = """
 A saga is a TOML file, since an array of tables reads as a list of steps and carries comments, where JSON carries neither as cleanly.
-Decided by Dustin on 2026-12-02, as D-0006.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -159,7 +159,7 @@ claims = [
 ]
 why = """
 A reusable saga lives in `sagas/` and is started by name, and a one-off saga written for a single task lives in `.saga/sagas/`, kept out of git; both are the same format, and a name in both folders is refused rather than guessed.
-Decided by Dustin on 2026-12-02, as D-0008.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -170,7 +170,7 @@ claims = [
 ]
 why = """
 A running saga's progress lives in `.saga/state/`, out of git, so the saga file stays a definition that reruns from the start.
-Decided by Dustin on 2026-12-02, as D-0009.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -182,7 +182,7 @@ claims = [
 why = """
 Beside the core chapters, small chapters each hold one loop, as tweak, design and screens do, and composed ones such as ui-feature and ui-tweak join feature and bugfix.
 It rejects folding design and screens into feature, since most features draw nothing.
-Decided by Dustin on 2026-12-02, as D-0034.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -194,7 +194,7 @@ claims = [
 why = """
 saga init writes the library into the project, leaving any file already there untouched, and the project owns and edits the copies.
 It rejects start falling back to a library inside the binary, since a saga the project cannot see or edit hides what the agent is held to.
-Decided by Dustin on 2026-12-02, as D-0036.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -207,7 +207,7 @@ claims = [
 why = """
 A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. add, move and label stamp an id on each top-level entry lacking one and rewrite only the started saga file through toml_edit, which keeps its comments, spacing and order; included files are never written.
 It rejects ids hashed from goals, which a typo fix would change, and ids stamped into shared included files.
-Decided by Dustin on 2026-12-03, as D-0041.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -218,7 +218,7 @@ claims = [
 ]
 why = """
 A step or its saga file may carry next texts replacing saga's own next: line, so a saga carries its own method; no pin covers them, since guidance says how to work a step, not what passing it means.
-Decided by Dustin on 2026-12-03, as D-0045.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -229,7 +229,7 @@ claims = [
 ]
 why = """
 A top-level entry names the earlier entries it needs, as a GitHub Actions job does, the entry before it by default, and saga opens the earliest entry whose needs are met, one at a time on main. needs stays outside the pin, and every command refuses a file in which worked-past or active work needs work not done.
-Decided by Dustin on 2026-12-03, as D-0050.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -240,7 +240,7 @@ claims = [
 ]
 why = """
 Saga and chapter files declare the format version they are written for, and list and the window skip a saga whose file declares none or another, so no old saga stops the rest.
-Decided by Dustin on 2026-12-04, as D-0064.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -251,7 +251,7 @@ claims = [
 ]
 why = """
 A saga file declares a milestone with an entry holding only its label, placed in the step list, and the window marks it in the progress bar and heads its chapters in the list.
-Decided by Dustin on 2026-12-06, as D-0083.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -263,7 +263,7 @@ claims = [
 why = """
 saga lint on a started saga names every entry a saga file edit breaks, with the refusal every command would give, from the one checker those commands use.
 It rejects a separate check command and reporting only the first break.
-Decided by Dustin on 2026-12-10, as D-0119.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -275,7 +275,7 @@ claims = [
 why = """
 An agent adds work the user asks for mid-saga after the saga's last entry, or before a closing release chapter, so work runs in the order it was asked.
 Since the move to canon it is checked in SKILL.md: contains `saga add` after its last entry, or before a closing release chapter`.
-Decided by Dustin on 2026-12-11, as D-0134.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -286,7 +286,7 @@ claims = [
 ]
 why = """
 saga show prints the listing a start would lay down, every step locked, with lint's warnings after it, writing nothing.
-Decided by Dustin on 2026-12-11, as D-0131.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -300,7 +300,7 @@ A check is a command's exit status, a file's presence, a fresh write or its list
 The check kinds are this closed set, so a new kind is a decision of its own.
 A command or file check may name the folder it runs in, so a chapter checks another repository's files; the check line names that folder, so an observer sees where it ran.
 It rejects a cd inside run, which leaves file checks no way to reach another repository.
-Decided by Dustin on 2026-12-11, as D-0137.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule.rejected]]
@@ -308,7 +308,7 @@ option = "Checks an observer can see"
 why = """
 A check is a command's exit status, a file's presence, a fresh write or its listed headings, or a reviewer's recorded verdict, never the working agent's own judgment, since an agent judging its own step passes itself.
 The check kinds are this closed set, so a new kind is a decision of its own.
-Decided by Dustin on 2026-12-02, as D-0005.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -320,7 +320,7 @@ claims = [
 why = """
 file_sections is a seventh gate, a command gate saga runs itself, opening once a file holds a whole line reading each listed heading, so a doc step proves its required sections exist without a grep written as shell.
 It rejects matching a heading anywhere in a line, which a sentence mentioning it would pass, and judging what each section says, which an agent_review step after it does.
-Decided by Dustin on 2026-12-11, as D-0136.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -331,7 +331,7 @@ claims = [
 ]
 why = """
 A step holding `saga = "<name>"` splices in that file's steps, so the project's sagas compose from shared chapters rather than copies that drift, and a step writing a file checks it is newer than `$SAGA_STATE`, which saga sets for every command check, so a file the project already held cannot pass a step no one worked.
-Decided by Dustin on 2026-12-02, as D-0016.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -343,7 +343,7 @@ claims = [
 why = """
 saga holds a step only the user can pass, and a step that failed up to the round cap, for the user, and saga status exits 3 once only held work is left, so the agent stops rather than loops.
 It rejects an agent instruction or memory telling agents to avoid such steps, since the tool must hold the line, not each agent's prompt.
-Decided by Dustin on 2026-12-03, as D-0043.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -355,7 +355,7 @@ claims = [
 why = """
 A review step may carry on_dirty naming a saga whose command steps run as fixes after each rejection, before the review repeats, so a finding is proven before it is fixed.
 It rejects splicing the fixes into the saga file, which would grow a copy every round, and a rule in the agent's prompt, since saga holds the line.
-Decided by Dustin on 2026-12-03, as D-0044.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -366,7 +366,7 @@ claims = [
 ]
 why = """
 Every review round's findings stay under the step they came from, open or resolved as the round ended, so the user reads how a step got through review after it passes.
-Decided by Dustin on 2026-12-03, as D-0051.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -377,7 +377,7 @@ claims = [
 ]
 why = """
 Every gate is a lock opened only by its owner's one-time key through one unlock function and one state write, so each is as hard to get past as the others.
-Decided by Dustin on 2026-12-03, as D-0053.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -389,7 +389,7 @@ claims = [
 why = """
 A check gate's attempt settles through the one outcome path every gate uses, since its id never leaves the process that made it.
 Since the move to canon it is checked in crates/saga/src/gates/outcome.rs: matches `Gate::Check \\| Gate::Build => check::check_outcome\\(`.
-Decided by Dustin on 2026-12-04, as D-0056.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -400,7 +400,7 @@ claims = [
 ]
 why = """
 The reviewer's answer is its last line, and a reject with no finding left is presented as escalate, so a reject never records a blank finding.
-Decided by Dustin on 2026-12-05, as D-0068.
+Decided by Dustin on 2026-12-05.
 """
 
 [[rule]]
@@ -411,7 +411,7 @@ claims = [
 ]
 why = """
 A step held for the user sets the rest of its entry aside, so a step after a sign-off never runs before the user decides.
-Decided by Dustin on 2026-12-06, as D-0085.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -422,7 +422,7 @@ claims = [
 ]
 why = """
 A step names its gate, command_succeed, file_exists, file_updated, agent_review, agent_build or user_review, each opening only when its condition holds, never on a failure, read from one gate router.
-Decided by Dustin on 2026-12-07, as D-0091.
+Decided by Dustin on 2026-12-07.
 """
 
 [[rule]]
@@ -433,7 +433,7 @@ claims = [
 ]
 why = """
 Main opens the earliest ready entry once the active one is worked past, and nothing beside it, so the agent always works a single step; parallel entries live on the trial/parallel branch.
-Decided by Dustin on 2026-12-08, as D-0095.
+Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -446,7 +446,7 @@ claims = [
 why = """
 With one entry at a time, the state holds a single active entry and derives completion from it, rather than a list of one.
 Since the move to canon it is checked in crates/saga/src/state/types.rs: contains `pub(crate) active: Option<Active>,`; not matches `active: Vec<`.
-Decided by Dustin on 2026-12-11, as D-0129.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -458,7 +458,7 @@ claims = [
 why = """
 A labeled top-level entry starts a chapter running to the next label, the entries before any label forming none, and an include without a label stays in the chapter around it, so chapters never nest. saga status heads each chapter with an unindented chapter line the window parses, and the window heads the list and splits the progress bar by chapter.
 It rejects labels taken from comments, which never reach the parsed saga, and labels guessed from goals.
-Decided by Dustin on 2026-12-03, as D-0028.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -469,7 +469,7 @@ claims = [
 ]
 why = """
 saga add --after a running entry goes on, since an entry added after another changes none of its steps, while every edit naming the running entry still waits.
-Decided by Dustin on 2026-12-05, as D-0067.
+Decided by Dustin on 2026-12-05.
 """
 
 # Commands and output
@@ -495,7 +495,7 @@ claims = [
 ]
 why = """
 Every printed step ends with a `next:` line naming the agent's next action, so a hook handing that output to the agent tells it what to do rather than only what state it is in.
-Decided by Dustin on 2026-12-02, as D-0013.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -506,7 +506,7 @@ claims = [
 ]
 why = """
 saga.features turns each optional feature on or off outright, each feature's code behind one switch point, so a feature turned off runs none of its code.
-Decided by Dustin on 2026-12-08, as D-0096.
+Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -517,7 +517,7 @@ claims = [
 ]
 why = """
 saga-window.auto_accept maps request kinds to always or ask, pinned with the reviewer, and the window presses an always kind for the user, recording each such press as auto-accept.
-Decided by Dustin on 2026-12-11, as D-0126.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -528,7 +528,7 @@ claims = [
 ]
 why = """
 The window's settings sit in their own top-level saga-window object of the tools config, which saga reads and validates, so the window reads no config itself.
-Decided by Dustin on 2026-12-11, as D-0127.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -539,7 +539,7 @@ claims = [
 ]
 why = """
 Every press the window runs appends one line to a per-project, append-only press stream, so saga learns of a press without reading another tool's folders.
-Decided by Dustin on 2026-12-10, as D-0114.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -551,8 +551,8 @@ claims = [
 why = """
 The window reads its sound player from the per-user window.toml beside its saved tabs, since which player a machine has is the user's, not the project's.
 It rejects a saga-window.sound_command in tools.config.json, which would make every clone of a project use one machine's player.
-D-0127 stands for every project setting of the window.
-Decided by Dustin on 2026-12-12, as D-0139.
+"A saga-window section in tools.config.json" stands for every project setting of the window.
+Decided by Dustin on 2026-12-12.
 """
 
 # Language, platform and runtime
@@ -565,7 +565,7 @@ claims = [
 ]
 why = """
 The window builds and is checked on Linux alone, since other platforms would add a build matrix with no user.
-Decided by Dustin on 2026-12-02, as D-0019.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -577,7 +577,7 @@ claims = [
 ]
 why = """
 The window depends on `gpui-pre` and `gpui-pre-platform` pinned exactly, the published snapshot of Zed's GPUI that builds against current `libc`, since the crates.io `gpui` does not build and a Zed git revision would fetch the whole Zed repository.
-Decided by Dustin on 2026-12-02, as D-0020.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -589,7 +589,7 @@ claims = [
 ]
 why = """
 The root Cargo.toml holds only the workspace, as Zed's does, its crates under crates/, so the CLI, the window and the shared format build as one workspace.
-Decided by Dustin on 2026-12-10, as D-0113.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -600,7 +600,7 @@ claims = [
 ]
 why = """
 Saga and chapter files, the decision log, designs and the press stream stay files, since people write, read and diff them and a file landing is the event a watcher sees.
-Decided by Dustin on 2026-12-07, as D-0094.
+Decided by Dustin on 2026-12-07.
 """
 
 [[rule]]
@@ -612,7 +612,7 @@ claims = [
 why = """
 The code kept to the parts of Rust with a TypeScript counterpart, owned data cloned where ownership was in doubt and plain if and match, since the maintainer was new to Rust.
 Since the move to canon it is checked in TODO.md: contains `Rust written close to TypeScript: unsettled since borrowed lifetimes entered`.
-Decided by Dustin on 2026-12-02, as D-0032.
+Decided by Dustin on 2026-12-02.
 """
 
 # Documentation
@@ -629,7 +629,7 @@ why = """
 saga's README states every command, format and exit code before any test or code exists, and the tests are written from it.
 It rejects a separate requirements file, which would restate the README and drift from it.
 Since the move to canon it is checked in README.md, chapters/feature-checked.toml, chapters/contract.toml: contains `## Usage`; matches `saga = "contract"[\\s\\S]*saga = "tdd-checked"`; contains `Write the work into README.md as the contract`.
-Decided by Dustin on 2026-12-02, as D-0025.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -649,7 +649,7 @@ claims = [
 why = """
 The window parses only line formats the README states and CLI tests pin exactly, since parsing what tests check only by substring would break silently on a wording change.
 Since the move to canon it is checked in README.md, crates/saga_window/src/parse.rs, crates/saga/tests/cli.rs: matches `saga current --saga <name>`: [^\\n]*lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: ``; contains `strip_prefix("goal: ")`; contains `strip_prefix("check: ")`; contains `strip_prefix("finding: ")`; contains `strip_prefix("next: ")`; contains `strip_prefix("round: ")`; contains `strip_prefix("running: ")`; contains `let current = project.saga(&["current", "--saga", "plan"]);`; contains `current.text.starts_with("Plan: step 4 of 4\\ngoal: Write last\\n")`.
-Decided by Dustin on 2026-12-02, as D-0026.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -660,7 +660,7 @@ claims = [
 ]
 why = """
 The settings menu holds no option beyond its first until one has a caller; chapter chains get no min_gap, since a delay never proves a chapter was read and the review gate does; needs stays apart from gates, since it orders entries rather than checking a step; a check's reason stays a comment the agent never sees, since it names the loophole; and a design reviewer with its own findings queue is queued as its own plan chapter.
-Decided by Dustin on 2026-12-11, as D-0135.
+Decided by Dustin on 2026-12-11.
 """
 
 # Source layout
@@ -691,7 +691,7 @@ why = """
 saga reads only the files and state the current version writes, with no code that detects, converts or explains what an earlier version left behind, since breaking changes are fine and every such path is a branch no current input reaches.
 Old input fails as unknown or unreadable, and the fix is a new saga with the old one dropped.
 It rejects keeping a refusal that names the old format until nobody uses it, which no one ever checks.
-Decided by Dustin on 2026-12-10, as D-0001.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -703,8 +703,8 @@ claims = [
 ]
 why = """
 saga keeps no migration code: an old file, key or state shape exits 2, and the fix is a new saga with the old one dropped.
-D-0001's claims enforce it, so it carries none of its own.
-Decided by Dustin on 2026-12-04, as D-0062.
+"No legacy handling"'s claims enforce it, so it carries none of its own.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -717,7 +717,7 @@ claims = [
 why = """
 Each binary splits into folders by area, commands, gates, trust, state and output for the CLI, so a change to one concern never means reading past every other.
 It replaces one file per binary.
-Decided by Dustin on 2026-12-04, as D-0060.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule.rejected]]
@@ -726,7 +726,7 @@ why = """
 The CLI and the window were each one file read top to bottom, with the window's reusable pieces one file per component.
 Code split by area replaced the single files, so only the components folder of one file per component still holds.
 It rejected a shared library splitting the CLI across files for the window's sake.
-Decided by Dustin on 2026-12-02, as D-0024.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -738,7 +738,7 @@ claims = [
 why = """
 A pure function moves into a shared helpers module only once more than one place calls it, and one with a single caller stays beside it, since a helper holding one caller's logic sends the reader elsewhere for nothing.
 Since the move to canon it is checked in ARCHITECTURE.md: contains `A pure function moves into a shared module only once more than one place calls it`.
-Decided by Dustin on 2026-12-03, as D-0042.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -749,7 +749,7 @@ claims = [
 ]
 why = """
 Progression is a pure function taking a state and a move and returning the next state with what it wants done, the effects run outside it, so the rules are testable without a disk or a process.
-Decided by Dustin on 2026-12-06, as D-0078.
+Decided by Dustin on 2026-12-06.
 """
 
 # Repository layout
@@ -776,7 +776,7 @@ Modeled on canon's rule that the root holds only its allowed files.
 
 [[rule]]
 title = "scripts holds only saga's own scripts"
-paths = ["scripts/**", "!scripts/align-icons.py", "!scripts/build", "!scripts/canon-ledger", "!scripts/capture", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/ci/create-release.sh", "!scripts/issues", "!scripts/review", "!scripts/screens", "!scripts/sounds"]
+paths = ["scripts/**", "!scripts/align-icons.py", "!scripts/build", "!scripts/capture", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/ci/create-release.sh", "!scripts/issues", "!scripts/review", "!scripts/screens", "!scripts/sounds"]
 kind = "file"
 forbidden = true
 why = """
@@ -813,7 +813,7 @@ claims = [
 ]
 why = """
 Every test chapter runs `scripts/check lint`, format and clippy with warnings denied, before the tests, and a failing-test chapter ends in `! scripts/check test`, so it passes only on tests that compile cleanly and fail, where a bare expected failure would pass on a build that does not compile.
-Decided by Dustin on 2026-12-02, as D-0015.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -825,7 +825,7 @@ claims = [
 why = """
 The library's checks run scripts/check, which a project writes for its own stack, lint covering format, lint and compiling the tests and test running them, so a compile error or a missing script never passes a failing-test gate.
 It rejects leaving each project to copy and rewrite every check, since the copies drift.
-Decided by Dustin on 2026-12-02, as D-0035.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -836,7 +836,7 @@ claims = [
 ]
 why = """
 A feature or fix commits once, at its commit chapter, holding its docs, tests and code together, so each commit builds and passes on its own.
-Decided by Dustin on 2026-12-03, as D-0052.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -847,7 +847,7 @@ claims = [
 ]
 why = """
 untangle splits a tangled working tree into commits, each a heading in its plan, and every gate proves the step rather than its outline.
-Decided by Dustin on 2026-12-04, as D-0058.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -858,7 +858,7 @@ claims = [
 ]
 why = """
 Parking a step for a long run is the user's sign-off, built on the trial/parallel branch; main has no saga park, since it opens one entry at a time.
-Decided by Dustin on 2026-12-06, as D-0082.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -870,7 +870,7 @@ claims = [
 ]
 why = """
 A reported bug runs the bugfix chapter: a failing test that reproduces it and its review, then the fix and its review, so the fix is proven by a test that failed without it.
-Decided by Dustin on 2026-12-02, as D-0014.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -881,7 +881,7 @@ claims = [
 ]
 why = """
 A feature is queued as a plan chapter first, which reads the decision log and writes the design and every decision it touches for the user to accept before any code.
-Decided by Dustin on 2026-12-10, as D-0116.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -892,7 +892,7 @@ claims = [
 ]
 why = """
 tdd's implementation review runs prove as its fixes, so a finding is reproduced in a failing test before it is fixed.
-Decided by Dustin on 2026-12-11, as D-0130.
+Decided by Dustin on 2026-12-11.
 """
 
 # Agents and reviews
@@ -910,14 +910,14 @@ Each brief is saga's own prompt, and the reviewer reads what the step changed in
 It rejects a separate review command, which agents ran to work around the system, a review command refused only while auto_advance is on, since a refusal that depends on config reads as something to route around, and --context on a review or a build, since fenced text still steers the agent it briefs; intent the tree does not show goes in .saga/decisions.md or a declined finding's reason.
 A review that times out or is interrupted rejects as before, and the next saga advance starts a fresh one.
 Settled by two votes of three reviewers each, options shuffled, unanimous on the command and 8 of 9 against --context, then confirmed by Dustin.
-Decided by Dustin on 2026-12-11, as D-0022.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule.rejected]]
 option = "The library keeps its reviews portable"
 why = """
 The library's reviews were kept so a project with no review script of its own still ran them; once every review needed a reviewer, the agent review gate replaced them, so this carries no claim.
-Decided by Dustin on 2026-12-03, as D-0048.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -928,15 +928,15 @@ claims = [
   { op = "not matches", value = "Command::new\\(\"(claude|codex|agy|gemini|opencode)\"" },
 ]
 why = """
-A reviewer's approval became a gate through a command the project names, keeping saga agnostic of any harness; the agent review gate the tools config names carries it now, as D-0022 and D-0050 state.
+A reviewer's approval became a gate through a command the project names, keeping saga agnostic of any harness; the agent review gate the tools config names carries it now, as "Advance starts every agent, briefed by saga alone" and "Entries declare what they need" state.
 It rejects a built-in check kind carrying one harness's command line into the binary.
-Decided by Dustin on 2026-12-03, as D-0047.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule.rejected]]
 option = "A harness-specific reviewer built into the binary"
 why = """
-saga would then know a harness, which D-0012 rules out; the project names its reviewer command instead.
+saga would then know a harness, which "Agnostic of any harness" rules out; the project names its reviewer command instead.
 """
 
 [[rule]]
@@ -949,9 +949,9 @@ claims = [
 ]
 why = """
 A review passes only on a verdict its reviewer records, never on the working agent's own judgment, so a review loops until the reviewer comes back clean.
-The verdict command it named is gone; the agent review gate, D-0022's advance handing the step to the reviewer, carries the rule now.
+The verdict command it named is gone; the agent review gate, "Advance starts every agent, briefed by saga alone"'s advance handing the step to the reviewer, carries the rule now.
 It rejected a token or reviewer identity on the verdict, since a token the worker can read stops no one.
-Decided by Dustin on 2026-12-02, as D-0023.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -963,7 +963,7 @@ claims = [
 why = """
 Each saga run keeps one reviewer session in SAGA_REVIEW_DIR, which saga clears when the saga starts over, so the reviewer carries context across every step and sagas keep separate threads.
 It rejects a fresh session per review or per step, each relearning the project.
-Decided by Dustin on 2026-12-03, as D-0049.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -974,7 +974,7 @@ claims = [
 ]
 why = """
 The reviewer keeps its session in SAGA_REVIEW_DIR rather than in the pinned command, so pointing review at a fresh session needs no Accept, and a config Accept says what changed.
-Decided by Dustin on 2026-12-06, as D-0080.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -985,7 +985,7 @@ claims = [
 ]
 why = """
 Each builder or reviewer run saga starts gets a one-time SAGA_RUN_TOKEN, and saga verify-run refuses a run saga did not start, so every agent run is one saga logged.
-Decided by Dustin on 2026-12-08, as D-0097.
+Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -996,7 +996,7 @@ claims = [
 ]
 why = """
 A reviewer ends its reply with one JSON line naming its verdict and the unlock id, parsed against one schema, so JSON quoted earlier in the reply never counts.
-Decided by Dustin on 2026-12-08, as D-0111.
+Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -1007,7 +1007,7 @@ claims = [
 ]
 why = """
 agent_review may list commands, each a reviewer on the same brief; any escalate holds, else any reject rejects, else the step passes, and a silent reviewer counts as escalate.
-Decided by Dustin on 2026-12-10, as D-0121.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -1018,7 +1018,7 @@ claims = [
 ]
 why = """
 Since the move to canon it is checked in tools.config.json: matches `"agent_review": "sh scripts/review[^"]*"`.
-Decided by Dustin on 2026-12-10, as D-0122.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule.rejected]]
@@ -1038,7 +1038,7 @@ why = """
 saga wait wakes when a started saga gains a step the agent acts on, or when the press stream gains an acted press, so a Reject or a config Accept that leaves the same step still reaches the agent, and a session's newest wait replaces its earlier one, so each session holds one waiter.
 A stale, dismissed or failed press decides nothing and wakes nothing on its own.
 Widened at the user's request in issue #41 to wake on every acted press.
-Decided by Dustin on 2026-12-11, as D-0128.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -1049,7 +1049,7 @@ claims = [
 ]
 why = """
 A Stop hook holds saga wait, which wakes the agent with the step a press or a passed check leaves it, so the user's answer reaches an idle agent with no polling.
-Decided by Dustin on 2026-12-06, as D-0084.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -1060,7 +1060,7 @@ claims = [
 ]
 why = """
 Each idle agent's own Stop hook holds one saga wait, blocking on inotify, and the window stays the one long-lived process, so no daemon runs beside it.
-Decided by Dustin on 2026-12-07, as D-0092.
+Decided by Dustin on 2026-12-07.
 """
 
 [[rule]]
@@ -1072,7 +1072,7 @@ claims = [
 why = """
 A session started above its projects runs saga wait from the nearest folder above the hook's working directory that holds .saga/state, doing nothing outside one.
 Since the move to canon it is checked in README.md: contains `walks up to the nearest folder holding`.
-Decided by Dustin on 2026-12-08, as D-0099.
+Decided by Dustin on 2026-12-08.
 """
 
 # Trust
@@ -1085,7 +1085,7 @@ claims = [
 ]
 why = """
 The window passes the run id it was shown to the commands its buttons run, which refuse once the saga was restarted, so a press never lands on a newer run.
-Decided by Dustin on 2026-12-04, as D-0054.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -1096,7 +1096,7 @@ claims = [
 ]
 why = """
 Every input that decides whether a step passes is pinned when the user approved it, every command compares, and a mismatch exits 2 and asks the user's Accept.
-Decided by Dustin on 2026-12-04, as D-0063.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -1108,7 +1108,7 @@ claims = [
 why = """
 A complete saga whose pins match drops at once; any other drop is a request the user answers with Drop or Keep in the window.
 It replaces --force, which any agent could type.
-Decided by Dustin on 2026-12-04, as D-0065.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -1119,7 +1119,7 @@ claims = [
 ]
 why = """
 saga start leaves a run waiting until the user's Begin, so an agent starting a saga while the user is still planning makes no step active.
-Decided by Dustin on 2026-12-05, as D-0069.
+Decided by Dustin on 2026-12-05.
 """
 
 [[rule]]
@@ -1130,7 +1130,7 @@ claims = [
 ]
 why = """
 Accept on a complete saga and Drop on any saga move the run's state, history, saga file and chapters into a read-only kept folder, so ended work stays readable and restorable.
-Decided by Dustin on 2026-12-05, as D-0070.
+Decided by Dustin on 2026-12-05.
 """
 
 [[rule]]
@@ -1141,7 +1141,7 @@ claims = [
 ]
 why = """
 Everything that keeps passed work honest lives in one trust module of three parts, signing records, pinning what decided each pass, and asking the user through requests.
-Decided by Dustin on 2026-12-05, as D-0071.
+Decided by Dustin on 2026-12-05.
 """
 
 [[rule]]
@@ -1153,7 +1153,7 @@ claims = [
 why = """
 After a security review of the trust domain: saga never pins on trust at first use, since a new run waits for the user's Begin, and every request is replaced when its binding changes.
 Its parts are pinned by the claims of the trust decisions around it, so it carries none of its own.
-Decided by Dustin on 2026-12-05, as D-0072.
+Decided by Dustin on 2026-12-05.
 """
 
 [[rule]]
@@ -1164,7 +1164,7 @@ claims = [
 ]
 why = """
 A held or active step's pin hashes its entry's steps up to and including it, since those earlier steps passed while their entry has not, so no other record pins them.
-Decided by Dustin on 2026-12-05, as D-0073.
+Decided by Dustin on 2026-12-05.
 """
 
 [[rule]]
@@ -1175,7 +1175,7 @@ claims = [
 ]
 why = """
 Every part of agent_review and issues runs a project script, which saga pins by its bytes, and saga refuses any other part, since an installed tool reads files its own way, which no pin sees.
-Decided by Dustin on 2026-12-10, as D-0117.
+Decided by Dustin on 2026-12-10.
 """
 
 # The window
@@ -1188,8 +1188,8 @@ claims = [
   { op = "contains", value = "command(&[\"current\", \"--saga\", saga])," },
 ]
 why = """
-The window runs `saga list`, then `saga status` and `saga current` for each saga listed, and draws what they print, since a second parser would drift from the CLI's; its one read of saga's files is the version check, which reads the saga's state for the path it was started from and then that saga file's declared version, both through the `saga_format` crate the CLI shares (decision 113), so both read them with one parser.
-Decided by Dustin on 2026-12-02, as D-0017.
+The window runs `saga list`, then `saga status` and `saga current` for each saga listed, and draws what they print, since a second parser would drift from the CLI's; its one read of saga's files is the version check, which reads the saga's state for the path it was started from and then that saga file's declared version, both through the `saga_format` crate the CLI shares ("A Cargo workspace"), so both read them with one parser.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -1201,7 +1201,7 @@ claims = [
 ]
 why = """
 The window runs the `saga` binary beside its own executable, falling back to `saga` on the PATH, so installing both from one workspace keeps them the same version.
-Decided by Dustin on 2026-12-02, as D-0018.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -1213,7 +1213,7 @@ claims = [
 why = """
 The window shows a tab for every started saga in each project it watches, named for the saga, rather than a tab per project, which would hide every saga past a project's first.
 Since the move to canon it is checked in crates/saga_window/src/tabs.rs: matches `for saga in sagas \\{\\s*listed_tabs\\.push\\(SagaTab \\{ project: project\\.clone\\(\\), saga: saga\\.name \\}\\)`.
-Decided by Dustin on 2026-12-02, as D-0027.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -1225,7 +1225,7 @@ claims = [
 why = """
 The command that causes an event appends it to the saga's history as it happens, so the window shows events from while it was closed rather than comparing polls.
 The history is written only by that command, never as a second copy of the state.
-Decided by Dustin on 2026-12-02, as D-0037.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -1238,7 +1238,7 @@ why = """
 saga window sends its projects to a window already listening on a socket in XDG_RUNTIME_DIR, and opens one only when none answers, replacing a stale socket.
 With the variable unset each run opens its own window, since a socket in a shared folder would let another user's process add projects.
 It rejects a window per run and a shared file of requested projects, which needs a watcher and reopens projects nobody asked for.
-Decided by Dustin on 2026-12-02, as D-0040.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -1250,7 +1250,7 @@ claims = [
 why = """
 Every command that finds a started saga enrolls its project in a registry the window reads, so the window shows every saga without naming projects.
 It rejects scanning the home folder, start notifying the window alone, and the window writing the registry.
-Decided by Dustin on 2026-12-03, as D-0046.
+Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
@@ -1262,7 +1262,7 @@ claims = [
 why = """
 A window sending its projects to a running window waits for a one-byte answer written only after the projects are merged, and sends again to a window that closes first, so no project is lost between the two.
 Since the move to canon it is checked in crates/saga_window/src/socket.rs: contains `pub(crate) fn answer`.
-Decided by Dustin on 2026-12-04, as D-0055.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -1273,7 +1273,7 @@ claims = [
 ]
 why = """
 Every toast, sound, bell and tab ding comes from one notice taking what the window saw before, so a color and a sound never disagree about what happened.
-Decided by Dustin on 2026-12-04, as D-0061.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -1284,7 +1284,7 @@ claims = [
 ]
 why = """
 Every Accept and Reject sits on what it decides, a held step's under its own row, so a press never lands on the wrong request.
-Decided by Dustin on 2026-12-04, as D-0066.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -1295,7 +1295,7 @@ claims = [
 ]
 why = """
 A saga whose state saga cannot read gets no tab and is left out of saga list, so no one saga stops the rest, and its drop request still shows.
-Decided by Dustin on 2026-12-05, as D-0074.
+Decided by Dustin on 2026-12-05.
 """
 
 [[rule]]
@@ -1306,7 +1306,7 @@ claims = [
 ]
 why = """
 The list lays out and paints only the rows inside its view and a margin, as content-visibility does, since laying out every step every frame cost a full core.
-Decided by Dustin on 2026-12-06, as D-0076.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -1317,7 +1317,7 @@ claims = [
 ]
 why = """
 The window reads a project only when a file it watches changes, through one inotify thread, rather than polling every project every second.
-Decided by Dustin on 2026-12-06, as D-0077.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -1328,7 +1328,7 @@ claims = [
 ]
 why = """
 A held step's Accept and Reject sit under its row, and the list centers that held row over any active agent step, so the sign-off the user owes is in view.
-Decided by Dustin on 2026-12-07, as D-0089.
+Decided by Dustin on 2026-12-07.
 """
 
 [[rule]]
@@ -1338,9 +1338,9 @@ claims = [
   { op = "contains", value = "pub(crate) fn notice" },
 ]
 why = """
-One place answers every step's state for every printer, and one notice turns a poll into its toasts, sound and bells, as D-0061's claim pins.
+One place answers every step's state for every printer, and one notice turns a poll into its toasts, sound and bells, as "One transition drives a step's color and its sound"'s claim pins.
 Since the move to canon it is checked in crates/saga_window/src/notices.rs: contains `pub(crate) fn notice`.
-Decided by Dustin on 2026-12-07, as D-0090.
+Decided by Dustin on 2026-12-07.
 """
 
 [[rule]]
@@ -1352,14 +1352,14 @@ claims = [
 why = """
 A click on a held step row's Accept or Reject runs its command directly, with no dialog and no second click, since one deliberate click on the row's own button is the decision.
 Since the move to canon it is checked in crates/saga_window/src/sign_off.rs: contains `pub(crate) fn press(`.
-Decided by Dustin on 2026-12-06, as D-0081.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule.rejected]]
 option = "Every sign-off a keyboard dialog"
 why = """
 Every sign-off button opened a keyboard dialog; the inline Accept that presses at once replaced it for a row's own buttons.
-Decided by Dustin on 2026-12-06, as D-0079.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -1371,7 +1371,7 @@ claims = [
 why = """
 A click on Begin, a header Accept or Reject, a drop's Keep or Drop, or a requests strip row runs its command directly, as a row's own Accept does, the dialog kept for the keyboard.
 Since the move to canon it is checked in crates/saga_window/src/main.rs: contains `fn press_request(`.
-Decided by Dustin on 2026-12-06, as D-0086.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -1384,7 +1384,7 @@ claims = [
 why = """
 Switching tabs, a new run or a new decision at the ringed place takes the focus ring away, and the next Tab rings the first button of what now shows, so Enter only ever presses what the user sees ringed.
 Since the move to canon it is checked in crates/saga_window/src/main.rs: contains `fn ring_stands(`; contains `sign_off::still_bound(`.
-Decided by Dustin on 2026-12-06, as D-0087.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -1397,7 +1397,7 @@ claims = [
 why = """
 Each new sign-off opens the sign-off dialog by itself once, and Esc leaves it waiting on its row, whose buttons still press at once.
 Since the move to canon it is checked in crates/saga_window/src/main.rs, crates/saga_window/src/sign_off.rs: contains `fn open_new_sign_off(`; matches `fn close_dialogs[\\s\\S]*?sign_off::dismissal\\(open\\.as_ref\\(\\)\\)[\\s\\S]*?self\\.record_dismissal\\(cx\\)`.
-Decided by Dustin on 2026-12-08, as D-0098.
+Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -1412,7 +1412,7 @@ claims = [
 why = """
 A tool's request in the strip opens the sign-off dialog by itself as a new sign-off does, and stays in the strip after Esc.
 Since the move to canon it is checked in crates/saga_window/src/main.rs: matches `fn waiting_now[\\s\\S]*?for \\(project, filed\\) in &self\\.others[\\s\\S]*?DialogTarget::Request \\{[\\s\\S]*?now\\.push\\(Waited \\{[\\s\\S]*?target,`; matches `fn open_new_sign_off[\\s\\S]*?self\\.open_dialog\\(opened\\.target\\.clone\\(\\), cx\\)`; contains `sign_off::newly_waiting(self.waited.as_ref(), &self.waiting_now())`; matches `fn close_dialogs[\\s\\S]*?sign_off::dismissal\\(open\\.as_ref\\(\\)\\)[\\s\\S]*?self\\.record_dismissal\\(cx\\)`.
-Decided by Dustin on 2026-12-09, as D-0108.
+Decided by Dustin on 2026-12-09.
 """
 
 [[rule]]
@@ -1424,7 +1424,7 @@ claims = [
 why = """
 The tab bar shows with one tab too, so the sidebar toggle at its right end is always in reach.
 Since the move to canon it is checked in crates/saga_window/src/tabs.rs: matches `fn bar_shown\\(tabs: usize\\) -> bool \\{\\s*tabs > 0`.
-Decided by Dustin on 2026-12-08, as D-0100.
+Decided by Dustin on 2026-12-08.
 """
 
 # Window design
@@ -1443,7 +1443,7 @@ claims = [
 ]
 why = """
 The window draws the v6 design on one background `#101315` with text `#DCDEE0`, muted `#9499A0`, one gray `#22272B` for borders and locked parts, blue `#0EA5E9`, green `#34D399` and red `#F87171`.
-Decided by Dustin on 2026-12-02, as D-0021.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -1455,7 +1455,7 @@ claims = [
 why = """
 One component owns scrolling: its handle, a wheel notch gliding to its target on an ease-out curve with a notch mid-glide extending it, trackpad deltas passing through, the follow of the active row, and the overlay scrollbar, so the list and the band scroll alike.
 It rejects a scrolling util apart from a content-area component, two files for one job, and depending on components-gpui by path, which would tie saga's install to that checkout.
-Decided by Dustin on 2026-12-02, as D-0030.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -1467,7 +1467,7 @@ claims = [
 why = """
 The window bundles its fonts and loads them at startup, so it draws the design's type whatever is installed.
 It rejects relying on an installed font, which most machines lack.
-Decided by Dustin on 2026-12-02, as D-0038.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -1478,7 +1478,7 @@ claims = [
 ]
 why = """
 Every mono run in the window draws in the bundled JetBrains Mono with ligatures off, so != and == show as typed.
-Decided by Dustin on 2026-12-08, as D-0103.
+Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -1489,7 +1489,7 @@ claims = [
 ]
 why = """
 The tab bar's side padding, EDGE, is the one inset for every area along the window's edges.
-Decided by Dustin on 2026-12-09, as D-0105.
+Decided by Dustin on 2026-12-09.
 """
 
 [[rule]]
@@ -1501,7 +1501,7 @@ claims = [
 why = """
 No element in the agent sidebar takes a margin, each text block carrying the EDGE inset as its own padding, so blocks run edge to edge.
 Since the move to canon it is checked in crates/saga_window/src/components/agent_sidebar.rs: not matches `\\.m[tblrxy]?\\(`.
-Decided by Dustin on 2026-12-08, as D-0101.
+Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -1514,7 +1514,7 @@ claims = [
 why = """
 A chapter's needs and a step's rounds draw through one shared component of a muted label line and its items, so the two never drift apart.
 Since the move to canon it is checked in crates/saga_window/src/components/chapter_row.rs, crates/saga_window/src/components/agent_sidebar.rs: contains `section_heading::section_heading(&round_title(round)`; contains `section_heading::section_heading(&title`.
-Decided by Dustin on 2026-12-08, as D-0104.
+Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -1526,7 +1526,7 @@ claims = [
 why = """
 The active step pill is drawn by the same component as a tab, so the two never drift apart.
 Since the move to canon it is checked in crates/saga_window/src/components/pill.rs: contains `components::tabs`.
-Decided by Dustin on 2026-12-06, as D-0088.
+Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -1539,7 +1539,7 @@ claims = [
 why = """
 The status bar draws on the same dark background as the band and the sidebar.
 Since the move to canon it is checked in crates/saga_window/src/components/status_bar.rs, crates/saga_window/src/style.rs: contains `.bg(band_shade())`; matches `fn band_shade\\(\\) -> Rgba \\{\\s*gpui::rgb\\(PANEL\\)`.
-Decided by Dustin on 2026-12-09, as D-0107.
+Decided by Dustin on 2026-12-09.
 """
 
 [[rule]]
@@ -1551,7 +1551,7 @@ claims = [
 why = """
 A dialog card draws on the main area's background and a table inside it on the sidebar's dark panel.
 Since the move to canon it is checked in crates/saga_window/src/components/dialog.rs: contains `.rounded(px(8.)).bg(rgb(BACKGROUND))`.
-Decided by Dustin on 2026-12-09, as D-0109.
+Decided by Dustin on 2026-12-09.
 """
 
 [[rule]]
@@ -1565,7 +1565,7 @@ claims = [
 why = """
 A change the user sees is captured from the running window and a reviewer compares it with its design in .saga/design/, out of git, never by a pixel diff, since font rendering differs between the design tool and GPUI.
 Since the move to canon it is checked in chapters/ui-feature.toml, chapters/ui-feature-checked.toml, chapters/screens.toml, chapters/design.toml: contains `saga = "design"`; contains `.saga/design`; contains `Compare each screenshot in .saga/screens/ with its design in .saga/design/`.
-Decided by Dustin on 2026-12-02, as D-0029.
+Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
@@ -1575,7 +1575,7 @@ claims = [
   { op = "contains", value = "saga = \"design\"" },
 ]
 why = """
-Each UI feature variant draws its design before code, as D-0029 requires, so ui-feature keeps the design include.
+Each UI feature variant draws its design before code, as "Screenshots checked against the design" requires, so ui-feature keeps the design include.
 """
 
 [[rule]]
@@ -1585,7 +1585,7 @@ claims = [
   { op = "contains", value = "saga = \"design\"" },
 ]
 why = """
-Each UI feature variant draws its design before code, as D-0029 requires, so ui-feature-build keeps the design include.
+Each UI feature variant draws its design before code, as "Screenshots checked against the design" requires, so ui-feature-build keeps the design include.
 """
 
 [[rule]]
@@ -1595,7 +1595,7 @@ claims = [
   { op = "contains", value = "saga = \"design\"" },
 ]
 why = """
-Each UI feature variant draws its design before code, as D-0029 requires, so ui-feature-checked keeps the design include.
+Each UI feature variant draws its design before code, as "Screenshots checked against the design" requires, so ui-feature-checked keeps the design include.
 """
 
 [[rule]]
@@ -1605,7 +1605,7 @@ claims = [
   { op = "contains", value = "saga = \"design\"" },
 ]
 why = """
-Each UI feature variant draws its design before code, as D-0029 requires, so ui-feature-checked-build keeps the design include.
+Each UI feature variant draws its design before code, as "Screenshots checked against the design" requires, so ui-feature-checked-build keeps the design include.
 """
 
 [[rule]]
@@ -1615,7 +1615,7 @@ claims = [
   { op = "contains", value = "saga = \"screens\"" },
 ]
 why = """
-Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as D-0029 requires, so ui-feature keeps the screens include.
+Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as "Screenshots checked against the design" requires, so ui-feature keeps the screens include.
 """
 
 [[rule]]
@@ -1625,7 +1625,7 @@ claims = [
   { op = "contains", value = "saga = \"screens\"" },
 ]
 why = """
-Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as D-0029 requires, so ui-feature-build keeps the screens include.
+Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as "Screenshots checked against the design" requires, so ui-feature-build keeps the screens include.
 """
 
 [[rule]]
@@ -1635,7 +1635,7 @@ claims = [
   { op = "contains", value = "saga = \"screens\"" },
 ]
 why = """
-Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as D-0029 requires, so ui-feature-checked keeps the screens include.
+Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as "Screenshots checked against the design" requires, so ui-feature-checked keeps the screens include.
 """
 
 [[rule]]
@@ -1645,7 +1645,7 @@ claims = [
   { op = "contains", value = "saga = \"screens\"" },
 ]
 why = """
-Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as D-0029 requires, so ui-feature-checked-build keeps the screens include.
+Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as "Screenshots checked against the design" requires, so ui-feature-checked-build keeps the screens include.
 """
 
 [[rule]]
@@ -1655,7 +1655,7 @@ claims = [
   { op = "matches", value = "goal = \"Compare each screenshot in \\.saga/screens/ with its design in \\.saga/design/[^\\n]*\\n(#[^\\n]*\\n)*check = \\{ gate = \"agent_review\" \\}" },
 ]
 why = """
-The reviewer, not a command, judges each screenshot against its design, as D-0029 requires, never by a pixel diff.
+The reviewer, not a command, judges each screenshot against its design, as "Screenshots checked against the design" requires, never by a pixel diff.
 """
 
 [[rule]]
@@ -1667,7 +1667,7 @@ claims = [
 ]
 why = """
 The window and saga's output show no middle dot, bullet or similar separator glyph; a separator is a colon, comma or space.
-Decided by Dustin on 2026-12-05, as D-0075.
+Decided by Dustin on 2026-12-05.
 """
 
 [[rule]]
@@ -1678,7 +1678,7 @@ claims = [
 ]
 why = """
 The window draws no bullet glyph and no ellipsis character: a list item shows the marker the agent wrote, and text too long for its place is cut off.
-Decided by Dustin on 2026-12-08, as D-0102.
+Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -1691,9 +1691,9 @@ claims = [
 why = """
 The window draws the agent's text and the band's lines as the plain lines they are, in mono, with no inline styles, headings, lists or code boxes, since parsing every line as rich text slowed the window and misdrew free-form output.
 A diff of a `.md` file colors its code tokens through the Markdown tree-sitter grammar as any other language's diff does, since that colors characters without restyling or reflowing them.
-It replaces D-0003, whose ban on the bare word markdown also forbade naming that grammar; the ban now names the rich-text renderers and calls instead.
+It replaces "Agent text draws as printed, while a Markdown file's diff colors as code", whose ban on the bare word markdown also forbade naming that grammar; the ban now names the rich-text renderers and calls instead.
 Rich rendering of the agent's text may return later only behind a feature flag, once its design is settled.
-Decided by Dustin on 2026-12-12, as D-0138.
+Decided by Dustin on 2026-12-12.
 """
 
 [[rule.rejected]]
@@ -1702,7 +1702,7 @@ why = """
 The window draws the agent's text and the band's lines as the plain lines they are, in mono, with no inline styles, headings, lists or code boxes, since parsing every line as rich text slowed the window and misdrew free-form output.
 Rich rendering of the agent's text may return later only behind a feature flag, once its design is settled; until then nothing in the window names or parses it.
 It replaces drawing inline code at a ratio of its text.
-Decided by Dustin on 2026-12-10, as D-0003.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule.rejected]]
@@ -1710,14 +1710,14 @@ option = "Inline code by ratio (replaced by Agent text draws as printed)"
 why = """
 Inline code everywhere, the bottom band and the sidebar included, draws at CODE_RATIO of the text around it, rounded, since 13px mono beside 14px text read larger than the text.
 It replaces drawing inline code 1px smaller than its text.
-Decided by Dustin on 2026-12-10, as D-0002.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule.rejected]]
 option = "Inline code is 1px smaller than its text (replaced by Inline code by ratio)"
 why = """
-Inline code in rendered markdown drew 1px below the body size; the window no longer renders markdown, as D-0003 states.
-Decided by Dustin on 2026-12-09, as D-0106.
+Inline code in rendered markdown drew 1px below the body size; the window no longer renders markdown, as "Agent text draws as printed, while a Markdown file's diff colors as code" states.
+Decided by Dustin on 2026-12-09.
 """
 
 [[rule]]
@@ -1728,7 +1728,7 @@ claims = [
 ]
 why = """
 The agent's text stays drawn as printed; every markdown renderer found needs another gpui or pulls in what the window does not use.
-Decided by Dustin on 2026-12-11, as D-0124.
+Decided by Dustin on 2026-12-11.
 """
 
 # Planned
@@ -1742,7 +1742,7 @@ claims = [
 why = """
 The window draws text at four sizes only, each with one role: title for the saga's name, then primary, secondary and small.
 Since the move to canon it is checked in TODO.md: contains `Four text sizes, each with one role`.
-Decided by Dustin on 2026-12-10, as D-0112.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -1754,7 +1754,7 @@ claims = [
 why = """
 Planned: the flat list of verbs splits by what a command acts on, so the usage reads as a short menu.
 Since the move to canon it is checked in TODO.md: contains `Commands grouped under categories`.
-Decided by Dustin on 2026-12-04, as D-0057.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -1766,7 +1766,7 @@ claims = [
 why = """
 Planned: Ctrl+, and a gear in the status bar open a settings dialog, its first option the theme.
 Since the move to canon it is checked in PLAN.md: contains `the Ctrl+, settings dialog`.
-Decided by Dustin on 2026-12-04, as D-0059.
+Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
@@ -1778,7 +1778,7 @@ claims = [
 why = """
 Planned: a step's due time is opened by the window, catching up on open for steps that came due while it was closed.
 Since the move to canon it is checked in PLAN.md: contains `### Chaining and scheduled steps (planned)`.
-Decided by Dustin on 2026-12-07, as D-0093.
+Decided by Dustin on 2026-12-07.
 """
 
 [[rule]]
@@ -1790,7 +1790,7 @@ claims = [
 why = """
 Planned: a docs chapter proves README.md, PLAN.md and the decision log were updated, a command gate showing each changed and a review judging the change covers the work.
 Since the move to canon it is checked in PLAN.md: contains `## Planned: the docs chapter`.
-Decided by Dustin on 2026-12-10, as D-0118.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -1802,7 +1802,7 @@ claims = [
 why = """
 Planned: a step may name skip_when, a command saga advance runs before its check, exit 0 marking the step skipped.
 Since the move to canon it is checked in PLAN.md: contains `skip_when`.
-Decided by Dustin on 2026-12-10, as D-0120.
+Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -1814,7 +1814,7 @@ claims = [
 why = """
 Planned: a step's gate may list gates from the tools config, run as commands, then builds, then reviews.
 Since the move to canon it is checked in PLAN.md: contains `## Planned: many gates per step`.
-Decided by Dustin on 2026-12-11, as D-0123.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -1826,7 +1826,7 @@ claims = [
 why = """
 Planned: saga keeps issue, chapter and review queues and their signed finished records apart from the saga file, replacing one entry at a time.
 Since the move to canon it is checked in PLAN.md: contains `work queues`.
-Decided by Dustin on 2026-12-11, as D-0125.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -1838,7 +1838,7 @@ claims = [
 why = """
 Planned: a review round that kept no findings shows a muted no findings beside its round label.
 Since the move to canon it is checked in TODO.md: contains `A clean round says so`.
-Decided by Dustin on 2026-12-11, as D-0132.
+Decided by Dustin on 2026-12-11.
 """
 
 [[rule]]
@@ -1850,7 +1850,7 @@ claims = [
 why = """
 Planned: the window opens a settings menu from a gear in its status bar, writing each switch through a saga command.
 Since the move to canon it is checked in PLAN.md: contains `## Planned: the settings menu`.
-Decided by Dustin on 2026-12-11, as D-0133.
+Decided by Dustin on 2026-12-11.
 """
 
 # Comments

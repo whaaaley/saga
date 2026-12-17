@@ -2,7 +2,7 @@
 set -eu
 saga verify-run || exit 2
 # Hands the brief on standard input to codex through the user's via.toml, read-only, keeping one codex session per
-# saga run as D-0049 states: saga gives each run its own SAGA_REVIEW_DIR and clears it when the saga starts over, so
+# saga run as One reviewer session per saga run states: saga gives each run its own SAGA_REVIEW_DIR and clears it when the saga starts over, so
 # the first review of a run starts a session and keeps the id codex prints there, and every later one resumes it.
 # via's output filter prints the session id, each command as it starts, this run's token use for saga to count, then
 # the reply, whose last line saga reads as the verdict. Other arguments override or add to the flags.

@@ -5713,10 +5713,10 @@ mod history {
     project.write("sagas/review.toml", REVIEW);
     project.saga(&["start", "review"]);
     assert_eq!(project.review("reject\n1. one\n2. two").code, 1);
-    assert_eq!(project.saga(&["decline", "1", "settled by decision 7"]).code, 0);
+    assert_eq!(project.saga(&["decline", "1", "settled by the plan"]).code, 0);
     assert!(!events(&project, "review").iter().any(|event| event.starts_with("Findings cleared")));
 
-    assert_eq!(project.saga(&["decline", "2", "settled by decision 7"]).code, 0);
+    assert_eq!(project.saga(&["decline", "2", "settled by the plan"]).code, 0);
 
     assert_eq!(events(&project, "review").iter().filter(|event| *event == "Findings cleared on step 1").count(), 1);
   }
@@ -13681,12 +13681,12 @@ mod decline {
     let project = Project::new();
     rejected(&project);
 
-    let run = project.saga(&["decline", "1", "decision 60 settles it"]);
+    let run = project.saga(&["decline", "1", "the plan settles it"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.starts_with("declined finding 1\n"), "{}", run.text);
     let current = project.saga(&["current"]).text;
-    assert!(current.contains("finding: 1. src/a.rs:1: one (declined: decision 60 settles it)"), "{}", current);
+    assert!(current.contains("finding: 1. src/a.rs:1: one (declined: the plan settles it)"), "{}", current);
   }
 
   #[test]
