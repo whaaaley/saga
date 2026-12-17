@@ -160,6 +160,26 @@ label = "Progression system review: how a saga moves from step to step, across c
 id = "c2"
 
 [[step]]
+saga = "tdd-checked"
+label = "Progression interface: one Progression type over a saga and its state, with next, acting and apply(event), the check and review settlement tails, holds and drops moved inside it, and its transitions unit tested without the CLI"
+id = "c26"
+
+[[step]]
+saga = "tdd-checked"
+label = "saga wait and every command read and change progress only through Progression, and the state types move into progression::types"
+id = "c27"
+
+[[step]]
+saga = "feature-checked"
+label = "A passing command or file gate runs the next command or file gate at once in the same saga advance, until a review, build, user step, failure or hold"
+id = "c28"
+
+[[step]]
+saga = "feature-checked"
+label = "The window sidebar draws each passed chained check round collapsed to its head row and result bar, opening on click"
+id = "c29"
+
+[[step]]
 saga = "bugfix-checked"
 kind = "bugfix"
 label = "Completed sagas stay until closed: a saga that completes keeps its tab in the window, showing COMPLETE, until the user closes the tab with its own close button; no poll, read or refresh removes it, and only a drop or the user closing it does"
