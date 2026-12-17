@@ -947,6 +947,39 @@ Each claim in `docs/setup.md` about what a tool confines says whether it was che
 
 Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on its saga: the first two are silent unless a saga is in progress, so both fall silent once only held steps, which wait on the user, are left, and the third wakes the agent when the user presses:
 
+## Harness points
+
+saga holds no code for any harness, so it defines the points a harness drives it at, each one shell command a harness runs from its own event in the project folder, judged by its exit status alone; any harness that runs a command on these events and reads its exit status wires them.
+
+Session start, run when a session starts, resumes, or comes back from a compaction:
+
+```sh
+saga status > /dev/null 2>&1; [ $? -ne 1 ] || saga current
+```
+
+- While any saga is in progress it prints what `saga current` prints, each running saga's step block with its `next:` line and each held or waiting saga's block or line beside it, for the harness to put into the agent's context, exiting as `saga current` does; once no saga is in progress, or `saga status` refuses, as when a saga cannot be read, it prints nothing and exits 0, so a session always starts and the refusal reaches the agent at its first saga command.
+
+Agent stop, run each time the agent stops:
+
+```sh
+setsid saga advance --auto > /dev/null 2>&1 < /dev/null & saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }
+```
+
+- `saga advance --auto` starts detached in its own session, so a check or review that runs for minutes never holds the stop, and passes a step the agent's own work already passes, or starts a review waiting to run, as Features states, doing nothing while `auto_advance` is off.
+- It then exits 2 while any saga is in progress, printing on standard error the step the agent works next, for the harness to refuse the stop and hand that text to the agent, and exits 0 once no saga is in progress, every saga held, waiting to begin or complete, so the stop goes through and a step only the user passes never loops the agent.
+- A harness refuses one stop at a time: when the agent is already continuing from a refusal, it lets the next stop through, since a step waiting on another tool's request keeps `saga status` at 1.
+
+Idle, run in the background once the agent has stopped, `<id>` the harness's own session id, of letters, digits and dashes:
+
+```sh
+saga wait --session <id>
+```
+
+- It exits 2 once a saga gains a step the agent acts on or the user presses, printing what it woke for as `saga wait` states, for the harness to wake the session with it, and exits 0 after `WAIT_TIMEOUT` having printed only its opening `waiting for a step to act on`, so the harness wakes nothing and lets the session sleep; a later wait of the same session replaces it.
+- A harness whose background command has a timeout sets it to at least `WAIT_TIMEOUT`.
+
+The Claude Code hooks below wire these three points into Claude Code, as one example of a harness doing so.
+
 ```json
 {
   "hooks": {
@@ -955,8 +988,8 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
     }],
     "Stop": [{
       "hooks": [
-        { "type": "command", "command": "[ \"$(jq -r .stop_hook_active)\" = true ] && exit 0; cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || { { saga current | grep -E '^([^ ]+.*: (step [0-9]|held)|running:|round:|finding:|held:|blocked:)'; echo 'next: run saga current for the goal and next step'; } >&2; exit 2; }" },
-        { "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga wait --session \"$(jq -r .session_id)\" > /dev/null" }
+        { "type": "command", "command": "[ \"$(jq -r .stop_hook_active)\" = true ] && exit 0; cd \"$CLAUDE_PROJECT_DIR\" || exit 0; setsid saga advance --auto > /dev/null 2>&1 < /dev/null & saga status > /dev/null 2>&1; [ $? -ne 1 ] || { saga current >&2; exit 2; }" },
+        { "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga wait --session \"$(jq -r .session_id)\" >&2" }
       ]
     }]
   }
@@ -964,13 +997,13 @@ Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on
 ```
 
 - `SessionStart` runs on startup, resume, and after compaction, and puts the active step and its `next:` line back into the agent's context.
-- `Stop` refuses to let the agent stop while `saga status` exits 1, handing it only each saga's step line and its `running:`, `round:`, `finding:`, `held:` and `blocked:` lines, the verdicts the user follows, then a line sending it to `saga current` for the goal and next step, so the agent keeps working until no saga is in progress or the user interrupts it, and a step the agent cannot pass is held rather than looped on.
+- `Stop` runs the agent stop point: it starts `saga advance --auto` detached and refuses to let the agent stop while `saga status` exits 1, handing it what `saga current` prints, so the agent keeps working until no saga is in progress or the user interrupts it, and a step the agent cannot pass is held rather than looped on.
 - It refuses once per stop: when the hook's input carries `stop_hook_active` true, the agent is already continuing from this refusal, so the hook lets the stop through, since a step waiting on another tool's request keeps `saga status` at 1 and would otherwise block every stop.
 - The second `Stop` command runs in the background with `asyncRewake`: when the agent stops while a request waits on the user, `saga wait` blocks until the user presses, then exits 2, which Claude Code turns into a message that wakes the same session with what the user decided; it never needs to know which session works which saga, since it runs in the session that stopped, and `--session` keeps one waiter per session however many times the session stops; its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
 - An agent started in a folder above the project, such as a workspace holding several, finds the project from the session's working directory instead of `$CLAUDE_PROJECT_DIR`, since `saga wait` watches the presses of the project it runs in; this `Stop` entry in the workspace's `.claude/settings.json` walks up to the nearest folder holding `.saga/state` from the folder the session has worked in most, read from the `cwd` lines of its transcript, so a session that stops once inside another project's repository does not watch that project, and does nothing outside one:
 
 ```json
-{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "input=$(cat); s=$(printf %s \"$input\" | jq -r .session_id); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga wait --session \"$s\" > /dev/null" }
+{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "input=$(cat); s=$(printf %s \"$input\" | jq -r .session_id); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga wait --session \"$s\" >&2" }
 ```
 
 - The other two hooks find the project the same way, the shared lookup ending in `cd "$d"` before each command, the `Stop` one also exiting 0 at once on `stop_hook_active`:
