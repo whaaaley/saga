@@ -1,7 +1,6 @@
 use crate::style::{ICON_SIZE, SANS_FAMILY};
 use gpui::{App, FontWeight, font, px};
 
-// The list's and band's columns, each as wide as the widest text it holds this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Columns {
   pub(crate) number: f32,
@@ -9,15 +8,12 @@ pub(crate) struct Columns {
   pub(crate) mark: f32,
 }
 
-// The gap between a gate's mark and its word, as `gap_1` sets it.
 pub(crate) const MARK_GAP: f32 = 4.;
 
-// The width the widest of `texts` takes, rounded up to a whole pixel so no text in the column wraps.
 pub(crate) fn widest(texts: impl IntoIterator<Item = String>, width: &dyn Fn(&str) -> f32) -> f32 {
   texts.into_iter().map(|text| width(&text)).fold(0., f32::max).ceil()
 }
 
-// A gate column holds its mark and its word, so it is the mark's box, the gap, and the widest word.
 pub(crate) fn mark_column(word: f32) -> f32 {
   if word == 0. {
     return ICON_SIZE;
@@ -25,7 +21,6 @@ pub(crate) fn mark_column(word: f32) -> f32 {
   ICON_SIZE + MARK_GAP + word
 }
 
-// How wide `text` draws in Inter at `size` and `weight`, summing each character's advance.
 pub(crate) fn measure(cx: &App, text: &str, size: f32, weight: FontWeight) -> f32 {
   let system = cx.text_system();
   let mut face = font(SANS_FAMILY);

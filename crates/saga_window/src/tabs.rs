@@ -24,7 +24,6 @@ pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
   Ok(found)
 }
 
-// The row `--show` places at the top of the list's view, numbered as `saga status` prints it.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum Row {
   Step(usize),
@@ -33,7 +32,6 @@ pub(crate) enum Row {
 }
 
 impl Row {
-  // The row as `--show` writes it, as `698` or `milestone:11`.
   pub(crate) fn written(self) -> String {
     match self {
       Row::Step(number) => number.to_string(),
@@ -43,7 +41,6 @@ impl Row {
   }
 }
 
-// What the window opens with: its projects, the saga tab `--tab` names and the row `--show` places.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Launch {
   pub(crate) projects: Vec<PathBuf>,
@@ -80,7 +77,6 @@ pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
   Ok(Launch { projects, tab, show })
 }
 
-// The tab `--tab` opens on: the saga in the first project, in the order given, whose `saga list` lists it.
 pub(crate) fn launched_tab(projects: &[(PathBuf, Vec<Listed>)], saga: &str) -> Result<SagaTab, String> {
   let found = projects.iter().find(|(_, listed)| listed.iter().any(|listed| listed.name == saga));
   let (project, _) = found.ok_or_else(|| format!("no started saga {}", saga))?;
@@ -89,13 +85,11 @@ pub(crate) fn launched_tab(projects: &[(PathBuf, Vec<Listed>)], saga: &str) -> R
   Ok(SagaTab { project, saga })
 }
 
-// Whether the saga `status` prints holds the row `--show` names, checked before the window opens.
 pub(crate) fn held_row(status: &str, row: Row) -> Result<(), String> {
   let status = parse::parse_status(status);
   crate::list_rows::shown_item(&crate::list_rows::list_rows(&status.chapters, &[]), row).map(|_| ())
 }
 
-// The saga tab `--tab` opens on and the row `--show` places, with how far placing it has come.
 pub(crate) struct Launching {
   pub(crate) saga: String,
   pub(crate) show: Option<Row>,
@@ -115,8 +109,6 @@ impl Launching {
     self.placed = true;
   }
 
-  // The `shown <row>` line, given once on the frame after the one that placed the row, since the placing frame only
-  // asks for the jump and the next one is the first to draw it.
   pub(crate) fn frame(&mut self) -> Option<String> {
     let row = self.show.filter(|_| self.placed && !self.announced)?;
     if !self.drawn {
@@ -127,13 +119,11 @@ impl Launching {
     Some(format!("shown {}", row.written()))
   }
 
-  // Whether a frame must still follow so the `shown` line is given.
   pub(crate) fn waiting(&self) -> bool {
     self.placed && !self.announced && self.show.is_some()
   }
 }
 
-// Where a listed saga stands, as `saga list` prints it.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum Lifecycle {
   Waiting,
@@ -142,16 +132,13 @@ pub(crate) enum Lifecycle {
   Complete,
 }
 
-// One saga `saga list` printed: its name and where it stands.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Listed {
   pub(crate) name: String,
   pub(crate) lifecycle: Lifecycle,
-  // The id `start` gave this run, new at every start, so a closed tab knows a restarted saga from the one it closed.
   pub(crate) run: u64,
 }
 
-// Each line is the saga's name, a space, `waiting`, `in progress`, `held` or `complete`, a space, and `run <id>`.
 pub(crate) fn listed(text: &str) -> Vec<Listed> {
   let mut found = Vec::new();
   for line in text.lines() {
@@ -168,20 +155,17 @@ pub(crate) fn listed(text: &str) -> Vec<Listed> {
   found
 }
 
-// A tab's name and the detail beside it: the saga's name, and its project's folder once several projects are watched.
 pub(crate) fn saga_tab(saga: &str, project: &Path, watched: usize) -> (String, String) {
   let folder = if watched > 1 { tab_name(project) } else { String::new() };
   (String::from(saga), folder)
 }
 
-// A tab: one saga in one project.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) struct SagaTab {
   pub(crate) project: PathBuf,
   pub(crate) saga: String,
 }
 
-// The tabs shown, the tabs closed for this window, and the index of the shown tab.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct SagaTabs {
   pub(crate) tabs: Vec<SagaTab>,
@@ -189,9 +173,6 @@ pub(crate) struct SagaTabs {
   pub(crate) shown: usize,
 }
 
-// The tabs after a poll found each project's listed sagas: a saga gone from its list loses its tab,
-// a newly listed one gains a tab after the others unless this window closed it, and a project left
-// out of `found`, as one whose list failed, keeps its tabs.
 pub(crate) fn reconciled(tabs: &SagaTabs, found: Vec<(PathBuf, Vec<Listed>)>) -> SagaTabs {
   let mut listed_tabs = Vec::new();
   let mut polled = Vec::new();
@@ -220,8 +201,6 @@ pub(crate) fn reconciled(tabs: &SagaTabs, found: Vec<(PathBuf, Vec<Listed>)>) ->
   SagaTabs { tabs: kept, closed, shown }
 }
 
-// An empty listing for each project with a tab that is no longer watched, as a registered one whose last saga was dropped,
-// so its tabs go as a project listing no sagas does.
 pub(crate) fn unwatched(tabs: &SagaTabs, open: &[PathBuf]) -> Vec<(PathBuf, Vec<Listed>)> {
   let mut gone: Vec<PathBuf> = Vec::new();
   for tab in &tabs.tabs {
@@ -232,7 +211,6 @@ pub(crate) fn unwatched(tabs: &SagaTabs, open: &[PathBuf]) -> Vec<(PathBuf, Vec<
   gone.into_iter().map(|project| (project, Vec::new())).collect()
 }
 
-// Reads every project on a thread of its own, handing each result to `deliver` as soon as its own read ends.
 pub(crate) fn read_each<T: Send>(projects: &[PathBuf], read: impl Fn(&Path) -> T + Sync, mut deliver: impl FnMut(&Path, T)) {
   let (sent, received) = std::sync::mpsc::channel();
   std::thread::scope(|scope| {
@@ -248,33 +226,26 @@ pub(crate) fn read_each<T: Send>(projects: &[PathBuf], read: impl Fn(&Path) -> T
   });
 }
 
-// The window's first read since it opened: the projects read so far and the projects it reads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FirstRead {
   pub(crate) read: usize,
   pub(crate) total: usize,
-  // Whether the read's whole poll was applied, the strip's requests included, after its last project landed.
   pub(crate) settled: bool,
 }
 
 impl FirstRead {
-  // Whether the first read still has projects left, which keeps the spinner turning and holds sign-offs from opening.
   pub(crate) fn reading(self) -> bool {
     self.read < self.total
   }
 
-  // Whether a sign-off's dialog stays closed, since every sign-off the first read finds waited from before the window
-  // opened, which the window learns only once that read's whole poll is applied.
   pub(crate) fn holds_sign_offs(self) -> bool {
     !self.settled
   }
 
-  // The first read's whole poll was applied.
   pub(crate) fn settle(self) -> FirstRead {
     FirstRead { settled: true, ..self }
   }
 
-  // One more project's read ended, whatever it found, a failure or no saga included.
   pub(crate) fn landed(self) -> FirstRead {
     FirstRead {
       read: (self.read + 1).min(self.total),
@@ -283,22 +254,18 @@ impl FirstRead {
   }
 }
 
-// The centered text while no tab is drawn and the first read since the window opened has projects left, of `total`.
 pub(crate) fn reading_projects(read: usize, total: usize) -> Option<String> {
   (read < total).then(|| format!("reading projects, {} of {} read", read, total))
 }
 
-// The tab bar's text while the first read since the window opened has projects left, of `total`.
 pub(crate) fn reading_more(read: usize, total: usize) -> Option<String> {
   (read < total).then(|| format!("reading {} more projects", total - read))
 }
 
-// A project whose `saga list` failed shows that failure on each of its tabs, so stale progress never stays up.
 pub(crate) fn failed_views(tabs: &SagaTabs, project: &Path, problem: &View) -> Vec<(SagaTab, View)> {
   tabs.tabs.iter().filter(|tab| tab.project == project).map(|tab| (tab.clone(), problem.clone())).collect()
 }
 
-// The saga commands one poll runs for one listed saga.
 pub(crate) fn poll_commands(saga: &str) -> Vec<Vec<String>> {
   let command = |words: &[&str]| words.iter().map(|word| String::from(*word)).collect();
   vec![
@@ -315,7 +282,6 @@ pub(crate) fn tab_name(project: &Path) -> String {
   real.file_name().map_or_else(|| real.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
-// Shows the tab `step` places from the shown one, wrapping from either end to the other as tmux does.
 pub(crate) fn stepped(tabs: &SagaTabs, step: isize) -> SagaTabs {
   let mut next = tabs.clone();
   let count = tabs.tabs.len() as isize;
@@ -326,7 +292,6 @@ pub(crate) fn stepped(tabs: &SagaTabs, step: isize) -> SagaTabs {
   next
 }
 
-// Moves the shown tab `step` places, keeping it shown, swapping across the ends as tmux's swap-window does.
 pub(crate) fn moved(tabs: &SagaTabs, step: isize) -> SagaTabs {
   let mut next = stepped(tabs, step);
   if next.shown != tabs.shown {
@@ -335,21 +300,18 @@ pub(crate) fn moved(tabs: &SagaTabs, step: isize) -> SagaTabs {
   next
 }
 
-// Shows the first tab, or the last when `last`.
 pub(crate) fn ended(tabs: &SagaTabs, last: bool) -> SagaTabs {
   let mut next = tabs.clone();
   next.shown = if last { tabs.tabs.len().saturating_sub(1) } else { 0 };
   next
 }
 
-// The sagas the switcher lists: the ones waiting to begin or in progress, by project folder name, then saga name, then full path.
 pub(crate) fn switcher_rows(listing: &[(SagaTab, Lifecycle)]) -> Vec<SagaTab> {
   let mut rows: Vec<SagaTab> = listing.iter().filter(|(_, lifecycle)| matches!(lifecycle, Lifecycle::Waiting | Lifecycle::InProgress)).map(|(tab, _)| tab.clone()).collect();
   rows.sort_by_cached_key(|row| (tab_name(&row.project), row.saga.clone(), row.project.clone()));
   rows
 }
 
-// The selection after a poll changed the rows: the same saga where it is still listed, otherwise the nearest row.
 pub(crate) fn reselected(before: &[SagaTab], after: &[SagaTab], index: usize) -> usize {
   let kept = before.get(index).and_then(|tab| after.iter().position(|row| row == tab));
   kept.unwrap_or_else(|| index.min(after.len().saturating_sub(1)))
@@ -359,13 +321,11 @@ pub(crate) fn first_selected(rows: &[SagaTab], shown: Option<&SagaTab>) -> usize
   shown.and_then(|shown| rows.iter().position(|row| row == shown)).unwrap_or(0)
 }
 
-// The selection `step` rows on, staying put at either end.
 pub(crate) fn selection_moved(index: usize, count: usize, step: isize) -> usize {
   let target = index as isize + step;
   if target < 0 || target >= count as isize { index } else { target as usize }
 }
 
-// The tabs with `tab` shown, a closed one opened again after the others.
 pub(crate) fn switched(tabs: &SagaTabs, tab: &SagaTab) -> SagaTabs {
   let mut next = tabs.clone();
   next.closed.retain(|closed| closed != tab);
@@ -376,8 +336,6 @@ pub(crate) fn switched(tabs: &SagaTabs, tab: &SagaTab) -> SagaTabs {
   next
 }
 
-// The last tab never closes, closing the shown one shows the one before it, and a closed tab stays
-// closed for this window while its saga stays listed.
 pub(crate) fn closed(tabs: &SagaTabs, index: usize) -> SagaTabs {
   let mut left = tabs.clone();
   if left.tabs.len() == 1 {
@@ -391,7 +349,6 @@ pub(crate) fn closed(tabs: &SagaTabs, index: usize) -> SagaTabs {
   left
 }
 
-// Whether a saga waits on the user: a held step to sign off, or a drop, accept or Begin request on its header.
 pub(crate) fn waits_on_user(project: &Project) -> bool {
   project.sign_off.is_some() || !project.rows.is_empty()
 }
@@ -407,32 +364,22 @@ pub(crate) fn tab_state(view: Option<&View>) -> TabState {
 #[derive(Clone)]
 pub(crate) struct Project {
   pub(crate) view: Option<View>,
-  // The last line of the saga's history, with its time in epoch milliseconds.
   pub(crate) event: Option<(u64, String)>,
   pub(crate) sign_off: Option<SignOff>,
   pub(crate) rows: Vec<(usize, SignOff)>,
-  // Each held step's screenshots, which its row and sign-off dialog show.
   pub(crate) screens: Vec<(usize, Vec<crate::screens::Screen>)>,
-  // The first line a failed sign-off button printed, shown until the saga's next poll.
   pub(crate) failure: Option<String>,
-  // The agent run the last good `--agent-output` read showed, none before any agent ran.
   pub(crate) agent: Option<Prepared>,
-  // The first line of stderr from an `--agent-output` read that failed, shown above the lines last read.
   pub(crate) agent_failure: Option<String>,
-  // Whether the project turned its agent output sidebar off, as its `--agent-output` read reported.
   pub(crate) sidebar_off: bool,
 }
 
-// What an `--agent-output` read printed, with the run it names prepared for the sidebar, the live run or, when `past`,
-// an earlier step's.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct AgentRead {
   pub(crate) printed: String,
   pub(crate) prepared: Option<Prepared>,
 }
 
-// An `--agent-output` read: what it printed on exit 0, prepared off the window's thread, else the first line of its
-// stderr.
 pub(crate) fn agent_read(run: Run, past: bool, project: &std::path::Path) -> Result<AgentRead, String> {
   match run {
     Run::Exited { code: 0, stdout, .. } => Ok(AgentRead {
@@ -445,7 +392,6 @@ pub(crate) fn agent_read(run: Run, past: bool, project: &std::path::Path) -> Res
   }
 }
 
-// Each project's poll, with every shown run's events read whole for the sounds.
 pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<SagaTab, usize>) -> (Vec<Polled>, Vec<HeardPoll>) {
   let mut results = Vec::new();
   let mut heard = Vec::new();
@@ -458,13 +404,10 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
   (results, heard)
 }
 
-// One project's poll, with every shown run's events read whole for the sounds.
 fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, usize>) -> (Polled, HeardPoll) {
   let project = &project.to_path_buf();
   {
-    // A project holding nothing valid lists no sagas, so a tab it showed before closes rather than staying stale.
     let polled_list = socket::holds_current_saga(project).then(|| parse::output(parse::run(sagas, project, &[String::from("list")])));
-    // A project holding no current saga lists none, which confirms its runs gone as a listing read whole does.
     let listing_read = !matches!(polled_list, Some(Err(_)));
     let listing = match polled_list {
       Some(Ok((_, text))) => text,
@@ -477,7 +420,6 @@ fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, u
       let saga_view = parse::view(parse::run(sagas, project, &commands[0]), parse::run(sagas, project, &commands[1]), parse::run(sagas, project, &commands[2]));
       let saga_view = parse::with_tokens(saga_view, parse::run(sagas, project, &commands[4]));
       let preview = parse::run(sagas, project, &commands[3]);
-      // Only a run read whole is heard, so a failed status or current keeps its cursor for the next good poll.
       let cursor = format!("{}:0", saga.run);
       let read = || notices::events_read(parse::run(sagas, project, &[String::from("status"), String::from("--saga"), saga.name.clone(), String::from("--events-after"), cursor]));
       let events = matches!(saga_view, View::Saga { .. }).then(read).flatten();
@@ -520,11 +462,8 @@ fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, u
   }
 }
 
-// Each saga's inputs, by project and saga name, as its last `--inputs` read left them.
 pub(crate) type Inputs = HashMap<(PathBuf, String), Vec<PathBuf>>;
 
-// One project's inputs after its listed sagas' `--inputs` reads, each `(name, code, stdout)`: a list read with exit 0
-// replaces the saga's last, one read with exit 2 joins it, and a saga no longer listed drops its inputs.
 pub(crate) fn updated_inputs(inputs: Inputs, project: &Path, listed: &[String], reads: &[(String, i32, String)]) -> Inputs {
   let mut found = inputs;
   found.retain(|(owner, name), _| owner != project || listed.contains(name));
@@ -537,8 +476,6 @@ pub(crate) fn updated_inputs(inputs: Inputs, project: &Path, listed: &[String], 
   found
 }
 
-// Each project's poll beside its events, with every saga `saga list` names having its inputs read again, even one whose
-// view could not be drawn, so a saga broken by a missing include keeps watching for that include.
 pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: Inputs, selected: &HashMap<SagaTab, usize>) -> (Vec<(Polled, HeardPoll)>, Inputs) {
   let (results, heard) = poll(sagas, projects, selected);
   let mut found = inputs;
@@ -557,21 +494,16 @@ pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: 
   (results.into_iter().zip(heard).collect(), found)
 }
 
-// Whether the tab bar shows for this many tabs.
 pub(crate) fn bar_shown(tabs: usize) -> bool {
   tabs > 0
 }
 
-// How long a project's backlog is kept before a read runs `saga issues` again, since the command may reach the network
-// and every state change reads the project.
 pub(crate) const ISSUES_INTERVAL: u64 = 60_000;
 
-// Whether a read at `now`, in epoch milliseconds, runs `saga issues`, given when the project's backlog was last read.
 pub(crate) fn issues_due(last: Option<u64>, now: u64) -> bool {
   last.is_none_or(|last| now >= last + ISSUES_INTERVAL)
 }
 
-// The projects of a read whose backlog is due at `now`, each recorded in `last` as read then.
 pub(crate) fn issue_reads(reading: &[PathBuf], last: &mut HashMap<PathBuf, u64>, now: u64) -> Vec<PathBuf> {
   let due: Vec<PathBuf> = reading.iter().filter(|project| issues_due(last.get(*project).copied(), now)).cloned().collect();
   for project in &due {
@@ -580,8 +512,6 @@ pub(crate) fn issue_reads(reading: &[PathBuf], last: &mut HashMap<PathBuf, u64>,
   due
 }
 
-// The open projects' cached polls, each agent read in them applied once, so a later replay never puts back a log a
-// newer read replaced.
 pub(crate) fn replayed(cache: &mut HashMap<PathBuf, (Polled, HeardPoll)>, open: &[PathBuf]) -> (Vec<Polled>, Vec<HeardPoll>) {
   let results = open.iter().filter_map(|project| cache.get(project).cloned()).unzip();
   for ((_, read), _) in cache.values_mut() {
@@ -590,7 +520,6 @@ pub(crate) fn replayed(cache: &mut HashMap<PathBuf, (Polled, HeardPoll)>, open: 
   results
 }
 
-// Clears every saga's agent read in a cached poll, leaving the rest of it to be replayed.
 pub(crate) fn forget_agent_reads(read: &mut Result<Vec<(Listed, View, SignOffs)>, View>) {
   for (_, _, sign_offs) in read.iter_mut().flatten() {
     sign_offs.agent = None;

@@ -10,8 +10,6 @@ use std::fmt::Arguments;
 use std::io;
 use std::io::ErrorKind;
 
-// Writes to standard output, dropping the text once the reader has closed its end, so the command still finishes
-// its work and exits as it would; any other failure to write still panics as `print!` does.
 pub(crate) fn write(text: Arguments) {
   use std::io::Write;
   if let Err(error) = io::stdout().write_fmt(text)
@@ -21,7 +19,6 @@ pub(crate) fn write(text: Arguments) {
   }
 }
 
-// Prints a saga's active chapter, its held chapters once only they are left, or `complete`.
 pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
   match progress::lifecycle(state) {
     Lifecycle::Waiting => {
@@ -64,7 +61,6 @@ pub(crate) fn print_held_guide(name: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-// The hint block for where a command leaves a saga.
 pub(crate) fn print_after(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
   match progress::lifecycle(state) {
     Lifecycle::Waiting => print_waiting_guide(name),
@@ -77,7 +73,6 @@ pub(crate) fn print_after(saga: &Saga, state: &State, name: &str) -> anyhow::Res
   }
 }
 
-// The blank line, hint and skill lines that end an output, the next step left for the caller to print last.
 pub(crate) fn hint_lines(hint: &str) -> Vec<String> {
   vec![String::new(), format!("hint: {}", hint), String::from(SKILL_LINE)]
 }
@@ -88,7 +83,6 @@ pub(crate) fn print_lines(lines: Vec<String>) {
   }
 }
 
-// Prints lines, naming the saga in every command they give when several sagas are started, so none refuses.
 pub(crate) fn print_named(lines: Vec<String>, name: &str) -> anyhow::Result<()> {
   let named = store::started()?.len() > 1;
   for line in lines {
@@ -129,7 +123,6 @@ pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> anyhow::R
   print_guide(saga, state, name)
 }
 
-// The hint block and next line for the chapter or fix step a saga stands on.
 pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
   let chapter = &saga.chapter[state.at(saga)];
   let working = match state.fixing() {
@@ -145,7 +138,6 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Res
       format!("saga advance runs this check itself, so the step passes only once its check holds: {}", describe_check(&working.check))
     }
   };
-  // A builder step names what to do while its own attempt runs, since saga advance refuses until it decides.
   let running = state.running().as_ref().map(|attempt| attempt.gate);
   let next = match (&working.check, running) {
     (Check::Build { .. }, Some(Gate::Build)) => String::from("wait for the builder, saga runs the check once it finishes"),
@@ -157,7 +149,6 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Res
   print_named(lines, name)
 }
 
-// The chapter's own text for its state, or else saga's built-in one.
 pub(crate) fn next_action(chapter: &Chapter, open: bool, building: bool) -> String {
   let texts = &chapter.texts;
   let (written, built_in) = match (&chapter.check, open) {
@@ -173,7 +164,6 @@ pub(crate) fn next_action(chapter: &Chapter, open: bool, building: bool) -> Stri
   written.clone().unwrap_or_else(|| String::from(built_in))
 }
 
-// A name as a shell reads it back: bare when it holds only safe letters, else single-quoted.
 pub(crate) fn shell_quoted(name: &str) -> String {
   let safe = name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '-' || letter == '_' || letter == '.');
   if safe {

@@ -103,7 +103,6 @@ use std::time::Duration;
 
 const USAGE: &str = "usage: saga-window [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]";
 
-// A step not yet reached draws in the one muted color every dimmed text uses.
 pub(crate) fn locked() -> Hsla {
   rgb(MUTED).into()
 }
@@ -117,7 +116,6 @@ fn legend() -> Vec<(AnyElement, String)> {
   ]
 }
 
-// The agent sidebar's log for the shown tab, kept across frames so its lines are parsed and laid out only once they change.
 struct AgentPane {
   tab: Option<SagaTab>,
   log: agent_sidebar::SidebarLog,
@@ -133,109 +131,67 @@ impl AgentPane {
 }
 
 struct SagaWindow {
-  // The tab `--tab` opens on and the row `--show` places, and that tab until the first poll shows it.
   launching: Option<tabs::Launching>,
   opening: Option<SagaTab>,
-  // The projects given on the command line or sent over the socket, which the window watches for as long as it runs.
   projects: Vec<PathBuf>,
-  // Every project the last poll watched, the given ones and each registered one holding a started saga.
   watching: Vec<PathBuf>,
-  // Where the tab order and closed tabs are saved, none with no config folder, and what was saved there.
   layout_file: Option<PathBuf>,
   layout: Layout,
-  // The sound player window.toml named as the window opened.
   player: Vec<String>,
-  // Each listed saga's run, so a tab closed now is saved with the run it closed.
   runs: HashMap<SagaTab, u64>,
   tabs: SagaTabs,
   states: HashMap<SagaTab, Project>,
-  // What to show with no tab: no saga started, or a project whose `saga list` failed.
   empty: View,
-  // The first read since the window opened: the projects read so far and the projects it reads.
   first_read: tabs::FirstRead,
   lazy: std::cell::RefCell<LazyList>,
   agent_pane: std::cell::RefCell<AgentPane>,
-  // The earlier step each tab's sidebar shows the kept runs of, in place of the run in progress.
   selected: HashMap<SagaTab, usize>,
-  // Each tab's earlier steps' runs as read, for the run they were read in, empty while a read is under way or found none.
   past_runs: HashMap<SagaTab, (u64, HashMap<usize, Option<agent_sidebar::Prepared>>)>,
-  // Whether placement has revealed its target and waits a frame for the list to measure it.
   revealing: bool,
   band: Scroll,
   place: Option<bool>,
   height: f32,
   focus: FocusHandle,
   showing_shortcuts: bool,
-  // When the dialog showing now first showed, for its fade in.
   dialog_shown: Option<std::time::Instant>,
-  // Each polled saga and where it stands, which the switcher lists from.
   listing: Vec<(SagaTab, Lifecycle)>,
-  // The switcher's selected row while it is open.
   switcher: Option<usize>,
-  // The sign-off dialog's target and focused button while it is open.
   signing: Option<(DialogTarget, Focus, Option<Opened>)>,
-  // The request the open dialog showed as it opened, kept so a dismissal records it even once its files are gone.
   signing_request: Option<(PathBuf, socket::Filed)>,
-  // The open dialog's chapter facts when it signs off a labeled chapter's held step, read once as it opened.
   chapter_facts: Option<ChapterFacts>,
-  // Counts dialog openings, so a facts read started for an earlier opening fills no later one.
   openings: u64,
-  // The button Tab ringed while no dialog is open, cleared by a click, and the saga, run and sign-off it was ringed on,
-  // as the dialog binds them, none for a request.
   ring: Option<Ringed>,
   ring_bound: Option<Opened>,
-  // Which way the pill points, as the last laid-out frame showed it, none while the centered row shows.
   pill: Option<Toward>,
-  // The list item a placement centers in place of the active step, set by Tab and cleared once placed.
   placing_item: Option<usize>,
-  // Set by a click on a waiting toast, so the next frame glides the list to the shown saga's first held step.
   gliding_held: bool,
   busy: Busy,
   polls_started: u64,
-  // The saga executables to try, which the sign-off buttons run as the poll does.
   sagas: Vec<PathBuf>,
   notices: Notices,
-  // When each saga's tab last dinged, while it was not shown.
   dings: HashMap<SagaTab, std::time::Instant>,
-  // When each step of a tab was heard passing while the tab was shown, for its row's pulse.
   pulses: HashMap<(SagaTab, usize), std::time::Instant>,
-  // The path the window started from and that file's inode, none when it could not be read, so it never restarts.
   executable: PathBuf,
   started_build: Option<u64>,
-  // The inode of a build that failed to start, tried again only once another file stands at the path.
   failed_build: Option<u64>,
-  // Each watched project's requests from tools other than saga, read each poll, and the first line a press of one
-  // printed when it failed, kept until the next poll.
   others: HashMap<PathBuf, Vec<Filed>>,
   others_pressing: Option<String>,
-  // The folded line a batch runs on, by its project, tool and kind, which outlive each request it answers, with its
-  // answer, how many presses passed so far and how many it holds, so the line reads its progress.
   others_batch: Option<(socket::Line, bool, Arc<AtomicUsize>, usize)>,
-  // The requests the open dialog listed when it opened, so a batch presses none filed after the user looked.
   signing_shown: Vec<String>,
-  // The sign-offs the last read showed, none before the first read, so a new one opens its dialog once.
   waited: Option<HashSet<Waited>>,
-  // Whether the user has the agent output sidebar shown, on at every start.
   sidebar_open: bool,
-  // Whether raw mode swaps the list and band for the text the agent reads, off at every start, and that text's scroll.
   raw: bool,
   raw_scroll: gpui::ScrollHandle,
-  // Whether the user has the issues sidebar shown, on at every start, and each watched project's backlog.
   issues_open: bool,
   backlogs: HashMap<PathBuf, issues::Backlog>,
-  // Each project whose `saga status --features` read last said its sound is off.
   muted: HashSet<PathBuf>,
-  // Each project's request kinds its last `saga status --auto-accept` read marked always.
   auto_accept: HashMap<PathBuf, HashSet<String>>,
-  // The requests the window has pressed for the user, so a failed press is left to the user, never tried again.
   auto_tried: HashSet<String>,
   others_failure: Option<String>,
   toasts: Toasts,
-  // The fade the window has a timer set for, so each render sets at most one.
   toast_wake: Option<std::time::Instant>,
 }
 
-// A sign-off dialog's title, lines, two labels and whether it can be refused.
 type DialogView = (String, Vec<String>, (&'static str, &'static str), bool);
 
 impl SagaWindow {
@@ -263,8 +219,6 @@ impl SagaWindow {
     cx.notify();
   }
 
-  // Shows the saga a waiting toast names, opening its tab again if it was closed, closes the toast, and glides the list to
-  // that saga's first held step once its rows are drawn.
   fn jump_to_held(&mut self, id: u64, cx: &mut Context<Self>) {
     let Some(tab) = self.toasts.showing.iter().find(|(shown, _, _)| *shown == id).and_then(|(_, toast, _)| toasts::jump_target(toast)).cloned() else {
       return;
@@ -276,7 +230,6 @@ impl SagaWindow {
       self.placing_item = None;
       self.save_layout();
     }
-    // The held step's glide is the only placement this click asks for, so an active-step placement never takes its place.
     self.gliding_held = true;
     cx.notify();
   }
@@ -288,12 +241,10 @@ impl SagaWindow {
     if sign_off::dismissal(open.as_ref()).is_some() {
       self.record_dismissal(cx);
     }
-    // A sign-off that arrived behind the closed dialog opens now rather than at the next poll.
     self.open_new_sign_off(cx);
     cx.notify();
   }
 
-  // The request a sign-off dialog shows, read as it opens.
   fn shown_request(&self, target: &DialogTarget) -> Option<(PathBuf, socket::Filed)> {
     if let DialogTarget::Request { .. } = target {
       return sign_off::requested(&self.others, target).map(|(project, filed)| (project.clone(), filed.clone()));
@@ -304,7 +255,6 @@ impl SagaWindow {
     socket::pressed_request(&tab.project, &command).map(|filed| (tab.project, filed))
   }
 
-  // Records the dialog's request as dismissed off the window's thread.
   fn record_dismissal(&mut self, cx: &mut Context<Self>) {
     let Some((project, filed)) = self.signing_request.take() else { return };
     cx.background_executor().spawn(async move { socket::record_dismissal(&project, &filed) }).detach();
@@ -334,7 +284,6 @@ impl SagaWindow {
     }
   }
 
-  // Opens the dialog for its target, focused on its affirmative button.
   fn open_dialog(&mut self, target: DialogTarget, cx: &mut Context<Self>) {
     let busy = match &target {
       DialogTarget::Request { .. } => self.others_pressing.is_some(),
@@ -353,14 +302,12 @@ impl SagaWindow {
     cx.notify();
   }
 
-  // What a dialog target shows: its title, its lines, its two labels and whether it can be refused.
   fn dialog_view(&self, target: &DialogTarget) -> Option<DialogView> {
     match target {
       DialogTarget::Request { .. } => {
         let (_, filed) = sign_off::requested(&self.others, target)?;
         let fold = self.fold_of(target);
         if fold.len() > 1 {
-          // The first line is the line's summary and the rest its requests, which the dialog lists muted under it.
           let mut lines = vec![format!("{} {}", fold.len(), filed.title)];
           lines.extend(fold.iter().map(|filed| filed.title.clone()));
           return Some((format!("{} REQUESTS FROM {}", fold.len(), filed.tool.to_uppercase()), lines, ("Reject all", "Accept all"), true));
@@ -370,7 +317,6 @@ impl SagaWindow {
           "restore" => ("Leave", "Restore"),
           _ => ("Reject", "Accept"),
         };
-        // The strip shows a request on one line, so its dialog carries the detail beneath its title.
         let mut lines = vec![filed.title.clone()];
         lines.extend(filed.detail.lines().filter(|line| !line.trim().is_empty()).map(String::from));
         Some((sign_off::request_title(&filed.tool), lines, labels, true))
@@ -389,8 +335,6 @@ impl SagaWindow {
     }
   }
 
-  // A held user step's chapter facts from the polled status, none outside a labeled chapter; the rows read from git and
-  // `.saga` fill in off the main thread, so opening the dialog never waits on a process.
   fn read_chapter_facts(&self, target: &DialogTarget, cx: &mut Context<Self>) -> Option<ChapterFacts> {
     let (tab, sign_off) = self.dialog_sign_off(target)?;
     let Waiting::Held { number, goal } = &sign_off.waiting else { return None };
@@ -425,7 +369,6 @@ impl SagaWindow {
     })
   }
 
-  // The screenshots a held row's dialog shows, none for any other target or a step with none.
   fn dialog_screens(&self, target: &DialogTarget) -> Option<AnyElement> {
     let DialogTarget::Row(number) = target else { return None };
     let state = self.shown_state()?;
@@ -433,7 +376,6 @@ impl SagaWindow {
     Some(screens::screens_shown(paths))
   }
 
-  // The shown saga's sign-off a header or row target names.
   fn dialog_sign_off(&self, target: &DialogTarget) -> Option<(SagaTab, SignOff)> {
     match target {
       DialogTarget::Header => self.shown_sign_off(),
@@ -463,7 +405,6 @@ impl SagaWindow {
     cx.notify();
   }
 
-  // Every sign-off pair the window draws, top to bottom: the header's, then the requests strip's, then each held row's.
   fn focus_pairs(&self) -> Vec<(DialogTarget, bool)> {
     let strip: Vec<DialogTarget> = self.shown_strip().iter().map(strip_target).collect();
     let header = self.shown_sign_off().filter(|(_, sign_off)| sign_off::unheld(sign_off)).map(|(_, sign_off)| sign_off.reject.is_some());
@@ -475,13 +416,10 @@ impl SagaWindow {
   fn glide_to_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else { return };
     self.revealing = false;
-    // With no step held by the time the tab shows, the list takes the placement the toast's glide stood in for.
     let Some(index) = go_to::first_held(&status.chapters) else { return self.place_list(false, window, cx) };
     self.reveal_step(status.chapters[index].number, window, cx);
   }
 
-  // Centers step `number`'s buttons, the item the ring sits in, through the placement the active step takes, unless
-  // they already sit wholly below the top fade and above the view's foot.
   fn reveal_step(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
     let Some(target) = list_rows::buttons_item(&self.lazy.borrow().rows, number) else { return };
     let list = self.list();
@@ -496,8 +434,6 @@ impl SagaWindow {
     self.place_list(true, window, cx);
   }
 
-  // The pill leading back to the row the list centers, while that row is out of a laid-out view; a saga waiting to
-  // begin reads from the top and centers nothing, so it shows none.
   fn go_to(&self, chapters: &[ChapterLine], lazy: &LazyList, cx: &mut Context<Self>) -> Option<AnyElement> {
     if lazy.from_top {
       return None;
@@ -509,15 +445,11 @@ impl SagaWindow {
     Some(pill::go_to_pill(label, toward, clicked))
   }
 
-  // Where the centered row lies, read once a frame is laid out, since a row's bounds are known only after its paint;
-  // a change draws the window again.
   fn read_pill(&mut self, cx: &mut Context<Self>) {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else { return };
     let lazy = self.lazy.borrow();
     let view = lazy.scroll.view();
     let height = f32::from(view.size.height);
-    // A bottom-aligned list resting at its end reports no row's bounds, so a list taller than its view is anchored at the
-    // same offset, one view height back from its end, and the pill reads its rows next frame.
     let resting = lazy.state.logical_scroll_top().item_ix >= lazy.rows.len();
     if resting && lazy.state.max_offset_for_scrollbar().y > px(0.) {
       lazy.state.scroll_by(-lazy.state.viewport_bounds().size.height);
@@ -535,12 +467,10 @@ impl SagaWindow {
     }
   }
 
-  // Which button of `target`'s pair the ring is on, if either.
   fn ring_on(&self, target: &DialogTarget) -> Option<bool> {
     self.ring.as_ref().filter(|(ringed, _)| ringed == target).map(|(_, accept)| *accept)
   }
 
-  // The saga, run and sign-off a header or row target stands for now, none for a request, whose id already names it.
   fn bound(&self, target: &DialogTarget) -> Option<Opened> {
     self.dialog_sign_off(target).map(|(tab, sign_off)| Opened {
       run: self.runs.get(&tab).copied().unwrap_or_default(),
@@ -549,8 +479,6 @@ impl SagaWindow {
     })
   }
 
-  // Whether the ring still stands on the sign-off it was placed on, so a tab switch or a new decision at its place
-  // takes it away rather than handing Enter a press the user never ringed.
   fn ring_stands(&self) -> bool {
     let Some((target, _)) = &self.ring else { return false };
     match (target, &self.ring_bound, self.dialog_sign_off(target)) {
@@ -560,7 +488,6 @@ impl SagaWindow {
     }
   }
 
-  // Enter on the ringed button presses it, as its click does.
   fn press_ringed(&mut self, cx: &mut Context<Self>) {
     if !self.ring_stands() {
       self.ring = None;
@@ -575,7 +502,6 @@ impl SagaWindow {
     }
   }
 
-  // Enter runs the focused sign-off button while that dialog is open, and picks the switcher's row otherwise.
   fn confirm(&mut self, cx: &mut Context<Self>) {
     match self.signing.clone() {
       Some((_, focus, _)) => {
@@ -586,7 +512,6 @@ impl SagaWindow {
     }
   }
 
-  // A dialog whose target is gone, or no longer the run it was opened on, closes on the read that shows it.
   fn close_stale_dialog(&mut self, cx: &mut Context<Self>) {
     let Some((target, _, opened)) = self.signing.clone() else { return };
     let stands = match (&target, self.dialog_sign_off(&target), opened) {
@@ -594,16 +519,12 @@ impl SagaWindow {
       (_, Some((tab, sign_off)), Some(opened)) => sign_off::still_bound(&opened, &tab, self.runs.get(&tab).copied().unwrap_or_default(), &sign_off),
       _ => false,
     };
-    // A request answered elsewhere closes its dialog, recorded as dismissed so an agent waiting on the project wakes.
     if !stands {
       self.signing = None;
       self.record_dismissal(cx);
     }
   }
 
-  // A click on one of the dialog's own buttons presses that button, whichever is focused.
-  // A header or row button's click is the sign-off itself, so it runs at once, but only on the saga, run and sign-off
-  // the button was drawn with, so a request replaced since then is never pressed by a button showing the old one.
   fn press_seen(&mut self, target: &DialogTarget, seen: Opened, accept: bool, cx: &mut Context<Self>) {
     let Some((tab, sign_off)) = self.dialog_sign_off(target) else { return };
     let run = self.runs.get(&tab).copied().unwrap_or_default();
@@ -619,7 +540,6 @@ impl SagaWindow {
     if self.others_pressing.is_some() {
       return;
     }
-    // A folded line's buttons open its dialog, which names every request the batch would answer before it runs.
     if self.fold_of(target).len() > 1 {
       self.open_dialog(target.clone(), cx);
       return;
@@ -637,7 +557,6 @@ impl SagaWindow {
     self.press_dialog(accept, cx);
   }
 
-  // The command runs off the window's thread, bound to the saga and run it was pressed on whatever is shown meanwhile.
   fn press_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
     let Some((target, _, opened)) = self.signing.take() else { return };
     self.signing_request = None;
@@ -654,7 +573,6 @@ impl SagaWindow {
       cx.notify();
       return;
     }
-    // A dialog whose saga, run or request changed since it opened closes without pressing the replacement.
     if let (Some((tab, sign_off)), Some(opened)) = (self.dialog_sign_off(&target), opened) {
       let run = self.runs.get(&tab).copied().unwrap_or_default();
       if sign_off::still_bound(&opened, &tab, run, &sign_off) {
@@ -696,7 +614,6 @@ impl SagaWindow {
     cx.notify();
   }
 
-  // The toasts over the saga's top right, under its header, each closed by its own button.
   fn toast_stack(&self, top: f32, cx: &mut Context<Self>) -> AnyElement {
     let cards = self
       .toasts
@@ -771,8 +688,6 @@ impl SagaWindow {
     self.save_layout();
   }
 
-  // Saves the tabs in their order, keeping each saved tab not shown now in its place, and writes the file whole; a failed
-  // save keeps the window as it is.
   fn save_layout(&mut self) {
     self.layout.order = layout::merged_order(&self.layout.order, &self.tabs.tabs);
     let Some(path) = &self.layout_file else { return };
@@ -784,7 +699,6 @@ impl SagaWindow {
     }
   }
 
-  // Replaces the window with a newer build standing at its executable's path, once no button command is pending.
   fn check_build(&mut self) {
     let standing = sign_off::standing_at(&self.executable);
     let Some(inode) = sign_off::replacement(self.started_build, standing, !self.busy.is_empty(), self.failed_build) else {
@@ -797,8 +711,6 @@ impl SagaWindow {
     self.failed_build = Some(inode);
   }
 
-  // Shows `step`'s kept runs in the shown tab's sidebar, or the run in progress for none, read at once off the window's
-  // thread so the sidebar changes on the click rather than on the next file change.
   fn select_step(&mut self, step: Option<usize>, cx: &mut Context<Self>) {
     let Some(tab) = self.tabs.tabs.get(self.tabs.shown).cloned() else { return };
     match step {
@@ -808,7 +720,6 @@ impl SagaWindow {
     self.read_agent(tab, step, cx);
   }
 
-  // Reads the run output again of each open tab whose saga's agent log changed, keeping its selected step.
   fn reread_agent_logs(&mut self, logs: &[(PathBuf, String)], cx: &mut Context<Self>) {
     for tab in self.tabs.tabs.clone() {
       if logs.iter().any(|(project, saga)| *project == tab.project && *saga == tab.saga) {
@@ -818,8 +729,6 @@ impl SagaWindow {
     }
   }
 
-  // Reads `tab`'s sidebar for `step`, or the run in progress for none, off the window's thread, keeping the result only
-  // while the tab still selects the same step.
   fn read_agent(&mut self, tab: SagaTab, step: Option<usize>, cx: &mut Context<Self>) {
     let command = sidebar::agent_command(&tab.saga, step);
     let sagas = self.sagas.clone();
@@ -848,8 +757,6 @@ impl SagaWindow {
     cx.notify();
   }
 
-  // Reads each earlier step of every tab's active chapter not yet read, once, off the window's thread, so a tab switched to
-  // already holds its past runs.
   fn read_past(&mut self, cx: &mut Context<Self>) {
     for tab in self.tabs.tabs.clone() {
       self.read_tab_past(tab, cx);
@@ -857,7 +764,6 @@ impl SagaWindow {
   }
 
   fn read_tab_past(&mut self, tab: SagaTab, cx: &mut Context<Self>) {
-    // A project with its sidebar off reads no agent output at all.
     let shown = self.states.get(&tab).filter(|state| !state.sidebar_off).and_then(|state| state.view.as_ref());
     let Some(View::Saga { status, complete, .. }) = shown else { return };
     let past = sidebar::past_steps(&status.chapters, parse::active_number(status, *complete));
@@ -889,8 +795,6 @@ impl SagaWindow {
     }
   }
 
-  // The shown tab's earlier steps' runs the sidebar draws above the run in progress, oldest first, none while a step is
-  // selected.
   fn past_shown(&self, tab: &SagaTab, chapters: &[ChapterLine], active: usize) -> Vec<&agent_sidebar::Prepared> {
     if self.selected.contains_key(tab) {
       return Vec::new();
@@ -904,7 +808,6 @@ impl SagaWindow {
     self.states.get(&tab).cloned()
   }
 
-  // Queues the glide a poll queues when the active step moves, so Ctrl+G and the pill run the automatic scroll's own path.
   fn go_to_active(&mut self, cx: &mut Context<Self>) {
     self.select_step(None, cx);
     self.placing_item = None;
@@ -917,7 +820,6 @@ impl SagaWindow {
       return;
     };
     let showing = self.launching.as_ref().filter(|_| self.opening.is_none()).and_then(|launching| Some((launching.show?, launching.placed)));
-    // A ringed button's item, while one waits to be revealed, takes the active step's place for this placement.
     let target = match (self.placing_item, showing) {
       (Some(item), _) => item,
       (None, Some((row, false))) => match list_rows::shown_item(&self.lazy.borrow().rows, row) {
@@ -942,7 +844,6 @@ impl SagaWindow {
       _ => list_rows::placing(target, measured, f32::from(view.size.height)),
     };
     match placing {
-      // A row still unmeasured after one reveal, as in a view with no height, is left where it is.
       Placing::Reveal(_) if self.revealing => {
         self.revealing = false;
         self.placing_item = None;
@@ -958,7 +859,6 @@ impl SagaWindow {
         self.placing_item = None;
         let distance = (list.scrolled() + shift).clamp(0., list.overflow());
         if let Some(launching) = self.launching.as_mut().filter(|launching| !launching.placed && launching.show.is_some()) {
-          // Rows above the shown one take their measured heights only once drawn, so it is placed again until it stays.
           if list_rows::settled(shift, distance, list.overflow()) {
             launching.place();
           } else {
@@ -979,7 +879,6 @@ impl SagaWindow {
     }
   }
 
-  // Whether a spinner turns, a tab, row or dialog fades or a bell rings, the only times the shared timer needs a frame.
   fn animates(&self) -> bool {
     let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tabs::tab_state(project.view.as_ref())), None | Some(TabState::Running));
     let switching = self.switcher.is_some() && !tabs::switcher_rows(&self.listing).is_empty();
@@ -1036,7 +935,6 @@ impl SagaWindow {
     })
   }
 
-  // The shown tab's project's backlog, none while it prints `issues off`.
   fn shown_backlog(&self) -> Option<&issues::Backlog> {
     let tab = self.tabs.tabs.get(self.tabs.shown)?;
     self.backlogs.get(&tab.project).filter(|backlog| backlog.issues.is_some())
@@ -1051,7 +949,6 @@ impl SagaWindow {
     if !self.issues_open {
       return None;
     }
-    // The pane stays open on a project with no backlog, so switching tabs never moves the list beside it.
     let backlog = self.shown_backlog();
     let project = &self.tabs.tabs.get(self.tabs.shown)?.project;
     let input = issues_sidebar::IssuesInput {
@@ -1062,13 +959,11 @@ impl SagaWindow {
     Some(issues_sidebar::issues_sidebar(input))
   }
 
-  // Glides the run log to its newest line, from where it follows new lines again.
   fn glide_to_latest(&self, window: &mut Window) {
     let pane = self.agent_pane.borrow();
     pane.log.scroll.glide(pane.log.latest(), window);
   }
 
-  // The one switch point for the agent output sidebar: the shown saga's project has it on.
   fn sidebar_available(&self) -> bool {
     self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.states.get(tab)).is_some_and(|state| !state.sidebar_off)
   }
@@ -1097,7 +992,6 @@ impl SagaWindow {
     status_bar::status_bar(event, self.raw, toggle)
   }
 
-  // A held step's own row carries its buttons, so `unheld_only` leaves it out, while the dialog takes any sign-off.
   fn sign_off_buttons(&self, unheld_only: bool, cx: &mut Context<Self>) -> Option<SignOffButtons> {
     let (tab, sign_off) = self.shown_sign_off()?;
     if unheld_only && !sign_off::unheld(&sign_off) {
@@ -1114,12 +1008,10 @@ impl SagaWindow {
       labels: sign_off::button_labels(&sign_off.waiting),
       row: None,
       ringed: self.ring_on(&DialogTarget::Header),
-      // Begin takes the waiting color, as a held step's own Accept does.
       accent: if matches!(sign_off.waiting, Waiting::Begin | Waiting::Drop(_) | Waiting::DropChapter { .. }) { AMBER } else { BLUE },
     })
   }
 
-  // Presses, for the user, each request the approved auto-accept map marks always, one at a time, as press_other does.
   fn auto_press(&mut self, cx: &mut Context<Self>) {
     if self.others_pressing.is_some() {
       return;
@@ -1140,7 +1032,6 @@ impl SagaWindow {
     let (tool_name, failed_in, sagas) = (filed.tool.clone(), project.clone(), self.sagas.clone());
     cx.spawn(async move |this, cx| {
       let run = async move {
-        // The map is read again just before the press, so one changed or refused since the poll presses nothing.
         let approved = socket::auto_accepted(&parse::run(&sagas, &project, &[String::from("status"), String::from("--auto-accept")]));
         if !approved.contains(&format!("{}:{}", filed.tool, filed.kind)) {
           return parse::Run::Exited {
@@ -1150,7 +1041,6 @@ impl SagaWindow {
           };
         }
         let result = parse::run_with_input(&tool, &project, &command, None);
-        // The stream names the answer `auto-accept`, so the record shows which presses no one made.
         let recorded = [String::from("decide"), filed.id.clone(), String::from("auto-accept")];
         socket::record_press(&project, Some(&filed), &recorded, &result);
         result
@@ -1168,7 +1058,6 @@ impl SagaWindow {
     .detach();
   }
 
-  // Runs the pressed tool's own `decide` from the project's root, as the request contract says, never saga's.
   fn press_other(&mut self, project: PathBuf, filed: Filed, accept: bool, cx: &mut Context<Self>) {
     if self.others_pressing.is_some() {
       return;
@@ -1208,20 +1097,16 @@ impl SagaWindow {
     cx.notify();
   }
 
-  // Every request of the strip line a target names, one for a line that folds nothing and none for a target off the strip.
   fn fold_of(&self, target: &DialogTarget) -> Vec<Filed> {
     let DialogTarget::Request { project, tool, id } = target else { return Vec::new() };
     let line = self.shown_strip().into_iter().find(|row| &row.project == project && &row.filed.tool == tool && &row.filed.id == id);
     line.map(|row| row.requests).unwrap_or_default()
   }
 
-  // Answers every request of a folded line, one press after another off the window's thread, stopping at the first that
-  // fails with its failed toast, and redraws while it runs so the line reads its progress.
   fn press_batch(&mut self, project: PathBuf, batch: Vec<Filed>, accept: bool, cx: &mut Context<Self>) {
     let label = if accept { "Accept all" } else { "Reject all" };
     let Some(first) = batch.first() else { return };
     let presses = socket::state_home().and_then(|home| socket::batch_presses(&home, &project, &batch, accept));
-    // A key gone since the read presses nothing, so the user hears why rather than seeing the press do nothing.
     let Some(presses) = presses else {
       let failed = String::from("a request's key could not be read, so nothing was pressed");
       self.failed(label, &first.tool, &project, &failed);
@@ -1248,7 +1133,6 @@ impl SagaWindow {
     };
     cx.spawn(async move |this, cx| {
       let task = cx.background_executor().spawn(run);
-      // A pass is counted off the window's thread, so the line redraws on the animation step until the batch ends.
       let ticking = this.clone();
       let ticks = cx.spawn(async move |cx| {
         loop {
@@ -1259,7 +1143,6 @@ impl SagaWindow {
         }
       });
       let failure = task.await;
-      // Dropping the ticking task stops it.
       drop(ticks);
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         window.others_pressing = None;
@@ -1275,14 +1158,12 @@ impl SagaWindow {
     cx.notify();
   }
 
-  // The project the strip serves: the shown tab's, else the first watched.
   fn strip_project(&self) -> Option<PathBuf> {
     self.tabs.tabs.get(self.tabs.shown).map(|tab| tab.project.clone()).or_else(|| self.watching.first().cloned())
   }
 
   fn shown_strip(&self) -> Vec<StripRow> {
     let mut requests: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(folder, filed)| (folder.clone(), filed.clone())).collect();
-    // A map iterates in no fixed order, so the rows are sorted by project or they reshuffle on every poll.
     requests.sort_by(|a, b| a.0.cmp(&b.0));
     let known: Vec<SagaTab> = self.tabs.tabs.iter().chain(&self.tabs.closed).cloned().collect();
     socket::strip_rows(&requests, &known)
@@ -1320,7 +1201,6 @@ impl SagaWindow {
           on_press,
           title: None,
           labels: row.labels,
-          // A row number past any step's keeps each request's buttons apart from the list's own.
           row: Some(usize::MAX / 4 + index),
           accent: BLUE,
           ringed,
@@ -1359,7 +1239,6 @@ impl SagaWindow {
     rows.collect()
   }
 
-  // A saga view takes the requests strip under its header; any other view leaves it for the column above.
   fn body(&self, strip: &mut Option<AnyElement>, toasts: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
     let (view, failure) = match self.shown_state() {
       Some(Project { view: Some(view), failure, .. }) => (view, failure),
@@ -1380,14 +1259,12 @@ impl SagaWindow {
         }
         return message::centered(SEARCH_PATH, MUTED, String::from("no saga is started"));
       }
-      // Changed work that refuses every read shows its Accept under the refusal rather than in a band.
       View::Refused(reason) => {
         let Some(buttons) = buttons else { return message::refused(&reason) };
         return message::refused_with_buttons(&reason, &buttons, failure);
       }
       View::Saga { status, current, complete, held } => (status, current, complete, held),
     };
-    // Changed work and a complete saga concern the whole saga, so their buttons sit on its header under a line naming it.
     let line = waiting.as_ref().and_then(sign_off::header_line);
     let lined = line.is_some();
     let signing = match (line, buttons.take_if(|_| reason.is_none() && lined)) {
@@ -1395,13 +1272,11 @@ impl SagaWindow {
       _ => None,
     };
     let mut rows = self.row_buttons(cx);
-    // A drop request sits inline on the active step's row, naming the saga it drops and why, never in the band.
     if let (Some(reason), Some(mut taken)) = (&reason, buttons.take_if(|_| reason.is_some())) {
       taken.title = Some(format!("drop {} asked: {}", status.name, reason));
       taken.row = Some(parse::active_number(&status, complete));
       rows.push((parse::active_number(&status, complete), taken));
     }
-    // A chapter's drop sits inline on the chapter's first step, naming the chapter and why.
     let chapter_drop = match &waiting {
       Some(Waiting::DropChapter { numbers, reason }) => status.chapters.iter().find_map(|line| {
         line.group.as_ref().filter(|group| numbers.first() == Some(&group.0))?;
@@ -1439,7 +1314,6 @@ impl SagaWindow {
         }
       });
     });
-    // Each column is as wide as the widest text it holds, so the numbers and gates sit against the list's insets.
     let numbers = status.chapters.iter().map(|chapter| chapter.number.to_string());
     let words = status.chapters.iter().filter_map(|chapter| chapter.mark).map(|mark| String::from(parse::mark_word(mark)));
     let columns = columns::Columns {
@@ -1486,11 +1360,9 @@ impl SagaWindow {
       dropping: reason.is_some(),
       dropping_chapter: chapter_drop.as_ref().map(|found| found.0.clone()),
     };
-    // Begin sits beside the WAITING state itself, with no line above the bar.
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));
     let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);
     let band = band::band_view(band, &self.band, columns, &key);
-    // Raw mode keeps the header and swaps the list and band for what the agent reads.
     if self.raw {
       let output = self.shown_state().and_then(|shown| shown.agent).map(|agent| agent.run.printed).unwrap_or_default();
       let said = current.as_ref().map_or_else(|| String::from("complete"), |current| current.printed.clone());
@@ -1505,13 +1377,10 @@ impl SagaWindow {
     saga_view::saga_view(header::header(&status, complete, held, reason.is_some(), begins, signing, beside), strip.take(), area, band, toasts.take())
   }
 
-  // The shown saga's agent sidebar, following the newest line while it sat at the bottom; a saga showing a refusal or
-  // waiting to begin shows none, nor does a window too narrow for one.
   fn agent_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
     if !self.sidebar_open || !self.sidebar_available() {
       return None;
     }
-    // The run log shares what the issues sidebar leaves of the window, so the list keeps its share with both open.
     let issues_width = if self.issues_open { issues_sidebar::ISSUES_SIDEBAR_WIDTH } else { 0. };
     let (_, width) = agent_output::columns(f32::from(window.viewport_size().width) - issues_width);
     if width <= 0. {
@@ -1519,8 +1388,6 @@ impl SagaWindow {
     }
     let tab = self.tabs.tabs.get(self.tabs.shown)?;
     let state = self.states.get(tab)?;
-    // A tab with no run to show, waiting to begin or refused, keeps the pane open and empty, so switching tabs never
-    // moves the list beside it.
     let past = match state.view.as_ref() {
       Some(View::Saga { current, status, complete, .. }) if !current.as_ref().is_some_and(|current| current.waiting) => self.past_shown(tab, &status.chapters, parse::active_number(status, *complete)),
       _ => Vec::new(),
@@ -1535,7 +1402,6 @@ impl SagaWindow {
       *pane = AgentPane { tab: Some(tab.clone()), ..AgentPane::new() };
     }
     pane.log.sync(&past, state.agent.as_ref());
-    // New lines glide into view while the view followed the newest line, as the list glides to its active step.
     pane.log.follow(window);
     let chosen = self.selected.get(tab).copied();
     let none_kept = chosen.filter(|_| state.agent.is_none()).map(sidebar::no_kept_run);
@@ -1568,28 +1434,22 @@ impl Render for SagaWindow {
         window.refresh();
       }
     }
-    // However a tab came to be shown, showing it acknowledges its bell.
     if let Some(shown) = self.tabs.tabs.get(self.tabs.shown) {
       self.notices = notices::acknowledged(&self.notices, shown);
     }
-    // A resized list places the active row again at once, as the view it was placed in is gone.
     let height = f32::from(self.list().view().size.height);
     if height != self.height {
       self.height = height;
       self.place = Some(false);
     }
-    // A read that took the ringed button away takes the ring with it.
     self.ring = focus::ring_kept(&focus::focus_order(&self.focus_pairs()), self.ring.as_ref()).filter(|_| self.ring_stands());
     cx.on_next_frame(window, |this, _, cx| this.read_pill(cx));
-    // A waiting toast's glide to its held step outranks any placement queued with it, a resize's included, so only one runs.
     let place = self.place.take();
     if std::mem::take(&mut self.gliding_held) {
       cx.on_next_frame(window, |this, window, cx| this.glide_to_held(window, cx));
     } else if let Some(smooth) = place {
       cx.on_next_frame(window, move |this, window, cx| this.place_list(smooth, window, cx));
     }
-    // The window is two columns: the left holds the tab bar, the saga, the toasts and the status bar, and the agent
-    // sidebar runs the whole height beside it.
     let mut shown = div()
       .size_full()
       .flex()
@@ -1621,7 +1481,6 @@ impl Render for SagaWindow {
       .on_action(cx.listener(|this, _: &SignOffFocus, window, cx| this.move_sign_off_focus(false, window, cx)))
       .on_action(cx.listener(|this, _: &SignOffFocusBack, window, cx| this.move_sign_off_focus(true, window, cx)))
       .on_action(cx.listener(|this, _: &CloseShortcuts, _, cx| this.close_dialogs(cx)));
-    // While the switcher or the sign-off dialog is open its own keys are the only ones that act.
     if self.switcher.is_none() && self.signing.is_none() {
       shown = shown
         .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.show_tabs(tabs::stepped(&this.tabs, -1), cx)))
@@ -1656,10 +1515,8 @@ impl Render for SagaWindow {
     self.toast_wake = fade;
     let mut body = div().relative().flex_1().min_h_0().flex().flex_col().child(shown_body);
     body = body.children(toasts);
-    // The toasts sit in the left column's body, so they pin to its right edge, just left of the sidebar.
     left = left.child(body).child(self.status_bar(cx));
     shown = shown.relative().children(self.issues_sidebar()).child(left).children(self.agent_sidebar(window, cx));
-    // A dialog fades in from when any dialog first shows, so one dialog replacing another does not flash clear.
     let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some();
     self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
     let opacity = self.dialog_shown.map_or(1., |at| animation::dialog_opacity(animation::dialog_fade_share(at.elapsed())));
@@ -1700,7 +1557,6 @@ impl Render for SagaWindow {
         title: None,
         labels,
         row: None,
-        // The dialog's affirmative button is blue whatever the site's color, as the design draws every card.
         accent: BLUE,
         ringed: None,
       };
@@ -1724,7 +1580,6 @@ impl Render for SagaWindow {
   }
 }
 
-// The project's uncommitted change and newest screenshot and design written since its last commit.
 fn project_facts(project: &Path) -> (Option<String>, Option<PathBuf>, Option<PathBuf>) {
   let since = git(project, &["log", "-1", "--format=%ct"]).trim().parse::<u64>().unwrap_or(0) * 1000;
   let untracked: Vec<usize> = git(project, &["ls-files", "--others", "--exclude-standard", "-z"])
@@ -1740,7 +1595,6 @@ fn project_facts(project: &Path) -> (Option<String>, Option<PathBuf>, Option<Pat
   (changed, newest_in("screens"), newest_in("design"))
 }
 
-// Its lines as git counts them, a last line without a newline included.
 fn line_count(bytes: &[u8]) -> usize {
   let breaks = bytes.iter().filter(|byte| **byte == b'\n').count();
   breaks + usize::from(bytes.last().is_some_and(|byte| *byte != b'\n'))
@@ -1751,16 +1605,10 @@ fn git(project: &Path, arguments: &[&str]) -> String {
   output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
 }
 
-// The image kinds a screenshot or design row may open, each with the bytes its file starts with, since a click hands the
-// file to the desktop's opener and a project could otherwise leave a script or launcher there under an image's name.
 const VIEWABLE: [(&str, &[u8]); 3] = [("png", b"\x89PNG\r\n\x1a\n"), ("jpg", b"\xff\xd8\xff"), ("jpeg", b"\xff\xd8\xff")];
 
-// The largest image a row opens, so a huge file never fills the window's memory.
 const SNAPSHOT_LIMIT: u64 = 64 * 1024 * 1024;
 
-// A private copy of `path` in the temporary folder, made only when the file opened without following a link is regular
-// and its bytes start as its image kind says, so the opener reads the bytes checked here and never a file swapped in
-// after; each copy gets a fresh name and stays until the system clears its temporary folder.
 fn image_snapshot(path: &Path) -> Option<PathBuf> {
   use std::io::{Read, Write};
   use std::os::unix::fs::OpenOptionsExt;
@@ -1782,8 +1630,6 @@ fn image_snapshot(path: &Path) -> Option<PathBuf> {
   Some(snapshot)
 }
 
-// Each image in `folder`, symlinks left out, with the epoch millisecond it was last written, none when the
-// folder cannot be read.
 fn written_files(folder: &Path) -> Vec<(String, u64)> {
   let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
   let viewable = |path: &Path| path.extension().is_some_and(|kind| VIEWABLE.iter().any(|(name, _)| *name == kind.to_string_lossy().to_lowercase()));
@@ -1821,7 +1667,6 @@ fn file_fact(key: &'static str, path: Option<PathBuf>) -> Option<Fact> {
   })
 }
 
-// A chapter's fact rows in the design's order, each left out when it has nothing to say.
 fn fact_rows(changed: Option<String>, reviews: Option<String>, screenshot: Option<PathBuf>, design: Option<PathBuf>, on_accept: String) -> Vec<Fact> {
   let plain = |key, value, color| Fact { key, value, color, open: None };
   let mut rows: Vec<Fact> = changed.map(|value| plain("Changed", value, TEXT)).into_iter().collect();
@@ -1832,7 +1677,6 @@ fn fact_rows(changed: Option<String>, reviews: Option<String>, screenshot: Optio
   rows
 }
 
-// The request a strip row's pair decides.
 fn strip_target(row: &StripRow) -> DialogTarget {
   DialogTarget::Request {
     project: row.project.clone(),
@@ -1841,15 +1685,11 @@ fn strip_target(row: &StripRow) -> DialogTarget {
   }
 }
 
-// The list item holding the row to center: the active step's own row, else the first held one's, else the last step's,
-// read from the items the list draws, so buttons and a request's title count as drawn.
 fn centered_line(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> usize {
   let Some(index) = centered_index(chapters) else { return 0 };
   row_of(&list_rows::list_rows(chapters, buttons), index)
 }
 
-// Where among the steps the row to center sits: the first held one, since its Accept is the press the user owes, else the
-// active step, else the first not yet reached, as in a saga waiting to begin, else the last step of a complete saga.
 fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
   let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
   let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
@@ -1857,14 +1697,11 @@ fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
   held.or(active).or(unreached).or(chapters.len().checked_sub(1))
 }
 
-// The item holding the `index`th step's own row.
 fn row_of(rows: &[ListRow], index: usize) -> usize {
   let mut steps = rows.iter().enumerate().filter(|(_, row)| matches!(row, ListRow::Step(_)));
   steps.nth(index).map_or(0, |(item, _)| item)
 }
 
-// Whether a poll moves the list: at once for a first draw, a restart or a saga back from an error,
-// and smoothly when the active chapter, the chapter count or the row to center changed.
 fn placement(before: Option<&View>, after: &View) -> Option<bool> {
   let Some(before) = before else { return Some(false) };
   if parse::restarted(before, after) {
@@ -1881,8 +1718,6 @@ fn placement(before: Option<&View>, after: &View) -> Option<bool> {
   None
 }
 
-// The next batch of changed projects, or `None` once the watcher is gone, after a second, so the loop reads every project
-// as it did before the window watched files.
 async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<watch::Batch>>>, cx: &mut gpui::AsyncApp) -> Option<watch::Batch> {
   let receiver = batches.clone();
   let batch = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| watch::next_batches(&found)) }).await;
@@ -1893,7 +1728,6 @@ async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::R
 }
 
 impl SagaWindow {
-  // Raises what a press whose command failed raises.
   fn failed(&mut self, label: &str, tool: &str, project: &Path, error: &str) {
     let (_, noticed) = notices::notice(&self.notices, &notices::Event::Failed { label, tool, project, error });
     for toast in noticed.toasts {
@@ -1943,7 +1777,6 @@ impl SagaWindow {
       self.switcher = Some(tabs::reselected(&tabs::switcher_rows(&self.listing), &tabs::switcher_rows(&listing), index));
     }
     self.listing = listing;
-    // A closed tab opens again once its run is gone, dropped or started over, whether the window saw it happen or not.
     let mut still = layout::still_closed(&self.layout.closed, &found);
     still.retain(|(tab, _)| Some(tab) != self.opening.as_ref());
     let reopened = still != self.layout.closed;
@@ -1952,7 +1785,6 @@ impl SagaWindow {
     let was_shown = self.tabs.tabs.get(self.tabs.shown).cloned();
     self.tabs = tabs::reconciled(&self.tabs, found);
     self.tabs.tabs = layout::ordered(&self.layout.order, self.tabs.tabs.clone());
-    // A tab found since the last save takes its place now, so the first move of it is saved against it.
     self.layout.order = layout::merged_order(&self.layout.order, &self.tabs.tabs);
     if let Some(index) = was_shown.as_ref().and_then(|was| self.tabs.tabs.iter().position(|tab| tab == was)) {
       self.tabs.shown = index;
@@ -2011,16 +1843,13 @@ impl SagaWindow {
       state.sign_off = waiting.target;
       state.rows = waiting.rows;
       state.screens = waiting.screens;
-      // A selected step gone from the refreshed list clears its selection, so the sidebar follows the run in progress.
       if let View::Saga { status, .. } = &view {
         let steps: Vec<usize> = status.chapters.iter().map(|chapter| chapter.number).collect();
         if sidebar::kept_selection(self.selected.get(&tab).copied(), &steps).is_none() && self.selected.remove(&tab).is_some() {
           cleared.push(tab.clone());
         }
       }
-      // A read made for another selection than the tab's own now, as one a click overtook, is left unread.
       let agent = waiting.agent.filter(|_| sidebar::read_applies(waiting.agent_step, self.selected.get(&tab).copied()));
-      // A failed read keeps the lines last read, showing why above them.
       match agent {
         Some(Ok(read)) => {
           state.sidebar_off = sidebar::turned_off(&read.printed);
@@ -2037,7 +1866,6 @@ impl SagaWindow {
       if let Some(smooth) = moved {
         self.place = Some(smooth);
       }
-      // Only a saga read whole speaks for its history, so a refusal or a missing saga keeps the last event.
       if matches!(view, View::Saga { .. }) {
         let history = tab.project.join(".saga/history").join(format!("{}.log", tab.saga));
         let read = fs::read_to_string(history);
@@ -2045,7 +1873,6 @@ impl SagaWindow {
       }
       state.view = Some(view);
     }
-    // This poll read a cleared selection's step, so the run in progress is read at once rather than at the next change.
     for tab in cleared {
       self.read_agent(tab, None, cx);
     }
@@ -2054,10 +1881,6 @@ impl SagaWindow {
     cx.notify();
   }
 
-  // Every sign-off this read shows, each tab's header and held rows and each strip request, for the dialog that opens
-  // by itself on a new one.
-  // The requests the window is about to press, or is pressing, for the user, which open no dialog; one whose press
-  // failed is the user's again.
   fn auto_pending(&self) -> HashSet<String> {
     let mut pending = HashSet::new();
     for (project, requests) in &self.others {
@@ -2116,9 +1939,7 @@ impl SagaWindow {
     now
   }
 
-  // A sign-off new since the last read shows its tab and opens its dialog, unless a dialog is already open.
   fn open_new_sign_off(&mut self, cx: &mut Context<Self>) {
-    // Every sign-off the first read finds waits from before the window opened, so none opens until that read ends.
     if self.first_read.holds_sign_offs() {
       return;
     }
@@ -2138,7 +1959,6 @@ impl SagaWindow {
   }
 }
 
-// The tab `--tab` names and a check that it holds the `--show` row, each read through the CLI before the window opens.
 fn opened_tab(sagas: &[PathBuf], projects: &[PathBuf], launching: &tabs::Launching) -> Result<SagaTab, String> {
   let list = |project: &PathBuf| (project.clone(), parse::output(parse::run(sagas, project, &[String::from("list")])).map(|(_, text)| tabs::listed(&text)).unwrap_or_default());
   let tab = tabs::launched_tab(&projects.iter().map(list).collect::<Vec<_>>(), &launching.saga)?;
@@ -2159,7 +1979,6 @@ fn main() {
     }
   };
   let launching = launch.tab.map(|saga| tabs::Launching::new(saga, launch.show));
-  // A window resolves no relative path against another's directory, so every project travels absolute.
   let projects: Vec<PathBuf> = launch.projects.iter().map(|project| fs::canonicalize(project).unwrap_or_else(|_| project.clone())).collect();
   let sagas = match env::current_exe() {
     Ok(executable) => parse::candidates(&executable),
@@ -2178,7 +1997,6 @@ fn main() {
     Some(path) if socket::send(path, &projects) => exit(0),
     Some(path) => match socket::listen(path) {
       Ok(listener) => Some(listener),
-      // Another window began listening since the send found none, so it takes the projects.
       Err(error) if error.kind() == ErrorKind::AddrInUse && socket::send(path, &projects) => exit(0),
       Err(error) => {
         eprintln!("cannot share a window through {}: {}", path.display(), error);
@@ -2191,7 +2009,6 @@ fn main() {
   if let Some(listener) = listener {
     std::thread::spawn(move || socket::receive(listener, requests));
   }
-  // Read once as the window opens, so a changed sound_command plays from the next start.
   let (player, warning) = sound::configured_player(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
   if let Some(line) = warning {
     eprintln!("{}", line);
@@ -2207,18 +2024,15 @@ fn main() {
     },
     None => (None, Layout::default()),
   };
-  // Read once at start, since a replaced file reads back as deleted afterward.
   let executable = env::current_exe().unwrap_or_default();
   let started_build = sign_off::standing_at(&executable).map(|standing| standing.inode);
 
   let application = gpui_platform::application().with_assets(Assets);
   application.run(move |cx: &mut App| {
-    // Inter ships inside the window under its OFL license, so it draws the same whatever fonts the machine has.
     let inter = vec![Cow::Borrowed(INTER_REGULAR), Cow::Borrowed(INTER_SEMIBOLD)];
     if let Err(error) = cx.text_system().add_fonts(inter) {
       eprintln!("cannot load Inter: {}", error);
     }
-    // JetBrains Mono ships the same way, for the agent output, diffs and refusals.
     if let Err(error) = cx.text_system().add_fonts(vec![Cow::Borrowed(JETBRAINS_MONO_REGULAR)]) {
       eprintln!("cannot load JetBrains Mono: {}", error);
     }
@@ -2233,8 +2047,6 @@ fn main() {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let polled_sagas = sagas.clone();
-        // The commands run off the window's thread, so a slow saga never freezes it.
-        // The watcher thread reports which projects changed, so the loop runs saga commands only for those.
         let (watch_sets, set_receiver) = std::sync::mpsc::channel::<(PathBuf, Vec<Wanted>)>();
         for folder in watch::window_folders() {
           let _ = watch_sets.send((folder.clone(), vec![Wanted { folder, name: None }]));
@@ -2272,11 +2084,9 @@ fn main() {
             issues_read.retain(|project, _| open.contains(project));
             let reading: Vec<PathBuf> = open.iter().filter(|project| changed.contains(*project) || !cache.contains_key(*project)).cloned().collect();
             changed.clear();
-            // A wake that changed no project still reads the registry and the build, which the loop has just done.
             if reading.is_empty() && !woken {
               let batch = next_batch(&batches, cx).await;
               woken = batch.as_ref().is_none_or(|found| !found.projects.is_empty());
-              // A change to an agent log alone reads that saga's run output, never its whole project.
               if let Some(found) = &batch {
                 let logs = found.agent_logs.clone();
                 let _ = this.update(cx, |window, cx| window.reread_agent_logs(&logs, cx));
@@ -2294,8 +2104,6 @@ fn main() {
                 cx.notify();
               });
             }
-            // Each project is read on its own thread and lands here as its read ends, so its tabs draw at once rather
-            // than after the slowest project.
             let (sent, landing) = std::sync::mpsc::channel();
             let (each_sagas, each_reading, known) = (sagas.clone(), reading.clone(), inputs.clone());
             cx.background_executor()
@@ -2374,8 +2182,6 @@ fn main() {
               window.first_read = window.first_read.settle();
               window.polled(results, open, started, cx);
               window.close_stale_dialog(cx);
-              // Projects sent during the poll join before any restart, so the new build is given them too; a request
-              // arriving after this stays unanswered, and its sender sends it again to the new build.
               let (late, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
               window.projects = socket::with_requested(&window.projects, late.into_iter().flatten().collect());
               socket::answer(senders);

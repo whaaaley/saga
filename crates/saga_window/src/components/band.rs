@@ -1,5 +1,3 @@
-// The band under the list: the active chapter's gate and what it waits on, its findings and next step.
-
 use crate::columns;
 use crate::columns::Columns;
 use crate::components::chapter_row;
@@ -12,10 +10,8 @@ use crate::style;
 use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LINE, MUTED, RED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, relative, rgb, svg};
 
-// The band's values at the window's 14px text.
 const BAND_TEXT: f32 = 14.;
 
-// The band's row names as the user reads them, each row keyed by its short name.
 fn shown_label(label: &str) -> &str {
   match label {
     "step" => "active step",
@@ -25,8 +21,6 @@ fn shown_label(label: &str) -> &str {
   }
 }
 
-// Each row's icon in the list's own terms: a spinner on an active step, the gate's mark on the gate, and the empty
-// circle of a step still to do on the next action.
 fn band_icon(label: &str, marked: Option<Mark>) -> AnyElement {
   let shown = match label {
     "step" | "also active" => chapter_row::spinner(),
@@ -39,20 +33,15 @@ fn band_icon(label: &str, marked: Option<Mark>) -> AnyElement {
 
 pub struct BandInput<'a> {
   pub current: Option<&'a Current>,
-  // The list's own lines, so a step the band names draws exactly as the list draws it.
   pub chapters: &'a [ChapterLine],
   pub total: usize,
   pub active: usize,
   pub mark: Option<Mark>,
   pub failure: Option<String>,
-  // A drop request waiting on the user, whose gate and next lines replace the active step's.
   pub dropping: bool,
-  // A chapter's drop waiting on the user, whose gate and next lines replace the active step's.
-  // The chapters a waiting drop names, written `chapter 3` or `chapters 2, 3`.
   pub dropping_chapter: Option<String>,
 }
 
-// `key` measures a key's width, so the key column is as wide as the longest key this band shows.
 pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn Fn(&str) -> f32) -> impl IntoElement {
   let BandInput {
     current,
@@ -78,14 +67,12 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     ];
   }
   let dropping = dropping || dropping_chapter.is_some();
-  // The active step's goal leads the band, carrying its number, so the band names what the gate and next lines are about.
   if let Some(current) = current.filter(|current| !current.waiting && current.held.is_empty()) {
     listed.insert(0, (String::from("step"), current.goal.clone()));
   }
   if let Some(failure) = failure {
     listed.push((String::from("dirty"), failure));
   }
-  // Only the active step's row carries its number, and each other active step its own.
   let first = listed.first().filter(|(label, _)| label == "step").map(|_| active);
   let columns = Columns {
     key: columns::widest(listed.iter().map(|(label, _)| String::from(shown_label(label))), key),

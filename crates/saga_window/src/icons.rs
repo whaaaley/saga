@@ -47,8 +47,6 @@ pub(crate) const ISSUES_PATH: &str = "issues.svg";
 
 pub(crate) const ISSUES_OPEN_PATH: &str = "issues-open.svg";
 
-// Each icon the window draws by its path, read from `assets/icons/`: Phosphor's own files, unchanged, and the spinner.
-// GPUI draws an SVG as a mask in the text color, so only each file's shapes matter, never its colors.
 pub(crate) const ICONS: [(&str, &[u8]); 23] = [
   (SPINNER_PATH, include_bytes!("../../../assets/icons/spinner.svg")),
   (CHECKED_PATH, include_bytes!("../../../assets/icons/check-circle-fill.svg")),

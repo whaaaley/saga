@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 pub type Clicked = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-// What the pill shows in a tab's slots: its arrow where a tab's state icon sits, the row it names and its shortcut.
 pub struct GoToFace {
   pub icon: &'static str,
   pub name: String,
@@ -26,7 +25,6 @@ pub fn go_to_face(label: String, toward: Toward) -> GoToFace {
   }
 }
 
-// The run log's pill, which leads down to its newest line.
 pub fn latest_face() -> GoToFace {
   GoToFace {
     icon: ARROW_DOWN_PATH,
@@ -35,17 +33,14 @@ pub fn latest_face() -> GoToFace {
   }
 }
 
-// The pill over the list's foot that leads back to the row the list centers, `toward` it.
 pub fn go_to_pill(label: String, toward: Toward, clicked: Clicked) -> AnyElement {
   pill("go-to-pill", go_to_face(label, toward), clicked)
 }
 
-// The pill over the run log's foot that glides it to its newest line.
 pub fn latest_pill(clicked: Clicked) -> AnyElement {
   pill("latest-pill", latest_face(), clicked)
 }
 
-// A pill drawn as a tab, centered over its area's foot.
 fn pill(id: &'static str, face: GoToFace, clicked: Clicked) -> AnyElement {
   let pill = tabs::tab_frame(id)
     .px_2()

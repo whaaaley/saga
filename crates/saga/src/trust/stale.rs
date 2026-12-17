@@ -1,15 +1,11 @@
 use std::fmt;
 
-// How a press whose request moved on is answered: by the generic stale line naming the request, or by its own message,
-// as an accept's says what changed again.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Stale {
   Replaced,
   Shown,
 }
 
-// A command's failure: its message, and whether it means the request pressed has moved on, so decide branches on the
-// kind the refusal was made with rather than on its wording.
 #[derive(Debug)]
 pub(crate) struct Failure {
   pub(crate) message: String,

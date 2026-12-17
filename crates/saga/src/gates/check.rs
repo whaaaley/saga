@@ -12,23 +12,18 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-// A runner's shell waits for this line and runs nothing on any other line or at end of file.
 pub(crate) const RELEASE: &[u8] = b"go\n";
 
 pub(crate) const RELEASED_THEN: &str = "IFS= read -r released && [ \"$released\" = go ] || exit 125; {run}";
 
-// The longest a check or a review may run before saga stops it and rejects the attempt.
 pub(crate) const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 pub(crate) const REVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
-// How long a reviewer's printed output may stay open after it exits, held by a child it left, before its answer applies.
 pub(crate) const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
-// A check's runner, started blocked so nothing runs before the attempt that owns it is written.
 pub(crate) enum Launched {
   Command { child: std::process::Child },
-  // A file gate runs nothing, so it carries the work checkpoint a `file_updated` gate compares against.
   Path { checkpoint: String },
 }
 
@@ -41,28 +36,21 @@ impl Launched {
   }
 }
 
-// A command check's runner: a shell leading its own process group that runs the check only on reading the line `go`,
-// exiting without running it at end of file, as when saga dies before releasing it,
-// with SAGA_CHECK set so the check cannot change a saga, and SAGA_STATE naming the work checkpoint; a quiet runner
-// prints nothing, so a hook's failed check adds nothing to the agent's context.
 pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> anyhow::Result<Launched> {
   use std::os::unix::process::CommandExt;
   let (Check::Command { run, output, cwd } | Check::Build { run, output, cwd }) = check else {
     return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
   };
-  // A folder that is gone runs nothing, so run_held fails the check naming it.
   if cwd.as_ref().is_some_and(|cwd| !Path::new(cwd).is_dir()) {
     return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
   }
   let mut command = Command::new("sh");
   command.args(["-c", RELEASED_THEN.replace("{run}", "exec sh -c \"$1\" < /dev/null").as_str(), "sh", run]).process_group(0).stdin(Stdio::piped());
-  // A check run in another folder still finds the checkpoint, so it is handed over absolute.
   let checkpoint = std::path::absolute(checkpoint).unwrap_or_else(|_| Path::new(checkpoint).to_path_buf());
   command.env("SAGA_CHECK", "1").env("SAGA_STATE", checkpoint);
   if let Some(cwd) = cwd {
     command.current_dir(cwd);
   }
-  // A quiet check still pipes a compared output, which decides the check without reaching the terminal.
   if quiet {
     command.stdout(if output.is_some() { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::null());
   } else {
@@ -72,7 +60,6 @@ pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> anyhow::Re
   Ok(Launched::Command { child })
 }
 
-// Stops a check's runner without releasing it, so a check whose attempt is gone runs nothing.
 pub(crate) fn discard(launched: Launched) {
   if let Launched::Command { mut child } = launched {
     gates::process::stop_group(child.id());
@@ -80,10 +67,6 @@ pub(crate) fn discard(launched: Launched) {
   }
 }
 
-// Releases a check's runner and waits for it within CHECK_TIMEOUT, then answers its key with the result: approve on
-// an exit of 0, reject with the reason otherwise, and `check timed out` on a stopped check.
-// Runs the check, holding what it prints for the terminal until its answer is known, so a passing check stays quiet
-// there unless `verbose`, while the log takes every line as it arrives.
 pub(crate) fn run_runner(launched: Launched, check: &Check, log: &Log, verbose: bool) -> Answer {
   use std::io::Write;
   let shown = Held::default();
@@ -95,7 +78,6 @@ pub(crate) fn run_runner(launched: Launched, check: &Check, log: &Log, verbose: 
   answer
 }
 
-// The bytes a check printed to its standard output and error, kept for the terminal.
 #[derive(Default)]
 struct Held {
   out: Arc<Mutex<Vec<u8>>>,
@@ -111,7 +93,6 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answe
   if let Some(cwd) = folder_of(check).filter(|cwd| !Path::new(cwd).is_dir()) {
     return Answer::Reject(format!("working folder {} does not exist", cwd));
   }
-  // A file check reads its path from its folder, when it names one.
   let within = |path: &String| folder_of(check).map_or_else(|| path.clone(), |cwd| Path::new(cwd).join(path).to_string_lossy().into_owned());
   let (mut child, run, output) = match (launched, check) {
     (Launched::Command { child }, Check::Command { run, output, .. } | Check::Build { run, output, .. }) => (child, run, output),
@@ -126,7 +107,6 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answe
   for line in lines {
     log.note(&format!("tool+ {}", line));
   }
-  // A check with `output` keeps its standard output to compare rather than show, and any other keeps it for the terminal.
   let printed = output.is_some().then(|| Arc::new(Mutex::new(Vec::new())));
   let kept = printed.clone().unwrap_or_else(|| shown.out.clone());
   let mut readers = Vec::new();
@@ -141,8 +121,6 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answe
   }
   let started = gates::process::now_millis();
   let status = loop {
-    // The check is over once its command exits, so processes it left behind in its group, which would hold its output
-    // open, are stopped while the unreaped runner still holds the group's id, and only then is the runner reaped.
     if gates::process::exited_unreaped(child.id()) {
       gates::process::stop_group(child.id());
       match child.wait() {
@@ -177,12 +155,7 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answe
   if actual == wanted { Answer::Approve } else { Answer::Reject(format!("`{}` printed other output\n{}", run, compared)) }
 }
 
-// A `file_updated` gate opens on a file, or a file in a folder when `path` ends in `/`, that holds bytes and was
-// written after the step's work checkpoint.
-// A sections gate opens once every listed heading is a whole line of the file, trailing whitespace ignored, naming each
-// one missing in list order otherwise.
 fn sections_answer(found: &str, path: &str, sections: &[String]) -> Answer {
-  // A fifo or device would block or stream forever, and a file gate runs under no timeout, so only a regular file is read.
   let regular = Path::new(found).is_file();
   let Some(text) = regular.then(|| std::fs::read_to_string(found).ok()).flatten() else {
     return Answer::Reject(format!("{} does not exist", path));
@@ -217,8 +190,6 @@ pub(crate) fn past_deadline(started: u64, now: u64, limit: std::time::Duration) 
   now.saturating_sub(started) >= limit.as_millis() as u64
 }
 
-// A check gate's policy: approve passes the chapter or fix step, and a reject counts one failed advance, holding the
-// step at the round cap.
 pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
   let chapter = &saga.chapter[state.at(saga)];
   let number = state.at(saga) + 1;
@@ -235,7 +206,6 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
       let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
       let inner = state.inner().unwrap_or_default();
       let (mut held, published) = keys::hold(name, saga, progress::record_rounds(progress::keep_findings(state)), why.clone());
-      // The hold just made is the last record, and it alone carries the count of failed advances that held it.
       if let Some(newest) = held.held.last_mut() {
         newest.failed = failed;
       }
@@ -253,7 +223,6 @@ pub(crate) fn check_outcome(name: &str, saga: &Saga, state: State, answer: Answe
   }
 }
 
-// A command the window queued for one run refuses once the saga was restarted, so it never acts on the new run.
 pub(crate) fn check_run(name: &str, run: Option<&str>) -> anyhow::Result<()> {
   let Some(run) = run else { return Ok(()) };
   if store::read_state(name)?.run.to_string() == run {

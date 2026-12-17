@@ -15,7 +15,6 @@ pub(crate) fn advance(chosen: Option<String>, verbose: bool) -> Outcome {
   advance_locked(store::lock()?, chosen, verbose)
 }
 
-// Advance under a lock its caller already holds, so a caller that checked the step first acts on that same step.
 pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbose: bool) -> Outcome {
   let Some(name) = shape::pick(chosen)? else {
     drop(guard);
@@ -38,14 +37,12 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbo
   }
 
   let chapter = &saga.chapter[state.at(&saga)];
-  // Advance starts a review gate's review itself, so every gate moves through advance alone.
   if state.fixing().is_none() && !chapter.by_user && matches!(chapter.check, Check::Verdict {}) {
     drop(guard);
     return review::review(Some(name));
   }
   review::refuse_changed_config(&state)?;
   let prepared = build::prepare(&saga, &state)?;
-  // A user step passes only on the user's press, so advance holds one it finds active rather than running a check.
   if state.fixing().is_none() && chapter.by_user {
     let (held, held_steps, published) = keys::hold_user_gates(&name, &saga, state);
     if !held_steps.is_empty() {
@@ -66,7 +63,6 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbo
   let round = state.rejected() + 1;
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
   let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None, false)?;
-  // The check's log opens under the lock, as an auto check's does, so neither can replace the other's record unseen.
   let log = match prepared {
     None if matches!(working.check, Check::Command { .. } | Check::Build { .. }) => Log::begin(&name, "check", state_step, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round))),
     _ => Log::none(),
@@ -85,7 +81,6 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbo
   settle(store::lock()?, &name, &id, pid, answer)
 }
 
-// The outcome a check's run ends its log with.
 pub(crate) fn check_outcome(answer: &Answer) -> &'static str {
   match answer {
     Answer::Approve => "check passed",
@@ -94,7 +89,6 @@ pub(crate) fn check_outcome(answer: &Answer) -> &'static str {
   }
 }
 
-// The step a check's attempt was issued for, taken from the state the attempt is issued from.
 pub(crate) fn target_of(saga: &Saga, state: &State) -> Target {
   Target {
     entry: state.entry().clone().unwrap_or_default(),
@@ -105,7 +99,6 @@ pub(crate) fn target_of(saga: &Saga, state: &State) -> Target {
   }
 }
 
-// Applies a finished check's answer to its attempt under `guard` and prints what the advance did.
 pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answer) -> Outcome {
   let name = String::from(name);
   if let Some(pid) = pid {
@@ -116,14 +109,12 @@ pub(crate) fn settle(guard: std::fs::File, name: &str, id: &str, pid: Option<u32
   };
   outcome::acknowledge(&name, &receipt)?;
   drop(guard);
-  // A check whose work changed while it ran decided nothing, so the advance is refused rather than failed.
   if receipt.code == 2 {
     return Err(anyhow::Error::msg(receipt.outcome));
   }
   for line in receipt.outcome.lines().filter(|line| !line.starts_with("passed ")) {
     println!("{}", line);
   }
-  // Another entry's unaccepted edit refuses the next command rather than this outcome, which already applied.
   match store::load(&name) {
     Ok((fresh, after)) if receipt.waiter == 1 => print::print_guide(&fresh, &after, &name)?,
     Ok((fresh, after)) => print::print_saga(&fresh, &after, &name)?,

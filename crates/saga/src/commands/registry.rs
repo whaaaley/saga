@@ -5,13 +5,10 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
-// The per-user list of every project a saga was started in, or none with neither folder set.
 pub(crate) fn registry_path() -> Option<PathBuf> {
   projects::registry_under(std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref())
 }
 
-// Adds this project to the registry when it is not listed, dropping listed projects whose state folder is gone, and
-// replaces the file whole so a reader never sees a half-written list.
 pub(crate) fn enroll() -> anyhow::Result<()> {
   let Some(registry) = registry_path() else { return Ok(()) };
   let project = fs::canonicalize(".").with_context(|| "cannot resolve this project")?;

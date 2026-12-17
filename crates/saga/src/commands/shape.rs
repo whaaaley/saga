@@ -18,12 +18,10 @@ pub(crate) fn add(chosen: Option<String>, side: &str, number: &str, table: &str)
     return Err(anyhow::anyhow!("`{}` is not a TOML inline table, such as '{{ goal = \"...\", check = {{ kind = \"verdict\" }} }}'", table));
   };
   let added = inline.clone().into_table();
-  // An entry added after another changes none of its steps, so only an insertion before one waits out its running check.
   let named: &[&str] = if after { &[] } else { &[number] };
   let code = reshape(chosen, named, |saga, _, tables| {
     let target = table_of(&tables, entry_of(saga, number)?);
     let position = if after { target + 1 } else { target };
-    // An id the entry carries is kept, so a later entry's needs can name it, and saga refuses one another entry holds.
     let mut entry = added.clone();
     if !entry.contains_key("id") && !entry.contains_key("milestone") {
       entry.insert("id", toml_edit::value(unused_id(&tables)));
@@ -49,7 +47,6 @@ pub(crate) fn move_entry(chosen: Option<String>, number: &str, side: &str, targe
     }
     let (source, destination) = (table_of(&tables, source), table_of(&tables, destination));
     let beside = if after { destination + 1 } else { destination };
-    // Taking the entry out first shifts every later place down by one.
     let position = if source < beside { beside - 1 } else { beside };
     let mut reshaped = tables;
     let moved = reshaped.remove(source);
@@ -83,19 +80,16 @@ pub(crate) fn side_of(word: &str) -> anyhow::Result<bool> {
   }
 }
 
-// The top-level entry holding the chapter numbered `number` in saga status.
 pub(crate) fn entry_of(saga: &Saga, number: &str) -> anyhow::Result<usize> {
   let wanted: usize = number.parse().map_err(|_| format!("{} is not a step number", number)).map_err(anyhow::Error::msg)?;
   let found = saga.entries.iter().position(|entry| wanted > entry.first && wanted <= entry.first + entry.count);
   found.ok_or_else(|| anyhow::anyhow!("{} has no step {}", saga.name, number))
 }
 
-// The place among the file's tables of the saga's entry `entry`, since a milestone table is no entry.
 fn table_of(tables: &[toml_edit::Table], entry: usize) -> usize {
   tables.iter().enumerate().filter(|(_, table)| !table.contains_key("milestone")).nth(entry).map_or(tables.len(), |(index, _)| index)
 }
 
-// The lowest `c<n>` no entry uses as its id.
 pub(crate) fn unused_id(tables: &[toml_edit::Table]) -> String {
   let mut number = 1;
   loop {
@@ -107,9 +101,6 @@ pub(crate) fn unused_id(tables: &[toml_edit::Table]) -> String {
   }
 }
 
-// Stamps an id on every top-level entry lacking one, applies `edit` to the entries, checks the result
-// reads as a saga, then writes it with its comments, and the state with the stamped ids, under the lock.
-// The edit waits out a running check or review of an entry it names or one that entry needs, never another entry's.
 pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Saga, &State, Vec<toml_edit::Table>) -> anyhow::Result<Vec<toml_edit::Table>>) -> Outcome {
   let _lock = store::lock()?;
   let Some(name) = pick(chosen)? else {
@@ -147,7 +138,6 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
   }
   let reshaped = edit(&saga, &state, tables)?;
 
-  // Each table keeps the place it was parsed at, and the writer sorts by that over the array's order.
   chapters.clear();
   for mut table in reshaped {
     table.set_position(None);
@@ -178,13 +168,11 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
       ..round.clone()
     })
     .collect();
-  // A stamped id names the same work, so the attempt's own-entry fingerprint moves with it.
   let restamp_attempt = |attempt: Attempt| {
     let entry = renamed(attempt.entry.clone());
     if entry == attempt.entry {
       return attempt;
     }
-    // Only work unchanged since the attempt was issued moves to the new id, so an edit made meanwhile still cancels it.
     let unchanged = attempt.whole == pin::entry_whole(&saga, &attempt.entry);
     let whole = if unchanged { pin::entry_whole(&reshaped_saga, &entry) } else { attempt.whole.clone() };
     Attempt { whole, entry, ..attempt }
@@ -216,20 +204,17 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
   progress::settle(&reshaped_saga, restamped.clone())?;
   store::write_file(&restamped.saga, &written)?;
   keys::restamp_drop_chapter(&name, &stamped)?;
-  // A held chapter's request is filed under its entry's id, so it moves with the id the stamp gave it.
   for (old, new) in state.held.iter().zip(&restamped.held) {
     request::move_slot(&name, &keys::held_slot(old), &keys::held_slot(new));
   }
   store::write_state(&name, &restamped)?;
   crate::state::agents::restamp_tokens(&name, &stamped);
-  // A held step's request title names its number, which the edit may have moved.
   if let Err(problem) = keys::repair_keys(&name, restamped) {
     warn::warn(format!("{:#}", problem));
   }
   Ok(0)
 }
 
-// The saga a command without --saga acts on: the one running saga, or none when every started saga is complete.
 pub(crate) fn pick(chosen: Option<String>) -> anyhow::Result<Option<String>> {
   if let Some(name) = chosen {
     store::check_started(&name)?;

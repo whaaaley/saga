@@ -1,6 +1,3 @@
-// A bar of rounded tabs under a 1px border, each a state icon, a name and a muted detail: the shown
-// tab filled with its name white, the others' names muted, a hovered tab lit with an X that closes it.
-
 use crate::animation;
 use crate::components::close_button;
 use crate::components::fade;
@@ -16,7 +13,6 @@ use std::rc::Rc;
 pub enum TabState {
   Running,
   Complete,
-  // Complete and not yet seen.
   Bell,
   Problem,
 }
@@ -26,14 +22,11 @@ pub struct Tab {
   pub detail: String,
   pub state: TabState,
   pub since_ding: Option<std::time::Duration>,
-  // Whether the tab's saga waits on the user: a held step, a drop or accept request, or Begin.
   pub waiting: bool,
 }
 
 const TAB_ICON: f32 = 16.;
-// Gaps of 8px between the icon, text and X, and 8px and 4px of side padding.
 const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
-// A tab shrinks no narrower than its icon, X, gaps and padding, so its controls never overlap the next tab.
 const TAB_MIN: f32 = TAB_ICON + close_button::CLOSE_SIZE + TAB_GAPS;
 
 pub fn state_icon(state: &TabState) -> AnyElement {
@@ -53,7 +46,6 @@ pub struct TabFillInput {
   pub bell: bool,
   pub waiting: bool,
   pub step: u64,
-  // How long ago a step last passed in the tab's saga, while that ding is still fading.
   pub since_ding: Option<std::time::Duration>,
 }
 
@@ -63,7 +55,6 @@ pub fn tab_fill(input: &TabFillInput) -> Option<Rgba> {
     let faded = since.as_secs_f32() / animation::DING_FADE.as_secs_f32();
     return Some(style::blend(rgb(DING), rgb(SURFACE), faded));
   }
-  // A saga waiting on the user pulses its tab even while shown, so the wait reads from anywhere in the window.
   if *waiting {
     return Some(style::blend(rgb(SURFACE), rgb(WAITING), animation::pulse_level(*step)));
   }
@@ -73,13 +64,10 @@ pub fn tab_fill(input: &TabFillInput) -> Option<Rgba> {
   bell.then(|| style::blend(rgb(SURFACE), rgb(ATTENTION), animation::pulse_level(*step)))
 }
 
-// A tab's shell, which the tab bar and the pill leading back to the active step both draw: a 32px row with 6px
-// corners holding an icon, text and any controls 8px apart.
 pub fn tab_frame(id: impl Into<ElementId>) -> Stateful<Div> {
   div().id(id).flex().items_center().gap_2().h(px(32.)).line_height(px(14. * LINE_RATIO)).rounded(px(6.))
 }
 
-// Called with the index of the tab clicked; the bar calls each from any number of click listeners.
 pub type Picked = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 pub struct TabBarInput {
@@ -87,11 +75,8 @@ pub struct TabBarInput {
   pub shown: usize,
   pub on_show: Picked,
   pub on_close: Picked,
-  // The issues toggle at the bar's left end, none while the shown saga's project has no backlog.
   pub issues: Option<SidebarToggle>,
-  // The sidebar toggle at the bar's right end, none while the shown saga's project turned the sidebar off.
   pub sidebar: Option<SidebarToggle>,
-  // The bar's text while the window's first read has projects left, none once every project is read.
   pub reading: Option<String>,
 }
 
@@ -102,7 +87,6 @@ pub struct SidebarToggle {
   pub on_toggle: Toggled,
 }
 
-// A filled icon while its sidebar is open and a muted outline while it is closed, `paths` the open and closed icons.
 fn sidebar_toggle(id: &'static str, paths: (&str, &str), toggle: SidebarToggle) -> AnyElement {
   let (path, color) = if toggle.open { (paths.0, TEXT) } else { (paths.1, MUTED) };
   let on_toggle = toggle.on_toggle;
@@ -122,11 +106,8 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     sidebar,
     reading,
   } = input;
-  // Tabs share the window's width, each fading its text out at its edge, and once each is down to its controls the bar scrolls sideways.
   let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().h_full();
   for (index, tab) in tabs.into_iter().enumerate() {
-    // The name and detail are one line of text, so a narrow tab fades them out once at the end rather than each.
-    // Only the shown tab's name is white, so it stands out without a heavier weight changing its width.
     let label = format!("{}  {}", tab.name, tab.detail);
     let detail = HighlightStyle {
       color: Some(rgb(MUTED).into()),
@@ -147,7 +128,6 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     };
     let name = fade::trailing(text, behind).text_color(rgb(if index == shown { TEXT } else { MUTED }));
     let close_picked = on_close.clone();
-    // The X shows only while its tab is hovered, so a row of tabs reads as names until the pointer reaches one.
     let close = close_button::close_button(("close", index), move |window, cx| close_picked(index, window, cx))
       .invisible()
       .group_hover("tab", |style| style.visible());
@@ -170,8 +150,6 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     }
     bar = bar.child(button);
   }
-  // The toggles sit outside the scrolling tabs, so overflowing tabs never push them out of view, and the bar keeps the
-  // same 8px on every side of its 32px buttons.
   let row = div().flex().flex_none().w_full().items_center().gap_2().px_2().h(px(TOP_BAR_HEIGHT)).border_b_1().border_color(rgb(LINE));
   let issues = issues.map(|toggle| sidebar_toggle("issues-toggle", (ISSUES_OPEN_PATH, ISSUES_PATH), toggle));
   let sidebar = sidebar.map(|toggle| sidebar_toggle("sidebar-toggle", (SIDEBAR_OPEN_PATH, SIDEBAR_PATH), toggle));
@@ -282,7 +260,6 @@ mod tests {
     assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2, Some(DING_FADE))), Some(rgb(ATTENTION)));
   }
 
-  // A view drawing the tab bar again each frame, the bar reading `reading`.
   struct Bar(Option<String>);
 
   impl gpui::Render for Bar {

@@ -6,7 +6,6 @@ pub(crate) enum Toward {
   Down,
 }
 
-// What the pill names: the first held step, else the active one, else the last step, the row the list centers.
 pub(crate) fn pill_label(chapters: &[ChapterLine]) -> Option<String> {
   let index = crate::centered_index(chapters)?;
   let chapter = &chapters[index];
@@ -18,19 +17,14 @@ pub(crate) fn pill_label(chapters: &[ChapterLine]) -> Option<String> {
   Some(format!("{} {}", named, chapter.number))
 }
 
-// The first held step, the one a waiting toast's click glides the list to so its Accept and Reject are in view.
 pub(crate) fn first_held(chapters: &[ChapterLine]) -> Option<usize> {
   chapters.iter().position(|chapter| chapter.label == Label::Held)
 }
 
-// The first item the list shows, from its logical top: the item there, or none once the top sits past the last item, as
-// a bottom-aligned list rests before any scroll, when no row reports its bounds.
 pub(crate) fn first_shown(top_item: usize, items: usize) -> Option<usize> {
   Some(top_item).filter(|&top| top < items)
 }
 
-// Which way the centered row lies while no part of it is in the view, from its top and height measured against the
-// view's top, or, before it is laid out, from its item against the first item shown; none while any of it shows.
 pub(crate) fn pill_toward(target: usize, measured: Option<(f32, f32)>, view_height: f32, first_shown: Option<usize>) -> Option<Toward> {
   let above = match measured {
     Some((top, _)) if top < 0. => true,

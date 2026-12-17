@@ -1,7 +1,6 @@
 use crate::animation;
 use gpui::{HighlightStyle, Rgba, StyledText, rgb};
 
-// Text in `base` with, while `running`, a shine walking along it toward white, one character a step.
 pub fn shine(text: String, base: Rgba, running: bool) -> StyledText {
   let step = animation::animation_step();
   let length = text.len();

@@ -1,5 +1,3 @@
-// The bar along the window's foot: the shown saga's last event and how long ago it happened.
-
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::parse;
@@ -7,7 +5,6 @@ use crate::style::{BLUE, EDGE, FOOT_HEIGHT, LINE, LINE_RATIO, MUTED, SURFACE, TE
 use gpui::{AnyElement, App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-// The text sits 1px low in the box, since centering counts the descenders and the eye centers the capitals.
 pub fn status_bar(event: Option<&(u64, String)>, raw: bool, toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
   let mut bar = div()
     .flex()
@@ -32,7 +29,6 @@ pub fn status_bar(event: Option<&(u64, String)>, raw: bool, toggle: impl Fn(&Cli
   } else {
     bar = bar.child(div().flex_1().text_color(rgb(MUTED)).child("No events yet"));
   }
-  // RAW is a rounded rectangle like a tab, lit while raw mode is on, set inside the bar so the bar keeps its height.
   let button = div().id("raw-toggle").flex_none().flex().items_center().h(px(24.)).px_2().rounded(px(6.)).font_weight(FontWeight::SEMIBOLD).cursor_pointer();
   let lit = |button: gpui::Stateful<gpui::Div>| button.bg(rgb(SURFACE)).text_color(rgb(TEXT));
   let button = if raw { lit(button) } else { button.text_color(rgb(MUTED)).hover(|hovered| hovered.bg(rgb(SURFACE))) };

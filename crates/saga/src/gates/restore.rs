@@ -21,13 +21,11 @@ struct Kept {
   time: u64,
 }
 
-// A kept folder of `name` to restore: the newest by its record's time, of run `run` when one is given.
 fn kept_run(name: &str, run: Option<&str>) -> anyhow::Result<(PathBuf, Kept)> {
   let read = |path: PathBuf| {
     let kept: Kept = toml::from_str(&fs::read_to_string(path.join("kept.toml")).ok()?).ok()?;
     (kept.saga == name && run.is_none_or(|run| run == kept.run)).then_some((path, kept))
   };
-  // Copies of one run share a time to the second, so the later copy's number breaks the tie.
   let copy = |path: &Path, kept: &Kept| {
     let folder = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
     folder.strip_prefix(&format!("{}-{}-", name, kept.run)).and_then(|number| number.parse::<u64>().ok()).unwrap_or(1)
@@ -45,7 +43,6 @@ fn kept_run(name: &str, run: Option<&str>) -> anyhow::Result<(PathBuf, Kept)> {
   Ok((folder, kept))
 }
 
-// The binding a restore request carries: the project, saga, run and the kept state's bytes.
 fn restore_binding(name: &str, folder: &Path, run: &str) -> anyhow::Result<String> {
   use sha2::Digest;
   let state = fs::read(folder.join("state.toml")).with_context(|| format!("cannot read {}", folder.display()))?;
@@ -61,7 +58,6 @@ fn refuse_started(name: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-// Files a restore request for the user, who alone brings back passed work they dropped.
 pub(crate) fn request_restore(name: &str, run: Option<&str>) -> Outcome {
   let (folder, kept) = kept_run(name, run)?;
   let _lock = store::lock()?;
@@ -73,7 +69,6 @@ pub(crate) fn request_restore(name: &str, run: Option<&str>) -> Outcome {
   Ok(3)
 }
 
-// The user's press on a restore request: Restore copies the kept state and history back, Leave restores nothing.
 pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Pressed {
   let _lock = store::lock()?;
   let (run, folder) = keys::pending_restore(name).ok_or(stale::stale(Stale::Replaced, String::from("stale")))?;
@@ -92,7 +87,6 @@ pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Pressed {
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
     Err(error) => return Err(anyhow::anyhow!("cannot read {}: {}", history.display(), error).into()),
   }
-  // The kept state is written through the store, so the state records this press and a cut-off recovery finds it done.
   let kept = folder.join("state.toml");
   let bytes = fs::read(&kept).with_context(|| format!("cannot read {}", kept.display()))?;
   let body = sign::unseal(Sealed::State, name, &bytes)?;

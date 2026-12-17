@@ -7,7 +7,6 @@ use std::path::Path;
 const ARCHIVE: &str = "saga-linux-x86_64.tar.gz";
 const DIGEST: &str = "saga-linux-x86_64.tar.gz.sha256";
 
-// The tag and repository a release build carries, refusing any other build, which has no release to update from.
 pub(crate) fn release(tag: Option<&str>, repository: Option<&str>) -> anyhow::Result<(String, String)> {
   match (tag, repository) {
     (Some(tag), Some(repository)) => Ok((tag.to_string(), repository.to_string())),
@@ -15,13 +14,11 @@ pub(crate) fn release(tag: Option<&str>, repository: Option<&str>) -> anyhow::Re
   }
 }
 
-// Whether the archive's SHA-256 is the hex digest the release published beside it.
 pub(crate) fn matches_digest(archive: &[u8], published: &str) -> bool {
   let digest: String = Sha256::digest(archive).iter().map(|byte| format!("{:02x}", byte)).collect();
   published.split_whitespace().next() == Some(digest.as_str())
 }
 
-// The `saga` and `saga-window` an archive of release `tag` holds.
 pub(crate) fn binaries(archive: &[u8], tag: &str) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
   let mut saga = None;
   let mut window = None;
@@ -43,7 +40,6 @@ pub(crate) fn binaries(archive: &[u8], tag: &str) -> anyhow::Result<(Vec<u8>, Ve
   Ok((saga, window))
 }
 
-// Replaces the `saga` and `saga-window` in `folder` with the bytes given, writing both before renaming either.
 pub(crate) fn install(folder: &Path, saga: &[u8], window: &[u8]) -> anyhow::Result<()> {
   let pairs = [("saga-window", window), ("saga", saga)];
   let mut written = Vec::new();
@@ -71,10 +67,8 @@ pub(crate) fn install(folder: &Path, saga: &[u8], window: &[u8]) -> anyhow::Resu
   Ok(())
 }
 
-// Fetches a URL's body, failing on any answer but success.
 pub(crate) type Fetch<'a> = &'a dyn Fn(&str) -> anyhow::Result<Vec<u8>>;
 
-// The build's tag and repository, as the release workflow writes them in.
 pub(crate) struct Build<'a> {
   pub(crate) tag: Option<&'a str>,
   pub(crate) repository: Option<&'a str>,
@@ -92,7 +86,6 @@ struct Asset {
   browser_download_url: String,
 }
 
-// Updates the binaries in `folder` to the latest release, returning the line to print.
 pub(crate) fn update_from(build: Build, folder: &Path, fetch: Fetch) -> anyhow::Result<String> {
   let (tag, repository) = release(build.tag, build.repository)?;
   let reach = |url: &str| fetch(url).map_err(|error| anyhow::anyhow!("cannot reach the latest release: {}", error));

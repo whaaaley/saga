@@ -8,8 +8,6 @@ const SEAL_PREFIX: &str = "# seal = ";
 
 pub(crate) const NO_STATE_FOLDER: &str = "no state folder for saga's secret: set XDG_STATE_HOME";
 
-// The project's signing secret, made once as 256 random bits in a private file in saga's state folder outside the
-// project, so an agent's edits inside the project never reach it.
 fn secret() -> anyhow::Result<Vec<u8>> {
   use std::io::Write;
   use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -33,7 +31,6 @@ fn secret() -> anyhow::Result<Vec<u8>> {
     .with_context(|| format!("cannot write {}", temporary.display()))?;
   file.write_all(text.as_bytes()).map_err(anyhow::Error::from)?;
   file.sync_all().map_err(anyhow::Error::from)?;
-  // Two commands making the secret at once both link their own file, and the one that loses reads the winner's.
   if fs::hard_link(&temporary, &path).is_err() {
     let _ = fs::remove_file(&temporary);
     return fs::read_to_string(&path).map(|text| text.trim().as_bytes().to_vec()).with_context(|| format!("cannot read {}", path.display()));
@@ -42,7 +39,6 @@ fn secret() -> anyhow::Result<Vec<u8>> {
   Ok(text.into_bytes())
 }
 
-// What a sealed file is: its kind and its saga, both under the seal, so no sealed file passes for another.
 #[derive(Clone, Copy)]
 pub(crate) enum Sealed {
   State,
@@ -68,13 +64,11 @@ fn seal_of(secret: &[u8], kind: Sealed, name: &str, body: &str) -> anyhow::Resul
   Ok(mac)
 }
 
-// A state's text with its seal as the first line.
 pub(crate) fn sealed(kind: Sealed, name: &str, body: &str) -> anyhow::Result<String> {
   let tag: String = seal_of(&secret()?, kind, name, body)?.finalize().into_bytes().iter().map(|byte| format!("{:02x}", byte)).collect();
   Ok(format!("{}{}\n{}", SEAL_PREFIX, tag, body))
 }
 
-// A state's body once its seal checks, refusing one with no seal or a failing one as changed outside saga.
 pub(crate) fn unseal(kind: Sealed, name: &str, bytes: &[u8]) -> anyhow::Result<String> {
   let changed = format!("state for {} was changed outside saga: the user drops it in the window and starts it again", name);
   let Ok(text) = std::str::from_utf8(bytes) else { return Err(anyhow::Error::msg(changed)) };

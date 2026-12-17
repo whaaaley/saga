@@ -1,5 +1,3 @@
-// A centered icon and message in place of the list, for a saga that is missing, not started or refused.
-
 use crate::animation;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
@@ -7,8 +5,6 @@ use crate::icons::{SPINNER_PATH, WARNING_PATH};
 use crate::style::{EDGE, LINE_RATIO, MONO_FAMILY, MUTED, RED, SURFACE};
 use gpui::{AnyElement, FontFeatures, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Transformation, div, percentage, px, rgb, svg};
 
-// A refusal's lines as saga printed them, each kept whole with its leading spaces, so a parse error's pointer stays
-// under the column it marks.
 pub fn printed_lines(reason: &str) -> Vec<String> {
   reason.trim_end_matches('\n').lines().map(String::from).collect()
 }
@@ -45,7 +41,6 @@ pub fn centered(path: &str, color: u32, message: String) -> AnyElement {
   icon_over(svg().path(String::from(path)).size(px(32.)).text_color(rgb(color)).into_any_element(), message)
 }
 
-// An icon above muted text, both centered in the space left.
 fn icon_over(icon: AnyElement, message: String) -> AnyElement {
   div()
     .flex_1()
@@ -60,7 +55,6 @@ fn icon_over(icon: AnyElement, message: String) -> AnyElement {
     .into_any_element()
 }
 
-// A refusal the user can accept, such as changed work, with its Accept under the message rather than in a band.
 pub fn refused_with_buttons(reason: &str, buttons: &SignOffButtons, failure: Option<String>) -> AnyElement {
   let mut below = div().flex().flex_col().flex_none().items_center().gap_2().pb(px(24.)).child(sign_off::band_buttons(buttons));
   if let Some(failure) = failure {
@@ -69,7 +63,6 @@ pub fn refused_with_buttons(reason: &str, buttons: &SignOffButtons, failure: Opt
   div().flex_1().flex().flex_col().child(refused(reason)).child(below).into_any_element()
 }
 
-// The centered text with a turning spinner above it, while the window's first read has projects left.
 pub fn loading(message: String) -> AnyElement {
   let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
   let icon = svg().path(SPINNER_PATH).size(px(32.)).text_color(rgb(MUTED)).with_transformation(turn);
@@ -81,7 +74,6 @@ pub fn loading(message: String) -> AnyElement {
 mod tests {
   use super::*;
 
-  // A view drawing the loading message again each frame.
   struct Loading;
 
   impl gpui::Render for Loading {

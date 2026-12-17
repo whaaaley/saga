@@ -14,23 +14,18 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-// A hold left unanswered this long ends the wait, so a forgotten request leaves no process behind.
 const WAIT_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
 
-// One command's several state writes land within this, so the wait reads the state once they settle.
 const WAIT_SETTLE: Duration = Duration::from_millis(50);
 
 const STREAM: &str = "presses.log";
 
-// A step the agent acts on: its saga, run, entry id and place, fix, round and attempt count, so renumbering is no new
-// step while a restart, a new fix, a new round or a failed check handing the step back is.
 type Step = (String, u64, String, usize, Option<usize>, usize, usize);
 
 pub(crate) fn wait(session: Option<&str>) -> Outcome {
   let state = request::project_state_folder().ok_or(NO_STATE_FOLDER).map_err(anyhow::Error::msg)?;
   fs::create_dir_all(&state).with_context(|| format!("cannot create {}", state.display()))?;
   let owned = session.map(|session| take_session(&state, session)).transpose()?;
-  // The watches are placed before anything is read, so a change landing between the two still wakes the wait.
   let mut watch = Watch::new(&state)?;
   let stream = state.join(STREAM);
   let cursor_path = session.map(|session| state.join("waits").join(format!("{}.cursor", session)));
@@ -60,7 +55,6 @@ pub(crate) fn wait(session: Option<&str>) -> Outcome {
       acted = if press.acted { Some(press.told.clone()) } else { acted };
       pressed = Some(press.told);
     }
-    // The cursor file sits in a watched folder, so it is written only when it moves, or each write would wake the loop.
     cursor_path.as_ref().filter(|_| cursor != saved).inspect(|path| save_cursor(path, cursor));
     saved = cursor;
     let fresh: BTreeSet<String> = actionable().difference(&before).map(|step| step.0.clone()).collect();
@@ -84,17 +78,12 @@ pub(crate) fn wait(session: Option<&str>) -> Outcome {
   }
 }
 
-// What a wake prints: the press line above, and the sagas whose blocks follow, sorted by name.
 #[derive(Debug, PartialEq)]
 struct Woken {
   press: Option<String>,
   sagas: BTreeSet<String>,
 }
 
-// Decides whether a read wakes the wait. A new step the agent acts on wakes it with that step's sagas, named under the
-// last press read; an acted press wakes it even with no new step, as a Reject or a config Accept leaves, or no saga at
-// all, as the last saga's Drop leaves, with every started saga, since a press line names none, named under the acted
-// press rather than any later line that decided nothing.
 fn wake(fresh: BTreeSet<String>, acted: Option<String>, pressed: Option<String>, started: impl FnOnce() -> Vec<String>) -> Option<Woken> {
   match acted {
     Some(press) => Some(Woken {
@@ -106,7 +95,6 @@ fn wake(fresh: BTreeSet<String>, acted: Option<String>, pressed: Option<String>,
   }
 }
 
-// Every step of a started saga the agent acts on now: an active step no check, build or review of runs.
 fn actionable() -> BTreeSet<Step> {
   let mut steps = BTreeSet::new();
   for name in store::started().unwrap_or_default() {
@@ -130,14 +118,11 @@ fn save_cursor(path: &Path, cursor: u64) {
   }
 }
 
-// A press as the agent is told it, and whether it acted, since only an acted press wakes the wait on its own.
 struct Press {
   told: String,
   acted: bool,
 }
 
-// Reads complete lines past `cursor`, moving it past each, and returns the first press,
-// skipping with a warning any line that does not hold seven fields.
 fn next_press(stream: &Path, cursor: &mut u64) -> Option<Press> {
   let mut file = fs::File::open(stream).ok()?;
   file.seek(SeekFrom::Start(*cursor)).ok()?;
@@ -165,7 +150,6 @@ fn next_press(stream: &Path, cursor: &mut u64) -> Option<Press> {
   None
 }
 
-// A session's one wait, which owns the session while its identity stays in the owner file.
 struct Owned {
   _lock: fs::File,
   owner: PathBuf,
@@ -173,16 +157,12 @@ struct Owned {
 }
 
 impl Owned {
-  // A newer wait of the session writes its own identity over this one's, so this one ends.
   fn still_ours(&self) -> bool {
     fs::read_to_string(&self.owner).map_or(true, |owner| owner == self.mine)
   }
 }
 
-// Claims the session for this wait, writing its identity where an earlier wait sees it and ends, then takes the lock
-// that earlier wait releases as it exits.
 fn take_session(state: &Path, session: &str) -> anyhow::Result<Owned> {
-  // A session id names its lock and cursor files, so it may hold only letters, digits and dashes.
   let named = !session.is_empty() && session.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
   if !named {
     return Err(anyhow::Error::msg("--session takes an id of letters, digits and dashes"));
@@ -201,8 +181,6 @@ fn take_session(state: &Path, session: &str) -> anyhow::Result<Owned> {
   Ok(Owned { _lock: lock, owner, mine })
 }
 
-// One inotify descriptor on saga's state folder, its waits folder and the project's `.saga/state/`, that last watched
-// through its nearest existing parent until it exists.
 struct Watch {
   fd: OwnedFd,
   project: bool,
@@ -210,10 +188,8 @@ struct Watch {
 
 impl Watch {
   fn new(state: &Path) -> anyhow::Result<Watch> {
-    // SAFETY: inotify_init1 takes only flags and returns a new descriptor or -1.
     let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
     let refused = format!("cannot watch {}", state.display());
-    // SAFETY: raw is a fresh descriptor this function alone owns, taken only when inotify_init1 gave one.
     let fd = (raw >= 0).then(|| unsafe { OwnedFd::from_raw_fd(raw) }).ok_or(refused.clone()).map_err(anyhow::Error::msg)?;
     let mut watch = Watch { fd, project: false };
     watch.add(state).then_some(()).ok_or(refused).map_err(anyhow::Error::msg)?;
@@ -225,11 +201,9 @@ impl Watch {
   fn add(&self, folder: &Path) -> bool {
     let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()) else { return false };
     let events = libc::IN_MODIFY | libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE | libc::IN_DELETE;
-    // SAFETY: fd is open and path is a NUL-terminated string that outlives the call.
     unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), path.as_ptr(), events) >= 0 }
   }
 
-  // Watches `.saga/state/` once it exists, else the nearest folder above it that does, so its creation is seen.
   fn place_project(&mut self) {
     if self.project {
       return;
@@ -242,7 +216,6 @@ impl Watch {
     }
   }
 
-  // Blocks until a watched folder changes or `left` runs out, then lets the burst settle and drains it.
   fn next_change(&mut self, left: Duration) {
     let mut poll = libc::pollfd {
       fd: self.fd.as_raw_fd(),
@@ -250,11 +223,9 @@ impl Watch {
       revents: 0,
     };
     let millis = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
-    // SAFETY: poll reads one valid pollfd for the length given.
     unsafe { libc::poll(&mut poll, 1, millis) };
     std::thread::sleep(WAIT_SETTLE);
     let mut buffer = [0u8; 4096];
-    // SAFETY: the buffer is writable for its whole length, and the descriptor is nonblocking, so the read returns.
     while unsafe { libc::read(self.fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) } > 0 {}
     self.place_project();
   }

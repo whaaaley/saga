@@ -9,7 +9,6 @@ use crate::toasts::{Toast, ToastKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-// What the window notices: a poll read whole against what it saw before, or the result of a press whose command failed.
 pub(crate) enum Event<'a> {
   Poll {
     polls: &'a [ProjectPoll],
@@ -25,23 +24,19 @@ pub(crate) enum Event<'a> {
   },
 }
 
-// What one event raises: its toasts, its one sound and the tabs whose step passing dings them.
 #[derive(Debug, PartialEq, Default)]
 pub(crate) struct Noticed {
   pub(crate) toasts: Vec<Toast>,
   pub(crate) ding: Option<Ding>,
   pub(crate) dinged: Vec<SagaTab>,
-  // The steps of the shown tab heard passing, by number, so their rows pulse.
   pub(crate) pulsed: Vec<usize>,
 }
 
-// The memory an event leaves and what it raises, so its toasts, sound and bells all read the same comparison.
 pub(crate) fn notice(before: &Notices, event: &Event) -> (Notices, Noticed) {
   match *event {
     Event::Poll { polls, heard, muted, shown } => {
       let toasts = activity_toasts(before, polls, shown);
       let (after, ding) = listened(&noticed(before, polls, shown), heard, muted);
-      // The shown tab already shows its step passing, so only the others ding.
       let dinged = after.dinged.iter().filter(|tab| Some(*tab) != shown).cloned().collect();
       let pulsed = after.passed.iter().filter(|(tab, _)| Some(tab) == shown).map(|(_, number)| *number).collect();
       (after, Noticed { toasts, ding, dinged, pulsed })
@@ -59,19 +54,15 @@ pub(crate) fn notice(before: &Notices, event: &Event) -> (Notices, Noticed) {
   }
 }
 
-// What a poll last read whole of one saga run.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Seen {
   pub(crate) lifecycle: Lifecycle,
   pub(crate) passed: usize,
   pub(crate) held: usize,
-  // Chapters whose steps have all passed.
   pub(crate) chapters: usize,
-  // The last chapter whose steps have all passed, as its number and label, or empty before any has.
   pub(crate) last_done: String,
 }
 
-// One saga run, so a restart under the same name is a different run with its own memory and bell.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) struct RunKey {
   pub(crate) tab: SagaTab,
@@ -82,20 +73,13 @@ pub(crate) struct RunKey {
 pub(crate) struct Notices {
   pub(crate) seen: HashMap<RunKey, Seen>,
   pub(crate) bells: HashSet<RunKey>,
-  // The number of the last event heard of each run.
   pub(crate) cursors: HashMap<RunKey, u64>,
-  // Each saga with a step newly heard passing in the last poll, so its tab can ding.
   pub(crate) dinged: Vec<SagaTab>,
-  // Each step newly heard passing in the last poll, by its saga and number, so its row can pulse.
   pub(crate) passed: Vec<(SagaTab, usize)>,
 }
 
-// One project's poll: `None` when its `saga list` failed, else each listed run and what was read of it, `None` for a
-// read that failed or exited 2.
 pub(crate) type ProjectPoll = (PathBuf, Option<Vec<(RunKey, Option<Seen>)>>);
 
-// The memory a poll leaves: each run read whole, and a bell for each run it read complete after remembering it unfinished,
-// unless its tab is shown.
 pub(crate) fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&SagaTab>) -> Notices {
   let mut found = notices.clone();
   for (project, runs) in polls {
@@ -115,19 +99,14 @@ pub(crate) fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&S
   found
 }
 
-// One run and its events read this poll, or `None` for a read that failed, exited 2 or was malformed.
 pub(crate) type EventsRead = (RunKey, Option<Vec<(u64, String)>>);
 
-// One project's events poll: `None` when its `saga list` failed, else each listed run's events read.
 pub(crate) type HeardPoll = (PathBuf, Option<Vec<EventsRead>>);
 
-// One run's events from `saga status --events-after`, each `<seq> <event>`, or `None` when any line is not that shape.
 pub(crate) fn parsed_events(text: &str) -> Option<Vec<(u64, String)>> {
   text.lines().map(|line| line.split_once(' ').and_then(|(seq, event)| Some((seq.parse().ok()?, String::from(event))))).collect()
 }
 
-// The events an `--events-after` read gave, which exits as `saga status` does, 0, 1 or 3 by the run's lifecycle, or `None`
-// for one that failed or refused.
 pub(crate) fn events_read(read: Run) -> Option<Vec<(u64, String)>> {
   match read {
     Run::Exited { code: 0 | 1 | 3, stdout, .. } => parsed_events(&stdout),
@@ -135,13 +114,11 @@ pub(crate) fn events_read(read: Run) -> Option<Vec<(u64, String)>> {
   }
 }
 
-// The step an event passes, as `Step <n> passed: <goal>` reads, or none for any other event.
 pub(crate) fn passed_step(event: &str) -> Option<usize> {
   let (number, rest) = event.strip_prefix("Step ")?.split_once(' ')?;
   rest.starts_with("passed: ").then(|| number.parse().ok()).flatten()
 }
 
-// The sound one event makes, if any.
 pub(crate) fn event_ding(event: &str) -> Option<Ding> {
   if event == "Saga complete" {
     return Some(Ding::Saga);
@@ -161,16 +138,12 @@ pub(crate) fn event_ding(event: &str) -> Option<Ding> {
   None
 }
 
-// Each listed run's events read this poll, `None` for a read that failed, exited 2 or was malformed: a run first seen
-// starts its cursor at its last event and plays nothing, a known run plays the strongest of its new events, and a failed
-// read keeps the cursor, so the next good read hears what was missed. One sound at most comes from the whole poll.
 pub(crate) fn listened(notices: &Notices, polls: &[HeardPoll], muted: &HashSet<PathBuf>) -> (Notices, Option<Ding>) {
   let mut found = notices.clone();
   found.dinged.clear();
   found.passed.clear();
   let mut ding = None;
   for (project, reads) in polls {
-    // A failed `saga list` confirms nothing gone, so only a listing read whole forgets a run it no longer lists.
     let Some(reads) = reads else { continue };
     found.cursors.retain(|key, _| key.tab.project != *project || reads.iter().any(|(read, _)| read == key));
     let (heard, sounded) = listened_project(&found, reads);
@@ -182,7 +155,6 @@ pub(crate) fn listened(notices: &Notices, polls: &[HeardPoll], muted: &HashSet<P
   (found, ding)
 }
 
-// One listed project's runs and their events, as `listened` reads them.
 fn listened_project(notices: &Notices, reads: &[EventsRead]) -> (Notices, Option<Ding>) {
   let mut found = notices.clone();
   let mut ding = None;
@@ -205,7 +177,6 @@ fn listened_project(notices: &Notices, reads: &[EventsRead]) -> (Notices, Option
   (found, ding)
 }
 
-// Whether a project's sound is off after its `saga status --features` read, keeping the last answer when the read fails.
 pub(crate) fn muted_after(last: bool, run: &Run) -> bool {
   match run {
     Run::Exited { code: 0, stdout, .. } => stdout.lines().any(|line| line == "sound off"),
@@ -227,10 +198,8 @@ pub(crate) fn held_count(status: &Status) -> usize {
   status.chapters.iter().filter(|chapter| chapter.label == Label::Held).count()
 }
 
-// One project's poll: each listed saga with its view, or the view shown when `saga list` failed.
 pub(crate) type Polled = (PathBuf, Result<Vec<(Listed, View, SignOffs)>, View>);
 
-// What each project's poll read whole, for the bell and the sounds.
 pub(crate) fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
   let seen_run = |project: &PathBuf, (saga, view, _): &(Listed, View, SignOffs)| {
     let tab = SagaTab {
@@ -238,8 +207,6 @@ pub(crate) fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
       saga: saga.name.clone(),
     };
     let read = match view {
-      // The lifecycle comes from the status read with the chapters, since `saga list` ran earlier and an append can
-      // reopen a complete saga between the two.
       View::Saga { status, complete, held, .. } => Some(Seen {
         lifecycle: match (complete, held) {
           (true, _) => Lifecycle::Complete,
@@ -259,7 +226,6 @@ pub(crate) fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
   results.iter().map(project_poll).collect()
 }
 
-// The activity toasts one poll raises against the runs each saga's last successful poll saw, none for the shown tab.
 pub(crate) fn activity_toasts(before: &Notices, polls: &[ProjectPoll], shown: Option<&SagaTab>) -> Vec<Toast> {
   let mut toasts = Vec::new();
   for (_, runs) in polls {
@@ -360,7 +326,6 @@ mod tests {
     assert_eq!((kinds, noticed.ding, after.bells.contains(&key())), (vec![ToastKind::SagaComplete], Some(Ding::Saga), true));
   }
 
-  // One poll in which the run heard a step pass since the event it last heard, with `shown` the tab in view.
   fn heard_step_pass(shown: Option<&SagaTab>) -> Noticed {
     let mut before = Notices::default();
     before.cursors.insert(key(), 1);
@@ -376,7 +341,6 @@ mod tests {
     notice(&before, &event).1
   }
 
-  // The rows the shown tab pulses when a poll hears step 4's pass at event 2, with the run's cursor as `cursor` before.
   fn pulsed_from(cursor: Option<u64>) -> Vec<usize> {
     let mut before = Notices::default();
     if let Some(cursor) = cursor {
@@ -489,7 +453,6 @@ mod tests {
     assert!(!rings(&found, &fixtures::pressed_tab()));
   }
 
-  // A poll of each run's project listed whole, holding those runs' events reads.
   fn heard_in(reads: &[EventsRead]) -> Vec<HeardPoll> {
     let mut polls: Vec<HeardPoll> = Vec::new();
     for read in reads {

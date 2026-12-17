@@ -8,9 +8,7 @@ pub(crate) enum Label {
   Active,
   Locked,
   Held,
-  // A step of a chapter the user dropped, its goal carrying the note `(dropped: <reason>)`.
   Dropped,
-  // An entry waiting on held chapters it needs, its goal carrying the note `needs <m>, <k>`.
   Blocked,
 }
 
@@ -19,27 +17,17 @@ pub(crate) struct ChapterLine {
   pub(crate) label: Label,
   pub(crate) number: usize,
   pub(crate) goal: String,
-  // The chapter this line starts, its number, label and state.
   pub(crate) group: Option<(usize, String, Label)>,
-  // The entries the chapter this line starts needs, each as its `needs` line names it: a chapter number, or `id:` and
-  // the written id of an entry before any labeled chapter.
   pub(crate) needs: Vec<String>,
-  // When the chapter this line starts began, from the `began` line `saga status` prints under its chapter line.
   pub(crate) began: Option<u64>,
-  // Its review rounds, 1 for a chapter worked in one round or not yet reviewed again.
   pub(crate) rounds: usize,
   pub(crate) steps: Vec<Step>,
-  // Which gate the chapter waits behind, from `saga status --marks`, or none when that listing named no such chapter.
   pub(crate) mark: Option<Mark>,
-  // Whether its check or reviewer runs right now, from `saga current`'s `running:` line for the active step.
   pub(crate) running: bool,
-  // Each review round's token counts, its round then new and cached, from `saga status --tokens`, in round order.
   pub(crate) tokens: Vec<(usize, (u64, u64))>,
-  // The milestone this line starts, its number and label, from the `milestone <k>: <label>` line above it.
   pub(crate) milestone: Option<(usize, String)>,
 }
 
-// Who opens a chapter's gate: saga running its check, the saga's reviewer, or the user.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum Mark {
   Check,
@@ -62,22 +50,16 @@ pub(crate) enum StepLabel {
   Done,
   Active,
   Locked,
-  // A finding of the review's last rejection, open or resolved.
   Open,
   Fixed,
   Declined,
-  // The heading of one review round's findings, kept under its chapter.
   Round,
-  // Why a held step waits: the user's rejection, or the failure that held it.
   Rejected,
   Failed,
-  // The drop a held sign-off asks the user to decide, named under its buttons.
   Asked,
-  // A chapter's need that holds a step for the user.
   Waiting,
 }
 
-// One fix step `saga status` lists under the active chapter.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Step {
   pub(crate) label: StepLabel,
@@ -88,41 +70,29 @@ pub(crate) struct Step {
 pub(crate) struct Status {
   pub(crate) name: String,
   pub(crate) chapters: Vec<ChapterLine>,
-  // The index of the last step line of each milestone `status` heads, in order.
   pub(crate) milestones: Vec<usize>,
-  // Each chapter with a kind, its number mapped to the kind and the color its `chapter` line names.
   pub(crate) kinds: Vec<(usize, (String, String))>,
 }
 
 #[derive(Debug, PartialEq, Default, Clone)]
 pub(crate) struct Current {
-  // What `saga current` printed, whole and as printed, for raw mode.
   pub(crate) printed: String,
   pub(crate) heading: String,
-  // Whether the saga waits for the user's Begin, its heading then the whole of what `current` says beside its hint.
   pub(crate) waiting: bool,
   pub(crate) hint: String,
   pub(crate) goal: String,
   pub(crate) check: String,
-  // The gate decided right now, `check` or `review`, from the `running: ` line.
   pub(crate) running: Option<String>,
   pub(crate) open: Vec<String>,
   pub(crate) held: Vec<String>,
-  // Each `blocked:` line of a held saga, a blocked entry's first chapter and the holds it needs.
   pub(crate) blocked: Vec<String>,
-  // Every active chapter after the first, as `<n>. <goal>`, from the blocks after the first.
   pub(crate) others: Vec<String>,
-  // Each active step whose check or review runs now, by number, from a `running:` line in its block.
   pub(crate) running_steps: Vec<usize>,
   pub(crate) next: String,
-  // The review round once past the first, else 0.
   pub(crate) round: usize,
-  // The running fix step's place and the step count, from the heading.
   pub(crate) step: Option<(usize, usize)>,
 }
 
-// What running one saga command gave: its exit code and output, a saga that would not run or
-// ended on a signal, or no saga found at all.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Run {
   Exited { code: i32, stdout: String, stderr: String },
@@ -138,7 +108,6 @@ pub(crate) enum View {
   Saga { status: Status, current: Option<Box<Current>>, complete: bool, held: bool },
 }
 
-// The saga beside the window first, so one install keeps both the same version, then the PATH's.
 pub(crate) fn candidates(executable: &Path) -> Vec<PathBuf> {
   let mut found = Vec::new();
   if let Some(folder) = executable.parent() {
@@ -152,7 +121,6 @@ pub(crate) fn run(sagas: &[PathBuf], project: &Path, args: &[String]) -> Run {
   run_with_input(sagas, project, args, None)
 }
 
-// Runs a command with `input` written to its standard input, as a press passes its window code, or none at all.
 pub(crate) fn run_with_input(sagas: &[PathBuf], project: &Path, args: &[String], input: Option<String>) -> Run {
   let command = args.join(" ");
   for saga in sagas {
@@ -187,7 +155,6 @@ pub(crate) fn run_with_input(sagas: &[PathBuf], project: &Path, args: &[String],
   Run::NotFound
 }
 
-// A command's exit code and output, or the view to show in place of every other line.
 pub(crate) fn output(run: Run) -> Result<(i32, String), View> {
   match run {
     Run::NotFound => Err(View::NotFound),
@@ -225,13 +192,11 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
   }
 }
 
-// The tokens a step's `round <k>` heading reported, or none when that round reported none.
 pub(crate) fn round_tokens(chapter: &ChapterLine, heading: &str) -> Option<(u64, u64)> {
   let round: usize = heading.strip_prefix("round ")?.parse().ok()?;
   chapter.tokens.iter().find(|(number, _)| *number == round).map(|(_, counts)| *counts)
 }
 
-// Each line of `saga status --tokens` is a step's number, its round, then that round's new and cached token counts.
 pub(crate) fn parse_tokens(text: &str) -> Vec<(usize, usize, (u64, u64))> {
   let read = |line: &str| {
     let words: Vec<&str> = line.split(' ').collect();
@@ -241,7 +206,6 @@ pub(crate) fn parse_tokens(text: &str) -> Vec<(usize, usize, (u64, u64))> {
   text.lines().filter_map(read).collect()
 }
 
-// Sets each chapter's token counts from a `saga status --tokens` run, leaving a view whose read failed as it is.
 pub(crate) fn with_tokens(view: View, tokens: Run) -> View {
   let View::Saga { mut status, current, complete, held } = view else { return view };
   if let Ok((_, text)) = output(tokens) {
@@ -255,8 +219,6 @@ pub(crate) fn with_tokens(view: View, tokens: Run) -> View {
   View::Saga { status, current, complete, held }
 }
 
-// A token count as the step list writes it: whole thousands as `84k`, millions and billions to one decimal as `1.2M`
-// and `1.2B`, and fewer than a thousand as they are.
 pub(crate) fn compact(count: u64) -> String {
   if count >= 1_000_000_000 {
     return format!("{:.1}B", count as f64 / 1_000_000_000.0);
@@ -270,7 +232,6 @@ pub(crate) fn compact(count: u64) -> String {
   count.to_string()
 }
 
-// Each line of `saga status --marks` is the saga's name, the step's number and its gate's name.
 pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
   let mut marks = Vec::new();
   for line in text.lines() {
@@ -290,9 +251,6 @@ pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
   marks
 }
 
-// Each chapter line is two spaces, a label padded to seven characters, a space, `<n>. ` and the goal,
-// and a `chapter <k>: <label>` line labels the chapter right under it.
-// What `current` and `status` put after a saga's name while it waits for the user's Begin.
 pub(crate) const WAITS_TO_BEGIN: &str = ": waits for the user to begin it";
 
 pub(crate) fn parse_status(text: &str) -> Status {
@@ -349,7 +307,6 @@ pub(crate) fn parse_status(text: &str) -> Status {
   Status { name, chapters, milestones, kinds }
 }
 
-// A chapter is dropped once all its steps are, held once any step in it is held, passed once all are, active while one is, and locked otherwise.
 pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Label {
   if labels.clone().any(|label| label == Label::Held) {
     return Label::Held;
@@ -366,14 +323,11 @@ pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Labe
   Label::Locked
 }
 
-// The number and label of a `milestone <k>: <label>` line.
 pub(crate) fn milestone_heading(line: &str) -> Option<(usize, String)> {
   let (number, label) = line.strip_prefix("milestone ")?.split_once(": ")?;
   Some((number.parse().ok()?, String::from(label)))
 }
 
-// The number and label of a `chapter <k>: <label>` heading.
-// The kind and color a `chapter <k> / <kind> <color>: <label>` line names, none for a chapter with no kind.
 pub(crate) fn chapter_kind(line: &str) -> Option<(String, String)> {
   let (head, _) = line.strip_prefix("chapter ")?.split_once(": ")?;
   let (_, kind) = head.split_once(" / ")?;
@@ -412,8 +366,6 @@ pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
   chapter_line(label, number, goal, rounds)
 }
 
-// The state of one need of a chapter, from the steps of the chapter it names: passed once every one has passed, held
-// while one is held, and locked otherwise.
 pub(crate) fn need_state(chapters: &[ChapterLine], need: &str) -> Label {
   let first = chapters.iter().position(|chapter| chapter.group.is_some()).unwrap_or(chapters.len());
   let steps = match need.strip_prefix("id:") {
@@ -433,7 +385,6 @@ pub(crate) fn need_state(chapters: &[ChapterLine], need: &str) -> Label {
   Label::Locked
 }
 
-// A listed line with no group, fix steps or mark yet, none when its number is not one.
 pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usize) -> Option<ChapterLine> {
   Some(ChapterLine {
     label,
@@ -451,14 +402,12 @@ pub(crate) fn chapter_line(label: Label, number: &str, goal: String, rounds: usi
   })
 }
 
-// A blocked line ends ` (needs <m>, <k>)`, which the window shows as the note `needs <m>, <k>`.
 pub(crate) fn parse_blocked(number: &str, written: &str) -> Option<ChapterLine> {
   let (goal, needs) = written.rsplit_once(" (needs ")?;
   let needs = needs.strip_suffix(')')?;
   chapter_line(Label::Blocked, number, format!("{}  needs {}", goal, needs), 1)
 }
 
-// Takes a ` (round <k>)` or ` (<k> rounds)` suffix off a goal, giving the goal and its rounds.
 pub(crate) fn split_rounds(written: &str) -> (String, usize) {
   let Some((goal, suffix)) = written.rsplit_once(" (") else {
     return (String::from(written), 1);
@@ -471,7 +420,6 @@ pub(crate) fn split_rounds(written: &str) -> (String, usize) {
   }
 }
 
-// A step line is four spaces, a label padded to seven characters, a space and the step's goal.
 pub(crate) fn parse_step_line(line: &str) -> Option<Step> {
   let rest = line.strip_prefix("    ")?;
   if rest.starts_with("round ") {
@@ -504,7 +452,6 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
   }
   let mut lines = text.lines();
   let heading = lines.next().unwrap_or_default().to_string();
-  // Each further active step's block opens with the same `<name>: step ` its first line does.
   let opening = heading.split_once(": step ").map(|(name, _)| format!("{}: step ", name));
   let mut current = Current {
     printed: String::from(text),
@@ -561,14 +508,12 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
   Some(current)
 }
 
-// The `fix <k> of <m>` a heading ends with while a fix runs.
 pub(crate) fn fix_step(heading: &str) -> Option<(usize, usize)> {
   let (_, place) = heading.rsplit_once(", fix ")?;
   let (running, total) = place.split_once(" of ")?;
   Some((running.parse().ok()?, total.parse().ok()?))
 }
 
-// The active chapter's number, or one past the last once no chapter is active, complete or held only.
 pub(crate) fn active_number(status: &Status, complete: bool) -> usize {
   let active = status.chapters.iter().find(|chapter| chapter.label == Label::Active);
   match active {
@@ -577,8 +522,6 @@ pub(crate) fn active_number(status: &Status, complete: bool) -> usize {
   }
 }
 
-// Whether a poll shows the saga started over, under another name or with its active chapter falling, so the list jumps
-// to the active chapter rather than gliding.
 pub(crate) fn restarted(before: &View, after: &View) -> bool {
   let (View::Saga { status: was, complete: was_complete, .. }, View::Saga { status, complete, .. }) = (before, after) else {
     return false;
@@ -595,8 +538,6 @@ pub(crate) fn ago(seconds: u64) -> String {
   }
 }
 
-// Chapters whose steps have all passed, the steps before the first label counting as one.
-// The last chapter whose steps have all passed, as `<number> <label>`, or empty before any has.
 pub(crate) fn last_done(status: &Status) -> String {
   let mut last = String::new();
   let mut current = String::new();
@@ -639,7 +580,6 @@ pub(crate) fn eyebrow(status: &Status) -> String {
   format!("{} OF {} PASSED", passed_count(status), counted)
 }
 
-// The gate the band names: the active chapter's, or the user's while only held chapters are left.
 pub(crate) fn active_mark(status: &Status, complete: bool) -> Option<Mark> {
   let active = active_number(status, complete);
   let found = status.chapters.iter().find(|chapter| chapter.number == active).and_then(|chapter| chapter.mark);

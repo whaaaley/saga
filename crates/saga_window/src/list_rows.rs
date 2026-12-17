@@ -1,5 +1,3 @@
-// The chapter list as the items the lazily laid out list draws, and the pure decisions about them.
-
 use crate::components::scroll::Scroll;
 use crate::components::scroll_fade::fade_height;
 use crate::parse;
@@ -10,49 +8,35 @@ use gpui::{AnyElement, App, List, ListAlignment, ListState, Window, list, px, rg
 use std::ops::Range;
 use std::rc::Rc;
 
-// One item of the list: a chapter's header, a step's own row, its sign-off buttons, or one line under it, a fix, a
-// finding or the request its buttons decide.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum ListRow {
-  // A milestone's header above its first chapter's, passed once all its steps are done and locked until then.
   Milestone(Header),
   Header(Header),
   Step(ChapterLine),
   Buttons(usize),
-  // The screenshots a held step's chapter captured, as thumbnails under its buttons.
   Screens(usize, Vec<crate::screens::Screen>),
   Detail(Step),
-  // A review round's heading under its step, with the tokens that round reported.
   Round(Step, Option<(u64, u64)>),
-  // One line of a chapter's needs, drawn under its header's label rather than at a step's detail column.
   Need(Step),
 }
 
-// A chapter's number, label and state.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Header {
   pub(crate) number: usize,
   pub(crate) label: String,
   pub(crate) state: Label,
-  // When the chapter's first step became active, in epoch milliseconds, none before it has.
   pub(crate) began: Option<u64>,
-  // The chapter's kind and the color its `chapter` line names, none for a chapter with no kind.
   pub(crate) kind: Option<(String, String)>,
 }
 
-// The item holding step `number`'s own buttons, which sit below its row as an item of their own.
 pub(crate) fn buttons_item(rows: &[ListRow], number: usize) -> Option<usize> {
   rows.iter().position(|row| *row == ListRow::Buttons(number))
 }
 
-// How far past its view the list lays rows out, so a glide or notch meets rows already measured.
 const OVERDRAW: f32 = 400.;
 
-// The height a row not yet laid out is taken to have, one line's row, until it is measured.
 const ROW_ESTIMATE: f32 = 36.;
 
-// The list the window shows: its rows as last drawn, the state laying them out, and the scroll over it. A saga waiting
-// to begin reads from the top and a begun one settles its rows above the band, so each keeps a state of its own.
 pub(crate) struct LazyList {
   pub(crate) from_top: bool,
   pub(crate) state: ListState,
@@ -73,10 +57,7 @@ impl LazyList {
     }
   }
 
-  // Takes a poll's rows, laying out again only the range that changed, so unchanged rows keep their measured heights.
   pub(crate) fn sync(&mut self, rows: Vec<ListRow>, from_top: bool) {
-    // Begin rebuilds the list with its other alignment, which would draw a bottom-aligned list's last rows until the
-    // window centers its active step, so the rebuilt list starts at its top, where the list just stood.
     let rebuilt = from_top != self.from_top;
     if rebuilt {
       *self = LazyList::new(from_top);
@@ -86,15 +67,11 @@ impl LazyList {
     if rebuilt {
       self.state.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) });
     }
-    // Spliced rows arrive with no height, and the list forgets every height when its width changes, its first layout
-    // included, so each sync gives every row without one the estimate, measured rows keeping theirs as their hint.
     let _ = self.state.clone().with_uniform_item_height(px(ROW_ESTIMATE));
     self.rows = Rc::new(rows);
   }
 }
 
-// A chapter's written needs drawn as a round draws its findings: a `needs` line over one line per need, marked met,
-// held for the user or still to come, folded to one met line once every need has passed.
 fn need_rows(chapters: &[ChapterLine], needs: &[String]) -> Vec<Step> {
   let states: Vec<Label> = needs.iter().map(|need| parse::need_state(chapters, need)).collect();
   let named = |need: &String| match need.strip_prefix("id:") {
@@ -134,13 +111,11 @@ fn need_rows(chapters: &[ChapterLine], needs: &[String]) -> Vec<Step> {
   rows
 }
 
-// Whether every step of the milestone starting at `from`'s first line, up to the next milestone, passed or was dropped.
 pub(crate) fn milestone_done(from: &[ChapterLine]) -> bool {
   let end = from.iter().skip(1).position(|line| line.milestone.is_some()).map_or(from.len(), |at| at + 1);
   from[..end].iter().all(|line| matches!(line.label, Label::Passed | Label::Dropped))
 }
 
-// `buttons` names each step with sign-off buttons and the request title they carry, as a drop request's.
 pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> Vec<ListRow> {
   let mut rows = Vec::new();
   for (index, chapter) in chapters.iter().enumerate() {
@@ -171,7 +146,6 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
       rows.extend(details(chapter));
       continue;
     };
-    // A titled request, as a drop's, draws its step as held, naming what it decides under its buttons.
     if let Some(title) = title {
       let asked = Step {
         label: StepLabel::Asked,
@@ -189,8 +163,6 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
   rows
 }
 
-// The lines under a step's row, each round heading carrying its own round's tokens, and a heading of its own for a
-// round that reported tokens but kept no findings, placed in round order.
 fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   let heading = |round: usize| Step {
     label: StepLabel::Round,
@@ -215,8 +187,6 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   rows
 }
 
-// The next move in placing item `target`: reveal it so the list lays it out, or, once measured at `top` below the
-// view's top and `height` tall, the shift that centers it in a view `view` tall.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Placing {
   Reveal(usize),
@@ -230,7 +200,6 @@ pub(crate) fn placing(target: usize, measured: Option<(f32, f32)>, view: f32) ->
   }
 }
 
-// The item `--show` names: a step's own row, a chapter's header or a milestone's header.
 pub(crate) fn shown_item(rows: &[ListRow], row: Row) -> Result<usize, String> {
   let found = rows.iter().position(|item| match (item, row) {
     (ListRow::Step(line), Row::Step(number)) => line.number == number,
@@ -245,7 +214,6 @@ pub(crate) fn shown_item(rows: &[ListRow], row: Row) -> Result<usize, String> {
   found.ok_or_else(|| format!("holds no {}", kind))
 }
 
-// The next move in placing a shown row just below the top fade of a view `view` tall, so the row draws at full strength.
 pub(crate) fn showing(target: usize, measured: Option<(f32, f32)>, view: f32) -> Placing {
   match measured {
     Some((top, _)) => Placing::Shift(top - fade_height(view)),
@@ -253,24 +221,18 @@ pub(crate) fn showing(target: usize, measured: Option<(f32, f32)>, view: f32) ->
   }
 }
 
-// Whether a shown row stays where placing it puts it: it is within a pixel of its spot, or the list's scroll is held at
-// either end, where no further shift can move it.
 pub(crate) fn settled(shift: f32, distance: f32, overflow: f32) -> bool {
   shift.abs() < 1. || distance <= 0. || distance >= overflow
 }
 
-// The item a refresh glides to: the active one, unless `--show` placed a row the list keeps.
 pub(crate) fn glide_target(placed: bool, active: Option<usize>) -> Option<usize> {
   active.filter(|_| !placed)
 }
 
-// How far to scroll down so a row whose top sits `top` below the view's top, `height` tall, centers in a view `view` tall.
 pub(crate) fn centering_shift(top: f32, height: f32, view: f32) -> f32 {
   top + height / 2. - view / 2.
 }
 
-// Where a measured row sits: its `top` below the view's top and `size` tall, in a view `view` tall, scrolled
-// `scrolled` now and coming to rest at `landing`.
 pub(crate) struct RowSpot {
   pub(crate) top: f32,
   pub(crate) size: f32,
@@ -279,16 +241,12 @@ pub(crate) struct RowSpot {
   pub(crate) landing: f32,
 }
 
-// Whether the row will sit wholly below the top fade and above the view's foot once the list comes to rest, since a
-// glide still running carries a row in view now out of it.
 pub(crate) fn shown_at_rest(spot: RowSpot) -> bool {
   let RowSpot { top, size, view, scrolled, landing } = spot;
   let resting = top + scrolled - landing;
   resting >= fade_height(view) && resting + size <= view
 }
 
-// The range of `old` a poll replaced and how many items replace it, the rows both share at either end kept, so their
-// measured heights stay.
 pub(crate) fn changed_range<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>, usize) {
   let kept = old.iter().zip(new).take_while(|(was, now)| was == now).count();
   let shorter = old.len().min(new.len()) - kept;
@@ -296,7 +254,6 @@ pub(crate) fn changed_range<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>
   (kept..old.len() - tail, new.len() - kept - tail)
 }
 
-// The list element over `rows`, drawing each row with `draw` only when the list lays it out.
 pub(crate) fn rows_list(state: &ListState, rows: Rc<Vec<ListRow>>, draw: impl Fn(&ListRow) -> AnyElement + 'static) -> List {
   list(state.clone(), move |index, _: &mut Window, _: &mut App| draw(&rows[index]))
 }
@@ -476,7 +433,6 @@ pub(crate) mod tests {
     assert!(!milestone_done(&[first, chapter(2, Label::Active, 0)]));
   }
 
-  // A one-step chapter headed `label`, its step `state`, needing `needs`.
   fn grouped(number: usize, label: &str, state: Label, needs: &[&str]) -> ChapterLine {
     let mut line = chapter(number * 10, state.clone(), 0);
     line.group = Some((number, String::from(label), state));

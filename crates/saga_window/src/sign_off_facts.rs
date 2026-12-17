@@ -1,10 +1,6 @@
-// The facts a chapter's sign-off dialog lists, each worked out from text and values the window has already read, so
-// none needs the dialog or a process to check.
-
 use crate::parse::{ChapterLine, Label, Mark, StepLabel};
 use std::path::PathBuf;
 
-// What a chapter's sign-off dialog shows in place of a bare held step, gathered once when the dialog opens.
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct ChapterFacts {
   pub(crate) number: usize,
@@ -17,14 +13,12 @@ pub(crate) struct ChapterFacts {
   pub(crate) on_accept: String,
 }
 
-// The chapter that holds step `held`, as its number and label, none when no labeled chapter starts at or before it.
 pub(crate) fn chapter_of(chapters: &[ChapterLine], held: usize) -> Option<(usize, String)> {
   let upto = chapters.iter().take_while(|line| line.number <= held);
   let started = upto.filter_map(|line| line.group.as_ref()).last();
   started.map(|(number, label, _)| (*number, label.clone()))
 }
 
-// `git diff --shortstat HEAD`'s line as its file count, lines added and lines removed, or none when there is no change.
 pub(crate) fn shortstat(line: &str) -> Option<(usize, usize, usize)> {
   let mut read = (0, 0, 0);
   let mut found = false;
@@ -42,7 +36,6 @@ pub(crate) fn shortstat(line: &str) -> Option<(usize, usize, usize)> {
   found.then_some(read)
 }
 
-// The `Changed` row: the tracked change with each untracked file, given as its line count, added as one file.
 pub(crate) fn changed(tracked: Option<(usize, usize, usize)>, untracked: &[usize]) -> Option<String> {
   if tracked.is_none() && untracked.is_empty() {
     return None;
@@ -52,7 +45,6 @@ pub(crate) fn changed(tracked: Option<(usize, usize, usize)>, untracked: &[usize
   Some(format!("{} files, +{} -{}", files + untracked.len(), added + new_lines, removed))
 }
 
-// The steps of chapter `group`: from the step that starts it to the step before the next chapter.
 fn chapter_steps(chapters: &[ChapterLine], group: usize) -> &[ChapterLine] {
   let starts = |line: &ChapterLine| line.group.as_ref().is_some_and(|(number, _, _)| *number == group);
   let Some(start) = chapters.iter().position(starts) else { return &[] };
@@ -61,7 +53,6 @@ fn chapter_steps(chapters: &[ChapterLine], group: usize) -> &[ChapterLine] {
   &chapters[start..end]
 }
 
-// The `Reviews` row for chapter `group`: its passed reviewer steps and the findings resolved under them.
 pub(crate) fn reviews(chapters: &[ChapterLine], group: usize) -> Option<String> {
   let passed: Vec<&ChapterLine> = chapter_steps(chapters, group).iter().filter(|line| line.label == Label::Passed && line.mark == Some(Mark::Review)).collect();
   if passed.is_empty() {
@@ -71,13 +62,11 @@ pub(crate) fn reviews(chapters: &[ChapterLine], group: usize) -> Option<String> 
   Some(format!("{} passed, {} findings resolved", passed.len(), resolved))
 }
 
-// The newest of `files`, each a name and the epoch millisecond it was written, written at or after `since`.
 pub(crate) fn newest(files: &[(String, u64)], since: u64) -> Option<String> {
   let written = files.iter().filter(|(_, at)| *at >= since);
   written.max_by_key(|(_, at)| *at).map(|(name, _)| name.clone())
 }
 
-// The `On accept` row: the goal of the step after `held`, or that the saga is complete after the last.
 pub(crate) fn on_accept(chapters: &[ChapterLine], held: usize) -> String {
   let next = chapters.iter().find(|line| line.number == held + 1);
   next.map_or_else(|| String::from("the saga is complete"), |line| line.goal.clone())
@@ -109,7 +98,6 @@ mod tests {
     }
   }
 
-  // Chapter 1 holds steps 1 to 4, a passed command step among them, and chapter 2 holds steps 5 and 6.
   fn chapters() -> Vec<ChapterLine> {
     vec![
       step(1, Label::Passed, Mark::Review, Some(1), 2),

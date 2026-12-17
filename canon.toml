@@ -1852,3 +1852,20 @@ Planned: the window opens a settings menu from a gear in its status bar, writing
 Since the move to canon it is checked in PLAN.md: contains `## Planned: the settings menu`.
 Decided by Dustin on 2026-12-11, as D-0133.
 """
+
+# Comments
+
+[[rule]]
+title = "Rust code holds no comments but upstream URLs"
+paths = ["crates/**/*.rs", "!crates/*/tests/**"]
+kind = "file"
+claims = [
+  { op = "not matches", value = '(^|[^:/"])//($|[^/! \n]| ($|[^h])| h($|[^t])| ht($|[^t])| htt($|[^p])| http($|[^s:])| https($|[^:])| https?:($|[^/]|/($|[^/]))| https?://[^ \t\n]*[ \t]+[^ \t\n]| https?://[^ \t\n]*[^0-9 \t\n][ \t]*$| https?://[ \t]*$| https?://[^ \t\n]*[^/0-9 \t\n][0-9]+[ \t]*$| https?:/[^ \t\n]*(/[^/ \t\n]*[^/ \t\nsl]|/ssues|/[^/ \t\n]*[^/ \t\ni]ssues|/sues|/[^/ \t\n]*[^/ \t\ns]sues|/ues|/[^/ \t\n]*[^/ \t\ns]ues|/es|/[^/ \t\n]*[^/ \t\nu]es|/s|/[^/ \t\n]*[^/ \t\ne]s|/[^/ \t\n]+issues|/ull|/[^/ \t\n]*[^/ \t\np]ull|/ll|/[^/ \t\n]*[^/ \t\nu]ll|/l|/[^/ \t\n]*[^/ \t\nl]l|/[^/ \t\n]+pull)/[0-9]+[ \t]*$)' },
+]
+why = """
+A comment in the code tends to argue for why the code is the way it is, which goes stale and invites the next change to argue back instead of fixing it.
+The code says what it does, and a known limitation or workaround is written in README.md or ARCHITECTURE.md, where it is reviewed as documentation.
+Rust is saga's language, so the ban covers its sources; scripts and tests keep their comments, since shell spells out little of its intent and a test's comment says what it sets up.
+A comment may hold only a URL to an upstream issue or pull request, ending in its number, as // https://github.com/zed-industries/zed/issues/..., and /// and //! doc comments stay, since rustdoc reads them.
+Modeled on canon's rule that Go code holds no comments but upstream URLs.
+"""

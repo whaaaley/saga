@@ -3,11 +3,8 @@ use crate::tabs::SagaTab;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-// How long a toast shows before it fades, unless its close button takes it sooner.
 pub(crate) const TOAST_FADE: Duration = Duration::from_secs(6);
 
-// How far below the top of the area they float over the toasts start: the list under a saga's header and strip, or a
-// body with no header.
 pub(crate) const TOAST_TOP: f32 = 12.;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -23,27 +20,22 @@ pub(crate) struct Toast {
   pub(crate) kind: ToastKind,
   pub(crate) title: String,
   pub(crate) body: String,
-  // The saga an activity toast is about, so two sagas whose names read alike keep a toast each.
   pub(crate) about: Option<SagaTab>,
 }
 
-// The toast for a press whose command failed, naming what was pressed and the command's error.
 pub(crate) fn failed_toast(label: &str, tool: &str, project: &Path, error: &str) -> Toast {
   Toast {
     kind: ToastKind::Failed,
     title: format!("{} failed", label),
-    // A tool's error opens with its name, as saga's do, which the toast leaves out with the rest of the tool's name.
     body: format!("{}: {}", tabs::tab_name(project), error.strip_prefix(&format!("{}: ", tool)).unwrap_or(error)),
     about: None,
   }
 }
 
-// The saga a click on the toast jumps to: only a waiting toast takes the click, to bring its held step into view.
 pub(crate) fn jump_target(toast: &Toast) -> Option<&SagaTab> {
   toast.about.as_ref().filter(|_| toast.kind == ToastKind::Waiting)
 }
 
-// The toasts showing, newest first, each with when it showed.
 #[derive(Default)]
 pub(crate) struct Toasts {
   pub(crate) showing: Vec<(u64, Toast, Instant)>,
@@ -51,7 +43,6 @@ pub(crate) struct Toasts {
 }
 
 impl Toasts {
-  // A toast saying what one already showing says takes its place, newest, so repeats never stack.
   pub(crate) fn push(&mut self, toast: Toast, now: Instant) {
     self.showing.retain(|(_, shown, _)| shown != &toast);
     self.next += 1;
@@ -62,12 +53,10 @@ impl Toasts {
     self.showing.retain(|(shown, _, _)| *shown != id);
   }
 
-  // Drops each toast shown `TOAST_FADE` or longer before `now`.
   pub(crate) fn expire(&mut self, now: Instant) {
     self.showing.retain(|(_, _, shown)| now.duration_since(*shown) < TOAST_FADE);
   }
 
-  // When the oldest toast showing fades, so an idle window wakes to take it down.
   pub(crate) fn next_fade(&self) -> Option<Instant> {
     self.showing.iter().map(|(_, _, shown)| *shown + TOAST_FADE).min()
   }

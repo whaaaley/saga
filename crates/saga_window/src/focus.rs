@@ -1,10 +1,7 @@
 use crate::sign_off::DialogTarget;
 
-// A button the Tab ring can land on: the target its pair signs off, and whether it is the pair's accept.
 pub(crate) type Ringed = (DialogTarget, bool);
 
-// The window's sign-off pairs top to bottom, each with whether it can be refused: the header's, then the requests
-// strip's under it, then each held row's in list order.
 pub(crate) fn drawn_pairs(strip: &[DialogTarget], header: Option<bool>, rows: &[(usize, bool)]) -> Vec<(DialogTarget, bool)> {
   let mut pairs: Vec<(DialogTarget, bool)> = header.map(|rejectable| (DialogTarget::Header, rejectable)).into_iter().collect();
   pairs.extend(strip.iter().map(|target| (target.clone(), true)));
@@ -12,8 +9,6 @@ pub(crate) fn drawn_pairs(strip: &[DialogTarget], header: Option<bool>, rows: &[
   pairs
 }
 
-// Every button the ring visits, top to bottom, from each sign-off pair in the order the window draws them and whether
-// that pair can be refused.
 pub(crate) fn focus_order(pairs: &[(DialogTarget, bool)]) -> Vec<Ringed> {
   let mut order = Vec::new();
   for (target, rejectable) in pairs {
@@ -25,8 +20,6 @@ pub(crate) fn focus_order(pairs: &[(DialogTarget, bool)]) -> Vec<Ringed> {
   order
 }
 
-// Where Tab, or Shift+Tab with `back`, moves the ring: on from the ringed button, wrapping at either end, and to the
-// first or last button when none is ringed or the ringed one is gone.
 pub(crate) fn ring_moved(order: &[Ringed], ringed: Option<&Ringed>, back: bool) -> Option<Ringed> {
   let count = order.len();
   if count == 0 {
@@ -42,7 +35,6 @@ pub(crate) fn ring_moved(order: &[Ringed], ringed: Option<&Ringed>, back: bool) 
   Some(order[next].clone())
 }
 
-// The ring a read leaves: the ringed button while the window still draws it, and none once it is gone.
 pub(crate) fn ring_kept(order: &[Ringed], ringed: Option<&Ringed>) -> Option<Ringed> {
   ringed.filter(|ringed| order.contains(ringed)).cloned()
 }

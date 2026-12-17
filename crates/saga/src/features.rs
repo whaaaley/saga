@@ -9,13 +9,10 @@ const AUTO_ACCEPT: &str = "auto_accept";
 
 const KNOWN: [&str; 2] = [AUTO_ADVANCE, BUILDER];
 
-// The settings of the tools config's `saga-window` section, each on until turned off.
 const WINDOW: [&str; 2] = [SIDEBAR, SOUND];
 
-// The features off until the tools config turns them on, every other being on until turned off.
 const OFF_BY_DEFAULT: [&str; 1] = [AUTO_ADVANCE];
 
-// Whether the feature `name` is on, as the tools config's `saga.features` sets it, else as its default; the config reader has already refused an unknown feature or a value other than true or false.
 pub(crate) fn enabled(name: &str) -> anyhow::Result<bool> {
   let path = Path::new("tools.config.json");
   let default = !OFF_BY_DEFAULT.contains(&name);
@@ -23,19 +20,14 @@ pub(crate) fn enabled(name: &str) -> anyhow::Result<bool> {
   Ok(tools.get("features").and_then(|features| features.get(name)).and_then(serde_json::Value::as_bool).unwrap_or(default))
 }
 
-// Whether the window setting `name` is on, as the tools config's `saga-window` section sets it, else on; the config
-// reader has already refused an unknown setting or a value other than true or false.
 pub(crate) fn window_enabled(name: &str) -> anyhow::Result<bool> {
   let path = Path::new("tools.config.json");
   let read = std::fs::read_to_string(path);
-  // The reader refuses a broken `saga-window` before the section is read here.
   review::tools_config_of(path, &read)?;
   let config: serde_json::Value = read.ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
   Ok(config.get("saga-window").and_then(|window| window.get(name)).and_then(serde_json::Value::as_bool).unwrap_or(true))
 }
 
-// Refuses a `saga-window` section that is not an object, names a setting the window does not have, holds a switch
-// other than true or false, or an `auto_accept` that is not a map of `<tool>:<kind>` keys to always or ask.
 pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(window) = config.get("saga-window") else { return Ok(()) };
   let Some(window) = window.as_object() else {
@@ -73,8 +65,6 @@ fn refuse_bad_auto_accept(path: &Path, value: &serde_json::Value) -> anyhow::Res
   Ok(())
 }
 
-// The `<tool>:<kind>` keys the tools config maps to always, in key order, as one line each, empty when it maps none;
-// the config reader has already refused a broken map.
 pub(crate) fn auto_accept_always() -> String {
   let path = Path::new("tools.config.json");
   let text = std::fs::read_to_string(path).unwrap_or_default();
@@ -87,8 +77,6 @@ pub(crate) fn auto_accept_always() -> String {
   keys.iter().map(|key| format!("{} always\n", key)).collect()
 }
 
-// Prints the approved map's always keys: only when every begun saga recorded the same map, its tools config pin still
-// matching the file, so a change waiting on the user's Accept auto-presses nothing.
 pub(crate) fn auto_accept() -> crate::Outcome {
   let path = Path::new("tools.config.json");
   review::tools_config_of(path, &std::fs::read_to_string(path))?;
@@ -111,8 +99,6 @@ pub(crate) fn auto_accept() -> crate::Outcome {
   Ok(0)
 }
 
-// Refuses a `saga.features` that is not an object, names a feature saga does not know, or holds a value other than true
-// or false, so every read of the tools config refuses it before anything runs.
 pub(crate) fn refuse_unknown(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(features) = tools.get("features") else { return Ok(()) };
   let Some(features) = features.as_object() else {
@@ -129,13 +115,10 @@ pub(crate) fn refuse_unknown(path: &Path, tools: &serde_json::Map<String, serde_
   Ok(())
 }
 
-// The window's colors a chapter kind may take.
 const KIND_COLORS: [&str; 5] = ["blue", "green", "red", "amber", "muted"];
 
-// The chapter kinds the tools config names, each with its color, none when it names none.
 pub(crate) fn kinds() -> anyhow::Result<std::collections::HashMap<String, String>> {
   let path = Path::new("tools.config.json");
-  // Only the kinds decide how a saga file reads, so any other fault in the config is left to the command that reads it.
   let text = std::fs::read_to_string(path).unwrap_or_default();
   let config: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
   let Some(tools) = config.get("saga").and_then(serde_json::Value::as_object) else { return Ok(Default::default()) };
@@ -144,8 +127,6 @@ pub(crate) fn kinds() -> anyhow::Result<std::collections::HashMap<String, String
   Ok(kinds.iter().filter_map(|(kind, color)| Some((kind.clone(), String::from(color.as_str()?)))).collect())
 }
 
-// Refuses a `saga.kinds` that is not an object, a kind named with anything but lowercase letters and dashes, or a color
-// that is not one of the window's own.
 pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(kinds) = tools.get("kinds") else { return Ok(()) };
   let Some(kinds) = kinds.as_object() else {
@@ -163,8 +144,6 @@ pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serd
   Ok(())
 }
 
-// Prints each known feature and window setting as on or off, in name order, so the window reads the flags without
-// reading the config.
 pub(crate) fn list() -> crate::Outcome {
   for name in KNOWN {
     println!("{} {}", name, if enabled(name)? { "on" } else { "off" });
@@ -175,8 +154,6 @@ pub(crate) fn list() -> crate::Outcome {
   Ok(0)
 }
 
-// Each name `saga.agents` gives an agent, with whether it names a list and the placeholders its commands hold, so a saga
-// file naming an agent reads against the config; any other fault in the config is left to the command that reads it.
 pub(crate) fn agents() -> anyhow::Result<std::collections::HashMap<String, (bool, Vec<String>)>> {
   let path = Path::new("tools.config.json");
   let text = std::fs::read_to_string(path).unwrap_or_default();
@@ -192,8 +169,6 @@ pub(crate) fn agents() -> anyhow::Result<std::collections::HashMap<String, (bool
   Ok(agents.iter().map(|(name, value)| (name.clone(), (value.is_array(), held(value)))).collect())
 }
 
-// Refuses a `saga.agents` that is not an object, a name of anything but lowercase letters, digits and dashes, or a value
-// that is neither a nonblank command nor a nonempty list of them.
 pub(crate) fn refuse_bad_agents(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(agents) = tools.get("agents") else { return Ok(()) };
   let Some(agents) = agents.as_object() else {

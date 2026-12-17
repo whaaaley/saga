@@ -1,6 +1,3 @@
-// A dialog over a dimmed window listing the in-progress sagas, each its state icon, its name and its project's folder,
-// with the selected row lit.
-
 use crate::components::dialog::DIALOG_WIDTH;
 use crate::components::tabs::TabState;
 use crate::components::{dialog, tabs};

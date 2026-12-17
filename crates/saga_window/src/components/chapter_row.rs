@@ -1,6 +1,3 @@
-// One chapter's row in the list, its group label, number, state icon, goal and mark, with any fix steps or
-// findings under it.
-
 use crate::columns::{Columns, MARK_GAP};
 use crate::components::fade;
 use crate::components::fade::Fill;
@@ -19,24 +16,18 @@ use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, P
 use std::collections::HashMap;
 use std::rc::Rc;
 
-// What a click on a step row calls with the step's number and whether it ran a run saga could keep.
 pub type Pick = Rc<dyn Fn(usize, bool, &mut gpui::Window, &mut gpui::App)>;
 
-// How far a chapter's needs and steps sit in from its header.
 const CHAPTER_INDENT: f32 = 24.;
 
-// Where a step's detail lines start: past its number and icon columns.
 fn detail_indent(columns: Columns) -> f32 {
   EDGE + columns.number + ICON_SIZE + COLUMN_GAP * 2.
 }
 
-// Text cut to its column, trailing off into `background`: the text needs a width of its own to cut, since a flex item
-// grows to its text.
 pub fn clipped(text: impl Into<SharedString>, background: Rgba) -> Div {
   fade::trailing(text.into(), Fill { background, hovered: None }).w_full()
 }
 
-// The active step's turning circle, at the shared timer's step.
 pub fn spinner() -> AnyElement {
   let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
   svg().path(String::from(SPINNER_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(BLUE)).with_transformation(turn).into_any_element()
@@ -57,7 +48,6 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
 }
 
-// `indent` insets the row's content past the inset, so its highlight still spans the list.
 pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, pulsing: bool, columns: Columns) -> AnyElement {
   let line = step_line(chapter, None, indent, pulsing, columns);
   if !selected {
@@ -66,20 +56,16 @@ pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, pulsing: bool, co
   div().bg(rgb(LIT)).child(line).into_any_element()
 }
 
-// Whether a step row ran a builder, reviewer or check whose run saga could have kept.
 pub(crate) fn ran(chapter: &ChapterLine) -> bool {
   matches!(chapter.mark, Some(Mark::Check | Mark::Review | Mark::Build)) && chapter.label != Label::Locked
 }
 
-// A step's row as the band shows it: the list's own row, its chapter column naming the band's row instead.
 pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns) -> AnyElement {
   step_line(chapter, Some(label), 0., false, columns)
 }
 
-// A step row's number and goal colors by its state.
 fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
   let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
-  // A rejected step and a drop request name their state in the line under them, so the row itself stays plain.
   let explained = chapter.steps.iter().any(|step| matches!(step.label, StepLabel::Rejected | StepLabel::Asked));
   let (number, goal) = match chapter.label {
     Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
@@ -91,7 +77,6 @@ fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
     Label::Blocked => (locked(), locked()),
     Label::Dropped => (locked(), locked()),
   };
-  // A pulsing row's number reads in the text color on the pulse's blue, whatever its state.
   if pulsing {
     return (rgb(TEXT).into(), goal);
   }
@@ -104,11 +89,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
   if chapter.label == Label::Active {
     text = text.font_weight(FontWeight::SEMIBOLD);
   }
-  // Every column's text takes the icon's height as its line height and the row aligns to the top, so each first line
-  // sits centered in the same band, its baseline shared across columns.
-  // The band names its row in a label column, where the list names each chapter in a header above its steps.
   let leading = band_label.map(|label| div().flex_none().w(px(columns.key)).h(px(ICON_SIZE)).text_color(rgb(MUTED)).child(clipped(String::from(label), style::band_shade())));
-  // The highlight marks a spinning step in the list body alone, never the band's copy of it.
   let lit = band_label.is_none() && highlighted(&chapter.label);
   let background = style::blend(rgb(BACKGROUND), rgb(LINE), 0.5);
   let mut line = div()
@@ -141,8 +122,6 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
   line.into_any_element()
 }
 
-// The step's new tokens, then its cached ones dimmer, or an empty slot of the same width so the gates stay in line.
-// `size` is the shape's box, small at a row's end and at the state icons' size in the band.
 pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   let Some(mark) = mark else { return div().flex_none().size(px(ICON_SIZE)).into_any_element() };
   let path = match mark {
@@ -154,16 +133,10 @@ pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
 }
 
-// The size of a row's round count and gate word.
 const SMALL_TEXT: f32 = 12.;
 
-// A smaller font centered in the row's line sits higher by half its ascent less its descent per pixel of size, so it
-// drops by that much to share the row's baseline.
 const SMALL_DROP: f32 = (14. - SMALL_TEXT) * 0.363;
 
-// A row's mark with its word beside it, in a column as wide as the widest word, so every mark lines up and the
-// column ends at the list's right inset.
-// `running` walks a shine along the word while the gate's check or reviewer runs.
 fn mark_column(mark: Option<Mark>, running: bool, width: f32) -> AnyElement {
   let word = mark.map(parse::mark_word).unwrap_or_default();
   let text = shine::shine(String::from(word), rgb(MUTED), running);
@@ -189,10 +162,8 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
   }
 }
 
-// The line height of a fix step's or finding's text, so its icon can be placed against the first line.
 const STEP_LINE: f32 = 13. * LINE_RATIO;
 
-// A review round's heading, its tokens beside it as `<new> new, <cached> cached` one step dimmer.
 fn round_row(step: &Step, tokens: Option<(u64, u64)>, inset: f32) -> AnyElement {
   let label = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(MUTED)).child(step.goal.clone());
   let counts = tokens.map(|(new, cached)| {
@@ -202,7 +173,6 @@ fn round_row(step: &Step, tokens: Option<(u64, u64)>, inset: f32) -> AnyElement 
   div().pl(px(inset)).pr(px(EDGE)).py_1().flex().items_center().gap_3().child(label).children(counts).into_any_element()
 }
 
-// A fix step drawn under the active row, past its label, number and icon columns, the running one highlighted.
 pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   let color: Hsla = match step.label {
     StepLabel::Done => rgb(GREEN).into(),
@@ -225,7 +195,6 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
   let inset = div().pl(px(inset)).pr(px(EDGE)).py_1();
-  // A finding carries its own state icon, so a review with findings reads as issues being resolved.
   let path = match step.label {
     StepLabel::Open | StepLabel::Waiting => UNCHECKED_PATH,
     StepLabel::Fixed => CHECKED_PATH,
@@ -233,19 +202,15 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
     _ => return inset.child(goal).into_any_element(),
   };
   let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(style::first_line_icon_top(13., MARK_SIZE))).text_color(color);
-  // The goal shrinks below its text's width, so a long finding wraps rather than running past the window.
   inset.flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
 
-// Which heading the shared heading draws: a chapter's, colored as its steps are, or a milestone's, always muted and set
-// further from the list above.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Heading {
   Chapter,
   Milestone,
 }
 
-// A heading's text color: a milestone's stays muted, as the run log's round headings do, and a chapter's follows its state.
 pub(crate) fn heading_color(heading: Heading, state: &Label) -> Rgba {
   match (heading, state) {
     (Heading::Milestone, _) => rgb(MUTED),
@@ -255,12 +220,10 @@ pub(crate) fn heading_color(heading: Heading, state: &Label) -> Rgba {
   }
 }
 
-// The space a heading keeps around its text, `gap` above it.
 fn heading_block(text: AnyElement, gap: f32) -> Div {
   div().px(px(EDGE)).pt(px(gap)).pb_1().child(text)
 }
 
-// A chapter's or milestone's header: the shared heading over its label, which wraps.
 fn header(header: &Header, heading: Heading) -> AnyElement {
   let color = heading_color(heading, &header.state);
   let gap = if heading == Heading::Milestone { HEADING_GAP * 2. } else { HEADING_GAP };
@@ -277,14 +240,9 @@ fn header_text(header: &Header, heading: Heading, color: Rgba) -> AnyElement {
   div().flex().flex_col().gap_1().child(kicker).child(label).into_any_element()
 }
 
-// One item of the list: a step's own row, the sign-off buttons under it, or one line under it.
-// `chaptered` steps every row but a header one indent in, under the chapter that heads it.
-// A step row picks itself with `pick(number, ran)` on a click.
 pub struct Drawn {
   pub buttons: HashMap<usize, SignOffButtons>,
-  // What a click on each held step's screenshot runs, by step number.
   pub opens: HashMap<usize, crate::screens::Open>,
-  // Each step row's pulse fill, by step number, while its pass fades.
   pub pulses: HashMap<usize, Rgba>,
   pub chaptered: bool,
   pub selected: Option<usize>,
@@ -295,8 +253,6 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
   let (buttons, pulses) = (&drawing.buttons, &drawing.pulses);
   let (chaptered, selected, columns) = (drawing.chaptered, drawing.selected, drawing.columns);
   let indent = if chaptered { CHAPTER_INDENT } else { 0. };
-  // The list lays each item out at its own content width, so the item fills the list's width for its goal to truncate
-  // and its highlight to reach both edges.
   let drawn = match row {
     ListRow::Milestone(milestone) => self::header(milestone, Heading::Milestone),
     ListRow::Header(chapter) => self::header(chapter, Heading::Chapter),
@@ -325,7 +281,6 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
       }
     }
   };
-  // Each row insets its own content, so a step's highlight reaches the list's left edge.
   let mut item = div().w_full();
   if let ListRow::Step(chapter) = row
     && let Some(fill) = pulses.get(&chapter.number)
@@ -335,8 +290,6 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
   item.child(drawn).into_any_element()
 }
 
-// Where a list item's text starts from the list's left edge: a header's label and its needs at the edge, a step's number
-// and its detail lines past the chapter indent.
 pub(crate) fn content_inset(row: &ListRow, chaptered: bool, columns: Columns) -> f32 {
   let indent = if chaptered { CHAPTER_INDENT } else { 0. };
   match row {
@@ -346,7 +299,6 @@ pub(crate) fn content_inset(row: &ListRow, chaptered: bool, columns: Columns) ->
   }
 }
 
-// Every spinning row, each active step, carries the line highlight, and no other row does.
 fn highlighted(label: &Label) -> bool {
   matches!(label, Label::Active)
 }

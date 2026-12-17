@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-// A request as saga files it: the contract's fields the window reads, then the saga and slot saga finds it by.
 #[derive(Deserialize, Serialize, Clone)]
 pub(crate) struct RequestFile {
   pub(crate) tool: String,
@@ -22,7 +21,6 @@ pub(crate) struct RequestFile {
   pub(crate) slot: String,
 }
 
-// What a request asks, beside its saga and slot.
 pub(crate) struct Asking<'a> {
   pub(crate) kind: &'a str,
   pub(crate) title: String,
@@ -32,28 +30,23 @@ pub(crate) struct Asking<'a> {
 
 pub(crate) const NO_REQUEST_FOLDER: &str = "no folder for requests: set XDG_STATE_HOME";
 
-// This project's path under a per-user folder, its leading `/` dropped.
 fn project_relative() -> Option<PathBuf> {
   let project = fs::canonicalize(".").ok()?;
   Some(project.strip_prefix("/").unwrap_or(&project).to_path_buf())
 }
 
-// saga's own state folder for this project, holding the secret and the decided ledger.
 pub(crate) fn project_state_folder() -> Option<PathBuf> {
   Some(registry::registry_path()?.with_file_name("").join(project_relative()?))
 }
 
-// The user's unlock folder, or none when neither XDG_STATE_HOME nor HOME is set.
 pub(crate) fn key_folder() -> Option<PathBuf> {
   registry::registry_path().map(|registry| registry.with_file_name("unlock"))
 }
 
-// The folder holding this project's saga requests.
 pub(crate) fn request_folder() -> Option<PathBuf> {
   Some(key_folder()?.join(project_relative()?).join("saga"))
 }
 
-// The request id for a key: the head of its hash, so the id names the request without carrying the key.
 pub(crate) fn request_id(key: &str) -> String {
   keys::hash_key(key.trim())[..16].to_string()
 }
@@ -62,7 +55,6 @@ fn read_request_file(path: &Path) -> Option<RequestFile> {
   toml::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
-// Every request file saga filed for this project, by its id.
 pub(crate) fn filed_requests() -> Vec<(String, RequestFile)> {
   let Some(folder) = request_folder() else { return Vec::new() };
   let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
@@ -77,14 +69,12 @@ pub(crate) fn read_request(id: &str) -> Option<RequestFile> {
   read_request_file(&request_folder()?.join(format!("{}.toml", id)))
 }
 
-// The id and key of the request filed for a saga's slot, none when no whole pair stands.
 pub(crate) fn slot_key(name: &str, slot: &str) -> Option<(String, String)> {
   let (id, _) = filed_requests().into_iter().find(|(_, file)| file.saga == name && file.slot == slot)?;
   let key = fs::read_to_string(request_folder()?.join(format!("{}.key", id))).ok()?;
   Some((id, key.trim().to_string()))
 }
 
-// Removes a request's two files, the request first so the window never shows one without its key.
 pub(crate) fn remove_request(id: &str) -> anyhow::Result<()> {
   let folder = request_folder().ok_or(NO_REQUEST_FOLDER).map_err(anyhow::Error::msg)?;
   store::remove_present(&folder.join(format!("{}.toml", id)))?;
@@ -99,7 +89,6 @@ pub(crate) fn retire_slot(name: &str, slot: &str) {
   }
 }
 
-// Whether any request of a saga is still filed.
 pub(crate) fn has_requests(name: &str) -> bool {
   filed_requests().iter().any(|(_, file)| file.saga == name)
 }
@@ -108,7 +97,6 @@ fn write_private(folder: &Path, name: &str, text: &str) -> anyhow::Result<()> {
   use std::io::Write;
   use std::os::unix::fs::OpenOptionsExt;
   let temporary = folder.join(format!(".{}.{}.tmp", name, std::process::id()));
-  // A file left at the temporary path keeps its own mode, so it goes first and the text lands in a new private file.
   let _ = fs::remove_file(&temporary);
   let cannot = |error: std::io::Error| format!("{}: {}", NO_REQUEST_FOLDER, error);
   let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary).map_err(cannot).map_err(anyhow::Error::msg)?;
@@ -117,8 +105,6 @@ fn write_private(folder: &Path, name: &str, text: &str) -> anyhow::Result<()> {
   fs::rename(&temporary, folder.join(name)).map_err(cannot).map_err(anyhow::Error::msg)
 }
 
-// Files a fresh request for a saga's slot, replacing the one standing there: the key first and the request second, each
-// renamed into place, so the window never reads half a request or one without its key; it returns the new key.
 pub(crate) fn file_request(name: &str, slot: &str, asking: Asking) -> anyhow::Result<String> {
   use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
   let folder = request_folder().ok_or(NO_REQUEST_FOLDER).map_err(anyhow::Error::msg)?;
@@ -144,7 +130,6 @@ pub(crate) fn file_request(name: &str, slot: &str, asking: Asking) -> anyhow::Re
   Ok(key)
 }
 
-// Removes each key file no request names, so a key left by a cut-off write opens nothing and clutters nothing.
 pub(crate) fn remove_orphan_keys() {
   let Some(folder) = request_folder() else { return };
   let Ok(entries) = fs::read_dir(&folder) else { return };
@@ -156,8 +141,6 @@ pub(crate) fn remove_orphan_keys() {
   }
 }
 
-// A decision the user made in the window, signed into the ledger before saga acts on it, holding the key's hash so the
-// key file stays the key's only copy.
 #[derive(Deserialize, Serialize, Clone)]
 pub(crate) struct Decision {
   pub(crate) id: String,
@@ -166,11 +149,9 @@ pub(crate) struct Decision {
   pub(crate) saga: String,
   pub(crate) slot: String,
   pub(crate) kind: String,
-  // The code the window gave the press on standard input, or empty for a press made anywhere else.
   #[serde(default)]
   pub(crate) window: String,
   pub(crate) done: bool,
-  // Why the press changed nothing, as it printed, when it was refused as stale; empty for a press that acted.
   #[serde(default)]
   pub(crate) stale: String,
 }
@@ -193,7 +174,6 @@ pub(crate) fn read_decision(id: &str) -> Option<Decision> {
   toml::from_str(&body).ok()
 }
 
-// Every decision the ledger holds that has not finished.
 pub(crate) fn unfinished_decisions() -> Vec<Decision> {
   let Some(folder) = ledger_folder() else { return Vec::new() };
   let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
@@ -201,7 +181,6 @@ pub(crate) fn unfinished_decisions() -> Vec<Decision> {
   ids.iter().filter_map(|id| read_decision(id)).filter(|decision| !decision.done).collect()
 }
 
-// Refiles a saga's request under a new slot, as when an entry gains an id, keeping its key.
 pub(crate) fn move_slot(name: &str, from: &str, to: &str) {
   if from == to {
     return;
