@@ -209,7 +209,7 @@ label = "Agent interface document: write docs/agent-interface.md as .saga/agent-
 id = "c45"
 
 [[step]]
-label = "Release before the progression redesign: squash the local commits not yet on origin/main into a few Conventional Commits, push to main and let the release workflow tag a new release"
+label = "Release before the progression redesign: squash the local commits not yet on origin/main lightly, folding together only commits that already belong together, such as a feature and its follow-up fixes or repeated chore(sagas) queue commits, never anything drastic: every squashed commit must make sense on its own and leave the tree building, passing its tests and behaving coherently at that commit, no commit reordered across one it depends on, and every distinct change kept its own Conventional Commit however many that leaves; push to main and let the release workflow tag a new release"
 goal = "Write .saga/release.md listing every commit in git log origin/main..HEAD and the squashed commits it proposes, each a Conventional Commits subject of at most 72 characters with the commits it folds in, keeping every other session's uncommitted files out of it"
 check = { gate = "command_succeed", run = "test .saga/release.md -nt \"$SAGA_STATE\" && grep -q \"origin/main\" .saga/release.md" }
 id = "c32"

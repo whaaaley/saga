@@ -101,3 +101,5 @@ The run is kept, not lost, so restarting it is a fresh run rather than a repair
 
 Run `saga status` in a project whose tab does not appear after `saga window` there, reading why it holds no started saga at the current version
 `saga window` exits silently both when it hands the project to a window already open and when nothing qualified, so only the missing tab tells them apart, and status names the refused saga and its reason
+
+`docs/agent-interface.md` in saga's repository shows every block saga prints, scenario by scenario, with examples.
