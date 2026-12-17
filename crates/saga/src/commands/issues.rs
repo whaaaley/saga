@@ -13,12 +13,14 @@ pub(crate) const ISSUES_TIMEOUT: Duration = Duration::from_secs(30);
 
 const KEYS: [&str; 7] = ["id", "title", "status", "priority", "labels", "deps", "link"];
 
+const TIMED_OUT: &str = "saga.hooks.issues timed out";
+
 pub(crate) fn issues() -> anyhow::Result<i32> {
   let (path, read) = crate::config::load();
   let path = path.as_path();
-  let not_a_command = || format!("cannot read {}: saga.issues is not a command", path.display());
+  let not_a_command = || format!("cannot read {}: saga.hooks.issues is not a command", path.display());
   let tools = review::tools_config_of(path, &read)?.unwrap_or_default();
-  let Some(setting) = tools.get("issues") else {
+  let Some(setting) = tools.get(crate::config::ISSUES) else {
     println!("issues off");
     return Ok(0);
   };
@@ -49,14 +51,14 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
     return Ok(0);
   }
   let Some(command) = pinned.issues.filter(|_| !command.is_empty()) else {
-    return Err(anyhow::Error::msg("cannot copy saga.issues' scripts into saga's state"));
+    return Err(anyhow::Error::msg("cannot copy saga.hooks.issues' scripts into saga's state"));
   };
   let printed = run(&command)?;
   let issues = printed
     .lines()
     .enumerate()
     .filter(|(_, line)| !line.trim().is_empty())
-    .map(|(index, line)| issue(line).with_context(|| format!("saga.issues line {} is not an issue", index + 1)))
+    .map(|(index, line)| issue(line).with_context(|| format!("saga.hooks.issues line {} is not an issue", index + 1)))
     .collect::<Result<Vec<_>, _>>()?;
   for issue in issues {
     println!("{}", issue);
@@ -67,7 +69,7 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
 fn run(issues: &str) -> anyhow::Result<String> {
   let mut command = spawn::command(issues, spawn::Start::Now, &[], None);
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
-  let mut child = command.spawn().with_context(|| "could not start saga.issues")?;
+  let mut child = command.spawn().with_context(|| "could not start saga.hooks.issues")?;
   let (out, err) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
   let log = Log::none();
   let readers: Vec<_> = [
@@ -77,15 +79,15 @@ fn run(issues: &str) -> anyhow::Result<String> {
   .into_iter()
   .flatten()
   .collect();
-  let waited = spawn::wait_for(&mut child, &readers, ISSUES_TIMEOUT, Duration::from_millis(20)).with_context(|| "saga.issues could not be waited on")?;
+  let waited = spawn::wait_for(&mut child, &readers, ISSUES_TIMEOUT, Duration::from_millis(20)).with_context(|| "saga.hooks.issues could not be waited on")?;
   let whole = spawn::drain(readers, OUTPUT_GRACE);
-  let Some(status) = waited.exit().filter(|_| whole) else { return Err(anyhow::Error::msg("saga.issues timed out")) };
+  let Some(status) = waited.exit().filter(|_| whole) else { return Err(anyhow::Error::msg(TIMED_OUT)) };
   let (out, err) = (take(&out), take(&err));
   let err = String::from_utf8_lossy(&err);
-  let out = String::from_utf8(out).map_err(|_| String::from("saga.issues printed text that is not UTF-8")).map_err(anyhow::Error::msg)?;
+  let out = String::from_utf8(out).map_err(|_| String::from("saga.hooks.issues printed text that is not UTF-8")).map_err(anyhow::Error::msg)?;
   if !status.success() {
     let code = status.code().map_or_else(|| String::from("by a signal"), |code| code.to_string());
-    return Err(anyhow::anyhow!("saga.issues exited {}: {}", code, err.lines().next().unwrap_or_default()));
+    return Err(anyhow::anyhow!("saga.hooks.issues exited {}: {}", code, err.lines().next().unwrap_or_default()));
   }
   Ok(out)
 }

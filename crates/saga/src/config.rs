@@ -3,7 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) const LOCAL_CONFIG: &str = ".saga/config.toml";
-const COMMAND_KEYS: [&str; 3] = ["agent_review", "agent_build", "issues"];
+pub(crate) const REVIEW: &str = "hooks.review";
+pub(crate) const BUILD: &str = "hooks.build";
+pub(crate) const ISSUES: &str = "hooks.issues";
+const COMMAND_KEYS: [&str; 3] = [REVIEW, BUILD, ISSUES];
+const HOOKS: [&str; 3] = ["review", "build", "issues"];
 
 type Table = serde_json::Map<String, serde_json::Value>;
 type Failure = (PathBuf, std::io::Result<String>);
@@ -94,7 +98,7 @@ fn absolute_in(shown: &Path, saga: &Table, root: &Path) -> Result<(), Failure> {
   let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
   let outside = |script: &String| !fs::canonicalize(script).unwrap_or_else(|_| PathBuf::from(script)).starts_with(&root);
   let mut named: Vec<(String, String)> = Vec::new();
-  for key in ["agent_review", "issues"] {
+  for key in [REVIEW, ISSUES] {
     named.extend(saga.get(key).map(commands_in).unwrap_or_default().into_iter().map(|command| (String::from(key), command)));
   }
   for (name, value) in saga.get("agents").and_then(serde_json::Value::as_object).into_iter().flatten() {
@@ -106,9 +110,27 @@ fn absolute_in(shown: &Path, saga: &Table, root: &Path) -> Result<(), Failure> {
   }
 }
 
+fn flatten_hooks(shown: &Path, saga: &mut Table) -> Result<(), Failure> {
+  if let Some(key) = saga.keys().find(|key| key.contains('.')) {
+    return Err(refused(shown, format!("saga.{} is not a saga setting", key)));
+  }
+  let Some(hooks) = saga.remove("hooks") else { return Ok(()) };
+  let Some(hooks) = hooks.as_object() else { return Err(refused(shown, String::from("saga.hooks is not a table"))) };
+  for (hook, command) in hooks {
+    if !HOOKS.contains(&hook.as_str()) {
+      return Err(refused(shown, format!("saga.hooks.{} is not a hook", hook)));
+    }
+    saga.insert(format!("hooks.{}", hook), command.clone());
+  }
+  Ok(())
+}
+
 fn layer_of(shown: &Path, tables: &Table, folder: Option<&Path>) -> Result<Layer, Failure> {
   let table = |name: &str| tables.get(name).and_then(serde_json::Value::as_object).cloned();
   let mut saga = table("saga");
+  if let Some(saga) = saga.as_mut() {
+    flatten_hooks(shown, saga)?;
+  }
   if let (Some(saga), Some(folder)) = (saga.as_mut(), folder) {
     rebase_commands(saga, folder);
   }

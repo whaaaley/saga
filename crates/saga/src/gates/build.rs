@@ -17,11 +17,11 @@ use std::time::Duration;
 pub(crate) const BUILD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<String> {
-  let unset = format!("no agent build set: add saga.agent_build to {}", path.display());
+  let unset = format!("no agent build set: add saga.hooks.build to {}", path.display());
   let Some(tools) = review::tools_config_of(path, read)? else { return Err(anyhow::Error::msg(unset)) };
-  let Some(builder) = tools.get("agent_build") else { return Err(anyhow::Error::msg(unset)) };
+  let Some(builder) = tools.get(crate::config::BUILD) else { return Err(anyhow::Error::msg(unset)) };
   let Some(builder) = builder.as_str() else {
-    return Err(anyhow::anyhow!("cannot read {}: saga.agent_build is not a string", path.display()));
+    return Err(anyhow::anyhow!("cannot read {}: saga.hooks.build is not a string", path.display()));
   };
   if builder.trim().is_empty() {
     return Err(anyhow::Error::msg(unset));

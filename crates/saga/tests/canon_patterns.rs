@@ -320,8 +320,8 @@ mod commands {
   },
   Sample {
     rule: r#"The agent gate is a command"#,
-    value: r#"None => \(pinned\.review, tools\.as_ref\(\)\.and_then\(\|tools\| tools\.get\("agent_review"\)\)\)"#,
-    passes: &[r#"    None => (pinned.review, tools.as_ref().and_then(|tools| tools.get("agent_review"))),
+    value: r#"None => \(pinned\.review, tools\.as_ref\(\)\.and_then\(\|tools\| tools\.get\(crate::config::REVIEW\)\)\)"#,
+    passes: &[r#"    None => (pinned.review, tools.as_ref().and_then(|tools| tools.get(crate::config::REVIEW))),
 "#],
     fails: &[r#"    None => (pinned.review, None),
 "#],

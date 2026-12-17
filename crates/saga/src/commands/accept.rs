@@ -270,7 +270,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
     println!("now: {}", shown(&map));
   }
   if config_changed && !yes {
-    println!("changed config: saga.agent_review");
+    println!("changed config: saga.hooks.review");
     println!("was: {}", stored_reviewer.escape_debug());
     println!("now: {}", reviewer.escape_debug());
   }

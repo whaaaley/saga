@@ -924,7 +924,7 @@ Decided by Dustin on 2026-12-03.
 title = "The agent gate is a command"
 paths = ["crates/saga/src/**"]
 claims = [
-  { op = "matches", value = "None => \\(pinned\\.review, tools\\.as_ref\\(\\)\\.and_then\\(\\|tools\\| tools\\.get\\(\"agent_review\"\\)\\)\\)" },
+  { op = "matches", value = "None => \\(pinned\\.review, tools\\.as_ref\\(\\)\\.and_then\\(\\|tools\\| tools\\.get\\(crate::config::REVIEW\\)\\)\\)" },
   { op = "not matches", value = "Command::new\\(\"(claude|codex|agy|gemini|opencode)\"" },
 ]
 why = """
@@ -1014,10 +1014,10 @@ Decided by Dustin on 2026-12-08.
 title = "Several reviewers judge a step together"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "`agent_review` may instead be a list" },
+  { op = "contains", value = "`hooks.review` may instead be a list" },
 ]
 why = """
-agent_review may list commands, each a reviewer on the same brief; any escalate holds, else any reject rejects, else the step passes, and a silent reviewer counts as escalate.
+hooks.review may list commands, each a reviewer on the same brief; any escalate holds, else any reject rejects, else the step passes, and a silent reviewer counts as escalate.
 Decided by Dustin on 2026-12-10.
 """
 
@@ -1881,4 +1881,17 @@ The code says what it does, and a known limitation or workaround is written in R
 Rust is saga's language, so the ban covers its sources; scripts and tests keep their comments, since shell spells out little of its intent and a test's comment says what it sets up.
 A comment may hold only a URL to an upstream issue or pull request, ending in its number, as // https://github.com/zed-industries/zed/issues/..., and /// and //! doc comments stay, since rustdoc reads them.
 Modeled on canon's rule that Go code holds no comments but upstream URLs.
+"""
+
+[[rule]]
+title = "Hooks are named points saga runs a project command at"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "A hook is a named point at which saga runs one project command from the saga config" },
+]
+why = """
+saga defines a fixed set of hooks, review, build and issues under [saga.hooks], as git and Claude Code hooks are: the hook's command decides how the work is done, which tool or model reviews, builds or lists the backlog, while saga decides when, at an agent review gate, an agent build gate, or as often as the window reads the backlog.
+A check's run is not a hook: saga runs it as a step's gate and judges it by its exit status, and scripts saga never runs are the developer's own tools.
+It rejects keeping agent_review, agent_build and issues as loose settings beside the rest of [saga], which read as bespoke scripts rather than the points saga calls.
+Decided by Dustin on 2026-12-17.
 """
