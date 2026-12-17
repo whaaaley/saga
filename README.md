@@ -944,6 +944,10 @@ saga runs whatever `hooks.review` and `hooks.build` commands the saga config nam
 
 Each claim in `docs/setup.md` about what a tool confines says whether it was checked by running it, as `.saga/probe.md` records, naming the versions it was checked with, and marks the rest unverified, such as whether Codex's shell commands and its patch tool stay inside bubblewrap's writable folders, which the probe never saw run.
 
+## Agent interface
+
+`docs/agent-interface.md` shows every way an agent meets saga, scenario by scenario, with the exact text each command, hook, brief and stop prints.
+
 ## Claude Code hooks
 
 Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on its saga: the first two are silent unless a saga is in progress, so both fall silent once only held steps, which wait on the user, are left, and the third wakes the agent when the user presses:
