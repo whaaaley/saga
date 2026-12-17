@@ -65,6 +65,66 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> anyhow::R
 // What an Accept would approve for `name`, read without trusting a state that fails its seal, with the state it would
 // record, both from one read of the state, the saga and the tools config, so a key binds exactly what it writes.
 pub(crate) fn proposal(name: &str) -> anyhow::Result<(Proposal, Option<(Saga, Accepted)>)> {
+  let (own, snapshot) = own_proposal(name)?;
+  let Proposal::Changed { binding } = own else { return Ok((own, snapshot)) };
+  let peers = peer_proposals(name, &snapshot)?;
+  Ok((Proposal::Changed { binding: group_binding(binding, &peers) }, snapshot))
+}
+
+// Each other saga one config edit alone also changed, by name, run, binding and the state its Accept writes.
+pub(crate) type Peer = (String, String, String, State);
+
+fn peer_proposals(name: &str, snapshot: &Option<(Saga, Accepted)>) -> anyhow::Result<Vec<Peer>> {
+  let Some((_, found)) = snapshot else { return Ok(Vec::new()) };
+  if !found.config {
+    return Ok(Vec::new());
+  }
+  let mut peers = Vec::new();
+  // One read of each saga decides both whether it joins and what its Accept writes.
+  for peer in store::started().unwrap_or_default() {
+    if peer == name {
+      continue;
+    }
+    let Ok((Proposal::Changed { binding }, Some((_, shared)))) = own_proposal(&peer) else { continue };
+    if !shared.config || shared.state.config != found.state.config {
+      continue;
+    }
+    let state = config_part(&peer, shared)?;
+    let run = state.run.to_string();
+    peers.push((peer, run, binding, state));
+  }
+  Ok(peers)
+}
+
+// The state a shared config Accept writes for `name`: the whole change when the config is all that moved, else only
+// the config, so its step edits keep a request of their own once the config is recorded.
+fn config_part(name: &str, found: Accepted) -> anyhow::Result<State> {
+  if found.changed.is_empty() {
+    return Ok(found.state);
+  }
+  let stored = store::read_state(name)?;
+  Ok(State {
+    config: found.state.config,
+    reviewer: found.state.reviewer,
+    auto_accept: found.state.auto_accept,
+    ..stored
+  })
+}
+
+// A request covering other sagas binds each by name, run and change, so a press opens only the group it showed.
+fn group_binding(binding: String, peers: &[Peer]) -> String {
+  if peers.is_empty() {
+    return binding;
+  }
+  let mut fields = vec![binding];
+  for (peer, run, bound, _) in peers {
+    fields.extend([peer.clone(), run.clone(), bound.clone()]);
+  }
+  pin::hash_fields(&fields)
+}
+
+// What an Accept would approve for `name` alone, leaving out any saga one config edit also changed.
+fn own_proposal(name: &str) -> anyhow::Result<(Proposal, Option<(Saga, Accepted)>)> {
   let Ok(stored) = store::read_state(name) else {
     return Ok((Proposal::Broken { binding: keys::broken_binding(name)? }, None));
   };
@@ -80,6 +140,21 @@ pub(crate) fn proposal(name: &str) -> anyhow::Result<(Proposal, Option<(Saga, Ac
   fields.extend(found.state.passed.iter().map(|record| format!("{} {}", record.id, record.pins.join(" "))));
   fields.extend(found.state.active.iter().cloned().collect::<Vec<_>>().iter().map(|active| format!("{} {}", active.entry, active.worked)));
   Ok((Proposal::Changed { binding: pin::hash_fields(&fields) }, Some((saga, found))))
+}
+
+// The tools config pin an Accept would record for `name` when the config moved, so every saga one config edit moved
+// shares one request for it.
+pub(crate) fn config_target(name: &str) -> Option<String> {
+  match own_proposal(name).ok()? {
+    (Proposal::Changed { .. }, Some((_, found))) if found.config => Some(found.state.config),
+    _ => None,
+  }
+}
+
+// Every other started saga whose tools config moved to the one pinned as `now`.
+pub(crate) fn config_peers(name: &str, now: &str) -> Vec<String> {
+  let started = store::started().unwrap_or_default();
+  started.into_iter().filter(|other| other != name && config_target(other).as_deref() == Some(now)).collect()
 }
 
 // Refuses a restart of `name` that would discard a change the user has not accepted.
@@ -116,7 +191,12 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
   let _lock = store::lock()?;
   let name = String::from(name);
   let yes = key.is_some();
-  let (proposed, snapshot) = proposal(&name)?;
+  let (proposed, snapshot) = own_proposal(&name)?;
+  let peers = peer_proposals(&name, &snapshot)?;
+  let proposed = match proposed {
+    Proposal::Changed { binding } => Proposal::Changed { binding: group_binding(binding, &peers) },
+    other => other,
+  };
   let binding = match proposed {
     Proposal::Clean => {
       if let Some(reason) = keys::pending_drop_reason(&name) {
@@ -149,12 +229,18 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
     Proposal::Changed { binding } => binding,
   };
   let Some((saga, found)) = snapshot else { return Err(Failure::from("nothing to accept")) };
+  for (_, _, _, state) in &peers {
+    outcome::refuse_any(state)?;
+  }
   outcome::refuse_any(&found.state)?;
   let stored = store::read_state(&name).ok();
   let stored_reviewer = stored.as_ref().map(|state| state.reviewer.clone()).unwrap_or_default();
   let stored_map = stored.map(|state| state.auto_accept).unwrap_or_default();
   let map = found.state.auto_accept.clone();
   let reviewer = found.state.reviewer.clone();
+  let config_changed = found.config;
+  // A config edit shared with other sagas is accepted alone, each saga's step edits keeping a request of their own.
+  let (changed, recorded) = if peers.is_empty() { (found.changed.clone(), found.state) } else { (Vec::new(), config_part(&name, found)?) };
 
   let word = if yes { "accepted" } else { "changed" };
   let mut keyless = false;
@@ -162,8 +248,10 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
     Some(key) => {
       keys::take_accept_key(&name, key, &binding)?;
       // A held chapter whose own work changed gets a fresh key, so a press from an old window cannot pass the new work.
-      let mut rekeyed = found.state;
-      for held in rekeyed.held.iter_mut() {
+      let mut rekeyed = recorded;
+      // A shared config write records no step work, so it leaves every sign-off on the work it was shown.
+      let rekey = if peers.is_empty() { rekeyed.held.iter_mut().collect() } else { Vec::new() };
+      for held in rekey {
         let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else { continue };
         let work = pin::fingerprint(&saga, entry, held.inner + 1);
         if work != held.work {
@@ -173,18 +261,22 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
       }
       store::write_state(&name, &rekeyed)?;
       keys::retire_accept_key(&name);
+      for (peer, _, _, state) in &peers {
+        store::write_state(peer, state)?;
+        keys::retire_accept_key(peer);
+      }
     }
     None => keys::publish_accept_key(&name, &binding)?,
   }
-  for entry in found.changed {
+  for entry in changed {
     let first = saga.entries[entry].first;
     println!("{} {}. {}", word, first + 1, saga.chapter[first].goal);
   }
-  if found.config && yes {
+  if config_changed && yes {
     println!("accepted tools.config.json");
   }
   let map_changed = stored_map != map;
-  if found.config && !yes && map_changed {
+  if config_changed && !yes && map_changed {
     // Escaped, so no character in a key can disguise the map the user approves.
     let shown = |lines: &str| {
       if lines.is_empty() {
@@ -198,7 +290,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
     println!("now: {}", shown(&map));
   }
   // The reviewer lines show on every config change, since a changed reviewer script keeps its command text the same.
-  if found.config && !yes {
+  if config_changed && !yes {
     println!("changed tools.config.json: saga.agent_review");
     // Escaped, so a newline in a command cannot split its line and hide the rest of it from the dialog.
     println!("was: {}", stored_reviewer.escape_debug());

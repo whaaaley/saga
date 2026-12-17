@@ -7374,6 +7374,120 @@ mod fingerprints {
   }
 
   #[test]
+  fn one_accept_of_a_changed_tools_config_records_it_for_every_saga_it_changed() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("sagas/twin.toml", RUN);
+    project.saga(&["start", "twin"]);
+    project.saga(&["advance", "--saga", "twin"]);
+    project.write("other", "true\n");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+
+    assert_eq!(project.saga(&["advance", "--saga", "run"]).code, 2);
+    assert_eq!(project.saga(&["advance", "--saga", "twin"]).code, 2);
+    let accepts: Vec<Request> = project.requests().into_iter().filter(|request| request.toml.contains("kind = \"accept\"")).collect();
+    assert_eq!(accepts.len(), 1, "{:?}", accepts);
+    let accepted = project.decide(&accepts[0], "accept");
+
+    assert_eq!(accepted.code, 0, "{}", accepted.text);
+    project.write("last.txt", "");
+    assert_eq!(project.saga(&["advance", "--saga", "run"]).code, 0);
+    assert_eq!(project.saga(&["advance", "--saga", "twin"]).code, 0);
+  }
+
+  #[test]
+  fn sagas_begun_under_different_configs_share_one_accept_for_the_same_new_config() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("other", "true\n");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write("sagas/twin.toml", RUN);
+    project.saga(&["start", "twin"]);
+    project.saga(&["advance", "--saga", "twin"]);
+    project.write("third", "true\n");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh third\" } }");
+    project.saga(&["accept", "--saga", "run"]);
+    project.saga(&["accept", "--saga", "twin"]);
+
+    let accepts: Vec<Request> = project.requests().into_iter().filter(|request| request.toml.contains("kind = \"accept\"")).collect();
+    assert_eq!(accepts.len(), 1, "{:?}", accepts);
+    let accepted = project.decide(&accepts[0], "accept");
+
+    assert_eq!(accepted.code, 0, "{}", accepted.text);
+    project.write("last.txt", "");
+    assert_eq!(project.saga(&["advance", "--saga", "run"]).code, 0);
+    assert_eq!(project.saga(&["advance", "--saga", "twin"]).code, 0);
+  }
+
+  #[test]
+  fn a_shared_config_accept_records_the_config_in_a_saga_whose_steps_changed_too() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("sagas/twin.toml", RUN);
+    project.saga(&["start", "twin"]);
+    project.saga(&["advance", "--saga", "twin"]);
+    project.write("other", "true\n");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.write("sagas/twin.toml", &RUN.replace("Write the step file", "Write the step file again"));
+    project.saga(&["accept", "--saga", "run"]);
+    project.saga(&["accept", "--saga", "twin"]);
+
+    project.decide(&project.request("accept", "run:"), "accept");
+    let left = project.saga(&["accept", "--saga", "twin"]);
+
+    assert_eq!(left.code, 1, "{}", left.text);
+    assert!(left.text.contains("changed 1. Write the step file again"), "{}", left.text);
+    assert!(!left.text.contains("tools.config.json"), "{}", left.text);
+  }
+
+  #[test]
+  fn sagas_whose_steps_changed_too_share_one_config_accept_and_keep_their_step_edits() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("sagas/twin.toml", RUN);
+    project.saga(&["start", "twin"]);
+    project.saga(&["advance", "--saga", "twin"]);
+    project.write("other", "true\n");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    improved(&project);
+    project.write("sagas/twin.toml", &RUN.replace("Write the step file", "Write the step file again"));
+    project.saga(&["accept", "--saga", "run"]);
+    project.saga(&["accept", "--saga", "twin"]);
+
+    let accepts: Vec<Request> = project.requests().into_iter().filter(|request| request.toml.contains("kind = \"accept\"")).collect();
+    assert_eq!(accepts.len(), 1, "{:?}", accepts);
+    project.decide(&accepts[0], "accept");
+    let run = project.saga(&["accept", "--saga", "run"]);
+    let twin = project.saga(&["accept", "--saga", "twin"]);
+
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(run.text.contains("changed 1. Write the step file with its header"), "{}", run.text);
+    assert!(!run.text.contains("tools.config.json"), "{}", run.text);
+    assert_eq!(twin.code, 1, "{}", twin.text);
+    assert!(twin.text.contains("changed 1. Write the step file again"), "{}", twin.text);
+    assert!(!twin.text.contains("tools.config.json"), "{}", twin.text);
+  }
+
+  #[test]
+  fn an_accept_covering_several_sagas_goes_stale_when_one_of_them_changes() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("sagas/twin.toml", RUN);
+    project.saga(&["start", "twin"]);
+    project.saga(&["advance", "--saga", "twin"]);
+    project.write("other", "true\n");
+    project.write("tools.config.json", "{ \"saga\": { \"agent_review\": \"sh other\" } }");
+    project.saga(&["advance", "--saga", "run"]);
+    let shown = project.request("accept", "run:");
+    project.write("sagas/twin.toml", &RUN.replace("Write the step file", "Write the step file again"));
+
+    let pressed = project.decide(&shown, "accept");
+
+    assert_eq!(pressed.code, 2, "{}", pressed.text);
+    assert!(pressed.text.contains("stale"), "{}", pressed.text);
+  }
+
+  #[test]
   fn a_tools_config_changed_while_a_check_runs_cancels_it_counting_nothing() {
     let project = Project::new();
     project.write("edit.sh", "echo '{ \"saga\": { \"agent_review\": \"sh other\" } }' > tools.config.json\n");
@@ -14904,22 +15018,21 @@ mod features {
   }
 
   #[test]
-  fn auto_accept_prints_nothing_until_every_begun_saga_accepted_the_map() {
+  fn one_accept_of_a_changed_map_approves_it_for_every_begun_saga() {
     let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always" } }));
     project.write("sagas/other.toml", BUILT);
     project.saga(&["start", "other"]);
     let widened = serde_json::json!({ "saga": { "agent_review": "sh scripts/review" }, "saga-window": { "auto_accept": { "saga:sign-off": "always" } } });
     project.write("tools.config.json", &widened.to_string());
     project.saga(&["accept", "--saga", "built"]);
-    project.decide(&project.request("accept", "built:"), "accept");
-
-    let partly = project.saga(&["status", "--auto-accept"]);
     project.saga(&["accept", "--saga", "other"]);
-    project.decide(&project.request("accept", "other:"), "accept");
-    let wholly = project.saga(&["status", "--auto-accept"]);
 
-    assert_eq!((partly.code, partly.text.as_str()), (0, ""), "{}", partly.text);
-    assert_eq!((wholly.code, wholly.text.as_str()), (0, "saga:sign-off always\n"), "{}", wholly.text);
+    let before = project.saga(&["status", "--auto-accept"]);
+    project.decide(&project.request("accept", "built:"), "accept");
+    let after = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!((before.code, before.text.as_str()), (0, ""), "{}", before.text);
+    assert_eq!((after.code, after.text.as_str()), (0, "saga:sign-off always\n"), "{}", after.text);
   }
 
   #[test]

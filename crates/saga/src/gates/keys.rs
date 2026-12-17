@@ -291,6 +291,12 @@ pub(crate) fn broken_binding(name: &str) -> anyhow::Result<String> {
 // The record keeps the tools config's fingerprint after the binding, so a stale press can say what moved on, and
 // what moved on since the request it replaces, so a press of that one says why it no longer opens.
 pub(crate) fn publish_accept_key(name: &str, binding: &str) -> anyhow::Result<()> {
+  // One edit of the tools config files one request, the first moved saga's by name, whose Accept records it in all.
+  let peers = accept::config_target(name).map(|now| accept::config_peers(name, &now)).unwrap_or_default();
+  if peers.iter().any(|peer| peer.as_str() < name) {
+    retire_accept_key(name);
+    return Ok(());
+  }
   // A request already standing for this change keeps its key, so a window's open dialog stays on it.
   if accept_record(name).is_some_and(|(stored, _)| stored == binding) {
     return Ok(());
