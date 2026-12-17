@@ -7444,6 +7444,41 @@ mod fingerprints {
   }
 
   #[test]
+  fn a_saga_a_shared_config_accept_covers_previews_the_config_change_as_its_own() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("sagas/twin.toml", RUN);
+    project.saga(&["start", "twin"]);
+    project.saga(&["advance", "--saga", "twin"]);
+    project.write("other", "true\n");
+    project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
+    project.saga(&["accept", "--saga", "run"]);
+
+    let preview = project.saga(&["accept", "--saga", "twin"]);
+
+    assert_eq!(preview.code, 1, "{}", preview.text);
+    assert!(preview.text.starts_with("changed config: saga.hooks.review\nwas: sh scripts/review\nnow: sh other\n"), "{}", preview.text);
+  }
+
+  #[test]
+  fn a_shared_auto_accept_change_previews_on_every_saga_it_covers() {
+    let project = Project::new();
+    passed_step(&project);
+    project.write("sagas/twin.toml", RUN);
+    project.saga(&["start", "twin"]);
+    project.saga(&["advance", "--saga", "twin"]);
+    project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/review\" } }, \"saga-window\": { \"auto_accept\": { \"saga:sign-off\": \"always\" } } }");
+    project.saga(&["accept", "--saga", "run"]);
+
+    let previews: Vec<Run> = ["run", "twin"].iter().map(|name| project.saga(&["accept", "--saga", name])).collect();
+
+    for preview in previews {
+      assert_eq!(preview.code, 1, "{}", preview.text);
+      assert!(preview.text.starts_with("changed config: saga-window.auto_accept\n"), "{}", preview.text);
+    }
+  }
+
+  #[test]
   fn sagas_begun_under_different_configs_share_one_accept_for_the_same_new_config() {
     let project = Project::new();
     passed_step(&project);
