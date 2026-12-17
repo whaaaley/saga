@@ -309,6 +309,7 @@ saga keeps passed work honest in three parts, all in `crates/saga/src/trust/`: i
 
 Every decision only the user makes is a request: a step's sign-off, an accepted change, a saga's or chapter's drop, and Begin.
 
+- saga never pins on trust at first use: a new run waits for the user's Begin, which records the pins its request was bound to, and every request is replaced when its binding changes.
 - saga writes `<unlock folder>/<project>/saga/<id>.key`, one line of 32 random hex digits, then `<id>.toml` holding `tool = "saga"`, `project`, `kind` (`sign-off`, `accept`, `drop`, `drop-chapter` or `begin`), `title`, `detail` and `binding`, each to a temporary name renamed into place; the unlock folder is `$XDG_STATE_HOME/saga/unlock`, or `$HOME/.local/state/saga/unlock`.
 - The state keeps only the key's SHA-256, so the key file is its only copy, and the agent never reads it.
 - The window shows each request where it applies, a sign-off on its step's row, an accept or drop on the saga's header, and Begin beside WAITING, and lists any other tool's requests for the project, with Accept and Reject, Accept first so one Tab reaches it.

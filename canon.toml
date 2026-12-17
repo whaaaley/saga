@@ -1,0 +1,1851 @@
+version = 3
+ignore = [".git/**", ".saga/**", "target/**", "archive/**"]
+uses = []
+
+[keys]
+
+# The rules file
+
+[[rule]]
+title = "Rules sit under a category comment"
+paths = ["canon.toml"]
+claims = [
+  { op = "not matches", value = "\\A[^#]*\\[\\[rule\\]\\]" },
+]
+why = """
+Each rule sits under a `# <Section>` comment, as canon's own canon.toml groups its rules, so a reader finds a rule by what it governs.
+The check holds the first rule to a heading; that every later rule sits under the right one is left to review, as canon leaves it.
+Modeled on canon's rule of the same name.
+"""
+
+[[rule]]
+title = "Every boundary decision is a canon rule"
+paths = ["scripts/check"]
+claims = [
+  { op = "contains", value = "canon check" },
+]
+why = """
+A decision that bounds what the code may do is written into canon.toml as a rule with claims, and canon check holds every file a rule governs to its claims, so a broken boundary fails the check.
+Before the move to canon it was a decide claim in a decisions file, held by a test of its own.
+Decided by Dustin on 2026-12-10, as D-0115.
+"""
+
+# What saga does
+
+[[rule]]
+title = "A gate, not a list"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "- **The agent sees one step.** `saga current` prints only the active step" },
+]
+why = """
+saga shows the agent only the active step and refuses to unlock the next until its check passes, since a to-do list shows everything and lets the agent pick, which skips the loop the work needs.
+Decided by Dustin on 2026-12-02, as D-0007.
+"""
+
+[[rule]]
+title = "Built with saga"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "This repository's own `chapters/` run every implementation through one reusable chapter, `chapters/check.toml`" },
+]
+why = """
+saga's own development runs its own sagas, so every change since the first version is stepped through by saga itself, since a to-do list would let the work skip the loop saga exists to hold.
+Decided by Dustin on 2026-12-02, as D-0010.
+"""
+
+[[rule]]
+title = "A personal, MIT-licensed project"
+paths = ["LICENSE"]
+claims = [
+  { op = "contains", value = "MIT License" },
+  { op = "contains", value = "Copyright (c) 2026 Dustin Dowell" },
+]
+why = """
+saga sits beside parity and is published under the MIT license, as parity is.
+Decided by Dustin on 2026-12-02, as D-0011.
+"""
+
+[[rule]]
+title = "Agnostic of any harness"
+paths = ["crates/*/src/**", "!crates/*/src/**/tests.rs", "!crates/*/src/fixtures.rs"]
+claims = [
+  { op = "not matches", value = "CLAUDE_" },
+  { op = "not matches", value = "\\.claude/" },
+]
+why = """
+saga holds no code for any one agent harness: it keeps its own state and reports through its exit codes, so any harness that can wait on a command drives it, and hooks for one harness are its user's configuration, never saga's.
+Decided by Dustin on 2026-12-02, as D-0012.
+"""
+
+[[rule]]
+title = "No knowledge of external tools"
+paths = ["crates/saga/src/**", "crates/saga_format/src/**", "README.md"]
+claims = [
+  { op = "not matches", value = "(?i)\\bparity\\b" },
+  { op = "not matches", value = "(?i)\\bcrush\\b" },
+  { op = "not matches", value = "decide (check|decide)" },
+  { op = "not matches", value = "(?s)request_folder\\(\\)[^\\n]{0,80}\\n?[^\\n]{0,80}\\.parent\\(\\)" },
+]
+why = """
+saga assumes nothing about which tools a user runs: no code or README text names another tool, and saga reads no other tool's state, requests or decided records, whatever folder they sit in.
+The window runs each tool's own command for a press and records only what it ran, so one press pipeline serves every tool without saga knowing any of them.
+It rejects reading the shared request folder to learn of other tools' presses, which was built and reverted.
+The window crate joins these files once its parity and decided-record reading is removed.
+Decided by Dustin on 2026-12-10, as D-0004.
+"""
+
+[[rule]]
+title = "Sandboxing is a recommended setup, not saga's code"
+paths = ["crates/saga/src/**"]
+claims = [
+  { op = "not matches", value = "(?i)\\b(bwrap|bubblewrap|landlock|seccomp)\\b" },
+]
+why = """
+saga stays agent-agnostic and runs whatever agent commands the user configures; sandboxing them is a recommended setup the user installs, never code in saga.
+Decided by Dustin on 2026-12-09, as D-0110.
+"""
+
+[[rule]]
+title = "Many sagas per project"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = ".saga/state/<name>.toml" },
+]
+why = """
+A project runs any number of sagas at once, each known by its file stem and kept in its own state file, so a planning saga starts beside an unfinished build without touching it.
+Every next: line names --saga whenever more than one saga is started, so the command it gives never refuses, and a complete saga stays listed until dropped.
+Decided by Dustin on 2026-12-02, as D-0031.
+"""
+
+[[rule.rejected]]
+option = "The remaining work as one epic"
+why = """
+Open work ran as one ordered saga rather than a saga per item, so the order held where later parts built on earlier ones.
+It describes how work was planned at the time, which no text in the tree states, so it carries no claim.
+Decided by Dustin on 2026-12-02, as D-0033.
+"""
+
+[[rule]]
+title = "saga under git"
+paths = ["chapters/commit.toml"]
+claims = [
+  { op = "contains", value = "git log" },
+]
+why = """
+The repository is under git, so the commit chapter commits for real, each commit still waiting on the user's word.
+Since the move to canon it is checked in chapters/commit.toml: contains `git log`.
+Decided by Dustin on 2026-12-02, as D-0039.
+"""
+
+[[rule]]
+title = "TOML sagas"
+paths = ["crates/saga/src/format/include.rs"]
+claims = [
+  { op = "contains", value = "let file: SagaFile = toml::from_str(text)" },
+  { op = "not matches", value = "serde_json::from_str" },
+]
+why = """
+A saga is a TOML file, since an array of tables reads as a list of steps and carries comments, where JSON carries neither as cleanly.
+Decided by Dustin on 2026-12-02, as D-0006.
+"""
+
+[[rule]]
+title = "Reusable and one-off sagas"
+paths = ["crates/saga/src/format/include.rs"]
+claims = [
+  { op = "contains", value = "let one_off = resolve(\".saga/sagas\", argument);" },
+  { op = "contains", value = "is in both sagas/ and .saga/sagas/: rename one" },
+]
+why = """
+A reusable saga lives in `sagas/` and is started by name, and a one-off saga written for a single task lives in `.saga/sagas/`, kept out of git; both are the same format, and a name in both folders is refused rather than guessed.
+Decided by Dustin on 2026-12-02, as D-0008.
+"""
+
+[[rule]]
+title = "State apart from the saga"
+paths = ["crates/saga/src/state/types.rs"]
+claims = [
+  { op = "contains", value = "pub(crate) const STATES: &str = \".saga/state\";" },
+]
+why = """
+A running saga's progress lives in `.saga/state/`, out of git, so the saga file stays a definition that reruns from the start.
+Decided by Dustin on 2026-12-02, as D-0009.
+"""
+
+[[rule]]
+title = "A library of mini and composed sagas"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`ui-feature` and `ui-tweak` for work the user sees" },
+]
+why = """
+Beside the core chapters, small chapters each hold one loop, as tweak, design and screens do, and composed ones such as ui-feature and ui-tweak join feature and bugfix.
+It rejects folding design and screens into feature, since most features draw nothing.
+Decided by Dustin on 2026-12-02, as D-0034.
+"""
+
+[[rule]]
+title = "saga init copies the library"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`saga init` never overwrites" },
+]
+why = """
+saga init writes the library into the project, leaving any file already there untouched, and the project owns and edits the copies.
+It rejects start falling back to a library inside the binary, since a saga the project cannot see or edit hides what the agent is held to.
+Decided by Dustin on 2026-12-02, as D-0036.
+"""
+
+[[rule]]
+title = "Stable entry ids and reorganizing a running saga"
+paths = ["README.md", "Cargo.toml"]
+claims = [
+  { op = "contains", value = "one of the form `c<n>`" },
+  { op = "contains", value = "toml_edit" },
+]
+why = """
+A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. add, move and label stamp an id on each top-level entry lacking one and rewrite only the started saga file through toml_edit, which keeps its comments, spacing and order; included files are never written.
+It rejects ids hashed from goals, which a typo fix would change, and ids stamped into shared included files.
+Decided by Dustin on 2026-12-03, as D-0041.
+"""
+
+[[rule]]
+title = "Guidance written in the saga"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`next_review` and `next_dirty`" },
+]
+why = """
+A step or its saga file may carry next texts replacing saga's own next: line, so a saga carries its own method; no pin covers them, since guidance says how to work a step, not what passing it means.
+Decided by Dustin on 2026-12-03, as D-0045.
+"""
+
+[[rule]]
+title = "Entries declare what they need"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "needs = [\"<id>\", ...]" },
+]
+why = """
+A top-level entry names the earlier entries it needs, as a GitHub Actions job does, the entry before it by default, and saga opens the earliest entry whose needs are met, one at a time on main. needs stays outside the pin, and every command refuses a file in which worked-past or active work needs work not done.
+Decided by Dustin on 2026-12-03, as D-0050.
+"""
+
+[[rule]]
+title = "Sagas of another version are ignored"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "SAGA_VERSION" },
+]
+why = """
+Saga and chapter files declare the format version they are written for, and list and the window skip a saga whose file declares none or another, so no old saga stops the rest.
+Decided by Dustin on 2026-12-04, as D-0064.
+"""
+
+[[rule]]
+title = "A milestone is a collection of chapters"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "'{ milestone = \"<label>\" }'" },
+]
+why = """
+A saga file declares a milestone with an entry holding only its label, placed in the step list, and the window marks it in the progress bar and heads its chapters in the list.
+Decided by Dustin on 2026-12-06, as D-0083.
+"""
+
+[[rule]]
+title = "A hand edit is checked by lint"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`error: <refusal>`" },
+]
+why = """
+saga lint on a started saga names every entry a saga file edit breaks, with the refusal every command would give, from the one checker those commands use.
+It rejects a separate check command and reporting only the first break.
+Decided by Dustin on 2026-12-10, as D-0119.
+"""
+
+[[rule]]
+title = "New work queues at the end"
+paths = ["SKILL.md"]
+claims = [
+  { op = "contains", value = "saga add` after its last entry, or before a closing release chapter" },
+]
+why = """
+An agent adds work the user asks for mid-saga after the saga's last entry, or before a closing release chapter, so work runs in the order it was asked.
+Since the move to canon it is checked in SKILL.md: contains `saga add` after its last entry, or before a closing release chapter`.
+Decided by Dustin on 2026-12-11, as D-0134.
+"""
+
+[[rule]]
+title = "Preview before start"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`saga show <saga>`" },
+]
+why = """
+saga show prints the listing a start would lay down, every step locked, with lint's warnings after it, writing nothing.
+Decided by Dustin on 2026-12-11, as D-0131.
+"""
+
+[[rule]]
+title = "Checks an observer can see, in a named folder"
+paths = ["crates/saga/src/format/saga.rs"]
+claims = [
+  { op = "matches", value = "(?s)pub\\(crate\\) enum Check \\{\\s*Command \\{ run: String, output: Option<String>, cwd: Option<String> \\},\\s*Exists \\{ path: String, cwd: Option<String> \\},\\s*Updated \\{ path: String, cwd: Option<String> \\},\\s*Sections \\{ path: String, sections: Vec<String>, cwd: Option<String> \\},\\s*Build \\{ run: String, output: Option<String>, cwd: Option<String> \\},\\s*Verdict \\{\\},\\s*\\}" },
+]
+why = """
+A check is a command's exit status, a file's presence, a fresh write or its listed headings, or a reviewer's recorded verdict, never the working agent's own judgment, since an agent judging its own step passes itself.
+The check kinds are this closed set, so a new kind is a decision of its own.
+A command or file check may name the folder it runs in, so a chapter checks another repository's files; the check line names that folder, so an observer sees where it ran.
+It rejects a cd inside run, which leaves file checks no way to reach another repository.
+Decided by Dustin on 2026-12-11, as D-0137.
+"""
+
+[[rule.rejected]]
+option = "Checks an observer can see"
+why = """
+A check is a command's exit status, a file's presence, a fresh write or its listed headings, or a reviewer's recorded verdict, never the working agent's own judgment, since an agent judging its own step passes itself.
+The check kinds are this closed set, so a new kind is a decision of its own.
+Decided by Dustin on 2026-12-02, as D-0005.
+"""
+
+[[rule]]
+title = "A sections gate for documents"
+paths = ["crates/saga/src/gates/router.rs"]
+claims = [
+  { op = "contains", value = "Check::Sections { .. } => \"file_sections\"" },
+]
+why = """
+file_sections is a seventh gate, a command gate saga runs itself, opening once a file holds a whole line reading each listed heading, so a doc step proves its required sections exist without a grep written as shell.
+It rejects matching a heading anywhere in a line, which a sentence mentioning it would pass, and judging what each section says, which an agent_review step after it does.
+Decided by Dustin on 2026-12-11, as D-0136.
+"""
+
+[[rule]]
+title = "Composed from core sagas"
+paths = ["crates/saga/src/gates/check.rs"]
+claims = [
+  { op = "contains", value = "command.env(\"SAGA_CHECK\", \"1\").env(\"SAGA_STATE\", checkpoint);" },
+]
+why = """
+A step holding `saga = "<name>"` splices in that file's steps, so the project's sagas compose from shared chapters rather than copies that drift, and a step writing a file checks it is newer than `$SAGA_STATE`, which saga sets for every command check, so a file the project already held cannot pass a step no one worked.
+Decided by Dustin on 2026-12-02, as D-0016.
+"""
+
+[[rule]]
+title = "Held steps, so no loop waits on the user"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "DEFAULT_ROUND_CAP" },
+]
+why = """
+saga holds a step only the user can pass, and a step that failed up to the round cap, for the user, and saga status exits 3 once only held work is left, so the agent stops rather than loops.
+It rejects an agent instruction or memory telling agents to avoid such steps, since the tool must hold the line, not each agent's prompt.
+Decided by Dustin on 2026-12-03, as D-0043.
+"""
+
+[[rule]]
+title = "A rejected review gates its fix"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "on_dirty = \"<saga>\"" },
+]
+why = """
+A review step may carry on_dirty naming a saga whose command steps run as fixes after each rejection, before the review repeats, so a finding is proven before it is fixed.
+It rejects splicing the fixes into the saga file, which would grow a copy every round, and a rule in the agent's prompt, since saga holds the line.
+Decided by Dustin on 2026-12-03, as D-0044.
+"""
+
+[[rule]]
+title = "Findings kept under their step"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "Findings are kept by round" },
+]
+why = """
+Every review round's findings stay under the step they came from, open or resolved as the round ended, so the user reads how a step got through review after it passes.
+Decided by Dustin on 2026-12-03, as D-0051.
+"""
+
+[[rule]]
+title = "Every gate shares one lock interface"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "one gate router" },
+]
+why = """
+Every gate is a lock opened only by its owner's one-time key through one unlock function and one state write, so each is as hard to get past as the others.
+Decided by Dustin on 2026-12-03, as D-0053.
+"""
+
+[[rule]]
+title = "A check gate settles its attempt through the same outcome path"
+paths = ["crates/saga/src/gates/outcome.rs"]
+claims = [
+  { op = "matches", value = "Gate::Check \\| Gate::Build => check::check_outcome\\(" },
+]
+why = """
+A check gate's attempt settles through the one outcome path every gate uses, since its id never leaves the process that made it.
+Since the move to canon it is checked in crates/saga/src/gates/outcome.rs: matches `Gate::Check \\| Gate::Build => check::check_outcome\\(`.
+Decided by Dustin on 2026-12-04, as D-0056.
+"""
+
+[[rule]]
+title = "A bare reject escalates"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "a `reject` left with no finding is presented as `escalate`" },
+]
+why = """
+The reviewer's answer is its last line, and a reject with no finding left is presented as escalate, so a reject never records a blank finding.
+Decided by Dustin on 2026-12-05, as D-0068.
+"""
+
+[[rule]]
+title = "A hold pauses the rest of its entry"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "A held step pauses the rest of its entry" },
+]
+why = """
+A step held for the user sets the rest of its entry aside, so a step after a sign-off never runs before the user decides.
+Decided by Dustin on 2026-12-06, as D-0085.
+"""
+
+[[rule]]
+title = "Positive gates named for who opens them"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`command_succeed`, `file_exists` or `file_updated`" },
+]
+why = """
+A step names its gate, command_succeed, file_exists, file_updated, agent_review, agent_build or user_review, each opening only when its condition holds, never on a failure, read from one gate router.
+Decided by Dustin on 2026-12-07, as D-0091.
+"""
+
+[[rule]]
+title = "One entry at a time on main"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "A saga has at most one active entry" },
+]
+why = """
+Main opens the earliest ready entry once the active one is worked past, and nothing beside it, so the agent always works a single step; parallel entries live on the trial/parallel branch.
+Decided by Dustin on 2026-12-08, as D-0095.
+"""
+
+[[rule]]
+title = "Progression keeps one active entry as one field"
+paths = ["crates/saga/src/state/types.rs"]
+claims = [
+  { op = "contains", value = "pub(crate) active: Option<Active>," },
+  { op = "not matches", value = "active: Vec<" },
+]
+why = """
+With one entry at a time, the state holds a single active entry and derives completion from it, rather than a list of one.
+Since the move to canon it is checked in crates/saga/src/state/types.rs: contains `pub(crate) active: Option<Active>,`; not matches `active: Vec<`.
+Decided by Dustin on 2026-12-11, as D-0129.
+"""
+
+[[rule]]
+title = "Chapters labeled in status and the window"
+paths = ["crates/saga/src/commands/status.rs"]
+claims = [
+  { op = "contains", value = "\"chapter {} / {} {}: {}\"" },
+]
+why = """
+A labeled top-level entry starts a chapter running to the next label, the entries before any label forming none, and an include without a label stays in the chapter around it, so chapters never nest. saga status heads each chapter with an unindented chapter line the window parses, and the window heads the list and splits the progress bar by chapter.
+It rejects labels taken from comments, which never reach the parsed saga, and labels guessed from goals.
+Decided by Dustin on 2026-12-03, as D-0028.
+"""
+
+[[rule]]
+title = "Adding after a running entry goes on"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "while `add --after` it goes on" },
+]
+why = """
+saga add --after a running entry goes on, since an entry added after another changes none of its steps, while every edit naming the running entry still waits.
+Decided by Dustin on 2026-12-05, as D-0067.
+"""
+
+# Commands and output
+
+[[rule]]
+title = "Exit codes, hint and next"
+paths = ["README.md", "crates/saga/src/output/print.rs"]
+claims = [
+  { op = "contains", value = "Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `status` once only held steps are left, and 2 for bad usage, a bad saga file, no saga started, or a refused command." },
+  { op = "matches", value = "let mut lines = hint_lines\\(&hint\\);\\s*lines\\.push\\(format!\\(\\\"next: \\{\\}\\\", next\\)\\);" },
+]
+why = """
+Every command reports through the four exit codes the README states, and the step guide saga prints for the agent ends with its hint lines and then one `next:` line, so an agent reading from the bottom meets the next step first.
+Which commands print the guide, every command but window, list and status, is the README's Usage contract and its CLI tests.
+Modeled on canon's rule of the same name.
+"""
+
+[[rule]]
+title = "Output that directs the agent"
+paths = ["crates/saga/src/output/print.rs"]
+claims = [
+  { op = "contains", value = "lines.push(format!(\"next: {}\", next));" },
+]
+why = """
+Every printed step ends with a `next:` line naming the agent's next action, so a hook handing that output to the agent tells it what to do rather than only what state it is in.
+Decided by Dustin on 2026-12-02, as D-0013.
+"""
+
+[[rule]]
+title = "Feature flags, the builder first"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "unknown feature <name> in <path>" },
+]
+why = """
+saga.features turns each optional feature on or off outright, each feature's code behind one switch point, so a feature turned off runs none of its code.
+Decided by Dustin on 2026-12-08, as D-0096.
+"""
+
+[[rule]]
+title = "Auto-accept by request kind"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "saga-window.auto_accept" },
+]
+why = """
+saga-window.auto_accept maps request kinds to always or ask, pinned with the reviewer, and the window presses an always kind for the user, recording each such press as auto-accept.
+Decided by Dustin on 2026-12-11, as D-0126.
+"""
+
+[[rule]]
+title = "A saga-window section in tools.config.json"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "saga-window.<key> is not a saga-window setting" },
+]
+why = """
+The window's settings sit in their own top-level saga-window object of the tools config, which saga reads and validates, so the window reads no config itself.
+Decided by Dustin on 2026-12-11, as D-0127.
+"""
+
+[[rule]]
+title = "Presses as an event stream"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "presses.log" },
+]
+why = """
+Every press the window runs appends one line to a per-project, append-only press stream, so saga learns of a press without reading another tool's folders.
+Decided by Dustin on 2026-12-10, as D-0114.
+"""
+
+[[rule]]
+title = "The sound player is a per-user setting"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "per-user `sound_command`" },
+]
+why = """
+The window reads its sound player from the per-user window.toml beside its saved tabs, since which player a machine has is the user's, not the project's.
+It rejects a saga-window.sound_command in tools.config.json, which would make every clone of a project use one machine's player.
+D-0127 stands for every project setting of the window.
+Decided by Dustin on 2026-12-12, as D-0139.
+"""
+
+# Language, platform and runtime
+
+[[rule]]
+title = "Linux only"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "which builds on Linux only" },
+]
+why = """
+The window builds and is checked on Linux alone, since other platforms would add a build matrix with no user.
+Decided by Dustin on 2026-12-02, as D-0019.
+"""
+
+[[rule]]
+title = "GPUI from gpui-pre"
+paths = ["Cargo.toml"]
+claims = [
+  { op = "contains", value = "gpui = { version = \"=0.3.12\", package = \"gpui-pre\" }" },
+  { op = "contains", value = "gpui_platform = { version = \"=0.3.12\", package = \"gpui-pre-platform\", features = [\"font-kit\", \"wayland\", \"x11\"] }" },
+]
+why = """
+The window depends on `gpui-pre` and `gpui-pre-platform` pinned exactly, the published snapshot of Zed's GPUI that builds against current `libc`, since the crates.io `gpui` does not build and a Zed git revision would fetch the whole Zed repository.
+Decided by Dustin on 2026-12-02, as D-0020.
+"""
+
+[[rule]]
+title = "A Cargo workspace"
+paths = ["Cargo.toml"]
+claims = [
+  { op = "contains", value = "members = [\"crates/" },
+  { op = "not matches", value = "^\\[package\\]" },
+]
+why = """
+The root Cargo.toml holds only the workspace, as Zed's does, its crates under crates/, so the CLI, the window and the shared format build as one workspace.
+Decided by Dustin on 2026-12-10, as D-0113.
+"""
+
+[[rule]]
+title = "Files over SQLite for saga's state"
+paths = ["Cargo.toml", "crates/*/Cargo.toml"]
+claims = [
+  { op = "not matches", value = "(?i)sqlite" },
+]
+why = """
+Saga and chapter files, the decision log, designs and the press stream stay files, since people write, read and diff them and a file landing is the event a watcher sees.
+Decided by Dustin on 2026-12-07, as D-0094.
+"""
+
+[[rule]]
+title = "Rust written close to TypeScript"
+paths = ["TODO.md"]
+claims = [
+  { op = "contains", value = "Rust written close to TypeScript: unsettled since borrowed lifetimes entered" },
+]
+why = """
+The code kept to the parts of Rust with a TypeScript counterpart, owned data cloned where ownership was in doubt and plain if and match, since the maintainer was new to Rust.
+Since the move to canon it is checked in TODO.md: contains `Rust written close to TypeScript: unsettled since borrowed lifetimes entered`.
+Decided by Dustin on 2026-12-02, as D-0032.
+"""
+
+# Documentation
+
+[[rule]]
+title = "The README first"
+paths = ["README.md", "chapters/feature-checked.toml", "chapters/contract.toml"]
+claims = [
+  { op = "contains", value = "## Usage" },
+  { op = "matches", value = "saga = \"contract\"[\\s\\S]*saga = \"tdd-checked\"" },
+  { op = "contains", value = "Write the work into README.md as the contract" },
+]
+why = """
+saga's README states every command, format and exit code before any test or code exists, and the tests are written from it.
+It rejects a separate requirements file, which would restate the README and drift from it.
+Since the move to canon it is checked in README.md, chapters/feature-checked.toml, chapters/contract.toml: contains `## Usage`; matches `saga = "contract"[\\s\\S]*saga = "tdd-checked"`; contains `Write the work into README.md as the contract`.
+Decided by Dustin on 2026-12-02, as D-0025.
+"""
+
+[[rule]]
+title = "Pinned line formats"
+paths = ["README.md", "crates/saga_window/src/parse.rs", "crates/saga/tests/cli.rs"]
+claims = [
+  { op = "matches", value = "saga current --saga <name>`: [^\\n]*lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: `" },
+  { op = "contains", value = "strip_prefix(\"goal: \")" },
+  { op = "contains", value = "strip_prefix(\"check: \")" },
+  { op = "contains", value = "strip_prefix(\"finding: \")" },
+  { op = "contains", value = "strip_prefix(\"next: \")" },
+  { op = "contains", value = "strip_prefix(\"round: \")" },
+  { op = "contains", value = "strip_prefix(\"running: \")" },
+  { op = "contains", value = "let current = project.saga(&[\"current\", \"--saga\", \"plan\"]);" },
+  { op = "contains", value = "current.text.starts_with(\"Plan: step 4 of 4\\ngoal: Write last\\n\")" },
+]
+why = """
+The window parses only line formats the README states and CLI tests pin exactly, since parsing what tests check only by substring would break silently on a wording change.
+Since the move to canon it is checked in README.md, crates/saga_window/src/parse.rs, crates/saga/tests/cli.rs: matches `saga current --saga <name>`: [^\\n]*lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: ``; contains `strip_prefix("goal: ")`; contains `strip_prefix("check: ")`; contains `strip_prefix("finding: ")`; contains `strip_prefix("next: ")`; contains `strip_prefix("round: ")`; contains `strip_prefix("running: ")`; contains `let current = project.saga(&["current", "--saga", "plan"]);`; contains `current.text.starts_with("Plan: step 4 of 4\\ngoal: Write last\\n")`.
+Decided by Dustin on 2026-12-02, as D-0026.
+"""
+
+[[rule]]
+title = "Five merged questions answered without code"
+paths = ["README.md"]
+claims = [
+  { op = "not contains", value = "min_gap" },
+]
+why = """
+The settings menu holds no option beyond its first until one has a caller; chapter chains get no min_gap, since a delay never proves a chapter was read and the review gate does; needs stays apart from gates, since it orders entries rather than checking a step; a check's reason stays a comment the agent never sees, since it names the loophole; and a design reviewer with its own findings queue is queued as its own plan chapter.
+Decided by Dustin on 2026-12-11, as D-0135.
+"""
+
+# Source layout
+
+[[rule]]
+title = "Crate sources hold only Rust files"
+paths = ["crates/*/src/**", "!crates/*/src/**/*.rs"]
+kind = "file"
+forbidden = true
+why = """
+A crate's src/ holds only its Rust code; fonts, icons and sounds live in assets/, so a source folder never hides a data file a build reads by path.
+Modeled on canon's rule that src holds only Go files.
+"""
+
+[[rule]]
+title = "No legacy handling"
+paths = ["crates/*/src/**", "!crates/*/src/**/tests.rs", "!crates/*/src/fixtures.rs"]
+claims = [
+  { op = "not matches", value = "(?i)older[ ](saga|version|format)" },
+  { op = "not matches", value = "(?i)previous[ ](saga|version|format)" },
+  { op = "not matches", value = "(?i)legacy" },
+  { op = "not matches", value = "(?i)backwards?[ -]compat" },
+  { op = "not matches", value = "(?i)deprecat" },
+  { op = "not matches", value = "(?i)migrat(e|ion)" },
+  { op = "not matches", value = "(?i)no longer (written|used|supported)" },
+]
+why = """
+saga reads only the files and state the current version writes, with no code that detects, converts or explains what an earlier version left behind, since breaking changes are fine and every such path is a branch no current input reaches.
+Old input fails as unknown or unreadable, and the fix is a new saga with the old one dropped.
+It rejects keeping a refusal that names the old format until nobody uses it, which no one ever checks.
+Decided by Dustin on 2026-12-10, as D-0001.
+"""
+
+[[rule]]
+title = "No upgrade paths"
+paths = ["crates/*/src/**"]
+claims = [
+  { op = "not matches", value = "(?i)upgrade (old|the old|from)" },
+  { op = "not matches", value = "(?i)convert(s|ed)? (old|the old)" },
+]
+why = """
+saga keeps no migration code: an old file, key or state shape exits 2, and the fix is a new saga with the old one dropped.
+D-0001's claims enforce it, so it carries none of its own.
+Decided by Dustin on 2026-12-04, as D-0062.
+"""
+
+[[rule]]
+title = "Code split by area"
+paths = ["crates/saga/src/main.rs"]
+claims = [
+  { op = "matches", value = "^mod commands \\{" },
+  { op = "matches", value = "^mod trust \\{" },
+]
+why = """
+Each binary splits into folders by area, commands, gates, trust, state and output for the CLI, so a change to one concern never means reading past every other.
+It replaces one file per binary.
+Decided by Dustin on 2026-12-04, as D-0060.
+"""
+
+[[rule.rejected]]
+option = "One readable file per binary"
+why = """
+The CLI and the window were each one file read top to bottom, with the window's reusable pieces one file per component.
+Code split by area replaced the single files, so only the components folder of one file per component still holds.
+It rejected a shared library splitting the CLI across files for the window's sake.
+Decided by Dustin on 2026-12-02, as D-0024.
+"""
+
+[[rule]]
+title = "Shared helpers only once shared"
+paths = ["ARCHITECTURE.md"]
+claims = [
+  { op = "contains", value = "A pure function moves into a shared module only once more than one place calls it" },
+]
+why = """
+A pure function moves into a shared helpers module only once more than one place calls it, and one with a single caller stays beside it, since a helper holding one caller's logic sends the reader elsewhere for nothing.
+Since the move to canon it is checked in ARCHITECTURE.md: contains `A pure function moves into a shared module only once more than one place calls it`.
+Decided by Dustin on 2026-12-03, as D-0042.
+"""
+
+[[rule]]
+title = "Composable domains, each a pure core"
+paths = ["crates/saga/src/progression/**"]
+claims = [
+  { op = "not matches", value = "std::fs::|std::process::" },
+]
+why = """
+Progression is a pure function taking a state and a move and returning the next state with what it wants done, the effects run outside it, so the rules are testable without a disk or a process.
+Decided by Dustin on 2026-12-06, as D-0078.
+"""
+
+# Repository layout
+
+[[rule]]
+title = "Root holds only saga's allowed folders"
+paths = ["*", "!.github", "!assets", "!chapters", "!crates", "!docs", "!library", "!sagas", "!scripts", "!archive"]
+kind = "dir"
+forbidden = true
+why = """
+The repository root holds only saga's tracked folders (.github, assets, chapters, crates, docs, library, sagas and scripts) and the untracked archive/, beside ignored local state (.git, .saga and target).
+Modeled on canon's rule that the root holds only its allowed folders.
+"""
+
+[[rule]]
+title = "Root holds only saga's allowed files"
+paths = ["*", "!.gitignore", "!AGENTS.md", "!ARCHITECTURE.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!canon.toml", "!rustfmt.toml", "!tools.config.json"]
+kind = "file"
+forbidden = true
+why = """
+The repository root holds only saga's own top-level files, so a stray note, dump or tool config never lands beside the README.
+Modeled on canon's rule that the root holds only its allowed files.
+"""
+
+[[rule]]
+title = "scripts holds only saga's own scripts"
+paths = ["scripts/**", "!scripts/align-icons.py", "!scripts/build", "!scripts/canon-ledger", "!scripts/capture", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/ci/create-release.sh", "!scripts/issues", "!scripts/review", "!scripts/screens", "!scripts/sounds"]
+kind = "file"
+forbidden = true
+why = """
+scripts/ holds only the scripts saga's checks, agents and window tooling run, so an ad-hoc helper is named here before it lands.
+Modeled on canon's rule that scripts holds only its own scripts.
+"""
+
+[[rule]]
+title = ".github holds only YAML workflows"
+paths = [".github/**", "!.github/workflows/*.yaml"]
+kind = "file"
+forbidden = true
+why = """
+.github/ holds only the CI workflows, check.yaml and release.yaml, so no other GitHub configuration lands unreviewed.
+Modeled on canon's rule of the same name.
+"""
+
+[[rule]]
+title = "assets holds only images, fonts and their licenses"
+paths = ["assets/**", "!assets/**/*.svg", "!assets/**/*.otf", "!assets/**/*.ttf", "!assets/fonts/OFL.txt", "!assets/fonts/JetBrainsMono-OFL.txt", "!assets/icons/LICENSE", "!assets/design/*.fig"]
+kind = "file"
+forbidden = true
+why = """
+assets/ holds the window's icons, its bundled fonts and their licenses, and the Figma sources of its design in assets/design/, nothing a build generates.
+Modeled on canon's rule that assets holds only SVG files.
+"""
+
+[[rule]]
+title = "Format and lint before every test"
+paths = ["scripts/check"]
+claims = [
+  { op = "contains", value = "cargo fmt --all --check" },
+  { op = "contains", value = "cargo clippy --workspace --all-targets -- -D warnings" },
+]
+why = """
+Every test chapter runs `scripts/check lint`, format and clippy with warnings denied, before the tests, and a failing-test chapter ends in `! scripts/check test`, so it passes only on tests that compile cleanly and fail, where a bare expected failure would pass on a build that does not compile.
+Decided by Dustin on 2026-12-02, as D-0015.
+"""
+
+[[rule]]
+title = "One check script per project"
+paths = ["chapters/tweak.toml"]
+claims = [
+  { op = "contains", value = "scripts/check lint" },
+]
+why = """
+The library's checks run scripts/check, which a project writes for its own stack, lint covering format, lint and compiling the tests and test running them, so a compile error or a missing script never passes a failing-test gate.
+It rejects leaving each project to copy and rewrite every check, since the copies drift.
+Decided by Dustin on 2026-12-02, as D-0035.
+"""
+
+[[rule]]
+title = "One commit per piece of work"
+paths = ["chapters/commit.toml"]
+claims = [
+  { op = "contains", value = "never a docs, test or feat commit alone" },
+]
+why = """
+A feature or fix commits once, at its commit chapter, holding its docs, tests and code together, so each commit builds and passes on its own.
+Decided by Dustin on 2026-12-03, as D-0052.
+"""
+
+[[rule]]
+title = "Untangle gates each commit"
+paths = ["chapters/untangle-plan.toml"]
+claims = [
+  { op = "contains", value = "`## <n>. <subject>`" },
+]
+why = """
+untangle splits a tangled working tree into commits, each a heading in its plan, and every gate proves the step rather than its outline.
+Decided by Dustin on 2026-12-04, as D-0058.
+"""
+
+[[rule]]
+title = "Parking a step lives on its trial branch"
+paths = ["README.md"]
+claims = [
+  { op = "not contains", value = "saga park" },
+]
+why = """
+Parking a step for a long run is the user's sign-off, built on the trial/parallel branch; main has no saga park, since it opens one entry at a time.
+Decided by Dustin on 2026-12-06, as D-0082.
+"""
+
+[[rule]]
+title = "Bugs reproduced before fixed"
+paths = ["chapters/bugfix.toml"]
+claims = [
+  { op = "contains", value = "goal = \"Reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed\"" },
+  { op = "contains", value = "check = { gate = \"command_succeed\", run = \"scripts/check lint && ! scripts/check test\" }" },
+]
+why = """
+A reported bug runs the bugfix chapter: a failing test that reproduces it and its review, then the fix and its review, so the fix is proven by a test that failed without it.
+Decided by Dustin on 2026-12-02, as D-0014.
+"""
+
+[[rule]]
+title = "Every new feature starts with a plan chapter"
+paths = ["chapters/plan.toml"]
+claims = [
+  { op = "contains", value = "each new decision with what it reje" },
+]
+why = """
+A feature is queued as a plan chapter first, which reads the decision log and writes the design and every decision it touches for the user to accept before any code.
+Decided by Dustin on 2026-12-10, as D-0116.
+"""
+
+[[rule]]
+title = "Implementation reviews prove their findings"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "on_dirty = \"prove\"" },
+]
+why = """
+tdd's implementation review runs prove as its fixes, so a finding is reproduced in a failing test before it is fixed.
+Decided by Dustin on 2026-12-11, as D-0130.
+"""
+
+# Agents and reviews
+
+[[rule]]
+title = "Advance starts every agent, briefed by saga alone"
+paths = ["crates/saga/src/main.rs"]
+claims = [
+  { op = "not matches", value = "\\[\"review\"" },
+  { op = "not matches", value = "\"--context\"" },
+]
+why = """
+The agent never starts a review itself: saga advance on a review step hands it to the reviewer, as it hands a build step to the builder, whether the agent runs it or the Stop hook's saga advance --auto does, and the review command is gone.
+Each brief is saga's own prompt, and the reviewer reads what the step changed in the working tree itself, the agent adding nothing to it.
+It rejects a separate review command, which agents ran to work around the system, a review command refused only while auto_advance is on, since a refusal that depends on config reads as something to route around, and --context on a review or a build, since fenced text still steers the agent it briefs; intent the tree does not show goes in .saga/decisions.md or a declined finding's reason.
+A review that times out or is interrupted rejects as before, and the next saga advance starts a fresh one.
+Settled by two votes of three reviewers each, options shuffled, unanimous on the command and 8 of 9 against --context, then confirmed by Dustin.
+Decided by Dustin on 2026-12-11, as D-0022.
+"""
+
+[[rule.rejected]]
+option = "The library keeps its reviews portable"
+why = """
+The library's reviews were kept so a project with no review script of its own still ran them; once every review needed a reviewer, the agent review gate replaced them, so this carries no claim.
+Decided by Dustin on 2026-12-03, as D-0048.
+"""
+
+[[rule]]
+title = "The agent gate is a command"
+paths = ["crates/saga/src/**"]
+claims = [
+  { op = "matches", value = "None => \\(pinned\\.review, tools\\.as_ref\\(\\)\\.and_then\\(\\|tools\\| tools\\.get\\(\"agent_review\"\\)\\)\\)" },
+  { op = "not matches", value = "Command::new\\(\"(claude|codex|agy|gemini|opencode)\"" },
+]
+why = """
+A reviewer's approval became a gate through a command the project names, keeping saga agnostic of any harness; the agent review gate the tools config names carries it now, as D-0022 and D-0050 state.
+It rejects a built-in check kind carrying one harness's command line into the binary.
+Decided by Dustin on 2026-12-03, as D-0047.
+"""
+
+[[rule.rejected]]
+option = "A harness-specific reviewer built into the binary"
+why = """
+saga would then know a harness, which D-0012 rules out; the project names its reviewer command instead.
+"""
+
+[[rule]]
+title = "A reviewer's verdict, not a self-review"
+paths = ["crates/saga/src/gates/review.rs", "crates/saga/src/gates/keys.rs", "crates/saga/tests/cli.rs"]
+claims = [
+  { op = "contains", value = "keys::unlock_key(guard, id, combine(&answers))" },
+  { op = "contains", value = "pub(crate) fn unlock_key(" },
+  { op = "contains", value = "fn the_configured_reviewer_gets_a_brief_ending_with_the_unlock_id(" },
+]
+why = """
+A review passes only on a verdict its reviewer records, never on the working agent's own judgment, so a review loops until the reviewer comes back clean.
+The verdict command it named is gone; the agent review gate, D-0022's advance handing the step to the reviewer, carries the rule now.
+It rejected a token or reviewer identity on the verdict, since a token the worker can read stops no one.
+Decided by Dustin on 2026-12-02, as D-0023.
+"""
+
+[[rule]]
+title = "One reviewer session per saga run"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "SAGA_REVIEW_DIR" },
+]
+why = """
+Each saga run keeps one reviewer session in SAGA_REVIEW_DIR, which saga clears when the saga starts over, so the reviewer carries context across every step and sagas keep separate threads.
+It rejects a fresh session per review or per step, each relearning the project.
+Decided by Dustin on 2026-12-03, as D-0049.
+"""
+
+[[rule]]
+title = "The reviewer session lives outside the pin"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`SAGA_REVIEW_DIR` is outside every pin" },
+]
+why = """
+The reviewer keeps its session in SAGA_REVIEW_DIR rather than in the pinned command, so pointing review at a fresh session needs no Accept, and a config Accept says what changed.
+Decided by Dustin on 2026-12-06, as D-0080.
+"""
+
+[[rule]]
+title = "Only saga starts an agent run"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "saga verify-run" },
+]
+why = """
+Each builder or reviewer run saga starts gets a one-time SAGA_RUN_TOKEN, and saga verify-run refuses a run saga did not start, so every agent run is one saga logged.
+Decided by Dustin on 2026-12-08, as D-0097.
+"""
+
+[[rule]]
+title = "The reviewer answers with one JSON line"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "{\"verdict\": \"reject\", \"id\": \"<id>\"" },
+]
+why = """
+A reviewer ends its reply with one JSON line naming its verdict and the unlock id, parsed against one schema, so JSON quoted earlier in the reply never counts.
+Decided by Dustin on 2026-12-08, as D-0111.
+"""
+
+[[rule]]
+title = "Several reviewers judge a step together"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`agent_review` may instead be a list" },
+]
+why = """
+agent_review may list commands, each a reviewer on the same brief; any escalate holds, else any reject rejects, else the step passes, and a silent reviewer counts as escalate.
+Decided by Dustin on 2026-12-10, as D-0121.
+"""
+
+[[rule]]
+title = "Antigravity reviews beside Codex"
+paths = ["tools.config.json"]
+claims = [
+  { op = "matches", value = "\"agent_review\": \"sh scripts/review[^\"]*\"" },
+]
+why = """
+Since the move to canon it is checked in tools.config.json: matches `"agent_review": "sh scripts/review[^"]*"`.
+Decided by Dustin on 2026-12-10, as D-0122.
+"""
+
+[[rule.rejected]]
+option = "Codex and Antigravity as two reviewers"
+why = """
+This repository once listed both as its reviewers; the tools config is the user's own and now names one reviewer.
+"""
+
+[[rule]]
+title = "Waits wake on a step the agent acts on"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "replaces the first" },
+]
+why = """
+saga wait wakes only when a started saga gains a step the agent acts on, and a session's newest wait replaces its earlier one, so each session holds one waiter.
+Decided by Dustin on 2026-12-11, as D-0128.
+"""
+
+[[rule]]
+title = "A press wakes the agent"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`saga wait` waits until" },
+]
+why = """
+A Stop hook holds saga wait, which wakes the agent with the step a press or a passed check leaves it, so the user's answer reaches an idle agent with no polling.
+Decided by Dustin on 2026-12-06, as D-0084.
+"""
+
+[[rule]]
+title = "Per-session waits instead of a daemon"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "so each session holds one waiter" },
+]
+why = """
+Each idle agent's own Stop hook holds one saga wait, blocking on inotify, and the window stays the one long-lived process, so no daemon runs beside it.
+Decided by Dustin on 2026-12-07, as D-0092.
+"""
+
+[[rule]]
+title = "The wake hook finds its project from the session"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "walks up to the nearest folder holding" },
+]
+why = """
+A session started above its projects runs saga wait from the nearest folder above the hook's working directory that holds .saga/state, doing nothing outside one.
+Since the move to canon it is checked in README.md: contains `walks up to the nearest folder holding`.
+Decided by Dustin on 2026-12-08, as D-0099.
+"""
+
+# Trust
+
+[[rule]]
+title = "A window button acts only on the run it was shown"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "acts on no other run" },
+]
+why = """
+The window passes the run id it was shown to the commands its buttons run, which refuse once the saga was restarted, so a press never lands on a newer run.
+Decided by Dustin on 2026-12-04, as D-0054.
+"""
+
+[[rule]]
+title = "Pins: one tamper-evidence pattern"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "is SHA-256 over length-prefixed fields" },
+]
+why = """
+Every input that decides whether a step passes is pinned when the user approved it, every command compares, and a mismatch exits 2 and asks the user's Accept.
+Decided by Dustin on 2026-12-04, as D-0063.
+"""
+
+[[rule]]
+title = "Unfinished work drops only with the user's key"
+paths = ["README.md"]
+claims = [
+  { op = "not contains", value = "saga drop --force" },
+]
+why = """
+A complete saga whose pins match drops at once; any other drop is a request the user answers with Drop or Keep in the window.
+It replaces --force, which any agent could type.
+Decided by Dustin on 2026-12-04, as D-0065.
+"""
+
+[[rule]]
+title = "A new saga waits for the user to begin it"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "<Name>: waits for the user to begin it" },
+]
+why = """
+saga start leaves a run waiting until the user's Begin, so an agent starting a saga while the user is still planning makes no step active.
+Decided by Dustin on 2026-12-05, as D-0069.
+"""
+
+[[rule]]
+title = "Ended sagas are kept, not deleted"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = ".saga/completed/<name>-<run>/" },
+]
+why = """
+Accept on a complete saga and Drop on any saga move the run's state, history, saga file and chapters into a read-only kept folder, so ended work stays readable and restorable.
+Decided by Dustin on 2026-12-05, as D-0070.
+"""
+
+[[rule]]
+title = "Trust as one domain: sign, pin, request"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "crates/saga/src/trust/" },
+]
+why = """
+Everything that keeps passed work honest lives in one trust module of three parts, signing records, pinning what decided each pass, and asking the user through requests.
+Decided by Dustin on 2026-12-05, as D-0071.
+"""
+
+[[rule]]
+title = "Trust hardening"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "a new run waits for the user's Begin" },
+]
+why = """
+After a security review of the trust domain: saga never pins on trust at first use, since a new run waits for the user's Begin, and every request is replaced when its binding changes.
+Its parts are pinned by the claims of the trust decisions around it, so it carries none of its own.
+Decided by Dustin on 2026-12-05, as D-0072.
+"""
+
+[[rule]]
+title = "A held pin covers its entry's prefix"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "as they stood when it became active or was held" },
+]
+why = """
+A held or active step's pin hashes its entry's steps up to and including it, since those earlier steps passed while their entry has not, so no other record pins them.
+Decided by Dustin on 2026-12-05, as D-0073.
+"""
+
+[[rule]]
+title = "Pinned commands run project scripts only"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "uses <construct>" },
+]
+why = """
+Every part of agent_review and issues runs a project script, which saga pins by its bytes, and saga refuses any other part, since an installed tool reads files its own way, which no pin sees.
+Decided by Dustin on 2026-12-10, as D-0117.
+"""
+
+# The window
+
+[[rule]]
+title = "A window that draws the CLI's output"
+paths = ["crates/saga_window/src/tabs.rs"]
+claims = [
+  { op = "contains", value = "command(&[\"status\", \"--saga\", saga])," },
+  { op = "contains", value = "command(&[\"current\", \"--saga\", saga])," },
+]
+why = """
+The window runs `saga list`, then `saga status` and `saga current` for each saga listed, and draws what they print, since a second parser would drift from the CLI's; its one read of saga's files is the version check, which reads the saga's state for the path it was started from and then that saga file's declared version, both through the `saga_format` crate the CLI shares (decision 113), so both read them with one parser.
+Decided by Dustin on 2026-12-02, as D-0017.
+"""
+
+[[rule]]
+title = "The saga beside the window first"
+paths = ["crates/saga_window/src/parse.rs"]
+claims = [
+  { op = "contains", value = "found.push(folder.join(\"saga\"));" },
+  { op = "contains", value = "found.push(PathBuf::from(\"saga\"));" },
+]
+why = """
+The window runs the `saga` binary beside its own executable, falling back to `saga` on the PATH, so installing both from one workspace keeps them the same version.
+Decided by Dustin on 2026-12-02, as D-0018.
+"""
+
+[[rule]]
+title = "One tab per running saga"
+paths = ["crates/saga_window/src/tabs.rs"]
+claims = [
+  { op = "matches", value = "for saga in sagas \\{\\s*listed_tabs\\.push\\(SagaTab \\{ project: project\\.clone\\(\\), saga: saga\\.name \\}\\)" },
+]
+why = """
+The window shows a tab for every started saga in each project it watches, named for the saga, rather than a tab per project, which would hide every saga past a project's first.
+Since the move to canon it is checked in crates/saga_window/src/tabs.rs: matches `for saga in sagas \\{\\s*listed_tabs\\.push\\(SagaTab \\{ project: project\\.clone\\(\\), saga: saga\\.name \\}\\)`.
+Decided by Dustin on 2026-12-02, as D-0027.
+"""
+
+[[rule]]
+title = "History survives the window"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`.saga/history/`" },
+]
+why = """
+The command that causes an event appends it to the saga's history as it happens, so the window shows events from while it was closed rather than comparing polls.
+The history is written only by that command, never as a second copy of the state.
+Decided by Dustin on 2026-12-02, as D-0037.
+"""
+
+[[rule]]
+title = "One window per session"
+paths = ["crates/saga_window/src/main.rs"]
+claims = [
+  { op = "contains", value = "XDG_RUNTIME_DIR" },
+]
+why = """
+saga window sends its projects to a window already listening on a socket in XDG_RUNTIME_DIR, and opens one only when none answers, replacing a stale socket.
+With the variable unset each run opens its own window, since a socket in a shared folder would let another user's process add projects.
+It rejects a window per run and a shared file of requested projects, which needs a watcher and reopens projects nobody asked for.
+Decided by Dustin on 2026-12-02, as D-0040.
+"""
+
+[[rule]]
+title = "Every started saga in the one window"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "$XDG_STATE_HOME/saga/projects" },
+]
+why = """
+Every command that finds a started saga enrolls its project in a registry the window reads, so the window shows every saga without naming projects.
+It rejects scanning the home folder, start notifying the window alone, and the window writing the registry.
+Decided by Dustin on 2026-12-03, as D-0046.
+"""
+
+[[rule]]
+title = "The window answers a sent project once it is listed"
+paths = ["crates/saga_window/src/socket.rs"]
+claims = [
+  { op = "contains", value = "pub(crate) fn answer" },
+]
+why = """
+A window sending its projects to a running window waits for a one-byte answer written only after the projects are merged, and sends again to a window that closes first, so no project is lost between the two.
+Since the move to canon it is checked in crates/saga_window/src/socket.rs: contains `pub(crate) fn answer`.
+Decided by Dustin on 2026-12-04, as D-0055.
+"""
+
+[[rule]]
+title = "One transition drives a step's color and its sound"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "one `notice`" },
+]
+why = """
+Every toast, sound, bell and tab ding comes from one notice taking what the window saw before, so a color and a sound never disagree about what happened.
+Decided by Dustin on 2026-12-04, as D-0061.
+"""
+
+[[rule]]
+title = "Inline sign-off only"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "The band never holds a button" },
+]
+why = """
+Every Accept and Reject sits on what it decides, a held step's under its own row, so a press never lands on the wrong request.
+Decided by Dustin on 2026-12-04, as D-0066.
+"""
+
+[[rule]]
+title = "No tab for an unreadable saga"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "whose state cannot be read, such as a broken seal, is left out" },
+]
+why = """
+A saga whose state saga cannot read gets no tab and is left out of saga list, so no one saga stops the rest, and its drop request still shows.
+Decided by Dustin on 2026-12-05, as D-0074.
+"""
+
+[[rule]]
+title = "Only the rows near the view are laid out"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "content-visibility: auto" },
+]
+why = """
+The list lays out and paints only the rows inside its view and a margin, as content-visibility does, since laying out every step every frame cost a full core.
+Decided by Dustin on 2026-12-06, as D-0076.
+"""
+
+[[rule]]
+title = "The window watches files instead of polling"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "with nothing changing it runs no command at all" },
+]
+why = """
+The window reads a project only when a file it watches changes, through one inotify thread, rather than polling every project every second.
+Decided by Dustin on 2026-12-06, as D-0077.
+"""
+
+[[rule]]
+title = "A waiting sign-off shows under its own step"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "centered in its view" },
+]
+why = """
+A held step's Accept and Reject sit under its row, and the list centers that held row over any active agent step, so the sign-off the user owes is in view.
+Decided by Dustin on 2026-12-07, as D-0089.
+"""
+
+[[rule]]
+title = "Step states and notices as domains"
+paths = ["crates/saga_window/src/notices.rs"]
+claims = [
+  { op = "contains", value = "pub(crate) fn notice" },
+]
+why = """
+One place answers every step's state for every printer, and one notice turns a poll into its toasts, sound and bells, as D-0061's claim pins.
+Since the move to canon it is checked in crates/saga_window/src/notices.rs: contains `pub(crate) fn notice`.
+Decided by Dustin on 2026-12-07, as D-0090.
+"""
+
+[[rule]]
+title = "An inline Accept presses at once"
+paths = ["crates/saga_window/src/sign_off.rs"]
+claims = [
+  { op = "contains", value = "pub(crate) fn press(" },
+]
+why = """
+A click on a held step row's Accept or Reject runs its command directly, with no dialog and no second click, since one deliberate click on the row's own button is the decision.
+Since the move to canon it is checked in crates/saga_window/src/sign_off.rs: contains `pub(crate) fn press(`.
+Decided by Dustin on 2026-12-06, as D-0081.
+"""
+
+[[rule.rejected]]
+option = "Every sign-off a keyboard dialog"
+why = """
+Every sign-off button opened a keyboard dialog; the inline Accept that presses at once replaced it for a row's own buttons.
+Decided by Dustin on 2026-12-06, as D-0079.
+"""
+
+[[rule]]
+title = "Every sign-off click presses at once"
+paths = ["crates/saga_window/src/main.rs"]
+claims = [
+  { op = "contains", value = "fn press_request(" },
+]
+why = """
+A click on Begin, a header Accept or Reject, a drop's Keep or Drop, or a requests strip row runs its command directly, as a row's own Accept does, the dialog kept for the keyboard.
+Since the move to canon it is checked in crates/saga_window/src/main.rs: contains `fn press_request(`.
+Decided by Dustin on 2026-12-06, as D-0086.
+"""
+
+[[rule]]
+title = "The Tab ring clears on a tab switch"
+paths = ["crates/saga_window/src/main.rs"]
+claims = [
+  { op = "contains", value = "fn ring_stands(" },
+  { op = "contains", value = "sign_off::still_bound(" },
+]
+why = """
+Switching tabs, a new run or a new decision at the ringed place takes the focus ring away, and the next Tab rings the first button of what now shows, so Enter only ever presses what the user sees ringed.
+Since the move to canon it is checked in crates/saga_window/src/main.rs: contains `fn ring_stands(`; contains `sign_off::still_bound(`.
+Decided by Dustin on 2026-12-06, as D-0087.
+"""
+
+[[rule]]
+title = "Dialog first, inline after Esc"
+paths = ["crates/saga_window/src/main.rs", "crates/saga_window/src/sign_off.rs"]
+claims = [
+  { op = "contains", value = "fn open_new_sign_off(" },
+  { op = "matches", value = "fn close_dialogs[\\s\\S]*?sign_off::dismissal\\(open\\.as_ref\\(\\)\\)[\\s\\S]*?self\\.record_dismissal\\(cx\\)" },
+]
+why = """
+Each new sign-off opens the sign-off dialog by itself once, and Esc leaves it waiting on its row, whose buttons still press at once.
+Since the move to canon it is checked in crates/saga_window/src/main.rs, crates/saga_window/src/sign_off.rs: contains `fn open_new_sign_off(`; matches `fn close_dialogs[\\s\\S]*?sign_off::dismissal\\(open\\.as_ref\\(\\)\\)[\\s\\S]*?self\\.record_dismissal\\(cx\\)`.
+Decided by Dustin on 2026-12-08, as D-0098.
+"""
+
+[[rule]]
+title = "Requests open as dialogs too"
+paths = ["crates/saga_window/src/main.rs"]
+claims = [
+  { op = "matches", value = "fn waiting_now[\\s\\S]*?for \\(project, filed\\) in &self\\.others[\\s\\S]*?DialogTarget::Request \\{[\\s\\S]*?now\\.push\\(Waited \\{[\\s\\S]*?target," },
+  { op = "matches", value = "fn open_new_sign_off[\\s\\S]*?self\\.open_dialog\\(opened\\.target\\.clone\\(\\), cx\\)" },
+  { op = "contains", value = "sign_off::newly_waiting(self.waited.as_ref(), &self.waiting_now())" },
+  { op = "matches", value = "fn close_dialogs[\\s\\S]*?sign_off::dismissal\\(open\\.as_ref\\(\\)\\)[\\s\\S]*?self\\.record_dismissal\\(cx\\)" },
+]
+why = """
+A tool's request in the strip opens the sign-off dialog by itself as a new sign-off does, and stays in the strip after Esc.
+Since the move to canon it is checked in crates/saga_window/src/main.rs: matches `fn waiting_now[\\s\\S]*?for \\(project, filed\\) in &self\\.others[\\s\\S]*?DialogTarget::Request \\{[\\s\\S]*?now\\.push\\(Waited \\{[\\s\\S]*?target,`; matches `fn open_new_sign_off[\\s\\S]*?self\\.open_dialog\\(opened\\.target\\.clone\\(\\), cx\\)`; contains `sign_off::newly_waiting(self.waited.as_ref(), &self.waiting_now())`; matches `fn close_dialogs[\\s\\S]*?sign_off::dismissal\\(open\\.as_ref\\(\\)\\)[\\s\\S]*?self\\.record_dismissal\\(cx\\)`.
+Decided by Dustin on 2026-12-09, as D-0108.
+"""
+
+[[rule]]
+title = "The tab bar always shows"
+paths = ["crates/saga_window/src/tabs.rs"]
+claims = [
+  { op = "matches", value = "fn bar_shown\\(tabs: usize\\) -> bool \\{\\s*tabs > 0" },
+]
+why = """
+The tab bar shows with one tab too, so the sidebar toggle at its right end is always in reach.
+Since the move to canon it is checked in crates/saga_window/src/tabs.rs: matches `fn bar_shown\\(tabs: usize\\) -> bool \\{\\s*tabs > 0`.
+Decided by Dustin on 2026-12-08, as D-0100.
+"""
+
+# Window design
+
+[[rule]]
+title = "The v6 layout's colors"
+paths = ["crates/saga_window/src/style.rs"]
+claims = [
+  { op = "contains", value = "pub(crate) const BACKGROUND: u32 = 0x101315;" },
+  { op = "contains", value = "pub(crate) const TEXT: u32 = 0xdcdee0;" },
+  { op = "contains", value = "pub(crate) const MUTED: u32 = 0x9499a0;" },
+  { op = "contains", value = "pub(crate) const LINE: u32 = 0x22272b;" },
+  { op = "contains", value = "pub(crate) const BLUE: u32 = 0x0ea5e9;" },
+  { op = "contains", value = "pub(crate) const GREEN: u32 = 0x34d399;" },
+  { op = "contains", value = "pub(crate) const RED: u32 = 0xf87171;" },
+]
+why = """
+The window draws the v6 design on one background `#101315` with text `#DCDEE0`, muted `#9499A0`, one gray `#22272B` for borders and locked parts, blue `#0EA5E9`, green `#34D399` and red `#F87171`.
+Decided by Dustin on 2026-12-02, as D-0021.
+"""
+
+[[rule]]
+title = "A scroll component with Chromium-style glides"
+paths = ["crates/saga_window/src/components/scroll.rs"]
+claims = [
+  { op = "contains", value = "FAST_SCROLL" },
+]
+why = """
+One component owns scrolling: its handle, a wheel notch gliding to its target on an ease-out curve with a notch mid-glide extending it, trackpad deltas passing through, the follow of the active row, and the overlay scrollbar, so the list and the band scroll alike.
+It rejects a scrolling util apart from a content-area component, two files for one job, and depending on components-gpui by path, which would tie saga's install to that checkout.
+Decided by Dustin on 2026-12-02, as D-0030.
+"""
+
+[[rule]]
+title = "Bundled fonts"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "both bundled inside `saga-window`" },
+]
+why = """
+The window bundles its fonts and loads them at startup, so it draws the design's type whatever is installed.
+It rejects relying on an installed font, which most machines lack.
+Decided by Dustin on 2026-12-02, as D-0038.
+"""
+
+[[rule]]
+title = "JetBrains Mono, bundled, with no ligatures"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "JetBrains Mono with its ligatures off" },
+]
+why = """
+Every mono run in the window draws in the bundled JetBrains Mono with ligatures off, so != and == show as typed.
+Decided by Dustin on 2026-12-08, as D-0103.
+"""
+
+[[rule]]
+title = "One padding everywhere"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "`EDGE` in `crates/saga_window/src/style.rs`" },
+]
+why = """
+The tab bar's side padding, EDGE, is the one inset for every area along the window's edges.
+Decided by Dustin on 2026-12-09, as D-0105.
+"""
+
+[[rule]]
+title = "The sidebar spaces with padding alone"
+paths = ["crates/saga_window/src/components/agent_sidebar.rs"]
+claims = [
+  { op = "not matches", value = "\\.m[tblrxy]?\\(" },
+]
+why = """
+No element in the agent sidebar takes a margin, each text block carrying the EDGE inset as its own padding, so blocks run edge to edge.
+Since the move to canon it is checked in crates/saga_window/src/components/agent_sidebar.rs: not matches `\\.m[tblrxy]?\\(`.
+Decided by Dustin on 2026-12-08, as D-0101.
+"""
+
+[[rule]]
+title = "One component for needs and rounds"
+paths = ["crates/saga_window/src/components/chapter_row.rs", "crates/saga_window/src/components/agent_sidebar.rs"]
+claims = [
+  { op = "contains", value = "section_heading::section_heading(&round_title(round)" },
+  { op = "contains", value = "section_heading::section_heading(&title" },
+]
+why = """
+A chapter's needs and a step's rounds draw through one shared component of a muted label line and its items, so the two never drift apart.
+Since the move to canon it is checked in crates/saga_window/src/components/chapter_row.rs, crates/saga_window/src/components/agent_sidebar.rs: contains `section_heading::section_heading(&round_title(round)`; contains `section_heading::section_heading(&title`.
+Decided by Dustin on 2026-12-08, as D-0104.
+"""
+
+[[rule]]
+title = "The pill is a tab"
+paths = ["crates/saga_window/src/components/pill.rs"]
+claims = [
+  { op = "contains", value = "components::tabs" },
+]
+why = """
+The active step pill is drawn by the same component as a tab, so the two never drift apart.
+Since the move to canon it is checked in crates/saga_window/src/components/pill.rs: contains `components::tabs`.
+Decided by Dustin on 2026-12-06, as D-0088.
+"""
+
+[[rule]]
+title = "The status bar sits on the dark panel"
+paths = ["crates/saga_window/src/components/status_bar.rs", "crates/saga_window/src/style.rs"]
+claims = [
+  { op = "contains", value = ".bg(band_shade())" },
+  { op = "matches", value = "fn band_shade\\(\\) -> Rgba \\{\\s*gpui::rgb\\(PANEL\\)" },
+]
+why = """
+The status bar draws on the same dark background as the band and the sidebar.
+Since the move to canon it is checked in crates/saga_window/src/components/status_bar.rs, crates/saga_window/src/style.rs: contains `.bg(band_shade())`; matches `fn band_shade\\(\\) -> Rgba \\{\\s*gpui::rgb\\(PANEL\\)`.
+Decided by Dustin on 2026-12-09, as D-0107.
+"""
+
+[[rule]]
+title = "Dialog colors follow the window"
+paths = ["crates/saga_window/src/components/dialog.rs"]
+claims = [
+  { op = "contains", value = ".rounded(px(8.)).bg(rgb(BACKGROUND))" },
+]
+why = """
+A dialog card draws on the main area's background and a table inside it on the sidebar's dark panel.
+Since the move to canon it is checked in crates/saga_window/src/components/dialog.rs: contains `.rounded(px(8.)).bg(rgb(BACKGROUND))`.
+Decided by Dustin on 2026-12-09, as D-0109.
+"""
+
+[[rule]]
+title = "Screenshots checked against the design"
+paths = ["chapters/ui-feature.toml", "chapters/ui-feature-checked.toml", "chapters/screens.toml", "chapters/design.toml"]
+claims = [
+  { op = "contains", value = "saga = \"design\"" },
+  { op = "contains", value = ".saga/design" },
+  { op = "contains", value = "Compare each screenshot in .saga/screens/ with its design in .saga/design/" },
+]
+why = """
+A change the user sees is captured from the running window and a reviewer compares it with its design in .saga/design/, out of git, never by a pixel diff, since font rendering differs between the design tool and GPUI.
+Since the move to canon it is checked in chapters/ui-feature.toml, chapters/ui-feature-checked.toml, chapters/screens.toml, chapters/design.toml: contains `saga = "design"`; contains `.saga/design`; contains `Compare each screenshot in .saga/screens/ with its design in .saga/design/`.
+Decided by Dustin on 2026-12-02, as D-0029.
+"""
+
+[[rule]]
+title = "ui-feature includes the design chapter"
+paths = ["chapters/ui-feature.toml"]
+claims = [
+  { op = "contains", value = "saga = \"design\"" },
+]
+why = """
+Each UI feature variant draws its design before code, as D-0029 requires, so ui-feature keeps the design include.
+"""
+
+[[rule]]
+title = "ui-feature-build includes the design chapter"
+paths = ["chapters/ui-feature-build.toml"]
+claims = [
+  { op = "contains", value = "saga = \"design\"" },
+]
+why = """
+Each UI feature variant draws its design before code, as D-0029 requires, so ui-feature-build keeps the design include.
+"""
+
+[[rule]]
+title = "ui-feature-checked includes the design chapter"
+paths = ["chapters/ui-feature-checked.toml"]
+claims = [
+  { op = "contains", value = "saga = \"design\"" },
+]
+why = """
+Each UI feature variant draws its design before code, as D-0029 requires, so ui-feature-checked keeps the design include.
+"""
+
+[[rule]]
+title = "ui-feature-checked-build includes the design chapter"
+paths = ["chapters/ui-feature-checked-build.toml"]
+claims = [
+  { op = "contains", value = "saga = \"design\"" },
+]
+why = """
+Each UI feature variant draws its design before code, as D-0029 requires, so ui-feature-checked-build keeps the design include.
+"""
+
+[[rule]]
+title = "ui-feature includes the screens chapter"
+paths = ["chapters/ui-feature.toml"]
+claims = [
+  { op = "contains", value = "saga = \"screens\"" },
+]
+why = """
+Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as D-0029 requires, so ui-feature keeps the screens include.
+"""
+
+[[rule]]
+title = "ui-feature-build includes the screens chapter"
+paths = ["chapters/ui-feature-build.toml"]
+claims = [
+  { op = "contains", value = "saga = \"screens\"" },
+]
+why = """
+Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as D-0029 requires, so ui-feature-build keeps the screens include.
+"""
+
+[[rule]]
+title = "ui-feature-checked includes the screens chapter"
+paths = ["chapters/ui-feature-checked.toml"]
+claims = [
+  { op = "contains", value = "saga = \"screens\"" },
+]
+why = """
+Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as D-0029 requires, so ui-feature-checked keeps the screens include.
+"""
+
+[[rule]]
+title = "ui-feature-checked-build includes the screens chapter"
+paths = ["chapters/ui-feature-checked-build.toml"]
+claims = [
+  { op = "contains", value = "saga = \"screens\"" },
+]
+why = """
+Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as D-0029 requires, so ui-feature-checked-build keeps the screens include.
+"""
+
+[[rule]]
+title = "The screenshot comparison is an agent review"
+paths = ["chapters/screens.toml"]
+claims = [
+  { op = "matches", value = "goal = \"Compare each screenshot in \\.saga/screens/ with its design in \\.saga/design/[^\\n]*\\n(#[^\\n]*\\n)*check = \\{ gate = \"agent_review\" \\}" },
+]
+why = """
+The reviewer, not a command, judges each screenshot against its design, as D-0029 requires, never by a pixel diff.
+"""
+
+[[rule]]
+title = "No dot or bullet characters"
+paths = ["crates/*/src/**"]
+claims = [
+  { op = "not contains", value = "·" },
+  { op = "not contains", value = "•" },
+]
+why = """
+The window and saga's output show no middle dot, bullet or similar separator glyph; a separator is a colon, comma or space.
+Decided by Dustin on 2026-12-05, as D-0075.
+"""
+
+[[rule]]
+title = "No bullet or ellipsis characters"
+paths = ["crates/saga_window/src/**"]
+claims = [
+  { op = "not contains", value = "…" },
+]
+why = """
+The window draws no bullet glyph and no ellipsis character: a list item shows the marker the agent wrote, and text too long for its place is cut off.
+Decided by Dustin on 2026-12-08, as D-0102.
+"""
+
+[[rule]]
+title = "Agent text draws as printed, while a Markdown file's diff colors as code"
+paths = ["crates/saga_window/**", "Cargo.toml", "README.md"]
+claims = [
+  { op = "not matches", value = "(?i)pulldown|comrak|render_?markdown|markdown_?to_|parse_?markdown" },
+  { op = "not matches", value = "CODE_RATIO" },
+]
+why = """
+The window draws the agent's text and the band's lines as the plain lines they are, in mono, with no inline styles, headings, lists or code boxes, since parsing every line as rich text slowed the window and misdrew free-form output.
+A diff of a `.md` file colors its code tokens through the Markdown tree-sitter grammar as any other language's diff does, since that colors characters without restyling or reflowing them.
+It replaces D-0003, whose ban on the bare word markdown also forbade naming that grammar; the ban now names the rich-text renderers and calls instead.
+Rich rendering of the agent's text may return later only behind a feature flag, once its design is settled.
+Decided by Dustin on 2026-12-12, as D-0138.
+"""
+
+[[rule.rejected]]
+option = "Agent text draws as printed (replaced by Agent text draws as printed, while a Markdown file's diff colors as code)"
+why = """
+The window draws the agent's text and the band's lines as the plain lines they are, in mono, with no inline styles, headings, lists or code boxes, since parsing every line as rich text slowed the window and misdrew free-form output.
+Rich rendering of the agent's text may return later only behind a feature flag, once its design is settled; until then nothing in the window names or parses it.
+It replaces drawing inline code at a ratio of its text.
+Decided by Dustin on 2026-12-10, as D-0003.
+"""
+
+[[rule.rejected]]
+option = "Inline code by ratio (replaced by Agent text draws as printed)"
+why = """
+Inline code everywhere, the bottom band and the sidebar included, draws at CODE_RATIO of the text around it, rounded, since 13px mono beside 14px text read larger than the text.
+It replaces drawing inline code 1px smaller than its text.
+Decided by Dustin on 2026-12-10, as D-0002.
+"""
+
+[[rule.rejected]]
+option = "Inline code is 1px smaller than its text (replaced by Inline code by ratio)"
+why = """
+Inline code in rendered markdown drew 1px below the body size; the window no longer renders markdown, as D-0003 states.
+Decided by Dustin on 2026-12-09, as D-0106.
+"""
+
+[[rule]]
+title = "The run log takes no markdown renderer"
+paths = ["Cargo.toml", "crates/saga_window/Cargo.toml"]
+claims = [
+  { op = "not matches", value = "(?i)markdown" },
+]
+why = """
+The agent's text stays drawn as printed; every markdown renderer found needs another gpui or pulls in what the window does not use.
+Decided by Dustin on 2026-12-11, as D-0124.
+"""
+
+# Planned
+
+[[rule]]
+title = "Four text sizes, each with one role"
+paths = ["TODO.md"]
+claims = [
+  { op = "contains", value = "Four text sizes, each with one role" },
+]
+why = """
+The window draws text at four sizes only, each with one role: title for the saga's name, then primary, secondary and small.
+Since the move to canon it is checked in TODO.md: contains `Four text sizes, each with one role`.
+Decided by Dustin on 2026-12-10, as D-0112.
+"""
+
+[[rule]]
+title = "Commands grouped under categories"
+paths = ["TODO.md"]
+claims = [
+  { op = "contains", value = "Commands grouped under categories" },
+]
+why = """
+Planned: the flat list of verbs splits by what a command acts on, so the usage reads as a short menu.
+Since the move to canon it is checked in TODO.md: contains `Commands grouped under categories`.
+Decided by Dustin on 2026-12-04, as D-0057.
+"""
+
+[[rule]]
+title = "A settings dialog"
+paths = ["PLAN.md"]
+claims = [
+  { op = "contains", value = "the Ctrl+, settings dialog" },
+]
+why = """
+Planned: Ctrl+, and a gear in the status bar open a settings dialog, its first option the theme.
+Since the move to canon it is checked in PLAN.md: contains `the Ctrl+, settings dialog`.
+Decided by Dustin on 2026-12-04, as D-0059.
+"""
+
+[[rule]]
+title = "Scheduled steps run by the window"
+paths = ["PLAN.md"]
+claims = [
+  { op = "contains", value = "### Chaining and scheduled steps (planned)" },
+]
+why = """
+Planned: a step's due time is opened by the window, catching up on open for steps that came due while it was closed.
+Since the move to canon it is checked in PLAN.md: contains `### Chaining and scheduled steps (planned)`.
+Decided by Dustin on 2026-12-07, as D-0093.
+"""
+
+[[rule]]
+title = "Documents proven by a chapter"
+paths = ["PLAN.md"]
+claims = [
+  { op = "contains", value = "## Planned: the docs chapter" },
+]
+why = """
+Planned: a docs chapter proves README.md, PLAN.md and the decision log were updated, a command gate showing each changed and a review judging the change covers the work.
+Since the move to canon it is checked in PLAN.md: contains `## Planned: the docs chapter`.
+Decided by Dustin on 2026-12-10, as D-0118.
+"""
+
+[[rule]]
+title = "Optional steps skip by a command"
+paths = ["PLAN.md"]
+claims = [
+  { op = "contains", value = "skip_when" },
+]
+why = """
+Planned: a step may name skip_when, a command saga advance runs before its check, exit 0 marking the step skipped.
+Since the move to canon it is checked in PLAN.md: contains `skip_when`.
+Decided by Dustin on 2026-12-10, as D-0120.
+"""
+
+[[rule]]
+title = "A step runs a list of named gates"
+paths = ["PLAN.md"]
+claims = [
+  { op = "contains", value = "## Planned: many gates per step" },
+]
+why = """
+Planned: a step's gate may list gates from the tools config, run as commands, then builds, then reviews.
+Since the move to canon it is checked in PLAN.md: contains `## Planned: many gates per step`.
+Decided by Dustin on 2026-12-11, as D-0123.
+"""
+
+[[rule]]
+title = "Work queues on disk"
+paths = ["PLAN.md"]
+claims = [
+  { op = "contains", value = "work queues" },
+]
+why = """
+Planned: saga keeps issue, chapter and review queues and their signed finished records apart from the saga file, replacing one entry at a time.
+Since the move to canon it is checked in PLAN.md: contains `work queues`.
+Decided by Dustin on 2026-12-11, as D-0125.
+"""
+
+[[rule]]
+title = "A clean round says so"
+paths = ["TODO.md"]
+claims = [
+  { op = "contains", value = "A clean round says so" },
+]
+why = """
+Planned: a review round that kept no findings shows a muted no findings beside its round label.
+Since the move to canon it is checked in TODO.md: contains `A clean round says so`.
+Decided by Dustin on 2026-12-11, as D-0132.
+"""
+
+[[rule]]
+title = "A settings menu writes the config"
+paths = ["PLAN.md"]
+claims = [
+  { op = "contains", value = "## Planned: the settings menu" },
+]
+why = """
+Planned: the window opens a settings menu from a gear in its status bar, writing each switch through a saga command.
+Since the move to canon it is checked in PLAN.md: contains `## Planned: the settings menu`.
+Decided by Dustin on 2026-12-11, as D-0133.
+"""

@@ -1,0 +1,53 @@
+version = 1
+name = "Work"
+
+# The working saga. It picks up the canon migration at the switch-over, after the canon-migration run's ledger,
+# rules and borrowed rules passed, then runs the chapters queued after it. Each piece of work is reviewed by the
+# reviewer agent.
+
+[[step]]
+id = "switch"
+label = "Switch over"
+goal = "Switch saga from decide to canon: scripts/check runs canon check in place of decide check; chapters/plan-check.toml and chapters/decisions.toml read canon.toml, through canon show for the files the work touches, in place of decisions.toml and PLAN.md's log; PLAN.md's opening and its Decision log section point at canon.toml; README.md, ARCHITECTURE.md, docs/setup.md and TODO.md say canon where they mean the decision checker; crates/saga/tests/decisions.rs checks canon.toml or is removed when canon check already covers it; tools.config.json drops its decide:* auto_accept keys; then delete decisions.toml"
+check = { gate = "command_succeed", run = "test ! -e decisions.toml && ! grep -rIl --exclude-dir=target --exclude-dir=.git --exclude-dir=.saga --exclude-dir=archive --exclude=canon-ledger --exclude=canon-migration.toml --exclude=work.toml -e '\\(^\\|[^/]\\)decisions\\.toml' -e 'decide check' . && canon check && scripts/canon-ledger --canon && scripts/check lint && scripts/check test" }
+
+[[step]]
+goal = "Review the switch to canon with the reviewer agent, fixing each finding and marking it with saga resolve, until it comes back clean: nothing still runs or names decide as the decision checker, saga decide (saga's own command) left untouched, the chapters that read decisions now read canon.toml correctly, and scripts/check fails when canon check fails"
+check = { gate = "agent_review" }
+brief = "Read the working tree changes in {project} for the switch from decide to canon. Check that no script, chapter, doc or test still runs or names decide as the decision checker, that `saga decide`, saga's own command, was not renamed or touched, that plan-check and decisions chapters now read canon.toml, and that scripts/check exits non-zero when canon check fails."
+id = "c4"
+
+[[step]]
+id = "commit"
+label = "Commit"
+saga = "commit"
+
+[[step]]
+saga = "bugfix-checked"
+kind = "bugfix"
+label = "Wake on every press (issue #41): saga wait exits 2 on any new acted line in the press stream, an Accept, Reject, Begin, Drop, Keep or send-back alike, printing the press line and the current block of each saga it touched, so a config Accept that leaves the step unchanged still wakes the waiting agent; the README saga wait contract changes to match"
+id = "c5"
+
+[[step]]
+saga = "ui-feature-checked"
+kind = "feature"
+label = "Show the reviewer model: the window shows which model the reviewer of the shown run uses, at the bottom right of the status bar under the run log sidebar, read from what the run printed (such as a model line the via filter adds) and never from a harness saga names, so saga stays harness-agnostic"
+id = "c6"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Opt-in config approval: a saga.features flag, config_approval, off by default; off, a changed tools.config.json (agent_review, saga.agents, issues and the scripts they run) raises no request and saga pins it anew; on, it needs the user Accept as today; turning the flag off while it is on needs the user Accept, so an agent cannot switch strict approval off unseen. The split this chapter sets: saga flags decide whether a config or step-edit request exists at all, while user gates (sign-off, Begin, drop) always raise a keyed request that only the window can press, by the user or by saga-window.auto_accept; auto_accept stays pinned whatever this flag says, and saga:accept leaves its allowed kinds, since those requests exist only in strict mode"
+id = "c7"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Opt-in saga change approval: a saga.features flag, change_approval, off by default; off, an edit to a passed, active or held step of a running saga raises no request and saga records its pin anew; on, it needs the user Accept as today; turning the flag off while it is on needs the user Accept. User gates, sign-off, Begin and drop, stay keyed requests the window alone presses, whatever this flag says"
+id = "c8"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Begin as a built-in user gate: every saga starts with a built-in step 0, a user_review gate saga adds itself, so Begin goes through the exact path every user gate does, its hold, keyed sign-off request, saga decide and press stream, rather than a begin request of its own kind; the window shows it as the first step row with its Accept, saga-window.auto_accept treats it as a sign-off, and the begin request kind is removed"
+id = "c9"

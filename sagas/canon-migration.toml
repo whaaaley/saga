@@ -1,0 +1,92 @@
+version = 1
+name = "Work"
+
+# decide is now canon, installed globally. This saga moves every decision in decisions.toml into canon.toml, loses
+# none, organizes them the way canon's own canon.toml is organized, borrows rules canon keeps for itself, then
+# switches every use of decide over to canon. Each piece of work is reviewed by the reviewer agent; no step waits on
+# the user.
+
+[[step]]
+id = "ledger"
+label = "Ledger"
+goal = "Write .saga/canon-ledger.md mapping every decision in decisions.toml to where it lands in canon.toml, grouped under one ## heading per section of the new canon.toml, ordered like ~/work/tooling/canon/canon.toml's sections (rules file, behavior, commands and output, language and runtime, docs, source layout, repository layout, comments, types) and adding saga sections such as gates, trust and window; each decision one line, `- D-<nnnn> -> rule: <title>` for a decision that becomes a rule, or `- D-<nnnn> -> rejected: <option> in <title>` for a superseded decision, which becomes a rejected option of the rule that replaced it, so no decision is dropped; decisions on decide's unclaimed list still become rules, each given a real canon check under the rule's line as an indented note"
+# Why: the ledger is the promise that no decision is lost; scripts/canon-ledger checks it against decisions.toml at HEAD.
+check = { gate = "command_succeed", run = "scripts/canon-ledger" }
+
+[[step]]
+goal = "Review .saga/canon-ledger.md against decisions.toml with the reviewer agent, fixing each finding and marking it with saga resolve, until it comes back clean: every decision placed once, superseded decisions placed as rejected options of the rule that replaced them, near-duplicate decisions merged only where their claims and paths agree, and sections a reader of canon's own canon.toml would recognize"
+check = { gate = "agent_review" }
+brief = "Read decisions.toml (git show HEAD:decisions.toml) and .saga/canon-ledger.md in {project}. Check that every decision is placed exactly once, that every superseded decision sits as a rejected option of the decision that superseded it, that no two decisions were merged unless their claims and paths say the same thing, that each unclaimed decision has a note naming a real canon check, and that the sections follow ~/work/tooling/canon/canon.toml's organization. A lost or misplaced decision is a finding."
+id = "c1"
+
+[[step]]
+id = "rules"
+label = "Rules"
+goal = "Write canon.toml as the ledger lays out: version 3, decisions.toml's ignore list, uses = [], its [keys]; one `# <Section>` comment heading per ledger section, as canon's own canon.toml heads its sections; each rule's title the decision's title, its paths the decision's files with each except as a `!` pattern, its claims carried over, its why the decision's body one sentence per line, and each superseded decision a [[rule.rejected]] of the rule that replaced it with the old decision's body as its why; every unclaimed decision given the canon check its ledger note names, passing on today's tree"
+# Why: canon check proves the file parses and every rule holds; the ledger check proves every decision landed.
+check = { gate = "command_succeed", run = "canon check && scripts/canon-ledger --canon" }
+
+[[step]]
+goal = "Review canon.toml against decisions.toml and the ledger with the reviewer agent, fixing each finding and marking it with saga resolve, until it comes back clean: no decision's meaning, claim, path scope or exception lost or weakened, every check added for an unclaimed decision actually enforcing what its decision says, and every why reading as canon's do, one sentence per line"
+check = { gate = "agent_review" }
+brief = "Compare canon.toml with decisions.toml (git show HEAD:decisions.toml) and .saga/canon-ledger.md in {project}. For each decision, check its rule keeps the same paths and exceptions, the same claims, and the meaning of its body. For each check added to an unclaimed decision, check it enforces what the decision says rather than something that merely passes. Run canon check yourself. A weakened or lost decision is a finding."
+id = "c2"
+
+[[step]]
+id = "inspiration"
+label = "Borrow from canon"
+goal = "Read ~/work/tooling/canon/canon.toml and add to saga's canon.toml each rule canon keeps for itself that saga should keep too and lacks, such as a codebase-agnostic lib/ whose parts import no saga code and each have a test beside them, comment style, source and repository layout, and docs rules, adapted to Rust and saga's tree, each passing on today's tree or listed as not yet held; write .saga/canon-additions.md naming each rule added and the canon rule it is modeled on, and each canon rule considered and left out with why"
+check = { gate = "command_succeed", run = "test .saga/canon-additions.md -nt \"$SAGA_STATE\" && grep -q . .saga/canon-additions.md && canon check && scripts/canon-ledger --canon" }
+
+[[step]]
+goal = "Review the rules added from canon and .saga/canon-additions.md with the reviewer agent, fixing each finding and marking it with saga resolve, until it comes back clean: each added rule fits saga and enforces what its why says, none contradicts a migrated decision, and no canon rule saga plainly needs was left out without a reason"
+check = { gate = "agent_review" }
+brief = "Read .saga/canon-additions.md, the rules it names in {project}/canon.toml, and ~/work/tooling/canon/canon.toml. Judge whether each added rule fits saga, checks what its why claims, and clashes with no migrated decision, and whether any canon rule saga plainly needs was left out without a reason."
+id = "c3"
+
+[[step]]
+id = "switch"
+label = "Switch over"
+goal = "Switch saga from decide to canon: scripts/check runs canon check in place of decide check; chapters/plan-check.toml and chapters/decisions.toml read canon.toml, through canon show for the files the work touches, in place of decisions.toml and PLAN.md's log; PLAN.md's opening and its Decision log section point at canon.toml; README.md, ARCHITECTURE.md, docs/setup.md and TODO.md say canon where they mean the decision checker; crates/saga/tests/decisions.rs checks canon.toml or is removed when canon check already covers it; tools.config.json drops its decide:* auto_accept keys; then delete decisions.toml"
+check = { gate = "command_succeed", run = "test ! -e decisions.toml && ! grep -rIl --exclude-dir=target --exclude-dir=.git --exclude-dir=.saga --exclude-dir=archive --exclude=canon-ledger --exclude=canon-migration.toml -e 'decisions\\.toml' -e 'decide check' . && canon check && scripts/canon-ledger --canon && scripts/check lint && scripts/check test" }
+
+[[step]]
+goal = "Review the switch to canon with the reviewer agent, fixing each finding and marking it with saga resolve, until it comes back clean: nothing still runs or names decide as the decision checker, saga decide (saga's own command) left untouched, the chapters that read decisions now read canon.toml correctly, and scripts/check fails when canon check fails"
+check = { gate = "agent_review" }
+brief = "Read the working tree changes in {project} for the switch from decide to canon. Check that no script, chapter, doc or test still runs or names decide as the decision checker, that `saga decide`, saga's own command, was not renamed or touched, that plan-check and decisions chapters now read canon.toml, and that scripts/check exits non-zero when canon check fails."
+id = "c4"
+
+[[step]]
+id = "commit"
+label = "Commit"
+saga = "commit"
+
+[[step]]
+saga = "bugfix-checked"
+kind = "bugfix"
+label = "Wake on every press (issue #41): saga wait exits 2 on any new acted line in the press stream, an Accept, Reject, Begin, Drop, Keep or send-back alike, printing the press line and the current block of each saga it touched, so a config Accept that leaves the step unchanged still wakes the waiting agent; the README saga wait contract changes to match"
+id = "c5"
+
+[[step]]
+saga = "ui-feature-checked"
+kind = "feature"
+label = "Show the reviewer model: the window shows which model the reviewer of the shown run uses, at the bottom right of the status bar under the run log sidebar, read from what the run printed (such as a model line the via filter adds) and never from a harness saga names, so saga stays harness-agnostic"
+id = "c6"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Opt-in config approval: a saga.features flag, config_approval, off by default; off, a changed tools.config.json (agent_review, saga.agents, issues and the scripts they run) raises no request and saga pins it anew; on, it needs the user Accept as today; turning the flag off while it is on needs the user Accept, so an agent cannot switch strict approval off unseen. The split this chapter sets: saga flags decide whether a config or step-edit request exists at all, while user gates (sign-off, Begin, drop) always raise a keyed request that only the window can press, by the user or by saga-window.auto_accept; auto_accept stays pinned whatever this flag says, and saga:accept leaves its allowed kinds, since those requests exist only in strict mode"
+id = "c7"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Opt-in saga change approval: a saga.features flag, change_approval, off by default; off, an edit to a passed, active or held step of a running saga raises no request and saga records its pin anew; on, it needs the user Accept as today; turning the flag off while it is on needs the user Accept. User gates, sign-off, Begin and drop, stay keyed requests the window alone presses, whatever this flag says"
+id = "c8"
+
+[[step]]
+saga = "feature-checked"
+kind = "feature"
+label = "Begin as a built-in user gate: every saga starts with a built-in step 0, a user_review gate saga adds itself, so Begin goes through the exact path every user gate does, its hold, keyed sign-off request, saga decide and press stream, rather than a begin request of its own kind; the window shows it as the first step row with its Accept, saga-window.auto_accept treats it as a sign-off, and the begin request kind is removed"
+id = "c9"
