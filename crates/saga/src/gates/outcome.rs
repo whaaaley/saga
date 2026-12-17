@@ -358,6 +358,12 @@ pub(crate) fn maintain() {
       let _ = history::append_events(&name, stored);
       continue;
     }
+    if let Ok(stored) = &read
+      && let Some(recorded) = crate::features::record_config_at_once(stored)
+    {
+      let _ = store::write_state(&name, &recorded);
+    }
+    let read = store::read_state(&name);
     if let Err(problem) = keys::refresh_accept_request(&name) {
       warn::warn(format!("{:#}", problem));
     }

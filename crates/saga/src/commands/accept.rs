@@ -52,6 +52,7 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> anyhow::R
       config,
       reviewer: review::reviewer_command(),
       auto_accept: crate::features::auto_accept_always(),
+      config_approval: crate::features::strict(),
       ..stored.clone()
     },
     list,
@@ -99,6 +100,7 @@ fn config_part(name: &str, found: Accepted) -> anyhow::Result<State> {
     config: found.state.config,
     reviewer: found.state.reviewer,
     auto_accept: found.state.auto_accept,
+    config_approval: found.state.config_approval,
     ..stored
   })
 }

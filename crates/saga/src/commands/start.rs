@@ -54,6 +54,7 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     waiting: true,
     config: review::config_fingerprint(),
     reviewer: review::reviewer_command(),
+    config_approval: crate::features::strict(),
     ..State::default()
   };
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(anyhow::Error::from)?;
@@ -111,6 +112,7 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
     config,
     reviewer: review::reviewer_command(),
     auto_accept: crate::features::auto_accept_always(),
+    config_approval: crate::features::strict(),
     ..stored
   };
   let (state, held_steps, published) = keys::hold_user_gates(name, &saga, progress::open_next(&saga, begun));

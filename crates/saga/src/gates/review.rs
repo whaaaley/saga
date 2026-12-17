@@ -538,7 +538,11 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
 
 pub(crate) fn reviewer_command() -> String {
   let (path, read) = crate::config::load();
-  match tools_config_of(&path, &read) {
+  reviewer_command_of(&path, &read)
+}
+
+pub(crate) fn reviewer_command_of(path: &Path, read: &std::io::Result<String>) -> String {
+  match tools_config_of(path, read) {
     Ok(Some(tools)) => match tools.get("agent_review") {
       Some(serde_json::Value::String(command)) => command.clone(),
       Some(listed @ serde_json::Value::Array(_)) => listed.to_string(),
@@ -612,9 +616,13 @@ pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Op
   };
   let mut fields = fields;
   let config: serde_json::Value = read.as_ref().ok().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
-  if let Some(map) = config.get("saga-window").and_then(|window| window.get("auto_accept")) {
+  let always = crate::features::always_of(&config);
+  if !always.is_empty() {
     fields.push(String::from("auto_accept"));
-    fields.push(map.to_string());
+    fields.push(always);
+  }
+  if config.pointer("/saga/features/config_approval") == Some(&serde_json::Value::Bool(true)) {
+    fields.push(String::from("config_approval"));
   }
   let fingerprint = pin::hash_fields(&fields);
   ConfigPin { fingerprint, review, issues, agents }

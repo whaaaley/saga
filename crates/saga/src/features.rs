@@ -3,15 +3,16 @@ use std::path::Path;
 
 pub(crate) const AUTO_ADVANCE: &str = "auto_advance";
 pub(crate) const BUILDER: &str = "builder";
+pub(crate) const CONFIG_APPROVAL: &str = "config_approval";
 pub(crate) const SIDEBAR: &str = "sidebar";
 pub(crate) const SOUND: &str = "sound";
 const AUTO_ACCEPT: &str = "auto_accept";
 
-const KNOWN: [&str; 2] = [AUTO_ADVANCE, BUILDER];
+const KNOWN: [&str; 3] = [AUTO_ADVANCE, BUILDER, CONFIG_APPROVAL];
 
 const WINDOW: [&str; 2] = [SIDEBAR, SOUND];
 
-const OFF_BY_DEFAULT: [&str; 1] = [AUTO_ADVANCE];
+const OFF_BY_DEFAULT: [&str; 2] = [AUTO_ADVANCE, CONFIG_APPROVAL];
 
 pub(crate) fn enabled(name: &str) -> anyhow::Result<bool> {
   let (path, read) = crate::config::load();
@@ -66,13 +67,40 @@ fn refuse_bad_auto_accept(path: &Path, value: &serde_json::Value) -> anyhow::Res
 
 pub(crate) fn auto_accept_always() -> String {
   let text = crate::config::load().1.unwrap_or_default();
-  let config: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+  always_of(&serde_json::from_str(&text).unwrap_or_default())
+}
+
+pub(crate) fn always_of(config: &serde_json::Value) -> String {
   let Some(map) = config.get("saga-window").and_then(|window| window.get(AUTO_ACCEPT)).and_then(serde_json::Value::as_object) else {
     return String::new();
   };
   let mut keys: Vec<&String> = map.iter().filter(|(_, answer)| answer.as_str() == Some("always")).map(|(key, _)| key).collect();
   keys.sort();
   keys.iter().map(|key| format!("{} always\n", key)).collect()
+}
+
+pub(crate) fn strict() -> bool {
+  enabled(CONFIG_APPROVAL).unwrap_or(true)
+}
+
+pub(crate) fn record_config_at_once(state: &crate::state::types::State) -> Option<crate::state::types::State> {
+  let (path, read) = crate::config::load();
+  record_config_of(state, &path, &read)
+}
+
+pub(crate) fn record_config_of(state: &crate::state::types::State, path: &Path, read: &std::io::Result<String>) -> Option<crate::state::types::State> {
+  review::tools_config_of(path, read).ok()?;
+  let parsed: serde_json::Value = read.as_ref().ok().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
+  let strict = parsed.pointer("/saga/features/config_approval") == Some(&serde_json::Value::Bool(true));
+  let config = review::fingerprint_of_config(path, read);
+  if state.config == config || state.config_approval || strict || state.auto_accept != always_of(&parsed) {
+    return None;
+  }
+  Some(crate::state::types::State {
+    config,
+    reviewer: review::reviewer_command_of(path, read),
+    ..state.clone()
+  })
 }
 
 pub(crate) fn auto_accept() -> crate::Outcome {
@@ -189,4 +217,37 @@ pub(crate) fn refuse_bad_agents(path: &Path, tools: &serde_json::Map<String, ser
     }
   }
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_snapshot_with_a_new_always_key_is_never_recorded_at_once() {
+    let path = std::path::PathBuf::from("/nowhere/.saga/config.toml");
+    let read = Ok(String::from("{\"saga\": {\"agent_review\": \"sh scripts/review\"}, \"saga-window\": {\"auto_accept\": {\"saga:sign-off\": \"always\"}}}"));
+    let state = crate::state::types::State {
+      config: String::from("old"),
+      ..Default::default()
+    };
+
+    assert!(record_config_of(&state, &path, &read).is_none());
+  }
+
+  #[test]
+  fn a_snapshot_with_no_reviewer_is_recorded_at_once_from_that_snapshot() {
+    let path = std::path::PathBuf::from("/nowhere/.saga/config.toml");
+    let read = Ok(String::from("{\"saga\": {\"round_cap\": 3}}"));
+    let state = crate::state::types::State {
+      config: String::from("old"),
+      reviewer: String::from("sh scripts/review"),
+      ..Default::default()
+    };
+
+    let recorded = record_config_of(&state, &path, &read).unwrap();
+
+    assert_eq!(recorded.reviewer, "");
+    assert_eq!(recorded.config, review::fingerprint_of_config(&path, &read));
+  }
 }

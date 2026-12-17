@@ -20,6 +20,8 @@ pub(crate) struct State {
   pub(crate) reviewer: String,
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub(crate) auto_accept: String,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) config_approval: bool,
   #[serde(flatten)]
   pub(crate) active: Option<Active>,
   #[serde(default, skip_serializing_if = "crate::progression::progress::is_zero")]
