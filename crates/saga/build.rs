@@ -8,16 +8,17 @@ fn main() {
   let root = Path::new(&manifest).join("../../library");
   let mut entries = String::new();
   let mut count = 0;
-  for folder in ["chapters", "sagas", "scores"] {
+  for folder in ["chapters", "sagas", "scores", "scripts"] {
     println!("cargo:rerun-if-changed={}", root.join(folder).display());
     let mut names: Vec<String> = fs::read_dir(Path::new(&root).join(folder))
       .expect("the library folder exists")
       .map(|entry| entry.expect("the library folder lists").file_name().to_string_lossy().into_owned())
-      .filter(|name| name.ends_with(".toml"))
+      .filter(|name| folder == "scripts" || name.ends_with(".toml"))
       .collect();
     names.sort();
     for name in names {
       let path = format!("{}/{}", folder, name);
+      println!("cargo:rerun-if-changed={}", root.join(&path).display());
       writeln!(entries, "  ({:?}, include_str!({:?})),", path, Path::new(&root).join(&path)).expect("a String takes writes");
       count += 1;
     }
