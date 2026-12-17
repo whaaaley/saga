@@ -164,7 +164,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "State apart from the saga"
-paths = ["crates/saga/src/state/types.rs"]
+paths = ["crates/saga/src/progression/types.rs"]
 claims = [
   { op = "contains", value = "pub(crate) const STATES: &str = \".saga/state\";" },
 ]
@@ -384,11 +384,11 @@ Decided by Dustin on 2026-12-03.
 title = "A check gate settles its attempt through the same outcome path"
 paths = ["crates/saga/src/gates/outcome.rs"]
 claims = [
-  { op = "matches", value = "Gate::Check \\| Gate::Build => check::check_outcome\\(" },
+  { op = "matches", value = "Event::Checked \\{ answer, cap \\}" },
 ]
 why = """
 A check gate's attempt settles through the one outcome path every gate uses, since its id never leaves the process that made it.
-Since the move to canon it is checked in crates/saga/src/gates/outcome.rs: matches `Gate::Check \\| Gate::Build => check::check_outcome\\(`.
+Since the move to canon it is checked in crates/saga/src/gates/outcome.rs: matches `Event::Checked \\{ answer, cap \\}`, the check and build arm settling through `Progression::apply`.
 Decided by Dustin on 2026-12-04.
 """
 
@@ -438,14 +438,14 @@ Decided by Dustin on 2026-12-08.
 
 [[rule]]
 title = "Progression keeps one active entry as one field"
-paths = ["crates/saga/src/state/types.rs"]
+paths = ["crates/saga/src/progression/types.rs"]
 claims = [
   { op = "contains", value = "pub(crate) active: Option<Active>," },
   { op = "not matches", value = "active: Vec<" },
 ]
 why = """
 With one entry at a time, the state holds a single active entry and derives completion from it, rather than a list of one.
-Since the move to canon it is checked in crates/saga/src/state/types.rs: contains `pub(crate) active: Option<Active>,`; not matches `active: Vec<`.
+Since the move to canon it is checked in crates/saga/src/progression/types.rs: contains `pub(crate) active: Option<Active>,`; not matches `active: Vec<`.
 Decided by Dustin on 2026-12-11.
 """
 

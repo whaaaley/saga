@@ -15296,6 +15296,29 @@ check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go 
   }
 
   #[test]
+  fn a_failing_auto_check_withdraws_its_attempt_though_the_saga_broke_meanwhile() {
+    let waiting = r#"name = "Slow"
+version = 1
+
+[[step]]
+goal = "Wait"
+check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; false" }
+"#;
+    let project = started("slow", waiting, true);
+    let auto = project.spawn(&["advance", "--auto"]);
+    assert!(wait_until(|| project.root.join("checking").exists()));
+
+    project.write("sagas/slow.toml", "not a saga");
+    project.write("go", "");
+    let hook = Run::from(auto.wait_with_output().unwrap());
+
+    assert_eq!(hook.code, 0, "{}", hook.text);
+    let state = project.read(".saga/state/slow.toml");
+    assert!(!state.contains("[active.running]"), "{}", state);
+    assert!(!state.contains("failures"), "{}", state);
+  }
+
+  #[test]
   fn an_agent_label_stops_a_running_auto_check_and_labels_at_once() {
     let waiting = r#"name = "Slow"
 version = 1

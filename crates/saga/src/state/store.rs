@@ -4,9 +4,9 @@ use crate::format::saga::Saga;
 use crate::gates::outcome;
 use crate::output::texts::NO_SAGA;
 use crate::output::warn;
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::types::{CHECKPOINTS, LOCK_FILE, STATE_FOLDER, STATES, State};
 use crate::state::history;
-use crate::state::types::{CHECKPOINTS, LOCK_FILE, STATE_FOLDER, STATES, State};
 use crate::trust::sign::Sealed;
 use crate::trust::{request, sign};
 use anyhow::Context;
@@ -152,6 +152,6 @@ pub(crate) fn checkpoint_for(name: &str, kept: Option<String>, same: bool, modif
 pub(crate) fn load(name: &str) -> anyhow::Result<(Saga, State)> {
   let stored = read_state(name)?;
   let saga = include::read_saga(&stored.saga)?;
-  let state = progress::settle(&saga, stored)?;
+  let state = machine::settle(&saga, stored)?;
   Ok((saga, state))
 }

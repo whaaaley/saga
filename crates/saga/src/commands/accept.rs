@@ -6,9 +6,9 @@ use crate::gates::keys::{NO_KEY_FOLDER, Proposal};
 use crate::gates::{drop, keys, outcome, review};
 use crate::output::print;
 use crate::output::texts::{ACCEPT_HINT, NO_SAGA};
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::types::State;
 use crate::state::store;
-use crate::state::types::State;
 use crate::trust::pin;
 use crate::trust::stale::{self, Failure, Stale};
 
@@ -25,7 +25,7 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> anyhow::R
     let Some(entry) = saga.entries.iter().position(|found| found.id == record.id) else {
       return Err(anyhow::anyhow!("{} no longer holds the passed entry {}; restore it", stored.saga, record.id));
     };
-    let now = progress::passed_entry(saga, entry);
+    let now = machine::passed_entry(saga, entry);
     if now.pins != record.pins {
       changed.push(entry);
     }
@@ -46,18 +46,20 @@ pub(crate) fn accepted(saga: &Saga, stored: &State, config: String) -> anyhow::R
     active.worked = now;
   }
   let config_changed = stored.config != config;
-  let state = progress::with_active(
-    State {
+  let state = machine::with_active(
+    machine::with_passed(
+      State {
+        config,
+        reviewer: review::reviewer_command(),
+        auto_accept: crate::features::auto_accept_always(),
+        config_approval: crate::features::strict(),
+        ..stored.clone()
+      },
       passed,
-      config,
-      reviewer: review::reviewer_command(),
-      auto_accept: crate::features::auto_accept_always(),
-      config_approval: crate::features::strict(),
-      ..stored.clone()
-    },
+    ),
     list,
   );
-  progress::settle(saga, state.clone())?;
+  machine::settle(saga, state.clone())?;
   Ok(Accepted { state, changed, config: config_changed })
 }
 
@@ -122,7 +124,7 @@ fn own_proposal(name: &str) -> anyhow::Result<(Proposal, Option<(Saga, Accepted)
   };
   let saga = include::read_saga(&stored.saga)?;
   let config = review::config_fingerprint();
-  if stored.waiting || (stored.config == config && progress::settle(&saga, stored.clone()).is_ok()) {
+  if stored.waiting || (stored.config == config && machine::settle(&saga, stored.clone()).is_ok()) {
     return Ok((Proposal::Clean, None));
   }
   let found = accepted(&saga, &stored, config)?;
@@ -231,7 +233,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
     Some(key) => {
       keys::take_accept_key(&name, key, &binding)?;
       let mut rekeyed = recorded;
-      let rekey = if peers.is_empty() { rekeyed.held.iter_mut().collect() } else { Vec::new() };
+      let rekey = if peers.is_empty() { machine::holds_mut(&mut rekeyed).collect() } else { Vec::new() };
       for held in rekey {
         let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else { continue };
         let work = pin::fingerprint(&saga, entry, held.inner + 1);

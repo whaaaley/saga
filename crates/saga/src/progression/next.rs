@@ -38,7 +38,7 @@ pub(crate) enum Next {
   Quiet,
 }
 
-pub(crate) fn facts(saga: &crate::format::saga::Saga, state: &crate::state::types::State) -> Facts {
+pub(crate) fn facts(saga: &crate::format::saga::Saga, state: &crate::progression::types::State) -> Facts {
   use crate::format::saga::Check;
   let chapter = &saga.chapter[state.at(saga)];
   let working = state.fixing().map_or(chapter, |index| &chapter.steps[index]);

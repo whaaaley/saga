@@ -1,5 +1,5 @@
 use crate::format::saga::{Entry, Saga};
-use crate::state::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State};
+use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State};
 use crate::trust::pin;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
@@ -114,10 +114,6 @@ pub(crate) fn lifecycle(state: &State) -> Lifecycle {
   } else {
     Lifecycle::Complete
   }
-}
-
-pub(crate) fn is_zero(count: &usize) -> bool {
-  *count == 0
 }
 
 pub(crate) fn place_of(saga: &Saga, index: usize) -> Option<(String, usize)> {

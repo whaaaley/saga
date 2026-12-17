@@ -3,14 +3,14 @@ use crate::commands::status;
 use crate::format::include;
 use crate::format::saga::{Check, Saga};
 use crate::output::print;
-use crate::progression::progress;
+use crate::progression::machine;
 use crate::state::store;
 
 pub(crate) fn lint(name: &str) -> Outcome {
   let path = include::resolve_saga(name)?;
   let saga = include::read_saga(&path)?;
   let stored = store::read_state(&include::stem(&path)).ok().filter(|stored| stored.saga == path);
-  let errors = stored.as_ref().map(|stored| progress::breaks(&saga, stored)).unwrap_or_default();
+  let errors = stored.as_ref().map(|stored| machine::breaks(&saga, stored)).unwrap_or_default();
   let passed = match store::load(&include::stem(&path)) {
     Ok((_, state)) if state.saga == path => status::passed_places(&saga, &state),
     _ => Vec::new(),

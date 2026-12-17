@@ -4,10 +4,11 @@ use crate::features;
 use crate::format::saga::Check;
 use crate::gates::outcome::Answer;
 use crate::gates::{check, keys, outcome};
-use crate::progression::next::{self, Mode, Next};
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::machine::Progression;
+use crate::progression::machine::{Mode, Next};
+use crate::progression::types::Gate;
 use crate::state::agents::Log;
-use crate::state::types::Gate;
 use crate::state::{runners, store};
 
 pub(crate) fn auto_advance(chosen: Option<String>) -> Outcome {
@@ -29,11 +30,7 @@ fn advance_quietly(name: &str) -> Outcome {
   let guard = store::lock()?;
   let Ok((saga, loaded)) = store::load(name) else { return Ok(0) };
   let state = loaded;
-  let facts = next::Facts {
-    pressing: crate::commands::decide::press_in_progress(),
-    ..next::facts(&saga, &state)
-  };
-  match next::decide(facts, Mode::Auto) {
+  match Progression::new(&saga, state.clone()).next(Mode::Auto, crate::commands::decide::press_in_progress()) {
     Next::Review => return advance::advance_locked(guard, Some(String::from(name)), false),
     Next::Run => {}
     _ => return Ok(0),
@@ -41,13 +38,10 @@ fn advance_quietly(name: &str) -> Outcome {
   let check = saga.chapter[state.at(&saga)].check.clone();
   let goal = saga.chapter[state.at(&saga)].goal.clone();
   let step = state.at(&saga) + 1;
-  let counted = progress::place_of(&saga, state.at(&saga)).map(|(entry, inner)| (entry, inner, state.rejected() + 1));
+  let counted = machine::place_of(&saga, state.at(&saga)).map(|(entry, inner)| (entry, inner, state.rejected() + 1));
   let target = advance::target_of(&saga, &state);
-  let (id, launched, mut issued) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
-  if let Some(running) = issued.active.as_mut().and_then(|active| active.running.as_mut()) {
-    running.auto = true;
-  }
-  store::write_state(name, &issued)?;
+  let (id, launched, issued) = outcome::issue(name, state, Gate::Check, target, &check, None, true)?;
+  store::write_state(name, &machine::marked_auto(issued))?;
   let log = match check {
     Check::Command { .. } => Log::begin(name, "check", step, &goal, None, counted),
     _ => Log::none(),
@@ -70,6 +64,6 @@ fn advance_quietly(name: &str) -> Outcome {
     runners::forget_runner(&guard, name, pid);
   }
   let stored = store::read_state(name)?;
-  store::write_state(name, &progress::without_attempt(stored, &keys::hash_key(&id)))?;
+  store::write_state(name, &crate::progression::machine::withdraw(stored))?;
   Ok(0)
 }

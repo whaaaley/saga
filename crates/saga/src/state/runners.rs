@@ -1,7 +1,7 @@
 use crate::gates::process;
 use crate::output::warn;
+use crate::progression::types::{Identity, STATES};
 use crate::state::store;
-use crate::state::types::{Identity, STATES};
 use crate::trust::sign;
 use crate::trust::sign::Sealed;
 use serde::{Deserialize, Serialize};

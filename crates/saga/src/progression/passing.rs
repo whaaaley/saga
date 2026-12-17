@@ -1,8 +1,8 @@
 use crate::format::saga::Saga;
 use crate::gates::outcome::Applied;
 use crate::progression::progress;
+use crate::progression::types::State;
 use crate::state::history;
-use crate::state::types::State;
 
 pub(crate) fn pass_active(saga: &Saga, state: State) -> Applied {
   let number = state.at(saga) + 1;

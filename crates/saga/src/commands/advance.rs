@@ -5,10 +5,11 @@ use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Target, Unlocked};
 use crate::gates::{build, check, keys, outcome, review};
 use crate::output::{print, warn};
-use crate::progression::next::{self, Mode, Next};
-use crate::progression::progress;
+use crate::progression::machine;
+use crate::progression::machine::Progression;
+use crate::progression::machine::{Mode, Next};
+use crate::progression::types::{Gate, State};
 use crate::state::agents::Log;
-use crate::state::types::{Gate, State};
 use crate::state::{history, runners, store};
 use crate::trust::pin;
 
@@ -24,7 +25,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbo
   };
   let (saga, state) = store::load(&name)?;
   let chapter = &saga.chapter[state.at(&saga)];
-  let hold = match next::decide(next::facts(&saga, &state), Mode::Manual) {
+  let hold = match Progression::new(&saga, state.clone()).next(Mode::Manual, false) {
     Next::Waiting => return outcome::refuse_waiting(&name, &state).map(|()| 0),
     Next::Complete => {
       print::print_saga(&saga, &state, &name)?;
@@ -61,7 +62,7 @@ pub(crate) fn advance_locked(guard: std::fs::File, chosen: Option<String>, verbo
   };
   let target = target_of(&saga, &state);
   let state_step = state.at(&saga) + 1;
-  let place = progress::place_of(&saga, state.at(&saga));
+  let place = machine::place_of(&saga, state.at(&saga));
   let round = state.rejected() + 1;
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
   let (id, launched, _) = outcome::issue(&name, state, gate, target, &working.check, None, false)?;

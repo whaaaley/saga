@@ -5,8 +5,8 @@ use crate::gates::{drop, keys, restore};
 use crate::output::texts::IN_CHECK;
 use crate::output::warn::WARNINGS;
 use crate::output::{print, warn};
+use crate::progression::types::STATE_FOLDER;
 use crate::state::store;
-use crate::state::types::STATE_FOLDER;
 use crate::trust::stale::Failure;
 use std::path::Path;
 use std::process::exit;
@@ -81,19 +81,22 @@ mod output {
   pub(crate) mod texts;
   pub(crate) mod warn;
 }
+#[cfg(test)]
+mod machine_cases;
 mod progression {
-  pub(crate) mod dropping;
-  pub(crate) mod holding;
-  pub(crate) mod next;
-  pub(crate) mod passing;
-  pub(crate) mod progress;
+  mod dropping;
+  mod holding;
+  pub(crate) mod machine;
+  mod next;
+  mod passing;
+  mod progress;
+  pub(crate) mod types;
 }
 mod state {
   pub(crate) mod agents;
   pub(crate) mod history;
   pub(crate) mod runners;
   pub(crate) mod store;
-  pub(crate) mod types;
 }
 
 const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--auto | --verbose] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | update | verify-run | issues | window [<project>...]";

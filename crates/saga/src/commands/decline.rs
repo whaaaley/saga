@@ -1,7 +1,8 @@
 use crate::Outcome;
 use crate::commands::resolve;
 use crate::output::print;
-use crate::state::types::Finding;
+use crate::progression::machine;
+use crate::progression::types::Finding;
 use crate::state::{history, store};
 
 pub(crate) fn decline_finding(chosen: Option<String>, number: &str, reason: &str) -> Outcome {
@@ -13,11 +14,7 @@ pub(crate) fn decline_finding(chosen: Option<String>, number: &str, reason: &str
     return Err(anyhow::Error::msg("a decline reason must be one line with no control characters"));
   }
   let (_guard, name, saga, state, place) = resolve::open_finding(chosen, number)?;
-  let mut state = state;
-  let Some(active) = state.active.as_mut() else { unreachable!("an open finding belongs to the active entry") };
-  let findings = &mut active.findings;
-  findings[place].declined = Some(String::from(reason));
-  let declined = state;
+  let declined = machine::closed_finding(state, place, Some(reason));
   if declined.findings().iter().all(Finding::closed) {
     history::record(&[format!("Findings cleared on step {}", declined.at(&saga) + 1)]);
   }

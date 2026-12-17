@@ -1,6 +1,6 @@
 use crate::format::saga::{self, Saga};
-use crate::progression::progress;
-use crate::state::types::{Event, Lifecycle, STATE_FOLDER, State};
+use crate::progression::machine;
+use crate::progression::types::{Event, Lifecycle, STATE_FOLDER, State};
 use anyhow::Context;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -112,7 +112,7 @@ pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<Str
   {
     events.extend(milestone_passed(saga, place));
   }
-  if progress::lifecycle(after) == Lifecycle::Complete {
+  if machine::lifecycle(after) == Lifecycle::Complete {
     events.push(String::from("Saga complete"));
   }
   events
