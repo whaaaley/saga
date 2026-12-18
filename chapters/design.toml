@@ -7,6 +7,6 @@ goal = "Draw the change in pen into .saga/design/, one frame per state the user 
 check = { gate = "command_succeed", run = "test -n \"$(find .saga/design -newer \"$SAGA_STATE\" -type f -size +0 -print -quit)\"" }
 
 [[step]]
-goal = "Show the user the design, then run saga advance"
+goal = "Show the user the design, while this step waits on their sign-off"
 # Why: the user decides the design is what they want before it is built.
 check = { gate = "user_review" }
