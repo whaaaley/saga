@@ -1,7 +1,0 @@
-version = 1
-name = "Try"
-
-[[step]]
-goal = "Try every new feature for real with the user, while this step waits on their sign-off"
-# Why: only the user can say the release does what they asked, so the user signs it off.
-check = { gate = "user_review" }

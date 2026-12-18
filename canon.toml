@@ -47,7 +47,7 @@ Decided by Dustin on 2026-12-02.
 title = "Built with saga"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "This repository's own `chapters/` run every implementation through one reusable chapter, `chapters/check.toml`" },
+  { op = "contains", value = "every kind of work runs one reusable chapter, `check`" },
 ]
 why = """
 saga's own development runs its own sagas, so every change since the first version is stepped through by saga itself, since a to-do list would let the work skip the loop saga exists to hold.
@@ -123,18 +123,6 @@ option = "The remaining work as one epic"
 why = """
 Open work ran as one ordered saga rather than a saga per item, so the order held where later parts built on earlier ones.
 It describes how work was planned at the time, which no text in the tree states, so it carries no claim.
-Decided by Dustin on 2026-12-02.
-"""
-
-[[rule]]
-title = "saga under git"
-paths = ["chapters/commit.toml"]
-claims = [
-  { op = "contains", value = "git log" },
-]
-why = """
-The repository is under git, so the commit chapter commits for real, each commit still waiting on the user's word.
-Since the move to canon it is checked in chapters/commit.toml: contains `git log`.
 Decided by Dustin on 2026-12-02.
 """
 
@@ -619,11 +607,9 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "The README first"
-paths = ["README.md", "chapters/feature-checked.toml", "chapters/contract.toml"]
+paths = ["README.md"]
 claims = [
   { op = "contains", value = "## Usage" },
-  { op = "matches", value = "saga = \"contract\"[\\s\\S]*saga = \"tdd-checked\"" },
-  { op = "contains", value = "Write the work into README.md as the contract" },
 ]
 why = """
 saga's README states every command, format and exit code before any test or code exists, and the tests are written from it.
@@ -756,7 +742,7 @@ Decided by Dustin on 2026-12-06.
 
 [[rule]]
 title = "Root holds only saga's allowed folders"
-paths = ["*", "!.github", "!assets", "!chapters", "!crates", "!docs", "!library", "!sagas", "!scripts", "!archive"]
+paths = ["*", "!.github", "!assets", "!crates", "!docs", "!library", "!scripts", "!archive"]
 kind = "dir"
 forbidden = true
 why = """
@@ -839,40 +825,6 @@ They lock in wording instead of behaviour, and every review finding on a documen
 """
 
 [[rule]]
-title = "One check script per project"
-paths = ["chapters/tweak.toml"]
-claims = [
-  { op = "contains", value = "scripts/check lint" },
-]
-why = """
-The library's checks run scripts/check, which a project writes for its own stack, lint covering format, lint and compiling the tests and test running them, so a compile error or a missing script never passes a failing-test gate.
-It rejects leaving each project to copy and rewrite every check, since the copies drift.
-Decided by Dustin on 2026-12-02.
-"""
-
-[[rule]]
-title = "One commit per piece of work"
-paths = ["chapters/commit.toml"]
-claims = [
-  { op = "contains", value = "never a docs, test or feat commit alone" },
-]
-why = """
-A feature or fix commits once, at its commit chapter, holding its docs, tests and code together, so each commit builds and passes on its own.
-Decided by Dustin on 2026-12-03.
-"""
-
-[[rule]]
-title = "Untangle gates each commit"
-paths = ["chapters/untangle-plan.toml"]
-claims = [
-  { op = "contains", value = "`## <n>. <subject>`" },
-]
-why = """
-untangle splits a tangled working tree into commits, each a heading in its plan, and every gate proves the step rather than its outline.
-Decided by Dustin on 2026-12-04.
-"""
-
-[[rule]]
 title = "Parking a step lives on its trial branch"
 paths = ["README.md"]
 claims = [
@@ -881,29 +833,6 @@ claims = [
 why = """
 Parking a step for a long run is the user's sign-off, built on the trial/parallel branch; main has no saga park, since it opens one entry at a time.
 Decided by Dustin on 2026-12-06.
-"""
-
-[[rule]]
-title = "Bugs reproduced before fixed"
-paths = ["chapters/bugfix.toml"]
-claims = [
-  { op = "contains", value = "goal = \"Reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed\"" },
-  { op = "contains", value = "check = { gate = \"command_succeed\", run = \"scripts/check lint && ! scripts/check test\" }" },
-]
-why = """
-A reported bug runs the bugfix chapter: a failing test that reproduces it and its review, then the fix and its review, so the fix is proven by a test that failed without it.
-Decided by Dustin on 2026-12-02.
-"""
-
-[[rule]]
-title = "Every new feature starts with a plan chapter"
-paths = ["chapters/plan.toml"]
-claims = [
-  { op = "contains", value = "each new decision with what it reje" },
-]
-why = """
-A feature is queued as a plan chapter first, which reads the decision log and writes the design and every decision it touches for the user to accept before any code.
-Decided by Dustin on 2026-12-10.
 """
 
 [[rule]]
@@ -1568,110 +1497,6 @@ why = """
 A dialog card draws on the main area's background and a table inside it on the sidebar's dark panel.
 Since the move to canon it is checked in crates/saga_window/src/components/dialog.rs: contains `.rounded(px(8.)).bg(rgb(BACKGROUND))`.
 Decided by Dustin on 2026-12-09.
-"""
-
-[[rule]]
-title = "Screenshots checked against the design"
-paths = ["chapters/ui-feature.toml", "chapters/ui-feature-checked.toml", "chapters/screens.toml", "chapters/design.toml"]
-claims = [
-  { op = "contains", value = "saga = \"design\"" },
-  { op = "contains", value = ".saga/design" },
-  { op = "contains", value = "Compare each screenshot in .saga/screens/ with its design in .saga/design/" },
-]
-why = """
-A change the user sees is captured from the running window and a reviewer compares it with its design in .saga/design/, out of git, never by a pixel diff, since font rendering differs between the design tool and GPUI.
-Since the move to canon it is checked in chapters/ui-feature.toml, chapters/ui-feature-checked.toml, chapters/screens.toml, chapters/design.toml: contains `saga = "design"`; contains `.saga/design`; contains `Compare each screenshot in .saga/screens/ with its design in .saga/design/`.
-Decided by Dustin on 2026-12-02.
-"""
-
-[[rule]]
-title = "ui-feature includes the design chapter"
-paths = ["chapters/ui-feature.toml"]
-claims = [
-  { op = "contains", value = "saga = \"design\"" },
-]
-why = """
-Each UI feature variant draws its design before code, as "Screenshots checked against the design" requires, so ui-feature keeps the design include.
-"""
-
-[[rule]]
-title = "ui-feature-build includes the design chapter"
-paths = ["chapters/ui-feature-build.toml"]
-claims = [
-  { op = "contains", value = "saga = \"design\"" },
-]
-why = """
-Each UI feature variant draws its design before code, as "Screenshots checked against the design" requires, so ui-feature-build keeps the design include.
-"""
-
-[[rule]]
-title = "ui-feature-checked includes the design chapter"
-paths = ["chapters/ui-feature-checked.toml"]
-claims = [
-  { op = "contains", value = "saga = \"design\"" },
-]
-why = """
-Each UI feature variant draws its design before code, as "Screenshots checked against the design" requires, so ui-feature-checked keeps the design include.
-"""
-
-[[rule]]
-title = "ui-feature-checked-build includes the design chapter"
-paths = ["chapters/ui-feature-checked-build.toml"]
-claims = [
-  { op = "contains", value = "saga = \"design\"" },
-]
-why = """
-Each UI feature variant draws its design before code, as "Screenshots checked against the design" requires, so ui-feature-checked-build keeps the design include.
-"""
-
-[[rule]]
-title = "ui-feature includes the screens chapter"
-paths = ["chapters/ui-feature.toml"]
-claims = [
-  { op = "contains", value = "saga = \"screens\"" },
-]
-why = """
-Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as "Screenshots checked against the design" requires, so ui-feature keeps the screens include.
-"""
-
-[[rule]]
-title = "ui-feature-build includes the screens chapter"
-paths = ["chapters/ui-feature-build.toml"]
-claims = [
-  { op = "contains", value = "saga = \"screens\"" },
-]
-why = """
-Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as "Screenshots checked against the design" requires, so ui-feature-build keeps the screens include.
-"""
-
-[[rule]]
-title = "ui-feature-checked includes the screens chapter"
-paths = ["chapters/ui-feature-checked.toml"]
-claims = [
-  { op = "contains", value = "saga = \"screens\"" },
-]
-why = """
-Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as "Screenshots checked against the design" requires, so ui-feature-checked keeps the screens include.
-"""
-
-[[rule]]
-title = "ui-feature-checked-build includes the screens chapter"
-paths = ["chapters/ui-feature-checked-build.toml"]
-claims = [
-  { op = "contains", value = "saga = \"screens\"" },
-]
-why = """
-Each UI feature variant screenshots the running window and has the reviewer compare it with the design, as "Screenshots checked against the design" requires, so ui-feature-checked-build keeps the screens include.
-"""
-
-[[rule]]
-title = "The screenshot comparison is an agent review"
-paths = ["chapters/screens.toml"]
-claims = [
-  { op = "matches", value = "goal = \"Compare each screenshot in \\.saga/screens/ with its design in \\.saga/design/[^\\n]*\\n(#[^\\n]*\\n)*check = \\{ gate = \"agent_review\" \\}" },
-]
-why = """
-The reviewer, not a command, judges each screenshot against its design, as "Screenshots checked against the design" requires, never by a pixel diff.
 """
 
 [[rule]]

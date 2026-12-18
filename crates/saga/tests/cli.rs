@@ -8740,7 +8740,10 @@ mod hints {
   #[test]
   fn the_demo_step_is_held_for_the_user_once_started() {
     let project = Project::new();
-    project.write("chapters/demo.toml", &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../chapters/demo.toml")).unwrap());
+    project.write(
+      "chapters/demo.toml",
+      "version = 1\nname = \"Demo\"\n\n[[step]]\ngoal = \"Run the work for real and show the user it working, while this step waits on their sign-off\"\ncheck = { gate = \"user_review\" }\n",
+    );
     project.saga(&["start", "chapters/demo.toml"]);
 
     let run = project.saga(&["current"]);

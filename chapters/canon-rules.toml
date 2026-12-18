@@ -1,7 +1,0 @@
-version = 1
-name = "Canon rules"
-
-[[step]]
-goal = "Run canon show on the files the work touches and write into .saga/decisions.md each settled decision the work must follow, by its rule title as canon.toml holds it, or none when canon shows none, stopping for the user if canon.toml cannot be read"
-# Why: a settled decision is followed rather than reopened, so the work reads the rules it falls under before it starts.
-check = { gate = "command_succeed", run = "test .saga/decisions.md -nt \"$SAGA_STATE\" && grep -q . .saga/decisions.md" }

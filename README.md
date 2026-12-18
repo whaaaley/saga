@@ -35,18 +35,18 @@ A to-do list still has its place: ideas not yet shaped into a saga belong in one
 A saga is composed rather than written out step by step.
 To add a piece of work, write one labelled step that starts its chapter and names it, such as the contract for a search command, and an agent step reviewing it, then include the library chapter that carries its method, such as `{ saga = "tdd" }`, which lays down the failing tests, their review, the implementation and its review.
 The library's goals are generic on purpose: the labelled step says what is being built, and the include says how every piece of that kind is built and checked.
-Pick the include by the kind of work: `feature` for a whole feature with its contract and commit, `tdd` after a contract you wrote, `bugfix` for a reported bug, `tweak` for a small change, `ui-feature` and `ui-tweak` for work the user sees, and `plan` for a design decision.
+Pick the include by the kind of work: `feature` for a whole feature with its contract and commit, `tdd` after a contract you wrote, `bugfix` for a reported bug, `tweak` for a small change, `feature-ui` and `tweak-ui` for work the user sees, and `plan` for a design decision.
 Writing the same work as a list of hand-made steps drops the reviews, so add an agent step after any step the library does not cover.
 
-This repository's own `chapters/` run every implementation through one reusable chapter, `chapters/check.toml`, so a check added there reaches every kind of work at once:
+saga's own work runs from the user's global chapters in `~/.config/saga/chapters/`, as [Where saga finds its config](#where-saga-finds-its-config) states, so this repository holds no `sagas/` or `chapters/` of its own; every kind of work runs one reusable chapter, `check`, so a check added there reaches every kind at once:
 
 - `check` holds one command gate per check, in order: `scripts/check lint` for format and lint, `scripts/check test` for the tests, and `scripts/check cov` for coverage.
 - `scripts/check cov` runs the workspace tests under `cargo llvm-cov` and fails, naming each `<path>:<line>`, when a line the working tree adds or changes against `HEAD` under a crate's `src/` runs in no test; a line in a file it reads as glue a test cannot mount, listed in `scripts/check`, counts for nothing, so a choice made there belongs in a tested function beside it.
 - `scripts/check cov` exits 2 with `cargo llvm-cov is not installed: cargo install cargo-llvm-cov` when the tool is missing, and passes when no such line changed.
-- `tdd-checked`, `bugfix-checked`, `tweak-checked`, `feature-checked`, `ui-tweak-checked` and `ui-feature-checked`, and each one's `-build` twin, are the chapters of the same names without `-checked`, with `check` included after their implementation step in place of its own lint and test check; work not yet started includes them, while a chapter already passed keeps the include it passed with, so its pins still match.
-- `tdd`'s implementation review, and `tdd-checked`'s, carry `on_dirty = "prove"`, so a rejected implementation runs `chapters/prove.toml` as its fixes: first reproduce each finding in a test, whose check `scripts/check lint && { ! scripts/check test || ! find crates -name '*.rs' -newer "$SAGA_STATE" -exec grep -qE '#\[([a-z_]+::)?test\]' {} \; -print | grep -q .; }` passes once the suite fails after any Rust file holding a test attribute was written since the fix began, or at once when the fix wrote no test, as a style finding needs none; then fix each finding until format, lint and tests pass.
+- The kinds are `feature`, `bugfix`, `tweak`, `feature-ui` and `tweak-ui`, each including `check` after its implementation step, their work steps written as `agent_build` so the `builder` feature alone decides who writes them.
+- `tdd`'s implementation review carries `on_dirty = "prove"`, so a rejected implementation runs `prove` as its fixes: first reproduce each finding in a test, whose check passes once the suite fails after a file whose path holds `test` was written since the fix began, or at once when the fix wrote no test, as a style finding needs none; then fix each finding until format, lint and tests pass.
 - The tests review carries no `on_dirty`, since its tests are meant to fail until the implementation exists, so a failing test proves nothing there.
-- `ui-tweak-checked` and `ui-feature-checked` also hold, after `check`, a step whose goal is to drive each key binding or control the work changed in a running release window, `target/release/saga-window` built at low priority, never a debug build, sign-off waiting on the user as before.
+- `tweak-ui` and `feature-ui` also hold, after `check`, a step whose goal is to drive each key binding or control the work changed in the running release build, built at low priority, never a debug build, sign-off waiting on the user as before.
 
 ## Gates
 
@@ -1135,7 +1135,6 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 - `crates/saga_window/tests/window.rs`: The window tests that need no display, and `saga window`'s.
 - `rustfmt.toml`: The format settings, 240-column lines and two-space indents.
 - `library/`: The small library `saga init` copies, and nothing else reads: `library/chapters/` holds the primitive chapters `commit`, `review`, `tdd` and `tweak` and the `improve` chapter, `library/scores/` holds the default `rubric`, and `library/sagas/` holds `onboarding`, started once `saga init` has written `saga.hooks.review`, since a reviewer named after `start` changes the pinned config and waits on the user's Accept, which writes the project's `scripts/check`, then has the user describe a first piece of work and writes it as a saga from the copied chapters, each reviewed, then ends by including `improve` to score its own run; `crates/saga/build.rs` embeds this folder alone.
-- `chapters/` and `sagas/`: saga's own workflows for its own development, as any project keeps its own, never copied by `saga init`.
 - `.saga/`: The running saga's state, its lock, and its working files, kept out of git.
 
 ## Testing instructions

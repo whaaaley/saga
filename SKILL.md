@@ -6,7 +6,7 @@ description: "Runs a saga, an ordered list of steps each passed by a check, from
 Run every saga command yourself, never handing one to the user
 Saga exists so an agent works the loop unattended, and a handed-off command stops it
 
-Run each command from the project's root, the folder holding `chapters/`, `sagas/` and `.saga/`
+Run each command from the project's root, the folder holding `.saga/` and any `sagas/` or `chapters/` of its own
 Saga resolves saga names, includes and its state from the working directory, so another folder reads another project or none
 
 Start a project's library with `saga init`, then `saga start <saga>`
@@ -18,7 +18,7 @@ The script keeps one session per saga and prints the reviewer's messages, which 
 Add work as one labelled chapter naming it, then the library chapter carrying its method, as `saga add --after 4 '{ label = "Search", goal = "Write search into README.md as the contract", check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" } }'`, its review with `saga add --after 5 '{ goal = "Review the search contract with one reviewer, back and forth, until it comes back clean", check = { kind = "agent" } }'`, then `saga add --after 6 '{ saga = "tdd" }'`
 A library chapter's goals are generic, so a bare list of to-dos names the work but drops the failing tests and reviewer loops the include brings
 
-Pick the included chapter by the kind of work, from the names in `chapters/`: `feature` or `tdd` after a contract for new behavior, `bugfix` for a reported bug, `tweak` for a small change, `ui-feature` or `ui-tweak` for work the user sees, `plan` for a design decision
+Pick the included chapter by the kind of work, from the names in the project's `chapters/` or the global `~/.config/saga/chapters/`: `feature` or `tdd` after a contract for new behavior, `bugfix` for a reported bug, `tweak` for a small change, `feature-ui` or `tweak-ui` for work the user sees, `plan` for a design decision
 Each one encodes the order and reviews its kind of work needs, so a hand-written sequence skips the step that kind most often gets wrong
 
 Add an agent review step, `check = { kind = "agent" }`, after any hand-written step the library does not cover, and a `check = { kind = "user" }` step where the user must sign off
@@ -28,7 +28,7 @@ Gate a step on a command that proves its goal, adding `output` where what it pri
 A command saga runs itself passes only on real work, where a goal checked by the agent's word passes on a claim
 
 Write a reusable saga as `sagas/<name>.toml` holding `name` and one `[[step]]` table per step, each a `goal` and `check` or only `saga = "<name>"` to include a chapter from `chapters/`, write a reusable chapter the same way as `chapters/<name>.toml`, and start a one-off saga by its path
-`start` resolves a bare name to `sagas/<name>.toml` and an include to `chapters/<name>.toml`, anything else as a path, so a one-off never joins the library
+`start` resolves a bare name to `sagas/<name>.toml` and an include to `chapters/<name>.toml`, looking in `~/.config/saga/` after the project, anything else as a path, so a one-off never joins the library
 
 Read the active step with `saga current`, work toward its goal, then run `saga advance`
 Only `advance` runs the check that passes a step, and the `next:` line says what to do after
