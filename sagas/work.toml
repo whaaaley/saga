@@ -304,6 +304,86 @@ saga = "commit"
 id = "c53"
 
 [[step]]
+saga = "ui-feature-checked"
+label = "Round rows, merged from 104, 105, 130 and 131: a review step draws each round label, then its findings, then the fixes started in answer to that round, done fixes and findings in the passed green and the running fix with its spinner, never a second blue for text; a round with no findings shows a muted no findings beside its label, from the window, never asked of the reviewer (decision 132); each round label names its reviewers as / codex, agy, as the run log round header does; and the window shows which model each reviewer runs on, designed first, such as in the header or the run log (the user, 2026-12-10 and 2026-12-11, merged 2026-12-12)"
+id = "c76"
+
+[[step]]
+saga = "ui-feature-checked"
+label = "Consistency, merged from 106 and 107: one dimmed color, the list, the gate column, the header and the run log drawing every dimmed text, a dropped chapter heading and its goals included, in one palette token with no per-place grays or opacity on muted text; and a duplicate component audit finding every pair of window components or helpers that draw or do the same thing, as the milestone and chapter headings did, extracting or merging each into one shared component used by all its callers, keeping how each looks (the user, 2026-12-11, merged 2026-12-12)"
+id = "c75"
+
+[[step]]
+saga = "ui-feature-checked"
+label = "Loading progress bar on start: while the window reads its projects and sagas for the first time, show a progress bar of the reads done out of those started, in place of the empty or no saga is started screen, until the first read finishes (the user, 2026-12-11)"
+id = "c74"
+
+[[step]]
+saga = "ui-tweak"
+label = "Pulse a tab waiting on the user: a tab whose saga has any pending user action, a held step to sign off, a drop, park or accept request, or Begin, pulses its background amber as the bell pulses orange, whether or not it is shown, until the user acts (the user)"
+id = "c73"
+
+[[step]]
+saga = "ui-feature"
+label = "Syntax highlighting in the sidebar: code in a diff block shows only add, remove and context colors, so a long change reads as one green wall; highlight each diff line by its file language, keywords, strings, comments and numbers, with the add and remove rows keeping their tinted background and sign color (the user); merged with Tree-sitter diff highlighting: diffs in the window highlight with tree-sitter and tree-sitter-highlight, Rust, TypeScript, TOML and Markdown grammars first, Zed highlights.scm queries mapped onto One Dark, reading the whole file from disk when the path exists, window feature only (the user via research, 2026-12-09); Diffs never wrap: a diff block in the agent sidebar draws each line whole on one row, scrolling sideways when a line runs past the panel, so a wrapped line never reads as two lines of the diff (the user, 2026-12-08)"
+id = "c72"
+
+[[step]]
+saga = "feature"
+label = "Window text smoothing, research and implementation in one chapter: first research how Alacritty and Zed (text_rendering_mode) shape the setting and record it in PLAN.md, then add a documented user config file in $XDG_CONFIG_HOME/saga/ (beside window.toml, which holds only window-saved layout) with a toggle turning GPUI subpixel text rendering off through cx.set_text_rendering_mode(TextRenderingMode::Grayscale) (the user)"
+id = "c71"
+
+[[step]]
+saga = "ui-feature"
+label = "Requests strip above the band: design experiment moving the inline acceptance of other tools requests, such as decide and parity, from under the saga header to just above the bottom band; design first in the saga-window doc for the user, then contract, tests and implementation (the user, 2026-12-10); merged with Requests open as dialogs: a strip request opens the sign-off dialog by itself like a new sign-off, inline after Esc, per decision 108 (the user, 2026-12-09)"
+id = "c70"
+
+[[step]]
+saga = "ui-feature"
+label = "Screenshots under the step: show the PNGs a chapter captured for review inline under its held step and in the sign-off dialog (the user, 2026-12-09)"
+id = "c69"
+
+[[step]]
+saga = "ui-feature"
+label = "Step keys: Up and Down, and k and j, move the step selection one step up or down through the steps that ran, the sidebar showing that step kept run as a click does; Ctrl+G still returns to the active step, and the shortcuts dialog lists the keys (the user, 2026-12-10)"
+id = "c68"
+
+[[step]]
+saga = "bugfix"
+label = "Installing the CLI removes the window: after the workspace split, cargo install --path crates/saga replaced the old saga package that also held saga-window, so cargo uninstalled saga-window from ~/.cargo/bin and the window could not relaunch; README Install and every install script must install both crates, and a test or check must catch a missing window binary (the user, 2026-12-10, critical)"
+id = "c67"
+
+[[step]]
+saga = "bugfix"
+label = "A file_exists or file_updated step is clickable but never kept a run: chapter_row::ran counts every command gate, so picking one shows No run kept for step N: it ran before saga kept each step run, which is false; only steps that run a command, builder or reviewer should take a click (the user, 2026-12-10)"
+id = "c66"
+
+[[step]]
+saga = "tweak"
+label = "GitHub topic: swap quality-gates for software-factory in the saga repository's GitHub topics, since GitHub allows 20 and quality-gates is the least used of the 20 (589 repositories on 2026-12-10), with gh repo edit --remove-topic quality-gates --add-topic software-factory, showing the user the topic list before and after (the user, 2026-12-10)"
+id = "c65"
+
+[[step]]
+saga = "design"
+label = "Design needs in chapter headings, second idea: draw another way a chapter heading shows the chapters it needs, its dependencies, beside or in the chapter title rather than the current needs list under it, for the user to compare with the first (the user, 2026-12-10)"
+id = "c64"
+
+[[step]]
+saga = "ui-feature"
+label = "Shortcuts dialog on start: the window opens with the keyboard shortcuts dialog shown, until a saga-window setting in tools.config.json turns it off (the user, 2026-12-11)"
+id = "c63"
+
+[[step]]
+saga = "ui-feature"
+label = "Raw mode keeps the run log history: its RUN OUTPUT shows the same runs the sidebar does, earlier steps of the chapter above the live run, scrolling and following alike, through one log component extracted and used in both places (the user, 2026-12-11)"
+id = "c62"
+
+[[step]]
+saga = "ui-tweak"
+label = "Dialogs name their source: a request dialog says which project and saga or tool session it comes from, so the user knows what they sign off (the user, 2026-12-11)"
+id = "c61"
+
+[[step]]
 saga = "feature-checked"
 label = "Stop and go progression, named longship: saga runs by itself through every gate it can run, command, file, build and review alike, and stops only where the agent or the user must answer, as .saga/audit-stopgo.md signs off, through the agent interface docs/agent-interface.md settles. Build it as crates/saga/src/longship/ beside progression/, then swap over and remove progression/: one decide(progression) answering Ready, InFlight or Stop (Failed, Rejected, Escalated, Held, User, ConfigChanged, Waiting, Complete) replacing Next and Mode, a Run iterator that decides and issues under one lock, releases it while the gate runs, waits on InFlight with its watch installed first, and settles under the lock again, tested with a scripted fake driver; the std-only stream module of .saga/audit-stream.md, saga_format::stream::EventLog with the Press record and codec shared by the window writer and saga wait, one cursor per wait session; saga retry and the last saga resolve or decline going on by themselves, saga decide going on past a passed hold, an accepted config and Begin, the one stop message through the Stop hook and saga wait, and saga advance, saga advance --auto and the auto_advance feature removed with no alias; render every agent-facing line through one interface module (Message and render, the briefs) with golden tests, the Stop hook running saga go, and saga issues refusing by the accept request's own eligibility and naming the tab that holds it, as .saga/audit-interface.md proposes"
 id = "c51"
