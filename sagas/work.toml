@@ -264,6 +264,11 @@ saga = "push"
 id = "c50"
 
 [[step]]
+saga = "tweak-checked"
+label = "Upgrade to canon 0.5: install canon v0.5.2 at nice priority, migrate canon.toml and canon_patterns.rs to the format canon 0.5 reads, and update any script or doc naming canon until canon check passes (the user, 2026-12-17)"
+id = "c81"
+
+[[step]]
 label = "Fix issue #38, a review outlives the saga advance that started it: detach reviews to outlive saga advance with reattach and replay, cross-PID-namespace flock liveness, read-only status skipping recovery, and review interrupted only for a dead reviewer without a verdict"
 saga = "canon-rules"
 id = "c60"
