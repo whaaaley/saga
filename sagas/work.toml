@@ -269,6 +269,11 @@ label = "Upgrade to canon 0.5: install canon v0.5.2 at nice priority, migrate ca
 id = "c81"
 
 [[step]]
+saga = "feature-checked"
+label = "Stop and go progression, named longship: saga runs by itself through every gate it can run, command, file, build and review alike, and stops only where the agent or the user must answer, as .saga/audit-stopgo.md signs off, through the agent interface docs/agent-interface.md settles. Build it as crates/saga/src/longship/ beside progression/, then swap over and remove progression/: one decide(progression) answering Ready, InFlight or Stop (Failed, Rejected, Escalated, Held, User, ConfigChanged, Waiting, Complete) replacing Next and Mode, a Run iterator that decides and issues under one lock, releases it while the gate runs, waits on InFlight with its watch installed first, and settles under the lock again, tested with a scripted fake driver; the std-only stream module of .saga/audit-stream.md, saga_format::stream::EventLog with the Press record and codec shared by the window writer and saga wait, one cursor per wait session; saga retry and the last saga resolve or decline going on by themselves, saga decide going on past a passed hold, an accepted config and Begin, the one stop message through the Stop hook and saga wait, and saga advance, saga advance --auto and the auto_advance feature removed with no alias; render every agent-facing line through one interface module (Message and render, the briefs) with golden tests, the Stop hook running saga go, and saga issues refusing by the accept request's own eligibility and naming the tab that holds it, as .saga/audit-interface.md proposes"
+id = "c51"
+
+[[step]]
 label = "Fix issue #38, a review outlives the saga advance that started it: detach reviews to outlive saga advance with reattach and replay, cross-PID-namespace flock liveness, read-only status skipping recovery, and review interrupted only for a dead reviewer without a verdict"
 saga = "canon-rules"
 id = "c60"
@@ -407,11 +412,6 @@ id = "c78"
 saga = "ui-feature-checked"
 label = "Preview tab: saga window --preview <saga> opens a preview: <name> tab drawn from saga show, saga show --marks and saga show --inputs, as .saga/design/preview.png draws: PREVIEW header with step and weak-check counts, every step locked, each warning amber under its step, no Begin, band or sidebar (PLAN.md Planned: preview, the user: own chapter)"
 id = "c77"
-
-[[step]]
-saga = "feature-checked"
-label = "Stop and go progression, named longship: saga runs by itself through every gate it can run, command, file, build and review alike, and stops only where the agent or the user must answer, as .saga/audit-stopgo.md signs off, through the agent interface docs/agent-interface.md settles. Build it as crates/saga/src/longship/ beside progression/, then swap over and remove progression/: one decide(progression) answering Ready, InFlight or Stop (Failed, Rejected, Escalated, Held, User, ConfigChanged, Waiting, Complete) replacing Next and Mode, a Run iterator that decides and issues under one lock, releases it while the gate runs, waits on InFlight with its watch installed first, and settles under the lock again, tested with a scripted fake driver; the std-only stream module of .saga/audit-stream.md, saga_format::stream::EventLog with the Press record and codec shared by the window writer and saga wait, one cursor per wait session; saga retry and the last saga resolve or decline going on by themselves, saga decide going on past a passed hold, an accepted config and Begin, the one stop message through the Stop hook and saga wait, and saga advance, saga advance --auto and the auto_advance feature removed with no alias; render every agent-facing line through one interface module (Message and render, the briefs) with golden tests, the Stop hook running saga go, and saga issues refusing by the accept request's own eligibility and naming the tab that holds it, as .saga/audit-interface.md proposes"
-id = "c51"
 
 [[step]]
 saga = "feature-checked"
