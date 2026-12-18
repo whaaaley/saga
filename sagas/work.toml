@@ -264,6 +264,46 @@ saga = "push"
 id = "c50"
 
 [[step]]
+label = "Fix issue #38, a review outlives the saga advance that started it: detach reviews to outlive saga advance with reattach and replay, cross-PID-namespace flock liveness, read-only status skipping recovery, and review interrupted only for a dead reviewer without a verdict"
+saga = "canon-rules"
+id = "c60"
+
+[[step]]
+goal = "Write the work into README.md as the contract: detached reviews outliving saga advance, reattach and verdict replay, cross-PID-namespace flock liveness, read-only inspection not settling active attempts, and review interrupted only for a dead reviewer without a verdict"
+check = { gate = "command_succeed", run = "test README.md -nt \"$SAGA_STATE\" && git status --porcelain -- README.md | grep -q ." }
+id = "c59"
+
+[[step]]
+goal = "Write tests for both root causes of issue #38 as README.md states them, formatted and lint-clean, which fail until implemented"
+check = { gate = "command_succeed", run = "scripts/check lint && ! scripts/check test" }
+id = "c58"
+
+[[step]]
+goal = "Implement the fixes for both root causes of issue #38 until format and lint pass"
+check = { gate = "command_succeed", run = "scripts/check lint" }
+id = "c57"
+
+[[step]]
+saga = "check"
+id = "c56"
+
+[[step]]
+goal = "Install the updated saga binary and confirm a killed saga advance leaves its review alive and a second saga advance collects its verdict"
+check = { gate = "command_succeed", run = "test \"$(command -v saga)\" -nt \"$SAGA_STATE\" && scripts/check test" }
+id = "c55"
+
+[[step]]
+label = "Follow-up review and commit (issue #38): review README.md, tests, and implementation with the reviewer agent on the fixed saga binary, then commit"
+goal = "Review the README contract, tests, and implementation for issue #38 with the reviewer agent against the project style guide too, fixing each finding it returns and marking it with saga resolve, until it comes back clean"
+check = { gate = "agent_review" }
+on_dirty = "prove"
+id = "c54"
+
+[[step]]
+saga = "commit"
+id = "c53"
+
+[[step]]
 saga = "feature-checked"
 label = "Stop and go progression, named longship: saga runs by itself through every gate it can run, command, file, build and review alike, and stops only where the agent or the user must answer, as .saga/audit-stopgo.md signs off, through the agent interface docs/agent-interface.md settles. Build it as crates/saga/src/longship/ beside progression/, then swap over and remove progression/: one decide(progression) answering Ready, InFlight or Stop (Failed, Rejected, Escalated, Held, User, ConfigChanged, Waiting, Complete) replacing Next and Mode, a Run iterator that decides and issues under one lock, releases it while the gate runs, waits on InFlight with its watch installed first, and settles under the lock again, tested with a scripted fake driver; the std-only stream module of .saga/audit-stream.md, saga_format::stream::EventLog with the Press record and codec shared by the window writer and saga wait, one cursor per wait session; saga retry and the last saga resolve or decline going on by themselves, saga decide going on past a passed hold, an accepted config and Begin, the one stop message through the Stop hook and saga wait, and saga advance, saga advance --auto and the auto_advance feature removed with no alias; render every agent-facing line through one interface module (Message and render, the briefs) with golden tests, the Stop hook running saga go, and saga issues refusing by the accept request's own eligibility and naming the tab that holds it, as .saga/audit-interface.md proposes"
 id = "c51"
