@@ -1,4 +1,4 @@
-version = 3
+version = 4
 ignore = [".git/**", ".saga/**", "target/**", "archive/**"]
 uses = []
 
@@ -6,11 +6,236 @@ uses = []
 
 # The rules file
 
+[patterns.rules-sit-under-a-category-comment]
+regex = '\A[^#]*\[\[rule\]\]'
+hits = ["version = 3\n\n[[rule]]\ntitle = \"x\"\n"]
+misses = ["# Agents\n\n[[rule]]\ntitle = \"x\"\n"]
+
+[patterns.agnostic-of-any-harness]
+regex = 'CLAUDE_'
+hits = ["let id = env::var(\"CLAUDE_SESSION_ID\");\n"]
+misses = ["let dir = env::var(\"SAGA_REVIEW_DIR\");\n"]
+
+[patterns.agnostic-of-any-harness-2]
+regex = '\.claude/'
+hits = ["write ~/.claude/settings.json\n"]
+misses = ["read ~/.config/saga/config.toml\n"]
+
+[patterns.no-knowledge-of-external-tools]
+regex = '(?i)\bparity\b'
+hits = ["run Parity before saga\n"]
+misses = ["the disparity in counts\n"]
+
+[patterns.no-knowledge-of-external-tools-2]
+regex = '(?i)\bcrush\b'
+hits = ["hand it to Crush\n"]
+misses = ["crushed ice\n"]
+
+[patterns.no-knowledge-of-external-tools-3]
+regex = 'decide (check|decide)'
+hits = ["run decide check first\n"]
+misses = ["saga decide <id> accept\n"]
+
+[patterns.no-knowledge-of-external-tools-4]
+regex = '(?s)request_folder\(\)[^\n]{0,80}\n?[^\n]{0,80}\.parent\(\)'
+hits = ["let root = request_folder()\n  .parent();\n"]
+misses = ["let folder = request_folder();\nlet name = folder.join(\"a\");\n"]
+
+[patterns.sandboxing-is-a-recommended-setup-not-sa]
+regex = '(?i)\b(bwrap|bubblewrap|landlock|seccomp)\b'
+hits = ["Command::new(\"bwrap\")\n"]
+misses = ["Command::new(\"sh\")\n"]
+
+[patterns.toml-sagas]
+regex = 'serde_json::from_str'
+hits = ["serde_json::from_str(&text)\n"]
+misses = ["toml::from_str(&text)\n"]
+
+[patterns.checks-an-observer-can-see-in-a-named-fo]
+regex = '(?s)pub\(crate\) enum Check \{\s*Command \{ run: String, output: Option<String>, cwd: Option<String> \},\s*Exists \{ path: String, cwd: Option<String> \},\s*Updated \{ path: String, cwd: Option<String> \},\s*Sections \{ path: String, sections: Vec<String>, cwd: Option<String> \},\s*Build \{ run: String, output: Option<String>, cwd: Option<String> \},\s*Verdict \{\},\s*\}'
+hits = ["pub(crate) enum Check {\n  Command { run: String, output: Option<String>, cwd: Option<String> },\n  Exists { path: String, cwd: Option<String> },\n  Updated { path: String, cwd: Option<String> },\n  Sections { path: String, sections: Vec<String>, cwd: Option<String> },\n  Build { run: String, output: Option<String>, cwd: Option<String> },\n  Verdict {},\n}\n"]
+misses = ["pub(crate) enum Check {\n  Command { run: String, output: Option<String>, cwd: Option<String> },\n  Exists { path: String, cwd: Option<String> },\n  Updated { path: String, cwd: Option<String> },\n  Sections { path: String, sections: Vec<String>, cwd: Option<String> },\n  Build { run: String, output: Option<String>, cwd: Option<String> },\n}\n"]
+
+[patterns.a-check-gate-settles-its-attempt-through]
+regex = 'Event::Checked \{ answer, cap \}'
+hits = ["  let event = if gate == Gate::Review { Event::Reviewed { answer, cap } } else { Event::Checked { answer, cap } };\n"]
+misses = ["  Gate::Check | Gate::Build => check::check_outcome(state, attempt),\n"]
+
+[patterns.progression-keeps-one-active-entry-as-on]
+regex = 'active: Vec<'
+hits = ["  active: Vec<usize>,\n"]
+misses = ["  active: Option<usize>,\n"]
+
+[patterns.exit-codes-hint-and-next]
+regex = 'let mut lines = hint_lines\(&hint\);\s*lines\.push\(format!\(\"next: \{\}\", next\)\);'
+hits = ["  let mut lines = hint_lines(&hint);\n  lines.push(format!(\"next: {}\", next));\n"]
+misses = ["  let mut lines = hint_lines(&hint);\n  lines.push(next);\n"]
+
+[patterns.a-cargo-workspace]
+regex = '^\[package\]'
+hits = ["[package]\nname = \"saga\"\n"]
+misses = ["[workspace]\nmembers = [\"crates/saga\"]\n"]
+
+[patterns.files-over-sqlite-for-saga-s-state]
+regex = '(?i)sqlite'
+hits = ["state sits in an SQLite database\n"]
+misses = ["state sits in .saga/state/<name>.toml\n"]
+
+[patterns.pinned-line-formats]
+regex = 'saga current --saga <name>`: [^\n]*lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: `'
+hits = ["  - `saga current --saga <name>`: a first line, then lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: `, one block.\n"]
+misses = ["  - `saga current --saga <name>`: a first line, then lines starting `running: `, `round: `, `goal: `, `check: `, `next: `, one block.\n"]
+
+[patterns.no-legacy-handling]
+regex = '(?i)older[ ](saga|version|format)'
+hits = ["reads an older saga file\n"]
+misses = ["an older step\n"]
+
+[patterns.no-legacy-handling-2]
+regex = '(?i)previous[ ](saga|version|format)'
+hits = ["keeps the previous format\n"]
+misses = ["the previous step\n"]
+
+[patterns.no-legacy-handling-3]
+regex = '(?i)legacy'
+hits = ["legacy state\n"]
+misses = ["the ledger\n"]
+
+[patterns.no-legacy-handling-4]
+regex = '(?i)backwards?[ -]compat'
+hits = ["backwards compatible\n"]
+misses = ["compares backward\n"]
+
+[patterns.no-legacy-handling-5]
+regex = '(?i)deprecat'
+hits = ["deprecated flag\n"]
+misses = ["precise\n"]
+
+[patterns.no-legacy-handling-6]
+regex = '(?i)migrat(e|ion)'
+hits = ["migrate old state\n"]
+misses = ["a migrant bird\n"]
+
+[patterns.no-legacy-handling-7]
+regex = '(?i)no longer (written|used|supported)'
+hits = ["no longer supported\n"]
+misses = ["no longer than a line\n"]
+
+[patterns.no-upgrade-paths]
+regex = '(?i)upgrade (old|the old|from)'
+hits = ["upgrade from version 2\n"]
+misses = ["saga update brings the release\n"]
+
+[patterns.no-upgrade-paths-2]
+regex = '(?i)convert(s|ed)? (old|the old)'
+hits = ["converts old state\n"]
+misses = ["converts each line\n"]
+
+[patterns.code-split-by-area]
+regex = '^mod commands \{'
+hits = ["mod config;\nmod commands {\n"]
+misses = ["mod config;\n  mod commands {\n"]
+
+[patterns.code-split-by-area-2]
+regex = '^mod trust \{'
+hits = ["mod trust {\n  pub mod sign;\n}\n"]
+misses = ["use trust::sign;\n"]
+
+[patterns.composable-domains-each-a-pure-core]
+regex = 'std::fs::|std::process::'
+hits = ["let text = std::fs::read_to_string(path)?;\n"]
+misses = ["use crate::store;\n"]
+
+[patterns.rust-tests-test-rust-code]
+regex = '\.\./\.\./[^"\n]*\.md"'
+hits = ["fs::read_to_string(Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"../../README.md\"))\n", "fs::read_to_string(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/setup.md\"))\n"]
+misses = ["project.write(\"PLAN.md\", \"\");\n", "openable(\"../outside.md\", &project)\n", "fs::read_to_string(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../canon.toml\"))\n"]
+
+[patterns.rust-tests-test-rust-code-2]
+regex = 'repo\(\)\.join\("[^"\n]*\.md"'
+hits = ["repo().join(\"docs/agent-interface.md\")\n", "repo().join(\"SKILL.md\")\n"]
+misses = ["repo().join(\"canon.toml\")\n", "root.join(\"README.md\")\n"]
+
+[patterns.advance-starts-every-agent-briefed-by-sa]
+regex = '\["review"'
+hits = ["args([\"review\", \"--saga\"])\n"]
+misses = ["args([\"advance\"])\n"]
+
+[patterns.advance-starts-every-agent-briefed-by-sa-2]
+regex = '"--context"'
+hits = ["args([\"--context\", brief])\n"]
+misses = ["args([\"--saga\", name])\n"]
+
+[patterns.the-agent-gate-is-a-command]
+regex = 'None => \(pinned\.review, tools\.as_ref\(\)\.and_then\(\|tools\| tools\.get\(crate::config::REVIEW\)\)\)'
+hits = ["    None => (pinned.review, tools.as_ref().and_then(|tools| tools.get(crate::config::REVIEW))),\n"]
+misses = ["    None => (pinned.review, None),\n"]
+
+[patterns.the-agent-gate-is-a-command-2]
+regex = 'Command::new\("(claude|codex|agy|gemini|opencode)"'
+hits = ["Command::new(\"codex\")\n"]
+misses = ["Command::new(\"sh\")\n"]
+
+[patterns.one-tab-per-running-saga]
+regex = 'for saga in sagas \{\s*listed_tabs\.push\(SagaTab \{ project: project\.clone\(\), saga: saga\.name \}\)'
+hits = ["  for saga in sagas {\n    listed_tabs.push(SagaTab { project: project.clone(), saga: saga.name })\n"]
+misses = ["  for saga in sagas {\n    tabs.push(saga.name)\n"]
+
+[patterns.dialog-first-inline-after-esc]
+regex = 'fn close_dialogs[\s\S]*?sign_off::dismissal\(open\.as_ref\(\)\)[\s\S]*?self\.record_dismissal\(cx\)'
+hits = ["fn close_dialogs(&mut self, cx: &mut Context<Self>) {\n  if sign_off::dismissal(open.as_ref()) {\n    self.record_dismissal(cx);\n  }\n}\n"]
+misses = ["fn close_dialogs(&mut self, cx: &mut Context<Self>) {\n  if true {\n    self.record_dismissal(cx);\n  }\n}\n"]
+
+[patterns.requests-open-as-dialogs-too]
+regex = 'fn waiting_now[\s\S]*?for \(project, filed\) in &self\.others[\s\S]*?DialogTarget::Request \{[\s\S]*?now\.push\(Waited \{[\s\S]*?target,'
+hits = ["fn waiting_now(&self) -> Vec<Waited> {\n  for (project, filed) in &self.others {\n    let target = DialogTarget::Request { project, filed };\n    now.push(Waited {\n      target,\n"]
+misses = ["fn waiting_now(&self) -> Vec<Waited> {\n  for filed in &self.mine {\n    let target = DialogTarget::Request { project, filed };\n    now.push(Waited {\n      target,\n"]
+
+[patterns.requests-open-as-dialogs-too-2]
+regex = 'fn open_new_sign_off[\s\S]*?self\.open_dialog\(opened\.target\.clone\(\), cx\)'
+hits = ["fn open_new_sign_off(&mut self, cx: &mut Context<Self>) {\n  self.open_dialog(opened.target.clone(), cx);\n}\n"]
+misses = ["fn open_new_sign_off(&mut self) {\n  self.inline = true;\n}\n"]
+
+[patterns.the-tab-bar-always-shows]
+regex = 'fn bar_shown\(tabs: usize\) -> bool \{\s*tabs > 0'
+hits = ["fn bar_shown(tabs: usize) -> bool {\n  tabs > 0\n}\n"]
+misses = ["fn bar_shown(tabs: usize) -> bool {\n  tabs > 1\n}\n"]
+
+[patterns.the-sidebar-spaces-with-padding-alone]
+regex = '\.m[tblrxy]?\('
+hits = ["div().mt(px(4.))\n"]
+misses = ["div().p_2().pt(px(4.))\n"]
+
+[patterns.the-status-bar-sits-on-the-dark-panel]
+regex = 'fn band_shade\(\) -> Rgba \{\s*gpui::rgb\(PANEL\)'
+hits = ["fn band_shade() -> Rgba {\n  gpui::rgb(PANEL)\n}\n"]
+misses = ["fn band_shade() -> Rgba {\n  gpui::rgb(SURFACE)\n}\n"]
+
+[patterns.agent-text-draws-as-printed-while-a-mark]
+regex = '(?i)pulldown|comrak|render_?markdown|markdown_?to_|parse_?markdown'
+hits = ["use pulldown_cmark::Parser;\n"]
+misses = ["let lines = text.lines();\n"]
+
+[patterns.agent-text-draws-as-printed-while-a-mark-2]
+regex = 'CODE_RATIO'
+hits = ["const CODE_RATIO: f32 = 0.5;\n"]
+misses = ["const CODE_FONT: &str = \"JetBrains Mono\";\n"]
+
+[patterns.the-run-log-takes-no-markdown-renderer]
+regex = '(?i)markdown'
+hits = ["renders Markdown\n"]
+misses = ["draws each line as printed\n"]
+
+[patterns.rust-code-holds-no-comments-but-upstream]
+regex = '(^|[^:/"])//($|[^/! \n]| ($|[^h])| h($|[^t])| ht($|[^t])| htt($|[^p])| http($|[^s:])| https($|[^:])| https?:($|[^/]|/($|[^/]))| https?://[^ \t\n]*[ \t]+[^ \t\n]| https?://[^ \t\n]*[^0-9 \t\n][ \t]*$| https?://[ \t]*$| https?://[^ \t\n]*[^/0-9 \t\n][0-9]+[ \t]*$| https?:/[^ \t\n]*(/[^/ \t\n]*[^/ \t\nsl]|/ssues|/[^/ \t\n]*[^/ \t\ni]ssues|/sues|/[^/ \t\n]*[^/ \t\ns]sues|/ues|/[^/ \t\n]*[^/ \t\ns]ues|/es|/[^/ \t\n]*[^/ \t\nu]es|/s|/[^/ \t\n]*[^/ \t\ne]s|/[^/ \t\n]+issues|/ull|/[^/ \t\n]*[^/ \t\np]ull|/ll|/[^/ \t\n]*[^/ \t\nu]ll|/l|/[^/ \t\n]*[^/ \t\nl]l|/[^/ \t\n]+pull)/[0-9]+[ \t]*$)'
+hits = ["// a note\n", "// https://example.com/page\n", "// https://github.com/a/b/issues/12 explains it\n", "// https://github.com/a/b/commit/12\n", "// see https://github.com/a/b/issues/1\n", "// http\n"]
+misses = ["let url = \"https://example.com\";\n", "// https://github.com/zed-industries/zed/issues/123\nfn a() {}\n", "  // https://github.com/rust-lang/rust/pull/42\n", "//! crate docs\n", "/// item docs\n"]
+
 [[rule]]
 title = "Rules sit under a category comment"
 paths = ["canon.toml"]
 claims = [
-  { op = "not matches", value = "\\A[^#]*\\[\\[rule\\]\\]" },
+  { op = "not matches", pattern = "rules-sit-under-a-category-comment" },
 ]
 why = """
 Each rule sits under a `# <Section>` comment, as canon's own canon.toml groups its rules, so a reader finds a rule by what it governs.
@@ -70,8 +295,8 @@ Decided by Dustin on 2026-12-02.
 title = "Agnostic of any harness"
 paths = ["crates/*/src/**", "!crates/*/src/**/tests.rs", "!crates/*/src/fixtures.rs"]
 claims = [
-  { op = "not matches", value = "CLAUDE_" },
-  { op = "not matches", value = "\\.claude/" },
+  { op = "not matches", pattern = "agnostic-of-any-harness" },
+  { op = "not matches", pattern = "agnostic-of-any-harness-2" },
 ]
 why = """
 saga holds no code for any one agent harness: it keeps its own state and reports through its exit codes, so any harness that can wait on a command drives it, and hooks for one harness are its user's configuration, never saga's.
@@ -82,10 +307,10 @@ Decided by Dustin on 2026-12-02.
 title = "No knowledge of external tools"
 paths = ["crates/saga/src/**", "crates/saga_format/src/**", "README.md"]
 claims = [
-  { op = "not matches", value = "(?i)\\bparity\\b" },
-  { op = "not matches", value = "(?i)\\bcrush\\b" },
-  { op = "not matches", value = "decide (check|decide)" },
-  { op = "not matches", value = "(?s)request_folder\\(\\)[^\\n]{0,80}\\n?[^\\n]{0,80}\\.parent\\(\\)" },
+  { op = "not matches", pattern = "no-knowledge-of-external-tools" },
+  { op = "not matches", pattern = "no-knowledge-of-external-tools-2" },
+  { op = "not matches", pattern = "no-knowledge-of-external-tools-3" },
+  { op = "not matches", pattern = "no-knowledge-of-external-tools-4" },
 ]
 why = """
 saga assumes nothing about which tools a user runs: no code or README text names another tool, and saga reads no other tool's state, requests or decided records, whatever folder they sit in.
@@ -99,7 +324,7 @@ Decided by Dustin on 2026-12-10.
 title = "Sandboxing is a recommended setup, not saga's code"
 paths = ["crates/saga/src/**"]
 claims = [
-  { op = "not matches", value = "(?i)\\b(bwrap|bubblewrap|landlock|seccomp)\\b" },
+  { op = "not matches", pattern = "sandboxing-is-a-recommended-setup-not-sa" },
 ]
 why = """
 saga stays agent-agnostic and runs whatever agent commands the user configures; sandboxing them is a recommended setup the user installs, never code in saga.
@@ -131,7 +356,7 @@ title = "TOML sagas"
 paths = ["crates/saga/src/format/include.rs"]
 claims = [
   { op = "contains", value = "let file: SagaFile = toml::from_str(text)" },
-  { op = "not matches", value = "serde_json::from_str" },
+  { op = "not matches", pattern = "toml-sagas" },
 ]
 why = """
 A saga is a TOML file, since an array of tables reads as a list of steps and carries comments, where JSON carries neither as cleanly.
@@ -165,24 +390,24 @@ Decided by Dustin on 2026-12-02.
 title = "A library of mini and composed sagas"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "`ui-feature` and `ui-tweak` for work the user sees" },
+  { op = "contains", value = "`feature-ui` and `tweak-ui` for work the user sees" },
 ]
 why = """
-Beside the core chapters, small chapters each hold one loop, as tweak, design and screens do, and composed ones such as ui-feature and ui-tweak join feature and bugfix.
+Beside the core chapters, small chapters each hold one loop, as tweak, design and screens do, and composed ones such as feature-ui and tweak-ui join feature and bugfix.
 It rejects folding design and screens into feature, since most features draw nothing.
 Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
-title = "saga init copies the library"
+title = "saga init only sets the reviewer"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "`saga init` never overwrites" },
+  { op = "contains", value = "`saga init` writes no chapters, sagas, scores or scripts" },
 ]
 why = """
-saga init writes the library into the project, leaving any file already there untouched, and the project owns and edits the copies.
-It rejects start falling back to a library inside the binary, since a saga the project cannot see or edit hides what the agent is held to.
-Decided by Dustin on 2026-12-02.
+saga init writes only the reviewer into .saga/config.toml, and chapters, sagas and scripts come from the saga-library repository.
+It rejects an embedded copy of the library, which drifted from saga-library.
+Decided by Dustin on 2026-12-17.
 """
 
 [[rule]]
@@ -281,7 +506,7 @@ Decided by Dustin on 2026-12-11.
 title = "Checks an observer can see, in a named folder"
 paths = ["crates/saga/src/format/saga.rs"]
 claims = [
-  { op = "matches", value = "(?s)pub\\(crate\\) enum Check \\{\\s*Command \\{ run: String, output: Option<String>, cwd: Option<String> \\},\\s*Exists \\{ path: String, cwd: Option<String> \\},\\s*Updated \\{ path: String, cwd: Option<String> \\},\\s*Sections \\{ path: String, sections: Vec<String>, cwd: Option<String> \\},\\s*Build \\{ run: String, output: Option<String>, cwd: Option<String> \\},\\s*Verdict \\{\\},\\s*\\}" },
+  { op = "matches", pattern = "checks-an-observer-can-see-in-a-named-fo" },
 ]
 why = """
 A check is a command's exit status, a file's presence, a fresh write or its listed headings, or a reviewer's recorded verdict, never the working agent's own judgment, since an agent judging its own step passes itself.
@@ -372,7 +597,7 @@ Decided by Dustin on 2026-12-03.
 title = "A check gate settles its attempt through the same outcome path"
 paths = ["crates/saga/src/gates/outcome.rs"]
 claims = [
-  { op = "matches", value = "Event::Checked \\{ answer, cap \\}" },
+  { op = "matches", pattern = "a-check-gate-settles-its-attempt-through" },
 ]
 why = """
 A check gate's attempt settles through the one outcome path every gate uses, since its id never leaves the process that made it.
@@ -429,7 +654,7 @@ title = "Progression keeps one active entry as one field"
 paths = ["crates/saga/src/progression/types.rs"]
 claims = [
   { op = "contains", value = "pub(crate) active: Option<Active>," },
-  { op = "not matches", value = "active: Vec<" },
+  { op = "not matches", pattern = "progression-keeps-one-active-entry-as-on" },
 ]
 why = """
 With one entry at a time, the state holds a single active entry and derives completion from it, rather than a list of one.
@@ -467,7 +692,7 @@ title = "Exit codes, hint and next"
 paths = ["README.md", "crates/saga/src/output/print.rs"]
 claims = [
   { op = "contains", value = "Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `status` once only held steps are left, and 2 for bad usage, a bad saga file, no saga started, or a refused command." },
-  { op = "matches", value = "let mut lines = hint_lines\\(&hint\\);\\s*lines\\.push\\(format!\\(\\\"next: \\{\\}\\\", next\\)\\);" },
+  { op = "matches", pattern = "exit-codes-hint-and-next" },
 ]
 why = """
 Every command reports through the four exit codes the README states, and the step guide saga prints for the agent ends with its hint lines and then one `next:` line, so an agent reading from the bottom meets the next step first.
@@ -573,7 +798,7 @@ title = "A Cargo workspace"
 paths = ["Cargo.toml"]
 claims = [
   { op = "contains", value = "members = [\"crates/" },
-  { op = "not matches", value = "^\\[package\\]" },
+  { op = "not matches", pattern = "a-cargo-workspace" },
 ]
 why = """
 The root Cargo.toml holds only the workspace, as Zed's does, its crates under crates/, so the CLI, the window and the shared format build as one workspace.
@@ -584,7 +809,7 @@ Decided by Dustin on 2026-12-10.
 title = "Files over SQLite for saga's state"
 paths = ["Cargo.toml", "crates/*/Cargo.toml"]
 claims = [
-  { op = "not matches", value = "(?i)sqlite" },
+  { op = "not matches", pattern = "files-over-sqlite-for-saga-s-state" },
 ]
 why = """
 Saga and chapter files, the decision log, designs and the press stream stay files, since people write, read and diff them and a file landing is the event a watcher sees.
@@ -622,7 +847,7 @@ Decided by Dustin on 2026-12-02.
 title = "Pinned line formats"
 paths = ["README.md", "crates/saga_window/src/parse.rs", "crates/saga/tests/cli.rs"]
 claims = [
-  { op = "matches", value = "saga current --saga <name>`: [^\\n]*lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: `" },
+  { op = "matches", pattern = "pinned-line-formats" },
   { op = "contains", value = "strip_prefix(\"goal: \")" },
   { op = "contains", value = "strip_prefix(\"check: \")" },
   { op = "contains", value = "strip_prefix(\"finding: \")" },
@@ -665,13 +890,13 @@ Modeled on canon's rule that src holds only Go files.
 title = "No legacy handling"
 paths = ["crates/*/src/**", "!crates/*/src/**/tests.rs", "!crates/*/src/fixtures.rs"]
 claims = [
-  { op = "not matches", value = "(?i)older[ ](saga|version|format)" },
-  { op = "not matches", value = "(?i)previous[ ](saga|version|format)" },
-  { op = "not matches", value = "(?i)legacy" },
-  { op = "not matches", value = "(?i)backwards?[ -]compat" },
-  { op = "not matches", value = "(?i)deprecat" },
-  { op = "not matches", value = "(?i)migrat(e|ion)" },
-  { op = "not matches", value = "(?i)no longer (written|used|supported)" },
+  { op = "not matches", pattern = "no-legacy-handling" },
+  { op = "not matches", pattern = "no-legacy-handling-2" },
+  { op = "not matches", pattern = "no-legacy-handling-3" },
+  { op = "not matches", pattern = "no-legacy-handling-4" },
+  { op = "not matches", pattern = "no-legacy-handling-5" },
+  { op = "not matches", pattern = "no-legacy-handling-6" },
+  { op = "not matches", pattern = "no-legacy-handling-7" },
 ]
 why = """
 saga reads only the files and state the current version writes, with no code that detects, converts or explains what an earlier version left behind, since breaking changes are fine and every such path is a branch no current input reaches.
@@ -684,8 +909,8 @@ Decided by Dustin on 2026-12-10.
 title = "No upgrade paths"
 paths = ["crates/*/src/**"]
 claims = [
-  { op = "not matches", value = "(?i)upgrade (old|the old|from)" },
-  { op = "not matches", value = "(?i)convert(s|ed)? (old|the old)" },
+  { op = "not matches", pattern = "no-upgrade-paths" },
+  { op = "not matches", pattern = "no-upgrade-paths-2" },
 ]
 why = """
 saga keeps no migration code: an old file, key or state shape exits 2, and the fix is a new saga with the old one dropped.
@@ -697,8 +922,8 @@ Decided by Dustin on 2026-12-04.
 title = "Code split by area"
 paths = ["crates/saga/src/main.rs"]
 claims = [
-  { op = "matches", value = "^mod commands \\{" },
-  { op = "matches", value = "^mod trust \\{" },
+  { op = "matches", pattern = "code-split-by-area" },
+  { op = "matches", pattern = "code-split-by-area-2" },
 ]
 why = """
 Each binary splits into folders by area, commands, gates, trust, state and output for the CLI, so a change to one concern never means reading past every other.
@@ -731,7 +956,7 @@ Decided by Dustin on 2026-12-03.
 title = "Composable domains, each a pure core"
 paths = ["crates/saga/src/progression/**"]
 claims = [
-  { op = "not matches", value = "std::fs::|std::process::" },
+  { op = "not matches", pattern = "composable-domains-each-a-pure-core" },
 ]
 why = """
 Progression is a pure function taking a state and a move and returning the next state with what it wants done, the effects run outside it, so the rules are testable without a disk or a process.
@@ -752,7 +977,7 @@ Modeled on canon's rule that the root holds only its allowed folders.
 
 [[rule]]
 title = "Root holds only saga's allowed files"
-paths = ["*", "!.gitignore", "!AGENTS.md", "!ARCHITECTURE.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!canon.toml", "!canon_patterns.rs", "!rustfmt.toml", "!tools.config.json"]
+paths = ["*", "!.gitignore", "!AGENTS.md", "!ARCHITECTURE.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!canon.toml", "!rustfmt.toml", "!tools.config.json"]
 kind = "file"
 forbidden = true
 why = """
@@ -804,17 +1029,17 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Rust tests test Rust code"
-paths = ["crates/*/tests/**", "crates/*/src/**", "!canon_patterns.rs"]
+paths = ["crates/*/tests/**", "crates/*/src/**"]
 claims = [
-  { op = "not matches", value = '\.\./\.\./[^"\n]*\.md"' },
-  { op = "not matches", value = 'repo\(\)\.join\("[^"\n]*\.md"' },
+  { op = "not matches", pattern = "rust-tests-test-rust-code" },
+  { op = "not matches", pattern = "rust-tests-test-rust-code-2" },
 ]
 why = """
 A Rust test exercises Rust code and nothing else: it never tests a markdown document, a shell script, a chapter or saga TOML, a font or any other file of the repository for what that file says or does.
 To test what another file does, write Rust code that does something with that file and test that Rust code.
 A document is kept true by review, not by a test, since a test on its wording only pins prose.
 A file a test writes into a throwaway project as a saga's input, such as PLAN.md in a temporary folder, is fixture data the Rust under test reads, and is allowed.
-No exceptions. canon_patterns.rs, beside canon.toml, tests only the regexp patterns it holds itself.
+No exceptions.
 Decided by Dustin on 2026-12-17.
 """
 
@@ -852,8 +1077,8 @@ Decided by Dustin on 2026-12-11.
 title = "Advance starts every agent, briefed by saga alone"
 paths = ["crates/saga/src/main.rs"]
 claims = [
-  { op = "not matches", value = "\\[\"review\"" },
-  { op = "not matches", value = "\"--context\"" },
+  { op = "not matches", pattern = "advance-starts-every-agent-briefed-by-sa" },
+  { op = "not matches", pattern = "advance-starts-every-agent-briefed-by-sa-2" },
 ]
 why = """
 The agent never starts a review itself: saga advance on a review step hands it to the reviewer, as it hands a build step to the builder, whether the agent runs it or the Stop hook's saga advance --auto does, and the review command is gone.
@@ -875,8 +1100,8 @@ Decided by Dustin on 2026-12-03.
 title = "The agent gate is a command"
 paths = ["crates/saga/src/**"]
 claims = [
-  { op = "matches", value = "None => \\(pinned\\.review, tools\\.as_ref\\(\\)\\.and_then\\(\\|tools\\| tools\\.get\\(crate::config::REVIEW\\)\\)\\)" },
-  { op = "not matches", value = "Command::new\\(\"(claude|codex|agy|gemini|opencode)\"" },
+  { op = "matches", pattern = "the-agent-gate-is-a-command" },
+  { op = "not matches", pattern = "the-agent-gate-is-a-command-2" },
 ]
 why = """
 A reviewer's approval became a gate through a command the project names, keeping saga agnostic of any harness; the agent review gate the saga config names carries it now, as "Advance starts every agent, briefed by saga alone" and "Entries declare what they need" state.
@@ -1153,7 +1378,7 @@ Decided by Dustin on 2026-12-02.
 title = "One tab per running saga"
 paths = ["crates/saga_window/src/tabs.rs"]
 claims = [
-  { op = "matches", value = "for saga in sagas \\{\\s*listed_tabs\\.push\\(SagaTab \\{ project: project\\.clone\\(\\), saga: saga\\.name \\}\\)" },
+  { op = "matches", pattern = "one-tab-per-running-saga" },
 ]
 why = """
 The window shows a tab for every started saga in each project it watches, named for the saga, rather than a tab per project, which would hide every saga past a project's first.
@@ -1337,7 +1562,7 @@ title = "Dialog first, inline after Esc"
 paths = ["crates/saga_window/src/main.rs", "crates/saga_window/src/sign_off.rs"]
 claims = [
   { op = "contains", value = "fn open_new_sign_off(" },
-  { op = "matches", value = "fn close_dialogs[\\s\\S]*?sign_off::dismissal\\(open\\.as_ref\\(\\)\\)[\\s\\S]*?self\\.record_dismissal\\(cx\\)" },
+  { op = "matches", pattern = "dialog-first-inline-after-esc" },
 ]
 why = """
 Each new sign-off opens the sign-off dialog by itself once, and Esc leaves it waiting on its row, whose buttons still press at once.
@@ -1349,10 +1574,10 @@ Decided by Dustin on 2026-12-08.
 title = "Requests open as dialogs too"
 paths = ["crates/saga_window/src/main.rs"]
 claims = [
-  { op = "matches", value = "fn waiting_now[\\s\\S]*?for \\(project, filed\\) in &self\\.others[\\s\\S]*?DialogTarget::Request \\{[\\s\\S]*?now\\.push\\(Waited \\{[\\s\\S]*?target," },
-  { op = "matches", value = "fn open_new_sign_off[\\s\\S]*?self\\.open_dialog\\(opened\\.target\\.clone\\(\\), cx\\)" },
+  { op = "matches", pattern = "requests-open-as-dialogs-too" },
+  { op = "matches", pattern = "requests-open-as-dialogs-too-2" },
   { op = "contains", value = "sign_off::newly_waiting(self.waited.as_ref(), &self.waiting_now())" },
-  { op = "matches", value = "fn close_dialogs[\\s\\S]*?sign_off::dismissal\\(open\\.as_ref\\(\\)\\)[\\s\\S]*?self\\.record_dismissal\\(cx\\)" },
+  { op = "matches", pattern = "dialog-first-inline-after-esc" },
 ]
 why = """
 A tool's request in the strip opens the sign-off dialog by itself as a new sign-off does, and stays in the strip after Esc.
@@ -1364,7 +1589,7 @@ Decided by Dustin on 2026-12-09.
 title = "The tab bar always shows"
 paths = ["crates/saga_window/src/tabs.rs"]
 claims = [
-  { op = "matches", value = "fn bar_shown\\(tabs: usize\\) -> bool \\{\\s*tabs > 0" },
+  { op = "matches", pattern = "the-tab-bar-always-shows" },
 ]
 why = """
 The tab bar shows with one tab too, so the sidebar toggle at its right end is always in reach.
@@ -1441,7 +1666,7 @@ Decided by Dustin on 2026-12-09.
 title = "The sidebar spaces with padding alone"
 paths = ["crates/saga_window/src/components/agent_sidebar.rs"]
 claims = [
-  { op = "not matches", value = "\\.m[tblrxy]?\\(" },
+  { op = "not matches", pattern = "the-sidebar-spaces-with-padding-alone" },
 ]
 why = """
 No element in the agent sidebar takes a margin, each text block carrying the EDGE inset as its own padding, so blocks run edge to edge.
@@ -1479,7 +1704,7 @@ title = "The status bar sits on the dark panel"
 paths = ["crates/saga_window/src/components/status_bar.rs", "crates/saga_window/src/style.rs"]
 claims = [
   { op = "contains", value = ".bg(band_shade())" },
-  { op = "matches", value = "fn band_shade\\(\\) -> Rgba \\{\\s*gpui::rgb\\(PANEL\\)" },
+  { op = "matches", pattern = "the-status-bar-sits-on-the-dark-panel" },
 ]
 why = """
 The status bar draws on the same dark background as the band and the sidebar.
@@ -1526,8 +1751,8 @@ Decided by Dustin on 2026-12-08.
 title = "Agent text draws as printed, while a Markdown file's diff colors as code"
 paths = ["crates/saga_window/**", "Cargo.toml", "README.md"]
 claims = [
-  { op = "not matches", value = "(?i)pulldown|comrak|render_?markdown|markdown_?to_|parse_?markdown" },
-  { op = "not matches", value = "CODE_RATIO" },
+  { op = "not matches", pattern = "agent-text-draws-as-printed-while-a-mark" },
+  { op = "not matches", pattern = "agent-text-draws-as-printed-while-a-mark-2" },
 ]
 why = """
 The window draws the agent's text and the band's lines as the plain lines they are, in mono, with no inline styles, headings, lists or code boxes, since parsing every line as rich text slowed the window and misdrew free-form output.
@@ -1565,7 +1790,7 @@ Decided by Dustin on 2026-12-09.
 title = "The run log takes no markdown renderer"
 paths = ["Cargo.toml", "crates/saga_window/Cargo.toml"]
 claims = [
-  { op = "not matches", value = "(?i)markdown" },
+  { op = "not matches", pattern = "the-run-log-takes-no-markdown-renderer" },
 ]
 why = """
 The agent's text stays drawn as printed; every markdown renderer found needs another gpui or pulls in what the window does not use.
@@ -1697,31 +1922,11 @@ Decided by Dustin on 2026-12-11.
 # Comments
 
 [[rule]]
-title = "Every canon pattern has its test"
-paths = ["canon_patterns.rs"]
-claims = [
-  { op = "contains", value = "fn every_canon_pattern_matches_its_samples()" },
-  { op = "contains", value = "Regex::new(&format!(\"(?m){}\", pattern.value))" },
-  { op = "not matches", value = '^use (toml|std::fs)' },
-]
-why = """
-canon_patterns.rs, at the repository root beside canon.toml as canon keeps canon_patterns_test.go, lists each regexp pattern canon.toml uses, with texts it must match and texts it must not, and its one test compiles each pattern with the (?m) canon adds and checks it against its own samples, so each pattern is proved before canon reads a file with it.
-The test reads no TOML and no file: it holds only patterns, and canon.toml uses those same patterns, as canon's own canon_test.go does.
-Decided by Dustin on 2026-12-17.
-"""
-
-[[rule.rejected]]
-option = "Samples checked by canon itself"
-why = """
-Testing a project's patterns is the project's own work, not a canon feature.
-"""
-
-[[rule]]
 title = "Rust code holds no comments but upstream URLs"
 paths = ["crates/**/*.rs", "!crates/*/tests/**"]
 kind = "file"
 claims = [
-  { op = "not matches", value = '(^|[^:/"])//($|[^/! \n]| ($|[^h])| h($|[^t])| ht($|[^t])| htt($|[^p])| http($|[^s:])| https($|[^:])| https?:($|[^/]|/($|[^/]))| https?://[^ \t\n]*[ \t]+[^ \t\n]| https?://[^ \t\n]*[^0-9 \t\n][ \t]*$| https?://[ \t]*$| https?://[^ \t\n]*[^/0-9 \t\n][0-9]+[ \t]*$| https?:/[^ \t\n]*(/[^/ \t\n]*[^/ \t\nsl]|/ssues|/[^/ \t\n]*[^/ \t\ni]ssues|/sues|/[^/ \t\n]*[^/ \t\ns]sues|/ues|/[^/ \t\n]*[^/ \t\ns]ues|/es|/[^/ \t\n]*[^/ \t\nu]es|/s|/[^/ \t\n]*[^/ \t\ne]s|/[^/ \t\n]+issues|/ull|/[^/ \t\n]*[^/ \t\np]ull|/ll|/[^/ \t\n]*[^/ \t\nu]ll|/l|/[^/ \t\n]*[^/ \t\nl]l|/[^/ \t\n]+pull)/[0-9]+[ \t]*$)' },
+  { op = "not matches", pattern = "rust-code-holds-no-comments-but-upstream" },
 ]
 why = """
 A comment in the code tends to argue for why the code is the way it is, which goes stale and invites the next change to argue back instead of fixing it.
