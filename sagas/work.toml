@@ -384,6 +384,26 @@ label = "Dialogs name their source: a request dialog says which project and saga
 id = "c61"
 
 [[step]]
+saga = "bugfix-checked"
+label = "Reviewer git reads (the user, via debian session): the agy reviewer locked to read_file cannot see the changes its brief names, as canon step 2 escalated after git status was refused; let a reviewer run read-only git (status, diff, log, show) while every other command and write stays refused, through a mechanism agy honors without a permission request (such as an agy hook allowing only those git commands in place of --allowed-tools), confirmed on the first real review log"
+id = "c80"
+
+[[step]]
+saga = "bugfix-checked"
+label = "saga wait woke no session when a running review rejected: window-backbone step 743 rejected at 1797084114796 with 7 findings after the agent stopped on running: review, and no wake followed for 40 minutes"
+id = "c79"
+
+[[step]]
+saga = "tweak-checked"
+label = "Untangle replay per commit: the replay check clones submodules from the main checkout with protocol.file.allow=always (or --reference), and verifies one commit per check run, recording each verified commit id in the state folder so a long replay resumes rather than running as one CHECK_TIMEOUT-bound command (Starkeep report)"
+id = "c78"
+
+[[step]]
+saga = "ui-feature-checked"
+label = "Preview tab: saga window --preview <saga> opens a preview: <name> tab drawn from saga show, saga show --marks and saga show --inputs, as .saga/design/preview.png draws: PREVIEW header with step and weak-check counts, every step locked, each warning amber under its step, no Begin, band or sidebar (PLAN.md Planned: preview, the user: own chapter)"
+id = "c77"
+
+[[step]]
 saga = "feature-checked"
 label = "Stop and go progression, named longship: saga runs by itself through every gate it can run, command, file, build and review alike, and stops only where the agent or the user must answer, as .saga/audit-stopgo.md signs off, through the agent interface docs/agent-interface.md settles. Build it as crates/saga/src/longship/ beside progression/, then swap over and remove progression/: one decide(progression) answering Ready, InFlight or Stop (Failed, Rejected, Escalated, Held, User, ConfigChanged, Waiting, Complete) replacing Next and Mode, a Run iterator that decides and issues under one lock, releases it while the gate runs, waits on InFlight with its watch installed first, and settles under the lock again, tested with a scripted fake driver; the std-only stream module of .saga/audit-stream.md, saga_format::stream::EventLog with the Press record and codec shared by the window writer and saga wait, one cursor per wait session; saga retry and the last saga resolve or decline going on by themselves, saga decide going on past a passed hold, an accepted config and Begin, the one stop message through the Stop hook and saga wait, and saga advance, saga advance --auto and the auto_advance feature removed with no alias; render every agent-facing line through one interface module (Message and render, the briefs) with golden tests, the Stop hook running saga go, and saga issues refusing by the accept request's own eligibility and naming the tab that holds it, as .saga/audit-interface.md proposes"
 id = "c51"
