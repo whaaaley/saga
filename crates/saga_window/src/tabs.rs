@@ -46,6 +46,7 @@ pub(crate) struct Launch {
   pub(crate) projects: Vec<PathBuf>,
   pub(crate) tab: Option<String>,
   pub(crate) show: Option<Row>,
+  pub(crate) all: bool,
 }
 
 fn row(written: &str) -> Option<Row> {
@@ -60,11 +61,13 @@ fn row(written: &str) -> Option<Row> {
 
 pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
   let usage = || String::from(USAGE);
-  let (mut tab, mut show, mut rest) = (None, None, Vec::new());
+  let (mut tab, mut show, mut all, mut rest) = (None, None, false, Vec::new());
   let mut words = args.iter();
   while let Some(word) = words.next() {
     match word.as_str() {
       "--tab" => tab = Some(words.next().ok_or_else(usage)?.clone()),
+      "--all" => all = true,
+      "-C" => rest.push(words.next().ok_or_else(usage)?.clone()),
       "--show" => show = Some(row(words.next().ok_or_else(usage)?).ok_or_else(usage)?),
       _ => rest.push(word.clone()),
     }
@@ -74,7 +77,7 @@ pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
   }
   let projects = projects(&rest)?;
 
-  Ok(Launch { projects, tab, show })
+  Ok(Launch { projects, tab, show, all })
 }
 
 pub(crate) fn launched_tab(projects: &[(PathBuf, Vec<Listed>)], saga: &str) -> Result<SagaTab, String> {
@@ -955,6 +958,20 @@ mod tests {
   }
 
   #[test]
+  fn a_window_shows_only_its_projects_unless_all_is_given() {
+    assert!(!launch(&words("src")).unwrap().all);
+    assert!(launch(&words("--all src")).unwrap().all);
+  }
+
+  #[test]
+  fn dash_c_names_a_project_as_a_bare_path_does_and_needs_its_folder() {
+    let launch_c = launch(&words("-C src -C .")).unwrap();
+
+    assert_eq!(launch_c.projects, vec![PathBuf::from("src"), PathBuf::from(".")]);
+    assert!(launch(&words("-C")).is_err());
+  }
+
+  #[test]
   fn tab_and_show_name_the_saga_and_the_row_in_any_order_with_the_projects() {
     let launch = launch(&words("--show milestone:11 src --tab window-backbone")).unwrap();
 
@@ -1211,27 +1228,27 @@ mod tests {
   fn one_tab_shows_the_tab_bar_holding_the_sidebar_toggle() {
     assert!(bar_shown(1));
   }
-}
 
-#[test]
-fn every_tab_a_shared_config_change_moved_shows_the_one_request_in_its_header() {
-  let preview = crate::fixtures::exited(1, "changed config: saga.agent_review\nwas: a\nnow: b\n");
-  let filed = socket::Filed {
-    id: String::from("r-1"),
-    tool: String::from("saga"),
-    kind: String::from("accept"),
-    title: String::from("alpha: accept changes"),
-    detail: String::from("work already done changed outside saga; covers work"),
-    saga: String::from("alpha"),
-  };
-  let requests = [filed];
-  let none = |_: usize| None;
+  #[test]
+  fn every_tab_a_shared_config_change_moved_shows_the_one_request_in_its_header() {
+    let preview = fixtures::exited(1, "changed config: saga.agent_review\nwas: a\nnow: b\n");
+    let filed = socket::Filed {
+      id: String::from("r-1"),
+      tool: String::from("saga"),
+      kind: String::from("accept"),
+      title: String::from("alpha: accept changes"),
+      detail: String::from("work already done changed outside saga; covers work"),
+      saga: String::from("alpha"),
+    };
+    let requests = [filed];
+    let none = |_: usize| None;
 
-  let headers: Vec<Option<Vec<String>>> = ["alpha", "work"]
-    .iter()
-    .map(|name| sign_off::sign_off(name, 1, &View::NoSaga, &preview, &none, socket::saga_request(&requests, name, sign_off::request_kinds(&preview, &View::NoSaga)).as_deref()).map(|sign_off| sign_off.accept))
-    .collect();
+    let headers: Vec<Option<Vec<String>>> = ["alpha", "work"]
+      .iter()
+      .map(|name| sign_off::sign_off(name, 1, &View::NoSaga, &preview, &none, socket::saga_request(&requests, name, sign_off::request_kinds(&preview, &View::NoSaga)).as_deref()).map(|sign_off| sign_off.accept))
+      .collect();
 
-  let pressed = vec![String::from("decide"), String::from("r-1"), String::from("accept")];
-  assert_eq!(headers, [Some(pressed.clone()), Some(pressed)]);
+    let pressed = vec![String::from("decide"), String::from("r-1"), String::from("accept")];
+    assert_eq!(headers, [Some(pressed.clone()), Some(pressed)]);
+  }
 }

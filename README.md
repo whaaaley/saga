@@ -755,7 +755,11 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 ### `saga window`
 
-- `saga window [<project>...]` opens the window described below.
+- `saga window [--all] [-C <dir>]... [<project>...]` opens the window described below, on the given projects alone, as Window states.
+- `saga-window [-C <dir>]... --tab <saga> [--show <row>] [<project>...]` opens on the tab of the started saga `<saga>` in the first project listing it, and, with `--show`, places `<row>` just below the list's top fade once its first read draws, so it draws at full strength, `<row>` being a step number, `chapter:<k>` or `milestone:<k>`, numbered as `saga status` prints them; the list then stays where it was placed, never gliding to the active step on a refresh, so a screenshot taken after the first draw shows that row.
+- A window opened with `--tab` checks the tab and row through the CLI before it opens, reopens that tab when it was closed, and neither sends its projects to a window already running nor listens for another's, so it always opens itself on what it was asked to show.
+- `--tab` naming no started saga, a `--show` row the saga does not hold, a `--show` without `--tab` or of any other form, and a flag without its value exit 2 before the window opens, with `no started saga <saga>`, `<saga> holds no <row>` or the usage.
+- `scripts/screens <name> --tab <saga> --show <row>` launches a test `saga-window` with those flags on its own runtime folder, so the user's window is never replaced, captures its output with `grim` once the window prints `shown <row>` on standard output, which it does once the row sits in view after its first read draws, writes `.saga/screens/<name>.png`, and closes the test window and its display, pressing no key and moving no focus or workspace; it exits 2 with the window's refusal when the flags are refused, and with `the window never showed <row>` when no such line comes within `SCREENS_WAIT` seconds, `120` when unset, since a debug build's first read of a large project takes most of a minute, capturing nothing either way.
 
 To have an agent see a saga through:
 
@@ -767,10 +771,10 @@ To have an agent see a saga through:
 ## Window
 
 `saga window [<project>...]`, or `saga-window` directly, opens a window that shows the saga running in each project, every path resolved from the current directory and the current directory itself when none is given, as an agent works it.
-- `saga-window --tab <saga> [--show <row>] [<project>...]` opens on the tab of the started saga `<saga>` in the first project listing it, and, with `--show`, places `<row>` just below the list's top fade once its first read draws, so it draws at full strength, `<row>` being a step number, `chapter:<k>` or `milestone:<k>`, numbered as `saga status` prints them; the list then stays where it was placed, never gliding to the active step on a refresh, so a screenshot taken after the first draw shows that row.
-- A window opened with `--tab` checks the tab and row through the CLI before it opens, reopens that tab when it was closed, and neither sends its projects to a window already running nor listens for another's, so it always opens itself on what it was asked to show.
-- `--tab` naming no started saga, a `--show` row the saga does not hold, a `--show` without `--tab` or of any other form, and a flag without its value exit 2 before the window opens, with `no started saga <saga>`, `<saga> holds no <row>` or the usage.
-- `scripts/screens <name> --tab <saga> --show <row>` launches a test `saga-window` with those flags on its own runtime folder, so the user's window is never replaced, captures its output with `grim` once the window prints `shown <row>` on standard output, which it does once the row sits in view after its first read draws, writes `.saga/screens/<name>.png`, and closes the test window and its display, pressing no key and moving no focus or workspace; it exits 2 with the window's refusal when the flags are refused, and with `the window never showed <row>` when no such line comes within `SCREENS_WAIT` seconds, `120` when unset, since a debug build's first read of a large project takes most of a minute, capturing nothing either way.
+
+- A window shows the projects it was opened on and no others, so `saga window` run in a repository shows that repository's sagas alone, however many other projects run sagas.
+- `-C <dir>` names a project as `make -C` and `git -C` name a folder, the same as giving `<dir>` bare, so `saga window -C ~/work/tooling/saga` opens that repository's window from anywhere; `-C` may repeat, and one without its folder exits 2 with the usage.
+- `--all` opens the one window for every project the registry lists, beside any given, as below.
 
 - It reads a project when the project joins and whenever a file it watches for that project changes, running `saga list` there, then `saga status --saga <name>` and `saga current --saga <name>` for each saga listed, off the window's own thread, and draws what they print; with nothing changing it runs no command at all.
 - A read of several projects reads each project on its own thread at once, and draws each project's tabs as soon as its own read ends, so one slow project never holds back another's tabs.
@@ -921,12 +925,12 @@ To have an agent see a saga through:
 - With no active step the pill names the row the list centers instead, `Held step <n>` for the first held step and `Step <n>` for the last step of a complete saga, and a saga waiting to begin, whose list reads from the top, shows no pill; the shortcuts dialog lists Ctrl+G.
 - While the run log is scrolled up from its newest line, a pill at the bottom center of the log reads a down arrow, `Latest` and `Ctrl+J`, drawn by the same tab component as the list's pill in the shown tab's surface; a click on it, or Ctrl+J, glides the log to its newest line as the list's pill glides the list, and the log follows new lines again from there; the pill goes once the log sits at its newest line, Tab passes it by, and the shortcuts dialog lists Ctrl+J.
 - It checks its arguments before opening any window, so with a project that is not a directory it prints a usage message and exits 2 with no display needed.
-- One window serves each user's session: `saga-window` first checks every project as above, then resolves each to an absolute path and sends them all at once, each ended by a NUL byte, which no path can hold, to the window listening on the Unix socket `$XDG_RUNTIME_DIR/saga-window.sock`, then exits 0 without opening a window.
+- One window serves each user's session: `saga-window` first checks every project as above, then resolves each to an absolute path and sends them all at once, each ended by a NUL byte, which no path can hold, to the window listening on its socket, then exits 0 without opening a window: `$XDG_RUNTIME_DIR/saga-window.sock` for the `--all` window, else `$XDG_RUNTIME_DIR/saga-window-<hash>.sock`, `<hash>` sixteen hex digits of FNV-1a over the sorted absolute project paths, each ended by a NUL byte, so opening the same projects again in any order reaches the window already showing them, while another repository's window opens beside it.
 - The window answers each request with one byte once its projects joined the window's list, and `saga-window` exits 0 only on that answer; a window that closes the request unanswered, as one restarting onto a new build does, is sent it again, connection refused included, until `RESEND_FOR`, set in `crates/saga_window/src/socket.rs`, passes, so no project sent during a restart is lost.
 - The running window adds each sent project it does not already watch, with a tab per started saga in it, and skips one it watches, so running `saga window` from several agents fills one window; the folder name shows beside each tab once more than one project is watched.
 - Only when no window answers does `saga-window` open one, which then listens on that socket; a socket left by a crashed window refuses the connection, so the new window removes it and listens in its place, holding the lock file `saga-window.lock` beside it while it does so two windows starting together never both listen; any other file at that path is left alone, and `saga-window` prints why and exits 2.
 - Sharing holds within one `$XDG_RUNTIME_DIR`, so each user's session has its own window; with it unset, `saga-window` opens its own window every run, listening on nothing, since no per-user runtime folder holds the socket safely.
-- The window also shows every saga started anywhere for this user: it reads the registry `$XDG_STATE_HOME/saga/projects`, or `$HOME/.local/state/saga/projects` when that variable is unset, whenever the registry's folder changes, and watches each listed project, reading those whose `.saga/state` folder holds a started saga and keeping the `.saga/` watches of the rest, so a saga started again in a registered project shows on that write without the registry changing, beside the projects it was given or sent, so a saga started in another project appears as soon as it is registered, without running `saga window` there.
+- The `--all` window also shows every saga started anywhere for this user, and a window without `--all` reads no registry: it reads the registry `$XDG_STATE_HOME/saga/projects`, or `$HOME/.local/state/saga/projects` when that variable is unset, whenever the registry's folder changes, and watches each listed project, reading those whose `.saga/state` folder holds a started saga and keeping the `.saga/` watches of the rest, so a saga started again in a registered project shows on that write without the registry changing, beside the projects it was given or sent, so a saga started in another project appears as soon as it is registered, without running `saga window` there.
 - A listed project with no started saga left, as after `saga drop` of its last saga or a deleted checkout, shows no tab, while its requests still show in the requests strip, and the window never writes the registry.
 - The window reads no tool's decided records, state folders or names: it knows another tool only by the requests it files and the `decide` command each press runs, so a tool the user adds needs no change to the window.
 - Every `saga` command that finds a started saga in its project, `start` once it has written the state and every other command once it has read one, whatever its own outcome, adds the project to the registry when it is not listed yet, so sagas started before the registry existed join on the next command run there.
@@ -943,14 +947,6 @@ saga runs whatever `hooks.review` and `hooks.build` commands the saga config nam
 - **Claude Code:** the hooks below and the `permissions.deny` rules Prevention lists.
 
 Each claim in `docs/setup.md` about what a tool confines says whether it was checked by running it, as `.saga/probe.md` records, naming the versions it was checked with, and marks the rest unverified, such as whether Codex's shell commands and its patch tool stay inside bubblewrap's writable folders, which the probe never saw run.
-
-## Agent interface
-
-`docs/agent-interface.md` shows every way an agent meets saga, scenario by scenario, with the exact text each command, hook, brief and stop prints.
-
-## Claude Code hooks
-
-Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on its saga: the first two are silent unless a saga is in progress, so both fall silent once only held steps, which wait on the user, are left, and the third wakes the agent when the user presses:
 
 ## Harness points
 
@@ -984,6 +980,14 @@ saga wait --session <id>
 - A harness whose background command has a timeout sets it to at least `WAIT_TIMEOUT`.
 
 The Claude Code hooks below wire these three points into Claude Code, as one example of a harness doing so.
+
+## Agent interface
+
+`docs/agent-interface.md` shows every way an agent meets saga, scenario by scenario, with the exact text each command, hook, brief and stop prints.
+
+## Claude Code hooks
+
+Three hooks in the project's `.claude/settings.json` keep a Claude Code agent on its saga: the first two are silent unless a saga is in progress, so both fall silent once only held steps, which wait on the user, are left, and the third wakes the agent when the user presses:
 
 ```json
 {

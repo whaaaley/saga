@@ -1330,7 +1330,7 @@ mod tests {
   fn the_socket_lives_in_the_runtime_folder() {
     let runtime = std::ffi::OsString::from("/run/user/1000");
 
-    assert_eq!(socket::socket_path(Some(&runtime)), Some(PathBuf::from("/run/user/1000/saga-window.sock")));
+    assert_eq!(socket::socket_path(Some(&runtime), true, &[]), Some(PathBuf::from("/run/user/1000/saga-window.sock")));
   }
 
   #[test]

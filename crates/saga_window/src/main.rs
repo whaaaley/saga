@@ -101,7 +101,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: saga-window [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]";
+const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]";
 
 pub(crate) fn locked() -> Hsla {
   rgb(MUTED).into()
@@ -1986,6 +1986,7 @@ fn main() {
       exit(2);
     }
   };
+  let all = launch.all;
   let launching = launch.tab.map(|saga| tabs::Launching::new(saga, launch.show));
   let projects: Vec<PathBuf> = launch.projects.iter().map(|project| fs::canonicalize(project).unwrap_or_else(|_| project.clone())).collect();
   let sagas = match env::current_exe() {
@@ -1999,7 +2000,7 @@ fn main() {
       exit(2);
     }
   };
-  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref()).filter(|_| opening.is_none());
+  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref(), launch.all, &projects).filter(|_| opening.is_none());
   let listener = match &socket {
     Some(path) if socket::send(path, &projects) => exit(0),
     Some(path) => match socket::listen(path) {
@@ -2077,8 +2078,7 @@ fn main() {
             let Ok((given, started, selected)) = this.update(cx, added) else { break };
             socket::answer(senders);
             let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
-            let registered = registry.and_then(|path| fs::read(path).ok()).map(|bytes| projects::listed_projects(&bytes)).unwrap_or_default();
-            // A registered project with no started saga is not read, but its folders are watched for a saga starting there.
+            let registered = registry.filter(|_| all).and_then(|path| fs::read(path).ok()).map(|bytes| projects::listed_projects(&bytes)).unwrap_or_default();
             if let Some(home) = socket::state_home() {
               for project in &registered {
                 if discovering.insert(project.clone()) {
