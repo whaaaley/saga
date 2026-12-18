@@ -522,7 +522,7 @@ fn saga_window_runs_the_window_beside_it_and_exits_as_it_does() {
   let ended = runtime.saga(&["window", "Cargo.toml"]);
 
   assert_eq!(ended.code, Some(2));
-  assert!(ended.stderr.contains("usage: saga-window [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]"));
+  assert!(ended.stderr.contains("usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]"));
 }
 
 #[test]
@@ -662,7 +662,7 @@ fn absolute(path: &str) -> String {
 fn a_running_window_receives_each_project_as_an_absolute_path_ended_by_nul_and_nothing_opens() {
   let listening = Listening::new("send");
 
-  let ended = listening.runtime.window(&[".", "src"]);
+  let ended = listening.runtime.window(&["--all", ".", "src"]);
 
   assert_eq!(ended.code, Some(0), "{}", ended.stderr);
   assert_eq!(listening.received(), format!("{}\0{}\0", absolute("."), absolute("src")).into_bytes());
@@ -672,7 +672,7 @@ fn a_running_window_receives_each_project_as_an_absolute_path_ended_by_nul_and_n
 fn a_window_closing_a_request_unanswered_is_sent_it_again() {
   let listening = Listening::answering_after("again", 1);
 
-  let ended = listening.runtime.window(&["."]);
+  let ended = listening.runtime.window(&["--all", "."]);
 
   assert_eq!(ended.code, Some(0), "{}", ended.stderr);
   let sent = format!("{}\0", absolute(".")).into_bytes();
@@ -683,7 +683,7 @@ fn a_window_closing_a_request_unanswered_is_sent_it_again() {
 fn no_project_given_sends_the_current_directory() {
   let listening = Listening::new("bare");
 
-  let ended = listening.runtime.window(&[]);
+  let ended = listening.runtime.window(&["--all"]);
 
   assert_eq!(ended.code, Some(0), "{}", ended.stderr);
   assert_eq!(listening.received(), format!("{}\0", absolute(".")).into_bytes());
@@ -705,7 +705,7 @@ fn a_folder_name_holding_a_newline_is_sent_as_one_project() {
   let folder = listening.runtime.folder.join("two\nlines");
   std::fs::create_dir_all(&folder).unwrap();
 
-  let ended = listening.runtime.window(&[folder.to_str().unwrap()]);
+  let ended = listening.runtime.window(&["--all", folder.to_str().unwrap()]);
 
   assert_eq!(ended.code, Some(0), "{}", ended.stderr);
   assert_eq!(listening.received(), format!("{}\0", folder.canonicalize().unwrap().to_string_lossy()).into_bytes());
@@ -715,7 +715,7 @@ fn a_folder_name_holding_a_newline_is_sent_as_one_project() {
 fn saga_window_forwards_through_the_running_window_and_exits_0() {
   let listening = Listening::new("through-saga");
 
-  let ended = listening.runtime.saga(&["window", "."]);
+  let ended = listening.runtime.saga(&["window", "--all", "."]);
 
   assert_eq!(ended.code, Some(0), "{}", ended.stderr);
   assert_eq!(listening.received(), format!("{}\0", absolute(".")).into_bytes());

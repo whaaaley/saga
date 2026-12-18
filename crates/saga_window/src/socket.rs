@@ -9,9 +9,23 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-// The socket the one window listens on, in the user's runtime folder, or none without one.
-pub(crate) fn socket_path(runtime: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-  runtime.map(|folder| Path::new(folder).join("saga-window.sock"))
+pub(crate) fn socket_path(runtime: Option<&std::ffi::OsStr>, all: bool, projects: &[PathBuf]) -> Option<PathBuf> {
+  let name = if all { String::from("saga-window.sock") } else { format!("saga-window-{:016x}.sock", project_set_hash(projects)) };
+  runtime.map(|folder| Path::new(folder).join(name))
+}
+
+pub(crate) fn project_set_hash(projects: &[PathBuf]) -> u64 {
+  let mut sorted: Vec<&PathBuf> = projects.iter().collect();
+  sorted.sort();
+  sorted.dedup();
+  let mut hash: u64 = 0xcbf29ce484222325;
+  for project in sorted {
+    for byte in project.as_os_str().as_bytes().iter().chain(std::iter::once(&0)) {
+      hash ^= u64::from(*byte);
+      hash = hash.wrapping_mul(0x100000001b3);
+    }
+  }
+  hash
 }
 
 pub(crate) fn listen(path: &Path) -> std::io::Result<UnixListener> {
@@ -142,6 +156,12 @@ fn requests_in(folder: &Path, tool: &str) -> Vec<Filed> {
   found
 }
 
+pub(crate) const SHARED_ACCEPT: &str = "accept of another saga";
+
+fn covers(detail: &str, name: &str) -> bool {
+  detail.split_once("; covers ").is_some_and(|(_, peers)| peers.split(", ").any(|peer| peer == name))
+}
+
 pub(crate) fn saga_request(requests: &[Filed], name: &str, kinds: &[&str]) -> Option<String> {
   let fits = |filed: &&Filed, kind: &str| {
     filed.tool == "saga"
@@ -160,12 +180,6 @@ pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Opt
     .iter()
     .find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "sign-off" && filed.title.starts_with(&named))
     .map(|filed| filed.id.clone())
-}
-
-pub(crate) const SHARED_ACCEPT: &str = "accept of another saga";
-
-fn covers(detail: &str, name: &str) -> bool {
-  detail.split_once("; covers ").is_some_and(|(_, peers)| peers.split(", ").any(|peer| peer == name))
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -761,7 +775,13 @@ mod tests {
 
   #[test]
   fn with_no_runtime_folder_no_window_is_shared() {
-    assert_eq!(socket_path(None), None);
+    assert_eq!(socket_path(None, true, &[]), None);
+    let (a, b) = (PathBuf::from("/w/a"), PathBuf::from("/w/b"));
+    let runtime = std::ffi::OsStr::new("/run/user/1000");
+    let ab = socket_path(Some(runtime), false, &[a.clone(), b.clone()]);
+    assert_eq!(ab, socket_path(Some(runtime), false, &[b.clone(), a.clone()]));
+    assert_ne!(ab, socket_path(Some(runtime), false, std::slice::from_ref(&a)));
+    assert_ne!(ab, socket_path(Some(runtime), true, &[a, b]));
   }
 
   #[test]
