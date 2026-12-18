@@ -6,12 +6,12 @@ The line is yours to build from reusable, composable sagas, so a team shapes how
 saga is a hub for agent work: the builders, reviewers and tracker a project already uses plug in through its saga config, its checks through the steps of its sagas, and saga runs them together as one line.
 
 A saga is a series of chapters. Each chapter is a labeled set of steps. Each step is a goal and a gate. The agent moves to the next step only once the gate opens. A gate opens when its check passes: a command succeeds, a reviewer approves, or the user signs off. A step waiting on the user stops the saga until the user answers it. Starting one saga sets up a whole plan, not a single to-do.
-Sagas compose: a project writes its own, or builds one from others by including them, and `saga init` gives a new project a small starting set: an `onboarding` saga that sets saga up in the project, a few primitive chapters, `review`, `tdd`, `tweak` and `commit`, to build its own sagas from, the `improve` chapter that scores a run and proposes changes to its chapters, and a default rubric for judging those scores.
+Sagas compose: a project writes its own, or builds one from others by including them, and the chapters and sagas to build from, with the scripts they run, come from the saga-library repository, copied into the project or into `~/.config/saga/`.
 saga then holds the agent to the active step alone and unlocks the next only once its check passes, or once it holds the step for the user: a sign-off only the user gives, or a step that failed too often, is held, and nothing after it runs until the user answers it.
 
 ![The saga window on a CSV export saga partway through: the test review in its second round, one finding fixed and two open](docs/window.png)
 
-It runs from the root of the project it works on, which holds that project's reusable sagas in `sagas/`, the chapters they include in `chapters/`, and its running saga's state in `.saga/`; `saga` carries a small library only for `saga init` to copy into those folders, and `start` reads the project's own files, never falling back to the library.
+It runs from the root of the project it works on, which holds that project's reusable sagas in `sagas/`, the chapters they include in `chapters/`, and its running saga's state in `.saga/`; `saga` carries no library of its own, and `start` reads the project's files, then `~/.config/saga/`, as [Where saga finds its config](#where-saga-finds-its-config) states.
 
 ## How is this different from a to-do list?
 
@@ -34,9 +34,9 @@ A to-do list still has its place: ideas not yet shaped into a saga belong in one
 
 A saga is composed rather than written out step by step.
 To add a piece of work, write one labelled step that starts its chapter and names it, such as the contract for a search command, and an agent step reviewing it, then include the library chapter that carries its method, such as `{ saga = "tdd" }`, which lays down the failing tests, their review, the implementation and its review.
-The library's goals are generic on purpose: the labelled step says what is being built, and the include says how every piece of that kind is built and checked.
+The chapters' goals are generic on purpose: the labelled step says what is being built, and the include says how every piece of that kind is built and checked.
 Pick the include by the kind of work: `feature` for a whole feature with its contract and commit, `tdd` after a contract you wrote, `bugfix` for a reported bug, `tweak` for a small change, `feature-ui` and `tweak-ui` for work the user sees, and `plan` for a design decision.
-Writing the same work as a list of hand-made steps drops the reviews, so add an agent step after any step the library does not cover.
+Writing the same work as a list of hand-made steps drops the reviews, so add an agent step after any step its chapters do not cover.
 
 saga's own work runs from the user's global chapters in `~/.config/saga/chapters/`, as [Where saga finds its config](#where-saga-finds-its-config) states, so this repository holds no `sagas/` or `chapters/` of its own; every kind of work runs one reusable chapter, `check`, so a check added there reaches every kind at once:
 
@@ -313,7 +313,7 @@ saga keeps passed work honest in three parts, all in `crates/saga/src/trust/`: i
 
 | pinned | what decided it | recorded | a mismatch |
 | --- | --- | --- | --- |
-| each passed step | its goal, check, any `agent` and any `brief` as spliced, library chapters included by name | as the step passes, and at each accepted change | every command exits 2 naming the step, and writes an accept request |
+| each passed step | its goal, check, any `agent` and any `brief` as spliced, chapters included by name | as the step passes, and at each accepted change | every command exits 2 naming the step, and writes an accept request |
 | each active or held step | its goal, check, any `agent` and any `brief`, and those of the steps before it in its entry, as they stood when it became active or was held | as it becomes active or is held | every command exits 2 naming it and writes an accept request, any attempt on it ends counting nothing, and a hold's request is replaced by one bound to the new text |
 | the reviewer | the merged `hooks.review` command, every command of `saga.agents` when set, the `hooks.issues` command when one is set, and the script each command in either runs: its first word, or the word after an interpreter such as `sh`, read as the shell reads quotes, escapes and the separators `\|`, `;`, `&` and a newline, its bytes hashed when it resolves to a file inside the folder holding the config file that set the command, the project's or `$XDG_CONFIG_HOME/saga`, and run from a copy of those same bytes in `scripts/` of saga's state folder for the project, so a script rewritten after the check never runs, which means such a script cannot find files beside it through `$0` | at `saga start`, and at each accepted change | every command exits 2 with `the saga config changed since saga start: the user accepts it in the window`, and writes an accept request |
 
@@ -437,7 +437,7 @@ round_cap = 3
 - The pin over the config covers the merged settings and every pinned script by its bytes, so a change to either file that changes a pinned setting or script needs the user's Accept while `config_approval` is on, and is recorded at once while it is off, as Features states, the saga keeping which way it last recorded; `hooks.build`, `round_cap`, `features`, `kinds`, `sidebar` and `sound` stay outside every pin as before, `config_approval` deciding only whether the pin asks; `saga status --inputs` lists both config files, each whether or not it exists, so the window watches each.
 - After its `state:` line, `saga start` prints one `config: <path>` line per config file it read, the global file first, and one `found: <path>` line per saga or chapter file read from the global folder, so the run shows where its settings came from.
 - The window's saved tabs sit beside the global file in `tabs.toml`, as Window states, so `config.toml` holds only settings.
-- saga writes into the project only: `saga init` writes the project's `.saga/config.toml` and its library copies, and never writes the global file.
+- saga writes into the project only: `saga init` writes only the project's `.saga/config.toml`, and never writes the global file.
 
 ## Usage
 
@@ -471,22 +471,19 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
   - a held saga: `hint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key`;
   - a saga a command leaves complete, in output that is not only `complete`: `hint: the saga is complete; saga list shows every started saga and saga drop <name> clears a finished one`;
   - a refusal, exit 2: after the reason, `hint: run saga status to see every started saga and its steps`;
-  - `init`: `hint: saga start <name> begins one of the sagas in sagas/`; `drop`: `hint: saga current prints the active step's goal and next step`; `add` and `move`: `hint: saga status shows the new order and numbers`; `label`: that hint; `resolve`: the hint block of the step it leaves; `accept`: `hint: accept is the user's sign-off: show the user the change, and the window's Accept records it`.
+  - `init`: `hint: get chapters and sagas from the saga-library repository into ~/.config/saga/ or the project, then saga start <name>`; `drop`: `hint: saga current prints the active step's goal and next step`; `add` and `move`: `hint: saga status shows the new order and numbers`; `label`: that hint; `resolve`: the hint block of the step it leaves; `accept`: `hint: accept is the user's sign-off: show the user the change, and the window's Accept records it`.
 - Whenever more than one saga is started, each `saga advance`, `saga resolve` and `saga accept` a `hint:` line names reads `--saga <name>` after the command, as the `next:` line's do, naming the saga of the block it ends.
 
 ### `saga init`
 
-- `saga init` writes the library built into `saga` under the current directory, creating each folder when it is missing: the chapters `commit`, `improve`, `review`, `tdd` and `tweak` into `chapters/`, the saga `onboarding` into `sagas/`, and the default rubric `rubric` into `scores/`, and the project owns and edits the copies from then on; every other saga a project runs, the project writes itself.
-- The `onboarding` saga ends by including `improve`, which scores the run with `saga stats`, lists in `.saga/improve.md` each friction the scores show by the step it happened at, writes each change it proposes as an edited copy under `.saga/improved/`, has the reviewer check each answers a listed friction, and waits on the user to adopt them; `scores/rubric.toml` holds the `[[efficiency]]` and `[[verbosity]]` labels, each a `value`, `description` and `score` from 1.0 down to 0.2, that a review of a run's scores judges by, a project editing it to its own standards.
-- Beside the chapters, `saga init` copies two scripts into `scripts/`, each made executable for its owner, group and others to read and run, `0755`: `scripts/review`, this repository's reviewer script, which `hooks.review` names as `sh scripts/review`, and `scripts/check`, a starting check taking `lint`, `test` or `cov` as the chapters run it, each printing `scripts/check <name> is not set up: edit scripts/check` on standard error and exiting 2 until the project fills it in, and any other argument printing `usage: scripts/check lint|test|cov` and exiting 2.
-- `saga init` never overwrites: a file already at `chapters/<name>.toml`, `sagas/<name>.toml`, `scores/<name>.toml`, `scripts/review` or `scripts/check` is left as it is, whatever it holds and whatever its mode, so running it again, or after editing a copy, changes nothing the project wrote.
-- `saga init` prints one line per library file, the chapters in name order, then the sagas, the scores and the scripts, each in name order, `wrote <path>` for each it wrote and `kept <path>` for each already there, as `wrote scripts/check`, and exits 0; it needs no started saga and touches no state.
-- After the library, `saga init` asks for the agent review command when the merged config names none: it prints `agent review command (the reviewer saga advance runs on a review step, such as sh scripts/review, which prints its progress for the window):` and reads one line from standard input.
+- `saga init` writes no chapters, sagas, scores or scripts, and `saga` embeds none: the chapters, sagas and scripts come from the saga-library repository.
+- `scripts/check` goes into each project and is filled in there, since chapters run `scripts/check lint`, `test` and `cov` from the project folder; `scripts/review` goes beside the config that names it, in the project for a `hooks.review` set in `.saga/config.toml`, or in `~/.config/saga/scripts/` for one set in the global config.
+- `saga init` asks for the agent review command when the merged config names none: it prints `agent review command (the reviewer saga advance runs on a review step, a project or global script such as the saga-library repository's scripts/review):` and reads one line from standard input.
   - A non-empty answer is written as `hooks.review` in the `[saga]` table of the project's `.saga/config.toml`, created when missing, keeping every other key the file holds, and `saga init` prints `wrote .saga/config.toml`.
   - An empty answer, or standard input at its end, as when an agent runs `saga init` with nothing piped in, writes nothing and prints `hint: set saga.hooks.review in .saga/config.toml or the global config before saga advance reaches a review`.
   - When the merged config's `hooks.review` holds a command with anything but whitespace, or a list `saga advance` accepts, `saga init` asks nothing and prints `kept the saga config`; one holding only whitespace counts as unset, is asked for, and is replaced by a non-empty answer.
-  - A config file that `saga advance` would refuse as unreadable exits 2 with the same `cannot read <path>: <reason>` after the library is written, changing nothing in it.
-- `saga init` given any argument exits 2 with the usage, and a folder or file it cannot create or write exits 2 naming the path, keeping every file it wrote before the failure.
+  - A config file that `saga advance` would refuse as unreadable exits 2 with the same `cannot read <path>: <reason>`, changing nothing in it.
+- `saga init` given any argument exits 2 with the usage, and a `.saga/config.toml` it cannot create or write exits 2 naming the path.
 
 ### `saga start`
 
@@ -763,7 +760,7 @@ Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `
 
 To have an agent see a saga through:
 
-1. Run `saga init` to copy the library into `chapters/` and `sagas/`, then start `onboarding` or write a saga of your own from the chapters it copied.
+1. Copy the chapters and sagas you want from the saga-library repository into the project or `~/.config/saga/`, `scripts/check` into the project, filled in for it, and `scripts/review` into the project, then run `saga init` and answer `sh scripts/review` to set the reviewer; to set it once for every project, copy `scripts/review` into `~/.config/saga/scripts/` and set `hooks.review = "sh scripts/review"` in the global config instead.
 2. Run `saga start <saga>`, and once the plan is settled press Begin in the window.
 3. Set the harness to keep the agent working while `saga status` exits 1, and to stop it at 0, complete, or 3, held steps waiting on the user, never waiting for 0 alone, which a held step never reaches without the user; in Claude Code the hooks below do this in place of a goal.
 4. The agent works the step `saga current` prints, runs `saga advance`, and repeats.
@@ -1134,7 +1131,6 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 - `crates/saga/tests/cli.rs`: The CLI tests, each running the built binary in its own temporary project.
 - `crates/saga_window/tests/window.rs`: The window tests that need no display, and `saga window`'s.
 - `rustfmt.toml`: The format settings, 240-column lines and two-space indents.
-- `library/`: The small library `saga init` copies, and nothing else reads: `library/chapters/` holds the primitive chapters `commit`, `review`, `tdd` and `tweak` and the `improve` chapter, `library/scores/` holds the default `rubric`, and `library/sagas/` holds `onboarding`, started once `saga init` has written `saga.hooks.review`, since a reviewer named after `start` changes the pinned config and waits on the user's Accept, which writes the project's `scripts/check`, then has the user describe a first piece of work and writes it as a saga from the copied chapters, each reviewed, then ends by including `improve` to score its own run; `crates/saga/build.rs` embeds this folder alone.
 - `.saga/`: The running saga's state, its lock, and its working files, kept out of git.
 
 ## Testing instructions

@@ -9,10 +9,10 @@ Saga exists so an agent works the loop unattended, and a handed-off command stop
 Run each command from the project's root, the folder holding `.saga/` and any `sagas/` or `chapters/` of its own
 Saga resolves saga names, includes and its state from the working directory, so another folder reads another project or none
 
-Start a project's library with `saga init`, then `saga start <saga>`
-`init` copies the library's chapters into `chapters/` and its sagas into `sagas/`, never overwriting a file already there
+Copy chapters and sagas from the saga-library repository into the project or `~/.config/saga/`, run `saga init` to set the reviewer, then `saga start <saga>`
+`init` writes only the reviewer into `.saga/config.toml`, copying no chapter, saga or script
 
-Set `agent_review` in the `[saga]` table of the global `~/.config/saga/config.toml`, or of the project's `.saga/config.toml`, to `sh scripts/review`, copying `scripts/review` from saga's own repository to `~/.config/saga/scripts/review` for the global file or to the project's own `scripts/review` for `.saga/config.toml`, and copying it again whenever saga's changes, before `saga start`
+Set `hooks.review` in the `[saga]` table of the global `~/.config/saga/config.toml`, or of the project's `.saga/config.toml`, to `sh scripts/review`, copying `scripts/review` from the saga-library repository to `~/.config/saga/scripts/review` for the global file or to the project's own `scripts/review` for `.saga/config.toml`, and copying it again whenever saga-library's changes, before `saga start`
 The script keeps one session per saga and prints the reviewer's messages, which saga streams into the window's sidebar, so a reviewer command that prints nothing leaves the sidebar empty, and with `config_approval` on a later change to the config stops `saga advance` and `saga issues` until the user accepts it
 
 Add work as one labelled chapter naming it, then the library chapter carrying its method, as `saga add --after 4 '{ label = "Search", goal = "Write search into README.md as the contract", check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" } }'`, its review with `saga add --after 5 '{ goal = "Review the search contract with one reviewer, back and forth, until it comes back clean", check = { kind = "agent" } }'`, then `saga add --after 6 '{ saga = "tdd" }'`

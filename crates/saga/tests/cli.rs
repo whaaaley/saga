@@ -6276,76 +6276,50 @@ mod other_tools {
 
 mod init {
   use super::*;
-  use std::os::unix::fs::PermissionsExt;
 
-  // The library file `<folder>/<name>.toml` as the repository's `library/` holds it.
-  fn library_file(path: &str) -> String {
-    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library").join(path)).unwrap()
-  }
-
-  // A file of saga's own workflows, which `saga init` never copies.
-  fn own_file(path: &str) -> String {
-    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap()
-  }
-
-  // Every library file's path, the chapters in name order, then the sagas, then the scores.
-  fn library_paths() -> Vec<String> {
-    let mut paths = Vec::new();
-    for folder in ["chapters", "sagas", "scores", "scripts"] {
-      let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library").join(folder))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| folder == "scripts" || name.ends_with(".toml"))
-        .collect();
-      names.sort();
-      paths.extend(names.into_iter().map(|name| format!("{}/{}", folder, name)));
-    }
-    paths
-  }
-
-  #[test]
-  fn init_copies_only_the_onboarding_saga_the_primitive_chapters_and_the_rubric() {
-    let project = Project::new();
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    let chapters = ["chapters/commit.toml", "chapters/improve.toml", "chapters/review.toml", "chapters/tdd.toml", "chapters/tweak.toml"];
-    assert_eq!(library_paths(), [&chapters[..], &["sagas/onboarding.toml", "scores/rubric.toml", "scripts/check", "scripts/review"]].concat());
-    assert!(!project.root.join("chapters/feature.toml").exists(), "{}", run.text);
-    assert!(!project.root.join("sagas/release.toml").exists(), "{}", run.text);
-  }
-
-  #[test]
-  fn init_writes_every_chapter_then_every_saga_into_missing_folders_in_name_order() {
-    let project = Project::new();
-    fs::remove_file(project.root.join("scripts/review")).unwrap();
-    fs::remove_dir_all(project.root.join("sagas")).unwrap();
-
-    let run = project.saga(&["init"]);
-
-    let wrote: String = library_paths().iter().map(|path| format!("wrote {}\n", path)).collect();
-    let expected = format!(
-      "{}kept the saga config\n\nhint: saga start <name> begins one of the sagas in sagas/\nskill: read saga's SKILL.md before acting on this output\n",
-      wrote
-    );
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(run.text, expected);
-  }
-
-  const PROMPT: &str = "agent review command (the reviewer saga advance runs on a review step, such as sh scripts/review, which prints its progress for the window): ";
+  const PROMPT: &str = "agent review command (the reviewer saga advance runs on a review step, a project or global script such as the saga-library repository's scripts/review): ";
   const UNSET_HINT: &str = "hint: set saga.hooks.review in .saga/config.toml or the global config before saga advance reaches a review";
 
-  // Runs `saga init` with `answer` on standard input.
   fn init_answering(project: &Project, answer: &str) -> Run {
     let mut child = project.command(&["init"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    // An init that refuses before reading its answer closes the pipe first, which is that test's outcome, not a failure.
     let _ = child.stdin.take().unwrap().write_all(answer.as_bytes());
     Run::from(child.wait_with_output().unwrap())
   }
 
   fn local_config(project: &Project) -> toml::Table {
     toml::from_str(&project.read(".saga/config.toml")).unwrap()
+  }
+
+  #[test]
+  fn init_writes_no_chapter_saga_score_or_script() {
+    let project = Project::new();
+    for folder in ["chapters", "sagas", "scores"] {
+      let _ = fs::remove_dir_all(project.root.join(folder));
+    }
+    let _ = fs::remove_file(project.root.join("scripts/check"));
+
+    let run = project.saga(&["init"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    for path in ["chapters", "sagas", "scores", "scripts/check"] {
+      assert!(!project.root.join(path).exists(), "{}: {}", path, run.text);
+    }
+    assert!(!run.text.contains("wrote chapters/") && !run.text.contains("kept chapters/"), "{}", run.text);
+  }
+
+  #[test]
+  fn init_exits_2_naming_a_config_it_cannot_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new();
+    fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
+    let folder = project.root.join(".saga");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let run = init_answering(&project, "codex exec -\n");
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("cannot write .saga/config.toml"), "{}", run.text);
   }
 
   #[test]
@@ -6432,7 +6406,7 @@ mod init {
   }
 
   #[test]
-  fn an_unreadable_config_exits_2_after_the_library_and_changes_nothing() {
+  fn an_unreadable_config_exits_2_and_changes_nothing() {
     let project = Project::new();
     project.write(".saga/config.toml", "[saga\n");
 
@@ -6440,227 +6414,7 @@ mod init {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("cannot read "), "{}", run.text);
-    assert!(project.root.join("chapters/tdd.toml").exists());
     assert_eq!(project.read(".saga/config.toml"), "[saga\n");
-  }
-
-  #[test]
-  fn onboarding_ends_with_the_improve_chapter() {
-    let onboarding: toml::Table = library_file("sagas/onboarding.toml").parse().unwrap();
-
-    let steps = onboarding["step"].as_array().unwrap();
-
-    assert_eq!(steps.last().and_then(|step| step.get("saga")).and_then(toml::Value::as_str), Some("improve"));
-  }
-
-  #[test]
-  fn the_rubric_scores_each_dimension_from_1_down_to_0_2() {
-    let rubric: toml::Table = library_file("scores/rubric.toml").parse().unwrap();
-
-    let scores = |dimension: &str| -> Vec<f64> { rubric[dimension].as_array().unwrap().iter().map(|label| label["score"].as_float().unwrap()).collect() };
-
-    assert_eq!((scores("efficiency"), scores("verbosity")), (vec![1.0, 0.8, 0.4, 0.2], vec![1.0, 0.8, 0.4, 0.2]));
-  }
-
-  #[test]
-  fn every_library_saga_starts() {
-    let sagas: Vec<String> = library_paths().iter().filter_map(|path| path.strip_prefix("sagas/")?.strip_suffix(".toml").map(String::from)).collect();
-    for name in &sagas {
-      let name = name.as_str();
-      let project = Project::new();
-      project.saga(&["init"]);
-
-      let run = project.saga(&["start", name]);
-
-      assert_eq!(run.code, 0, "{}: {}", name, run.text);
-    }
-  }
-
-  #[test]
-  fn the_canon_rules_gate_passes_only_on_a_fresh_file_holding_text() {
-    let project = Project::new();
-    project.write("chapters/canon-rules.toml", &own_file("chapters/canon-rules.toml"));
-    project.write(".saga/decisions.md", "none\n");
-    project.write("sagas/rules.toml", "version = 1\nname = \"Rules\"\n\n[[step]]\nsaga = \"canon-rules\"\n");
-    project.saga(&["start", "rules"]);
-    std::thread::sleep(std::time::Duration::from_millis(20));
-
-    let stale = project.saga(&["advance"]);
-    project.write(".saga/decisions.md", "");
-    let empty = project.saga(&["advance"]);
-    project.write(".saga/decisions.md", "none\n");
-    let fresh = project.saga(&["advance"]);
-
-    assert!(stale.text.contains("not yet"), "{}", stale.text);
-    assert!(empty.text.contains("not yet"), "{}", empty.text);
-    assert_eq!(fresh.code, 0, "{}", fresh.text);
-    assert!(!fresh.text.contains("not yet"), "{}", fresh.text);
-  }
-
-  #[test]
-  fn each_composed_chapter_starts_with_the_canon_rules_check() {
-    for name in ["feature", "bugfix", "ui-feature", "ui-tweak"] {
-      let text = own_file(&format!("chapters/{}.toml", name));
-      let first = text.find("[[step]]").map(|at| &text[at..]).unwrap_or("");
-
-      assert!(first.starts_with("[[step]]\nsaga = \"canon-rules\""), "{}: {}", name, first);
-    }
-  }
-
-  #[test]
-  fn init_writes_each_file_as_the_library_holds_it() {
-    let project = Project::new();
-    fs::remove_file(project.root.join("scripts/review")).unwrap();
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    for path in library_paths() {
-      assert_eq!(project.read(&path), library_file(&path), "{}", path);
-    }
-  }
-
-  #[test]
-  fn init_copies_this_repository_s_reviewer_script_as_scripts_review() {
-    let project = Project::new();
-    fs::remove_file(project.root.join("scripts/review")).unwrap();
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(project.read("scripts/review"), own_file("scripts/review"));
-  }
-
-  #[test]
-  fn init_keeps_the_project_s_own_reviewer_script() {
-    let project = Project::new();
-    let before = project.read("scripts/review");
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("kept scripts/review\n"), "{}", run.text);
-    assert_eq!(project.read("scripts/review"), before);
-  }
-
-  #[test]
-  fn init_makes_each_script_it_copies_executable() {
-    let project = Project::new();
-    fs::remove_file(project.root.join("scripts/review")).unwrap();
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    for path in ["scripts/check", "scripts/review"] {
-      let mode = fs::metadata(project.root.join(path)).unwrap().permissions().mode() & 0o777;
-      assert_eq!(mode, 0o755, "{}", path);
-    }
-  }
-
-  #[test]
-  fn init_keeps_a_script_already_there_with_its_text_and_mode() {
-    let project = Project::new();
-    fs::remove_file(project.root.join("scripts/review")).unwrap();
-    project.write("scripts/check", "edited by the project");
-    fs::set_permissions(project.root.join("scripts/check"), fs::Permissions::from_mode(0o600)).unwrap();
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("kept scripts/check\n"), "{}", run.text);
-    assert!(run.text.contains("wrote scripts/review\n"), "{}", run.text);
-    assert_eq!(project.read("scripts/check"), "edited by the project");
-    assert_eq!(fs::metadata(project.root.join("scripts/check")).unwrap().permissions().mode() & 0o777, 0o600);
-  }
-
-  #[test]
-  fn the_starting_check_refuses_each_check_until_the_project_fills_it_in() {
-    let project = Project::new();
-    assert_eq!(project.saga(&["init"]).code, 0);
-
-    for name in ["lint", "test", "cov"] {
-      let run = Command::new(project.root.join("scripts/check")).arg(name).current_dir(&project.root).output().unwrap();
-
-      assert_eq!(run.status.code(), Some(2), "{}", name);
-      assert_eq!(String::from_utf8_lossy(&run.stderr), format!("scripts/check {} is not set up: edit scripts/check\n", name));
-      assert!(run.stdout.is_empty(), "{}", name);
-    }
-  }
-
-  #[test]
-  fn the_starting_check_given_another_argument_prints_its_usage() {
-    let project = Project::new();
-    assert_eq!(project.saga(&["init"]).code, 0);
-
-    for args in [&[][..], &["build"][..], &["lint", "test"][..]] {
-      let run = Command::new(project.root.join("scripts/check")).args(args).current_dir(&project.root).output().unwrap();
-
-      assert_eq!(run.status.code(), Some(2), "{:?}", args);
-      assert_eq!(String::from_utf8_lossy(&run.stderr), "usage: scripts/check lint|test|cov\n", "{:?}", args);
-    }
-  }
-
-  #[test]
-  fn init_failing_on_a_later_file_keeps_the_ones_it_wrote_before() {
-    let project = Project::new();
-    fs::create_dir_all(project.root.join("scores")).unwrap();
-    fs::set_permissions(project.root.join("scores"), fs::Permissions::from_mode(0o555)).unwrap();
-
-    let run = project.saga(&["init"]);
-
-    fs::set_permissions(project.root.join("scores"), fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(run.code, 2);
-    assert!(run.text.contains("scores/rubric.toml"), "{}", run.text);
-    assert_eq!(project.read("chapters/commit.toml"), library_file("chapters/commit.toml"));
-  }
-
-  #[test]
-  fn init_keeps_a_dangling_link_where_a_chapter_goes() {
-    let project = Project::new();
-    fs::create_dir_all(project.root.join("chapters")).unwrap();
-    std::os::unix::fs::symlink(project.root.join("missing/tweak.toml"), project.root.join("chapters/tweak.toml")).unwrap();
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("kept chapters/tweak.toml\n"), "{}", run.text);
-    assert!(!project.root.join("missing").exists());
-  }
-
-  #[test]
-  fn init_keeps_a_chapter_already_there_untouched() {
-    let project = Project::new();
-    project.write("chapters/tdd.toml", "edited by the project");
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("kept chapters/tdd.toml\n"), "{}", run.text);
-    assert_eq!(project.read("chapters/tdd.toml"), "edited by the project");
-  }
-
-  #[test]
-  fn init_keeps_a_rubric_already_there_untouched() {
-    let project = Project::new();
-    project.write("scores/rubric.toml", "edited by the project");
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("kept scores/rubric.toml\n"), "{}", run.text);
-    assert_eq!(project.read("scores/rubric.toml"), "edited by the project");
-  }
-
-  #[test]
-  fn init_keeps_a_saga_already_there_untouched() {
-    let project = Project::new();
-    project.write("sagas/onboarding.toml", "edited by the project");
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("kept sagas/onboarding.toml\n"), "{}", run.text);
-    assert_eq!(project.read("sagas/onboarding.toml"), "edited by the project");
   }
 
   #[test]
@@ -6694,18 +6448,6 @@ mod init {
     assert_eq!(run.code, 2);
     assert!(run.text.contains("usage"), "{}", run.text);
     assert_eq!(project.read(".saga/state.toml"), "not a state");
-  }
-
-  #[test]
-  fn init_exits_2_naming_a_path_it_cannot_write() {
-    let project = Project::new();
-    fs::remove_dir_all(project.root.join("sagas")).unwrap();
-    project.write("sagas", "a file where the folder goes");
-
-    let run = project.saga(&["init"]);
-
-    assert_eq!(run.code, 2);
-    assert!(run.text.contains("sagas"), "{}", run.text);
   }
 }
 
@@ -8761,7 +8503,12 @@ mod hints {
 
     let run = project.saga(&["init"]);
 
-    assert_eq!(block(&run.text), format!("hint: saga start <name> begins one of the sagas in sagas/\n{}", SKILL), "{}", run.text);
+    assert_eq!(
+      block(&run.text),
+      format!("hint: get chapters and sagas from the saga-library repository into ~/.config/saga/ or the project, then saga start <name>\n{}", SKILL),
+      "{}",
+      run.text
+    );
   }
 
   #[test]
@@ -9466,7 +9213,7 @@ mod gates {
     }
 
     #[test]
-    fn a_check_cannot_copy_the_library() {
+    fn a_check_cannot_run_init() {
       let saga = env!("CARGO_BIN_EXE_saga");
       let run = format!("'{}' init 2> err.txt; echo $? > code.txt", saga);
       let project = started("one", &one_step(&format!("{{ gate = \"command_succeed\", run = \"{}\" }}", run.replace('"', "\\\""))));
@@ -9475,7 +9222,6 @@ mod gates {
 
       assert_eq!(project.read("code.txt").trim(), "2");
       assert!(project.read("err.txt").contains("a check cannot change a saga"), "{}", project.read("err.txt"));
-      assert!(!project.root.join("sagas/tdd.toml").exists());
     }
 
     #[test]
