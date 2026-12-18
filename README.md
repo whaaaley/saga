@@ -199,8 +199,10 @@ A hook is a named point at which saga runs one project command from the saga con
 [saga.hooks]
 review = "sh scripts/review"
 build = "sh scripts/build --conversation <id>"
-issues = "sh scripts/issues"
+issues = "sh scripts/issues.sh"
 ```
+
+Set in the global `~/.config/saga/config.toml`, `issues` runs `~/.config/saga/scripts/issues.sh`, one script for every project, since a pinned command reads its script from the folder of the config that set it.
 
 - saga defines each hook's point, its input and its output: `review` reads the brief on standard input and answers with its verdict line, `build` reads its brief and answers with its edits to the working tree, and `issues` reads nothing and prints one issue per line.
 - A check's `run` is not a hook: saga runs it as a step's check and judges it by its exit status and, when the step sets `output`, its standard output.

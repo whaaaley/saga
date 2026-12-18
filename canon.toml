@@ -987,7 +987,7 @@ Modeled on canon's rule that the root holds only its allowed files.
 
 [[rule]]
 title = "scripts holds only saga's own scripts"
-paths = ["scripts/**", "!scripts/dev/**", "!scripts/build", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/ci/create-release.sh", "!scripts/issues", "!scripts/review", "!scripts/screens"]
+paths = ["scripts/**", "!scripts/dev/**", "!scripts/build", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/ci/create-release.sh", "!scripts/review", "!scripts/screens"]
 kind = "file"
 forbidden = true
 why = """
