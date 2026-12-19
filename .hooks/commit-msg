@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+v="$HOME/work/tooling/validate-commit"
+unset INIT_CWD
+exec deno run --frozen --allow-read --allow-env=INIT_CWD --config "$v/deno.json" "$v/src/main.ts" --file "$1"

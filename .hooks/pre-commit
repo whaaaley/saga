@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+if ! out=$(parity check 2>&1); then
+  printf '%s\n' "$out" >&2
+  echo "pre-commit: parity check failed; settle each difference before committing" >&2
+  exit 1
+fi
+if ! out=$(nice -n 19 scripts/check lint 2>&1); then
+  printf '%s\n' "$out" >&2
+  echo "pre-commit: format, type or lint check failed" >&2
+  exit 1
+fi

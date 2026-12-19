@@ -975,7 +975,7 @@ Modeled on canon's rule that the root holds only its allowed folders.
 
 [[rule]]
 title = "Root holds only saga's allowed files"
-paths = ["*", "!.gitignore", "!AGENTS.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!results-size.svg", "!rustfmt.toml", "!tools.config.json"]
+paths = ["*", "!.gitignore", "!AGENTS.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!results-size.svg", "!parity.toml", "!parity.answers.toml", "!rustfmt.toml", "!tools.config.json"]
 kind = "file"
 forbidden = true
 why = """
