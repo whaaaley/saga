@@ -25,7 +25,9 @@ count() {
 
 own=$(count . "$code")
 [ "$own" -gt 0 ] || { echo "loc: no lines of code in $code" >&2; exit 1; }
-printf '%s|%s\n' "$(basename "$PWD")" "$own" >"$scratch/rows"
+# Named by the repository it was cloned from, so a clone in another folder draws the same chart, or by the folder when it has no origin.
+name=$(basename -s .git "$(git remote get-url origin 2>/dev/null || pwd)")
+printf '%s|%s\n' "$name" "$own" >"$scratch/rows"
 read -ra compared <<<"$others"
 for other in ${compared[@]+"${compared[@]}"}; do
   read -r name files repository tag <<<"${other//|/ }"
