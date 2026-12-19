@@ -268,7 +268,7 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     save_cursor(&cursor_path, cursor);
     let names = names(None)?;
     let done = |name: &String| stopped(name, &Stop::Complete);
-    if first && !names.is_empty() && names.iter().all(done) {
+    if first && !acted && !names.is_empty() && names.iter().all(done) {
       return Ok(0);
     }
     first = false;

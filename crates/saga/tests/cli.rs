@@ -15314,6 +15314,22 @@ mod the_press_stream {
   }
 
   #[test]
+  fn an_acted_press_completing_the_last_saga_before_the_first_look_is_reported() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n");
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    let sign_off = project.request("sign-off", "");
+    stop(waiting(project.spawn(&["go", "--session", "s1"])));
+
+    assert_eq!(project.decide(&sign_off, "accept").code, 0);
+    press(&project, &format!("1\tsaga\t{}\tsign-off\tSign it\taccept\tacted", sign_off.id));
+    let run = project.saga(&["go", "--session", "s1"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("the user pressed accept on the sign-off request of saga: Sign it"), "{}", run.text);
+  }
+
+  #[test]
   fn a_sign_off_accepted_into_a_step_the_agent_acts_on_wakes_the_wait_with_that_step() {
     let project = Project::new();
     let (sign_off, child) = held_with_wait(&project);
