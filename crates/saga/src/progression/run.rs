@@ -1,6 +1,8 @@
 use crate::progression::next::{Decision, Ready, Stop};
 
-pub(crate) const NOTHING_TO_RETRY: &str = "the failed check was answered before the retry took the lock; run saga current";
+pub(crate) fn nothing_to_retry(step: Option<usize>) -> String {
+  format!("step {} has no failed check to retry", step.map_or(1, |step| step + 1))
+}
 
 pub(crate) trait Driver {
   fn decide(&mut self) -> anyhow::Result<Decision>;
@@ -17,7 +19,8 @@ pub(crate) fn run(driver: &mut impl Driver, mut retrying: Option<usize>) -> anyh
         retrying = None;
         passes.extend(driver.act(Ready::Check)?);
       }
-      _ if retrying.is_some() => return Err(anyhow::Error::msg(NOTHING_TO_RETRY)),
+      Decision::Stop(Stop::Waiting) => return Ok((passes, Stop::Waiting)),
+      _ if retrying.is_some() => return Err(anyhow::Error::msg(nothing_to_retry(driver.step()))),
       Decision::Stop(stop) => return Ok((passes, stop)),
       Decision::InFlight => driver.wait(),
       Decision::Ready(ready) => passes.extend(driver.act(ready)?),
@@ -105,7 +108,7 @@ mod tests {
   fn a_retry_whose_failure_was_answered_meanwhile_acts_on_nothing() {
     let mut driver = Scripted::new(vec![Decision::Ready(Ready::Review)]);
 
-    assert_eq!(run(&mut driver, Some(1)).unwrap_err().to_string(), NOTHING_TO_RETRY);
+    assert_eq!(run(&mut driver, Some(1)).unwrap_err().to_string(), "step 2 has no failed check to retry");
     assert!(driver.acts.is_empty());
   }
 
@@ -113,12 +116,19 @@ mod tests {
   fn a_retry_of_a_step_no_longer_failing_acts_on_nothing() {
     let mut driver = Scripted::new(vec![failed()]);
 
-    assert_eq!(run(&mut driver, Some(2)).unwrap_err().to_string(), NOTHING_TO_RETRY);
+    assert_eq!(run(&mut driver, Some(2)).unwrap_err().to_string(), "step 2 has no failed check to retry");
     assert!(driver.acts.is_empty());
   }
 
   #[test]
   fn a_driver_error_ends_the_run() {
     assert!(run(&mut Scripted::new(vec![]), None).is_err());
+  }
+
+  #[test]
+  fn a_retry_of_a_saga_waiting_for_begin_stops_on_the_wait() {
+    let mut driver = Scripted::new(vec![Decision::Stop(Stop::Waiting)]);
+
+    assert_eq!(run(&mut driver, Some(1)).unwrap().1, Stop::Waiting);
   }
 }

@@ -517,7 +517,7 @@ Every command exits 0 on success, 1 from `status` while a saga is in progress, 2
 ### `saga retry`
 
 - `saga retry [--saga <name>]` answers a check or build that failed: it runs that step's or fix's check again at once, its builder first when the builder is on, and on a pass goes on as a run does, in the agent's terminal, to the next stop, printing what `saga go` prints; on a failure it counts one and stops with the stop message, exit 2.
-- `saga retry` on a step whose last check did not fail exits 2 with `step <n> has no failed check to retry`.
+- `saga retry` on a step whose last check did not fail exits 2 with `step <n> has no failed check to retry`, decided by the run under saga's lock, so a press answering the failure first leaves nothing to retry.
 
 
 ### Holds and rounds

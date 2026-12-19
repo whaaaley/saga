@@ -8,7 +8,7 @@ use crate::gates::{attempt, build, check, keys, outcome, process, review};
 use crate::output::message::{self, Message, Reason, StopBlock};
 use crate::output::{print, warn};
 use crate::progression::machine;
-use crate::progression::machine::{Decision, Progression, Stop};
+use crate::progression::machine::Stop;
 use crate::progression::run;
 use crate::progression::session;
 use crate::progression::types::{Gate, State};
@@ -39,14 +39,20 @@ pub(crate) fn go(chosen: Option<String>) -> Outcome {
   if names.is_empty() {
     return Err(anyhow::Error::msg(crate::output::texts::NO_SAGA));
   }
-  let waiting = |name: &String| stopped(name, &Stop::Waiting);
-  if let Some(name) = names.iter().find(|name| waiting(name)).filter(|_| chose || names.iter().all(waiting)) {
-    return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
+  let mut waiting = None;
+  let mut reported = 0;
+  for name in &names {
+    let ran = drive(name, None)?;
+    if ran.1 == Stop::Waiting {
+      waiting = waiting.or(Some(name));
+      continue;
+    }
+    print!("{}", if reported > 0 { "\n" } else { "" });
+    reported += 1;
+    code = code.max(report(name, &ran)?);
   }
-  let names: Vec<String> = names.into_iter().filter(|name| !waiting(name)).collect();
-  for (index, name) in names.iter().enumerate() {
-    print!("{}", if index > 0 { "\n" } else { "" });
-    code = code.max(report(name, &drive(name, None)?)?);
+  if let Some(name) = waiting.filter(|_| chose || reported == 0) {
+    return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
   }
   Ok(code)
 }
@@ -54,11 +60,11 @@ pub(crate) fn go(chosen: Option<String>) -> Outcome {
 pub(crate) fn retry(chosen: Option<String>) -> Outcome {
   let name = shape::pick(chosen)?.ok_or_else(|| anyhow::Error::msg("no saga is in progress"))?;
   let (saga, state) = store::load(&name)?;
-  outcome::refuse_waiting(&name, &state)?;
-  if state.failed().is_none() || state.complete() {
-    return Err(anyhow::anyhow!("step {} has no failed check to retry", state.at(&saga) + 1));
+  let ran = drive(&name, Some(state.at(&saga)))?;
+  if ran.1 == Stop::Waiting {
+    return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
   }
-  report(&name, &drive(&name, Some(state.at(&saga)))?)
+  report(&name, &ran)
 }
 
 pub(crate) fn go_on(name: &str) -> Outcome {
@@ -74,10 +80,6 @@ fn names(chosen: Option<String>) -> anyhow::Result<Vec<String>> {
       names
     }
   })
-}
-
-fn stopped(name: &str, stop: &Stop) -> bool {
-  store::load(name).is_ok_and(|(saga, state)| Progression::new(&saga, state).decide() == Decision::Stop(stop.clone()))
 }
 
 type Ran = (Vec<String>, Stop, Saga, State);
@@ -263,11 +265,6 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     }
     save_cursor(&cursor_path, cursor);
     let names = names(None)?;
-    let complete: Vec<bool> = names.iter().map(|name| stopped(name, &Stop::Complete)).collect();
-    if session::exits_at_first_look(first, &presses, &complete) {
-      return Ok(0);
-    }
-    first = false;
     let mut woke = false;
     let mut blocks = Vec::new();
     for name in &names {
@@ -279,6 +276,11 @@ pub(crate) fn go_session(session: &str) -> Outcome {
         break;
       }
     }
+    let ran: Vec<(&[String], &Stop)> = blocks.iter().map(|(_, ran)| (ran.0.as_slice(), &ran.1)).collect();
+    if session::exits_at_first_look(first, &presses, names.len(), &ran) {
+      return Ok(0);
+    }
+    first = false;
     if session::wakes(woke, &presses) {
       if let Some(press) = presses.take() {
         message::print(&Message::Woke(press));
