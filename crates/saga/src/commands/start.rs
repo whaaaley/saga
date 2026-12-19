@@ -15,7 +15,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) fn start(argument: &str, force: bool) -> Outcome {
+pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outcome {
   let path = include::resolve_saga(argument)?;
   let name = include::stem(&path);
   if name.chars().any(|letter| letter.is_whitespace()) {
@@ -74,6 +74,10 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
     history::record(&[format!("Saga restarted: {}", name)]);
   }
   store::write_state(&name, &fresh)?;
+  crate::state::owners::clear(&name);
+  if let Some(session) = session {
+    crate::state::owners::set(&name, session)?;
+  }
   let project = std::env::current_dir().map_err(anyhow::Error::from)?;
   let mut found = include::tried_inputs();
   found.dedup();

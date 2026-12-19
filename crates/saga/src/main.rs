@@ -97,11 +97,12 @@ mod progression {
 mod state {
   pub(crate) mod agents;
   pub(crate) mod history;
+  pub(crate) mod owners;
   pub(crate) mod runners;
   pub(crate) mod store;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | go [--saga <name>] | go --session <id> | retry [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | verify-run | issues | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] [--session <id>] <saga> | current [--saga <name>] | current --session <id> | claim --session <id> <name> | go [--saga <name>] | go --session <id> | retry [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | verify-run | issues | window [<project>...]";
 
 type Outcome = anyhow::Result<i32>;
 
@@ -177,8 +178,12 @@ fn run(words: Vec<&str>) -> Outcome {
 
 fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
   match words {
-    ["start", "--force", saga] if bare => start::start(saga, true),
-    ["start", saga] if bare => start::start(saga, false),
+    ["start", "--force", saga] if bare => start::start(saga, true, None),
+    ["start", saga] if bare => start::start(saga, false, None),
+    ["start", "--force", "--session", session, saga] if bare => start::start(saga, true, Some(state::owners::checked(session)?)),
+    ["start", "--session", session, saga] if bare => start::start(saga, false, Some(state::owners::checked(session)?)),
+    ["current", "--session", session] if bare => current::current_for(state::owners::checked(session)?),
+    ["claim", "--session", session, name] if bare => current::claim(state::owners::checked(session)?, name),
     ["decide", id, answer, "--key", key] if bare => decide::decide(id, answer, key),
     ["current"] => current::current(chosen),
     ["go"] => go::go(chosen),

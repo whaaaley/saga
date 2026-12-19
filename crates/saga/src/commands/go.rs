@@ -13,7 +13,7 @@ use crate::progression::run;
 use crate::progression::session;
 use crate::progression::types::{Gate, State};
 use crate::state::agents::Log;
-use crate::state::{history, runners, store};
+use crate::state::{history, owners, runners, store};
 use crate::trust::pin;
 use crate::trust::request;
 use crate::trust::sign::NO_STATE_FOLDER;
@@ -85,7 +85,29 @@ fn names(chosen: Option<String>) -> anyhow::Result<Vec<String>> {
 type Ran = (Vec<String>, Stop, Saga, State);
 
 fn drive(name: &str, retrying: Option<usize>) -> anyhow::Result<Ran> {
-  let mut live = Live::new(&Real, name);
+  drive_as(&Real(None), name, retrying)
+}
+
+fn drive_owned(name: &str, session: &str) -> anyhow::Result<Option<Ran>> {
+  owners::unclaimed(drive_as(&Real(Some(String::from(session))), name, None))
+}
+
+fn claim_unowned(session: &str) -> anyhow::Result<Vec<String>> {
+  let _lock = store::lock()?;
+  let mut mine = Vec::new();
+  for name in names(None)? {
+    if owners::owner(&name).is_none() {
+      owners::set(&name, session)?;
+    }
+    if owners::drives(&name, session) {
+      mine.push(name);
+    }
+  }
+  Ok(mine)
+}
+
+fn drive_as(gates: &Real, name: &str, retrying: Option<usize>) -> anyhow::Result<Ran> {
+  let mut live = Live::new(gates, name);
   let mut passes = Vec::new();
   let mut stopped = None;
   for step in run::Run::new(&mut live, retrying) {
@@ -100,7 +122,7 @@ fn drive(name: &str, retrying: Option<usize>) -> anyhow::Result<Ran> {
   Ok((passes, stop, saga, state))
 }
 
-struct Real;
+struct Real(Option<String>);
 
 impl Gates for Real {
   type Guard = fs::File;
@@ -110,6 +132,7 @@ impl Gates for Real {
   }
 
   fn load(&self, name: &str) -> anyhow::Result<(Saga, State)> {
+    owners::guard(self.0.as_ref().and_then(|_| owners::owner(name)).as_deref(), self.0.as_deref())?;
     store::load(name)
   }
 
@@ -273,25 +296,27 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     }
     for record in stream.read_from(&mut cursor) {
       match record {
-        Ok(press) => presses.read(press),
+        Ok(press) => presses.read_if(press, |saga| owners::drives(saga, session)),
         Err(line) => warn::warn(format!("skipped a press stream line without seven fields: {}", line)),
       }
     }
     save_cursor(&cursor_path, cursor);
-    let names = names(None)?;
-    let mut woke = false;
+    let names = claim_unowned(session)?;
     let mut blocks = Vec::new();
     for name in &names {
-      let ran = drive(name, None)?;
+      let Some(ran) = drive_owned(name, session)? else { continue };
       let agent = ran.1.agent();
-      woke |= session::woke(&ran.0, &ran.1);
       blocks.push((name.clone(), ran));
       if agent {
         break;
       }
     }
+    let deciding = store::lock()?;
+    presses.forget_unless(|saga| owners::drives(saga, session));
+    blocks.retain(|(name, _)| owners::drives(name, session));
+    let woke = blocks.iter().any(|(_, ran)| session::woke(&ran.0, &ran.1));
     let ran: Vec<(&[String], &Stop)> = blocks.iter().map(|(_, ran)| (ran.0.as_slice(), &ran.1)).collect();
-    if session::exits_at_first_look(first, &presses, names.len(), &ran) {
+    if session::exits_at_first_look(first, &presses, names.len(), !store::started()?.is_empty(), &ran) {
       return Ok(0);
     }
     first = false;
@@ -308,6 +333,7 @@ pub(crate) fn go_session(session: &str) -> Outcome {
       }
       return Ok(2);
     }
+    drop(deciding);
     presses.take();
     let Some(left) = deadline.checked_duration_since(Instant::now()) else { return Ok(0) };
     message::print(&Message::Sleeping);

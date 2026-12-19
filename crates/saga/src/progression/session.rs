@@ -8,6 +8,19 @@ pub(crate) struct Presses {
 }
 
 impl Presses {
+  pub(crate) fn read_if(&mut self, press: Press, drives: impl Fn(&str) -> bool) {
+    if press.saga().is_none_or(drives) {
+      self.read(press);
+    }
+  }
+
+  pub(crate) fn forget_unless(&mut self, drives: impl Fn(&str) -> bool) {
+    if self.kept.as_ref().and_then(Press::saga).is_some_and(|saga| !drives(saga)) {
+      self.kept = None;
+      self.acted = false;
+    }
+  }
+
   pub(crate) fn read(&mut self, press: Press) {
     if press.acted() || !self.acted {
       self.acted |= press.acted();
@@ -25,9 +38,9 @@ impl Presses {
   }
 }
 
-pub(crate) fn exits_at_first_look(first: bool, presses: &Presses, started: usize, ran: &[(&[String], &Stop)]) -> bool {
+pub(crate) fn exits_at_first_look(first: bool, presses: &Presses, started: usize, elsewhere: bool, ran: &[(&[String], &Stop)]) -> bool {
   let complete = ran.len() == started && ran.iter().all(|(passes, stop)| passes.is_empty() && **stop == Stop::Complete);
-  first && !presses.acted() && started > 0 && complete
+  first && !presses.acted() && (started > 0 || elsewhere) && complete
 }
 
 pub(crate) fn woke(passes: &[String], stop: &Stop) -> bool {
@@ -87,6 +100,33 @@ mod tests {
   }
 
   #[test]
+  fn a_press_on_a_saga_the_driver_does_not_drive_is_read_past() {
+    let mut presses = Presses::default();
+    presses.read_if(press("acted", "plan: step 1. Sign it"), |saga| saga != "plan");
+    assert!(!presses.acted());
+    presses.read_if(press("acted", "mine: step 1. Sign it"), |saga| saga != "plan");
+    assert!(presses.acted());
+  }
+
+  #[test]
+  fn a_kept_press_on_a_saga_claimed_away_since_wakes_nothing() {
+    let mut presses = Presses::default();
+    presses.read_if(press("acted", "plan: step 1. Sign it"), |_| true);
+
+    presses.forget_unless(|saga| saga != "plan");
+
+    assert!(!presses.acted());
+    assert!(presses.take().is_none());
+  }
+
+  #[test]
+  fn a_press_naming_no_saga_is_read_by_every_driver() {
+    let mut presses = Presses::default();
+    presses.read_if(press("acted", "Sign it"), |_| false);
+    assert!(presses.acted());
+  }
+
+  #[test]
   fn a_stop_already_reported_to_the_session_does_not_wake_it_again() {
     let stop = Stop::Complete;
     let now = fingerprint([("work", &[][..], &stop)].into_iter());
@@ -134,29 +174,30 @@ mod tests {
 
   #[test]
   fn the_first_look_exits_when_every_saga_is_complete_and_no_press_acted() {
-    assert!(exits_at_first_look(true, &read(&[("stale", "First")]), 2, &[(NONE, &Stop::Complete), (NONE, &Stop::Complete)]));
+    assert!(exits_at_first_look(true, &read(&[("stale", "First")]), 2, false, &[(NONE, &Stop::Complete), (NONE, &Stop::Complete)]));
   }
 
   #[test]
   fn an_acted_press_outranks_the_first_look_exit() {
-    assert!(!exits_at_first_look(true, &read(&[("acted", "First")]), 1, &[(NONE, &Stop::Complete)]));
+    assert!(!exits_at_first_look(true, &read(&[("acted", "First")]), 1, false, &[(NONE, &Stop::Complete)]));
   }
 
   #[test]
   fn the_first_look_stays_while_a_saga_is_not_complete_or_none_is_started() {
     let none = Presses::default();
 
-    assert!(!exits_at_first_look(true, &none, 2, &[(NONE, &Stop::Complete), (NONE, &Stop::User)]));
-    assert!(!exits_at_first_look(true, &none, 2, &[(NONE, &Stop::Complete)]));
-    assert!(!exits_at_first_look(true, &none, 0, &[]));
-    assert!(!exits_at_first_look(false, &none, 1, &[(NONE, &Stop::Complete)]));
+    assert!(!exits_at_first_look(true, &none, 2, false, &[(NONE, &Stop::Complete), (NONE, &Stop::User)]));
+    assert!(!exits_at_first_look(true, &none, 2, false, &[(NONE, &Stop::Complete)]));
+    assert!(!exits_at_first_look(true, &none, 0, false, &[]));
+    assert!(exits_at_first_look(true, &none, 0, true, &[]));
+    assert!(!exits_at_first_look(false, &none, 1, false, &[(NONE, &Stop::Complete)]));
   }
 
   #[test]
   fn a_saga_completed_by_its_own_run_at_the_first_look_does_not_exit_it() {
     let passes = [String::from("passed step 1")];
 
-    assert!(!exits_at_first_look(true, &Presses::default(), 1, &[(&passes, &Stop::Complete)]));
+    assert!(!exits_at_first_look(true, &Presses::default(), 1, false, &[(&passes, &Stop::Complete)]));
   }
 
   #[test]

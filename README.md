@@ -752,6 +752,21 @@ Every command exits 0 on success, 1 from `status` while a saga is in progress, 2
 - A tag is never moved or reused, so a rerun of a released commit takes the next patch.
 - The release job hands its tag to the archive job, which checks out that tag, builds `saga` and `saga-window`, and uploads `saga-linux-x86_64.tar.gz` to the release, so a binary and its release never name different tags.
 
+### Session-owned sagas
+
+A started saga may belong to one agent session, so a session's hooks drive and wake it on its own sagas alone; ownership routes work between sessions and is no security, so it carries no lease, key or takeover.
+
+- Each saga's owner is the one line `owners/<saga>` in saga's state folder for the project, holding a session id, outside every pin as `waits/` is; a saga without one is unowned, and starting or dropping a saga removes it.
+- `saga start --session <id> <saga>` starts the saga owned by `<id>`; without `--session` it starts unowned.
+- `saga go --session <id>` first claims every unowned started saga for `<id>`, then drives the sagas `<id>` owns, skipping every saga another session owns and printing nothing about it.
+- The runner checks ownership where it decides each gate: under the store lock that decides and issues the next gate, it reads the saga's owner, and when another session now owns it, issues nothing and the driver skips the saga, so a claim stops the former owner before its next gate while a gate it already issued runs to its end.
+- A press wakes `saga go --session <id>` only when it acted on a saga that driver drives, its own or an unowned one, the saga read from the press by `Press::saga` in `saga_format::stream`: `restore <saga> run <id>` for a restore, and a title opening `<saga>: ` for every other saga request; a press on another session's saga is read past without waking, and a saga press naming no saga wakes every driver.
+- `saga current --session <id>` prints the blocks bare `current` prints for the sagas `<id>` owns and the unowned ones, then one line `owned by <owner>: <name>` per saga another session owns, sorted by name, followed by `next: saga claim --session <id> <name> to take it` when any is listed, naming the saga when only one is.
+- An owned saga changes hands only by `saga claim --session <id> <name>`, which takes the store lock, writes `<id>` as `<name>`'s owner by rename whatever owned it, prints `claimed <name> for <id>` and exits 0, so two claims never interleave; no started saga `<name>` exits 2 with `no saga named <name> is started`.
+- A resumed session with a new id takes its sagas back with `saga claim`, as its `saga current --session` names them.
+- `--session` on `start`, `current` and `claim` takes letters, digits and dashes, any other id exiting 2 with `--session takes an id of letters, digits and dashes`, as on `go`.
+- `saga list`, `saga status` and the window show every saga whoever owns it, since ownership filters only what a session drives and wakes on.
+
 ### `saga verify-run`
 
 - `saga verify-run` checks the run it is called from was started by saga, as the agent builder gate section states, needing no `--saga`, since it matches the token against every started saga in the project.
@@ -997,7 +1012,7 @@ Two hooks in the project's `.claude/settings.json` keep a Claude Code agent on i
 {
   "hooks": {
     "SessionStart": [{
-      "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga status > /dev/null 2>&1; [ $? -ne 1 ] || saga current" }]
+      "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; s=$(jq -r .session_id); saga status > /dev/null 2>&1; r=$?; [ $r -eq 1 ] || [ $r -eq 3 ] || exit 0; saga current --session \"$s\"" }]
     }],
     "Stop": [{
       "hooks": [{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga go --session \"$(jq -r .session_id)\" >&2" }]
@@ -1006,7 +1021,7 @@ Two hooks in the project's `.claude/settings.json` keep a Claude Code agent on i
 }
 ```
 
-- `SessionStart` runs on startup, resume, and after compaction, and puts the active step and its `next:` line back into the agent's context.
+- `SessionStart` runs on startup, resume, and after compaction, and puts the active step of each saga the session owns, or that no session owns, and its `next:` line back into the agent's context, naming any saga another session owns, so a resumed session under a new id sees which to claim.
 - `Stop` runs in the background with `asyncRewake`, so the agent's stop always goes through: `saga go --session` exits 2 on a stop the agent answers or an acted press, which Claude Code turns into a message that wakes the same session with it; `--session` keeps one driver per session however many times the session stops, and its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
 - An agent started in a folder above the project, such as a workspace holding several, finds the project from the session's working directory instead of `$CLAUDE_PROJECT_DIR`; this `Stop` entry in the workspace's `.claude/settings.json` walks up to the nearest folder holding `.saga/state` from the folder the session has worked in most, read from the `cwd` lines of its transcript, so a session that stops once inside another project's repository does not drive that project, and does nothing outside one:
 
@@ -1017,7 +1032,7 @@ Two hooks in the project's `.claude/settings.json` keep a Claude Code agent on i
 - The `SessionStart` hook finds the project the same way, the shared lookup ending in `cd "$d"` before its command; a new session's transcript holds no `cwd` line yet, so it falls back to the folder the session started in and stays silent above the project:
 
 ```json
-{ "type": "command", "command": "input=$(cat); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga status > /dev/null 2>&1; [ $? -ne 1 ] || saga current" }
+{ "type": "command", "command": "input=$(cat); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; s=$(printf %s \"$input\" | jq -r .session_id); cd \"$d\" && saga status > /dev/null 2>&1; r=$?; [ $r -eq 1 ] || [ $r -eq 3 ] || exit 0; saga current --session \"$s\"" }
 ```
 
 ## What it does

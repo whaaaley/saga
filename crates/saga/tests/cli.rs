@@ -15704,6 +15704,25 @@ mod the_press_stream {
   }
 
   #[test]
+  fn a_press_on_a_saga_wakes_its_owner_and_leaves_another_session_waiting() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", SIGNED);
+    project.write("sagas/mine.toml", &SIGNED.replace("name = \"Plan\"", "name = \"Mine\""));
+    assert_eq!(project.saga(&["start", "--session", "s2", "plan"]).code, 0);
+    assert_eq!(project.saga(&["start", "--session", "s1", "mine"]).code, 0);
+    let sign_off = project.request("sign-off", "plan");
+    let other = waiting(project.spawn(&["go", "--session", "s1"]));
+    let owner = waiting(project.spawn(&["go", "--session", "s2"]));
+
+    press(&project, &format!("1\tsaga\t{}\tsign-off\tplan: step 1. Sign it\treject\tacted", sign_off.id));
+
+    assert!(still_waiting(other));
+    let woke = finished(owner);
+    assert_eq!(woke.code, 2, "{}", woke.text);
+    assert!(woke.text.contains("the user pressed reject on the sign-off request of saga: plan: step 1. Sign it"), "{}", woke.text);
+  }
+
+  #[test]
   fn an_acted_press_completing_the_last_saga_before_the_first_look_is_reported() {
     let project = Project::new();
     project.write("sagas/plan.toml", "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n");
@@ -15948,15 +15967,20 @@ mod the_press_stream {
   }
 
   #[test]
-  fn waits_for_two_sessions_both_wake_on_a_new_step() {
+  fn of_two_waiting_sessions_only_the_owner_wakes_on_a_new_step() {
     let project = Project::new();
-    let (sign_off, first) = held_with_wait(&project);
+    project.write("sagas/mine.toml", &SIGNED.replace("name = \"Plan\"", "name = \"Mine\""));
+    assert_eq!(project.saga(&["start", "--session", "s2", "mine"]).code, 0);
+    project.write("sagas/plan.toml", SIGNED);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    let sign_off = project.request("sign-off", "plan");
+    let first = waiting(project.spawn(&["go", "--session", "s1"]));
     let second = waiting(project.spawn(&["go", "--session", "s2"]));
 
     project.decide(&sign_off, "accept");
 
     assert_eq!(finished(first).code, 2);
-    assert_eq!(finished(second).code, 2);
+    assert!(still_waiting(second));
   }
 
   #[test]
@@ -18623,5 +18647,168 @@ mod longship {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("stopped at step 1 of 1"), "{}", run.text);
     assert!(run.text.contains("saga retry --saga b"), "{}", run.text);
+  }
+}
+
+mod session_owned {
+  use super::*;
+
+  const WRITE: &str = "version = 1\nname = \"Run\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
+
+  fn written(name: &str) -> Project {
+    let project = Project::new();
+    project.write(&format!("sagas/{}.toml", name), WRITE);
+    project
+  }
+
+  #[test]
+  fn another_sessions_saga_is_named_with_how_to_claim_it() {
+    let project = written("run");
+    assert_eq!(project.saga(&["start", "--session", "a", "run"]).code, 0);
+
+    let current = project.saga(&["current", "--session", "b"]);
+
+    assert_eq!(current.code, 0, "{}", current.text);
+    assert!(current.text.contains("owned by a: run"), "{}", current.text);
+    assert!(current.text.contains("next: saga claim --session b run to take it"), "{}", current.text);
+    assert!(!current.text.contains("Write it"), "{}", current.text);
+  }
+
+  #[test]
+  fn a_sessions_own_saga_prints_its_step() {
+    let project = written("run");
+    project.saga(&["start", "--session", "a", "run"]);
+
+    let current = project.saga(&["current", "--session", "a"]);
+
+    assert!(current.text.contains("Write it"), "{}", current.text);
+    assert!(!current.text.contains("owned by"), "{}", current.text);
+  }
+
+  #[test]
+  fn an_unowned_saga_prints_for_any_session() {
+    let project = written("run");
+    project.saga(&["start", "run"]);
+
+    let current = project.saga(&["current", "--session", "b"]);
+
+    assert!(current.text.contains("Write it"), "{}", current.text);
+  }
+
+  #[test]
+  fn a_claim_moves_a_saga_to_the_claiming_session() {
+    let project = written("run");
+    project.saga(&["start", "--session", "a", "run"]);
+
+    let claimed = project.saga(&["claim", "--session", "b", "run"]);
+
+    assert_eq!(claimed.code, 0, "{}", claimed.text);
+    assert!(claimed.text.contains("claimed run for b"), "{}", claimed.text);
+    assert!(project.saga(&["current", "--session", "b"]).text.contains("Write it"));
+    assert!(project.saga(&["current", "--session", "a"]).text.contains("owned by b: run"));
+  }
+
+  #[test]
+  fn a_claim_of_no_started_saga_exits_2() {
+    let project = written("run");
+
+    let claimed = project.saga(&["claim", "--session", "b", "run"]);
+
+    assert_eq!(claimed.code, 2, "{}", claimed.text);
+    assert!(claimed.text.contains("no saga named run is started"), "{}", claimed.text);
+  }
+
+  #[test]
+  fn a_session_with_no_saga_started_exits_2() {
+    let project = written("run");
+
+    let current = project.saga(&["current", "--session", "b"]);
+
+    assert_eq!(current.code, 2, "{}", current.text);
+  }
+
+  #[test]
+  fn several_sagas_of_other_sessions_name_the_claim_by_placeholder() {
+    let project = written("run");
+    project.write("sagas/two.toml", WRITE);
+    project.saga(&["start", "--session", "a", "run"]);
+    project.saga(&["start", "--session", "c", "two"]);
+
+    let current = project.saga(&["current", "--session", "b"]);
+
+    assert!(current.text.contains("owned by a: run\nowned by c: two\nnext: saga claim --session b <name> to take it"), "{}", current.text);
+  }
+
+  #[test]
+  fn a_forced_start_with_a_session_owns_the_saga() {
+    let project = written("run");
+    project.saga(&["start", "--session", "a", "run"]);
+
+    assert_eq!(project.saga(&["start", "--force", "--session", "c", "run"]).code, 0);
+
+    assert!(project.saga(&["current", "--session", "b"]).text.contains("owned by c: run"));
+  }
+
+  #[test]
+  fn a_session_id_of_other_characters_exits_2() {
+    let project = written("run");
+
+    for args in [vec!["start", "--session", "a b", "run"], vec!["current", "--session", "a/b"], vec!["claim", "--session", "", "run"]] {
+      let run = project.saga(&args);
+      assert_eq!(run.code, 2, "{:?} {}", args, run.text);
+      assert!(run.text.contains("--session takes an id of letters, digits and dashes"), "{:?} {}", args, run.text);
+    }
+  }
+
+  #[test]
+  fn a_driver_claims_an_unowned_saga() {
+    let project = written("run");
+    project.saga(&["start", "run"]);
+
+    let driven = project.saga(&["go", "--session", "a"]);
+
+    assert_eq!(driven.code, 2, "{}", driven.text);
+    assert!(project.saga(&["current", "--session", "b"]).text.contains("owned by a: run"));
+  }
+
+  #[test]
+  fn a_driver_skips_another_sessions_saga() {
+    let project = written("run");
+    project.write("sagas/mine.toml", &WRITE.replace("name = \"Run\"", "name = \"Mine\""));
+    project.saga(&["start", "--session", "a", "run"]);
+    project.saga(&["start", "mine"]);
+
+    let driven = project.saga(&["go", "--session", "b"]);
+
+    assert_eq!(driven.code, 2, "{}", driven.text);
+    assert!(!driven.text.contains("Run:"), "{}", driven.text);
+  }
+
+  #[test]
+  fn a_driver_with_only_another_sessions_saga_exits_0_at_once() {
+    let project = written("run");
+    project.saga(&["start", "--session", "a", "run"]);
+
+    let mut child = project.spawn(&["go", "--session", "b"]);
+    let exited = (0..100).find_map(|_| {
+      std::thread::sleep(std::time::Duration::from_millis(50));
+      child.try_wait().unwrap()
+    });
+    if exited.is_none() {
+      child.kill().unwrap();
+      child.wait().unwrap();
+    }
+
+    assert_eq!(exited.and_then(|status| status.code()), Some(0));
+  }
+
+  #[test]
+  fn starting_again_unowned_drops_the_owner() {
+    let project = written("run");
+    project.saga(&["start", "--session", "a", "run"]);
+
+    project.saga(&["start", "--force", "run"]);
+
+    assert!(project.saga(&["current", "--session", "b"]).text.contains("Write it"));
   }
 }

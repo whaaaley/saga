@@ -17,6 +17,16 @@ pub struct Press {
 }
 
 impl Press {
+  pub fn saga(&self) -> Option<&str> {
+    if self.tool != "saga" {
+      return None;
+    }
+    if self.kind == "restore" {
+      return self.title.strip_prefix("restore ")?.split(' ').next().filter(|name| !name.is_empty());
+    }
+    self.title.split_once(": ").map(|(name, _)| name).filter(|name| !name.is_empty() && !name.contains(' '))
+  }
+
   pub fn new(millis: u128, [tool, id, kind, title, answer, outcome]: [&str; 6]) -> Press {
     let owned = |field: &str| field.chars().map(|character| if matches!(character, '\t' | '\r' | '\n') { ' ' } else { character }).collect();
     Press {
@@ -103,6 +113,28 @@ mod tests {
     let folder = std::env::temp_dir().join(format!("saga-stream-{}-{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&folder);
     folder
+  }
+
+  fn titled(kind: &str, title: &str) -> Press {
+    Press::new(1, ["saga", "ab12", kind, title, "accept", "acted"])
+  }
+
+  #[test]
+  fn a_saga_press_names_its_saga_by_its_title() {
+    for kind in ["sign-off", "accept", "drop", "drop-chapter", "begin"] {
+      assert_eq!(titled(kind, "work: step 250. Run it").saga(), Some("work"), "{}", kind);
+    }
+  }
+
+  #[test]
+  fn a_restore_press_names_its_saga() {
+    assert_eq!(titled("restore", "restore work run 7").saga(), Some("work"));
+  }
+
+  #[test]
+  fn a_press_naming_no_saga_names_none() {
+    assert_eq!(titled("sign-off", "no colon here").saga(), None);
+    assert_eq!(Press::new(1, ["other", "p-1", "accept", "work: x", "accept", "acted"]).saga(), None);
   }
 
   #[test]
