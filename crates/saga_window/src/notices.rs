@@ -595,7 +595,7 @@ mod tests {
 
   #[test]
   fn a_features_read_saying_sound_off_mutes_the_project() {
-    assert!(muted_after(false, &fixtures::exited(0, "auto_advance off\nbuilder on\nsidebar on\nsound off\n")));
+    assert!(muted_after(false, &fixtures::exited(0, "builder on\nsidebar on\nsound off\n")));
   }
 
   #[test]
