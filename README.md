@@ -366,7 +366,7 @@ saga writes no agent settings, so the user installs these in each agent harness,
 
 ## Background
 
-saga is a Rust CLI in `crates/saga/`, with an optional window, `saga-window`, in `crates/saga_window/`, two crates of one Cargo workspace whose `ARCHITECTURE.md` says how they fit.
+saga is a Rust CLI in `crates/saga/`, with an optional window, `saga-window`, in `crates/saga_window/`, two crates of one Cargo workspace whose `docs/architecture.md` says how they fit.
 It holds no code for any one agent harness: it keeps its own state, runs each check itself, and reports through its exit codes, so any harness that can wait on a command drives it.
 
 ### Prior art

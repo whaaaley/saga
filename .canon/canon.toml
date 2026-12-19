@@ -927,13 +927,13 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Shared helpers only once shared"
-paths = ["ARCHITECTURE.md"]
+paths = ["docs/architecture.md"]
 claims = [
   { op = "contains", value = "A pure function moves into a shared module only once more than one place calls it" },
 ]
 why = """
 A pure function moves into a shared helpers module only once more than one place calls it, and one with a single caller stays beside it, since a helper holding one caller's logic sends the reader elsewhere for nothing.
-Since the move to canon it is checked in ARCHITECTURE.md: contains `A pure function moves into a shared module only once more than one place calls it`.
+Since the move to canon it is checked in docs/architecture.md: contains `A pure function moves into a shared module only once more than one place calls it`.
 Decided by Dustin on 2026-12-03.
 """
 
@@ -975,7 +975,7 @@ Modeled on canon's rule that the root holds only its allowed folders.
 
 [[rule]]
 title = "Root holds only saga's allowed files"
-paths = ["*", "!.gitignore", "!AGENTS.md", "!ARCHITECTURE.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!rustfmt.toml", "!tools.config.json"]
+paths = ["*", "!.gitignore", "!AGENTS.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!rustfmt.toml", "!tools.config.json"]
 kind = "file"
 forbidden = true
 why = """
@@ -1796,7 +1796,7 @@ claims = [
 ]
 why = """
 A comment in the code tends to argue for why the code is the way it is, which goes stale and invites the next change to argue back instead of fixing it.
-The code says what it does, and a known limitation or workaround is written in README.md or ARCHITECTURE.md, where it is reviewed as documentation.
+The code says what it does, and a known limitation or workaround is written in README.md or docs/architecture.md, where it is reviewed as documentation.
 Rust is saga's language, so the ban covers its sources; scripts and tests keep their comments, since shell spells out little of its intent and a test's comment says what it sets up.
 A comment may hold only a URL to an upstream issue or pull request, ending in its number, as // https://github.com/zed-industries/zed/issues/..., and /// and //! doc comments stay, since rustdoc reads them.
 Modeled on canon's rule that Go code holds no comments but upstream URLs.
