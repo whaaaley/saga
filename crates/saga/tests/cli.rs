@@ -6180,10 +6180,11 @@ mod other_tools {
 
   // Every spawn the CLI makes, each written out whole: `sh` running the command the user wrote, the reviewer, builder,
   // issues or a check's `run`, and saga's own two executables, so any other program or argument no longer matches.
-  const SPAWNS: [&str; 3] = [
+  const SPAWNS: [&str; 4] = [
     "  let mut command = Command::new(\"sh\");\n  match start {\n    Start::Now => command.args([\"-c\", run]).stdin(Stdio::null()),\n    Start::Released => command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\"\").as_str(), \"sh\", run]).stdin(Stdio::piped()),\n    Start::ReleasedWithNoInput => command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\" < /dev/null\").as_str(), \"sh\", run]).stdin(Stdio::piped()),",
     "  let mut found = Vec::new();\n  if let Ok(executable) = std::env::current_exe() {\n    found.push(executable.with_file_name(\"saga-window\"));\n  }\n  found.push(PathBuf::from(\"saga-window\"));\n  for program in found {\n    if let Ok(status) = Command::new(program)",
     "    let Ok(program) = std::env::current_exe() else { return };\n    let _ = Command::new(program)",
+    "  let mut command = std::process::Command::new(std::env::current_exe().context(\"cannot find saga's own executable\")?);",
   ];
 
   // Whether every spawn in `text` is one of SPAWNS, reaching `Command` under no other name.
@@ -6194,7 +6195,7 @@ mod other_tools {
 
   #[test]
   fn a_spawn_of_a_program_saga_chose_is_found() {
-    let [sh, window, decide] = SPAWNS;
+    let [sh, window, decide, _] = SPAWNS;
     let mutated = [
       String::from("Command::new(\"curl\")"),
       String::from("let program = \"curl\";\nCommand::new(program)"),
@@ -8680,21 +8681,159 @@ mod gates {
       assert!(current.contains("complete"), "{}", current);
     }
 
-    #[test]
-    fn a_review_whose_waiter_died_is_rejected_as_interrupted_by_the_next_locking_command() {
-      let project = started("reviewed", REVIEWED);
-      project.write(".during", "touch reviewing; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done");
-      project.write(".answer", "approve");
+    fn printing_reviewer(answer: &str) -> Project {
+      let project = Project::new();
+      let script = [
+        "#!/bin/sh",
+        "id=$(sed -n 's/^unlock id: //p')",
+        "ps -o pgid= $$ | tr -d ' ' > group",
+        "touch reviewing",
+        "i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done",
+        answer,
+        "touch reviewed",
+      ]
+      .join("\n");
+      project.write("scripts/review", &script);
+      project.write("sagas/reviewed.toml", REVIEWED);
+      assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
+      project
+    }
+
+    fn wait_for_reviewer_gone(project: &Project) {
+      let group = project.read("group");
+      let live = || {
+        let listed = Command::new("ps").args(["-eo", "pgid=,stat="]).output().unwrap();
+        assert!(listed.status.success());
+        String::from_utf8_lossy(&listed.stdout).lines().any(|row| {
+          let mut fields = row.split_whitespace();
+          fields.next() == Some(group.trim()) && !fields.next().unwrap_or("Z").starts_with('Z')
+        })
+      };
+      assert!(wait_until(|| !live()));
+    }
+
+    fn kill_driver_mid_review(project: &Project) {
       let mut reviewing = project.spawn(&["go"]);
       assert!(wait_until(|| project.root.join("reviewing").exists()));
-
       reviewing.kill().unwrap();
       reviewing.wait().unwrap();
+    }
+
+    #[test]
+    fn a_review_whose_driver_died_stays_in_flight_while_its_reviewer_runs() {
+      let project = printing_reviewer("printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"");
+      kill_driver_mid_review(&project);
+
       let run = project.saga(&["label", "1", "Recovered"]);
       project.write("go", "");
 
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("a review of step 1 is running; wait for it to finish"), "{}", run.text);
+      assert!(!project.read(".saga/history/reviewed.log").contains("interrupted"));
+    }
+
+    #[test]
+    fn a_review_outlives_its_killed_driver_and_the_next_run_applies_its_printed_verdict() {
+      let project = printing_reviewer("printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"");
+      kill_driver_mid_review(&project);
+      project.write("go", "");
+      assert!(wait_until(|| project.root.join("reviewed").exists()));
+
+      let run = project.saga(&["go"]);
+
+      assert!(status_line(&project, 1).starts_with("  passed  1. Review it"), "{}\n{}", status_line(&project, 1), run.text);
+      assert!(!project.read(".saga/history/reviewed.log").contains("interrupted"));
+    }
+
+    #[test]
+    fn a_review_outlives_its_killed_driver_and_the_next_run_applies_its_unlock() {
+      let project = started("reviewed", REVIEWED);
+      project.write(".during", "touch reviewing; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done");
+      project.write(".answer", "reject\n1. too vague");
+      kill_driver_mid_review(&project);
+      project.write("go", "");
+      assert!(wait_until(|| project.root.join(".unlock-code").exists()));
+
+      let run = project.saga(&["go"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("1. too vague"), "{}", run.text);
+      assert!(!project.read(".saga/history/reviewed.log").contains("interrupted"));
+    }
+
+    #[test]
+    fn a_reviewer_gone_without_a_verdict_after_its_driver_died_is_rejected_as_interrupted() {
+      let project = printing_reviewer("echo thinking");
+      kill_driver_mid_review(&project);
+      project.write("go", "");
+      assert!(wait_until(|| project.root.join("reviewed").exists()));
+
+      wait_for_reviewer_gone(&project);
+      let run = project.saga(&["label", "1", "Recovered"]);
+
       assert_eq!(run.code, 0, "{}", run.text);
       assert!(status_line(&project, 1).starts_with("  active  1. Review it (round 2)"), "{}", status_line(&project, 1));
+      assert!(project.read(".saga/history/reviewed.log").contains("Review rejected on step 1: review interrupted"));
+    }
+
+    #[test]
+    fn the_review_timer_stops_a_reviewer_whose_driver_died_and_the_round_times_out() {
+      let project = printing_reviewer("echo thinking");
+      kill_driver_mid_review(&project);
+      let root = fs::canonicalize(&project.root).unwrap();
+      let output = project.state_home().join("saga").join(root.strip_prefix("/").unwrap()).join("reviewing/reviewed/0.out");
+      let group = project.read("group");
+      let listed = Command::new("ps").args(["-eo", "args="]).output().unwrap();
+      let started = String::from_utf8_lossy(&listed.stdout).lines().any(|args| args.contains("review-timer") && args.contains(output.to_str().unwrap()));
+
+      let stat = fs::read_to_string(format!("/proc/{}/stat", group.trim())).unwrap();
+      let start = stat.rsplit_once(')').unwrap().1.split_whitespace().nth(19).unwrap().to_string();
+      let wrong = project.saga(&["review-timer", output.to_str().unwrap(), "0", group.trim(), "1"]);
+      let unrecorded = !output.with_extension("timeout").exists();
+      let survived = !String::from_utf8_lossy(&Command::new("ps").args(["-eo", "pgid=,stat="]).output().unwrap().stdout)
+        .lines()
+        .all(|row| !row.split_whitespace().next().is_some_and(|pgid| pgid == group.trim()));
+
+      let timer = project.saga(&["review-timer", output.to_str().unwrap(), "0", group.trim(), &start]);
+      wait_for_reviewer_gone(&project);
+      let label = project.saga(&["label", "1", "Recovered"]);
+
+      assert!(started);
+      assert_eq!(wrong.code, 0, "{}", wrong.text);
+      assert!(survived);
+      assert!(unrecorded);
+      assert_eq!(timer.code, 0, "{}", timer.text);
+      assert_eq!(label.code, 0, "{}", label.text);
+      assert!(project.read(".saga/history/reviewed.log").contains("Review rejected on step 1: review timed out"));
+    }
+
+    #[test]
+    fn the_review_timer_refuses_arguments_it_cannot_read() {
+      let project = printing_reviewer("echo thinking");
+
+      let run = project.saga(&["review-timer", "out", "soon", "1", "1"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("review-timer takes an output file, a deadline, a process group and its leader's start time"), "{}", run.text);
+    }
+
+    #[test]
+    fn reading_a_saga_never_settles_a_review_whose_driver_died() {
+      let project = printing_reviewer("echo thinking");
+      kill_driver_mid_review(&project);
+      project.write("go", "");
+      assert!(wait_until(|| project.root.join("reviewed").exists()));
+      wait_for_reviewer_gone(&project);
+
+      project.saga(&["status"]);
+      project.saga(&["list"]);
+      let current = project.saga(&["current"]).text;
+      let unsettled = !project.read(".saga/history/reviewed.log").contains("interrupted");
+      let label = project.saga(&["label", "1", "Recovered"]);
+
+      assert!(current.contains("running: review"), "{}", current);
+      assert!(unsettled);
+      assert_eq!(label.code, 0, "{}", label.text);
       assert!(project.read(".saga/history/reviewed.log").contains("Review rejected on step 1: review interrupted"));
     }
 
@@ -9492,7 +9631,7 @@ mod gates {
     }
 
     #[test]
-    fn a_follow_up_reviewer_is_stopped_by_recovery_once_its_waiter_died() {
+    fn a_follow_up_reviewer_outlives_its_waiter_and_keeps_the_review_in_flight() {
       let project = started("reviewed", REVIEWED);
       let script = "if [ -e brief.txt ]; then cat > /dev/null; echo $$ > following; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; else cat > brief.txt; echo thinking; fi\n";
       project.write("scripts/slow", script);
@@ -9503,9 +9642,12 @@ mod gates {
 
       reviewing.kill().unwrap();
       reviewing.wait().unwrap();
-      project.saga(&["label", "1", "Recovered"]);
+      let label = project.saga(&["label", "1", "Recovered"]);
+      let alive = Command::new("kill").args(["-0", &following]).status().unwrap().success();
+      signal(following.parse().unwrap(), "KILL");
 
-      assert!(wait_until(|| !Command::new("kill").args(["-0", &following]).status().unwrap().success()));
+      assert_eq!(label.code, 2, "{}", label.text);
+      assert!(alive);
     }
 
     #[test]
@@ -16226,7 +16368,7 @@ mod several_reviewers {
   }
 
   #[test]
-  fn a_list_review_whose_waiter_died_stops_every_reviewer() {
+  fn a_list_review_whose_waiter_died_keeps_every_reviewer_running() {
     let project = Project::new();
     let scripts = ["1", "2"].map(|k| format!("echo $$ > .pid-{k}\ni=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done", k = k));
     reviewed_by(&project, TWO, &scripts);
@@ -16236,10 +16378,15 @@ mod several_reviewers {
 
     reviewing.kill().unwrap();
     reviewing.wait().unwrap();
-    project.saga(&["label", "1", "Recovered"]);
+    let label = project.saga(&["label", "1", "Recovered"]);
+    let running = alive("1") && alive("2");
+    for k in ["1", "2"] {
+      signal(project.read(&format!(".pid-{}", k)).trim().parse().unwrap(), "KILL");
+    }
 
-    assert!(wait_until(|| !alive("1") && !alive("2")));
-    assert!(project.read(".saga/history/reviewed.log").contains("Review rejected on step 1: review interrupted"));
+    assert_eq!(label.code, 2, "{}", label.text);
+    assert!(running);
+    assert!(!project.read(".saga/history/reviewed.log").contains("review interrupted"));
   }
 
   #[test]

@@ -117,6 +117,7 @@ fn main() {
   let is_read = matches!(words.as_slice(), ["window", ..] | ["list", ..] | ["status", ..]);
   let outcome = match words.as_slice() {
     ["window", ..] => window::window(args[1..].to_vec()),
+    ["review-timer", output, deadline, group, start] => gates::review::timer(output, deadline, group, start),
     ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(anyhow::Error::msg(IN_CHECK)),
     ["init"] => init::init(),
     ["init", ..] => Err(anyhow::Error::msg(USAGE)),
@@ -166,7 +167,7 @@ fn run(words: Vec<&str>) -> Outcome {
     decide::finish_decisions();
   }
   if !is_write && std::env::var_os("SAGA_CHECK").is_none() && Path::new(STATE_FOLDER).exists() {
-    let _ = store::lock();
+    let _ = store::lock_reading();
   }
   let outcome = route(&words, chosen, bare);
   if !deciding && std::env::var_os("SAGA_CHECK").is_none() {

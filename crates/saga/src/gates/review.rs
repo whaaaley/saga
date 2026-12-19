@@ -68,9 +68,10 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   };
   let placed = |k: usize| listed.then_some((k, reviewer_name(&written[k])));
   let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, placed(k), number, &goal, &ids[k], counted.clone())).collect();
+  let lease = take_driver_lease(&name)?;
   let mut launches = Vec::new();
   for k in 0..reviewers.len() {
-    launches.push(launch(&reviewers[k], &sessions[k], &tokens[k], &logs[k])?);
+    launches.push(launch(&reviewers[k], &sessions[k], &tokens[k], &logs[k], &output_path(&name, if listed { k } else { 0 })?)?);
   }
   let state = store::with_checkpoint(&name, state)?;
   let attempt_number = state.attempts + 1;
@@ -147,6 +148,7 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   if receipt.keyless || !published {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
+  drop(lease);
   Ok((told_after(&held, receipt.outcome), receipt.passed))
 }
 
@@ -227,7 +229,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
         log.end("no verdict");
         log = run_log(job.name, job.ballot.map(|k| (k, job.who)), job.number, job.goal, &job.id, job.counted.clone());
         let token = keys::fresh_id()?;
-        (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &token, &log)?;
+        (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &token, &log, &output_path(job.name, job.ballot.unwrap_or(0))?)?;
         let guard = store::lock()?;
         let now = store::read_state(job.name).ok().filter(|now| now.run == job.run);
         let runner = gates::process::identity(child.id());
@@ -790,7 +792,7 @@ const NO_ANSWER: &str = "the reviewer gave no answer";
 
 type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>, Vec<std::thread::JoinHandle<()>>);
 
-fn launch(reviewer: &str, session: &Path, token: &str, log: &Log) -> anyhow::Result<Launched> {
+fn launch(reviewer: &str, session: &Path, token: &str, log: &Log, output: &Path) -> anyhow::Result<Launched> {
   let expanded = placeholders::expand(reviewer, "review_dir", session);
   let mut command = crate::gates::spawn::command(
     &expanded,
@@ -798,22 +800,195 @@ fn launch(reviewer: &str, session: &Path, token: &str, log: &Log) -> anyhow::Res
     &[("SAGA_REVIEW_DIR", session.as_os_str()), ("SAGA_RUN_TOKEN", std::ffi::OsStr::new(token))],
     None,
   );
-  let spawned = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-  let mut child = spawned.with_context(|| format!("could not start the reviewer `{}`", reviewer))?;
+  let written = fs::OpenOptions::new().create(true).write(true).truncate(true).open(output);
+  let written = written.with_context(|| format!("cannot write {}", output.display()))?;
+  written.lock().with_context(|| format!("cannot lock {}", output.display()))?;
+  let errors_path = output.with_extension("err");
+  let errors = fs::OpenOptions::new().create(true).write(true).truncate(true).open(&errors_path);
+  let errors = errors.with_context(|| format!("cannot write {}", errors_path.display()))?;
+  let spawned = command.stdout(Stdio::from(written)).stderr(Stdio::from(errors)).spawn();
+  drop(command);
+  let child = spawned.with_context(|| format!("could not start the reviewer `{}`", reviewer))?;
+  start_timer(output, child.id())?;
+  let tail = |path: &Path| -> anyhow::Result<Tail> {
+    let file = fs::File::open(path).with_context(|| format!("cannot read {}", path.display()))?;
+    Ok(Tail { file, path: output.to_path_buf() })
+  };
   let gathered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
   let (ended, at_end) = std::sync::mpsc::channel::<()>();
-  let mut readers = Vec::new();
-  if let Some(errors) = child.stderr.take() {
-    readers.push(log.follow(errors, None));
-  }
-  if let Some(output) = child.stdout.take() {
-    let reader = log.follow(output, Some(std::sync::Arc::clone(&gathered)));
-    readers.push(std::thread::spawn(move || {
-      let _ = reader.join();
-      let _ = ended.send(());
-    }));
-  }
+  let mut readers = vec![log.follow(tail(&errors_path)?, None)];
+  let reader = log.follow(tail(output)?, Some(std::sync::Arc::clone(&gathered)));
+  readers.push(std::thread::spawn(move || {
+    let _ = reader.join();
+    let _ = ended.send(());
+  }));
   Ok((child, gathered, at_end, readers))
+}
+
+fn timeout_record(output: &Path) -> PathBuf {
+  output.with_extension("timeout")
+}
+
+fn start_timer(output: &Path, group: u32) -> anyhow::Result<()> {
+  let deadline = gates::process::now_millis() + REVIEW_TIMEOUT.as_millis() as u64;
+  let _ = fs::remove_file(timeout_record(output));
+  let mut command = std::process::Command::new(std::env::current_exe().context("cannot find saga's own executable")?);
+  let start = gates::process::start_time(group).context("cannot read the reviewer's start time")?;
+  command.arg("review-timer").arg(output).arg(deadline.to_string()).arg(group.to_string()).arg(start.to_string());
+  use std::os::unix::process::CommandExt;
+  command.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+  let mut timer = command.spawn().context("cannot start the review timer")?;
+  std::thread::spawn(move || timer.wait());
+  Ok(())
+}
+
+pub(crate) fn timer(output: &str, deadline: &str, group: &str, start: &str) -> anyhow::Result<i32> {
+  let output = Path::new(output);
+  let (Ok(deadline), Ok(group), Ok(start)) = (deadline.parse::<u64>(), group.parse::<u32>(), start.parse::<u64>()) else {
+    return Err(anyhow::Error::msg("review-timer takes an output file, a deadline, a process group and its leader's start time"));
+  };
+  loop {
+    if !lease_held(output) {
+      return Ok(0);
+    }
+    let now = gates::process::now_millis();
+    if now >= deadline {
+      if gates::process::start_time(group) != Some(start) {
+        return Ok(0);
+      }
+      let record = timeout_record(output);
+      let written = output.with_extension("timeout.partial");
+      fs::write(&written, deadline.to_string()).with_context(|| format!("cannot write {}", written.display()))?;
+      fs::File::open(&written).and_then(|file| file.sync_all()).with_context(|| format!("cannot write {}", written.display()))?;
+      fs::rename(&written, &record).with_context(|| format!("cannot write {}", record.display()))?;
+      let ours = lease_held(output) && gates::process::start_time(group) == Some(start);
+      return Ok(if ours { stop(group) } else { 0 });
+    }
+    std::thread::sleep(std::time::Duration::from_millis((deadline - now).min(1000)));
+  }
+}
+
+fn stop(group: u32) -> i32 {
+  gates::process::stop_group(group);
+  0
+}
+
+struct Tail {
+  file: fs::File,
+  path: PathBuf,
+}
+
+impl std::io::Read for Tail {
+  fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+      let count = self.file.read(buffer)?;
+      if count > 0 {
+        return Ok(count);
+      }
+      if !lease_held(&self.path) {
+        return self.file.read(buffer);
+      }
+      std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+  }
+}
+
+fn reviewing_folder(name: &str) -> anyhow::Result<PathBuf> {
+  let folder = request::project_state_folder()
+    .ok_or(String::from("no folder for the reviewer's output: set XDG_STATE_HOME or HOME"))
+    .map_err(anyhow::Error::msg)?;
+  create_folder(&folder.join("reviewing").join(name))
+}
+
+pub(crate) fn output_path(name: &str, k: usize) -> anyhow::Result<PathBuf> {
+  Ok(reviewing_folder(name)?.join(format!("{}.out", k)))
+}
+
+fn driver_lease(name: &str) -> anyhow::Result<PathBuf> {
+  Ok(reviewing_folder(name)?.join("driver.lease"))
+}
+
+pub(crate) fn lease_held(path: &Path) -> bool {
+  let Ok(file) = fs::File::open(path) else { return false };
+  matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+}
+
+fn take_driver_lease(name: &str) -> anyhow::Result<fs::File> {
+  take_lease(&driver_lease(name)?, name)
+}
+
+fn take_lease(path: &Path, name: &str) -> anyhow::Result<fs::File> {
+  let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).with_context(|| format!("cannot open {}", path.display()))?;
+  match file.try_lock() {
+    Ok(()) => Ok(file),
+    Err(_) => Err(anyhow::anyhow!("another run is reviewing {}", name)),
+  }
+}
+
+fn answer_by_hash(output: &str, hash: &str) -> Option<Answer> {
+  let last = output.lines().rev().find(|line| !line.trim().is_empty())?;
+  let parsed = serde_json::from_str::<serde_json::Value>(last.trim()).ok()?;
+  let id = parsed.get("id")?.as_str()?;
+  (keys::hash_key(id) == hash).then(|| printed_answer(output, id))
+}
+
+pub(crate) fn taken_over(name: &str, attempt: &Attempt) -> Option<Answer> {
+  if driver_lease(name).is_ok_and(|path| lease_held(&path)) {
+    return None;
+  }
+  let late = gates::process::now_millis() > attempt.started + (REVIEW_TIMEOUT + OUTPUT_GRACE).as_millis() as u64;
+  let reviewers: Vec<(String, Option<String>)> = match attempt.ballots.is_empty() {
+    true => vec![(attempt.hash.clone(), None)],
+    false => attempt.ballots.iter().map(|ballot| (ballot.hash.clone(), ballot.answer.clone())).collect(),
+  };
+  let paths: Vec<Option<PathBuf>> = (0..reviewers.len()).map(|k| output_path(name, k).ok()).collect();
+  let held = |k: usize| paths[k].as_deref().is_some_and(lease_held);
+  let printed = |k: usize| paths[k].as_deref().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
+  let timed_out = |k: usize| paths[k].as_deref().is_some_and(|path| timeout_record(path).exists());
+  account(reviewers, late, Probes { held, printed, timed_out })
+}
+
+struct Probes<H, P, T> {
+  held: H,
+  printed: P,
+  timed_out: T,
+}
+
+fn account<H: Fn(usize) -> bool, P: Fn(usize) -> String, T: Fn(usize) -> bool>(reviewers: Vec<(String, Option<String>)>, late: bool, probes: Probes<H, P, T>) -> Option<Answer> {
+  let single = reviewers.len() == 1;
+  let mut answers = Vec::new();
+  let mut heard = false;
+  for (k, (hash, recorded)) in reviewers.into_iter().enumerate() {
+    if let Some(vote) = recorded {
+      heard = true;
+      answers.push(decode_answer(&vote));
+      continue;
+    }
+    if (probes.timed_out)(k) {
+      heard = true;
+      answers.push(Answer::Reject(String::from("review timed out")));
+      continue;
+    }
+    if (probes.held)(k) {
+      if !late {
+        return None;
+      }
+      heard = true;
+      answers.push(Answer::Reject(String::from("review timed out")));
+      continue;
+    }
+    match answer_by_hash(&(probes.printed)(k), &hash) {
+      Some(answer) => {
+        heard = true;
+        answers.push(answer);
+      }
+      None => answers.push(Answer::Escalate(String::from(NO_ANSWER))),
+    }
+  }
+  if !heard {
+    return Some(Answer::Reject(String::from("review interrupted")));
+  }
+  Some(if single { answers.remove(0) } else { combine(&answers) })
 }
 
 fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
@@ -900,6 +1075,39 @@ fn unpinnable(command: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_lease_already_held_refuses_a_second_driver() {
+    let path = std::env::temp_dir().join(format!("saga-lease-{}", std::process::id()));
+    let first = take_lease(&path, "work").unwrap();
+
+    let second = take_lease(&path, "work").err().map(|error| error.to_string());
+
+    drop(first);
+    let _ = fs::remove_file(&path);
+    assert_eq!(second.as_deref(), Some("another run is reviewing work"));
+  }
+
+  #[test]
+  fn a_running_reviewer_keeps_the_round_in_flight_until_it_is_late() {
+    let reviewers = || vec![(String::from("a"), Some(encode_answer(&Answer::Approve))), (String::from("b"), None)];
+
+    let probes = |held: bool, timed_out: bool| Probes {
+      held: move |_| held,
+      printed: |_| String::new(),
+      timed_out: move |_| timed_out,
+    };
+
+    let early = account(reviewers(), false, probes(true, false));
+    let late = account(reviewers(), true, probes(true, false));
+    let recorded = account(reviewers(), false, probes(true, true));
+    let silent = account(reviewers(), false, probes(false, false));
+
+    assert!(early.is_none());
+    assert_eq!(late.map(kind).as_deref(), Some("reject 1. [2] review timed out"));
+    assert_eq!(recorded.map(kind).as_deref(), Some("reject 1. [2] review timed out"));
+    assert_eq!(silent.map(kind).as_deref(), Some("escalate [2] the reviewer gave no answer"));
+  }
 
   fn kind(answer: Answer) -> String {
     match answer {

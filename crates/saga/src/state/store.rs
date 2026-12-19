@@ -81,19 +81,27 @@ pub(crate) fn read_state(name: &str) -> anyhow::Result<State> {
 }
 
 pub(crate) fn lock() -> anyhow::Result<fs::File> {
+  lock_settling(true)
+}
+
+pub(crate) fn lock_reading() -> anyhow::Result<fs::File> {
+  lock_settling(false)
+}
+
+fn lock_settling(settle: bool) -> anyhow::Result<fs::File> {
   if !Path::new(STATE_FOLDER).exists() {
     return Err(anyhow::Error::msg(NO_SAGA));
   }
   let opened = fs::OpenOptions::new().create(true).truncate(false).write(true).open(LOCK_FILE);
   let file = opened.with_context(|| format!("cannot open {}", LOCK_FILE))?;
   file.lock().with_context(|| format!("cannot lock {}", LOCK_FILE))?;
-  outcome::maintain();
+  outcome::maintain(settle);
   Ok(file)
 }
 
 pub(crate) fn refresh_waiting(names: &[String]) {
   let waits = names.iter().any(|name| read_state(name).is_ok_and(|state| state.waiting));
-  if waits && let Err(problem) = lock() {
+  if waits && let Err(problem) = lock_reading() {
     warn::warn(format!("{:#}", problem));
   }
 }

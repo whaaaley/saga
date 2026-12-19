@@ -314,21 +314,28 @@ pub(crate) fn running_message(state: &State, attempt: &Attempt, of: &str) -> Str
 pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<State> {
   let mut state = stored;
   for attempt in machine::all_attempts(&state) {
-    if process::alive(&attempt.supervisor) {
-      continue;
-    }
-    let runners = attempt.runner.iter().chain(attempt.ballots.iter().filter_map(|ballot| ballot.runner.as_ref()));
-    for runner in runners.filter(|runner| process::alive(runner)) {
-      process::stop_group(runner.pid);
-    }
-    let reason = format!("{} interrupted", gate_word(attempt.gate));
-    settle_attempt(name, state, attempt, Answer::Reject(reason))?;
+    let answer = match attempt.gate {
+      Gate::Review => match review::taken_over(name, &attempt) {
+        Some(answer) => answer,
+        None => continue,
+      },
+      _ => {
+        if process::alive(&attempt.supervisor) {
+          continue;
+        }
+        for runner in attempt.runner.iter().filter(|runner| process::alive(runner)) {
+          process::stop_group(runner.pid);
+        }
+        Answer::Reject(format!("{} interrupted", gate_word(attempt.gate)))
+      }
+    };
+    settle_attempt(name, state, attempt, answer)?;
     state = store::read_state(name)?;
   }
   Ok(state)
 }
 
-pub(crate) fn maintain() {
+pub(crate) fn maintain(settle: bool) {
   drop::finish_drops();
   let Ok(names) = store::started() else { return };
   for name in names {
@@ -351,7 +358,8 @@ pub(crate) fn maintain() {
     }
     let Ok(stored) = read else { continue };
     let _ = history::append_events(&name, &stored);
-    match recover(&name, stored) {
+    let recovered = if settle { recover(&name, stored) } else { Ok(stored) };
+    match recovered {
       Ok(recovered) => {
         if recovered.waiting
           && let Ok(saga) = include::read_saga(&recovered.saga)
