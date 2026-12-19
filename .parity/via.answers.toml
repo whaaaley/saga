@@ -1,0 +1,25 @@
+[files]
+[files.".github/workflows/check.yaml"]
+
+[[files.".github/workflows/check.yaml".3580731adc48]]
+why = "saga is Rust and its window crate needs Wayland, X11 and fontconfig headers"
+verdict = "project"
+behavior = "aligning would set up Go and skip the headers the workspace needs"
+[files.".github/workflows/release.yaml"]
+
+[[files.".github/workflows/release.yaml".1b32acb70e86]]
+why = "saga ships a Linux archive of saga and saga-window; via ships no binaries"
+verdict = "project"
+behavior = "without it saga's release has no binaries"
+[files."scripts/ci/build-archive.sh"]
+
+[[files."scripts/ci/build-archive.sh".file]]
+why = "saga packs saga and saga-window into one archive for saga update; via ships no binaries"
+verdict = "project"
+behavior = "without it saga update has no archive to download"
+[files."scripts/loc.sh"]
+
+[[files."scripts/loc.sh".65da44a2e190]]
+why = "line 3 names each repo's own code and comparisons, the one line meant to differ"
+verdict = "project"
+behavior = "aligning would count Go files in a Rust repo"

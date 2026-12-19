@@ -1,0 +1,41 @@
+[files]
+[files.".github/workflows/check.yaml"]
+
+[[files.".github/workflows/check.yaml".29370137f8db]]
+why = "the window crate needs Wayland, X11 and fontconfig headers; saga has no konsistent"
+verdict = "project"
+behavior = "without the headers the workspace fails to build"
+
+[[files.".github/workflows/check.yaml".8664ff243e4e]]
+why = "saga is Rust, set up with rustup, rustfmt and clippy, not Go and Node"
+verdict = "project"
+behavior = "aligning would set up toolchains saga does not use"
+
+[[files.".github/workflows/check.yaml".86ef50d44108]]
+why = "saga has no konsistent structure check"
+verdict = "project"
+behavior = "aligning would run a check saga does not have"
+[files.".github/workflows/release.yaml"]
+
+[[files.".github/workflows/release.yaml".1b32acb70e86]]
+why = "saga ships a Linux archive of saga and saga-window; parity ships no binaries"
+verdict = "project"
+behavior = "without it saga's release has no binaries"
+[files.".hooks/post-commit"]
+
+[[files.".hooks/post-commit".file]]
+why = "the user approved post-commit for parity alone"
+verdict = "project"
+behavior = "saga runs no post-commit hook"
+[files."scripts/ci/build-archive.sh"]
+
+[[files."scripts/ci/build-archive.sh".file]]
+why = "saga packs saga and saga-window into one archive for saga update; parity ships no binaries"
+verdict = "project"
+behavior = "without it saga update has no archive to download"
+[files."scripts/loc.sh"]
+
+[[files."scripts/loc.sh".65da44a2e190]]
+why = "line 3 names each repo's own code and comparisons, the one line meant to differ"
+verdict = "project"
+behavior = "aligning would count Go files in a Rust repo"

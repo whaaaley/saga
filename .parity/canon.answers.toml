@@ -1,0 +1,71 @@
+[files]
+[files.".github/workflows/check.yaml"]
+
+[[files.".github/workflows/check.yaml".3580731adc48]]
+why = "saga is Rust and its window crate needs Wayland, X11 and fontconfig headers"
+verdict = "project"
+behavior = "aligning would set up Go and skip the headers the workspace needs"
+
+[[files.".github/workflows/check.yaml".8d10c93cf956]]
+why = "saga has no chart or Go coverage step, and saga-window builds on Linux only, so its lint and tests run in one Linux job"
+verdict = "project"
+behavior = "aligning would run checks and platforms saga does not have"
+
+[[files.".github/workflows/check.yaml".bb96fac52b78]]
+why = "saga's tests run through scripts/check test"
+verdict = "project"
+behavior = "aligning would run go test on a Rust workspace"
+[files.".github/workflows/release.yaml"]
+
+[[files.".github/workflows/release.yaml".1961c06a04b8]]
+why = "saga builds one Linux archive holding saga and saga-window, which needs the window libraries"
+verdict = "project"
+behavior = "aligning would build Go binaries saga does not have"
+
+[[files.".github/workflows/release.yaml".3e4fd9f6810d]]
+why = "saga-window builds on Linux only, so there is no platform matrix"
+verdict = "project"
+behavior = "aligning would run builds on platforms saga cannot build"
+
+[[files.".github/workflows/release.yaml".52ec9515d0c9]]
+why = "saga uploads its one Linux archive, not per-platform Go binaries"
+verdict = "project"
+behavior = "aligning would upload files saga never builds"
+
+[[files.".github/workflows/release.yaml".7984270a145e]]
+why = "saga is Rust, built with rustup, not Go"
+verdict = "project"
+behavior = "aligning would set up a toolchain saga does not use"
+
+[[files.".github/workflows/release.yaml".a00ebf43e39d]]
+why = "saga ships one Linux archive, not a per-platform Go binary matrix"
+verdict = "project"
+behavior = "aligning would build Go binaries saga does not have"
+
+[[files.".github/workflows/release.yaml".eb2f0af2c4a3]]
+why = "saga runs on ubuntu alone, where bash is the default shell"
+verdict = "project"
+behavior = "no behavior change; canon needs bash on windows"
+[files."scripts/ci/build-archive.sh"]
+
+[[files."scripts/ci/build-archive.sh".file]]
+why = "saga packs saga and saga-window into one archive with its tag written in for saga update; canon uploads bare Go binaries"
+verdict = "project"
+behavior = "without it saga update has no archive to download"
+[files."scripts/ci/create-release.sh"]
+
+[[files."scripts/ci/create-release.sh".160523f7f41d]]
+why = "Each repo keeps its own release series, raised by hand when a feature ships; saga's is v0.2, canon's v0.7."
+verdict = "project"
+behavior = "aligning would tag saga's releases in canon's series"
+
+[[files."scripts/ci/create-release.sh".4cfeead27f90]]
+why = "saga has no chart; scripts/check takes no chart argument, so there is nothing stale to stop a release"
+verdict = "project"
+behavior = "saga's release runs no chart check"
+[files."scripts/loc.sh"]
+
+[[files."scripts/loc.sh".89e4068eb451]]
+why = "line 3 names each repo's own code and comparisons, the one line meant to differ"
+verdict = "project"
+behavior = "aligning would count Go files in a Rust repo"
