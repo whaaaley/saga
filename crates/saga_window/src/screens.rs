@@ -90,7 +90,15 @@ pub(crate) fn screens_strip(screens: &[Screen], on_open: Open) -> AnyElement {
 pub(crate) fn screens_shown(screens: &[Screen]) -> AnyElement {
   let shown = screens.iter().enumerate().map(|(place, screen)| {
     let body = match &screen.image {
-      Some(image) => div().debug_selector(move || format!("screen-image-{}", place)).w_full().child(img(image.clone()).w_full().border_1().border_color(rgb(LINE))),
+      Some(image) => {
+        let size = image.size(0);
+        let ratio = size.width.0 as f32 / size.height.0.max(1) as f32;
+        div()
+          .debug_selector(move || format!("screen-image-{}", place))
+          .w_full()
+          .aspect_ratio(ratio)
+          .child(img(image.clone()).debug_selector(move || format!("screen-picture-{}", place)).size_full().border_1().border_color(rgb(LINE)))
+      }
       None => div().debug_selector(move || format!("screen-missing-{}", place)).text_sm().text_color(rgb(MUTED)).child(undecodable(&screen.path)),
     };
     div().flex().flex_col().gap(px(6.)).child(caption(&screen.path)).child(body)
@@ -206,6 +214,19 @@ mod tests {
     assert!(cx.debug_bounds("screen-image-0").is_some());
     assert!(cx.debug_bounds("screen-missing-1").is_some());
     assert!(cx.debug_bounds("screen-image-1").is_none());
+  }
+
+  #[gpui::test]
+  fn a_shown_screen_is_as_tall_as_its_width_keeps_its_aspect(cx: &mut gpui::TestAppContext) {
+    let screens = decoded(vec![written("wide.png", include_bytes!("../tests/fixtures/wide.png"))]);
+    let cx = draw(cx, Rc::new(move || div().w(px(400.)).child(screens_shown(&screens)).into_any_element()));
+
+    let bounds = cx.debug_bounds("screen-image-0").unwrap();
+    let picture = cx.debug_bounds("screen-picture-0").unwrap();
+
+    assert_eq!(bounds.size.width, px(400.));
+    assert!((f32::from(bounds.size.height) - 100.).abs() <= 2., "{:?}", bounds.size);
+    assert_eq!(picture, bounds);
   }
 
   #[test]
