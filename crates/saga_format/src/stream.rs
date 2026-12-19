@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 pub const PRESS_LOG: &str = "presses.log";
@@ -29,55 +30,68 @@ impl Press {
     }
   }
 
-  pub fn line(&self) -> String {
-    let fields = [&self.tool, &self.id, &self.kind, &self.title, &self.answer, &self.outcome];
-    format!("{}\t{}\n", self.millis, fields.map(String::as_str).join("\t"))
-  }
-
-  pub fn parse(line: &str) -> Option<Press> {
-    let fields: Vec<&str> = line.split('\t').collect();
-    let [millis, tool, id, kind, title, answer, outcome] = fields.as_slice() else { return None };
-    Some(Press::new(millis.parse().unwrap_or_default(), [tool, id, kind, title, answer, outcome]))
-  }
-
   pub fn acted(&self) -> bool {
     self.outcome == "acted"
   }
 }
 
-pub struct EventLog {
-  path: PathBuf,
+pub trait Line: Sized {
+  fn to_line(&self) -> String;
+  fn from_line(line: &str) -> Option<Self>;
 }
 
-impl EventLog {
-  pub fn in_folder(folder: &Path) -> EventLog {
-    EventLog { path: folder.join(PRESS_LOG) }
+impl Line for Press {
+  fn to_line(&self) -> String {
+    let fields = [&self.tool, &self.id, &self.kind, &self.title, &self.answer, &self.outcome];
+    format!("{}\t{}\n", self.millis, fields.map(String::as_str).join("\t"))
   }
 
-  pub fn append(&self, press: &Press) -> std::io::Result<()> {
+  fn from_line(line: &str) -> Option<Press> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let [millis, tool, id, kind, title, answer, outcome] = fields.as_slice() else { return None };
+    Some(Press::new(millis.parse().unwrap_or_default(), [tool, id, kind, title, answer, outcome]))
+  }
+}
+
+pub struct EventLog<E> {
+  path: PathBuf,
+  records: PhantomData<E>,
+}
+
+impl EventLog<Press> {
+  pub fn in_folder(folder: &Path) -> EventLog<Press> {
+    EventLog::at(folder.join(PRESS_LOG))
+  }
+}
+
+impl<E: Line> EventLog<E> {
+  pub fn at(path: PathBuf) -> EventLog<E> {
+    EventLog { path, records: PhantomData }
+  }
+
+  pub fn append(&self, record: &E) -> std::io::Result<()> {
     fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")))?;
-    fs::OpenOptions::new().create(true).append(true).open(&self.path)?.write_all(press.line().as_bytes())
+    fs::OpenOptions::new().create(true).append(true).open(&self.path)?.write_all(record.to_line().as_bytes())
   }
 
   pub fn end(&self) -> u64 {
     fs::metadata(&self.path).map_or(0, |metadata| metadata.len())
   }
 
-  pub fn read_from(&self, cursor: &mut u64) -> Vec<Result<Press, String>> {
+  pub fn read_from<'a>(&self, cursor: &'a mut u64) -> impl Iterator<Item = Result<E, String>> + use<'a, E> {
     let mut bytes = Vec::new();
     let read = fs::File::open(&self.path).and_then(|mut file| file.seek(SeekFrom::Start(*cursor)).and_then(|_| file.read_to_end(&mut bytes)));
     if read.is_err() {
-      return Vec::new();
+      bytes.clear();
     }
-    let mut records = Vec::new();
     let mut start = 0;
-    while let Some(offset) = bytes[start..].iter().position(|&byte| byte == b'\n') {
+    std::iter::from_fn(move || {
+      let offset = bytes[start..].iter().position(|&byte| byte == b'\n')?;
       let line = String::from_utf8_lossy(&bytes[start..start + offset]).into_owned();
       start += offset + 1;
       *cursor += u64::try_from(offset + 1).unwrap_or(u64::MAX);
-      records.push(Press::parse(&line).ok_or(line));
-    }
-    records
+      Some(E::from_line(&line).ok_or(line))
+    })
   }
 }
 
@@ -95,13 +109,13 @@ mod tests {
   fn a_press_written_reads_back_the_same() {
     let press = Press::new(5, ["saga", "ab12", "sign-off", "a\tb\nc", "accept", "acted"]);
 
-    assert_eq!(press.line(), "5\tsaga\tab12\tsign-off\ta b c\taccept\tacted\n");
-    assert_eq!(Press::parse(press.line().trim_end_matches('\n')), Some(press));
+    assert_eq!(press.to_line(), "5\tsaga\tab12\tsign-off\ta b c\taccept\tacted\n");
+    assert_eq!(Press::from_line(press.to_line().trim_end_matches('\n')), Some(press));
   }
 
   #[test]
   fn a_line_without_seven_fields_is_no_press() {
-    assert_eq!(Press::parse("1\tsaga\tbroken"), None);
+    assert_eq!(Press::from_line("1\tsaga\tbroken"), None);
   }
 
   #[test]
@@ -117,14 +131,14 @@ mod tests {
     let first = Press::new(1, ["saga", "a", "sign-off", "t", "accept", "acted"]);
     log.append(&first).unwrap();
     let mut cursor = 0;
-    assert_eq!(log.read_from(&mut cursor), [Ok(first.clone())]);
+    assert_eq!(log.read_from(&mut cursor).collect::<Vec<_>>(), [Ok(first.clone())]);
     assert_eq!(cursor, log.end());
     fs::OpenOptions::new().append(true).open(folder.join(PRESS_LOG)).unwrap().write_all(b"2\tbroken\n3\tsaga\tb").unwrap();
 
-    let records = log.read_from(&mut cursor);
+    let records: Vec<_> = log.read_from(&mut cursor).collect();
 
     assert_eq!(records, [Err(String::from("2\tbroken"))]);
-    assert_eq!(cursor, u64::try_from(first.line().len() + "2\tbroken\n".len()).unwrap());
+    assert_eq!(cursor, u64::try_from(first.to_line().len() + "2\tbroken\n".len()).unwrap());
     fs::remove_dir_all(&folder).unwrap();
   }
 
@@ -133,7 +147,7 @@ mod tests {
     let log = EventLog::in_folder(&folder("missing"));
     let mut cursor = 0;
 
-    assert!(log.read_from(&mut cursor).is_empty());
+    assert!(log.read_from(&mut cursor).next().is_none());
     assert_eq!(log.end(), 0);
   }
 
@@ -145,5 +159,43 @@ mod tests {
 
     assert!(EventLog::in_folder(&folder.join("inner")).append(&Press::new(1, ["s", "a", "k", "t", "accept", "acted"])).is_err());
     fs::remove_file(&folder).unwrap();
+  }
+
+  #[test]
+  fn two_cursors_each_read_the_same_acted_press() {
+    let folder = folder("cursors");
+    let log = EventLog::in_folder(&folder);
+    let press = Press::new(1, ["saga", "a", "sign-off", "t", "accept", "acted"]);
+    log.append(&press).unwrap();
+    let (mut first, mut second) = (0, 0);
+
+    let read_first: Vec<_> = log.read_from(&mut first).collect();
+    let read_second: Vec<_> = log.read_from(&mut second).collect();
+
+    assert_eq!(read_first, [Ok(press.clone())]);
+    assert_eq!(read_second, [Ok(press)]);
+    assert_eq!((first, second), (log.end(), log.end()));
+    fs::remove_dir_all(&folder).unwrap();
+  }
+
+  #[test]
+  fn a_partial_last_line_is_read_once_it_completes() {
+    let folder = folder("partial");
+    let log = EventLog::in_folder(&folder);
+    let press = Press::new(3, ["saga", "b", "sign-off", "t", "accept", "acted"]);
+    let line = press.to_line();
+    let (head, tail) = line.split_at(5);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(PRESS_LOG), head).unwrap();
+    let mut cursor = 0;
+
+    assert!(log.read_from(&mut cursor).next().is_none());
+    assert_eq!(cursor, 0);
+    fs::OpenOptions::new().append(true).open(folder.join(PRESS_LOG)).unwrap().write_all(tail.as_bytes()).unwrap();
+    let read: Vec<_> = log.read_from(&mut cursor).collect();
+
+    assert_eq!(read, [Ok(press)]);
+    assert_eq!(cursor, log.end());
+    fs::remove_dir_all(&folder).unwrap();
   }
 }

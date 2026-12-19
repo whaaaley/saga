@@ -386,6 +386,7 @@ mod tests {
   use super::*;
   use crate::fixtures;
   use crate::version::SAGA_VERSION;
+  use saga_format::stream::Line as _;
 
   fn refused(stderr: &str) -> crate::parse::Run {
     let (stdout, stderr) = (String::new(), String::from(stderr));
@@ -396,7 +397,7 @@ mod tests {
   fn a_press_line_holds_seven_tab_separated_fields() {
     let fields = ["decide", "ab12", "accept", "a\tb\nc\rd", "accept", "acted"];
 
-    assert_eq!(press_line(5, fields).line(), "5\tdecide\tab12\taccept\ta b c d\taccept\tacted\n");
+    assert_eq!(press_line(5, fields).to_line(), "5\tdecide\tab12\taccept\ta b c d\taccept\tacted\n");
   }
 
   #[test]
@@ -410,7 +411,7 @@ mod tests {
       saga: String::new(),
     };
 
-    assert_eq!(dismissal_line(7, &filed).line(), "7\tother\tab12\taccept\tt\tdismiss\tdismissed\n");
+    assert_eq!(dismissal_line(7, &filed).to_line(), "7\tother\tab12\taccept\tt\tdismiss\tdismissed\n");
   }
 
   #[test]
