@@ -15152,6 +15152,61 @@ mod issues {
   }
 
   #[test]
+  fn a_changed_issues_command_names_the_tab_that_holds_its_accept() {
+    let project = Project::new();
+    configured(&project, "true");
+    project.write("ran.sh", "touch ran\n");
+    project.write_config("{ \"saga\": { \"hooks\": { \"issues\": \"sh ran.sh\" } } }");
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: the saga config changed since saga start: the user accepts it on one's tab in the window\n"), "{}", run.text);
+    assert!(project.request("accept", "").toml.contains("saga = \"one\""));
+  }
+
+  #[test]
+  fn among_a_clean_a_waiting_and_a_stale_saga_issues_names_the_stale_saga_s_tab() {
+    let project = Project::new();
+    project.write("issues.sh", "true\n");
+    project.write_config("{ \"saga\": { \"hooks\": { \"issues\": \"sh issues.sh\" } } }");
+    project.write("sagas/a.toml", ONE);
+    project.write("sagas/b.toml", ONE);
+    project.write("sagas/c.toml", ONE);
+    assert_eq!(project.saga(&["start", "c"]).code, 0);
+    assert_eq!(Run::from(project.command(&["start", "b"]).output().unwrap()).code, 0);
+    project.write("ran.sh", "touch ran\n");
+    project.write_config("{ \"saga\": { \"hooks\": { \"issues\": \"sh ran.sh\" } } }");
+    assert_eq!(project.saga(&["start", "a"]).code, 0);
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with("saga: the saga config changed since saga start: the user accepts it on c's tab in the window\n"), "{}", run.text);
+    assert!(!project.root.join("ran").exists());
+    assert!(project.request("accept", "").toml.contains("saga = \"c\""));
+  }
+
+  #[test]
+  fn a_saga_waiting_for_begin_never_blocks_issues_once_the_begun_saga_accepted_the_config() {
+    let project = Project::new();
+    configured(&project, "true");
+    project.write("sagas/two.toml", ONE);
+    assert_eq!(Run::from(project.command(&["start", "two"]).output().unwrap()).code, 0);
+    project.write("backlog.jsonl", "{\"id\": \"a-1\", \"title\": \"T\", \"status\": \"open\"}\n");
+    project.write("ran.sh", "cat backlog.jsonl\n");
+    project.write_config("{ \"saga\": { \"hooks\": { \"issues\": \"sh ran.sh\" } } }");
+    assert_eq!(project.saga(&["accept", "--saga", "one"]).code, 1);
+    let accept = project.request("accept", "");
+    assert_eq!(project.decide(&accept, "accept").code, 0);
+
+    let run = project.saga(&["issues"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text, "{\"id\":\"a-1\",\"title\":\"T\",\"status\":\"open\"}\n");
+  }
+
+  #[test]
   fn editing_the_script_the_issues_command_runs_needs_the_users_accept() {
     let project = Project::new();
     configured(&project, "true");

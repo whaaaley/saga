@@ -42,7 +42,8 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
       continue;
     }
     if stored.config != pinned.fingerprint && !record_at_once(name, &pinned.fingerprint)? {
-      return Err(anyhow::Error::msg(review::CONFIG_CHANGED));
+      let Some(owner) = crate::commands::accept::config_owner(&started, &pinned.fingerprint)? else { continue };
+      return Err(anyhow::anyhow!("{}", review::config_changed_on(&owner)));
     }
     checked += 1;
   }

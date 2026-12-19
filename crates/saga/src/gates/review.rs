@@ -699,6 +699,10 @@ static INTERPRETERS: LazyLock<HashSet<&str>> = LazyLock::new(|| ["sh", "bash", "
 
 pub(crate) const CONFIG_CHANGED: &str = "the saga config changed since saga start: the user accepts it in the window";
 
+pub(crate) fn config_changed_on(owner: &str) -> String {
+  format!("the saga config changed since saga start: the user accepts it on {}'s tab in the window", owner)
+}
+
 pub(crate) fn refuse_changed_config(state: &State) -> anyhow::Result<()> {
   if state.config == config_fingerprint() {
     return Ok(());

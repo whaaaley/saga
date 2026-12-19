@@ -119,11 +119,14 @@ fn group_binding(binding: String, peers: &[Peer]) -> String {
 }
 
 fn own_proposal(name: &str) -> anyhow::Result<(Proposal, Option<(Saga, Accepted)>)> {
+  own_proposal_under(name, review::config_fingerprint())
+}
+
+fn own_proposal_under(name: &str, config: String) -> anyhow::Result<(Proposal, Option<(Saga, Accepted)>)> {
   let Ok(stored) = store::read_state(name) else {
     return Ok((Proposal::Broken { binding: keys::broken_binding(name)? }, None));
   };
   let saga = include::read_saga(&stored.saga)?;
-  let config = review::config_fingerprint();
   if stored.waiting || (stored.config == config && machine::settle(&saga, stored.clone()).is_ok()) {
     return Ok((Proposal::Clean, None));
   }
@@ -135,10 +138,19 @@ fn own_proposal(name: &str) -> anyhow::Result<(Proposal, Option<(Saga, Accepted)
 }
 
 pub(crate) fn config_target(name: &str) -> Option<String> {
-  match own_proposal(name).ok()? {
+  config_target_under(name, review::config_fingerprint())
+}
+
+fn config_target_under(name: &str, config: String) -> Option<String> {
+  match own_proposal_under(name, config).ok()? {
     (Proposal::Changed { .. }, Some((_, found))) if found.config => Some(found.state.config),
     _ => None,
   }
+}
+
+pub(crate) fn config_owner(started: &[String], fingerprint: &str) -> anyhow::Result<Option<String>> {
+  let _lock = store::lock()?;
+  Ok(started.iter().find(|name| config_target_under(name, String::from(fingerprint)).as_deref() == Some(fingerprint)).cloned())
 }
 
 pub(crate) fn config_peers(name: &str, now: &str) -> Vec<String> {
