@@ -1,0 +1,40 @@
+version = 4
+
+# Docs, shared word for word across sibling repositories
+
+[[rule]]
+title = "README.md holds the shared sections"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "\n## Background\n" },
+  { op = "contains", value = "\n## Install\n" },
+  { op = "contains", value = "\n## Usage\n" },
+  { op = "contains", value = "\n## What it does\n" },
+  { op = "contains", value = "\n## Project structure\n" },
+  { op = "contains", value = "\n## Testing instructions\n" },
+  { op = "contains", value = "\n## Code style\n" },
+  { op = "contains", value = "\n## Unsupported\n" },
+  { op = "contains", value = "\n## Common issues\n" },
+  { op = "contains", value = "\n## License\n" },
+]
+why = """
+Every sibling repository's README has these sections, so a reader who knows one finds the same parts in each: why it exists, how to install and use it, what it does, how the code is laid out, tested and written, what was decided against, common issues and the license.
+"""
+
+[[rule]]
+title = "docs holds only markdown, one level deep"
+paths = ["docs/**", "!docs/*.md"]
+kind = "file"
+forbidden = true
+why = """
+Only README.md and SKILL.md sit at the root in capitals, where GitHub and agents look for them; every other document lives flat in docs/, so the root stays short.
+"""
+
+[[rule]]
+title = "docs names are lowercase"
+paths = ["docs/{name:matches([A-Z])}.md"]
+kind = "file"
+forbidden = true
+why = """
+Only README.md and SKILL.md are written in capitals, at the root where GitHub and agents look for them, so a capitalized name in docs/ is a document that belongs at the root or a name to fix.
+"""

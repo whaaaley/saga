@@ -985,7 +985,7 @@ Modeled on canon's rule that the root holds only its allowed files.
 
 [[rule]]
 title = "scripts holds only saga's own scripts"
-paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/ci/create-release.sh", "!scripts/screens"]
+paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/ci/create-release.sh", "!scripts/screens", "!scripts/loc.sh"]
 kind = "file"
 forbidden = true
 why = """
@@ -995,7 +995,7 @@ Modeled on canon's rule that scripts holds only its own scripts.
 
 [[rule]]
 title = "assets holds only images, fonts and their licenses"
-paths = ["assets/**", "!assets/**/*.svg", "!assets/**/*.otf", "!assets/**/*.ttf", "!assets/fonts/OFL.txt", "!assets/fonts/JetBrainsMono-OFL.txt", "!assets/icons/LICENSE", "!assets/design/*.fig"]
+paths = ["assets/**", "!assets/**/*.svg", "!assets/**/*.otf", "!assets/**/*.ttf", "!assets/fonts/OFL.txt", "!assets/fonts/JetBrainsMono-OFL.txt", "!assets/icons/LICENSE", "!assets/design/*.fig", "!assets/window.png"]
 kind = "file"
 forbidden = true
 why = """

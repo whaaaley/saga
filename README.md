@@ -9,7 +9,7 @@ A saga is a series of chapters. Each chapter is a labeled set of steps. Each ste
 Sagas compose: a project writes its own, or builds one from others by including them, and the chapters and sagas to build from, with the scripts they run, come from the saga-library repository, copied into the project or into `~/.config/saga/`.
 saga then holds the agent to the active step alone and unlocks the next only once its check passes, or once it holds the step for the user: a sign-off only the user gives, or a step that failed too often, is held, and nothing after it runs until the user answers it.
 
-![The saga window on a CSV export saga partway through: the test review in its second round, one finding fixed and two open](docs/window.png)
+![The saga window on a CSV export saga partway through: the test review in its second round, one finding fixed and two open](assets/window.png)
 
 It runs from the root of the project it works on, which holds that project's reusable sagas in `sagas/`, the chapters they include in `chapters/`, and its running saga's state in `.saga/`; `saga` carries no library of its own, and `start` reads the project's files, then `~/.config/saga/`, as [Where saga finds its config](#where-saga-finds-its-config) states.
 
