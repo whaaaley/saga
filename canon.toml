@@ -146,6 +146,11 @@ regex = 'std::fs::|std::process::'
 hits = ["let text = std::fs::read_to_string(path)?;\n"]
 misses = ["use crate::store;\n"]
 
+[patterns.scripts-are-sh-only]
+regex = '\A#![^\n]*\b(node|ruby|perl|php|deno|bun|cargo|rust-script|go)\b|\A(use |fn |package |mod )'
+hits = ["#!/usr/bin/env -S cargo +nightly -Zscript\n", "fn main() {}\n", "package main\n", "#!/usr/bin/env node\n"]
+misses = ["#!/bin/bash\nset -e\n", "#!/usr/bin/env bash\n", "#!/bin/sh\n# runs cargo build\ncargo build\n", "#!/usr/bin/env python3\nimport re\n"]
+
 [patterns.rust-tests-test-rust-code]
 regex = '\.\./\.\./[^"\n]*\.md"'
 hits = ["fs::read_to_string(Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"../../README.md\"))\n", "fs::read_to_string(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/setup.md\"))\n"]
@@ -964,6 +969,19 @@ Decided by Dustin on 2026-12-06.
 """
 
 # Repository layout
+
+[[rule]]
+title = "Scripts are sh files"
+paths = ["scripts/**"]
+claims = [
+  { op = "not matches", pattern = "scripts-are-sh-only" },
+]
+why = """
+Every file under scripts/ is a shell script, opening with a sh or bash shebang, or a Python script, and never a Rust, Go or other compiled program.
+A script glues tools together where the repository can read it at once; work that needs a real program lives in a crate or its own folder and a script calls it.
+No exceptions.
+Decided by Dustin on 2026-12-19.
+"""
 
 [[rule]]
 title = "Root holds only saga's allowed folders"
