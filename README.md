@@ -126,7 +126,7 @@ hooks.review = "sh scripts/review"
 - Any other last line, such as text, a JSON line that does not parse, one naming another id, a verdict saga does not know, a missing key or an extra one, is no answer, so JSON quoted earlier in the reply never counts and only the line the reviewer ends with does; when it exits with no unlock landed, saga reads that line once its output ends, or `OUTPUT_GRACE`, set in `crates/saga/src/gates/check.rs`, after the exit when a child it left still holds the output open, and when the line is no answer saga runs the same `hooks.review` command once more, so a reviewer that resumes its own thread answers in the same session, with a follow-up on standard input showing the JSON line it expects with the same id and asking it to resend its review, and reads that reply's last line the same way; only when the follow-up also gives no answer, or `REVIEW_TIMEOUT`, in `crates/saga/src/gates/check.rs`, passes first, does saga present `escalate` with `the reviewer gave no answer`.
 - Each of these reviewers reads the brief on standard input and prints its reply:
   - Claude Code: `claude -p`.
-  - Codex through this repository's `scripts/review`, which a project copies into its own tree and names as `sh scripts/review`, handing the brief to `codex exec` through `via`, read-only, and printing each command as it starts, its token line and then the reply.
+  - Codex through the saga-library repository's `scripts/review`, copied into `~/.config/saga/scripts/` and named in the global config as `sh scripts/review`, or into a project's own tree for a project's `.saga/config.toml`, as [Where saga finds its config](#where-saga-finds-its-config) states, handing the brief to `codex exec` through `via`, read-only, and printing each command as it starts, its token line and then the reply.
     It keeps one codex session per saga run, as "One reviewer session per saga run" states: when `$SAGA_REVIEW_DIR/session` is missing it starts a new session and writes the id codex prints there, and otherwise it resumes that session, so each reviewer keeps one thread for the life of the run, every step and round of it, while other runs, other sagas and the other reviewers of a list, each given its own `SAGA_REVIEW_DIR`, never read it.
     saga clears `SAGA_REVIEW_DIR` whenever the saga starts over, so a new run starts a new session, and no session id sits in the saga config.
     It passes every argument it is given on to `via` after its own, so `--model` or `--effort` overrides its default.
@@ -178,9 +178,9 @@ hooks.build = 'opencode run "$(cat)"'
 - A builder briefed on a fix step reads that fix's findings under `Findings to fix:`, one `<k>. <finding>` per open finding of the review the fix answers, so the findings reach the builder the same way.
 - Only saga starts a builder or reviewer run: each run saga starts, a follow-up included, gets `SAGA_RUN_TOKEN` in its environment, a one-time token of 32 random hex digits whose SHA-256 the state keeps beside the running attempt and drops when the attempt ends, so no token outlives its run.
 - `saga verify-run` reads `SAGA_RUN_TOKEN` and exits 0, printing nothing, when its hash matches the running build or review of the active step of a saga in the project it runs in; otherwise it exits 2 with `no saga run started this agent: saga starts builder and reviewer runs from agent_build and agent_review steps`, so an agent started by hand, outside a step, or after its run ended is refused before it reads a brief.
-- This repository's `scripts/build` and `scripts/review` run `saga verify-run` first and exit 2 with its message when it refuses, so the run every agent does is one saga logged in `.saga/agents/<saga>.log`, recorded in its run record and shown in the window's sidebar.
+- The saga-library repository's `scripts/review`, and a builder script written the same way, run `saga verify-run` first and exit 2 with its message when it refuses, so the run every agent does is one saga logged in `.saga/agents/<saga>.log`, recorded in its run record and shown in the window's sidebar.
 - The token lives in the run's environment, which the same account can read, so `saga verify-run` makes a hand-started run fail loudly rather than making one impossible, as Request states for keys.
-- This repository's `scripts/build`, named as `sh scripts/build --conversation <id>`, hands the brief to `agy -p` with every argument it is given, so the builder resumes that conversation; a project copies it and changes it to fit its own tree.
+- A builder script, as `scripts/build` named as `sh scripts/build --conversation <id>` in the global config's `scripts/` folder, hands the brief to `agy -p` with every argument it is given, so the builder resumes that conversation; saga ships none, and a person writes one to fit their agent.
 - Each of these agents keeps one session across steps when the command names it:
   - Claude Code: `claude -p --resume <session id>`, reading the brief on standard input.
     Start the session once with `claude -p --session-id <uuid>`, choosing the uuid yourself, or copy the id `/status` shows in an interactive session.
@@ -383,7 +383,7 @@ You need a Rust toolchain with Cargo.
 
 ## Recommended config
 
-A saga config to start from, the reviewer and builder each run through this repository's agent scripts, with a second reviewer under a name for when the first stops answering:
+A saga config to start from, in the global `~/.config/saga/config.toml`, the reviewer and builder each run through a script in `~/.config/saga/scripts/`, with a second reviewer under a name for when the first stops answering; a project's `.saga/config.toml` overrides any of it, as [Where saga finds its config](#where-saga-finds-its-config) states:
 
 ```toml
 [saga]
@@ -763,7 +763,7 @@ Every command exits 0 on success, 1 from `status` while a saga is in progress, 2
 
 To have an agent see a saga through:
 
-1. Copy the chapters and sagas you want from the saga-library repository into the project or `~/.config/saga/`, `scripts/check` into the project, filled in for it, and `scripts/review` into the project, then run `saga init` and answer `sh scripts/review` to set the reviewer; to set it once for every project, copy `scripts/review` into `~/.config/saga/scripts/` and set `hooks.review = "sh scripts/review"` in the global config instead.
+1. Copy the chapters and sagas you want from the saga-library repository into the project or `~/.config/saga/`, `scripts/check` into the project, filled in for it, and `scripts/review` into `~/.config/saga/scripts/`, setting `hooks.review = "sh scripts/review"` in the global config, so every project runs the same reviewer; a project that needs its own copies `scripts/review` into its tree and sets `hooks.review = "sh scripts/review"` in its `.saga/config.toml`, which overrides the global one.
 2. Run `saga start <saga>`, and once the plan is settled press Begin in the window.
 3. Set the harness to run `saga go --session <id>` in the background each time the agent stops, waking the agent when it exits 2; in Claude Code the hooks below do this.
 4. The agent works the step `saga current` prints and stops; the run checks it, goes on through every gate that passes, and wakes the agent only with a stop it answers.

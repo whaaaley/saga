@@ -1,23 +1,23 @@
 # Recommended setup
 
-saga starts and supervises the `agent_review` and `agent_build` commands the saga config names, but confines none of them, so how far an agent can reach is up to the setup around it.
+saga starts and supervises the `hooks.review` and `hooks.build` commands the saga config names, but confines none of them, so how far an agent can reach is up to the setup around it.
 This is the setup we run on Linux, one section per tool, each saying what it does for saga, how we configure it, and what it does not cover.
 Copy what fits.
 
 ## Agents through scripts/review and scripts/build
 
-We name this repository's two scripts in its own `.saga/config.toml`, Codex reviewing and Antigravity building:
+We name the reviewer and builder in the global `~/.config/saga/config.toml`, Codex reviewing through the saga-library repository's `scripts/review`, copied into `~/.config/saga/scripts/`:
 
 ```toml
 [saga]
-agent_review = "sh scripts/review"
-agent_build = "sh scripts/build --conversation <id>"
+hooks.review = "sh scripts/review"
+hooks.build = "sh scripts/build --conversation <id>"
 ```
 
-A command set in `.saga/config.toml` runs its script from the project folder; the same table in the global `~/.config/saga/config.toml`, top-level or under `[project."<path>"]`, runs it from `~/.config/saga/` instead, as the README's "Where saga finds its config" states.
+A command set in the global config, top-level or under `[project."<path>"]`, runs its script from `~/.config/saga/`; the same table in a project's `.saga/config.toml` runs it from the project folder instead, as the README's "Where saga finds its config" states.
 
+saga ships no builder script: one who turns the `builder` feature on writes their own `scripts/build` in the folder of the config naming it, as ours hands the brief to `agy -p` with the arguments the saga config gives it, so `--conversation <id>` resumes one conversation.
 Each script runs `saga verify-run` first, so an agent started by hand is refused.
-`scripts/build` hands the brief to `agy -p` with the arguments the saga config gives it, so `--conversation <id>` resumes one conversation.
 `scripts/review` hands the brief to codex through `via`, keeping one codex session per saga run in `SAGA_REVIEW_DIR`, as the README states.
 
 ### via for scripts/review

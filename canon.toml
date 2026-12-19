@@ -987,11 +987,11 @@ Modeled on canon's rule that the root holds only its allowed files.
 
 [[rule]]
 title = "scripts holds only saga's own scripts"
-paths = ["scripts/**", "!scripts/dev/**", "!scripts/build", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/ci/create-release.sh", "!scripts/review", "!scripts/screens"]
+paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/ci/create-release.sh", "!scripts/screens"]
 kind = "file"
 forbidden = true
 why = """
-scripts/ holds only the scripts saga's checks, agents and window tooling run, so an ad-hoc helper is named here before it lands.
+scripts/ holds only the scripts saga runs on itself, its checks, screens, CI and dev tooling, so an ad-hoc helper is named here before it lands; the reviewer and builder hook scripts live in the global config's scripts/ folder, not here.
 Modeled on canon's rule that scripts holds only its own scripts.
 """
 

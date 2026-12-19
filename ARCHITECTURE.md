@@ -12,7 +12,7 @@ A change to what those commands print is a change to the window's contract, so b
 
 The window's crate alone depends on gpui, so `cargo install --path crates/saga` builds the CLI without compiling a UI framework.
 
-`assets/`, `scripts/` and `docs/` stay at the repository root, since projects copy `scripts/review` and `scripts/build` by path.
+`assets/`, `scripts/` and `docs/` stay at the repository root; `scripts/` holds only what saga runs on itself, `check`, `screens`, `ci/` and `dev/`, while the reviewer and builder scripts live in the global config's `scripts/` folder.
 
 ## Shared code
 

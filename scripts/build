@@ -1,4 +1,0 @@
-#!/bin/sh
-set -eu
-saga verify-run || exit 2
-exec agy -p "$(cat)" "$@"
