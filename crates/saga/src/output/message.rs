@@ -129,14 +129,13 @@ pub(crate) enum Said {
     was: String,
     now: String,
   },
-  Updated(String),
 }
 
 fn acknowledged(said: &Said) -> Vec<String> {
   match said {
     Said::Resolved(k) => vec![format!("resolved finding {}", k)],
     Said::Declined(k) => vec![format!("declined finding {}", k)],
-    Said::Held(line) | Said::Updated(line) => vec![line.clone()],
+    Said::Held(line) => vec![line.clone()],
     Said::DropAfterRun(saga) => vec![format!("the drop of {} takes effect once the running check or review finishes", saga)],
     Said::Begun(saga) => vec![format!("begun {}", saga)],
     Said::NotBegun(saga) => vec![format!("not begun {}", saga)],
@@ -674,7 +673,6 @@ mod tests {
         },
         vec!["changed config: saga.hooks.review", "was: sh a", "now: sh b"],
       ),
-      (Said::Updated(String::from("updated saga v0.1.1 to v0.1.2")), vec!["updated saga v0.1.1 to v0.1.2"]),
     ];
     for (said, expected) in cases {
       assert_eq!(render(&Message::Said(said)), lines(&expected));

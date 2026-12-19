@@ -5,8 +5,7 @@ cd "$(dirname "$0")/../.."
 # Builds both binaries and packs them with every license they carry, since the window embeds Inter and Phosphor's
 # icons, whose licenses must travel with each copy.
 
-# saga update reads the tag and repository compiled in, so only a release build can update itself.
-env SAGA_RELEASE_TAG="${SAGA_RELEASE_TAG:?}" SAGA_RELEASE_REPOSITORY="${GITHUB_REPOSITORY:?}" cargo build --release --workspace
+cargo build --release --workspace
 staging=$(mktemp -d)
 cp target/release/saga target/release/saga-window "$staging/"
 cp LICENSE "$staging/LICENSE"

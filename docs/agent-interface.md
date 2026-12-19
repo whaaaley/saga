@@ -570,14 +570,6 @@ Drives the same way, run by the harness's Stop hook in the background, and takes
 waiting for the user
 ```
 
-### `saga update`
-
-Updates `saga` and `saga-window` to the latest GitHub release. Exit 0, or 2 on a build not installed from a release, a network failure or a bad archive.
-
-```text
-updated saga v0.1.48 to v0.1.49
-```
-
 ### `saga verify-run`
 
 Run by a reviewer or builder script first: exit 0, printing nothing, when `SAGA_RUN_TOKEN` matches a run saga started, and 2 otherwise.
