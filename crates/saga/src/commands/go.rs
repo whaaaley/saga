@@ -107,7 +107,7 @@ impl Gates for Real {
   fn wait(&self, guard: fs::File) {
     let watch = Watch::project();
     drop(guard);
-    watch.map_or_else(|| std::thread::sleep(RUNNING_POLL), |mut watch| watch.next_change(IN_FLIGHT_LIMIT));
+    wait_in_flight(watch, std::thread::sleep);
   }
 
   fn check(&self, guard: fs::File, name: &str, saga: &Saga, state: State, chained: bool) -> anyhow::Result<(String, Option<usize>)> {
@@ -196,24 +196,28 @@ fn settle(guard: fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answe
 
 fn report(name: &str, ran: &Ran) -> Outcome {
   let (passes, stop, saga, state) = ran;
-  if let Stop::ConfigChanged(why) = stop {
-    for line in message::render(&Message::Refused {
-      reason: format!("saga: {}", why),
-      guide: print::refusal_guide(),
-    }) {
-      eprintln!("{}", line);
+  let form = session::Form::of(passes, stop);
+  match (&form, stop) {
+    (session::Form::Refused, Stop::ConfigChanged(why)) => {
+      for line in message::render(&Message::Refused {
+        reason: format!("saga: {}", why),
+        guide: print::refusal_guide(),
+      }) {
+        eprintln!("{}", line);
+      }
+      return Ok(form.code());
     }
-    return Ok(2);
-  }
-  if *stop == Stop::Complete {
-    let named = (!passes.is_empty()).then(|| saga.name.clone());
-    let guide = named.as_ref().map(|_| print::complete_guide());
-    message::print(&Message::Complete { saga: named, guide });
-    return Ok(0);
-  }
-  if !stop.agent() {
-    print::print_saga(saga, state, name)?;
-    return Ok(0);
+    (session::Form::Complete { named }, _) => {
+      let named = named.then(|| saga.name.clone());
+      let guide = named.as_ref().map(|_| print::complete_guide());
+      message::print(&Message::Complete { saga: named, guide });
+      return Ok(form.code());
+    }
+    (session::Form::Saga, _) => {
+      print::print_saga(saga, state, name)?;
+      return Ok(form.code());
+    }
+    _ => {}
   }
   let reason = match stop {
     Stop::Failed(why) => Reason::Failed(why.clone()),
@@ -231,7 +235,7 @@ fn report(name: &str, ran: &Ran) -> Outcome {
     reason,
     guide: print::step_guide(saga, state, name)?,
   }));
-  Ok(2)
+  Ok(form.code())
 }
 
 pub(crate) fn go_session(session: &str) -> Outcome {
@@ -344,6 +348,23 @@ struct Watch {
   project: bool,
 }
 
+pub(crate) trait Waiter {
+  fn next_change(&mut self, left: Duration);
+}
+
+fn wait_in_flight(watch: Option<impl Waiter>, sleep: impl FnOnce(Duration)) {
+  match watch {
+    Some(mut watch) => watch.next_change(IN_FLIGHT_LIMIT),
+    None => sleep(RUNNING_POLL),
+  }
+}
+
+impl Waiter for Watch {
+  fn next_change(&mut self, left: Duration) {
+    Watch::next_change(self, left)
+  }
+}
+
 impl Watch {
   fn new(state: &Path) -> anyhow::Result<Watch> {
     let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
@@ -396,5 +417,38 @@ impl Watch {
     let mut buffer = [0u8; 4096];
     while unsafe { libc::read(self.fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) } > 0 {}
     self.place_project();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  struct Silent(Vec<Duration>);
+
+  impl Waiter for &mut Silent {
+    fn next_change(&mut self, left: Duration) {
+      self.0.push(left);
+    }
+  }
+
+  #[test]
+  fn a_watch_that_never_fires_is_bounded_by_the_in_flight_limit() {
+    let mut silent = Silent(Vec::new());
+    let mut slept = Vec::new();
+
+    wait_in_flight(Some(&mut silent), |left| slept.push(left));
+
+    assert_eq!(silent.0, vec![IN_FLIGHT_LIMIT]);
+    assert!(slept.is_empty());
+  }
+
+  #[test]
+  fn without_a_watch_the_wait_sleeps_the_running_poll() {
+    let mut slept = Vec::new();
+
+    wait_in_flight(None::<&mut Silent>, |left| slept.push(left));
+
+    assert_eq!(slept, vec![RUNNING_POLL]);
   }
 }

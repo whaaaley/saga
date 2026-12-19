@@ -38,6 +38,32 @@ pub(crate) fn wakes(woke: bool, presses: &Presses) -> bool {
   woke || presses.acted()
 }
 
+#[derive(PartialEq, Debug)]
+pub(crate) enum Form {
+  Refused,
+  Complete { named: bool },
+  Saga,
+  Stopped,
+}
+
+impl Form {
+  pub(crate) fn of(passes: &[String], stop: &Stop) -> Form {
+    match stop {
+      Stop::ConfigChanged(_) => Form::Refused,
+      Stop::Complete => Form::Complete { named: !passes.is_empty() },
+      stop if stop.agent() => Form::Stopped,
+      _ => Form::Saga,
+    }
+  }
+
+  pub(crate) fn code(&self) -> i32 {
+    match self {
+      Form::Refused | Form::Stopped => 2,
+      Form::Complete { .. } | Form::Saga => 0,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -123,5 +149,36 @@ mod tests {
     assert!(wakes(false, &read(&[("acted", "First")])));
     assert!(!wakes(false, &read(&[("stale", "First")])));
     assert!(wakes(true, &Presses::default()));
+  }
+
+  #[test]
+  fn a_config_change_is_refused_with_exit_2() {
+    let form = Form::of(&[], &Stop::ConfigChanged(String::from("changed")));
+
+    assert_eq!((form.code(), form), (2, Form::Refused));
+  }
+
+  #[test]
+  fn completion_is_named_only_after_passes_and_exits_0() {
+    let passes = [String::from("passed step 1")];
+
+    assert_eq!(Form::of(&passes, &Stop::Complete), Form::Complete { named: true });
+    assert_eq!(Form::of(&[], &Stop::Complete), Form::Complete { named: false });
+    assert_eq!(Form::Complete { named: true }.code(), 0);
+  }
+
+  #[test]
+  fn an_agent_stop_prints_the_stop_message_with_exit_2() {
+    assert_eq!(Form::of(&[], &Stop::Failed(String::from("exit 1"))), Form::Stopped);
+    assert_eq!(Form::of(&[], &Stop::Rejected), Form::Stopped);
+    assert_eq!(Form::Stopped.code(), 2);
+  }
+
+  #[test]
+  fn a_user_stop_prints_the_saga_with_exit_0() {
+    for stop in [Stop::Held, Stop::User, Stop::Escalated(String::from("why")), Stop::Waiting] {
+      assert_eq!(Form::of(&[], &stop), Form::Saga);
+    }
+    assert_eq!(Form::Saga.code(), 0);
   }
 }
