@@ -139,8 +139,7 @@ We also add these to `permissions.deny` in its settings, so it cannot read a sig
   "permissions": {
     "deny": [
       "Read(~/.local/state/saga/unlock/**/*.key)",
-      "Bash(saga decide:*)",
-      "Bash(parity decide:*)"
+      "Bash(saga decide:*)"
     ]
   }
 }

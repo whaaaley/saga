@@ -597,9 +597,9 @@ mod tests {
 
   #[test]
   fn a_chapter_heading_with_a_kind_names_its_number_label_kind_and_color() {
-    let line = "chapter 36 / bugfix red: The window never showed parity's saga";
+    let line = "chapter 36 / bugfix red: The window never showed the other project's saga";
 
-    assert_eq!(chapter_heading(line), Some((36, String::from("The window never showed parity's saga"))));
+    assert_eq!(chapter_heading(line), Some((36, String::from("The window never showed the other project's saga"))));
     assert_eq!(chapter_kind(line), Some((String::from("bugfix"), String::from("red"))));
   }
 

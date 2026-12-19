@@ -1,5 +1,6 @@
 version = 4
 ignore = [".git/**", ".saga/**", "target/**", "archive/**"]
+gitignore = true
 uses = []
 
 [keys]
@@ -20,11 +21,6 @@ misses = ["let dir = env::var(\"SAGA_REVIEW_DIR\");\n"]
 regex = '\.claude/'
 hits = ["write ~/.claude/settings.json\n"]
 misses = ["read ~/.config/saga/config.toml\n"]
-
-[patterns.no-knowledge-of-external-tools]
-regex = '(?i)\bparity\b'
-hits = ["run Parity before saga\n"]
-misses = ["the disparity in counts\n"]
 
 [patterns.no-knowledge-of-external-tools-2]
 regex = '(?i)\bcrush\b'
@@ -238,7 +234,7 @@ misses = ["let url = \"https://example.com\";\n", "// https://github.com/zed-ind
 
 [[rule]]
 title = "Rules sit under a category comment"
-paths = ["canon.toml"]
+paths = [".canon/*.toml"]
 claims = [
   { op = "not matches", pattern = "rules-sit-under-a-category-comment" },
 ]
@@ -292,7 +288,7 @@ claims = [
   { op = "contains", value = "Copyright (c) 2026 Dustin Dowell" },
 ]
 why = """
-saga sits beside parity and is published under the MIT license, as parity is.
+saga is published under the MIT license.
 Decided by Dustin on 2026-12-02.
 """
 
@@ -312,7 +308,6 @@ Decided by Dustin on 2026-12-02.
 title = "No knowledge of external tools"
 paths = ["crates/saga/src/**", "crates/saga_format/src/**", "README.md"]
 claims = [
-  { op = "not matches", pattern = "no-knowledge-of-external-tools" },
   { op = "not matches", pattern = "no-knowledge-of-external-tools-2" },
   { op = "not matches", pattern = "no-knowledge-of-external-tools-3" },
   { op = "not matches", pattern = "no-knowledge-of-external-tools-4" },
@@ -321,7 +316,6 @@ why = """
 saga assumes nothing about which tools a user runs: no code or README text names another tool, and saga reads no other tool's state, requests or decided records, whatever folder they sit in.
 The window runs each tool's own command for a press and records only what it ran, so one press pipeline serves every tool without saga knowing any of them.
 It rejects reading the shared request folder to learn of other tools' presses, which was built and reverted.
-The window crate joins these files once its parity and decided-record reading is removed.
 Decided by Dustin on 2026-12-10.
 """
 
@@ -822,20 +816,6 @@ Decided by Dustin on 2026-12-07.
 """
 
 [[rule]]
-title = "Rust written close to TypeScript"
-paths = ["TODO.md"]
-claims = [
-  { op = "contains", value = "Rust written close to TypeScript: unsettled since borrowed lifetimes entered" },
-]
-why = """
-The code kept to the parts of Rust with a TypeScript counterpart, owned data cloned where ownership was in doubt and plain if and match, since the maintainer was new to Rust.
-Since the move to canon it is checked in TODO.md: contains `Rust written close to TypeScript: unsettled since borrowed lifetimes entered`.
-Decided by Dustin on 2026-12-02.
-"""
-
-# Documentation
-
-[[rule]]
 title = "The README first"
 paths = ["README.md"]
 claims = [
@@ -985,7 +965,7 @@ Decided by Dustin on 2026-12-19.
 
 [[rule]]
 title = "Root holds only saga's allowed folders"
-paths = ["*", "!.github", "!assets", "!crates", "!docs", "!library", "!scripts", "!archive"]
+paths = ["*", "!.github", "!assets", "!crates", "!docs", "!library", "!scripts", "!archive", "!.canon", "!.hooks"]
 kind = "dir"
 forbidden = true
 why = """
@@ -995,7 +975,7 @@ Modeled on canon's rule that the root holds only its allowed folders.
 
 [[rule]]
 title = "Root holds only saga's allowed files"
-paths = ["*", "!.gitignore", "!AGENTS.md", "!ARCHITECTURE.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!canon.toml", "!rustfmt.toml", "!tools.config.json"]
+paths = ["*", "!.gitignore", "!AGENTS.md", "!ARCHITECTURE.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!rustfmt.toml", "!tools.config.json"]
 kind = "file"
 forbidden = true
 why = """
@@ -1011,16 +991,6 @@ forbidden = true
 why = """
 scripts/ holds only the scripts saga runs on itself, its checks, screens, CI and dev tooling, so an ad-hoc helper is named here before it lands; the reviewer and builder hook scripts live in the global config's scripts/ folder, not here.
 Modeled on canon's rule that scripts holds only its own scripts.
-"""
-
-[[rule]]
-title = ".github holds only YAML workflows"
-paths = [".github/**", "!.github/workflows/*.yaml"]
-kind = "file"
-forbidden = true
-why = """
-.github/ holds only the CI workflows, check.yaml and release.yaml, so no other GitHub configuration lands unreviewed.
-Modeled on canon's rule of the same name.
 """
 
 [[rule]]
@@ -1816,128 +1786,6 @@ Decided by Dustin on 2026-12-11.
 """
 
 # Planned
-
-[[rule]]
-title = "Four text sizes, each with one role"
-paths = ["TODO.md"]
-claims = [
-  { op = "contains", value = "Four text sizes, each with one role" },
-]
-why = """
-The window draws text at four sizes only, each with one role: title for the saga's name, then primary, secondary and small.
-Since the move to canon it is checked in TODO.md: contains `Four text sizes, each with one role`.
-Decided by Dustin on 2026-12-10.
-"""
-
-[[rule]]
-title = "Commands grouped under categories"
-paths = ["TODO.md"]
-claims = [
-  { op = "contains", value = "Commands grouped under categories" },
-]
-why = """
-Planned: the flat list of verbs splits by what a command acts on, so the usage reads as a short menu.
-Since the move to canon it is checked in TODO.md: contains `Commands grouped under categories`.
-Decided by Dustin on 2026-12-04.
-"""
-
-[[rule]]
-title = "A settings dialog"
-paths = ["PLAN.md"]
-claims = [
-  { op = "contains", value = "the Ctrl+, settings dialog" },
-]
-why = """
-Planned: Ctrl+, and a gear in the status bar open a settings dialog, its first option the theme.
-Since the move to canon it is checked in PLAN.md: contains `the Ctrl+, settings dialog`.
-Decided by Dustin on 2026-12-04.
-"""
-
-[[rule]]
-title = "Scheduled steps run by the window"
-paths = ["PLAN.md"]
-claims = [
-  { op = "contains", value = "### Chaining and scheduled steps (planned)" },
-]
-why = """
-Planned: a step's due time is opened by the window, catching up on open for steps that came due while it was closed.
-Since the move to canon it is checked in PLAN.md: contains `### Chaining and scheduled steps (planned)`.
-Decided by Dustin on 2026-12-07.
-"""
-
-[[rule]]
-title = "Documents proven by a chapter"
-paths = ["PLAN.md"]
-claims = [
-  { op = "contains", value = "## Planned: the docs chapter" },
-]
-why = """
-Planned: a docs chapter proves README.md, PLAN.md and the decision log were updated, a command gate showing each changed and a review judging the change covers the work.
-Since the move to canon it is checked in PLAN.md: contains `## Planned: the docs chapter`.
-Decided by Dustin on 2026-12-10.
-"""
-
-[[rule]]
-title = "Optional steps skip by a command"
-paths = ["PLAN.md"]
-claims = [
-  { op = "contains", value = "skip_when" },
-]
-why = """
-Planned: a step may name skip_when, a command saga advance runs before its check, exit 0 marking the step skipped.
-Since the move to canon it is checked in PLAN.md: contains `skip_when`.
-Decided by Dustin on 2026-12-10.
-"""
-
-[[rule]]
-title = "A step runs a list of named gates"
-paths = ["PLAN.md"]
-claims = [
-  { op = "contains", value = "## Planned: many gates per step" },
-]
-why = """
-Planned: a step's gate may list gates from the saga config, run as commands, then builds, then reviews.
-Since the move to canon it is checked in PLAN.md: contains `## Planned: many gates per step`.
-Decided by Dustin on 2026-12-11.
-"""
-
-[[rule]]
-title = "Work queues on disk"
-paths = ["PLAN.md"]
-claims = [
-  { op = "contains", value = "work queues" },
-]
-why = """
-Planned: saga keeps issue, chapter and review queues and their signed finished records apart from the saga file, replacing one entry at a time.
-Since the move to canon it is checked in PLAN.md: contains `work queues`.
-Decided by Dustin on 2026-12-11.
-"""
-
-[[rule]]
-title = "A clean round says so"
-paths = ["TODO.md"]
-claims = [
-  { op = "contains", value = "A clean round says so" },
-]
-why = """
-Planned: a review round that kept no findings shows a muted no findings beside its round label.
-Since the move to canon it is checked in TODO.md: contains `A clean round says so`.
-Decided by Dustin on 2026-12-11.
-"""
-
-[[rule]]
-title = "A settings menu writes the config"
-paths = ["PLAN.md"]
-claims = [
-  { op = "contains", value = "## Planned: the settings menu" },
-]
-why = """
-Planned: the window opens a settings menu from a gear in its status bar, writing each switch through a saga command.
-Since the move to canon it is checked in PLAN.md: contains `## Planned: the settings menu`.
-Decided by Dustin on 2026-12-11.
-"""
-
-# Comments
 
 [[rule]]
 title = "Rust code holds no comments but upstream URLs"

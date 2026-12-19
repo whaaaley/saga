@@ -1079,7 +1079,7 @@ mod tests {
 
   #[test]
   fn a_tab_is_named_for_its_folder() {
-    assert_eq!(tab_name(Path::new("/home/me/work/parity")), "parity");
+    assert_eq!(tab_name(Path::new("/home/me/work/ledger")), "ledger");
   }
 
   #[test]

@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# The chapters run this in two phases: lint checks format and lint and compiles the tests, test runs them.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-case "${1:-}" in
-  lint)
+# The chapters run this in two phases: lint checks format and lint and compiles the tests, test runs them.
+lint() {
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
-    ;;
-  test)
+}
+
+test() {
     # The CLI builds and passes on its own, so the window is never needed to compile or test it.
     cargo test -p saga
     cargo test --workspace
-    ;;
-  cov)
+}
+
+cov() {
     # Files a test cannot mount, so a line changed there counts for nothing and its choices belong in tested code.
     glue="crates/saga_window/src/main.rs"
     report=$(mktemp)
@@ -58,12 +60,11 @@ case "${1:-}" in
       echo "changed lines no test runs: cover each in a test, or move a choice made in glue into a tested function" >&2
       exit 1
     fi
-    ;;
-  decisions)
+}
+
+decisions() {
     canon check
-    ;;
-  *)
-    echo "usage: scripts/check lint|test|cov|decisions" >&2
-    exit 2
-    ;;
-esac
+}
+
+declare -F "${1:-}" >/dev/null || { echo "usage: scripts/check lint|test|cov|decisions" >&2; exit 2; }
+"$@"

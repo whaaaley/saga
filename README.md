@@ -739,7 +739,7 @@ Every command exits 0 on success, 1 from `status` while a saga is in progress, 2
 ### `saga update`
 
 - `saga update` brings `saga` and the `saga-window` beside it up to the project's latest GitHub release, for a copy installed from a release archive, and takes no argument, any argument exiting 2 with the usage.
-- A release build carries its tag, as `v0.1.<n>`, and its repository, as `<owner>/<name>`, both written in when the release workflow builds it; any other build, as one installed with `cargo install`, exits 2 with `saga was not installed from a release; update it the way it was installed`, reaching nothing.
+- A release build carries its tag, as `v0.2.0`, and its repository, as `<owner>/<name>`, both written in when the release workflow builds it; any other build, as one installed with `cargo install`, exits 2 with `saga was not installed from a release; update it the way it was installed`, reaching nothing.
 - It reads the repository's latest release over HTTPS from the GitHub API with an HTTP client linked into `saga`, running no outside program; when that release's tag is the build's own it prints `saga <tag> is the latest release` and exits 0.
 - Otherwise it downloads that release's `saga-linux-x86_64.tar.gz` and `saga-linux-x86_64.tar.gz.sha256`, the archive's SHA-256 in hex, and exits 2 with `the downloaded archive does not match its published SHA-256` when they differ, writing nothing.
 - It writes the archive's `saga` and `saga-window` to temporary names in the folder of the running `saga`, made executable, and only once both are written renames each over its old copy, `saga-window` first, so a failure before the renames leaves both as they were; it then prints `updated saga <old tag> to <new tag>` and exits 0, running nothing it downloaded.
@@ -747,6 +747,14 @@ Every command exits 0 on success, 1 from `status` while a saga is in progress, 2
 - It exits 2 with `cannot reach the latest release: <reason>` when a request fails or answers anything but success, `release <tag> has no <asset>` when the release lacks either file, `the archive of release <tag> holds no <name>` when the archive lacks either binary, and `cannot write <path>: <reason>` when the folder refuses a temporary file or a rename, removing every temporary file it wrote.
 - The SHA-256 comes from the same release as the archive, so it proves the download arrived whole, not who published it; the HTTPS connection to GitHub is what ties both to the repository.
 - The release workflow publishes `saga-linux-x86_64.tar.gz.sha256` beside the archive, and writes the tag and repository into both binaries as it builds them.
+
+### Releases
+
+- The release workflow runs on each push to `main` and on a manual dispatch, and its release job runs only once the checks of `check.yaml` pass, so a run whose checks fail, or that a newer run cancels, publishes nothing.
+- `scripts/ci/create-release.sh` tags the release `<series>.<patch>`, titled `Release <tag>`, on the commit the checks ran on: `series`, a line it sets by hand such as `series=v0.2`, names the minor version, and the patch is one past the highest tag of that series, each number digits alone with no leading zero but `0` itself, or `0` when the series has none yet.
+- A commit adding a feature raises the minor version by editing `series` in the same commit, as `v0.2` to `v0.3`, so its release is `v0.3.0`; every other release raises the patch.
+- A tag is never moved or reused, so a rerun of a released commit takes the next patch.
+- The release job hands its tag to the archive job, which checks out that tag, builds `saga` and `saga-window` with the tag and repository written in for `saga update`, and uploads `saga-linux-x86_64.tar.gz` and `saga-linux-x86_64.tar.gz.sha256` to the release, so a binary and its release never name different tags.
 
 ### `saga verify-run`
 

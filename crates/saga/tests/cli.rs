@@ -6228,9 +6228,7 @@ mod other_tools {
 
     for path in read {
       let text = fs::read_to_string(&path).unwrap().to_lowercase();
-      for tool in ["parity", "acpx"] {
-        assert!(!text.contains(tool), "{} names {}", path.display(), tool);
-      }
+      assert!(!text.contains("acpx"), "{} names acpx", path.display());
     }
   }
 }

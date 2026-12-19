@@ -1,0 +1,61 @@
+version = 4
+
+# Scripts and CI, shared word for word across sibling repositories
+
+[patterns.shell-or-python-shebang]
+regex = '\A#!(/usr/bin/env |/bin/|/usr/bin/)(sh|bash|python3)[ \n]'
+hits = ["#!/bin/bash\nset -e\n", "#!/bin/sh\n# runs go build\n", "#!/usr/bin/env python3\nimport re\n"]
+misses = ["#!/usr/bin/env node\n", "// a comment first\npackage main\n", "\u007fELF\u0002"]
+
+[[rule]]
+title = "Scripts are shell or Python"
+paths = ["scripts/**"]
+claims = [{ op = "matches", pattern = "shell-or-python-shebang", each = true }]
+why = """
+Every file under scripts/ opens with a sh, bash or python3 shebang, decided on 2026-12-19, so Rust, Go, other compiled programs and binaries never live there.
+"""
+
+[patterns.script-head]
+regex = '\A#!/usr/bin/env bash\nset -euo pipefail\n'
+hits = ["#!/usr/bin/env bash\nset -euo pipefail\ncd \"$(dirname \"$0\")/..\"\n"]
+misses = ["#!/bin/sh\nset -e\n", "#!/usr/bin/env bash\n# note\nset -euo pipefail\n"]
+
+[patterns.shell-case]
+regex = '(?m)^\s*case .* in$'
+hits = ["  case \"${1:-}\" in\n"]
+misses = ["# in case of failure\n"]
+
+[patterns.shell-upper-variable]
+regex = '(?m)^\s*(local |export )?[A-Z][A-Z0-9_]*='
+hits = ["SERIES=v0.5\n", "  export TAG=x\n"]
+misses = ["series=v0.5\n", "echo \"tag=$tag\" >> \"$GITHUB_OUTPUT\"\n"]
+
+[patterns.shell-test-command]
+regex = '(?m)(^|[;&|(])\s*test -'
+hits = ["  test -z \"$x\" || exit 1\n", "x && test -f y\n"]
+misses = ["  [ -z \"$x\" ] || exit 1\n", "go test ./...\n", "test() {\n"]
+
+[[rule]]
+title = "Shell scripts are written one way"
+paths = ["scripts/**/*.sh", "scripts/check"]
+claims = [
+  { op = "matches", pattern = "script-head", each = true },
+  { op = "contains", value = 'cd "$(dirname "$0")/', each = true },
+  { op = "not matches", pattern = "shell-case" },
+  { op = "not matches", pattern = "shell-upper-variable" },
+  { op = "not matches", pattern = "shell-test-command" },
+]
+why = """
+Every script starts with #!/usr/bin/env bash and set -euo pipefail, moves to the repository root before touching files, names its variables in lowercase, and picks a subcommand by calling the function the argument names rather than with case.
+Conditions use [ ] rather than test, since a script that dispatches by function name may define its own test().
+One shape across scripts lets a reader skim any of them the same way.
+"""
+
+[[rule]]
+title = ".github holds only YAML workflows"
+paths = [".github/**", "!.github/workflows/*.yaml"]
+kind = "file"
+forbidden = true
+why = """
+Files under .github/ are limited to .yaml workflows under .github/workflows/, preventing .yml duplicates and stray config files.
+"""
