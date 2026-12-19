@@ -366,3 +366,14 @@ fn a_step_counts_as_passed_only_when_the_run_moves_past_it_unheld() {
   assert_eq!(crate::progression::machine::passed_by(&saga, &start, &failed), None);
   assert_eq!(crate::progression::machine::passed_by(&saga, &start, &held), None);
 }
+
+#[test]
+fn an_accepted_sign_off_makes_the_next_check_ready_and_starts_none() {
+  let saga = saga();
+  let held = Progression::new(&saga, reviewing(&saga)).apply(Event::Reviewed { answer: Answer::Approve, cap: 3 }).unwrap().state;
+  let pressed = crate::progression::machine::pass_held(&saga, held, 0).0;
+
+  assert_eq!(pressed.entry().as_deref(), Some("d"));
+  assert!(pressed.running().is_none());
+  assert!(matches!(Progression::new(&saga, pressed).decide(), crate::progression::machine::Decision::Ready(crate::progression::machine::Ready::Check)));
+}

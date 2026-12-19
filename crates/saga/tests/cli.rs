@@ -18103,6 +18103,17 @@ mod longship {
   }
 
   #[test]
+  fn an_accepted_sign_off_alone_leaves_the_next_check_unrun() {
+    let project = started(&[("Sign off", USER), ("Make ok", r#"{ gate = "command_succeed", run = "touch began" }"#)]);
+    let sign_off = project.request("sign-off", "");
+
+    let run = project.decide(&sign_off, "accept");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!project.root.join("began").exists(), "{}", run.text);
+  }
+
+  #[test]
   fn a_session_driver_waits_on_a_sign_off_and_drives_on_after_the_press() {
     let project = started(&[("Sign off", USER), ("Make ok", r#"{ gate = "command_succeed", run = "touch began; test -f ok" }"#)]);
     let sign_off = project.request("sign-off", "");

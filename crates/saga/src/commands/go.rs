@@ -10,6 +10,7 @@ use crate::output::{print, warn};
 use crate::progression::machine;
 use crate::progression::machine::{Decision, Progression, Stop};
 use crate::progression::run;
+use crate::progression::session;
 use crate::progression::types::{Gate, State};
 use crate::state::agents::Log;
 use crate::state::{history, runners, store};
@@ -17,7 +18,7 @@ use crate::trust::pin;
 use crate::trust::request;
 use crate::trust::sign::NO_STATE_FOLDER;
 use anyhow::Context;
-use saga_format::stream::{EventLog, Press};
+use saga_format::stream::EventLog;
 use std::fs;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -248,8 +249,7 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     Err(error) => return Err(anyhow::anyhow!("cannot read {}: {}", cursor_path.display(), error)),
   };
   let deadline = Instant::now() + WAIT_TIMEOUT;
-  let mut pressed: Option<Press> = None;
-  let mut acted = false;
+  let mut presses = session::Presses::default();
   let mut first = true;
   loop {
     if !owned.still_ours() {
@@ -257,18 +257,14 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     }
     for record in stream.read_from(&mut cursor) {
       match record {
-        Ok(press) if press.acted() || !acted => {
-          acted |= press.acted();
-          pressed = Some(press);
-        }
-        Ok(_) => {}
+        Ok(press) => presses.read(press),
         Err(line) => warn::warn(format!("skipped a press stream line without seven fields: {}", line)),
       }
     }
     save_cursor(&cursor_path, cursor);
     let names = names(None)?;
-    let done = |name: &String| stopped(name, &Stop::Complete);
-    if first && !acted && !names.is_empty() && names.iter().all(done) {
+    let complete: Vec<bool> = names.iter().map(|name| stopped(name, &Stop::Complete)).collect();
+    if session::exits_at_first_look(first, &presses, &complete) {
       return Ok(0);
     }
     first = false;
@@ -277,14 +273,14 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     for name in &names {
       let ran = drive(name, None)?;
       let agent = ran.1.agent();
-      woke |= agent || (ran.1 == Stop::Complete && !ran.0.is_empty());
+      woke |= session::woke(&ran.0, &ran.1);
       blocks.push((name.clone(), ran));
       if agent {
         break;
       }
     }
-    if woke || acted {
-      if let Some(press) = pressed.take() {
+    if session::wakes(woke, &presses) {
+      if let Some(press) = presses.take() {
         message::print(&Message::Woke(press));
       }
       for (index, (name, ran)) in blocks.iter().enumerate() {
@@ -293,8 +289,7 @@ pub(crate) fn go_session(session: &str) -> Outcome {
       }
       return Ok(2);
     }
-    pressed = None;
-    acted = false;
+    presses.take();
     let Some(left) = deadline.checked_duration_since(Instant::now()) else { return Ok(0) };
     message::print(&Message::Sleeping);
     use std::io::Write;

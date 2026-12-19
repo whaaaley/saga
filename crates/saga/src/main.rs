@@ -92,6 +92,7 @@ mod progression {
   mod passing;
   mod progress;
   pub(crate) mod run;
+  pub(crate) mod session;
   pub(crate) mod types;
 }
 mod state {
