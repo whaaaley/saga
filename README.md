@@ -374,6 +374,12 @@ It holds no code for any one agent harness: it keeps its own state, runs each ch
 - Vite+, which plugs a project's formatter, linter, test runner and bundler into one entry point and runs them together, is the inspiration for saga as a hub that plugs in the tools agent work needs.
 - GitHub Actions, whose jobs name the jobs they need, is the model for an entry's `needs`.
 
+### Size
+
+<img src="results-size.svg" width="100%" alt="Lines of code of saga">
+
+`scripts/loc.sh` counts saga's lines of Rust, tests included, without blanks, comments or generated code, and writes the chart.
+
 ## Install
 
 You need a Rust toolchain with Cargo.
