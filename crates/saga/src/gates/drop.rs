@@ -296,7 +296,7 @@ fn keep_run(record: &Record) -> anyhow::Result<()> {
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
     Err(error) => return Err(anyhow::Error::msg(failed(error))),
   }
-  let missing = keep_sources(&partial, store::read_state(&record.saga).ok().map(|stored| stored.saga)).map_err(failed).map_err(anyhow::Error::msg)?;
+  let (missing, chapters) = keep_sources(&partial, store::read_state(&record.saga).ok().map(|stored| stored.saga)).map_err(failed).map_err(anyhow::Error::msg)?;
   let kept = KeptRecord {
     saga: record.saga.clone(),
     run: record.run.clone(),
@@ -304,6 +304,7 @@ fn keep_run(record: &Record) -> anyhow::Result<()> {
     reason: record.reason.clone(),
     time: record.time,
     missing,
+    chapters,
   };
   fs::write(partial.join("kept.toml"), toml::to_string(&kept).map_err(anyhow::Error::from)?).map_err(failed).map_err(anyhow::Error::msg)?;
   read_only_tree(&partial).map_err(failed).map_err(anyhow::Error::msg)?;
@@ -318,13 +319,18 @@ struct KeptRecord {
   reason: String,
   time: u64,
   missing: Vec<String>,
+  chapters: std::collections::BTreeMap<String, String>,
 }
 
-fn keep_sources(folder: &Path, source: Option<String>) -> std::io::Result<Vec<String>> {
-  let Some(source) = source else { return Ok(vec![String::from("saga.toml")]) };
-  let Ok(text) = fs::read_to_string(&source) else { return Ok(vec![String::from("saga.toml")]) };
+type Kept = (Vec<String>, std::collections::BTreeMap<String, String>);
+
+fn keep_sources(folder: &Path, source: Option<String>) -> std::io::Result<Kept> {
+  let unread = || (vec![String::from("saga.toml")], std::collections::BTreeMap::new());
+  let Some(source) = source else { return Ok(unread()) };
+  let Ok(text) = fs::read_to_string(&source) else { return Ok(unread()) };
   fs::write(folder.join("saga.toml"), &text)?;
   let mut missing = Vec::new();
+  let mut chapters = std::collections::BTreeMap::new();
   let mut seen: Vec<String> = Vec::new();
   let mut waiting = includes(&text);
   while let Some(chapter) = waiting.pop() {
@@ -332,18 +338,28 @@ fn keep_sources(folder: &Path, source: Option<String>) -> std::io::Result<Vec<St
       continue;
     }
     seen.push(chapter.clone());
-    let path = include::resolve_chapter(&chapter);
+    let path = match include::chapter_place(&chapter) {
+      Ok(path) => path,
+      Err(unfound) => {
+        missing.push(format!("{} ({})", chapter, unfound.reason()));
+        continue;
+      }
+    };
     let Ok(body) = fs::read_to_string(&path) else {
       missing.push(path);
       continue;
     };
-    let kept = folder.join("includes").join(kept_path(&path));
+    let relative = Path::new("includes").join(kept_path(&path));
+    if !chapter.contains('/') && !chapter.ends_with(".toml") {
+      chapters.insert(chapter.clone(), relative.display().to_string());
+    }
+    let kept = folder.join(&relative);
     fs::create_dir_all(kept.parent().unwrap_or(folder))?;
     fs::write(kept, &body)?;
     waiting.extend(includes(&body));
   }
   missing.sort();
-  Ok(missing)
+  Ok((missing, chapters))
 }
 
 pub(crate) fn kept_path(path: &str) -> PathBuf {
@@ -362,7 +378,10 @@ pub(crate) fn kept_path(path: &str) -> PathBuf {
 fn includes(text: &str) -> Vec<String> {
   let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
   let steps = table.get("step").and_then(|steps| steps.as_array()).cloned().unwrap_or_default();
-  steps.iter().filter_map(|step| step.get("saga").and_then(|name| name.as_str()).map(String::from)).collect()
+  steps
+    .iter()
+    .flat_map(|step| ["saga", "on_dirty"].into_iter().filter_map(|key| step.get(key).and_then(|name| name.as_str()).map(String::from)))
+    .collect()
 }
 
 fn read_only_tree(folder: &Path) -> std::io::Result<()> {

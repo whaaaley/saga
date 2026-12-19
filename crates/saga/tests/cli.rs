@@ -1218,7 +1218,7 @@ check = { gate = "file_exists", path = "closing.txt" }
     let run = project.saga(&["start", "wrapper"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("chapters/two.toml"), "{}", run.text);
+    assert!(run.text.contains("no chapter two: looked in chapters, .saga/chapters, "), "{}", run.text);
   }
 
   #[test]
@@ -12494,6 +12494,175 @@ mod kept {
   }
 
   #[test]
+  fn a_drop_maps_each_chapter_name_to_its_kept_copy() {
+    let project = Project::new();
+    started(&project);
+
+    project.drop_yes("run");
+
+    let record = kept_record(&kept_folders(&project)[0]);
+    assert_eq!(record["chapters"]["step"].as_str(), Some("includes/chapters/step.toml"), "{}", record);
+  }
+
+  #[test]
+  fn a_drop_keeps_an_on_dirty_chapter() {
+    let project = Project::new();
+    project.write("chapters/fixes.toml", LIBRARY_STEP);
+    project.write("sagas/run.toml", "version = 1\nname = \"Run\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\non_dirty = \"fixes\"\n");
+    project.saga(&["start", "run"]);
+
+    project.drop_yes("run");
+
+    let folder = &kept_folders(&project)[0];
+    assert!(folder.join("includes/chapters/fixes.toml").exists());
+    assert_eq!(kept_record(folder)["chapters"]["fixes"].as_str(), Some("includes/chapters/fixes.toml"));
+  }
+
+  #[test]
+  fn a_drop_names_a_chapter_in_both_folders_as_missing_and_keeps_the_run() {
+    let project = Project::new();
+    started(&project);
+    project.write(".saga/chapters/step.toml", LIBRARY_STEP);
+
+    let dropped = project.drop_yes("run");
+
+    assert_eq!(dropped.code, 0, "{}", dropped.text);
+    let record = kept_record(&kept_folders(&project)[0]);
+    let missing: Vec<&str> = record["missing"].as_array().unwrap().iter().filter_map(|item| item.as_str()).collect();
+    assert!(missing.contains(&"step (in both chapters/ and .saga/chapters/)"), "{:?}", missing);
+    assert!(record.get("chapters").and_then(|map| map.get("step")).is_none(), "{}", record);
+  }
+
+  #[test]
+  fn a_kept_run_reads_its_chapters_from_its_map_alone() {
+    let project = Project::new();
+    started(&project);
+    let run = run_id(&project);
+    project.drop_yes("run");
+    fs::remove_file(project.root.join("chapters/step.toml")).unwrap();
+    project.write("config-home/saga/chapters/step.toml", "version = 1\nname = \"Other\"\n\n[[step]]\nsaga = \"absent\"\n");
+
+    let scored = project.saga(&["stats", "--saga", "run", "--run", &run]);
+
+    assert_eq!(scored.code, 0, "{}", scored.text);
+  }
+
+  #[test]
+  fn a_kept_run_without_a_mapped_chapter_exits_2() {
+    let project = Project::new();
+    started(&project);
+    let run = run_id(&project);
+    project.drop_yes("run");
+    let folder = kept_folders(&project)[0].clone();
+    let kept = folder.join("kept.toml");
+    fs::set_permissions(&kept, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let mut record = kept_record(&folder);
+    record.remove("chapters");
+    fs::write(&kept, toml::to_string(&record).unwrap()).unwrap();
+
+    let scored = project.saga(&["stats", "--saga", "run", "--run", &run]);
+
+    assert_eq!(scored.code, 2, "{}", scored.text);
+    assert!(scored.text.contains(&format!("step has no kept copy in {}", folder.display())), "{}", scored.text);
+  }
+
+  #[test]
+  fn a_kept_fix_chapter_with_a_review_gate_names_its_kept_copy() {
+    let project = Project::new();
+    project.write("chapters/fixes.toml", LIBRARY_STEP);
+    project.write("sagas/run.toml", "version = 1\nname = \"Run\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\non_dirty = \"fixes\"\n");
+    project.saga(&["start", "run"]);
+    let run = run_id(&project);
+    project.drop_yes("run");
+    let folder = kept_folders(&project)[0].clone();
+    let kept = folder.join("includes/chapters/fixes.toml");
+    fs::set_permissions(&kept, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    fs::write(&kept, "version = 1\nname = \"Fixes\"\n\n[[step]]\ngoal = \"Look\"\ncheck = { gate = \"agent_review\" }\n").unwrap();
+    fs::remove_file(project.root.join("chapters/fixes.toml")).unwrap();
+
+    let scored = project.saga(&["stats", "--saga", "run", "--run", &run]);
+
+    assert_eq!(scored.code, 2, "{}", scored.text);
+    assert!(scored.text.contains(&format!("in {}", kept.strip_prefix(&project.root).unwrap().display())), "{}", scored.text);
+  }
+
+  #[test]
+  fn a_kept_map_entry_outside_its_includes_exits_2() {
+    let project = Project::new();
+    started(&project);
+    let run = run_id(&project);
+    project.drop_yes("run");
+    let folder = kept_folders(&project)[0].clone();
+    let kept = folder.join("kept.toml");
+    fs::set_permissions(&kept, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let mut record = kept_record(&folder);
+    record["chapters"].as_table_mut().unwrap().insert("step".into(), "../../../chapters/step.toml".into());
+    fs::write(&kept, toml::to_string(&record).unwrap()).unwrap();
+
+    let scored = project.saga(&["stats", "--saga", "run", "--run", &run]);
+
+    assert_eq!(scored.code, 2, "{}", scored.text);
+    assert!(scored.text.contains("step has no kept copy in"), "{}", scored.text);
+  }
+
+  #[test]
+  fn a_kept_copy_linked_outside_its_includes_exits_2() {
+    let project = Project::new();
+    started(&project);
+    let run = run_id(&project);
+    project.drop_yes("run");
+    let folder = kept_folders(&project)[0].clone();
+    let copy = folder.join("includes/chapters/step.toml");
+    let includes = folder.join("includes/chapters");
+    fs::set_permissions(&includes, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    fs::remove_file(&copy).unwrap();
+    std::os::unix::fs::symlink(project.root.join("chapters/step.toml"), &copy).unwrap();
+
+    let scored = project.saga(&["stats", "--saga", "run", "--run", &run]);
+
+    assert_eq!(scored.code, 2, "{}", scored.text);
+    assert!(scored.text.contains("step has no kept copy in"), "{}", scored.text);
+  }
+
+  #[test]
+  fn a_kept_include_by_path_linked_outside_its_includes_exits_2() {
+    let project = Project::new();
+    project.write("chapters/step.toml", LIBRARY_STEP);
+    project.write("sagas/run.toml", &STEP_THEN_LAST.replace("saga = \"step\"", "saga = \"chapters/step.toml\""));
+    project.saga(&["start", "run"]);
+    let run = run_id(&project);
+    project.drop_yes("run");
+    let folder = kept_folders(&project)[0].clone();
+    let copy = folder.join("includes/chapters/step.toml");
+    fs::set_permissions(folder.join("includes/chapters"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    fs::remove_file(&copy).unwrap();
+    std::os::unix::fs::symlink(project.root.join("chapters/step.toml"), &copy).unwrap();
+
+    let scored = project.saga(&["stats", "--saga", "run", "--run", &run]);
+
+    assert_eq!(scored.code, 2, "{}", scored.text);
+    assert!(scored.text.contains("chapters/step.toml has no kept copy in"), "{}", scored.text);
+  }
+
+  #[test]
+  fn a_kept_includes_folder_linked_outside_its_run_exits_2() {
+    let project = Project::new();
+    started(&project);
+    let run = run_id(&project);
+    project.drop_yes("run");
+    let folder = kept_folders(&project)[0].clone();
+    project.write("elsewhere/chapters/step.toml", LIBRARY_STEP);
+    fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    fs::rename(folder.join("includes"), project.root.join("old-includes")).unwrap();
+    std::os::unix::fs::symlink(project.root.join("elsewhere"), folder.join("includes")).unwrap();
+
+    let scored = project.saga(&["stats", "--saga", "run", "--run", &run]);
+
+    assert_eq!(scored.code, 2, "{}", scored.text);
+    assert!(scored.text.contains("step has no kept copy in"), "{}", scored.text);
+  }
+
+  #[test]
   fn a_saga_started_again_runs_beside_its_kept_run() {
     let project = Project::new();
     started(&project);
@@ -12622,6 +12791,21 @@ mod kept {
   }
 
   #[test]
+  fn a_kept_run_reads_an_include_named_by_its_path_from_its_copy() {
+    let project = Project::new();
+    project.write("chapters/step.toml", LIBRARY_STEP);
+    project.write("sagas/run.toml", &STEP_THEN_LAST.replace("saga = \"step\"", "saga = \"chapters/step.toml\""));
+    project.saga(&["start", "run"]);
+    let run = run_id(&project);
+    project.drop_yes("run");
+    fs::remove_file(project.root.join("chapters/step.toml")).unwrap();
+
+    let scored = project.saga(&["stats", "--saga", "run", "--run", &run]);
+
+    assert_eq!(scored.code, 0, "{}", scored.text);
+  }
+
+  #[test]
   fn two_includes_of_one_file_name_in_different_folders_are_both_kept() {
     let project = Project::new();
     project.write("chapters/step.toml", LIBRARY_STEP);
@@ -12682,7 +12866,7 @@ mod kept {
 
     assert_eq!(dropped.code, 0, "{}", dropped.text);
     let folder = &kept_folders(&project)[0];
-    assert_eq!(kept_record(folder)["missing"].as_array().unwrap(), &vec![toml::Value::from("chapters/step.toml")]);
+    assert_eq!(kept_record(folder)["missing"].as_array().unwrap(), &vec![toml::Value::from("step (found nowhere)")]);
     assert_eq!(fs::read_to_string(folder.join("saga.toml")).unwrap(), STEP_THEN_LAST);
   }
 
@@ -17845,6 +18029,92 @@ mod config_search {
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains("Write the file"), "{}", run.text);
+  }
+
+  const USES_SHARED: &str = "version = 1\nname = \"Uses\"\n\n[[step]]\nsaga = \"shared\"\n";
+
+  fn chapter_writing(file: &str) -> String {
+    format!("version = 1\nname = \"Shared\"\n\n[[step]]\ngoal = \"Write {}\"\ncheck = {{ gate = \"file_exists\", path = \"{}\" }}\n", file, file)
+  }
+
+  #[test]
+  fn a_chapter_in_dot_saga_chapters_is_included() {
+    let project = Project::new();
+    project.write(".saga/chapters/shared.toml", &chapter_writing("local.txt"));
+    project.write("sagas/uses.toml", USES_SHARED);
+
+    let run = project.saga(&["show", "uses"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("Write local.txt"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_dot_saga_chapter_comes_before_a_global_one() {
+    let project = Project::new();
+    project.write(".saga/chapters/shared.toml", &chapter_writing("local.txt"));
+    project.write("config-home/saga/chapters/shared.toml", &chapter_writing("global.txt"));
+    project.write("sagas/uses.toml", USES_SHARED);
+
+    let run = project.saga(&["show", "uses"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("Write local.txt") && !run.text.contains("Write global.txt"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_chapter_in_both_project_folders_exits_2() {
+    let project = Project::new();
+    project.write("chapters/shared.toml", &chapter_writing("tracked.txt"));
+    project.write(".saga/chapters/shared.toml", &chapter_writing("local.txt"));
+    project.write("sagas/uses.toml", USES_SHARED);
+
+    let run = project.saga(&["show", "uses"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("shared is in both chapters/ and .saga/chapters/: rename one"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_chapter_found_nowhere_names_every_folder_looked_in() {
+    let project = Project::new();
+    project.write("sagas/uses.toml", USES_SHARED);
+
+    let run = project.saga(&["show", "uses"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("no chapter shared: looked in chapters, .saga/chapters, "), "{}", run.text);
+    assert!(run.text.contains("config-home/saga/chapters"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_on_dirty_name_resolves_from_dot_saga_chapters() {
+    let project = Project::new();
+    project.write(".saga/chapters/shared.toml", &chapter_writing("fixed.txt"));
+    project.write(
+      "sagas/reviewed.toml",
+      "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\non_dirty = \"shared\"\n",
+    );
+
+    let run = project.saga(&["show", "reviewed"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn an_on_dirty_name_in_both_project_folders_exits_2() {
+    let project = Project::new();
+    project.write("chapters/shared.toml", &chapter_writing("tracked.txt"));
+    project.write(".saga/chapters/shared.toml", &chapter_writing("local.txt"));
+    project.write(
+      "sagas/reviewed.toml",
+      "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\non_dirty = \"shared\"\n",
+    );
+
+    let run = project.saga(&["show", "reviewed"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("shared is in both chapters/ and .saga/chapters/: rename one"), "{}", run.text);
   }
 
   #[test]

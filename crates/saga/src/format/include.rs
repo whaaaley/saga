@@ -29,13 +29,79 @@ pub(crate) fn resolve_saga(argument: &str) -> anyhow::Result<String> {
   }
 }
 
-pub(crate) fn resolve_chapter(name: &str) -> String {
-  let local = resolve("chapters", name);
-  if local != format!("chapters/{}.toml", name) || Path::new(&local).exists() {
-    return local;
+pub(crate) enum Unfound {
+  Both,
+  Nowhere,
+}
+
+impl Unfound {
+  pub(crate) fn reason(&self) -> &'static str {
+    match self {
+      Unfound::Both => "in both chapters/ and .saga/chapters/",
+      Unfound::Nowhere => "found nowhere",
+    }
   }
-  let found = crate::config::search_folders().into_iter().skip(1).map(|folder| folder.join(&local)).find(|path| path.is_file());
-  found.map_or(local, |path| path.display().to_string())
+}
+
+pub(crate) fn chapter_place(name: &str) -> Result<String, Unfound> {
+  let tracked = resolve("chapters", name);
+  if tracked != format!("chapters/{}.toml", name) {
+    return Ok(tracked);
+  }
+  let hidden = resolve(".saga/chapters", name);
+  match (Path::new(&tracked).exists(), Path::new(&hidden).exists()) {
+    (true, true) => Err(Unfound::Both),
+    (true, false) => Ok(tracked),
+    (false, true) => Ok(hidden),
+    (false, false) => crate::config::global_dir()
+      .map(|folder| folder.join(&tracked))
+      .filter(|path| path.is_file())
+      .map(|path| path.display().to_string())
+      .ok_or(Unfound::Nowhere),
+  }
+}
+
+pub(crate) fn resolve_chapter(name: &str) -> anyhow::Result<String> {
+  chapter_place(name).map_err(|unfound| match unfound {
+    Unfound::Both => anyhow::anyhow!("{} is in both chapters/ and .saga/chapters/: rename one", name),
+    Unfound::Nowhere => {
+      let mut looked = vec![String::from("chapters"), String::from(".saga/chapters")];
+      looked.extend(crate::config::global_dir().map(|folder| folder.join("chapters").display().to_string()));
+      anyhow::anyhow!("no chapter {}: looked in {}", name, looked.join(", "))
+    }
+  })
+}
+
+fn inside_includes(path: &str) -> bool {
+  let mut parts = Path::new(path).components();
+  parts.next() == Some(std::path::Component::Normal("includes".as_ref())) && parts.all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+fn kept_source(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
+  if name.contains('/') || name.ends_with(".toml") {
+    return archived(root, root.join(crate::gates::drop::kept_path(name)), name);
+  }
+  let folder = root.parent().unwrap_or(root);
+  let record: toml::Table = fs::read_to_string(folder.join("kept.toml")).ok().and_then(|text| text.parse().ok()).unwrap_or_default();
+  record
+    .get("chapters")
+    .and_then(|map| map.get(name))
+    .and_then(|path| path.as_str())
+    .filter(|path| inside_includes(path))
+    .map(|path| folder.join(path))
+    .map_or_else(|| Err(no_copy(name, folder)), |path| archived(root, path, name))
+}
+
+fn no_copy(name: &str, folder: &Path) -> anyhow::Error {
+  anyhow::anyhow!("{} has no kept copy in {}", name, std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf()).display())
+}
+
+fn archived(root: &Path, path: PathBuf, name: &str) -> anyhow::Result<PathBuf> {
+  let folder = root.parent().unwrap_or(root);
+  match (fs::canonicalize(folder), fs::canonicalize(&path)) {
+    (Ok(kept), Ok(real)) if !real.starts_with(kept.join("includes")) => Err(no_copy(name, folder)),
+    _ => Ok(path),
+  }
 }
 
 pub(crate) fn stem(path: &str) -> String {
@@ -295,20 +361,29 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
 }
 
 pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<Chapter>> {
-  let included_path = resolve_chapter(included);
-  tried(&included_path);
+  Ok(read_chapters(included, inside)?.1)
+}
+
+fn read_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::Result<(PathBuf, Vec<Chapter>)> {
   let kept = KEPT.lock().ok().and_then(|kept| kept.clone());
-  let source = kept.map_or_else(|| PathBuf::from(&included_path), |root| root.join(crate::gates::drop::kept_path(&included_path)));
+  let source = match kept {
+    Some(root) => kept_source(&root, included)?,
+    None => {
+      let resolved = resolve_chapter(included);
+      tried(resolved.as_deref().unwrap_or(&resolve("chapters", included)));
+      PathBuf::from(resolved?)
+    }
+  };
   let included_text = fs::read_to_string(&source).with_context(|| format!("cannot read {}", source.display()))?;
   let (_, included_entries) = splice(&source.to_string_lossy(), &included_text, inside)?;
-  Ok(included_entries.into_iter().flat_map(|(_, _, _, _, _, chapters)| chapters).collect())
+  Ok((source, included_entries.into_iter().flat_map(|(_, _, _, _, _, chapters)| chapters).collect()))
 }
 
 pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<Chapter>> {
-  let steps = spliced_chapters(gate, inside)?;
+  let (source, steps) = read_chapters(gate, inside)?;
   for step in &steps {
     if matches!(step.check, Check::Verdict {}) {
-      return Err(anyhow::anyhow!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, resolve_chapter(gate)));
+      return Err(anyhow::anyhow!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, source.display()));
     }
   }
   Ok(steps)
