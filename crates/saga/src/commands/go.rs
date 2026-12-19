@@ -254,6 +254,7 @@ pub(crate) fn go_session(session: &str) -> Outcome {
   let mut watch = Watch::new(&folder)?;
   let stream = EventLog::in_folder(&folder);
   let cursor_path = folder.join("waits").join(format!("{}.cursor", session));
+  let reported_path = folder.join("waits").join(format!("{}.reported", session));
   let mut cursor = match fs::read_to_string(&cursor_path) {
     Ok(text) => text.trim().parse::<u64>().map_err(|_| format!("{} holds no byte offset", cursor_path.display())).map_err(anyhow::Error::msg)?,
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -294,7 +295,10 @@ pub(crate) fn go_session(session: &str) -> Outcome {
       return Ok(0);
     }
     first = false;
-    if session::wakes(woke, &presses) {
+    let fingerprint = session::fingerprint(blocks.iter().map(|(name, ran)| (name.as_str(), ran.0.as_slice(), &ran.1)));
+    let last = fs::read_to_string(&reported_path).ok();
+    if session::wakes(woke, &presses) && !session::already_reported(presses.acted(), last.as_deref(), &fingerprint) {
+      save_reported(&reported_path, &fingerprint);
       if let Some(press) = presses.take() {
         message::print(&Message::Woke(press));
       }
@@ -310,6 +314,14 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     use std::io::Write;
     let _ = std::io::stdout().flush();
     watch.next_change(left);
+  }
+}
+
+fn save_reported(path: &Path, fingerprint: &str) {
+  let partial = path.with_extension("reported.partial");
+  let saved = fs::write(&partial, fingerprint).and_then(|()| fs::rename(&partial, path));
+  if let Err(error) = saved {
+    warn::warn(format!("cannot write {}: {}", path.display(), error));
   }
 }
 
