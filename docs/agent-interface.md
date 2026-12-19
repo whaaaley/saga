@@ -2,7 +2,7 @@
 
 This document lists every way an agent meets saga: the commands the working agent runs, the text each one prints, the hooks that drive it, and what the reviewer and builder are given and must answer.
 The README states the rules. This document shows the words, with examples.
-Where the planned longship progression changes a line, the example shows **Today** and **Proposed**. Until longship lands, the Today text is what saga prints.
+Where the longship progression changed a line, the example shows **Today**, what the last release prints, and **Proposed**, what the working tree prints; the Commands section shows the working tree's commands.
 
 ## Exit codes
 
@@ -10,7 +10,7 @@ Where the planned longship progression changes a line, the example shows **Today
 | --- | --- |
 | 0 | success, or complete |
 | 1 | a check or saga not yet passed; `status` while a saga is in progress |
-| 2 | bad usage, a bad saga file, no saga started, or a refused command; also `saga wait`'s ordinary wake, after it prints the wake lines, which the harness's rewake hook relies on to resume the agent |
+| 2 | bad usage, a bad saga file, no saga started, or a refused command; also `saga go --session`'s wake, after it prints the wake lines, which the harness's rewake hook relies on to resume the agent |
 | 3 | `status` once only held steps are left; a drop or restore that waits on the user |
 
 ## The hint block
@@ -153,9 +153,9 @@ hint: held steps wait on the user's sign-off, given with the window's buttons, w
 skill: read saga's SKILL.md before acting on this output
 next: tell the user these steps wait on them, then stop
 ```
-Proposed: this is a user-only stop, so the Stop hook lets the agent stop and `saga wait` does not wake it.
+Proposed: this is a user-only stop, so the Stop hook lets the agent stop and `saga go --session` does not wake it.
 
-### 7. The user presses in the window (wake through `saga wait`)
+### 7. The user presses in the window (wake through `saga go --session`)
 
 **Today and proposed (stderr, exit 2):**
 ```text
@@ -268,8 +268,7 @@ The README's Claude Code hooks are the harness points:
 | Event | Runs | What the agent gets |
 | --- | --- | --- |
 | SessionStart | `saga status`, then `saga current` while one is in progress | the active step block (scenario 1) |
-| Stop | `saga advance --auto` detached, then `saga current` on stderr with exit 2 while `saga status` exits 1 | the step block; under longship, `saga go` and the stop message |
-| Stop (asyncRewake) | `saga wait --session <id>` | the wake lines (scenario 7) |
+| Stop (asyncRewake) | `saga go --session <id>` in the background | the stop message on a stop the agent answers, or the wake lines (scenario 7) after a press |
 
 ## Commands
 
@@ -332,15 +331,14 @@ check: an approving unlock from its opener
 finding: 1. src/search.rs:41: the empty query returns every step (open)
 ```
 
-### `saga advance [--saga <name>] [--auto | --verbose]`
+### `saga retry [--saga <name>]`
 
-Runs the active step's check, chaining through passing command and file checks, and prints `passed step <n>` for each, then the step it stopped at. Exit 0 on a pass, hold or completion, 1 on a failed check or a rejection, and 2 when refused. `--auto` prints nothing and exits 0 when it has nothing to do. Longship removes this command in favour of `saga go` and `saga retry`.
+Runs the failed check of the active step again, its builder first when the builder is on, and on a pass goes on as `saga go` does, printing the same passes and stop message. Exit 2 on a stop the agent answers, 0 on one the user answers or completion, and 2 with `step <n> has no failed check to retry` when its last check did not fail.
 
 ```text
 passed step 4
 passed step 5
-Search: step 6 of 12
-goal: Review the tests
+Search: stopped at step 6 of 12
 ...
 ```
 
@@ -560,12 +558,16 @@ hint: accept is the user's sign-off: show the user the change, and the window's 
 skill: read saga's SKILL.md before acting on this output
 ```
 
-### `saga wait [--session <id>]`
+### `saga go [--saga <name>]`
 
-Sleeps until a saga gains a step the agent acts on, or the user presses. It then prints the wake lines (scenario 7) and exits 2, or exits 0 after `WAIT_TIMEOUT`.
+Drives every started saga, or the one named, through each gate that passes and prints the stop message. Exit 2 on a stop the agent answers, 0 when every saga stops on the user or is complete.
+
+### `saga go --session <id>`
+
+Drives the same way, run by the harness's Stop hook in the background, and takes no other flag. While every saga stops on the user it waits, printing `waiting for the user` each time it sleeps, then prints the wake lines (scenario 7) and exits 2, or exits 0 after `WAIT_TIMEOUT`.
 
 ```text
-waiting for a step to act on
+waiting for the user
 ```
 
 ### `saga update`

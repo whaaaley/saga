@@ -4,6 +4,7 @@ use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::check::{Launched, OUTPUT_GRACE, RELEASE};
 use crate::gates::outcome::Answer;
 use crate::gates::{check, keys, process, review, router};
+use crate::output::message::{self, BuildBrief, Message};
 use crate::progression::machine;
 use crate::progression::types::{Attempt, Gate, State};
 use crate::state::agents::Log;
@@ -30,21 +31,16 @@ pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> anyhow:
 }
 
 pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter, fixed: &[String]) -> String {
-  let mut lines = vec![format!("Build step {} of the saga {}: {}", at + 1, saga.name, working.goal)];
   let entry = saga.entries.iter().find(|entry| entry.first <= at && at < entry.first + entry.count);
-  if let Some(label) = entry.and_then(|entry| entry.group.as_deref()) {
-    lines.push(format!("Its chapter: {}", label));
-  }
-  lines.push(format!("It passes once this check holds: {}", router::describe(&working.check)));
-  if let Ok(decisions) = std::fs::read_to_string(".saga/decisions.md") {
-    lines.push(String::from("Settled decisions the work follows:"));
-    lines.extend(decisions.lines().map(String::from));
-  }
-  if !fixed.is_empty() {
-    lines.push(String::from("Findings to fix:"));
-    lines.extend(fixed.iter().cloned());
-  }
-  format!("{}\n", lines.join("\n"))
+  message::text(&Message::BuildBrief(BuildBrief {
+    step: at + 1,
+    saga: saga.name.clone(),
+    goal: working.goal.clone(),
+    chapter: entry.and_then(|entry| entry.group.clone()),
+    check: router::describe(&working.check),
+    decisions: std::fs::read_to_string(".saga/decisions.md").ok().map(|decisions| decisions.lines().map(String::from).collect()),
+    fixes: fixed.to_vec(),
+  }))
 }
 
 pub(crate) struct Prepared {

@@ -214,6 +214,8 @@ pub(crate) struct Receipt {
   pub(crate) waiter: i32,
   #[serde(default)]
   pub(crate) keyless: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) passed: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]

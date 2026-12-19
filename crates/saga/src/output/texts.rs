@@ -2,8 +2,6 @@ use crate::output::print;
 
 pub(crate) const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 
-pub(crate) const HELD_NEXT: &str = "next: tell the user these steps wait on them, then stop";
-
 pub(crate) const EDITED: &str = "saga status shows the new order and numbers";
 
 pub(crate) const ACCEPT_HINT: &str = "accept is the user's sign-off: show the user the change, and the window's Accept records it";

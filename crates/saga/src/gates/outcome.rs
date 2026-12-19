@@ -28,7 +28,7 @@ impl Unlocked {
   pub(crate) fn applied(self) -> anyhow::Result<Receipt> {
     match self {
       Unlocked::Applied { receipt, .. } => Ok(receipt),
-      _ => Err(anyhow::Error::msg("the check's key opened no gate")),
+      _ => Err(anyhow::Error::msg("the attempt's key opened no gate")),
     }
   }
 }
@@ -41,11 +41,11 @@ pub(crate) struct Target {
   pub(crate) whole: String,
 }
 
-pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>, quiet: bool) -> anyhow::Result<(String, Launched, State)> {
+pub(crate) fn issue(name: &str, saga: &Saga, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>) -> anyhow::Result<(String, Launched, State)> {
   let state = store::with_checkpoint(name, state)?;
   let checkpoint = state.checkpoint.clone().unwrap_or_default();
   let id = keys::fresh_id()?;
-  let launched = check::launch(check, &checkpoint, quiet)?;
+  let launched = check::launch(check, &checkpoint, false)?;
   let runner = match &launched {
     Launched::Command { child } => process::identity(child.id()),
     Launched::Path { .. } => None,
@@ -72,8 +72,7 @@ pub(crate) fn issue(name: &str, state: State, gate: Gate, target: Target, check:
     ballots: Vec::new(),
     auto: false,
   };
-  let issued = machine::started(state, attempt);
-  let written = store::write_state(name, &issued)?;
+  let (written, _) = crate::gates::attempt::open(name, saga, state, attempt)?;
   Ok((id, launched, written))
 }
 
@@ -106,6 +105,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     return cancel(name, cleared, &attempt, hashes);
   }
   let state = settled;
+  let before = state.clone();
   let moved = state.inner() != Some(attempt.inner) || state.fixing() != attempt.fixing;
   if attempt.gate != Gate::Retry && moved {
     return cancel(name, cleared, &attempt, hashes);
@@ -135,6 +135,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     code,
     waiter,
     keyless,
+    passed: machine::passed_by(&saga, &before, &state),
   };
   let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
   history::record(&events);
@@ -174,6 +175,7 @@ pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hash
     code: 2,
     waiter: 1,
     keyless,
+    passed: None,
   };
   let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
   store::write_state(name, &State { receipts, ..state })?;
@@ -224,7 +226,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
       let mut consumed = state;
       consumed.held[place].key = String::new();
       let check = saga.chapter[index].check.clone();
-      let (id, launched, _) = issue(name, consumed, Gate::Retry, target, &check, Some(hash), false)?;
+      let (id, launched, _) = issue(name, &saga, consumed, Gate::Retry, target, &check, Some(hash))?;
       return Ok(Unlocked::Retry {
         name: String::from(name),
         id,
@@ -255,6 +257,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
     code,
     waiter: code,
     keyless,
+    passed: None,
   };
   let receipts = state.receipts.iter().cloned().chain(std::iter::once(receipt.clone())).collect();
   history::record(&events);
@@ -369,6 +372,6 @@ mod tests {
 
   #[test]
   fn only_an_applied_unlock_gives_its_receipt() {
-    assert_eq!(Unlocked::Recorded.applied().err().map(|error| error.to_string()).as_deref(), Some("the check's key opened no gate"));
+    assert_eq!(Unlocked::Recorded.applied().err().map(|error| error.to_string()).as_deref(), Some("the attempt's key opened no gate"));
   }
 }

@@ -2,11 +2,11 @@ use crate::format::saga::Saga;
 use crate::gates::outcome::Answer;
 pub(crate) use crate::progression::holding::set_aside_user_steps;
 use crate::progression::next::{self, Settled, Verdict};
-pub(crate) use crate::progression::next::{Mode, Next};
+pub(crate) use crate::progression::next::{Decision, Ready, Stop};
 pub(crate) use crate::progression::passing::pass_held;
 pub(crate) use crate::progression::progress::{
-  all_attempts, breaks, held_index, held_places, index_of, is_active, is_blocked, is_dropped, is_worked_past, lifecycle, needs_suffix, passed_entry, place_of, settle, settle_for, split_findings, waiting, with_active, with_attempt,
-  with_phase, without_attempt,
+  all_attempts, breaks, held_index, held_places, index_of, is_active, is_blocked, is_dropped, is_worked_past, lifecycle, needs_suffix, passed_by, passed_entry, place_of, settle, settle_for, split_findings, waiting, with_active,
+  with_attempt, with_phase, without_attempt,
 };
 
 use crate::progression::types::{Active, Attempt, Began, Dropped, Gate, Held, Kept, Passed, Rounds, State};
@@ -40,14 +40,8 @@ impl<'a> Progression<'a> {
     Progression { saga, state }
   }
 
-  pub(crate) fn next(&self, mode: Mode, pressing: bool) -> Next {
-    next::decide(
-      next::Facts {
-        pressing,
-        ..next::facts(self.saga, &self.state)
-      },
-      mode,
-    )
+  pub(crate) fn decide(&self) -> Decision {
+    next::decide(next::facts(self.saga, &self.state))
   }
 
   pub(crate) fn apply(self, event: Event) -> anyhow::Result<Applied> {

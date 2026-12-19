@@ -67,9 +67,9 @@ hits = ["  active: Vec<usize>,\n"]
 misses = ["  active: Option<usize>,\n"]
 
 [patterns.exit-codes-hint-and-next]
-regex = 'let mut lines = hint_lines\(&hint\);\s*lines\.push\(format!\(\"next: \{\}\", next\)\);'
-hits = ["  let mut lines = hint_lines(&hint);\n  lines.push(format!(\"next: {}\", next));\n"]
-misses = ["  let mut lines = hint_lines(&hint);\n  lines.push(next);\n"]
+regex = 'let mut lines = vec!\[String::new\(\), format!\("hint: \{\}", guide\.hint\), String::from\(SKILL_LINE\)\];\s*lines\.extend\(guide\.next\.iter\(\)\.map\(\|next\| format!\("next: \{\}", next\)\)\);'
+hits = ["  let mut lines = vec![String::new(), format!(\"hint: {}\", guide.hint), String::from(SKILL_LINE)];\n  lines.extend(guide.next.iter().map(|next| format!(\"next: {}\", next)));\n"]
+misses = ["  let mut lines = vec![String::new(), format!(\"hint: {}\", guide.hint), String::from(SKILL_LINE)];\n  lines.push(next);\n"]
 
 [patterns.a-cargo-workspace]
 regex = '^\[package\]'
@@ -689,7 +689,7 @@ Decided by Dustin on 2026-12-05.
 
 [[rule]]
 title = "Exit codes, hint and next"
-paths = ["README.md", "crates/saga/src/output/print.rs"]
+paths = ["README.md", "crates/saga/src/output/message.rs"]
 claims = [
   { op = "contains", value = "Every command exits 0 on success, 1 from `status` while a saga is in progress, 2 for bad usage, a bad saga file, no saga started, a refused command, or a run that stopped on something the agent answers, and 3 from `status` once only held steps are left." },
   { op = "matches", pattern = "exit-codes-hint-and-next" },
@@ -702,9 +702,9 @@ Modeled on canon's rule of the same name.
 
 [[rule]]
 title = "Output that directs the agent"
-paths = ["crates/saga/src/output/print.rs"]
+paths = ["crates/saga/src/output/message.rs"]
 claims = [
-  { op = "contains", value = "lines.push(format!(\"next: {}\", next));" },
+  { op = "contains", value = "lines.extend(guide.next.iter().map(|next| format!(\"next: {}\", next)));" },
 ]
 why = """
 Every printed step ends with a `next:` line naming the agent's next action, so a hook handing that output to the agent tells it what to do rather than only what state it is in.
@@ -1119,7 +1119,7 @@ saga would then know a harness, which "Agnostic of any harness" rules out; the p
 title = "A reviewer's verdict, not a self-review"
 paths = ["crates/saga/src/gates/review.rs", "crates/saga/src/gates/keys.rs", "crates/saga/tests/cli.rs"]
 claims = [
-  { op = "contains", value = "keys::unlock_key(guard, id, combine(&answers))" },
+  { op = "contains", value = "gates::attempt::present(guard, id, combine(&answers))" },
   { op = "contains", value = "pub(crate) fn unlock_key(" },
   { op = "contains", value = "fn the_configured_reviewer_gets_a_brief_ending_with_the_unlock_id(" },
 ]

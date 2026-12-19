@@ -15491,6 +15491,18 @@ mod the_press_stream {
   }
 
   #[test]
+  fn a_dismissed_press_above_the_step_says_it_was_dismissed() {
+    let project = Project::new();
+    let (sign_off, child) = held_with_wait(&project);
+
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\tdismiss\tdismissed");
+    project.decide(&sign_off, "accept");
+    let run = finished(child);
+
+    assert!(run.text.contains(", which was dismissed\n"), "{}", run.text);
+  }
+
+  #[test]
   fn a_stale_press_above_the_step_says_it_was_stale() {
     let project = Project::new();
     let (sign_off, child) = held_with_wait(&project);

@@ -62,8 +62,10 @@ mod trust {
   pub(crate) mod stale;
 }
 mod gates {
+  pub(crate) mod attempt;
   pub(crate) mod build;
   pub(crate) mod check;
+  pub(crate) mod drive;
   pub(crate) mod drop;
   pub(crate) mod keys;
   pub(crate) mod outcome;
@@ -75,6 +77,7 @@ mod gates {
   pub(crate) mod spawn;
 }
 mod output {
+  pub(crate) mod message;
   pub(crate) mod print;
   pub(crate) mod texts;
   pub(crate) mod warn;

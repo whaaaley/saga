@@ -365,6 +365,13 @@ pub(crate) fn with_active(state: State, list: Vec<Active>) -> State {
   State { active: list.into_iter().next(), ..state }
 }
 
+pub(crate) fn passed_by(saga: &Saga, before: &State, after: &State) -> Option<usize> {
+  let at = before.at(saga);
+  let moved = before.entry() != after.entry() || before.inner() != after.inner();
+  let held = after.held.iter().any(|held| held_index(saga, held) == at);
+  (before.entry().is_some() && moved && !held).then_some(at)
+}
+
 pub(crate) fn is_worked_past(state: &State, id: &str) -> bool {
   state.passed.iter().any(|passed| passed.id == id)
 }

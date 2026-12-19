@@ -55,9 +55,7 @@ impl EventLog {
   }
 
   pub fn append(&self, press: &Press) -> std::io::Result<()> {
-    if let Some(folder) = self.path.parent() {
-      fs::create_dir_all(folder)?;
-    }
+    fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")))?;
     fs::OpenOptions::new().create(true).append(true).open(&self.path)?.write_all(press.line().as_bytes())
   }
 

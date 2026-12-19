@@ -342,3 +342,27 @@ fn a_retry_of_a_step_no_longer_held_or_sent_back_is_refused() {
   });
   assert_eq!(sent.err().map(|error| error.to_string()).as_deref(), Some("a check gate takes approve or reject"));
 }
+
+#[test]
+fn a_step_counts_as_passed_only_when_the_run_moves_past_it_unheld() {
+  let saga = saga();
+  let start = begun(&saga);
+  let passed = Progression::new(&saga, start.clone()).apply(Event::Checked { answer: Answer::Approve, cap: 3 }).unwrap().state;
+  let failed = Progression::new(&saga, start.clone())
+    .apply(Event::Checked {
+      answer: Answer::Reject(String::from("boom")),
+      cap: 3,
+    })
+    .unwrap()
+    .state;
+  let held = Progression::new(&saga, start.clone())
+    .apply(Event::Checked {
+      answer: Answer::Reject(String::from("boom")),
+      cap: 1,
+    })
+    .unwrap()
+    .state;
+  assert_eq!(crate::progression::machine::passed_by(&saga, &start, &passed), Some(0));
+  assert_eq!(crate::progression::machine::passed_by(&saga, &start, &failed), None);
+  assert_eq!(crate::progression::machine::passed_by(&saga, &start, &held), None);
+}

@@ -1,14 +1,15 @@
 use crate::features;
-use crate::format::saga::{Check, Saga};
+use crate::format::saga::Saga;
 use crate::gates;
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, REVIEW_TIMEOUT};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Unlocked};
-use crate::gates::{keys, outcome, placeholders};
+use crate::gates::{keys, placeholders};
+use crate::output::message::{self, Message, ReviewBrief};
 use crate::progression::machine;
 use crate::progression::types::{Attempt, Ballot, Gate, Receipt, State};
 use crate::state::agents::Log;
-use crate::state::{history, runners, store};
+use crate::state::{runners, store};
 use crate::trust::{pin, request};
 use anyhow::Context;
 use sha2::{Digest, Sha256};
@@ -20,24 +21,10 @@ use std::sync::LazyLock;
 
 pub(crate) const DEFAULT_ROUND_CAP: usize = 10;
 
-pub(crate) fn review(guard: fs::File, name: &str) -> anyhow::Result<String> {
+pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<(String, Option<usize>)> {
   let name = String::from(name);
-  let (saga, loaded) = store::load(&name)?;
-  outcome::refuse_waiting(&name, &loaded)?;
-  let state = loaded;
-  if state.complete() {
-    return Err(anyhow::Error::msg("the saga has no active step"));
-  }
-  outcome::refuse_running(&state)?;
-  let chapter = &saga.chapter[state.at(&saga)];
-  let number = state.at(&saga) + 1;
-  if !matches!(chapter.check, Check::Verdict {}) || chapter.by_user {
-    return Err(anyhow::anyhow!("step {} is not a review gate", number));
-  }
-  let open = state.findings().iter().filter(|finding| !finding.closed()).count();
-  if open > 0 {
-    return Err(anyhow::anyhow!("{} findings are open; fix each and run saga resolve <k> before the next review", open));
-  }
+  let chapter = &saga.chapter[state.at(saga)];
+  let number = state.at(saga) + 1;
   let settled = settled(&state)?;
 
   let (config_path, config_read) = crate::config::load();
@@ -71,8 +58,8 @@ pub(crate) fn review(guard: fs::File, name: &str) -> anyhow::Result<String> {
     true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<anyhow::Result<Vec<PathBuf>>>()?,
     false => vec![session],
   };
-  let goal = saga.chapter[state.at(&saga)].goal.clone();
-  let place = machine::place_of(&saga, state.at(&saga));
+  let goal = saga.chapter[state.at(saga)].goal.clone();
+  let place = machine::place_of(saga, state.at(saga));
   let round = state.rejected() + 1;
   let counted = place.clone().map(|(entry, inner)| (entry, inner, round));
   let tokens = match listed {
@@ -109,7 +96,7 @@ pub(crate) fn review(guard: fs::File, name: &str) -> anyhow::Result<String> {
     inner: state.inner().unwrap_or_default(),
     fixing: None,
     work: state.worked().clone().unwrap_or_default(),
-    whole: pin::entry_whole(&saga, &state.entry().clone().unwrap_or_default()),
+    whole: pin::entry_whole(saga, &state.entry().clone().unwrap_or_default()),
     config,
     started: gates::process::now_millis(),
     supervisor: gates::process::own_identity()?,
@@ -120,13 +107,7 @@ pub(crate) fn review(guard: fs::File, name: &str) -> anyhow::Result<String> {
     auto: false,
   };
   let run = state.run;
-  let issued = machine::started(state, attempt.clone());
-  let (opened, held_steps, published) = keys::hold_user_gates(&name, &saga, issued);
-  if !held_steps.is_empty() {
-    history::record(&keys::held_events(&held_steps));
-  }
-  store::write_state(&name, &opened)?;
-  keys::report_holds(&held_steps);
+  let (_, published) = gates::attempt::open(&name, saga, state, attempt.clone())?;
   drop(guard);
 
   let job = |k: usize| Reviewing {
@@ -138,7 +119,7 @@ pub(crate) fn review(guard: fs::File, name: &str) -> anyhow::Result<String> {
     reviewer: &reviewers[k],
     who: reviewer_name(&written[k]),
     session: sessions[k].clone(),
-    brief: brief(&saga, number, &ids[k], &settled),
+    brief: brief(saga, number, &ids[k], &settled),
     number,
     goal: &goal,
     counted: counted.clone(),
@@ -157,16 +138,16 @@ pub(crate) fn review(guard: fs::File, name: &str) -> anyhow::Result<String> {
     }
   }
   let guard = store::lock()?;
-  let receipt = match settled_by {
+  let settled = match settled_by {
     Some(receipt) => receipt,
     None => settle_ballots(&guard, &name, run, attempt_number, &attempt_hash, &id)?,
   };
-  outcome::acknowledge(&name, &receipt)?;
+  let receipt = gates::attempt::acknowledged(&name, settled)?;
   drop(guard);
   if receipt.keyless || !published {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
-  Ok(receipt.outcome)
+  Ok((receipt.outcome, receipt.passed))
 }
 
 struct Reviewing<'a> {
@@ -271,11 +252,9 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
           runners::record_runner(job.name, &runner)?;
         }
         drop(guard);
-        let mut follow_up = vec![String::from("Your reply did not end with a JSON line saga could read, so resend your review.")];
-        follow_up.push(verdict_instruction(&job.id));
-        follow_up.push(format!("unlock id: {}", job.id));
+        let follow_up = message::text(&Message::FollowUp { id: job.id.clone() });
         if let Some(mut released) = child.stdin.take() {
-          let _ = released.write_all(&[RELEASE, format!("{}\n", follow_up.join("\n")).as_bytes()].concat());
+          let _ = released.write_all(&[RELEASE, follow_up.as_bytes()].concat());
         }
         exited_at = None;
         output_ended = false;
@@ -340,10 +319,7 @@ fn settle_ballots(guard: &fs::File, name: &str, run: u64, number: usize, hash: &
     return Err(anyhow::Error::msg("the result was lost to a restart"));
   };
   let answers: Vec<Answer> = attempt.ballots.iter().map(|ballot| ballot.answer.as_deref().map_or_else(|| Answer::Escalate(String::from(NO_ANSWER)), decode_answer)).collect();
-  match keys::unlock_key(guard, id, combine(&answers)) {
-    Ok(Unlocked::Applied { receipt, .. }) => Ok(receipt),
-    _ => Err(anyhow::Error::msg("the combined review opened no gate")),
-  }
+  gates::attempt::present(guard, id, combine(&answers))
 }
 
 pub(crate) fn combine(answers: &[Answer]) -> Answer {
@@ -764,13 +740,6 @@ pub(crate) fn round_cap() -> anyhow::Result<usize> {
   }
 }
 
-pub(crate) fn verdict_instruction(id: &str) -> String {
-  format!(
-    "End your reply with one JSON line and nothing after it: {{\"verdict\": \"approve\", \"id\": \"{id}\"}} when nothing is wrong, {{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"path:line: ...\"]}} with each finding one string, or {{\"verdict\": \"escalate\", \"id\": \"{id}\", \"reason\": \"...\"}} with the reason only the user can decide.",
-    id = id
-  )
-}
-
 const DECISIONS: &str = ".saga/decisions.md";
 
 fn settled(state: &State) -> anyhow::Result<Vec<String>> {
@@ -797,39 +766,16 @@ fn settled(state: &State) -> anyhow::Result<Vec<String>> {
 
 pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) -> String {
   let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
-  let mut lines = vec![
-    format!("Review step {} of the saga {} in {}: {}", number, saga.name, project, saga.chapter[number - 1].goal),
-    String::from("Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code."),
-    String::from("Number each finding and open it with the path:line it concerns."),
-  ];
   let step = &saga.chapter[number - 1];
-  if let Some(template) = &step.brief {
-    let values = [("goal", step.goal.clone()), ("project", project.clone()), ("saga", saga.name.clone()), ("step", number.to_string())];
-    lines.push(fill(template, &values));
-  }
-  lines.extend(settled.iter().cloned());
-  lines.push(verdict_instruction(id));
-  lines.push(format!("unlock id: {}", id));
-  format!("{}\n", lines.join("\n"))
-}
-
-fn fill(template: &str, values: &[(&str, String)]) -> String {
-  let mut filled = String::new();
-  let mut rest = template;
-  while let Some(open) = rest.find('{') {
-    filled.push_str(&rest[..open]);
-    let after = &rest[open..];
-    let named = values.iter().find(|(name, _)| after.starts_with(&format!("{{{}}}", name)));
-    let Some((name, value)) = named else {
-      filled.push('{');
-      rest = &after[1..];
-      continue;
-    };
-    filled.push_str(value);
-    rest = &after[name.len() + 2..];
-  }
-  filled.push_str(rest);
-  filled
+  message::text(&Message::ReviewBrief(ReviewBrief {
+    step: number,
+    saga: saga.name.clone(),
+    project,
+    goal: step.goal.clone(),
+    template: step.brief.clone(),
+    settled: settled.to_vec(),
+    id: String::from(id),
+  }))
 }
 
 const NO_ANSWER: &str = "the reviewer gave no answer";
@@ -1036,7 +982,7 @@ mod tests {
 
   #[test]
   fn the_line_the_brief_teaches_is_the_one_read() {
-    let taught = verdict_instruction("k1");
+    let taught = message::verdict_instruction("k1");
     let line = "{\"verdict\": \"approve\", \"id\": \"k1\"}";
 
     assert!(taught.contains(line), "{}", taught);

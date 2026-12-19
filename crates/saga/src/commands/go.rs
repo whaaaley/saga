@@ -1,14 +1,16 @@
 use crate::Outcome;
 use crate::commands::shape;
 use crate::format::saga::{Check, Saga};
+use crate::gates::drive::{Gates, Live};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Target};
-use crate::gates::{build, check, keys, outcome, process, review};
+use crate::gates::{attempt, build, check, keys, outcome, process, review};
+use crate::output::message::{self, Message, Reason, StopBlock};
 use crate::output::{print, warn};
 use crate::progression::machine;
-use crate::progression::machine::{Mode, Progression};
-use crate::progression::run::{self, Decision, Stop};
-use crate::progression::types::{Gate, Lifecycle, State};
+use crate::progression::machine::{Decision, Progression, Stop};
+use crate::progression::run;
+use crate::progression::types::{Gate, State};
 use crate::state::agents::Log;
 use crate::state::{history, runners, store};
 use crate::trust::pin;
@@ -29,10 +31,6 @@ const RUNNING_POLL: Duration = Duration::from_millis(200);
 
 const IN_FLIGHT_LIMIT: Duration = Duration::from_secs(5);
 
-const SHOWN_PASSES: usize = 10;
-
-const SHOWN_LINES: usize = 40;
-
 pub(crate) fn go(chosen: Option<String>) -> Outcome {
   let mut code = 0;
   let chose = chosen.is_some();
@@ -40,15 +38,14 @@ pub(crate) fn go(chosen: Option<String>) -> Outcome {
   if names.is_empty() {
     return Err(anyhow::Error::msg(crate::output::texts::NO_SAGA));
   }
-  let waiting = |name: &String| store::load(name).is_ok_and(|(_, state)| state.waiting);
+  let waiting = |name: &String| stopped(name, &Stop::Waiting);
   if let Some(name) = names.iter().find(|name| waiting(name)).filter(|_| chose || names.iter().all(waiting)) {
     return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
   }
   let names: Vec<String> = names.into_iter().filter(|name| !waiting(name)).collect();
   for (index, name) in names.iter().enumerate() {
     print!("{}", if index > 0 { "\n" } else { "" });
-    let (passes, stop) = drive(name, false)?;
-    code = code.max(report(name, &passes, &stop)?);
+    code = code.max(report(name, &drive(name, None)?)?);
   }
   Ok(code)
 }
@@ -60,13 +57,11 @@ pub(crate) fn retry(chosen: Option<String>) -> Outcome {
   if state.failed().is_none() || state.complete() {
     return Err(anyhow::anyhow!("step {} has no failed check to retry", state.at(&saga) + 1));
   }
-  let (passes, stop) = drive(&name, true)?;
-  report(&name, &passes, &stop)
+  report(&name, &drive(&name, Some(state.at(&saga)))?)
 }
 
 pub(crate) fn go_on(name: &str) -> Outcome {
-  let (passes, stop) = drive(name, false)?;
-  report(name, &passes, &stop)
+  report(name, &drive(name, None)?)
 }
 
 fn names(chosen: Option<String>) -> anyhow::Result<Vec<String>> {
@@ -80,92 +75,57 @@ fn names(chosen: Option<String>) -> anyhow::Result<Vec<String>> {
   })
 }
 
-fn drive(name: &str, retrying: bool) -> anyhow::Result<(Vec<String>, Stop)> {
-  run::run(&mut Live { name, chained: false, decided: None }, retrying)
+fn stopped(name: &str, stop: &Stop) -> bool {
+  store::load(name).is_ok_and(|(saga, state)| Progression::new(&saga, state).decide() == Decision::Stop(stop.clone()))
 }
 
-struct Live<'a> {
-  name: &'a str,
-  chained: bool,
-  decided: Option<(fs::File, Saga, State)>,
+type Ran = (Vec<String>, Stop, Saga, State);
+
+fn drive(name: &str, retrying: Option<usize>) -> anyhow::Result<Ran> {
+  let mut live = Live::new(&Real, name);
+  let (passes, stop) = run::run(&mut live, retrying)?;
+  let (saga, state) = live.settled().ok_or_else(|| anyhow::Error::msg("the run stopped without deciding"))?;
+  Ok((passes, stop, saga, state))
 }
 
-impl Live<'_> {
-  fn taken(&mut self) -> anyhow::Result<(fs::File, Saga, State)> {
-    self.decided.take().ok_or_else(|| anyhow::Error::msg("the run acted without deciding"))
-  }
-}
+struct Real;
 
-impl run::Driver for Live<'_> {
-  fn decide(&mut self) -> anyhow::Result<Decision> {
-    let guard = store::lock()?;
-    let (saga, state) = store::load(self.name)?;
-    let next = Progression::new(&saga, state.clone()).next(Mode::Manual, false);
-    let decision = run::decision(next, machine::lifecycle(&state) == Lifecycle::Complete, state.failed().cloned());
-    self.decided = Some((guard, saga, state));
-    Ok(decision)
+impl Gates for Real {
+  type Guard = fs::File;
+
+  fn lock(&self) -> anyhow::Result<fs::File> {
+    store::lock()
   }
 
-  fn config(&mut self) -> String {
-    let state = self.decided.take().map(|(_, _, state)| state).unwrap_or_default();
-    review::refuse_changed_config(&state).err().map_or_else(String::new, |problem| format!("{:#}", problem))
+  fn load(&self, name: &str) -> anyhow::Result<(Saga, State)> {
+    store::load(name)
   }
 
-  fn wait(&mut self) {
+  fn wait(&self, guard: fs::File) {
     let watch = Watch::project();
-    self.decided = None;
+    drop(guard);
     watch.map_or_else(|| std::thread::sleep(RUNNING_POLL), |mut watch| watch.next_change(IN_FLIGHT_LIMIT));
   }
 
-  fn review(&mut self) -> anyhow::Result<Vec<String>> {
-    let (guard, saga, state) = self.taken()?;
-    let number = state.at(&saga) + 1;
-    let rounds = state.rejected() + 1;
-    let goal = saga.chapter[state.at(&saga)].goal.clone();
-    let told = review::review(guard, self.name)?;
-    let mut passes = Vec::new();
-    for line in told.lines().take_while(|line| !line.starts_with("not yet: ")) {
-      if line == format!("passed step {}", number) {
-        println!("reviewed {}. {} (approved, {} rounds)", number, goal, rounds);
-        passes.push(format!("reviewed {}. {}", number, goal));
-      } else {
-        println!("{}", line);
-        passes.extend(passed_line(&saga, line));
-      }
-    }
-    Ok(passes)
+  fn check(&self, guard: fs::File, name: &str, saga: &Saga, state: State, chained: bool) -> anyhow::Result<(String, Option<usize>)> {
+    run_check(guard, name, saga, state, chained)
   }
 
-  fn hold(&mut self) -> anyhow::Result<()> {
-    let (guard, saga, state) = self.taken()?;
-    let (held, held_steps, published) = keys::hold_user_gates(self.name, &saga, state);
+  fn review(&self, guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<(String, Option<usize>)> {
+    review::review(guard, name, saga, state)
+  }
+
+  fn hold(&self, guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<()> {
+    let (held, held_steps, published) = keys::hold_user_gates(name, saga, state);
     history::record(&keys::held_events(&held_steps));
-    store::write_state(self.name, &held)?;
+    store::write_state(name, &held)?;
     drop(guard);
     keys::report_holds(&held_steps);
     published.then_some(()).ok_or_else(|| anyhow::Error::msg(NO_KEY_FOLDER))
   }
-
-  fn check(&mut self) -> anyhow::Result<Vec<String>> {
-    let (guard, saga, state) = self.taken()?;
-    let told = run_check(guard, self.name, &saga, state, self.chained)?;
-    self.chained = true;
-    let mut passes = Vec::new();
-    for line in told.lines().take_while(|line| !line.starts_with("not yet: ")) {
-      println!("{}", line);
-      passes.extend(passed_line(&saga, line));
-    }
-    Ok(passes)
-  }
 }
 
-fn passed_line(saga: &Saga, line: &str) -> Option<String> {
-  let number: usize = line.strip_prefix("passed step ")?.parse().ok()?;
-  let goal = &saga.chapter.get(number.checked_sub(1)?)?.goal;
-  Some(format!("passed {}. {}", number, goal))
-}
-
-fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, chained: bool) -> anyhow::Result<String> {
+fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, chained: bool) -> anyhow::Result<(String, Option<usize>)> {
   let chapter = &saga.chapter[state.at(saga)];
   let prepared = build::prepare(saga, &state)?;
   let working = match state.fixing() {
@@ -177,7 +137,7 @@ fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, chained: bo
   let place = machine::place_of(saga, state.at(saga));
   let round = state.rejected() + 1;
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
-  let (id, launched, _) = outcome::issue(name, state, gate, target, &working.check, None, false)?;
+  let (id, launched, _) = outcome::issue(name, saga, state, gate, target, &working.check, None)?;
   let commanded = matches!(working.check, Check::Command { .. } | Check::Build { .. });
   let log = match prepared {
     None if commanded => Log::begin(name, "check", number, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round)), chained),
@@ -216,12 +176,11 @@ pub(crate) fn target_of(saga: &Saga, state: &State) -> Target {
   }
 }
 
-fn settle(guard: fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answer) -> anyhow::Result<String> {
+fn settle(guard: fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answer) -> anyhow::Result<(String, Option<usize>)> {
   if let Some(pid) = pid {
     runners::forget_runner(&guard, name, pid);
   }
-  let receipt = keys::unlock_key(&guard, id, answer)?.applied()?;
-  outcome::acknowledge(name, &receipt)?;
+  let receipt = attempt::settle(&guard, name, id, answer)?;
   drop(guard);
   if receipt.code == 2 {
     return Err(anyhow::Error::msg(receipt.outcome));
@@ -229,58 +188,46 @@ fn settle(guard: fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answe
   if receipt.keyless {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
-  Ok(receipt.outcome)
+  Ok((receipt.outcome, receipt.passed))
 }
 
-fn report(name: &str, passes: &[String], stop: &Stop) -> Outcome {
-  let (saga, state) = store::load(name)?;
-  if let Stop::Config(why) = stop {
-    eprintln!("saga: {}", why);
-    for line in print::hint_lines("run saga status to see every started saga and its steps") {
+fn report(name: &str, ran: &Ran) -> Outcome {
+  let (passes, stop, saga, state) = ran;
+  if let Stop::ConfigChanged(why) = stop {
+    for line in message::render(&Message::Refused {
+      reason: format!("saga: {}", why),
+      guide: print::refusal_guide(),
+    }) {
       eprintln!("{}", line);
     }
     return Ok(2);
   }
-  if *stop == Stop::Complete && passes.is_empty() {
-    println!("complete");
-    return Ok(0);
-  }
   if *stop == Stop::Complete {
-    println!("{}: complete", saga.name);
-    print::print_after(&saga, &state, name)?;
+    let named = (!passes.is_empty()).then(|| saga.name.clone());
+    let guide = named.as_ref().map(|_| print::complete_guide());
+    message::print(&Message::Complete { saga: named, guide });
     return Ok(0);
   }
   if !stop.agent() {
-    print::print_saga(&saga, &state, name)?;
+    print::print_saga(saga, state, name)?;
     return Ok(0);
   }
-  let fixing = state.fixing().map_or_else(String::new, |index| format!(", fix {} of {}", index + 1, saga.chapter[state.at(&saga)].steps.len()));
-  println!("{}: stopped at step {} of {}{}", saga.name, state.at(&saga) + 1, saga.chapter.len(), fixing);
-  if !passes.is_empty() {
-    println!("since your last answer:");
-    for line in passes.iter().take(SHOWN_PASSES) {
-      println!("  {}", line);
-    }
-    if passes.len() > SHOWN_PASSES {
-      println!("  and {} more", passes.len() - SHOWN_PASSES);
-    }
-  }
-  match stop {
-    Stop::Failed(why) => {
-      let lines: Vec<&str> = why.lines().collect();
-      println!("stop: check failed: {}", lines.first().copied().unwrap_or_default());
-      for line in lines.iter().skip(1).skip(lines.len().saturating_sub(SHOWN_LINES + 1)) {
-        println!("{}", line);
-      }
-    }
-    _ => {
-      println!("stop: review rejected (round {})", state.rejected());
-      for (index, finding) in state.findings().iter().enumerate().filter(|(_, finding)| !finding.closed()) {
-        println!("  {}. {}", index + 1, finding.text);
-      }
-    }
-  }
-  print::print_guide(&saga, &state, name)?;
+  let reason = match stop {
+    Stop::Failed(why) => Reason::Failed(why.clone()),
+    _ => Reason::Rejected {
+      round: state.rejected(),
+      findings: state.findings().iter().enumerate().filter(|(_, finding)| !finding.closed()).map(|(index, finding)| (index + 1, finding.text.clone())).collect(),
+    },
+  };
+  message::print(&Message::Stopped(StopBlock {
+    saga: saga.name.clone(),
+    step: state.at(saga) + 1,
+    total: saga.chapter.len(),
+    fix: state.fixing().map(|index| (index + 1, saga.chapter[state.at(saga)].steps.len())),
+    passes: passes.clone(),
+    reason,
+    guide: print::step_guide(saga, state, name)?,
+  }));
   Ok(2)
 }
 
@@ -301,7 +248,7 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     Err(error) => return Err(anyhow::anyhow!("cannot read {}: {}", cursor_path.display(), error)),
   };
   let deadline = Instant::now() + WAIT_TIMEOUT;
-  let mut pressed: Option<String> = None;
+  let mut pressed: Option<Press> = None;
   let mut acted = false;
   let mut first = true;
   loop {
@@ -312,7 +259,7 @@ pub(crate) fn go_session(session: &str) -> Outcome {
       match record {
         Ok(press) if press.acted() || !acted => {
           acted |= press.acted();
-          pressed = Some(said(&press));
+          pressed = Some(press);
         }
         Ok(_) => {}
         Err(line) => warn::warn(format!("skipped a press stream line without seven fields: {}", line)),
@@ -320,7 +267,7 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     }
     save_cursor(&cursor_path, cursor);
     let names = names(None)?;
-    let done = |name: &String| store::load(name).is_ok_and(|(_, state)| machine::lifecycle(&state) == Lifecycle::Complete);
+    let done = |name: &String| stopped(name, &Stop::Complete);
     if first && !names.is_empty() && names.iter().all(done) {
       return Ok(0);
     }
@@ -328,28 +275,28 @@ pub(crate) fn go_session(session: &str) -> Outcome {
     let mut woke = false;
     let mut blocks = Vec::new();
     for name in &names {
-      let (passes, stop) = drive(name, false)?;
-      let agent = stop.agent();
-      woke |= agent || (stop == Stop::Complete && !passes.is_empty());
-      blocks.push((name.clone(), passes, stop));
+      let ran = drive(name, None)?;
+      let agent = ran.1.agent();
+      woke |= agent || (ran.1 == Stop::Complete && !ran.0.is_empty());
+      blocks.push((name.clone(), ran));
       if agent {
         break;
       }
     }
     if woke || acted {
       if let Some(press) = pressed.take() {
-        println!("{}", press);
+        message::print(&Message::Woke(press));
       }
-      for (index, (name, passes, stop)) in blocks.iter().enumerate() {
+      for (index, (name, ran)) in blocks.iter().enumerate() {
         print!("{}", if index > 0 { "\n" } else { "" });
-        report(name, passes, stop)?;
+        report(name, ran)?;
       }
       return Ok(2);
     }
     pressed = None;
     acted = false;
     let Some(left) = deadline.checked_duration_since(Instant::now()) else { return Ok(0) };
-    println!("waiting for the user");
+    message::print(&Message::Sleeping);
     use std::io::Write;
     let _ = std::io::stdout().flush();
     watch.next_change(left);
@@ -361,16 +308,6 @@ fn save_cursor(path: &Path, cursor: u64) {
   let saved = fs::write(&partial, cursor.to_string()).and_then(|()| fs::rename(&partial, path));
   if let Err(error) = saved {
     warn::warn(format!("cannot write {}: {}", path.display(), error));
-  }
-}
-
-fn said(press: &Press) -> String {
-  let pressed = format!("the user pressed {} on the {} request of {}: {}", press.answer, press.kind, press.tool, press.title);
-  match press.outcome.as_str() {
-    "acted" => pressed,
-    "stale" => format!("{}, which was stale", pressed),
-    "dismissed" => format!("{}, which was dismissed", pressed),
-    failed => format!("{}, which {}", pressed, failed),
   }
 }
 
