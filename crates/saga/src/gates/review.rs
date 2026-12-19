@@ -107,7 +107,7 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     auto: false,
   };
   let run = state.run;
-  let (_, published) = gates::attempt::open(&name, saga, state, attempt.clone())?;
+  let (_, published, held) = gates::attempt::open(&name, saga, state, attempt.clone())?;
   drop(guard);
 
   let job = |k: usize| Reviewing {
@@ -147,7 +147,11 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   if receipt.keyless || !published {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
-  Ok((receipt.outcome, receipt.passed))
+  Ok((told_after(&held, receipt.outcome), receipt.passed))
+}
+
+pub(crate) fn told_after(held: &[String], told: String) -> String {
+  held.iter().cloned().chain(std::iter::once(told)).collect::<Vec<_>>().join("\n")
 }
 
 struct Reviewing<'a> {

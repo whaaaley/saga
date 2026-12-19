@@ -39,10 +39,8 @@ pub(crate) fn held_events(held_steps: &[(usize, String)]) -> Vec<String> {
   held_steps.iter().map(|(number, goal)| format!("Step {} held: {}", number, goal)).collect()
 }
 
-pub(crate) fn report_holds(held_steps: &[(usize, String)]) {
-  for (number, _) in held_steps {
-    println!("held step {}: by user", number);
-  }
+pub(crate) fn held_lines(held_steps: &[(usize, String)]) -> Vec<String> {
+  held_steps.iter().map(|(number, _)| format!("held step {}: by user", number)).collect()
 }
 
 pub(crate) fn with_held_lines(outcome: String, held_steps: &[(usize, String)]) -> String {

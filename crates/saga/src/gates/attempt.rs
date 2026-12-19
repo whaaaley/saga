@@ -7,13 +7,12 @@ use crate::progression::types::{Attempt, Receipt, State};
 use crate::state::{history, store};
 use std::fs;
 
-pub(crate) fn open(name: &str, saga: &Saga, state: State, attempt: Attempt) -> anyhow::Result<(State, bool)> {
+pub(crate) fn open(name: &str, saga: &Saga, state: State, attempt: Attempt) -> anyhow::Result<(State, bool, Vec<String>)> {
   let issued = machine::started(state, attempt);
   let (opened, held_steps, published) = keys::hold_user_gates(name, saga, issued);
   history::record(&keys::held_events(&held_steps));
   let written = store::write_state(name, &opened)?;
-  keys::report_holds(&held_steps);
-  Ok((written, published))
+  Ok((written, published, keys::held_lines(&held_steps)))
 }
 
 pub(crate) fn present(guard: &fs::File, id: &str, answer: Answer) -> anyhow::Result<Receipt> {

@@ -41,7 +41,7 @@ pub(crate) struct Target {
   pub(crate) whole: String,
 }
 
-pub(crate) fn issue(name: &str, saga: &Saga, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>) -> anyhow::Result<(String, Launched, State)> {
+pub(crate) fn issue(name: &str, saga: &Saga, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>) -> anyhow::Result<(String, Launched, State, Vec<String>)> {
   let state = store::with_checkpoint(name, state)?;
   let checkpoint = state.checkpoint.clone().unwrap_or_default();
   let id = keys::fresh_id()?;
@@ -72,8 +72,8 @@ pub(crate) fn issue(name: &str, saga: &Saga, state: State, gate: Gate, target: T
     ballots: Vec::new(),
     auto: false,
   };
-  let (written, _) = crate::gates::attempt::open(name, saga, state, attempt)?;
-  Ok((id, launched, written))
+  let (written, _, held) = crate::gates::attempt::open(name, saga, state, attempt)?;
+  Ok((id, launched, written, held))
 }
 
 pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer) -> anyhow::Result<Receipt> {
@@ -226,7 +226,8 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
       let mut consumed = state;
       consumed.held[place].key = String::new();
       let check = saga.chapter[index].check.clone();
-      let (id, launched, _) = issue(name, &saga, consumed, Gate::Retry, target, &check, Some(hash))?;
+      let (id, launched, _, held) = issue(name, &saga, consumed, Gate::Retry, target, &check, Some(hash))?;
+      held.iter().for_each(|line| println!("{}", line));
       return Ok(Unlocked::Retry {
         name: String::from(name),
         id,

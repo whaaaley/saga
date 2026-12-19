@@ -86,7 +86,16 @@ type Ran = (Vec<String>, Stop, Saga, State);
 
 fn drive(name: &str, retrying: Option<usize>) -> anyhow::Result<Ran> {
   let mut live = Live::new(&Real, name);
-  let (passes, stop) = run::run(&mut live, retrying)?;
+  let mut passes = Vec::new();
+  let mut stopped = None;
+  for step in run::Run::new(&mut live, retrying) {
+    match step? {
+      run::Step::Told(line) => message::print(&Message::Passed(line)),
+      run::Step::Passed(pass) => passes.push(pass),
+      run::Step::Stopped(stop) => stopped = Some(stop),
+    }
+  }
+  let stop = stopped.ok_or_else(|| anyhow::Error::msg("the run ended without a stop"))?;
   let (saga, state) = live.settled().ok_or_else(|| anyhow::Error::msg("the run stopped without deciding"))?;
   Ok((passes, stop, saga, state))
 }
@@ -118,13 +127,12 @@ impl Gates for Real {
     review::review(guard, name, saga, state)
   }
 
-  fn hold(&self, guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<()> {
+  fn hold(&self, guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<Vec<String>> {
     let (held, held_steps, published) = keys::hold_user_gates(name, saga, state);
     history::record(&keys::held_events(&held_steps));
     store::write_state(name, &held)?;
     drop(guard);
-    keys::report_holds(&held_steps);
-    published.then_some(()).ok_or_else(|| anyhow::Error::msg(NO_KEY_FOLDER))
+    published.then(|| keys::held_lines(&held_steps)).ok_or_else(|| anyhow::Error::msg(NO_KEY_FOLDER))
   }
 }
 
@@ -140,7 +148,7 @@ fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, chained: bo
   let place = machine::place_of(saga, state.at(saga));
   let round = state.rejected() + 1;
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
-  let (id, launched, _) = outcome::issue(name, saga, state, gate, target, &working.check, None)?;
+  let (id, launched, _, held) = outcome::issue(name, saga, state, gate, target, &working.check, None)?;
   let commanded = matches!(working.check, Check::Command { .. } | Check::Build { .. });
   let log = match prepared {
     None if commanded => Log::begin(name, "check", number, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round)), chained),
@@ -158,7 +166,8 @@ fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, chained: bo
       answer
     }
   };
-  settle(store::lock()?, name, &id, pid, answer)
+  let (told, passed) = settle(store::lock()?, name, &id, pid, answer)?;
+  Ok((review::told_after(&held, told), passed))
 }
 
 pub(crate) fn check_outcome(answer: &Answer) -> &'static str {

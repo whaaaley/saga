@@ -1,7 +1,6 @@
 use crate::format::saga::Saga;
-use crate::output::message::{self, Message};
 use crate::progression::machine::{Decision, Progression, Ready};
-use crate::progression::run::Driver;
+use crate::progression::run::{Acted, Driver};
 use crate::progression::types::State;
 
 pub(crate) trait Gates {
@@ -11,7 +10,7 @@ pub(crate) trait Gates {
   fn wait(&self, guard: Self::Guard);
   fn check(&self, guard: Self::Guard, name: &str, saga: &Saga, state: State, chained: bool) -> anyhow::Result<(String, Option<usize>)>;
   fn review(&self, guard: Self::Guard, name: &str, saga: &Saga, state: State) -> anyhow::Result<(String, Option<usize>)>;
-  fn hold(&self, guard: Self::Guard, name: &str, saga: &Saga, state: State) -> anyhow::Result<()>;
+  fn hold(&self, guard: Self::Guard, name: &str, saga: &Saga, state: State) -> anyhow::Result<Vec<String>>;
 }
 
 pub(crate) struct Live<'a, G: Gates> {
@@ -34,35 +33,42 @@ impl<'a, G: Gates> Live<'a, G> {
     self.decided.take().ok_or_else(|| anyhow::Error::msg("the run acted without deciding"))
   }
 
-  fn review(&mut self) -> anyhow::Result<Vec<String>> {
+  fn review(&mut self) -> anyhow::Result<Acted> {
     let (guard, saga, state) = self.taken()?;
     let at = state.at(&saga);
     let rounds = state.rejected() + 1;
     let goal = saga.chapter[at].goal.clone();
     let (told, passed) = self.gates.review(guard, self.name, &saga, state)?;
-    for line in told.lines().take_while(|line| !line.starts_with("not yet: ")) {
-      match passed {
-        Some(_) if line == format!("passed step {}", at + 1) => message::print(&Message::Passed(format!("reviewed {}. {} (approved, {} rounds)", at + 1, goal, rounds))),
-        _ => message::print(&Message::Passed(String::from(line))),
-      }
-    }
-    Ok(passed.map(|_| format!("reviewed {}. {}", at + 1, goal)).into_iter().collect())
+    let told = told
+      .lines()
+      .take_while(|line| !line.starts_with("not yet: "))
+      .map(|line| match passed {
+        Some(_) if line == format!("passed step {}", at + 1) => format!("reviewed {}. {} (approved, {} rounds)", at + 1, goal, rounds),
+        _ => String::from(line),
+      })
+      .collect();
+    Ok(Acted {
+      told,
+      passed: passed.map(|_| format!("reviewed {}. {}", at + 1, goal)).into_iter().collect(),
+    })
   }
 
-  fn check(&mut self) -> anyhow::Result<Vec<String>> {
+  fn check(&mut self) -> anyhow::Result<Acted> {
     let (guard, saga, state) = self.taken()?;
     let (told, passed) = self.gates.check(guard, self.name, &saga, state, self.chained)?;
     self.chained = true;
-    for line in told.lines().take_while(|line| !line.starts_with("not yet: ")) {
-      message::print(&Message::Passed(String::from(line)));
-    }
-    Ok(passed.map(|at| format!("passed {}. {}", at + 1, saga.chapter[at].goal)).into_iter().collect())
+    Ok(Acted {
+      told: told.lines().take_while(|line| !line.starts_with("not yet: ")).map(String::from).collect(),
+      passed: passed.map(|at| format!("passed {}. {}", at + 1, saga.chapter[at].goal)).into_iter().collect(),
+    })
   }
 
-  fn hold(&mut self) -> anyhow::Result<Vec<String>> {
+  fn hold(&mut self) -> anyhow::Result<Acted> {
     let (guard, saga, state) = self.taken()?;
-    self.gates.hold(guard, self.name, &saga, state)?;
-    Ok(Vec::new())
+    Ok(Acted {
+      told: self.gates.hold(guard, self.name, &saga, state)?,
+      passed: Vec::new(),
+    })
   }
 }
 
@@ -81,7 +87,7 @@ impl<G: Gates> Driver for Live<'_, G> {
     }
   }
 
-  fn act(&mut self, ready: Ready) -> anyhow::Result<Vec<String>> {
+  fn act(&mut self, ready: Ready) -> anyhow::Result<Acted> {
     match ready {
       Ready::Check => self.check(),
       Ready::Review => self.review(),
@@ -98,6 +104,7 @@ impl<G: Gates> Driver for Live<'_, G> {
 mod tests {
   use super::*;
   use crate::progression::machine::{Event, Stop};
+  use crate::progression::run::{Run, Step};
   use std::cell::RefCell;
 
   const ONE: &str = "name = \"Drive\"\nversion = 1\n\n[[step]]\nid = \"a\"\ngoal = \"Write a\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n";
@@ -120,7 +127,7 @@ mod tests {
   }
 
   struct Fake {
-    state: State,
+    state: RefCell<State>,
     next: RefCell<usize>,
     log: RefCell<Vec<String>>,
     passes: bool,
@@ -130,7 +137,7 @@ mod tests {
     fn new(passes: bool) -> Fake {
       let state = Progression::new(&read(), waiting()).apply(Event::Begin).unwrap().state;
       Fake {
-        state,
+        state: RefCell::new(state),
         next: RefCell::new(0),
         log: RefCell::new(Vec::new()),
         passes,
@@ -147,7 +154,7 @@ mod tests {
       Ok(guard)
     }
     fn load(&self, _: &str) -> anyhow::Result<(Saga, State)> {
-      Ok((read(), self.state.clone()))
+      Ok((read(), self.state.borrow().clone()))
     }
     fn wait(&self, guard: usize) {
       self.log.borrow_mut().push(format!("wait {}", guard));
@@ -163,9 +170,9 @@ mod tests {
       self.log.borrow_mut().push(format!("review {}", guard));
       Ok((String::from("passed step 1"), Some(0)))
     }
-    fn hold(&self, guard: usize, _: &str, _: &Saga, _: State) -> anyhow::Result<()> {
+    fn hold(&self, guard: usize, _: &str, _: &Saga, _: State) -> anyhow::Result<Vec<String>> {
       self.log.borrow_mut().push(format!("hold {}", guard));
-      Ok(())
+      Ok(vec![String::from("held step 1: by user")])
     }
   }
 
@@ -175,9 +182,10 @@ mod tests {
     let mut live = Live::new(&fake, "drive");
 
     assert_eq!(live.decide().unwrap(), Decision::Ready(Ready::Check));
-    let passes = live.act(Ready::Check).unwrap();
+    let acted = live.act(Ready::Check).unwrap();
 
-    assert_eq!(passes, ["passed 1. Write a"]);
+    assert_eq!(acted.told, ["passed step 1"]);
+    assert_eq!(acted.passed, ["passed 1. Write a"]);
     assert_eq!(*fake.log.borrow(), ["lock 1", "check 1 false"]);
   }
 
@@ -189,7 +197,7 @@ mod tests {
     live.act(Ready::Check).unwrap();
     live.decide().unwrap();
 
-    assert!(live.act(Ready::Check).unwrap().is_empty());
+    assert_eq!(live.act(Ready::Check).unwrap(), Acted::default());
     assert_eq!(fake.log.borrow()[3], "check 2 true");
   }
 
@@ -198,9 +206,11 @@ mod tests {
     let fake = Fake::new(true);
     let mut live = Live::new(&fake, "drive");
     live.decide().unwrap();
-    assert_eq!(live.act(Ready::Review).unwrap(), ["reviewed 1. Write a"]);
+    let acted = live.act(Ready::Review).unwrap();
+    assert_eq!(acted.told, ["reviewed 1. Write a (approved, 1 rounds)"]);
+    assert_eq!(acted.passed, ["reviewed 1. Write a"]);
     live.decide().unwrap();
-    assert!(live.act(Ready::Hold).unwrap().is_empty());
+    assert_eq!(live.act(Ready::Hold).unwrap().told, ["held step 1: by user"]);
 
     assert_eq!(*fake.log.borrow(), ["lock 1", "review 1", "lock 2", "hold 2"]);
   }
@@ -226,11 +236,29 @@ mod tests {
 
   #[test]
   fn a_run_through_the_live_driver_stops_where_progression_decides() {
-    let waiting = Fake { state: waiting(), ..Fake::new(false) };
+    let waiting = Fake {
+      state: RefCell::new(waiting()),
+      ..Fake::new(false)
+    };
+    let mut live = Live::new(&waiting, "drive");
 
-    let (passes, stop) = crate::progression::run::run(&mut Live::new(&waiting, "drive"), None).unwrap();
+    let steps: Vec<Step> = Run::new(&mut live, None).collect::<anyhow::Result<_>>().unwrap();
 
-    assert!(passes.is_empty());
-    assert_eq!(stop, Stop::Waiting);
+    assert_eq!(steps, [Step::Stopped(Stop::Waiting)]);
+  }
+
+  #[test]
+  fn the_settled_state_is_the_one_decided_under_the_lock() {
+    let fake = Fake {
+      state: RefCell::new(waiting()),
+      ..Fake::new(false)
+    };
+    let mut live = Live::new(&fake, "drive");
+    Run::new(&mut live, None).for_each(drop);
+    *fake.state.borrow_mut() = Fake::new(false).state.into_inner();
+
+    let (_, settled) = live.settled().unwrap();
+
+    assert!(settled.waiting);
   }
 }
