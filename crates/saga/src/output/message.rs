@@ -88,6 +88,83 @@ pub(crate) enum Message {
   Hint(Guide),
   Woke(Press),
   Sleeping,
+  Said(Said),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Said {
+  Resolved(usize),
+  Declined(usize),
+  Held(String),
+  DropAfterRun(String),
+  Begun(String),
+  NotBegun(String),
+  KeptRefusal,
+  Started {
+    saga: String,
+    state: String,
+    window: String,
+    configs: Vec<String>,
+    found: Vec<String>,
+  },
+  KeptConfig,
+  ReviewPrompt,
+  ReviewUnset(String),
+  Wrote(String),
+  DropRequested(String),
+  ChapterDropRequested {
+    chapters: Vec<usize>,
+    reason: String,
+  },
+  NothingToAccept,
+  Broken(String),
+  Entry {
+    word: String,
+    number: usize,
+    goal: String,
+  },
+  AcceptedConfig,
+  ChangedConfig {
+    key: String,
+    was: String,
+    now: String,
+  },
+  Updated(String),
+}
+
+fn acknowledged(said: &Said) -> Vec<String> {
+  match said {
+    Said::Resolved(k) => vec![format!("resolved finding {}", k)],
+    Said::Declined(k) => vec![format!("declined finding {}", k)],
+    Said::Held(line) | Said::Updated(line) => vec![line.clone()],
+    Said::DropAfterRun(saga) => vec![format!("the drop of {} takes effect once the running check or review finishes", saga)],
+    Said::Begun(saga) => vec![format!("begun {}", saga)],
+    Said::NotBegun(saga) => vec![format!("not begun {}", saga)],
+    Said::KeptRefusal => vec![String::from("kept the refusal")],
+    Said::Started { saga, state, window, configs, found } => {
+      let head = [format!("{}: waits for the user to begin it", saga), format!("state: {}", state), format!("window: saga window {}", window)];
+      head
+        .into_iter()
+        .chain(configs.iter().map(|path| format!("config: {}", path)))
+        .chain(found.iter().map(|path| format!("found: {}", path)))
+        .collect()
+    }
+    Said::KeptConfig => vec![String::from("kept the saga config")],
+    Said::ReviewPrompt => vec![String::from(
+      "agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review): ",
+    )],
+    Said::ReviewUnset(config) => vec![format!("hint: set saga.hooks.review in {} or the global config before a run reaches a review", config)],
+    Said::Wrote(path) => vec![format!("wrote {}", path)],
+    Said::DropRequested(reason) => vec![format!("drop requested: {}", reason)],
+    Said::ChapterDropRequested { chapters, reason } => {
+      vec![format!("chapter drop requested: {}: {}", chapters.iter().map(usize::to_string).collect::<Vec<_>>().join(", "), reason)]
+    }
+    Said::NothingToAccept => vec![String::from("nothing to accept")],
+    Said::Broken(saga) => vec![format!("broken {}: drop and start again", saga)],
+    Said::Entry { word, number, goal } => vec![format!("{} {}. {}", word, number, goal)],
+    Said::AcceptedConfig => vec![String::from("accepted config")],
+    Said::ChangedConfig { key, was, now } => vec![format!("changed config: {}", key), format!("was: {}", was), format!("now: {}", now)],
+  }
 }
 
 pub(crate) fn render(message: &Message) -> Vec<String> {
@@ -105,6 +182,7 @@ pub(crate) fn render(message: &Message) -> Vec<String> {
     Message::Hint(guide) => guided(guide),
     Message::Woke(press) => vec![said(press)],
     Message::Sleeping => vec![String::from("waiting for the user")],
+    Message::Said(line) => acknowledged(line),
     Message::FollowUp { id } => vec![
       String::from("Your reply did not end with a JSON line saga could read, so resend your review."),
       verdict_instruction(id),
@@ -117,6 +195,10 @@ pub(crate) fn print(message: &Message) {
   for line in render(message) {
     crate::output::print::write(format_args!("{}\n", line));
   }
+}
+
+pub(crate) fn prompt(message: &Message) -> String {
+  render(message).join("\n")
 }
 
 pub(crate) fn text(message: &Message) -> String {
@@ -547,5 +629,85 @@ mod tests {
 
     assert_eq!(rendered[0], "Your reply did not end with a JSON line saga could read, so resend your review.");
     assert_eq!(rendered[2], "unlock id: abc");
+  }
+
+  #[test]
+  fn each_command_acknowledgement_renders_its_line() {
+    let cases = [
+      (Said::Resolved(2), vec!["resolved finding 2"]),
+      (Said::Declined(3), vec!["declined finding 3"]),
+      (Said::Held(String::from("held step 4: by user")), vec!["held step 4: by user"]),
+      (Said::DropAfterRun(String::from("work")), vec!["the drop of work takes effect once the running check or review finishes"]),
+      (Said::Begun(String::from("work")), vec!["begun work"]),
+      (Said::NotBegun(String::from("work")), vec!["not begun work"]),
+      (Said::KeptRefusal, vec!["kept the refusal"]),
+      (Said::KeptConfig, vec!["kept the saga config"]),
+      (
+        Said::ReviewUnset(String::from(".saga/config.toml")),
+        vec!["hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review"],
+      ),
+      (Said::Wrote(String::from(".saga/config.toml")), vec!["wrote .saga/config.toml"]),
+      (Said::DropRequested(String::from("done")), vec!["drop requested: done"]),
+      (
+        Said::ChapterDropRequested {
+          chapters: vec![2, 5],
+          reason: String::from("moot"),
+        },
+        vec!["chapter drop requested: 2, 5: moot"],
+      ),
+      (Said::NothingToAccept, vec!["nothing to accept"]),
+      (Said::Broken(String::from("work")), vec!["broken work: drop and start again"]),
+      (
+        Said::Entry {
+          word: String::from("accepted"),
+          number: 7,
+          goal: String::from("Write it"),
+        },
+        vec!["accepted 7. Write it"],
+      ),
+      (Said::AcceptedConfig, vec!["accepted config"]),
+      (
+        Said::ChangedConfig {
+          key: String::from("saga.hooks.review"),
+          was: String::from("sh a"),
+          now: String::from("sh b"),
+        },
+        vec!["changed config: saga.hooks.review", "was: sh a", "now: sh b"],
+      ),
+      (Said::Updated(String::from("updated saga v0.1.1 to v0.1.2")), vec!["updated saga v0.1.1 to v0.1.2"]),
+    ];
+    for (said, expected) in cases {
+      assert_eq!(render(&Message::Said(said)), lines(&expected));
+    }
+  }
+
+  #[test]
+  fn the_review_prompt_ends_without_a_newline_for_the_answer() {
+    assert_eq!(
+      prompt(&Message::Said(Said::ReviewPrompt)),
+      "agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review): "
+    );
+  }
+
+  #[test]
+  fn a_start_names_its_state_window_configs_and_found_files() {
+    let started = Said::Started {
+      saga: String::from("Work"),
+      state: String::from("/p/.saga/state/work.toml"),
+      window: String::from("/p"),
+      configs: vec![String::from("/home/u/.config/saga/config.toml")],
+      found: vec![String::from("/home/u/.config/saga/chapters/check.toml")],
+    };
+
+    assert_eq!(
+      render(&Message::Said(started)),
+      lines(&[
+        "Work: waits for the user to begin it",
+        "state: /p/.saga/state/work.toml",
+        "window: saga window /p",
+        "config: /home/u/.config/saga/config.toml",
+        "found: /home/u/.config/saga/chapters/check.toml",
+      ])
+    );
   }
 }

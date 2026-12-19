@@ -1,5 +1,6 @@
 use crate::Outcome;
 use crate::commands::resolve;
+use crate::output::message::{self, Message, Said};
 use crate::output::print;
 use crate::progression::machine;
 use crate::progression::types::Finding;
@@ -19,7 +20,7 @@ pub(crate) fn decline_finding(chosen: Option<String>, number: &str, reason: &str
     history::record(&[format!("Findings cleared on step {}", declined.at(&saga) + 1)]);
   }
   store::write_state(&name, &declined)?;
-  println!("declined finding {}", place + 1);
+  message::print(&Message::Said(Said::Declined(place + 1)));
   if declined.findings().iter().all(Finding::closed) {
     drop(guard);
     return crate::commands::go::go_on(&name);

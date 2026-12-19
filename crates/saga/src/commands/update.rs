@@ -1,3 +1,4 @@
+use crate::output::message::{self, Message, Said};
 use anyhow::Context;
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -121,7 +122,7 @@ pub(crate) fn update() -> crate::Outcome {
   };
   let executable = std::env::current_exe().context("cannot find the running saga")?;
   let folder = executable.parent().context("cannot find the running saga's folder")?;
-  println!("{}", update_from(build, folder, &fetch)?);
+  message::print(&Message::Said(Said::Updated(update_from(build, folder, &fetch)?)));
   Ok(0)
 }
 

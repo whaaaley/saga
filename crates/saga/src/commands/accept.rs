@@ -4,6 +4,7 @@ use crate::format::include;
 use crate::format::saga::Saga;
 use crate::gates::keys::{NO_KEY_FOLDER, Proposal};
 use crate::gates::{drop, keys, outcome, review};
+use crate::output::message::{self, Message, Said};
 use crate::output::print;
 use crate::output::texts::{ACCEPT_HINT, NO_SAGA};
 use crate::progression::machine;
@@ -201,9 +202,9 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
         match drop::pending_drop_numbers(&name).transpose()? {
           Some(mut chapters) => {
             chapters.sort_unstable();
-            println!("chapter drop requested: {}: {}", chapters.iter().map(usize::to_string).collect::<Vec<_>>().join(", "), reason);
+            message::print(&Message::Said(Said::ChapterDropRequested { chapters, reason }));
           }
-          None => println!("drop requested: {}", reason),
+          None => message::print(&Message::Said(Said::DropRequested(reason))),
         }
         print::print_lines(print::hint_lines(ACCEPT_HINT));
         return Ok(1);
@@ -211,7 +212,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
       if yes {
         return Err(stale::stale(Stale::Shown, String::from("accept request is stale: nothing changed")));
       }
-      println!("nothing to accept");
+      message::print(&Message::Said(Said::NothingToAccept));
       print::print_lines(print::hint_lines(ACCEPT_HINT));
       return Ok(0);
     }
@@ -220,7 +221,7 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
         return Err(anyhow::anyhow!("state for {} is broken: the window's Accept drops it", name).into());
       }
       keys::publish_accept_key(&name, &binding)?;
-      println!("broken {}: drop and start again", name);
+      message::print(&Message::Said(Said::Broken(name.clone())));
       print::print_lines(print::hint_lines(ACCEPT_HINT));
       return Ok(1);
     }
@@ -265,10 +266,14 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
   }
   for entry in changed {
     let first = saga.entries[entry].first;
-    println!("{} {}. {}", word, first + 1, saga.chapter[first].goal);
+    message::print(&Message::Said(Said::Entry {
+      word: String::from(word),
+      number: first + 1,
+      goal: saga.chapter[first].goal.clone(),
+    }));
   }
   if config_changed && yes {
-    println!("accepted config");
+    message::print(&Message::Said(Said::AcceptedConfig));
   }
   let map_changed = stored_map != map;
   if config_changed && !yes && map_changed {
@@ -279,14 +284,18 @@ fn accept_with(name: &str, key: Option<&str>) -> Pressed {
         lines.lines().map(|line| line.escape_debug().to_string()).collect::<Vec<_>>().join(", ")
       }
     };
-    println!("changed config: saga-window.auto_accept");
-    println!("was: {}", shown(&stored_map));
-    println!("now: {}", shown(&map));
+    message::print(&Message::Said(Said::ChangedConfig {
+      key: String::from("saga-window.auto_accept"),
+      was: shown(&stored_map),
+      now: shown(&map),
+    }));
   }
   if config_changed && !yes {
-    println!("changed config: saga.hooks.review");
-    println!("was: {}", stored_reviewer.escape_debug());
-    println!("now: {}", reviewer.escape_debug());
+    message::print(&Message::Said(Said::ChangedConfig {
+      key: String::from("saga.hooks.review"),
+      was: stored_reviewer.escape_debug().to_string(),
+      now: reviewer.escape_debug().to_string(),
+    }));
   }
   print::print_lines(print::hint_lines(ACCEPT_HINT));
   if keyless {

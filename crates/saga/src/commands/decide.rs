@@ -5,6 +5,7 @@ use crate::gates::drop::DropFlags;
 use crate::gates::keys::Proposal;
 use crate::gates::outcome::Answer;
 use crate::gates::{drop, keys, process, restore, review};
+use crate::output::message::{self, Message, Said};
 use crate::output::texts::NO_SAGA;
 use crate::output::warn;
 use crate::progression::machine;
@@ -149,7 +150,7 @@ pub(crate) fn decide(id: &str, answer: &str, key: &str) -> Outcome {
   stop_auto_check(&decision.saga)?;
   if waits_for_run(&decision) {
     if !recovering {
-      println!("the drop of {} takes effect once the running check or review finishes", decision.saga);
+      message::print(&Message::Said(Said::DropAfterRun(decision.saga.clone())));
     }
     return Ok(0);
   }
@@ -196,7 +197,7 @@ fn act(decision: &Decision) -> Pressed {
       let saga = include::read_saga(&stored.saga)?;
       keys::take_begin_key(name, hash, &keys::begin_binding(name, &saga, &stored, &review::config_fingerprint()))?;
       keys::retire_begin_key(name);
-      println!("not begun {}", name);
+      message::print(&Message::Said(Said::NotBegun(String::from(name))));
       Ok(0)
     }
     ("sign-off", "accept") => keys::unlock_held(hash, Answer::Approve),
@@ -211,7 +212,7 @@ fn act(decision: &Decision) -> Pressed {
       };
       keys::take_accept_key(name, hash, &binding)?;
       keys::retire_accept_key(name);
-      println!("kept the refusal");
+      message::print(&Message::Said(Said::KeptRefusal));
       Ok(0)
     }
     ("restore", answer) => restore::decide_restore(name, hash, answer == "accept"),

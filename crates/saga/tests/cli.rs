@@ -11188,6 +11188,17 @@ mod dropping_a_chapter {
   }
 
   #[test]
+  fn a_whole_saga_drop_request_shows_in_the_accept_preview() {
+    let project = planned(PLAN);
+    assert_eq!(project.saga(&["drop", "--reason", "no longer wanted", "plan"]).code, 3);
+
+    let preview = project.saga(&["accept", "--saga", "plan"]);
+
+    assert_eq!(preview.code, 1, "{}", preview.text);
+    assert!(preview.text.starts_with("drop requested: no longer wanted\n"), "{}", preview.text);
+  }
+
+  #[test]
   fn a_chapter_drop_request_stands_through_the_next_step_passing() {
     let project = planned(PLAN);
     assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);

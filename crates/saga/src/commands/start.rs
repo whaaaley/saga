@@ -4,6 +4,7 @@ use crate::commands::accept;
 use crate::format::include;
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::{check, drop, keys, outcome, review};
+use crate::output::message::{self, Message, Said};
 use crate::output::print;
 use crate::progression::machine;
 use crate::progression::machine::{Event, Progression};
@@ -74,18 +75,16 @@ pub(crate) fn start(argument: &str, force: bool) -> Outcome {
   }
   store::write_state(&name, &fresh)?;
   let project = std::env::current_dir().map_err(anyhow::Error::from)?;
-  println!("{}: waits for the user to begin it", saga.name);
-  println!("state: {}", project.join(store::state_path(&name)).display());
-  println!("window: saga window {}", shell_word(&project.display().to_string()));
-  for source in crate::config::sources() {
-    println!("config: {}", source.display());
-  }
   let mut found = include::tried_inputs();
   found.dedup();
   let here = fs::canonicalize(&project).unwrap_or_else(|_| project.clone());
-  for path in found.iter().filter(|path| Path::new(path).is_absolute() && !Path::new(path).starts_with(&here)) {
-    println!("found: {}", path);
-  }
+  message::print(&Message::Said(Said::Started {
+    saga: saga.name.clone(),
+    state: project.join(store::state_path(&name)).display().to_string(),
+    window: shell_word(&project.display().to_string()),
+    configs: crate::config::sources().iter().map(|source| source.display().to_string()).collect(),
+    found: found.into_iter().filter(|path| Path::new(path).is_absolute() && !Path::new(path).starts_with(&here)).collect(),
+  }));
   print::print_waiting_guide(&name)?;
   if keyed.is_err() {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER));
@@ -118,7 +117,7 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
   }
   store::write_state(name, &state)?;
   keys::retire_begin_key(name);
-  println!("begun {}", name);
+  message::print(&Message::Said(Said::Begun(String::from(name))));
   print::print_lines(applied.line.lines().map(String::from).collect());
   if machine::lifecycle(&state) == Lifecycle::Complete {
     print::print_saga(&saga, &state, name)?;

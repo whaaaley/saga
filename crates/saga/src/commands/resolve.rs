@@ -2,6 +2,7 @@ use crate::Outcome;
 use crate::commands::shape;
 use crate::format::saga::Saga;
 use crate::gates::outcome;
+use crate::output::message::{self, Message, Said};
 use crate::output::print;
 use crate::progression::machine;
 use crate::progression::types::{Finding, State};
@@ -34,7 +35,7 @@ pub(crate) fn resolve_finding(chosen: Option<String>, number: &str) -> Outcome {
     history::record(&[format!("Findings cleared on step {}", resolved.at(&saga) + 1)]);
   }
   store::write_state(&name, &resolved)?;
-  println!("resolved finding {}", place + 1);
+  message::print(&Message::Said(Said::Resolved(place + 1)));
   if resolved.findings().iter().all(Finding::closed) {
     drop(guard);
     return crate::commands::go::go_on(&name);

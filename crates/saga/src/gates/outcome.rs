@@ -2,6 +2,7 @@ use crate::format::include;
 use crate::format::saga::{Check, Saga};
 use crate::gates::check::Launched;
 use crate::gates::{check, drop, keys, process, review};
+use crate::output::message::{self, Message, Said};
 use crate::output::warn;
 use crate::progression::machine::{self, Press};
 use crate::progression::machine::{Event, Progression};
@@ -227,7 +228,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
       consumed.held[place].key = String::new();
       let check = saga.chapter[index].check.clone();
       let (id, launched, _, held) = issue(name, &saga, consumed, Gate::Retry, target, &check, Some(hash))?;
-      held.iter().for_each(|line| println!("{}", line));
+      held.into_iter().for_each(|line| message::print(&Message::Said(Said::Held(line))));
       return Ok(Unlocked::Retry {
         name: String::from(name),
         id,
