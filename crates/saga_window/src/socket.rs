@@ -1,5 +1,6 @@
 use crate::tabs::SagaTab;
 use crate::{projects, version};
+use saga_format::stream::{EventLog, Press};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -270,17 +271,11 @@ pub(crate) fn request_folder(home: &Path, project: &Path, tool: &str) -> PathBuf
   home.join("saga/unlock").join(relative).join(tool)
 }
 
-pub(crate) fn press_line(millis: u128, fields: [&str; 6]) -> String {
-  let mut line = millis.to_string();
-  for field in fields {
-    line.push('\t');
-    line.extend(field.chars().map(|character| if matches!(character, '\t' | '\r' | '\n') { ' ' } else { character }));
-  }
-  line.push('\n');
-  line
+pub(crate) fn press_line(millis: u128, fields: [&str; 6]) -> Press {
+  Press::new(millis, fields)
 }
 
-pub(crate) fn dismissal_line(millis: u128, filed: &Filed) -> String {
+pub(crate) fn dismissal_line(millis: u128, filed: &Filed) -> Press {
   press_line(millis, [&filed.tool, &filed.id, &filed.kind, &filed.title, "dismiss", "dismissed"])
 }
 
@@ -294,10 +289,8 @@ pub(crate) fn press_outcome(run: &crate::parse::Run) -> String {
   }
 }
 
-pub(crate) fn append_press(home: &Path, project: &Path, line: &str) -> std::io::Result<()> {
-  let folder = home.join("saga").join(project.strip_prefix("/").unwrap_or(project));
-  fs::create_dir_all(&folder)?;
-  fs::OpenOptions::new().create(true).append(true).open(folder.join("presses.log"))?.write_all(line.as_bytes())
+pub(crate) fn append_press(home: &Path, project: &Path, press: &Press) -> std::io::Result<()> {
+  EventLog::in_folder(&home.join("saga").join(project.strip_prefix("/").unwrap_or(project))).append(press)
 }
 
 pub(crate) fn pressed_request(project: &Path, command: &[String]) -> Option<Filed> {
@@ -403,7 +396,7 @@ mod tests {
   fn a_press_line_holds_seven_tab_separated_fields() {
     let fields = ["decide", "ab12", "accept", "a\tb\nc\rd", "accept", "acted"];
 
-    assert_eq!(press_line(5, fields), "5\tdecide\tab12\taccept\ta b c d\taccept\tacted\n");
+    assert_eq!(press_line(5, fields).line(), "5\tdecide\tab12\taccept\ta b c d\taccept\tacted\n");
   }
 
   #[test]
@@ -417,7 +410,7 @@ mod tests {
       saga: String::new(),
     };
 
-    assert_eq!(dismissal_line(7, &filed), "7\tother\tab12\taccept\tt\tdismiss\tdismissed\n");
+    assert_eq!(dismissal_line(7, &filed).line(), "7\tother\tab12\taccept\tt\tdismiss\tdismissed\n");
   }
 
   #[test]
@@ -453,8 +446,8 @@ mod tests {
   fn presses_append_to_the_projects_stream_in_sagas_state_folder() {
     let home = fixtures::socket_folder("press-stream");
 
-    append_press(&home, Path::new("/work/demo"), "1\tsaga\ta\tsign-off\tt\taccept\tacted\n").unwrap();
-    append_press(&home, Path::new("/work/demo"), "2\tsaga\tb\tsign-off\tt\treject\tacted\n").unwrap();
+    append_press(&home, Path::new("/work/demo"), &press_line(1, ["saga", "a", "sign-off", "t", "accept", "acted"])).unwrap();
+    append_press(&home, Path::new("/work/demo"), &press_line(2, ["saga", "b", "sign-off", "t", "reject", "acted"])).unwrap();
 
     let written = std::fs::read_to_string(home.join("saga/work/demo/presses.log")).unwrap_or_default();
     assert_eq!(written, "1\tsaga\ta\tsign-off\tt\taccept\tacted\n2\tsaga\tb\tsign-off\tt\treject\tacted\n");

@@ -76,11 +76,6 @@ fn window_code() -> anyhow::Result<String> {
   Ok(String::from_utf8_lossy(&line).into_owned())
 }
 
-pub(crate) fn press_in_progress() -> bool {
-  let Ok(entries) = fs::read_dir(DECIDING) else { return false };
-  entries.flatten().any(|entry| fs::File::open(entry.path()).is_ok_and(|file| matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))))
-}
-
 fn decide_lock(id: &str) -> anyhow::Result<fs::File> {
   if !Path::new(STATE_FOLDER).exists() {
     return Err(anyhow::Error::msg(NO_SAGA));

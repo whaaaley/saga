@@ -344,6 +344,7 @@ pub(crate) fn cleared(mut state: State) -> State {
     active.failures = 0;
     active.rejected = 0;
     active.fixing = None;
+    active.failed = None;
     active.findings = Vec::new();
   }
   state
@@ -493,6 +494,7 @@ pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
     failures: 0,
     rejected: 0,
     fixing: None,
+    failed: None,
     findings: Vec::new(),
     running: None,
   }

@@ -631,7 +631,7 @@ Decided by Dustin on 2026-12-06.
 title = "Positive gates named for who opens them"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "`command_succeed`, `file_exists` or `file_updated`" },
+  { op = "contains", value = "`command_succeed`, `file_exists`, `file_updated` or `file_sections` step" },
 ]
 why = """
 A step names its gate, command_succeed, file_exists, file_updated, agent_review, agent_build or user_review, each opening only when its condition holds, never on a failure, read from one gate router.
@@ -691,7 +691,7 @@ Decided by Dustin on 2026-12-05.
 title = "Exit codes, hint and next"
 paths = ["README.md", "crates/saga/src/output/print.rs"]
 claims = [
-  { op = "contains", value = "Every command exits 0 on success, 1 for a check or saga not yet passed, 3 from `status` once only held steps are left, and 2 for bad usage, a bad saga file, no saga started, or a refused command." },
+  { op = "contains", value = "Every command exits 0 on success, 1 from `status` while a saga is in progress, 2 for bad usage, a bad saga file, no saga started, a refused command, or a run that stopped on something the agent answers, and 3 from `status` once only held steps are left." },
   { op = "matches", pattern = "exit-codes-hint-and-next" },
 ]
 why = """
@@ -1202,10 +1202,10 @@ title = "Waits wake on a step the agent acts on or an acted press"
 paths = ["README.md"]
 claims = [
   { op = "contains", value = "replaces the first" },
-  { op = "contains", value = "a new `acted` line wakes the wait even when it leaves the agent no new step" },
+  { op = "contains", value = "on an acted press that leaves no new stop" },
 ]
 why = """
-saga wait wakes when a started saga gains a step the agent acts on, or when the press stream gains an acted press, so a Reject or a config Accept that leaves the same step still reaches the agent, and a session's newest wait replaces its earlier one, so each session holds one waiter.
+saga go --session wakes on a stop the agent answers, or when the press stream gains an acted press, so a Reject or a config Accept that leaves the same stop still reaches the agent, and a session's newest driver replaces its earlier one, so each session holds one driver.
 A stale, dismissed or failed press decides nothing and wakes nothing on its own.
 Widened at the user's request in issue #41 to wake on every acted press.
 Decided by Dustin on 2026-12-11.
@@ -1215,10 +1215,10 @@ Decided by Dustin on 2026-12-11.
 title = "A press wakes the agent"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "`saga wait` waits until" },
+  { op = "contains", value = "`saga go --session <id>`, which the harness's Stop hook runs in the background" },
 ]
 why = """
-A Stop hook holds saga wait, which wakes the agent with the step a press or a passed check leaves it, so the user's answer reaches an idle agent with no polling.
+A Stop hook holds saga go --session, which wakes the agent with the stop a press or a run leaves it, so the user's answer reaches an idle agent with no polling.
 Decided by Dustin on 2026-12-06.
 """
 
@@ -1226,10 +1226,10 @@ Decided by Dustin on 2026-12-06.
 title = "Per-session waits instead of a daemon"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "so each session holds one waiter" },
+  { op = "contains", value = "so each session holds one driver" },
 ]
 why = """
-Each idle agent's own Stop hook holds one saga wait, blocking on inotify, and the window stays the one long-lived process, so no daemon runs beside it.
+Each idle agent's own Stop hook holds one saga go --session, blocking on inotify, and the window stays the one long-lived process, so no daemon runs beside it.
 Decided by Dustin on 2026-12-07.
 """
 

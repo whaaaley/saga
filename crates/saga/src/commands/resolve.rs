@@ -28,13 +28,17 @@ pub(crate) fn open_finding(chosen: Option<String>, number: &str) -> anyhow::Resu
 }
 
 pub(crate) fn resolve_finding(chosen: Option<String>, number: &str) -> Outcome {
-  let (_guard, name, saga, state, place) = open_finding(chosen, number)?;
+  let (guard, name, saga, state, place) = open_finding(chosen, number)?;
   let resolved = machine::closed_finding(state, place, None);
   if resolved.findings().iter().all(Finding::closed) {
     history::record(&[format!("Findings cleared on step {}", resolved.at(&saga) + 1)]);
   }
   store::write_state(&name, &resolved)?;
   println!("resolved finding {}", place + 1);
+  if resolved.findings().iter().all(Finding::closed) {
+    drop(guard);
+    return crate::commands::go::go_on(&name);
+  }
   print::print_guide(&saga, &resolved, &name)?;
   Ok(0)
 }

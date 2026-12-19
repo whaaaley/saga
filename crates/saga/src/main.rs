@@ -1,4 +1,4 @@
-use crate::commands::{accept, advance, auto_advance, current, decide, decline, init, issues, list, registry, resolve, shape, show, start, stats, status, update, verify, wait, window};
+use crate::commands::{accept, current, decide, decline, go, init, issues, list, registry, resolve, shape, show, start, stats, status, update, verify, window};
 use crate::format::lint;
 use crate::gates::outcome::Answer;
 use crate::gates::{drop, keys, restore};
@@ -28,11 +28,10 @@ macro_rules! print {
 
 mod commands {
   pub(crate) mod accept;
-  pub(crate) mod advance;
-  pub(crate) mod auto_advance;
   pub(crate) mod current;
   pub(crate) mod decide;
   pub(crate) mod decline;
+  pub(crate) mod go;
   pub(crate) mod init;
   pub(crate) mod issues;
   pub(crate) mod list;
@@ -45,7 +44,6 @@ mod commands {
   pub(crate) mod status;
   pub(crate) mod update;
   pub(crate) mod verify;
-  pub(crate) mod wait;
   pub(crate) mod window;
 }
 mod config;
@@ -90,6 +88,7 @@ mod progression {
   mod next;
   mod passing;
   mod progress;
+  pub(crate) mod run;
   pub(crate) mod types;
 }
 mod state {
@@ -99,7 +98,7 @@ mod state {
   pub(crate) mod store;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | advance [--saga <name>] [--auto | --verbose] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | wait [--session <id>] | update | verify-run | issues | window [<project>...]";
+const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] <saga> | current [--saga <name>] | go [--saga <name>] | go --session <id> | retry [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | update | verify-run | issues | window [<project>...]";
 
 type Outcome = anyhow::Result<i32>;
 
@@ -178,9 +177,9 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["start", saga] if bare => start::start(saga, false),
     ["decide", id, answer, "--key", key] if bare => decide::decide(id, answer, key),
     ["current"] => current::current(chosen),
-    ["advance"] => advance::advance(chosen, false),
-    ["advance", "--verbose"] => advance::advance(chosen, true),
-    ["advance", "--auto"] => auto_advance::auto_advance(chosen),
+    ["go"] => go::go(chosen),
+    ["go", "--session", session] if bare => go::go_session(session),
+    ["retry"] => go::retry(chosen),
     ["unlock", id, "approve"] if bare => keys::unlock(id, Answer::Approve),
     ["unlock", id, "reject", text] if bare => keys::unlock(id, Answer::Reject(text.to_string())),
     ["unlock", id, "escalate", text] if bare => keys::unlock(id, Answer::Escalate(text.to_string())),
@@ -198,8 +197,6 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["stats"] => stats::stats(chosen, None),
     ["stats", "--run", run] => stats::stats(chosen, Some(run)),
     ["list"] if bare => list::list(),
-    ["wait"] if bare => wait::wait(None),
-    ["wait", "--session", session] if bare => wait::wait(Some(session)),
     ["update"] if bare => update::update(),
     ["verify-run"] if bare => verify::verify_run(),
     ["issues"] if bare => issues::issues(),

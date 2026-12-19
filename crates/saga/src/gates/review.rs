@@ -1,17 +1,15 @@
-use crate::commands::shape;
 use crate::features;
 use crate::format::saga::{Check, Saga};
+use crate::gates;
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, REVIEW_TIMEOUT};
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Unlocked};
 use crate::gates::{keys, outcome, placeholders};
-use crate::output::{print, warn};
 use crate::progression::machine;
-use crate::progression::types::{Attempt, Ballot, Gate, Lifecycle, Receipt, State};
+use crate::progression::types::{Attempt, Ballot, Gate, Receipt, State};
 use crate::state::agents::Log;
 use crate::state::{history, runners, store};
 use crate::trust::{pin, request};
-use crate::{Outcome, gates};
 use anyhow::Context;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -22,11 +20,8 @@ use std::sync::LazyLock;
 
 pub(crate) const DEFAULT_ROUND_CAP: usize = 10;
 
-pub(crate) fn review(chosen: Option<String>) -> Outcome {
-  let guard = store::lock()?;
-  let Some(name) = shape::pick(chosen)? else {
-    return Err(anyhow::Error::msg("no saga is in progress"));
-  };
+pub(crate) fn review(guard: fs::File, name: &str) -> anyhow::Result<String> {
+  let name = String::from(name);
   let (saga, loaded) = store::load(&name)?;
   outcome::refuse_waiting(&name, &loaded)?;
   let state = loaded;
@@ -38,9 +33,6 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   let number = state.at(&saga) + 1;
   if !matches!(chapter.check, Check::Verdict {}) || chapter.by_user {
     return Err(anyhow::anyhow!("step {} is not a review gate", number));
-  }
-  if let Some(index) = state.fixing() {
-    return Err(anyhow::anyhow!("step {} is on fix {}; run saga advance until its steps pass", number, index + 1));
   }
   let open = state.findings().iter().filter(|finding| !finding.closed()).count();
   if open > 0 {
@@ -171,20 +163,10 @@ pub(crate) fn review(chosen: Option<String>) -> Outcome {
   };
   outcome::acknowledge(&name, &receipt)?;
   drop(guard);
-  println!("{}", receipt.outcome);
-  match store::load(&name) {
-    Ok((fresh, after)) => {
-      print::print_saga(&fresh, &after, &name)?;
-      if machine::lifecycle(&after) == Lifecycle::Complete {
-        print::print_after(&fresh, &after, &name)?;
-      }
-    }
-    Err(problem) => warn::warn(format!("{:#}", problem)),
-  }
   if receipt.keyless || !published {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER));
   }
-  Ok(receipt.waiter)
+  Ok(receipt.outcome)
 }
 
 struct Reviewing<'a> {

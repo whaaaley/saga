@@ -1,7 +1,6 @@
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Mode {
   Manual,
-  Auto,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -35,7 +34,6 @@ pub(crate) enum Next {
   ConfigChanged,
   Hold,
   Run,
-  Quiet,
 }
 
 pub(crate) fn facts(saga: &crate::format::saga::Saga, state: &crate::progression::types::State) -> Facts {
@@ -63,9 +61,7 @@ pub(crate) fn facts(saga: &crate::format::saga::Saga, state: &crate::progression
 }
 
 pub(crate) fn decide(facts: Facts, mode: Mode) -> Next {
-  if mode == Mode::Auto {
-    return auto(facts);
-  }
+  let _ = mode;
   if facts.waiting {
     return Next::Waiting;
   }
@@ -89,15 +85,6 @@ pub(crate) fn decide(facts: Facts, mode: Mode) -> Next {
     return Next::Hold;
   }
   Next::Run
-}
-
-fn auto(facts: Facts) -> Next {
-  let idle = !facts.waiting && !facts.complete && !facts.running && !facts.fixing && facts.open == 0 && !facts.config_changed && !facts.pressing;
-  match facts.kind {
-    Some(Kind::Review) if idle => Next::Review,
-    Some(Kind::Command | Kind::File) if idle => Next::Run,
-    _ => Next::Quiet,
-  }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -241,30 +228,5 @@ mod tests {
     let fixing = Facts { fixing: true, open: 1, ..at(Kind::Review) };
     assert_eq!(decide(fixing, Mode::Manual), Next::Run);
     assert_eq!(decide(Facts { fixing: true, ..at(Kind::User) }, Mode::Manual), Next::Run);
-  }
-
-  #[test]
-  fn an_auto_advance_runs_only_command_and_file_checks_and_starts_reviews() {
-    assert_eq!(decide(at(Kind::Command), Mode::Auto), Next::Run);
-    assert_eq!(decide(at(Kind::File), Mode::Auto), Next::Run);
-    assert_eq!(decide(at(Kind::Review), Mode::Auto), Next::Review);
-    assert_eq!(decide(at(Kind::Build), Mode::Auto), Next::Quiet);
-    assert_eq!(decide(at(Kind::User), Mode::Auto), Next::Quiet);
-  }
-
-  #[test]
-  fn an_auto_advance_stays_quiet_wherever_a_manual_one_would_refuse_or_wait() {
-    for facts in [
-      Facts { waiting: true, ..at(Kind::Command) },
-      Facts { complete: true, ..at(Kind::Command) },
-      Facts { running: true, ..at(Kind::Command) },
-      Facts { open: 1, ..at(Kind::Review) },
-      Facts { fixing: true, ..at(Kind::Command) },
-      Facts { config_changed: true, ..at(Kind::Command) },
-      Facts { pressing: true, ..at(Kind::Review) },
-      Facts::default(),
-    ] {
-      assert_eq!(decide(facts, Mode::Auto), Next::Quiet, "{:?}", facts);
-    }
   }
 }

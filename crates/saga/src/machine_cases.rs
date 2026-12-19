@@ -1,7 +1,6 @@
 use crate::format::saga::Saga;
 use crate::gates::outcome::Answer;
 use crate::progression::machine::{Event, Progression};
-use crate::progression::machine::{Mode, Next};
 use crate::progression::types::Lifecycle;
 use crate::progression::types::State;
 
@@ -234,74 +233,6 @@ fn a_failing_fix_counts_a_failure_and_stays_on_its_fix() {
   assert_eq!(applied.failed, 1);
   assert_eq!(applied.state.fixing(), Some(0));
   assert_eq!(applied.state.failures(), 2);
-}
-
-fn running(saga: &Saga, auto: bool) -> State {
-  let mut state = begun(saga);
-  let identity = crate::progression::types::Identity { pid: 1, start: 1, boot: String::new() };
-  let attempt = crate::progression::types::Attempt {
-    number: 1,
-    gate: crate::progression::types::Gate::Check,
-    hash: String::from("h"),
-    entry: String::from("a"),
-    inner: 0,
-    fixing: None,
-    work: String::new(),
-    whole: String::new(),
-    config: String::new(),
-    started: 0,
-    supervisor: identity,
-    runner: None,
-    token: None,
-    consumed: None,
-    ballots: Vec::new(),
-    auto,
-  };
-  state.active.iter_mut().for_each(|active| active.running = Some(attempt.clone()));
-  state
-}
-
-#[test]
-fn a_failing_check_an_auto_advance_started_withdraws_its_attempt_counting_nothing() {
-  let saga = saga();
-  let applied = Progression::new(&saga, running(&saga, true))
-    .apply(Event::Checked {
-      answer: Answer::Reject(String::from("boom")),
-      cap: 3,
-    })
-    .unwrap();
-  assert_eq!((applied.line.as_str(), applied.failed, applied.code), ("", 0, 0));
-  assert!(applied.events.is_empty());
-  assert!(applied.state.running().is_none());
-  assert_eq!(applied.state.failures(), 0);
-  assert_eq!(applied.state.entry().as_deref(), Some("a"));
-}
-
-#[test]
-fn a_passing_check_an_auto_advance_started_passes_as_a_manual_one() {
-  let saga = saga();
-  let applied = Progression::new(&saga, running(&saga, true)).apply(Event::Checked { answer: Answer::Approve, cap: 3 }).unwrap();
-  assert_eq!(applied.line, "passed step 1");
-}
-
-#[test]
-fn next_and_acting_read_the_active_step() {
-  let saga = saga();
-  let progression = Progression::new(&saga, begun(&saga));
-  assert_eq!(progression.next(Mode::Auto, false), Next::Run);
-  assert_eq!(progression.acting("machine"), Some((String::from("machine"), 7, String::from("a"), 0, None, 0, 0)));
-  let waiting = Progression::new(&saga, State { waiting: true, ..State::default() });
-  assert_eq!(waiting.next(Mode::Manual, false), Next::Waiting);
-  assert_eq!(waiting.acting("machine"), None);
-}
-
-#[test]
-fn withdrawing_an_auto_attempt_needs_no_saga_and_counts_nothing() {
-  let saga = saga();
-  let state = crate::progression::machine::withdraw(running(&saga, true));
-  assert!(state.running().is_none());
-  assert_eq!(state.failures(), 0);
-  assert_eq!(state.entry().as_deref(), Some("a"));
 }
 
 #[test]

@@ -9,10 +9,8 @@ pub(crate) use crate::progression::progress::{
   with_phase, without_attempt,
 };
 
-use crate::progression::types::{Active, Attempt, Began, Dropped, Gate, Held, Kept, Lifecycle, Passed, Rounds, State};
+use crate::progression::types::{Active, Attempt, Began, Dropped, Gate, Held, Kept, Passed, Rounds, State};
 use crate::progression::{dropping, holding, passing, progress};
-
-pub(crate) type StepKey = (String, u64, String, usize, Option<usize>, usize, usize);
 
 pub(crate) enum Event {
   Begin,
@@ -50,13 +48,6 @@ impl<'a> Progression<'a> {
       },
       mode,
     )
-  }
-
-  pub(crate) fn acting(&self, name: &str) -> Option<StepKey> {
-    let state = &self.state;
-    let acting = progress::lifecycle(state) == Lifecycle::InProgress && state.running().is_none();
-    let place = state.entry().clone().zip(state.inner()).filter(|_| acting);
-    place.map(|(entry, inner)| (String::from(name), state.run, entry, inner, state.fixing(), state.rejected(), state.attempts))
   }
 
   pub(crate) fn apply(self, event: Event) -> anyhow::Result<Applied> {
@@ -132,7 +123,10 @@ fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Res
     Settled::NextFix(fixing) => {
       let line = format!("passed fix {}", state.fixing().unwrap_or_default() + 1);
       let mut moved = state;
-      moved.active.iter_mut().for_each(|active| active.fixing = fixing);
+      moved.active.iter_mut().for_each(|active| {
+        active.fixing = fixing;
+        active.failed = None;
+      });
       (moved, line, Vec::new(), 0, 0)
     }
     Settled::Pass => passed(saga, state),
@@ -144,7 +138,10 @@ fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Res
     Settled::Fail | Settled::EnterFixes => {
       let failures = state.failures() + 1;
       let mut moved = state;
-      moved.active.iter_mut().for_each(|active| active.failures = failures);
+      moved.active.iter_mut().for_each(|active| {
+        active.failures = failures;
+        active.failed = Some(why.clone());
+      });
       (moved, format!("not yet: {}", why), vec![failed_event], 0, 1)
     }
   })
@@ -196,12 +193,6 @@ pub(crate) fn started(state: State, attempt: Attempt) -> State {
   } else {
     next.active.iter_mut().for_each(|active| active.running = Some(attempt.clone()));
   }
-  next
-}
-
-pub(crate) fn marked_auto(state: State) -> State {
-  let mut next = state;
-  next.active.iter_mut().filter_map(|active| active.running.as_mut()).for_each(|running| running.auto = true);
   next
 }
 

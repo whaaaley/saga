@@ -10,12 +10,12 @@ pub(crate) const ACCEPT_HINT: &str = "accept is the user's sign-off: show the us
 
 pub(crate) const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting on this output";
 
-pub(crate) const HAND_OFF: &str = "saga advance hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the step waits until it does";
+pub(crate) const HAND_OFF: &str = "the run hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the step waits until it does";
 
 pub(crate) const IN_CHECK: &str = "a check cannot change a saga";
 
 pub(crate) fn with_saga(text: &str, name: &str) -> String {
-  with_flag(text, &["saga advance", "saga resolve", "saga accept"], " --saga ", &print::shell_quoted(name))
+  with_flag(text, &["saga retry", "saga resolve", "saga accept"], " --saga ", &print::shell_quoted(name))
 }
 
 fn with_flag(text: &str, commands: &[&str], flag: &str, value: &str) -> String {

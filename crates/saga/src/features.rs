@@ -1,18 +1,17 @@
 use crate::gates::review;
 use std::path::Path;
 
-pub(crate) const AUTO_ADVANCE: &str = "auto_advance";
 pub(crate) const BUILDER: &str = "builder";
 pub(crate) const CONFIG_APPROVAL: &str = "config_approval";
 pub(crate) const SIDEBAR: &str = "sidebar";
 pub(crate) const SOUND: &str = "sound";
 const AUTO_ACCEPT: &str = "auto_accept";
 
-const KNOWN: [&str; 3] = [AUTO_ADVANCE, BUILDER, CONFIG_APPROVAL];
+const KNOWN: [&str; 2] = [BUILDER, CONFIG_APPROVAL];
 
 const WINDOW: [&str; 2] = [SIDEBAR, SOUND];
 
-const OFF_BY_DEFAULT: [&str; 2] = [AUTO_ADVANCE, CONFIG_APPROVAL];
+const OFF_BY_DEFAULT: [&str; 1] = [CONFIG_APPROVAL];
 
 pub(crate) fn enabled(name: &str) -> anyhow::Result<bool> {
   let (path, read) = crate::config::load();

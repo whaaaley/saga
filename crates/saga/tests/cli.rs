@@ -138,10 +138,13 @@ impl Project {
     let saga = env!("CARGO_BIN_EXE_saga");
     let script = [
       String::from("#!/bin/sh"),
-      String::from("id=$(sed -n 's/^unlock id: //p')"),
+      String::from("brief=$(cat)"),
+      String::from("id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p')"),
+      String::from("step=$(printf '%s\\n' \"$brief\" | sed -n 's/^Review step \\([0-9]*\\) .*/\\1/p' | head -n 1)"),
       String::from("printf '%s' \"$id\" > .last-id"),
       String::from("if [ -f .during ]; then sh .during; fi"),
-      String::from("if [ -f .answer ]; then kind=$(head -n 1 .answer); rest=$(tail -n +2 .answer); else kind=approve; rest=; fi"),
+      String::from("answer=.answer; if [ -f \".answer-$step\" ]; then answer=\".answer-$step\"; fi"),
+      String::from("if [ -f \"$answer\" ]; then kind=$(head -n 1 \"$answer\"); rest=$(tail -n +2 \"$answer\"); else kind=approve; rest=; fi"),
       String::from("if [ \"$kind\" = approve ]; then set -- approve; else set -- \"$kind\" \"$rest\"; fi"),
       format!("'{}' unlock \"$id\" \"$@\" > .unlocked 2>&1", saga),
       String::from("code=$?"),
@@ -156,16 +159,16 @@ impl Project {
     fs::set_permissions(self.root.join("scripts/review"), fs::Permissions::from_mode(0o755)).unwrap();
   }
 
-  // Runs `saga advance --saga <saga>` with the reviewer answering `answer`, as `review` does.
+  // Runs `saga go --saga <saga>` with the reviewer answering `answer`, as `review` does.
   fn review_saga(&self, saga: &str, answer: &str) -> Run {
     self.write(".answer", answer);
-    self.saga(&["advance", "--saga", saga])
+    self.advance(&["--saga", saga])
   }
 
-  // Runs `saga advance` with the reviewer answering `answer`: `approve`, or `reject` or `escalate` then its text on the next line.
+  // Runs `saga go` with the reviewer answering `answer`: `approve`, or `reject` or `escalate` then its text on the next line.
   fn review(&self, answer: &str) -> Run {
     self.write(".answer", answer);
-    self.saga(&["advance"])
+    self.advance(&[])
   }
 
   // Every unlock key file saga published for this project, by its path under the unlock folder.
@@ -311,6 +314,14 @@ impl Project {
   }
 
   // Runs saga, a plain `start` followed by the user's Begin, so a test of the work after the start reads as before.
+  fn advance(&self, rest: &[&str]) -> Run {
+    let retry = self.saga(&[&["retry"], rest].concat());
+    if retry.code == 2 && !retry.text.contains("stop: ") {
+      return self.saga(&[&["go"], rest].concat());
+    }
+    retry
+  }
+
   fn saga(&self, args: &[&str]) -> Run {
     let run = Run::from(self.command(args).output().unwrap());
     let plain_start = args.first() == Some(&"start");
@@ -392,7 +403,7 @@ struct Run {
 
 impl Run {
   fn says_complete(&self) -> bool {
-    self.text.lines().any(|line| line.trim() == "complete")
+    self.text.lines().any(|line| line.trim() == "complete" || line.ends_with(": complete"))
   }
 
   fn from(output: Output) -> Run {
@@ -555,7 +566,7 @@ mod start {
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.write("first.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["start", "--force", "two"]);
 
@@ -570,8 +581,8 @@ mod start {
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
+    project.advance(&[]);
 
     let run = project.saga(&["start", "two"]);
 
@@ -599,7 +610,7 @@ mod start {
     let pass = r#"{ gate = "command_succeed", run = "exit 0" }"#;
     project.write("sagas/one.toml", &one_step(pass));
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let grown = format!("{}\n[[step]]\ngoal = \"Pass again\"\ncheck = {}\n", one_step(pass), pass);
     project.write("sagas/one.toml", &grown);
 
@@ -614,7 +625,7 @@ mod start {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.remove("sagas/one.toml");
 
     let run = project.saga(&["start", "two"]);
@@ -683,8 +694,8 @@ mod current {
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
+    project.advance(&[]);
 
     let run = project.saga(&["current"]);
 
@@ -711,21 +722,10 @@ mod advance {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo said-on-pass" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(!run.text.contains("said-on-pass"), "{}", run.text);
-  }
-
-  #[test]
-  fn a_passing_check_prints_its_output_with_verbose() {
-    let project = Project::new();
-    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo said-on-pass" }"#));
-    project.saga(&["start", "one"]);
-
-    let run = project.saga(&["advance", "--verbose"]);
-
-    assert!(run.text.contains("said-on-pass"), "{}", run.text);
   }
 
   #[test]
@@ -734,9 +734,9 @@ mod advance {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo said-on-fail; echo erred >&2; false" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("said-on-fail") && run.text.contains("erred"), "{}", run.text);
   }
 
@@ -746,9 +746,9 @@ mod advance {
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.saga(&["start", "two"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(run.text.contains("first.txt"));
     assert!(project.saga(&["current"]).text.contains("step 1 of 2"));
   }
@@ -760,9 +760,9 @@ mod advance {
     project.write("first.txt/inside", "");
     project.saga(&["start", "two"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
   }
 
   #[test]
@@ -773,7 +773,7 @@ mod advance {
     project.write("sagas/one.toml", &one_step(&check));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(project.read("code.txt").trim(), "2");
     assert_eq!(run.code, 0, "{}", run.text);
@@ -788,10 +788,10 @@ mod advance {
     project.write("elsewhere/two.toml", &saga);
     project.saga(&["start", "elsewhere/two.toml"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(project.read("code.txt").trim(), "2");
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert!(project.saga(&["current"]).text.contains("step 2 of 2"));
   }
 
@@ -802,9 +802,9 @@ mod advance {
     project.write("first.txt", "");
     project.saga(&["start", "two"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(project.saga(&["current"]).text.contains("Write the second file"));
   }
 
@@ -815,9 +815,9 @@ mod advance {
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0);
     assert!(run.says_complete());
@@ -830,10 +830,10 @@ mod advance {
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
+    project.advance(&[]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0);
     assert!(run.says_complete());
@@ -845,7 +845,7 @@ mod advance {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0);
     assert!(run.says_complete());
@@ -857,9 +857,9 @@ mod advance {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 3" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
   }
 
   #[test]
@@ -868,7 +868,7 @@ mod advance {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "! (exit 3)" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0);
     assert!(run.says_complete());
@@ -880,9 +880,9 @@ mod advance {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "! (exit 0)" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
   }
 
   #[test]
@@ -892,7 +892,7 @@ mod advance {
     project.write("marker", "");
     project.saga(&["start", "elsewhere/one.toml"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0);
     assert!(run.says_complete());
@@ -905,9 +905,9 @@ mod advance {
     project.write("elsewhere/first.txt", "");
     project.saga(&["start", "elsewhere/two.toml"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
   }
 
   #[test]
@@ -916,9 +916,9 @@ mod advance {
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "reviews"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert!(run.text.contains("passed step 1"), "{}", run.text);
+    assert!(run.text.contains("reviewed 1. Review the first draft (approved, 1 rounds)"), "{}", run.text);
   }
 
   #[test]
@@ -928,7 +928,7 @@ mod advance {
     project.saga(&["start", "reviews"]);
     let run = project.review("reject\nthe intro is vague");
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(run.text.contains("the intro is vague"));
   }
 
@@ -944,19 +944,6 @@ mod advance {
   }
 
   #[test]
-  fn a_verdict_does_not_carry_over_to_the_next_step() {
-    let project = Project::new();
-    project.write("sagas/reviews.toml", REVIEW_TWICE);
-    project.saga(&["start", "reviews"]);
-    project.review("approve");
-    project.write(".answer", "reject\n1. redo it");
-
-    let run = project.saga(&["advance"]);
-
-    assert_eq!(run.code, 1, "{}", run.text);
-  }
-
-  #[test]
   fn an_edit_to_a_pending_step_takes_effect_at_once() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
@@ -964,9 +951,9 @@ mod advance {
     project.saga(&["start", "two"]);
     project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replace("Write the second file", "Write the ready file"));
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(project.saga(&["current"]).text.contains("Write the ready file"));
   }
 
@@ -978,7 +965,7 @@ mod advance {
     project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replacen("first.txt\" }", "ready.txt\" }", 1));
     project.write("ready.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2);
   }
@@ -990,7 +977,7 @@ mod advance {
     project.saga(&["start", "two"]);
     project.remove("sagas/two.toml");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2);
   }
@@ -1002,7 +989,7 @@ mod advance {
     project.saga(&["start", "two"]);
     project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replacen("gate = \"file_exists\"", "gate = \"vibes\"", 1));
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2);
   }
@@ -1013,7 +1000,7 @@ mod advance {
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.write("first.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write(
       "sagas/two.toml",
       r#"version = 1
@@ -1025,7 +1012,7 @@ check = { gate = "file_exists", path = "first.txt" }
 "#,
     );
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2);
   }
@@ -1034,7 +1021,7 @@ check = { gate = "file_exists", path = "first.txt" }
   fn exits_2_with_no_saga_started() {
     let project = Project::new();
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2);
   }
@@ -1050,7 +1037,7 @@ mod status {
     project.write("sagas/three.toml", &three);
     project.write("first.txt", "");
     project.saga(&["start", "three"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["status"]);
 
@@ -1065,7 +1052,7 @@ mod status {
     let project = Project::new();
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let one = one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#);
     let two = format!("{}\n[[step]]\ngoal = \"Pass again\"\ncheck = {{ gate = \"command_succeed\", run = \"exit 0\" }}\n", one);
     project.write("sagas/one.toml", &two);
@@ -1083,8 +1070,8 @@ mod status {
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
+    project.advance(&[]);
 
     let run = project.saga(&["status"]);
 
@@ -1104,8 +1091,8 @@ mod status {
 mod next {
   use super::*;
 
-  const WORK: &str = "next: work toward the goal, then run saga advance";
-  const ASK: &str = "next: run saga advance, which hands the work to your reviewer and waits for its unlock";
+  const WORK: &str = "next: work toward the goal, then stop";
+  const ASK: &str = "next: stop, and the run hands the work to your reviewer";
   const ADDRESS: &str = "next: fix each open finding, then run saga resolve <k> for it";
 
   fn last_line(run: &Run) -> &str {
@@ -1174,9 +1161,9 @@ mod next {
     project.write("first.txt", "");
     project.saga(&["start", "two"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(last_line(&run), WORK);
+    assert_eq!(last_line(&run), "next: fix what failed, then run saga retry");
   }
 
   #[test]
@@ -1184,7 +1171,7 @@ mod next {
     let project = Project::new();
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["current"]);
 
@@ -1199,9 +1186,9 @@ mod next {
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert!(!run.text.contains("next:"));
   }
@@ -1281,11 +1268,11 @@ check = { gate = "file_exists", path = "closing.txt" }
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "wrapper"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(project.saga(&["current"]).text.contains("Write the closing file"));
   }
 
@@ -1370,7 +1357,7 @@ check = { gate = "file_exists", path = "closing.txt" }
     project.write("sagas/slow.toml", &one_step(check));
     project.saga(&["start", "slow"]);
 
-    let advancing = project.spawn(&["advance"]);
+    let advancing = project.spawn(&["go"]);
     assert!(wait_until(|| project.root.join("checking").exists()));
     let restarted = project.saga(&["start", "--force", "slow"]);
     project.write("go", "");
@@ -1432,7 +1419,7 @@ check = { gate = "file_exists", path = "closing.txt" }
     project.write("sagas/wrapper.toml", WRAPS_TWO);
     project.write("first.txt", "");
     project.saga(&["start", "wrapper"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let grown = TWO_FILE_CHAPTERS.replacen("[[step]]", "[[step]]\ngoal = \"Write the opening file\"\ncheck = { gate = \"file_exists\", path = \"opening.txt\" }\n\n[[step]]", 1);
     project.write("chapters/two.toml", &grown);
 
@@ -1471,7 +1458,7 @@ check = { gate = "file_exists", path = "closing.txt" }
     project.saga(&["start", "wrapper"]);
     project.remove("chapters/two.toml");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2);
   }
@@ -1502,8 +1489,9 @@ check = { gate = "agent_review" }
   fn busy_neighbor(project: &Project) -> String {
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "reviews"]);
-    project.review_saga("reviews", "approve");
+    project.write(".answer-1", "approve");
     project.review_saga("reviews", "reject\nkeep me");
+    project.remove(".answer-1");
     assert!(project.saga(&["current", "--saga", "reviews"]).text.starts_with("Reviews: step 2 of 2"));
     let state = project.read(".saga/state/reviews.toml");
     assert!(state.contains("keep me"));
@@ -1595,7 +1583,7 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("other/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["start", "other/one.toml"]);
 
@@ -1647,7 +1635,7 @@ check = { gate = "agent_review" }
 
   #[test]
   fn a_saga_flag_naming_no_started_saga_exits_2_on_every_command() {
-    let commands: Vec<Vec<&str>> = vec![vec!["current", "--saga", "other"], vec!["advance", "--saga", "other"], vec!["status", "--saga", "other"]];
+    let commands: Vec<Vec<&str>> = vec![vec!["current", "--saga", "other"], vec!["go", "--saga", "other"], vec!["status", "--saga", "other"]];
     for command in commands {
       let project = Project::new();
       let neighbor = busy_neighbor(&project);
@@ -1665,11 +1653,11 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("sagas/plan.toml", PLANNING);
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.saga(&["start", "plan"]);
 
     let current = project.saga(&["current", "--saga", "one"]);
-    let advance = project.saga(&["advance", "--saga", "one"]);
+    let advance = project.advance(&["--saga", "one"]);
     let status = project.saga(&["status", "--saga", "one"]);
 
     assert_eq!((current.code, current.text.trim()), (0, "complete"));
@@ -1700,7 +1688,7 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("sagas/plan.toml", PLANNING);
     project.saga(&["start", "one"]);
-    project.saga(&["advance", "--saga", "one"]);
+    project.advance(&["--saga", "one"]);
     project.saga(&["start", "plan"]);
 
     let run = project.saga(&["current"]);
@@ -1714,7 +1702,7 @@ check = { gate = "agent_review" }
     let project = Project::new();
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["current"]);
 
@@ -1730,7 +1718,7 @@ check = { gate = "agent_review" }
     project.saga(&["start", "plan"]);
     project.saga(&["start", "two"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2);
     assert!(run.text.contains("plan"));
@@ -1744,12 +1732,12 @@ check = { gate = "agent_review" }
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.write("first.txt", "");
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.saga(&["start", "two"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(project.saga(&["current", "--saga", "two"]).text.contains("step 2 of 2"));
   }
 
@@ -1761,9 +1749,9 @@ check = { gate = "agent_review" }
     project.write("first.txt", "");
     project.saga(&["start", "two"]);
 
-    let run = project.saga(&["advance", "--saga", "two"]);
+    let run = project.advance(&["--saga", "two"]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(project.saga(&["current", "--saga", "two"]).text.contains("step 2 of 2"));
     assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
   }
@@ -1773,9 +1761,9 @@ check = { gate = "agent_review" }
     let project = Project::new();
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0);
     assert!(run.says_complete());
@@ -1790,26 +1778,9 @@ check = { gate = "agent_review" }
 
     let run = project.review_saga("second", "reject\ntoo long");
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(project.saga(&["current", "--saga", "second"]).text.contains("finding: 1. too long (open)"));
     assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
-  }
-
-  #[test]
-  fn bare_review_with_several_running_exits_2_naming_them() {
-    let project = Project::new();
-    project.write("sagas/reviews.toml", REVIEW_TWICE);
-    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
-    project.saga(&["start", "reviews"]);
-    project.saga(&["start", "two"]);
-    let before = project.read(".saga/state/reviews.toml");
-
-    let run = project.review("approve");
-
-    assert_eq!(run.code, 2);
-    assert!(run.text.contains("reviews"));
-    assert!(run.text.contains("two"));
-    assert_eq!(project.read(".saga/state/reviews.toml"), before);
   }
 
   #[test]
@@ -1818,12 +1789,12 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.saga(&["start", "reviews"]);
 
     let run = project.review("reject\ntoo long");
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(project.saga(&["current", "--saga", "reviews"]).text.contains("finding: 1. too long (open)"));
   }
 
@@ -1837,7 +1808,7 @@ check = { gate = "agent_review" }
 
     let run = project.saga(&["current", "--saga", "reviews"]);
 
-    let named = "next: run saga advance --saga reviews, which hands the work to your reviewer and waits for its unlock";
+    let named = "next: stop, and the run hands the work to your reviewer";
     assert_eq!(last_line(&run), named);
   }
 
@@ -1848,21 +1819,19 @@ check = { gate = "agent_review" }
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let started = project.saga(&["start", "reviews"]);
-    let advanced = project.review_saga("reviews", "approve");
     project.review_saga("reviews", "reject\nagain");
     let dirty = project.saga(&["current", "--saga", "reviews"]);
     project.drop_yes("reviews");
     let file = project.saga(&["start", "two"]);
 
-    let asking = "next: run saga advance --saga reviews, which hands the work to your reviewer and waits for its unlock";
+    let asking = "next: stop, and the run hands the work to your reviewer";
     let addressing = "next: fix each open finding, then run saga resolve --saga reviews <k> for it";
     assert_eq!(last_line(&started), asking);
-    assert_eq!(last_line(&advanced), asking);
     assert_eq!(last_line(&dirty), addressing);
-    assert_eq!(last_line(&file), "next: work toward the goal, then run saga advance --saga two");
+    assert_eq!(last_line(&file), "next: work toward the goal, then stop");
   }
 
   #[test]
@@ -1872,7 +1841,7 @@ check = { gate = "agent_review" }
 
     let run = project.saga(&["start", "reviews"]);
 
-    assert_eq!(last_line(&run), "next: run saga advance, which hands the work to your reviewer and waits for its unlock");
+    assert_eq!(last_line(&run), "next: stop, and the run hands the work to your reviewer");
   }
 
   #[test]
@@ -1896,7 +1865,7 @@ check = { gate = "agent_review" }
     project.write("sagas/plan.toml", PLANNING);
     project.saga(&["start", "plan"]);
     project.saga(&["start", "one"]);
-    project.saga(&["advance", "--saga", "one"]);
+    project.advance(&["--saga", "one"]);
 
     let run = project.saga(&["status"]);
 
@@ -1913,9 +1882,9 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("sagas/also.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
-    project.saga(&["advance", "--saga", "one"]);
+    project.advance(&["--saga", "one"]);
     project.saga(&["start", "also"]);
-    project.saga(&["advance", "--saga", "also"]);
+    project.advance(&["--saga", "also"]);
 
     let run = project.saga(&["status"]);
 
@@ -1929,7 +1898,7 @@ check = { gate = "agent_review" }
     project.write("sagas/plan.toml", PLANNING);
     project.saga(&["start", "plan"]);
     project.saga(&["start", "one"]);
-    project.saga(&["advance", "--saga", "one"]);
+    project.advance(&["--saga", "one"]);
 
     let run = project.saga(&["list"]);
 
@@ -1953,7 +1922,7 @@ check = { gate = "agent_review" }
     let neighbor = busy_neighbor(&project);
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
-    project.saga(&["advance", "--saga", "one"]);
+    project.advance(&["--saga", "one"]);
 
     let run = project.saga(&["drop", "--reason", "done with it", "one"]);
 
@@ -1994,7 +1963,7 @@ check = { gate = "agent_review" }
     let project = Project::new();
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
-    project.saga(&["advance", "--saga", "one"]);
+    project.advance(&["--saga", "one"]);
 
     let run = project.saga(&["drop", "one"]);
 
@@ -2096,7 +2065,7 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
     project.saga(&["drop", "--reason", "first", "one"]);
-    project.saga(&["advance", "--saga", "one"]);
+    project.advance(&["--saga", "one"]);
 
     let request = project.drop_request();
     let run = project.saga(&["decide", &request.id, "accept", "--key", "0123456789abcdef0123456789abcdef"]);
@@ -2144,7 +2113,7 @@ check = { gate = "agent_review" }
     project.saga(&["drop", "--reason", "first", "plan"]);
     let key = project.drop_request();
     project.write("plan.md", "the plan");
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
     let state = project.read(".saga/state/plan.toml");
 
     let run = project.decide(&key, "accept");
@@ -2225,7 +2194,7 @@ check = { gate = "agent_review" }
     let project = Project::new();
     project.write("sagas/plan.toml", PLANNING);
     project.saga(&["start", "plan"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let cut = cut_drop(&project, ".saga/history");
     let pending = fs::read_to_string(&records(&project)[0]).unwrap();
@@ -2260,13 +2229,13 @@ check = { gate = "agent_review" }
       "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign off\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Then this\"\ncheck = { gate = \"user_review\" }\n",
     );
     project.saga(&["start", "plan"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
     cut_drop(&project, ".saga/history");
     let record = records(&project).remove(0);
     let pending = fs::read(&record).unwrap();
     fs::remove_file(project.root.join(".saga/history/plan.log")).unwrap();
     project.saga(&["start", "plan"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
     assert!(!project.read(".saga/history/plan.log").is_empty());
     fs::write(&record, &pending).unwrap();
     assert!(!project.key_files().is_empty());
@@ -2398,12 +2367,12 @@ check = { gate = "agent_review" }
 
   #[test]
   fn a_complete_saga_whose_file_is_gone_exits_2_on_bare_commands() {
-    let commands: Vec<Vec<&str>> = vec![vec!["current"], vec!["advance"]];
+    let commands: Vec<Vec<&str>> = vec![vec!["current"], vec!["go"]];
     for command in commands {
       let project = Project::new();
       project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n");
       project.saga(&["start", "one"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       fs::remove_file(project.root.join("sagas/one.toml")).unwrap();
 
       let run = project.saga(&command);
@@ -2417,7 +2386,7 @@ check = { gate = "agent_review" }
     let project = Project::new();
     project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n");
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write(
       "sagas/one.toml",
       "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n\n[[step]]\ngoal = \"More\"\ncheck = { gate = \"user_review\" }\n",
@@ -2471,32 +2440,20 @@ check = { gate = "agent_review" }
     project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Go\"\ncheck = { gate = \"file_exists\", path = \"y\" }\n");
     project.saga(&["start", "done"]);
     project.write("x", "");
-    assert_eq!(project.saga(&["advance", "--saga", "done"]).code, 0);
+    assert_eq!(project.advance(&["--saga", "done"]).code, 0);
     project.saga(&["start", "two"]);
     fs::remove_file(project.root.join("sagas/done.toml")).unwrap();
 
     let current = project.saga(&["current", "--saga", "two"]);
-    let advance = project.saga(&["advance", "--saga", "two"]);
+    let advance = project.advance(&["--saga", "two"]);
 
     assert!(!current.text.contains("warning:"), "{}", current.text);
     assert!(!advance.text.contains("warning:"), "{}", advance.text);
-    assert_eq!((current.code, advance.code), (0, 1), "{}{}", current.text, advance.text);
+    assert_eq!((current.code, advance.code), (0, 2), "{}{}", current.text, advance.text);
     project.write("sagas/done.toml", "version = 1\nname = \"Done\"\n\n[[step]]\ngoal = \"Changed\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
     let changed = project.saga(&["status", "--saga", "done"]);
     assert_eq!(changed.code, 2, "{}", changed.text);
     assert!(changed.text.contains("step 1"), "{}", changed.text);
-  }
-
-  #[test]
-  fn a_next_line_quotes_a_saga_name_holding_shell_punctuation() {
-    let project = Project::new();
-    project.write("sagas/plan.toml", PLANNING);
-    project.write("sagas/a;b.toml", PLANNING);
-    project.saga(&["start", "plan"]);
-
-    let run = project.saga(&["start", "sagas/a;b.toml"]);
-
-    assert!(run.text.contains("saga advance --saga 'a;b'"), "{}", run.text);
   }
 
   #[test]
@@ -2507,8 +2464,8 @@ check = { gate = "agent_review" }
     project.saga(&["start", "one"]);
     project.saga(&["start", "two"]);
 
-    let one = project.saga(&["advance", "--saga", "one"]);
-    let two = project.saga(&["advance", "--saga", "two"]);
+    let one = project.advance(&["--saga", "one"]);
+    let two = project.advance(&["--saga", "two"]);
 
     assert_eq!((one.code, two.code), (0, 0), "{}{}", one.text, two.text);
     assert!(project.read("one.txt").contains(".saga/checkpoints/"), "{}", project.read("one.txt"));
@@ -2656,11 +2613,11 @@ mod chapters {
     project.write("sagas/releasing.toml", RELEASING);
     project.write("done.txt", "");
     project.saga(&["start", "releasing"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let before = history::events(&project, "releasing");
     project.write("shipped.txt", "");
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let recorded = history::events(&project, "releasing");
     assert!(!before.iter().any(|event| event.starts_with("Milestone")), "{:?}", before);
@@ -2826,7 +2783,7 @@ mod reorganize {
       "version = 1\nname = \"Held\"\n\n[[step]]\ngoal = \"First\"\ncheck = { gate = \"file_exists\", path = \"first.txt\" }\n\n[[step]]\nsaga = \"signed\"\n",
     );
     project.saga(&["start", "held"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
     project.request("sign-off", "held: step 2. Sign it");
 
     let run = project.saga(&["add", "--saga", "held", "--before", "2", r#"{ goal = "Inserted", check = { gate = "file_exists", path = "first.txt" } }"#]);
@@ -2878,10 +2835,12 @@ mod reorganize {
   #[test]
   fn a_passed_entry_moved_after_unfinished_work_is_refused_naming_how_to_move_it_back() {
     let project = Project::new();
-    let ordered = "version = 1\nname = \"Order\"\n\n[[step]]\nid = \"a\"\ngoal = \"First\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"b\"\ngoal = \"Second\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"c\"\ngoal = \"Third\"\ncheck = { gate = \"agent_review\" }\n";
+    let ordered = "version = 1\nname = \"Order\"\n\n[[step]]\nid = \"a\"\ngoal = \"First\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"b\"\ngoal = \"Second\"\ncheck = { gate = \"command_succeed\", run = \"test -f b\" }\n\n[[step]]\nid = \"c\"\ngoal = \"Third\"\ncheck = { gate = \"agent_review\" }\n";
     project.write("sagas/order.toml", ordered);
     project.saga(&["start", "order"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("b", "");
+    project.write(".answer", "reject\n1. not yet");
+    assert_eq!(project.advance(&[]).code, 2);
     let (head, rest) = ordered.split_once("[[step]]\nid = \"b\"").unwrap();
     let (second, third) = rest.split_once("[[step]]\nid = \"c\"").unwrap();
     project.write("sagas/order.toml", &format!("{}[[step]]\nid = \"c\"{}[[step]]\nid = \"b\"{}", head, third.trim_end().to_owned() + "\n\n", second.trim_end()));
@@ -2904,7 +2863,8 @@ mod reorganize {
     let file = |ids: &[(&str, &str)]| format!("{}{}", head, ids.iter().map(|(id, label)| step(id, label)).collect::<String>());
     project.write("sagas/order.toml", &file(&[("a", "label = \"A\"\n"), ("b", ""), ("c", "label = \"C\"\n"), ("d", "label = \"D\"\n")]));
     project.saga(&["start", "order"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write(".answer", "reject\n1. not yet");
+    assert_eq!(project.advance(&[]).code, 2);
     assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "order"]).code, 3);
     assert_eq!(project.decide(&project.drop_request(), "accept").code, 0);
     project.write("sagas/order.toml", &file(&[("a", "label = \"A\"\n"), ("c", "label = \"C\"\n"), ("d", "label = \"D\"\n"), ("b", "")]));
@@ -2920,7 +2880,8 @@ mod reorganize {
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
     project.saga(&["start", "three"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write(".answer", "reject\n1. not yet");
+    assert_eq!(project.advance(&[]).code, 2);
     assert_eq!(project.saga(&["label", "3", "last"]).code, 0);
     let file = project.read("sagas/three.toml");
     let state = project.read(".saga/state/three.toml");
@@ -2986,7 +2947,7 @@ mod reorganize {
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
     project.saga(&["start", "three"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["move", "1", "--after", "3"]);
 
@@ -2998,7 +2959,7 @@ mod reorganize {
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
     project.saga(&["start", "three"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["move", "3", "--before", "2"]);
 
@@ -3018,7 +2979,7 @@ mod reorganize {
     assert_eq!(project.saga(&["add", "--after", "1", "{ goal = \"Later\", check = { gate = \"file_exists\", path = \"later\" } }"]).code, 0);
     assert_eq!(project.saga(&["move", "3", "--before", "2"]).code, 0);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert!(status_line(&project, 1).starts_with("  passed "), "{}", project.saga(&["status"]).text);
   }
@@ -3054,7 +3015,7 @@ mod reorganize {
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
     project.saga(&["start", "three"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.saga(&["label", "3", "last"]);
     let file = project.read("sagas/three.toml");
     let inserted = file.replacen("[[step]]", "[[step]]\ngoal = \"Sneak in\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]", 1);
@@ -3085,8 +3046,8 @@ check = { gate = "agent_review" }
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "wrapper"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
+    project.advance(&[]);
     project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replace("Write the first file", "Write the opening file"));
 
     let run = project.saga(&["current"]);
@@ -3101,21 +3062,20 @@ check = { gate = "agent_review" }
     project.write("chapters/reviews.toml", REVIEW_TWICE);
     project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\nsaga = \"reviews\"\n");
     project.saga(&["start", "wrapper"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
-    project.review("reject\nnot yet");
+    project.write(".answer", "reject\nnot yet");
+    assert_eq!(project.advance(&[]).code, 2);
     let pass = r#"{ gate = "command_succeed", run = "exit 0" }"#;
     let grown = format!("{}\n[[step]]\ngoal = \"Pass the new one\"\ncheck = {}\n", one_step(pass), pass);
     project.write("chapters/one.toml", &grown);
 
     let reopened = project.saga(&["current"]);
-    let advanced = project.saga(&["advance"]);
+    let advanced = project.advance(&[]);
 
     assert!(reopened.text.starts_with("Wrapper: step 2 of 4"), "{}", reopened.text);
     assert!(reopened.text.contains("goal: Pass the new one"));
-    assert_eq!(advanced.code, 0);
-    assert!(advanced.text.starts_with("passed step 2\nWrapper: step 3 of 4"), "{}", advanced.text);
-    assert!(advanced.text.contains("goal: Review the first draft"));
-    assert!(advanced.text.ends_with("next: run saga advance, which hands the work to your reviewer and waits for its unlock\n"));
+    assert_eq!(advanced.code, 2);
+    assert!(advanced.text.starts_with("passed step 2\nWrapper: stopped at step 3 of 4"), "{}", advanced.text);
+    assert!(advanced.text.contains("stop: review rejected (round 1)"), "{}", advanced.text);
   }
 
   #[test]
@@ -3126,7 +3086,7 @@ check = { gate = "agent_review" }
     let included = "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n";
     project.write("sagas/wrapper.toml", &format!("{}\n[[step]]\nid = \"b\"\ngoal = \"Review it\"\ncheck = {{ gate = \"agent_review\" }}\n", included));
     project.saga(&["start", "wrapper"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
     project.write("chapters/one.toml", &format!("{}\n[[step]]\ngoal = \"Pass the new one\"\ncheck = {}\n", one_step(pass), pass));
     project.write("sagas/wrapper.toml", included);
 
@@ -3160,8 +3120,8 @@ check = { gate = "agent_review" }
     );
     project.write("sagas/wrapper.toml", &wrapper);
     project.saga(&["start", "wrapper"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
     project.write("chapters/one.toml", &format!("{}\n[[step]]\ngoal = \"Pass again\"\ncheck = {}\n", one_step(pass), pass));
 
     let run = project.saga(&["current"]);
@@ -3176,7 +3136,7 @@ check = { gate = "agent_review" }
     project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
     project.write("first.txt", "");
     project.saga(&["start", "wrapper"]);
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     project.write("chapters/two.toml", &TWO_FILE_CHAPTERS.replacen("first.txt\" }", "other.txt\" }", 1));
 
     let run = project.saga(&["current"]);
@@ -3222,7 +3182,8 @@ check = { gate = "agent_review" }
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
     project.saga(&["start", "three"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write(".answer", "reject\n1. not yet");
+    assert_eq!(project.advance(&[]).code, 2);
     assert_eq!(project.saga(&["label", "3", "last"]).code, 0);
     let file = project.read("sagas/three.toml");
     let active_id = String::from(file.lines().filter(|line| line.starts_with("id = ")).nth(1).unwrap());
@@ -3238,7 +3199,8 @@ check = { gate = "agent_review" }
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
     project.saga(&["start", "three"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write(".answer", "reject\n1. not yet");
+    assert_eq!(project.advance(&[]).code, 2);
     assert_eq!(project.saga(&["label", "3", "last"]).code, 0);
     let file = project.read("sagas/three.toml");
     let passed_id = String::from(file.lines().find(|line| line.starts_with("id = ")).unwrap());
@@ -3254,7 +3216,8 @@ check = { gate = "agent_review" }
     let project = Project::new();
     project.write("sagas/three.toml", THREE_PASSING);
     project.saga(&["start", "three"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write(".answer", "reject\n1. not yet");
+    assert_eq!(project.advance(&[]).code, 2);
     assert_eq!(project.saga(&["label", "3", "last"]).code, 0);
     let file = project.read("sagas/three.toml");
     let entries: Vec<&str> = file.split("[[step]]").collect();
@@ -3282,7 +3245,7 @@ check = { gate = "agent_review" }
     project.write("sagas/three.toml", THREE_PASSING);
 
     project.saga(&["start", "three"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     assert_eq!(project.read("sagas/three.toml"), THREE_PASSING);
   }
@@ -3379,8 +3342,8 @@ check = { gate = "agent_review" }
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "wrapper"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
+    project.advance(&[]);
     let grown = format!("{}\n[[step]]\ngoal = \"Write the third file\"\ncheck = {{ gate = \"file_exists\", path = \"third.txt\" }}\n", TWO_FILE_CHAPTERS);
     project.write("chapters/two.toml", &grown);
 
@@ -3401,9 +3364,9 @@ check = { gate = "agent_review" }
     project.write("sagas/slow.toml", &saga);
     project.saga(&["start", "slow"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert_eq!(project.read("sagas/slow.toml"), saga);
     assert!(project.saga(&["current"]).text.contains("goal: Reorganize"));
   }
@@ -3417,7 +3380,7 @@ check = { gate = "agent_review" }
     project.write("sagas/slow.toml", saga);
     project.saga(&["start", "slow"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(project.read("sagas/slow.toml"), saga.replace("goal = \"Edit\"", "goal = \"Edited\""));
     assert_eq!(run.code, 2);
@@ -3434,9 +3397,9 @@ check = { gate = "agent_review" }
     project.write("sagas/slow.toml", saga);
     project.saga(&["start", "slow"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert!(project.saga(&["current"]).text.contains("goal: Then this\n"));
   }
 }
@@ -3469,9 +3432,9 @@ mod held {
   // Fails the active step's check until the advance that holds it.
   fn hold_by_failing(project: &Project) -> Run {
     for _ in 1..HOLD_AFTER {
-      assert_eq!(project.saga(&["advance"]).code, 1);
+      assert_eq!(project.advance(&[]).code, 2);
     }
-    project.saga(&["advance"])
+    project.advance(&[])
   }
 
   // Starts `shown` from FILE_THEN_USER and works it until only its held second step is left.
@@ -3479,8 +3442,8 @@ mod held {
     project.write("sagas/shown.toml", FILE_THEN_USER);
     project.write("done.txt", "");
     project.saga(&["start", "shown"]);
-    project.saga(&["advance", "--saga", "shown"]);
-    project.saga(&["advance", "--saga", "shown"]);
+    project.advance(&["--saga", "shown"]);
+    project.advance(&["--saga", "shown"]);
     assert!(status_line(project, "shown", 2).starts_with("  held    2. Show the user"));
   }
 
@@ -3526,7 +3489,7 @@ mod held {
       project.write("sagas/two.toml", &users);
       assert_eq!(project.accept_yes(&[]).code, 0);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert!(run.text.starts_with("held step 1: by user\nTwo: held\n"), "{}", run.text);
       assert!(status_line(&project, "two", 1).starts_with("  held   "));
@@ -3588,7 +3551,7 @@ by = "user"
       project.write("done.txt", "");
       project.saga(&["start", "shown"]);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 0);
       let expected = "passed step 1\nheld step 2: by user\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key\nskill: read saga's SKILL.md before acting on this output\nnext: tell the user these steps wait on them, then stop\n";
@@ -3618,7 +3581,7 @@ by = "user"
       );
       project.saga(&["start", "grown"]);
       project.write("a", "");
-      project.saga(&["advance", "--saga", "grown"]);
+      project.advance(&["--saga", "grown"]);
       assert!(status_line(&project, "grown", 2).starts_with("  held   "), "{}", project.saga(&["status", "--saga", "grown"]).text);
       project.write("chapters/first.toml", &format!("{}\n[[step]]\ngoal = \"Write b\"\ncheck = {{ gate = \"file_exists\", path = \"b\" }}\n", first));
 
@@ -3640,7 +3603,7 @@ by = "user"
       );
       project.saga(&["start", "stops"]);
       project.write("one1", "");
-      project.saga(&["advance", "--saga", "stops"]);
+      project.advance(&["--saga", "stops"]);
       assert!(status_line(&project, "stops", 4).starts_with("  locked "), "{}", project.saga(&["status", "--saga", "stops"]).text);
 
       project.decide(&project.held_request_of("stops", "Show one"), "accept");
@@ -3661,7 +3624,7 @@ by = "user"
       project.saga(&["start", "paused"]);
       project.write("one1", "");
 
-      project.saga(&["advance", "--saga", "paused"]);
+      project.advance(&["--saga", "paused"]);
 
       assert!(status_line(&project, "paused", 1).starts_with("  passed "), "{}", project.saga(&["status", "--saga", "paused"]).text);
       assert!(status_line(&project, "paused", 2).starts_with("  held "), "{}", project.saga(&["status", "--saga", "paused"]).text);
@@ -3682,7 +3645,7 @@ by = "user"
       project.saga(&["start", "release"]);
       project.write("first.txt", "");
 
-      let run = project.saga(&["advance", "--saga", "release"]);
+      let run = project.advance(&["--saga", "release"]);
 
       assert!(run.text.contains("held step 2"), "{}", run.text);
       assert!(status_line(&project, "release", 3).starts_with("  locked "), "{}", project.saga(&["status", "--saga", "release"]).text);
@@ -3715,9 +3678,9 @@ by = "user"
       project.write("sagas/stuck.toml", &one_step(&format!("{{ gate = \"command_succeed\", run = \"{}\" }}", restart)));
       project.saga(&["start", "stuck"]);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 1, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       assert!(project.read(".saga/state/stuck.toml").contains("failures"));
     }
 
@@ -3727,12 +3690,12 @@ by = "user"
       project.write("sagas/stuck.toml", FAIL_THEN_FILE);
       project.saga(&["start", "stuck"]);
       for _ in 2..HOLD_AFTER {
-        assert_eq!(project.saga(&["advance"]).code, 1);
+        assert_eq!(project.advance(&[]).code, 2);
       }
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 1);
+      assert_eq!(run.code, 2);
       assert!(status_line(&project, "stuck", 1).starts_with("  active "));
     }
 
@@ -3796,7 +3759,7 @@ by = "user"
 
       assert_eq!(run.code, 0, "{}", run.text);
       assert!(status_line(&project, "stuck", 1).starts_with("  active"), "{}", status_line(&project, "stuck", 1));
-      assert_eq!(project.saga(&["advance"]).code, 1);
+      assert_eq!(project.advance(&[]).code, 2);
     }
 
     #[test]
@@ -3834,15 +3797,17 @@ by = "user"
       project.saga(&["current"]);
       project.saga(&["status"]);
       project.saga(&["list"]);
-      for round in 1..HOLD_AFTER {
-        assert_eq!(project.review(&format!("reject\nround {}", round)).code, 1);
-        assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+      assert_eq!(project.review("reject\nround 1").code, 2);
+      for round in 2..HOLD_AFTER {
+        project.write(".answer", &format!("reject\nround {}", round));
+        assert_eq!(project.saga(&["resolve", "1"]).code, 2);
       }
+      project.write(".answer", "reject\nthe last round");
 
-      let run = project.review("reject\nthe last round");
+      let run = project.saga(&["resolve", "1"]);
 
       assert_eq!(run.code, 0);
-      assert!(run.text.starts_with("held step 1: the last round\n"), "{}", run.text);
+      assert!(run.text.contains("held step 1: the last round\n"), "{}", run.text);
       assert!(status_line(&project, "reviews", 2).starts_with("  locked "));
     }
 
@@ -3852,14 +3817,14 @@ by = "user"
       project.write("sagas/stuck.toml", FAIL_THEN_FILE);
       project.saga(&["start", "stuck"]);
       for _ in 1..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       project.write("fixed.txt", "");
-      assert_eq!(project.saga(&["advance"]).code, 1);
+      assert_eq!(project.advance(&[]).code, 2);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 1);
+      assert_eq!(run.code, 2);
     }
 
     #[test]
@@ -3871,9 +3836,9 @@ by = "user"
       project.write("fixed.txt", "");
       project.decide(&project.held_request(), "send-back");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 1, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       assert!(status_line(&project, "stuck", 2).starts_with("  active "));
     }
 
@@ -3883,13 +3848,13 @@ by = "user"
       project.write("sagas/stuck.toml", FAIL_THEN_FILE);
       project.saga(&["start", "stuck"]);
       for _ in 1..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       project.saga(&["start", "--force", "stuck"]);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 1);
+      assert_eq!(run.code, 2);
     }
   }
 
@@ -3901,7 +3866,7 @@ by = "user"
       let project = Project::new();
       project.write("sagas/shown.toml", USER_THEN_FILE);
       project.saga(&["start", "shown"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let run = project.saga(&["status", "--saga", "shown"]);
 
@@ -3961,8 +3926,8 @@ by = "user"
       project.write("first.txt", "");
       project.write("second.txt", "");
       project.saga(&["start", "two"]);
-      project.saga(&["advance", "--saga", "two"]);
-      project.saga(&["advance", "--saga", "two"]);
+      project.advance(&["--saga", "two"]);
+      project.advance(&["--saga", "two"]);
 
       let run = project.saga(&["status"]);
 
@@ -3989,7 +3954,7 @@ by = "user"
       let project = Project::new();
       start_held_only(&project);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 0);
       assert!(run.text.starts_with("Shown: held\n"), "{}", run.text);
@@ -4006,7 +3971,7 @@ by = "user"
       let review = project.review("approve");
 
       assert_eq!(review.code, 0);
-      assert!(review.text.contains("goal: Review the second draft"));
+      assert!(review.text.contains("reviewed 1. Review the first draft"));
       assert_eq!(project.read(".saga/state/shown.toml"), held_state);
     }
 
@@ -4085,7 +4050,7 @@ by = "user"
       let project = Project::new();
       project.write("sagas/shown.toml", USER_THEN_FILE);
       project.saga(&["start", "shown"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let run = project.decide(&project.held_request(), "accept");
 
@@ -4131,7 +4096,7 @@ by = "user"
       project.write("chapters/pair.toml", PAIR);
       project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"pair\"\n");
       project.saga(&["start", "wrapper"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       assert!(status_line(&project, "wrapper", 2).starts_with("  locked "));
 
       let run = project.decide(&project.held_request(), "accept");
@@ -4150,7 +4115,7 @@ by = "user"
       let project = Project::new();
       project.write("sagas/shown.toml", USER_THEN_FILE);
       project.saga(&["start", "shown"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       assert!(status_line(&project, "shown", 1).starts_with("  held   "));
       project.write("sagas/shown.toml", &USER_THEN_FILE.replace("gate = \"user_review\"", "gate = \"agent_review\""));
 
@@ -4166,8 +4131,8 @@ by = "user"
       project.write("sagas/wrapper.toml", &PAIR_THEN_LAST.replace("saga = \"pair\"", "id = \"shown\"\nsaga = \"pair\""));
       project.write("done.txt", "");
       project.saga(&["start", "wrapper"]);
-      project.saga(&["advance"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
+      project.advance(&[]);
       assert!(status_line(&project, "wrapper", 1).starts_with("  held   "));
       project.write(
         "sagas/wrapper.toml",
@@ -4192,8 +4157,8 @@ check = { gate = "file_exists", path = "last.txt" }
       project.write("sagas/shown.toml", &saga);
       project.write("done.txt", "");
       project.saga(&["start", "shown"]);
-      project.saga(&["advance"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
+      project.advance(&[]);
       assert!(status_line(&project, "shown", 2).starts_with("  held   "));
       let before = project.read(".saga/state/shown.toml");
 
@@ -4210,7 +4175,7 @@ check = { gate = "file_exists", path = "last.txt" }
       project.write("chapters/pair.toml", PAIR);
       project.write("sagas/wrapper.toml", PAIR_THEN_LAST);
       project.saga(&["start", "wrapper"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let run = project.saga(&["label", "--saga", "wrapper", "3", "last"]);
 
@@ -4276,14 +4241,15 @@ check = { gate = "file_exists", path = "last.txt" }
   fn fix_round(project: &Project) {
     project.write("repro.txt", "");
     project.write("fixed.txt", "");
-    assert_eq!(project.saga(&["advance"]).code, 0);
-    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 2);
+    project.write(".answer", "approve");
+    project.saga(&["resolve", "1"]);
   }
 
   // Rejects the review once, entering the first fix.
   fn reject(project: &Project, reason: &str) -> Run {
     let run = project.review(&format!("reject\n{}", reason));
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     run
   }
 
@@ -4367,7 +4333,7 @@ check = { gate = "file_exists", path = "last.txt" }
       project.write("b.txt", "");
       project.saga(&["start", "whole"]);
       project.review("approve");
-      project.saga(&["advance"]);
+      project.advance(&[]);
       project.write("chapters/part.toml", review);
       project.write("chapters/gate.toml", &format!("{}{}", gate, file_b));
 
@@ -4388,12 +4354,12 @@ check = { gate = "file_exists", path = "last.txt" }
       let first = reject(&project, "too vague");
       project.write("repro.txt", "");
 
-      let back = project.saga(&["advance"]);
+      let back = project.advance(&[]);
 
-      assert!(first.text.contains("fix 1 of 2\nround: 2\ngoal: Reproduce it\n"), "{}", first.text);
-      assert_eq!(back.code, 0, "{}", back.text);
+      assert!(first.text.contains("stopped at step 1 of 2, fix 1 of 2\n"), "{}", first.text);
+      assert_eq!(back.code, 2, "{}", back.text);
       assert!(project.read("ran.txt").is_empty());
-      assert!(back.text.starts_with("passed fix 1\npassed fix 2\nGated: step 1 of 2\n"), "{}", back.text);
+      assert!(back.text.starts_with("passed fix 1\npassed fix 2\n") && back.text.contains("stop: review rejected"), "{}", back.text);
     }
 
     #[test]
@@ -4424,7 +4390,7 @@ check = { gate = "file_exists", path = "last.txt" }
       start_gated(&project);
       reject(&project, "too vague");
       for _ in 1..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       project.write("chapters/steps.toml", &STEPS.replace("fixed.txt", "mended.txt"));
 
@@ -4439,16 +4405,13 @@ check = { gate = "file_exists", path = "last.txt" }
       project.write("edited.toml", &editing.replace("Edit the steps", "Edit them"));
       project.write("sagas/gated.toml", GATED);
       project.saga(&["start", "gated"]);
-      reject(&project, "too vague");
-      let failures = project.read(".saga/state/gated.toml").lines().find(|line| line.starts_with("failures")).map(String::from);
 
-      let run = project.saga(&["advance"]);
+      let run = reject(&project, "too vague");
 
-      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("changed"), "{}", run.text);
       let after = project.read(".saga/state/gated.toml");
-      assert_eq!(after.lines().find(|line| line.starts_with("failures")).map(String::from), failures);
-      let current = project.saga(&["current"]).text;
-      assert!(current.contains("fix 1 of 1") && !current.contains("running: "), "{}", current);
+      assert_eq!(after.lines().find(|line| line.starts_with("failures")), Some("failures = 1"), "{}", after);
+      assert!(!project.saga(&["current"]).text.contains("running: "));
     }
 
     #[test]
@@ -4458,9 +4421,9 @@ check = { gate = "file_exists", path = "last.txt" }
 
       let run = reject(&project, "too vague");
 
-      assert_eq!(run.code, 1, "{}", run.text);
-      assert!(run.text.contains("Gated: step 1 of 2, fix 1 of 2\n"), "{}", run.text);
-      assert!(run.text.contains("goal: Reproduce it\n"), "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("Gated: stopped at step 1 of 2, fix 1 of 2\n"), "{}", run.text);
+      assert!(run.text.contains("stop: check failed: repro.txt is not a file\n"), "{}", run.text);
     }
 
     #[test]
@@ -4483,10 +4446,10 @@ check = { gate = "file_exists", path = "last.txt" }
       start_gated(&project);
       reject(&project, "too vague");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 1);
-      assert!(run.text.starts_with("not yet: repro.txt is not a file"), "{}", run.text);
+      assert_eq!(run.code, 2);
+      assert!(run.text.contains("stop: check failed: repro.txt is not a file"), "{}", run.text);
     }
 
     #[test]
@@ -4496,10 +4459,10 @@ check = { gate = "file_exists", path = "last.txt" }
       reject(&project, "too vague");
       project.write("repro.txt", "");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 1, "{}", run.text);
-      assert!(run.text.starts_with("passed fix 1\nnot yet: fixed.txt is not a file\n"), "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("passed fix 1\n") && run.text.contains("stop: check failed: fixed.txt is not a file\n"), "{}", run.text);
       assert!(project.saga(&["current"]).text.contains("Gated: step 1 of 2, fix 2 of 2\n"));
     }
 
@@ -4510,13 +4473,13 @@ check = { gate = "file_exists", path = "last.txt" }
       reject(&project, "too vague");
       project.write("repro.txt", "");
       project.write("fixed.txt", "");
-      assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+      assert_eq!(project.saga(&["resolve", "1"]).code, 2);
+      project.write(".answer", "approve");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 0, "{}", run.text);
-      assert!(run.text.contains("Gated: step 1 of 2\n"), "{}", run.text);
-      assert!(run.text.ends_with("next: run saga advance, which hands the work to your reviewer and waits for its unlock\n"), "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("passed fix 1\npassed fix 2\nreviewed 1. Review it (approved, 2 rounds)\n"), "{}", run.text);
     }
 
     #[test]
@@ -4526,14 +4489,13 @@ check = { gate = "file_exists", path = "last.txt" }
       reject(&project, "too vague");
       project.write("repro.txt", "");
       project.write("fixed.txt", "");
-      project.saga(&["advance"]);
-      project.saga(&["advance"]);
-      assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+      project.advance(&[]);
+      project.write(".answer", "approve");
 
-      let run = project.review("approve");
+      let run = project.saga(&["resolve", "1"]);
 
-      assert_eq!(run.code, 0, "{}", run.text);
-      assert!(run.text.contains("Gated: step 2 of 2\n"), "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("Gated: stopped at step 2 of 2\n"), "{}", run.text);
     }
 
     #[test]
@@ -4542,7 +4504,7 @@ check = { gate = "file_exists", path = "last.txt" }
       start_gated(&project);
       reject(&project, "too vague");
       project.write("repro.txt", "");
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let run = project.saga(&["status"]);
 
@@ -4553,12 +4515,12 @@ check = { gate = "file_exists", path = "last.txt" }
     fn failed_steps_count_toward_hold_after_with_the_rejected_review() {
       let project = Project::new();
       start_gated(&project);
-      assert_eq!(reject(&project, "too vague").code, 1);
-      for _ in 2..HOLD_AFTER {
-        assert_eq!(project.saga(&["advance"]).code, 1);
+      assert_eq!(reject(&project, "too vague").code, 2);
+      for _ in 3..HOLD_AFTER {
+        assert_eq!(project.advance(&[]).code, 2);
       }
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 0, "{}", run.text);
       assert!(run.text.starts_with("held step 1: "), "{}", run.text);
@@ -4571,10 +4533,10 @@ check = { gate = "file_exists", path = "last.txt" }
       start_gated(&project);
       reject(&project, "too vague");
       for _ in 1..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       project.write("last.txt", "");
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let run = project.saga(&["current"]);
 
@@ -4588,7 +4550,7 @@ check = { gate = "file_exists", path = "last.txt" }
       start_gated(&project);
       reject(&project, "too vague");
       for _ in 1..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
 
       let run = project.saga(&["current"]);
@@ -4603,7 +4565,7 @@ check = { gate = "file_exists", path = "last.txt" }
       start_gated(&project);
       reject(&project, "too vague");
       for _ in 1..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
 
       project.decide(&project.held_request(), "reject");
@@ -4646,7 +4608,7 @@ check = { gate = "file_exists", path = "last.txt" }
 
       let run = project.saga(&["current", "--saga", "gated"]);
 
-      assert!(line_with(&run.text, "next: ").contains("saga advance --saga gated"), "{}", run.text);
+      assert!(line_with(&run.text, "next: ").contains("saga retry --saga gated"), "{}", run.text);
     }
   }
 
@@ -4674,7 +4636,7 @@ check = { gate = "file_exists", path = "b.txt" }
       project.saga(&["start", "one"]);
       let active = status_line(&project, 1);
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       assert_eq!(active, "  active  1. Deliver (2 rounds) (round 1)");
       assert_eq!(status_line(&project, 1), "  passed  1. Deliver (2 rounds) (1 rounds)");
@@ -4688,14 +4650,12 @@ check = { gate = "file_exists", path = "b.txt" }
       project.write("repro.txt", "");
       project.write("fixed.txt", "");
       let mut codes = Vec::new();
-      for _ in 0..HOLD_AFTER {
-        codes.push(project.review("reject\nno").code);
-        project.saga(&["advance"]);
-        project.saga(&["advance"]);
-        project.saga(&["resolve", "1"]);
+      codes.push(project.review("reject\nno").code);
+      for _ in 1..HOLD_AFTER {
+        codes.push(project.saga(&["resolve", "1"]).code);
       }
 
-      let mut expected = vec![1; HOLD_AFTER - 1];
+      let mut expected = vec![2; HOLD_AFTER - 1];
       expected.push(0);
       assert_eq!(codes, expected);
       assert_eq!(status_line(&project, 1), format!("  held    1. Review it ({} rounds)", HOLD_AFTER));
@@ -4707,7 +4667,7 @@ check = { gate = "file_exists", path = "b.txt" }
       start_gated(&project);
       reject(&project, "too vague");
       for _ in 1..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
 
       assert_eq!(status_line(&project, 1), "  held    1. Review it (2 rounds)");
@@ -4720,9 +4680,9 @@ check = { gate = "file_exists", path = "b.txt" }
       reject(&project, "too vague");
       project.write("repro.txt", "");
       project.write("fixed.txt", "");
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       assert_eq!(status_line(&project, 1), "  active  1. Review it (round 2)");
     }
@@ -4733,7 +4693,7 @@ check = { gate = "file_exists", path = "b.txt" }
       start_gated(&project);
       reject(&project, "too vague");
       for _ in 1..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
 
       let labeled = project.saga(&["label", "--saga", "gated", "2", "Last"]);
@@ -4771,7 +4731,7 @@ check = { gate = "file_exists", path = "b.txt" }
       start_gated(&project);
       reject(&project, "too vague");
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       assert_eq!(status_line(&project, 1), "  active  1. Review it (round 2)");
     }
@@ -4827,7 +4787,7 @@ check = { gate = "file_exists", path = "b.txt" }
       project.saga(&["start", "plain"]);
       project.review("reject\nno");
 
-      assert_eq!(project.saga(&["advance"]).code, 1);
+      assert_eq!(project.advance(&[]).code, 2);
 
       assert_eq!(status_line(&project, 1), "  active  1. Review it (round 2)");
     }
@@ -4866,20 +4826,18 @@ check = { gate = "file_exists", path = "b.txt" }
       project.write("sagas/gated.toml", &GATED.replacen("version = 1\nname = \"Gated\"\n", "version = 1\nname = \"Gated\"\n\n[[step]]\nsaga = \"first\"\n", 1));
       project.write("first.txt", "");
       project.saga(&["start", "gated"]);
-      project.saga(&["advance"]);
       reject(&project, "too vague");
       let extra = format!("{}\n[[step]]\ngoal = \"Write the extra file\"\ncheck = {{ gate = \"file_exists\", path = \"extra.txt\" }}\n", first);
       project.write("chapters/first.toml", &extra);
       project.write("extra.txt", "");
 
       let reopened = project.saga(&["current"]);
-      let advanced = project.saga(&["advance"]);
+      let advanced = project.advance(&[]);
 
       assert!(reopened.text.starts_with("Gated: step 2 of 4\n"), "{}", reopened.text);
-      assert_eq!(advanced.code, 0, "{}", advanced.text);
-      assert!(advanced.text.starts_with("passed step 2\nGated: step 3 of 4\n"), "{}", advanced.text);
-      assert!(!advanced.text.contains("fix"), "{}", advanced.text);
-      assert_eq!(status_line(&project, 3), "  active  3. Review it");
+      assert_eq!(advanced.code, 2, "{}", advanced.text);
+      assert!(advanced.text.starts_with("passed step 2\nGated: stopped at step 3 of 4, fix 1 of 2\n"), "{}", advanced.text);
+      assert_eq!(status_line(&project, 3), "  active  3. Review it (round 2)");
     }
   }
 }
@@ -4895,11 +4853,11 @@ mod guidance {
   #[test]
   fn a_steps_next_replaces_a_file_steps_line() {
     let project = Project::new();
-    project.write("sagas/one.toml", &file_step("next = \"write a.txt, then run saga advance\"\n"));
+    project.write("sagas/one.toml", &file_step("next = \"write a.txt, then run saga retry\"\n"));
 
     let run = project.saga(&["start", "one"]);
 
-    assert!(run.text.ends_with("\nnext: write a.txt, then run saga advance\n"), "{}", run.text);
+    assert!(run.text.ends_with("\nnext: write a.txt, then run saga retry\n"), "{}", run.text);
   }
 
   #[test]
@@ -4993,7 +4951,7 @@ check = { gate = "file_exists", path = "a.txt" }
 
     let run = project.saga(&["start", "outer"]);
 
-    assert!(run.text.ends_with("\nnext: work toward the goal, then run saga advance\n"), "{}", run.text);
+    assert!(run.text.ends_with("\nnext: work toward the goal, then stop\n"), "{}", run.text);
   }
 
   #[test]
@@ -5172,7 +5130,7 @@ name = "One"
 [[step]]
 goal = "Review it"
 check = { gate = "agent_review" }
-next_review = "have it run saga advance, then saga advance again"
+next_review = "have it run saga retry, then saga retry again"
 "#,
     );
     project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n");
@@ -5181,7 +5139,7 @@ next_review = "have it run saga advance, then saga advance again"
 
     let run = project.saga(&["current", "--saga", "one"]);
 
-    let expected = "\nnext: have it run saga advance --saga one, then saga advance --saga one again\n";
+    let expected = "\nnext: have it run saga retry --saga one, then saga retry --saga one again\n";
     assert!(run.text.ends_with(expected), "{}", run.text);
   }
 
@@ -5196,7 +5154,7 @@ name = "One"
 [[step]]
 goal = "Review it"
 check = { gate = "agent_review" }
-next_review = "have it run saga advance --saga one, then saga advance"
+next_review = "have it run saga retry --saga one, then saga retry"
 "#,
     );
     project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n");
@@ -5205,21 +5163,21 @@ next_review = "have it run saga advance --saga one, then saga advance"
 
     let run = project.saga(&["current", "--saga", "one"]);
 
-    let expected = "\nnext: have it run saga advance --saga one, then saga advance --saga one\n";
+    let expected = "\nnext: have it run saga retry --saga one, then saga retry --saga one\n";
     assert!(run.text.ends_with(expected), "{}", run.text);
   }
 
   #[test]
   fn a_written_command_quotes_a_name_the_shell_would_split() {
     let project = Project::new();
-    project.write("sagas/o'ne.toml", &file_step("next = \"run saga advance\"\n"));
+    project.write("sagas/o'ne.toml", &file_step("next = \"run saga retry\"\n"));
     project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n");
     project.saga(&["start", "o'ne"]);
     project.saga(&["start", "two"]);
 
     let run = project.saga(&["current", "--saga", "o'ne"]);
 
-    assert!(run.text.ends_with("\nnext: run saga advance --saga 'o'\\''ne'\n"), "{}", run.text);
+    assert!(run.text.ends_with("\nnext: run saga retry --saga 'o'\\''ne'\n"), "{}", run.text);
   }
 
   #[test]
@@ -5244,7 +5202,7 @@ next_review = "have it run saga advance --saga one, then saga advance"
     project.write("sagas/two.toml", saga);
     project.write("a.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("sagas/two.toml", &saga.replace("old words", "new words"));
 
     assert_eq!(project.saga(&["current"]).code, 0);
@@ -5259,9 +5217,9 @@ next_review = "have it run saga advance --saga one, then saga advance"
     project.write("edited.toml", &saga.replace("old words", "new words"));
     project.saga(&["start", "two"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.ends_with("\nnext: new words\n"), "{}", run.text);
   }
 
@@ -5271,7 +5229,7 @@ next_review = "have it run saga advance --saga one, then saga advance"
     let shown = "version = 1\nname = \"Shown\"\n\n[[step]]\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n";
     project.write("sagas/shown.toml", &format!("{}next = \"custom\"\n", shown));
     assert_eq!(project.saga(&["start", "shown"]).code, 0);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let run = project.saga(&["current"]);
 
@@ -5338,7 +5296,7 @@ mod registry {
 
   // Every command that reads a started saga, with the exit it gives here: status reports one in progress, advance holds the
   // review its reviewer leaves unanswered, and drop refuses a running saga.
-  const READING: [(&[&str], i32); 6] = [(&["current"], 0), (&["status"], 1), (&["list"], 0), (&["advance"], 0), (&["drop", "one"], 2), (&["start", "two"], 0)];
+  const READING: [(&[&str], i32); 6] = [(&["current"], 0), (&["status"], 1), (&["list"], 0), (&["go"], 0), (&["drop", "one"], 2), (&["start", "two"], 0)];
 
   #[test]
   fn every_command_finding_a_started_saga_adds_an_unlisted_project_whatever_its_outcome() {
@@ -5703,7 +5661,7 @@ mod history {
     project.write("done.txt", "");
     project.saga(&["start", "chaptered"]);
 
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     assert_eq!(events(&project, "chaptered"), vec!["Step 1 passed: Write it", "Chapter 1 passed: Only", "Saga complete"]);
   }
@@ -5713,13 +5671,14 @@ mod history {
     let project = Project::new();
     project.write("sagas/review.toml", REVIEW);
     project.saga(&["start", "review"]);
-    assert_eq!(project.review("reject\n1. one\n2. two").code, 1);
+    assert_eq!(project.review("reject\n1. one\n2. two").code, 2);
     assert_eq!(project.saga(&["resolve", "1"]).code, 0);
     assert!(!events(&project, "review").iter().any(|event| event.starts_with("Findings cleared")));
 
+    project.write(".answer", "approve");
     assert_eq!(project.saga(&["resolve", "2"]).code, 0);
 
-    assert_eq!(events(&project, "review").last().map(String::as_str), Some("Findings cleared on step 1"));
+    assert!(events(&project, "review").iter().any(|event| event == "Findings cleared on step 1"));
   }
 
   #[test]
@@ -5742,10 +5701,11 @@ mod history {
     let project = Project::new();
     project.write("sagas/review.toml", REVIEW);
     project.saga(&["start", "review"]);
-    assert_eq!(project.review("reject\n1. one\n2. two").code, 1);
+    assert_eq!(project.review("reject\n1. one\n2. two").code, 2);
     assert_eq!(project.saga(&["decline", "1", "settled by the plan"]).code, 0);
     assert!(!events(&project, "review").iter().any(|event| event.starts_with("Findings cleared")));
 
+    project.write(".answer", "approve");
     assert_eq!(project.saga(&["decline", "2", "settled by the plan"]).code, 0);
 
     assert_eq!(events(&project, "review").iter().filter(|event| *event == "Findings cleared on step 1").count(), 1);
@@ -5786,8 +5746,8 @@ mod history {
     project.saga(&["start", "two"]);
     project.write(".saga/history", "");
 
-    let failed = project.saga(&["advance"]);
-    assert_eq!(failed.code, 1, "{}", failed.text);
+    let failed = project.advance(&[]);
+    assert_eq!(failed.code, 2, "{}", failed.text);
     assert!(project.saga(&["current"]).text.starts_with("Two: step 2 of 2\n"));
     fs::remove_file(project.root.join(".saga/history")).unwrap();
     project.saga(&["accept", "--saga", "two"]);
@@ -5807,12 +5767,12 @@ mod history {
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "two"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
     let log = project.root.join(".saga/history/two.log");
     let before = fs::read(&log).unwrap();
     assert!(Command::new("chmod").arg("200").arg(&log).status().unwrap().success());
 
-    let advanced = project.saga(&["advance"]);
+    let advanced = project.advance(&[]);
     assert!(Command::new("chmod").arg("644").arg(&log).status().unwrap().success());
     project.saga(&["current"]);
 
@@ -5827,14 +5787,14 @@ mod history {
     project.write("sagas/two.toml", TWO_FILES);
     project.write("first.txt", "");
     project.saga(&["start", "two"]);
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     project.write("second.txt", "");
     let mut cut = fs::read(project.root.join(".saga/history/two.log")).unwrap();
     cut.extend(format!("{} 3 17 Step 2 passed: caf", run_id(&project, "two")).bytes());
     cut.push(0xc3);
     fs::write(project.root.join(".saga/history/two.log"), cut).unwrap();
 
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     assert_eq!(
       events(&project, "two"),
@@ -5848,12 +5808,12 @@ mod history {
     project.write("sagas/two.toml", TWO_FILES);
     project.write("first.txt", "");
     project.saga(&["start", "two"]);
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     project.write("second.txt", "");
     let whole = project.read(".saga/history/two.log");
     project.write(".saga/history/two.log", &format!("{}{} 3 17", whole, run_id(&project, "two")));
 
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     assert_eq!(
       events(&project, "two"),
@@ -5872,8 +5832,8 @@ mod history {
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
+    project.advance(&[]);
   }
 
   #[test]
@@ -5941,13 +5901,13 @@ mod history {
     project.write("sagas/two.toml", TWO_FILES);
     project.write("first.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("sagas/two.toml", &TWO_FILES.replacen("goal = \"", "goal = \"Now ", 1));
     project.saga(&["status"]);
     let old = project.accept_request();
     project.write("sagas/two.toml", TWO_FILES);
     project.saga(&["start", "--force", "two"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("sagas/two.toml", &TWO_FILES.replacen("goal = \"", "goal = \"Now ", 1));
     let state = project.read(".saga/state/two.toml");
     let history = project.read(".saga/history/two.log");
@@ -5965,7 +5925,7 @@ mod history {
     project.write("sagas/two.toml", TWO_FILES);
     project.write("first.txt", "");
     project.saga(&["start", "two"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("sagas/two.toml", &TWO_FILES.replacen("goal = \"", "goal = \"Now ", 1));
 
     let run = project.accept_yes(&["--saga", "two"]);
@@ -6007,12 +5967,12 @@ mod history {
     project.write("first.txt", "");
 
     let before_first = now_ms();
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let after_first = now_ms();
     project.write("second.txt", "");
     std::thread::sleep(std::time::Duration::from_millis(20));
     let before_second = now_ms();
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let after_second = now_ms();
 
     let stamped = times(&project, "two");
@@ -6039,7 +5999,7 @@ mod history {
     project.saga(&["start", "two"]);
     project.write("first.txt", "");
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert_eq!(events(&project, "two"), vec!["Step 1 passed: Write the first", "Check failed on step 2: second.txt is not a file"]);
   }
@@ -6050,7 +6010,7 @@ mod history {
     project.write("sagas/two.toml", TWO_FILES);
     project.saga(&["start", "two"]);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.saga(&["current"]);
     project.saga(&["status"]);
 
@@ -6065,8 +6025,8 @@ mod history {
     project.write("first.txt", "");
     project.write("second.txt", "");
 
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
+    project.advance(&[]);
 
     assert_eq!(events(&project, "two"), vec!["Step 1 passed: Write the first", "Step 2 passed: Write the second", "Saga complete"]);
   }
@@ -6088,7 +6048,7 @@ mod history {
     project.write("sagas/shown.toml", BY_USER);
     project.saga(&["start", "shown"]);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let held = events(&project, "shown");
     project.decide(&project.held_request(), "accept");
 
@@ -6101,7 +6061,7 @@ mod history {
     let project = Project::new();
     project.write("sagas/shown.toml", BY_USER);
     project.saga(&["start", "shown"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     project.decide(&project.held_request(), "reject");
 
@@ -6114,7 +6074,7 @@ mod history {
     project.write("sagas/shown.toml", FILE_THEN_FILE);
     project.saga(&["start", "shown"]);
     for _ in 0..HOLD_AFTER {
-      project.saga(&["advance"]);
+      project.advance(&[]);
     }
     project.write("done.txt", "");
 
@@ -6186,8 +6146,8 @@ mod history {
     }
     broken.write(".saga/history", "a file where a folder should be");
 
-    let expected = working.command(&["advance"]).output().unwrap();
-    let got = broken.command(&["advance"]).output().unwrap();
+    let expected = working.command(&["go"]).output().unwrap();
+    let got = broken.command(&["go"]).output().unwrap();
 
     assert_eq!(got.status.code(), expected.status.code());
     assert_eq!(got.stdout, expected.stdout);
@@ -6277,8 +6237,8 @@ mod other_tools {
 mod init {
   use super::*;
 
-  const PROMPT: &str = "agent review command (the reviewer saga advance runs on a review step, a project or global script such as the saga-library repository's scripts/review): ";
-  const UNSET_HINT: &str = "hint: set saga.hooks.review in .saga/config.toml or the global config before saga advance reaches a review";
+  const PROMPT: &str = "agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review): ";
+  const UNSET_HINT: &str = "hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review";
 
   fn init_answering(project: &Project, answer: &str) -> Run {
     let mut child = project.command(&["init"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
@@ -6460,7 +6420,7 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo 0", output = "0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.says_complete());
@@ -6472,9 +6432,9 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo 3", output = "0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(run.text.contains("expected output 0, got 3"), "{}", run.text);
   }
 
@@ -6484,7 +6444,7 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "printf '0 \\n\\n'", output = "0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -6495,9 +6455,9 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo 0; exit 1", output = "0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
   }
 
   #[test]
@@ -6506,9 +6466,9 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo 3; exit 1", output = "0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(run.text.contains("expected output 0, got 3"), "{}", run.text);
   }
 
@@ -6523,7 +6483,7 @@ mod output_gates {
     let outer = "version = 1\nname = \"Outer\"\n\n[[step]]\nsaga = \"inner\"\n\n[[step]]\ngoal = \"Last\"\ncheck = { gate = \"agent_review\" }\n";
     project.write("sagas/outer.toml", outer);
     project.saga(&["start", "outer"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("chapters/inner.toml", after);
 
     let run = project.saga(&["current"]);
@@ -6537,7 +6497,7 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "! (echo 0; exit 1)", output = "0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -6548,7 +6508,7 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo gated-marker", output = "gated-marker" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(!run.text.contains("gated-marker"), "{}", run.text);
@@ -6560,9 +6520,9 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "printf 'a\\nb\\n'", output = "a" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(run.text.contains("expected output a, got a\nb"), "{}", run.text);
   }
 
@@ -6572,9 +6532,9 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "printf ' 0'", output = "0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(run.text.contains("expected output 0, got  0"), "{}", run.text);
   }
 
@@ -6584,9 +6544,9 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "! (echo 3; exit 1)", output = "0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
     assert!(run.text.contains("expected output 0, got 3"), "{}", run.text);
   }
 
@@ -6596,9 +6556,9 @@ mod output_gates {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "! (echo 0)", output = "0" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
+    assert_eq!(run.code, 2);
   }
 
   #[test]
@@ -6639,7 +6599,7 @@ mod sections_gates {
     let project = started(DOC);
     project.write("doc.md", "## Doc\n\n## Install\n\nRun it.\n\n## Usage\n\nUse it.\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.says_complete());
@@ -6650,10 +6610,10 @@ mod sections_gates {
     let project = started(DOC);
     project.write("doc.md", "## Doc\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
-    assert!(run.text.contains("not yet: doc.md lacks ## Install, ## Usage"), "{}", run.text);
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("stop: check failed: doc.md lacks ## Install, ## Usage"), "{}", run.text);
   }
 
   #[test]
@@ -6661,10 +6621,10 @@ mod sections_gates {
     let project = started(DOC);
     project.write("doc.md", "## Install\n\nSee ## Usage below.\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
-    assert!(run.text.contains("not yet: doc.md lacks ## Usage"), "{}", run.text);
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("stop: check failed: doc.md lacks ## Usage"), "{}", run.text);
   }
 
   #[test]
@@ -6672,7 +6632,7 @@ mod sections_gates {
     let project = started(DOC);
     project.write("doc.md", "## Install  \n## Usage\t\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -6681,17 +6641,17 @@ mod sections_gates {
   fn a_missing_file_fails_saying_it_does_not_exist() {
     let project = started(DOC);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
-    assert!(run.text.contains("not yet: doc.md does not exist"), "{}", run.text);
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("stop: check failed: doc.md does not exist"), "{}", run.text);
   }
 
   #[test]
   fn a_fifo_at_the_path_fails_at_once_as_no_file() {
     let project = started(DOC);
     assert!(Command::new("mkfifo").arg(project.root.join("doc.md")).status().unwrap().success());
-    let mut advance = project.spawn(&["advance"]);
+    let mut advance = project.spawn(&["go"]);
 
     let finished = wait_until(|| advance.try_wait().unwrap().is_some());
     if !finished {
@@ -6700,7 +6660,7 @@ mod sections_gates {
 
     assert!(finished, "advance blocked reading a fifo");
     let run = Run::from(advance.wait_with_output().unwrap());
-    assert!(run.text.contains("not yet: doc.md does not exist"), "{}", run.text);
+    assert!(run.text.contains("stop: check failed: doc.md does not exist"), "{}", run.text);
   }
 
   #[test]
@@ -6776,37 +6736,6 @@ mod sections_gates {
     assert!(run.text.contains(warning), "{}", run.text);
   }
 
-  fn auto_started() -> Project {
-    let project = Project::new();
-    let config = serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, "cat > /dev/null") }, "features": { "auto_advance": true } } });
-    project.write_config(&config.to_string());
-    project.write("sagas/one.toml", &one_step(DOC));
-    project.saga(&["start", "one"]);
-    project
-  }
-
-  #[test]
-  fn auto_advance_passes_a_file_holding_every_heading() {
-    let project = auto_started();
-    project.write("doc.md", "## Install\n## Usage\n");
-
-    let run = project.saga(&["advance", "--auto"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.says_complete(), "{}", run.text);
-  }
-
-  #[test]
-  fn auto_advance_passes_nothing_while_a_heading_is_missing() {
-    let project = auto_started();
-    project.write("doc.md", "## Install\n");
-
-    let run = project.saga(&["advance", "--auto"]);
-
-    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
-    assert_eq!(project.saga(&["status"]).code, 1);
-  }
-
   #[test]
   fn editing_a_passed_steps_path_needs_the_users_accept() {
     let project = Project::new();
@@ -6814,7 +6743,7 @@ mod sections_gates {
     project.write("sagas/one.toml", &two);
     project.saga(&["start", "one"]);
     project.write("doc.md", "## Install\n## Usage\n");
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     project.write("sagas/one.toml", &two.replace(r##""doc.md""##, r##""other.md""##));
 
     let run = project.saga(&["accept"]);
@@ -6830,7 +6759,7 @@ mod sections_gates {
     project.write("sagas/one.toml", &two);
     project.saga(&["start", "one"]);
     project.write("doc.md", "## Install\n## Usage\n");
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     project.write("sagas/one.toml", &two.replace(r###""## Usage""###, r###""## Use""###));
 
     let run = project.saga(&["accept"]);
@@ -6857,7 +6786,7 @@ mod check_folders {
     let project = started(r#"{ gate = "command_succeed", run = "test -f marker", cwd = "other" }"#);
     project.write("other/marker", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -6871,7 +6800,7 @@ mod check_folders {
     project.saga(&["start", "one"]);
     project.write("other/marker", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -6886,7 +6815,7 @@ mod check_folders {
     project.write("sagas/one.toml", &one_step(&check));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
     fs::remove_dir_all(&sibling).unwrap();
 
     assert_eq!(run.code, 0, "{}", run.text);
@@ -6901,7 +6830,7 @@ mod check_folders {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_build", run = "test -f marker", cwd = "other" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -6910,7 +6839,7 @@ mod check_folders {
   fn the_checkpoint_stays_an_absolute_path_in_the_folder() {
     let project = started(r#"{ gate = "command_succeed", run = "test -f \"$SAGA_STATE\"", cwd = "other" }"#);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -6920,9 +6849,9 @@ mod check_folders {
     let project = started(r#"{ gate = "file_exists", path = "done.txt", cwd = "other" }"#);
     project.write("done.txt", "");
 
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     project.write("other/done.txt", "");
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
   }
 
   #[test]
@@ -6930,7 +6859,7 @@ mod check_folders {
     let project = started(r###"{ gate = "file_sections", path = "doc.md", sections = ["## Install"], cwd = "other" }"###);
     project.write("other/doc.md", "## Install\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -6941,7 +6870,7 @@ mod check_folders {
     std::thread::sleep(std::time::Duration::from_millis(20));
     project.write("other/notes.md", "written");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -6954,7 +6883,7 @@ mod check_folders {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "file_updated", path = "notes.md", cwd = "other" }"#));
     project.saga(&["start", "one"]);
 
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
   }
 
   #[test]
@@ -6969,7 +6898,7 @@ mod check_folders {
   #[test]
   fn the_log_names_the_command_alone() {
     let project = started(r#"{ gate = "command_succeed", run = "true", cwd = "other" }"#);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["status", "--saga", "one", "--agent-output"]);
 
@@ -6980,10 +6909,10 @@ mod check_folders {
   fn a_missing_folder_fails_the_check_and_runs_nothing() {
     let project = started(r#"{ gate = "command_succeed", run = "touch ran", cwd = "nowhere" }"#);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1);
-    assert!(run.text.contains("not yet: working folder nowhere does not exist"), "{}", run.text);
+    assert_eq!(run.code, 2);
+    assert!(run.text.contains("stop: check failed: working folder nowhere does not exist"), "{}", run.text);
     assert!(!project.root.join("ran").exists() && !project.root.join("nowhere").exists());
   }
 
@@ -6995,10 +6924,10 @@ mod check_folders {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_build", run = "true", cwd = "nowhere" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
-    assert!(run.text.contains("not yet: working folder nowhere does not exist"), "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("stop: check failed: working folder nowhere does not exist"), "{}", run.text);
     assert!(!project.root.join("built").exists());
   }
 
@@ -7033,7 +6962,7 @@ mod check_folders {
     );
     project.write("sagas/one.toml", &two);
     project.saga(&["start", "one"]);
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     project.write("sagas/one.toml", &two.replace(r#"cwd = "other""#, r#"cwd = ".""#));
 
     let run = project.saga(&["accept"]);
@@ -7054,7 +6983,7 @@ mod fingerprints {
     project.write("sagas/run.toml", RUN);
     project.write("step.txt", "");
     project.saga(&["start", "run"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
   }
 
   fn improved(project: &Project) {
@@ -7132,7 +7061,7 @@ mod fingerprints {
     let key = project.accept_request();
     project.decide(&key, "accept");
     project.saga(&["start", "--force", "run"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("sagas/run.toml", RUN);
 
     let run = project.decide(&key, "accept");
@@ -7147,7 +7076,7 @@ mod fingerprints {
     project.write("other", "true\n");
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("the saga config changed since saga start: the user accepts it in the window"), "{}", run.text);
@@ -7159,7 +7088,7 @@ mod fingerprints {
     assert_eq!(accepted.code, 0, "{}", accepted.text);
     assert!(accepted.text.contains("accepted config"), "{}", accepted.text);
     project.write("last.txt", "");
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
   }
 
   #[test]
@@ -7168,12 +7097,12 @@ mod fingerprints {
     passed_step(&project);
     project.write("sagas/twin.toml", RUN);
     project.saga(&["start", "twin"]);
-    project.saga(&["advance", "--saga", "twin"]);
+    project.advance(&["--saga", "twin"]);
     project.write("other", "true\n");
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
 
-    assert_eq!(project.saga(&["advance", "--saga", "run"]).code, 2);
-    assert_eq!(project.saga(&["advance", "--saga", "twin"]).code, 2);
+    assert_eq!(project.advance(&["--saga", "run"]).code, 2);
+    assert_eq!(project.advance(&["--saga", "twin"]).code, 2);
     let accepts: Vec<Request> = project.requests().into_iter().filter(|request| request.toml.contains("kind = \"accept\"")).collect();
     assert_eq!(accepts.len(), 1, "{:?}", accepts);
     assert!(accepts[0].toml.contains("detail = \"work already done changed outside saga; covers twin\""), "{}", accepts[0].toml);
@@ -7181,8 +7110,8 @@ mod fingerprints {
 
     assert_eq!(accepted.code, 0, "{}", accepted.text);
     project.write("last.txt", "");
-    assert_eq!(project.saga(&["advance", "--saga", "run"]).code, 0);
-    assert_eq!(project.saga(&["advance", "--saga", "twin"]).code, 0);
+    assert_eq!(project.advance(&["--saga", "run"]).code, 0);
+    assert_eq!(project.advance(&["--saga", "twin"]).code, 0);
   }
 
   #[test]
@@ -7191,7 +7120,7 @@ mod fingerprints {
     passed_step(&project);
     project.write("sagas/twin.toml", RUN);
     project.saga(&["start", "twin"]);
-    project.saga(&["advance", "--saga", "twin"]);
+    project.advance(&["--saga", "twin"]);
     project.write("other", "true\n");
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
     project.saga(&["accept", "--saga", "run"]);
@@ -7208,7 +7137,7 @@ mod fingerprints {
     passed_step(&project);
     project.write("sagas/twin.toml", RUN);
     project.saga(&["start", "twin"]);
-    project.saga(&["advance", "--saga", "twin"]);
+    project.advance(&["--saga", "twin"]);
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/review\" } }, \"saga-window\": { \"auto_accept\": { \"saga:sign-off\": \"always\" } } }");
     project.saga(&["accept", "--saga", "run"]);
 
@@ -7228,7 +7157,7 @@ mod fingerprints {
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
     project.write("sagas/twin.toml", RUN);
     project.saga(&["start", "twin"]);
-    project.saga(&["advance", "--saga", "twin"]);
+    project.advance(&["--saga", "twin"]);
     project.write("third", "true\n");
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh third\" } } }");
     project.saga(&["accept", "--saga", "run"]);
@@ -7240,8 +7169,8 @@ mod fingerprints {
 
     assert_eq!(accepted.code, 0, "{}", accepted.text);
     project.write("last.txt", "");
-    assert_eq!(project.saga(&["advance", "--saga", "run"]).code, 0);
-    assert_eq!(project.saga(&["advance", "--saga", "twin"]).code, 0);
+    assert_eq!(project.advance(&["--saga", "run"]).code, 0);
+    assert_eq!(project.advance(&["--saga", "twin"]).code, 0);
   }
 
   #[test]
@@ -7250,7 +7179,7 @@ mod fingerprints {
     passed_step(&project);
     project.write("sagas/twin.toml", RUN);
     project.saga(&["start", "twin"]);
-    project.saga(&["advance", "--saga", "twin"]);
+    project.advance(&["--saga", "twin"]);
     project.write("other", "true\n");
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
     project.write("sagas/twin.toml", &RUN.replace("Write the step file", "Write the step file again"));
@@ -7271,7 +7200,7 @@ mod fingerprints {
     passed_step(&project);
     project.write("sagas/twin.toml", RUN);
     project.saga(&["start", "twin"]);
-    project.saga(&["advance", "--saga", "twin"]);
+    project.advance(&["--saga", "twin"]);
     project.write("other", "true\n");
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
     improved(&project);
@@ -7299,10 +7228,10 @@ mod fingerprints {
     passed_step(&project);
     project.write("sagas/twin.toml", RUN);
     project.saga(&["start", "twin"]);
-    project.saga(&["advance", "--saga", "twin"]);
+    project.advance(&["--saga", "twin"]);
     project.write("other", "true\n");
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
-    project.saga(&["advance", "--saga", "run"]);
+    project.advance(&["--saga", "run"]);
     let shown = project.request("accept", "run:");
     project.write("sagas/twin.toml", &RUN.replace("Write the step file", "Write the step file again"));
 
@@ -7322,7 +7251,7 @@ mod fingerprints {
     );
     project.saga(&["start", "edit"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("the saga config changed while the check ran"), "{}", run.text);
@@ -7341,7 +7270,7 @@ mod fingerprints {
 
     let run = project.review("approve");
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert_eq!(project.read(".unlock-code").trim(), "2");
     assert!(!project.read(".saga/state/reviewed.toml").contains("failures"));
     let current = project.saga(&["current"]).text;
@@ -7472,7 +7401,7 @@ mod fingerprints {
     // A folder where the runner record goes makes publishing it fail after the runner is spawned and before release.
     fs::create_dir_all(project.root.join(".saga/state/early.runners")).unwrap();
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -7506,7 +7435,7 @@ mod fingerprints {
     );
     project.saga(&["start", "seen"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(!project.read("seen.txt").trim().is_empty());
@@ -7521,7 +7450,7 @@ mod fingerprints {
       "version = 1\nname = \"Slow\"\n\n[[step]]\ngoal = \"Wait\"\ncheck = { gate = \"command_succeed\", run = \"echo $$ > runner.pid; sleep 60\" }\n",
     );
     project.saga(&["start", "slow"]);
-    let mut advance = project.spawn(&["advance"]);
+    let mut advance = project.spawn(&["go"]);
     assert!(wait_until(|| project.root.join("runner.pid").exists() && !project.read("runner.pid").trim().is_empty()));
     let pid = project.read("runner.pid").trim().to_string();
     project.write(".saga/state/slow.toml", "broken");
@@ -7585,7 +7514,7 @@ mod fingerprints {
     let project = Project::new();
     passed_step(&project);
     project.write("last.txt", "");
-    project.saga(&["advance"]);
+    project.advance(&[]);
     improved(&project);
     let state = project.read(".saga/state/run.toml");
 
@@ -7635,7 +7564,7 @@ mod accept {
     project.write("sagas/run.toml", STEP_THEN_LAST);
     project.write("step.txt", "");
     project.saga(&["start", "run"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
   }
 
   // Rewords the library step's first goal in place, keeping every other step of whichever step file is there.
@@ -7758,7 +7687,7 @@ mod accept {
     let project = Project::new();
     project.write("sagas/shown.toml", SHOWN);
     project.saga(&["start", "shown"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("sagas/shown.toml", &SHOWN.replace("Show the user", "Show the user the page"));
 
     let run = project.accept_yes(&[]);
@@ -7791,7 +7720,6 @@ mod accept {
     project.write("sagas/run.toml", STEP_THEN_LAST);
     project.write("step.txt", "");
     project.saga(&["start", "run"]);
-    project.saga(&["advance"]);
     project.review("reject\ntoo terse");
   }
 
@@ -7879,7 +7807,7 @@ mod marks {
     project.write("sagas/one.toml", ONE);
     project.saga(&["start", "mixed"]);
     project.saga(&["start", "one"]);
-    project.saga(&["advance", "--saga", "one"]);
+    project.advance(&["--saga", "one"]);
 
     let run = project.saga(&["status", "--saga", "one", "--marks"]);
 
@@ -7906,7 +7834,7 @@ mod marks {
     let project = Project::new();
     project.write("sagas/shown.toml", SHOWN);
     project.saga(&["start", "shown"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["status", "--marks"]);
 
@@ -7920,9 +7848,9 @@ mod marks {
     project.write("sagas/one.toml", ONE);
     project.write("sagas/shown.toml", SHOWN);
     project.saga(&["start", "one"]);
-    project.saga(&["advance", "--saga", "one"]);
+    project.advance(&["--saga", "one"]);
     project.saga(&["start", "shown"]);
-    project.saga(&["advance", "--saga", "shown"]);
+    project.advance(&["--saga", "shown"]);
 
     let run = project.saga(&["status", "--marks"]);
 
@@ -7936,7 +7864,7 @@ mod marks {
     project.write("sagas/mixed.toml", MIXED);
     project.write("sagas/shown.toml", SHOWN);
     project.saga(&["start", "shown"]);
-    project.saga(&["advance", "--saga", "shown"]);
+    project.advance(&["--saga", "shown"]);
     project.saga(&["start", "mixed"]);
 
     let run = project.saga(&["status", "--marks"]);
@@ -7950,7 +7878,7 @@ mod marks {
     let project = Project::new();
     project.write("sagas/one.toml", ONE);
     project.saga(&["start", "one"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["status", "--saga", "one", "--marks"]);
 
@@ -8051,10 +7979,10 @@ mod findings {
     let failures = state_line(&project, "failures");
     let rejected_reviews = state_line(&project, "rejected");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
-    assert!(run.text.contains("not yet: 2 findings open"), "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("stop: review rejected"), "{}", run.text);
     assert_eq!(state_line(&project, "failures"), failures);
     assert_eq!(state_line(&project, "rejected"), rejected_reviews);
   }
@@ -8070,14 +7998,14 @@ mod findings {
     assert!(run.text.contains("resolved finding 1"), "{}", run.text);
     let current = project.saga(&["current"]).text;
     assert!(current.contains("finding: 1. one (resolved)\nfinding: 2. two (open)\n"), "{}", current);
-    assert!(project.saga(&["advance"]).text.contains("not yet: 1 findings open"));
+    assert!(project.advance(&[]).text.contains("stop: review rejected"));
   }
 
   #[test]
   fn resolve_refuses_a_finding_already_resolved() {
     let project = Project::new();
     rejected(&project, "1. one");
-    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+    assert_eq!(project.saga(&["resolve", "1"]).code, 2);
 
     assert_eq!(project.saga(&["resolve", "1"]).code, 2);
   }
@@ -8109,26 +8037,15 @@ mod findings {
     let run = project.saga(&["current"]);
 
     assert!(run.text.contains("next: fix each open finding, then run saga resolve <k> for it"), "{}", run.text);
-    assert!(!run.text.contains("next: run saga advance"), "{}", run.text);
-  }
-
-  #[test]
-  fn once_every_finding_is_resolved_the_next_line_asks_for_review_again() {
-    let project = Project::new();
-    rejected(&project, "1. one");
-    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
-
-    let run = project.saga(&["current"]);
-
-    assert!(run.text.contains("next: run saga advance, which hands the work to your reviewer"), "{}", run.text);
+    assert!(!run.text.contains("next: stop, and the run"), "{}", run.text);
   }
 
   #[test]
   fn the_next_verdict_replaces_the_findings() {
     let project = Project::new();
     rejected(&project, "1. one");
+    project.write(".answer", "reject\n1. three");
     project.saga(&["resolve", "1"]);
-    project.review("reject\n1. three");
 
     let run = project.saga(&["current"]);
 
@@ -8139,8 +8056,8 @@ mod findings {
   fn a_replaced_round_stays_under_the_step_by_its_round() {
     let project = Project::new();
     rejected(&project, "1. one");
+    project.write(".answer", "reject\n1. three");
     project.saga(&["resolve", "1"]);
-    project.review("reject\n1. three");
 
     let run = project.saga(&["status"]);
 
@@ -8152,8 +8069,8 @@ mod findings {
     let project = Project::new();
     rejected(&project, "1. one\n2. two");
     project.saga(&["resolve", "1"]);
+    project.write(".answer", "approve");
     project.saga(&["resolve", "2"]);
-    project.review("approve");
 
     let run = project.saga(&["status"]);
 
@@ -8166,14 +8083,17 @@ mod findings {
     project.write("sagas/plain.toml", PLAIN);
     project.saga(&["start", "plain"]);
     let mut expected = vec![format!("  held    1. Review it ({} rounds)", HOLD_AFTER)];
-    for round in 1..HOLD_AFTER {
-      assert_eq!(project.review(&format!("reject\n1. finding {}", round)).code, 1);
-      assert_eq!(project.saga(&["resolve", "1"]).code, 0);
+    assert_eq!(project.review("reject\n1. finding 1").code, 2);
+    for round in 1..HOLD_AFTER - 1 {
+      project.write(".answer", &format!("reject\n1. finding {}", round + 1));
+      assert_eq!(project.saga(&["resolve", "1"]).code, 2);
       expected.push(format!("    round {}\n    fixed   1. finding {}", round, round));
     }
+    expected.push(format!("    round {}\n    fixed   1. finding {}", HOLD_AFTER - 1, HOLD_AFTER - 1));
     expected.push(format!("    round {}\n    open    1. the last\n", HOLD_AFTER));
+    project.write(".answer", "reject\n1. the last");
 
-    let holding = project.review("reject\n1. the last");
+    let holding = project.saga(&["resolve", "1"]);
 
     assert_eq!(holding.code, 0, "{}", holding.text);
     assert!(holding.text.contains("held step 1"), "{}", holding.text);
@@ -8189,11 +8109,13 @@ mod findings {
     project.write("chapters/reviews.toml", REVIEW_TWICE);
     project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\nsaga = \"reviews\"\n");
     project.saga(&["start", "wrapper"]);
-    for finding in ["1. kept", "1. dropped"] {
-      assert_eq!(project.review(&format!("reject\n{}", finding)).code, 1);
-      assert_eq!(project.saga(&["resolve", "1"]).code, 0);
-      assert_eq!(project.review("approve").code, 0);
-    }
+    assert_eq!(project.review("reject\n1. kept").code, 2);
+    project.write(".answer-1", "approve");
+    project.write(".answer", "reject\n1. dropped");
+    assert_eq!(project.saga(&["resolve", "1"]).code, 2);
+    project.write(".answer-2", "approve");
+    project.write(".answer", "reject\n1. other");
+    assert_eq!(project.saga(&["resolve", "1"]).code, 2);
     assert!(project.saga(&["status"]).text.contains("    fixed   1. dropped\n"));
     let pass = r#"{ gate = "command_succeed", run = "exit 0" }"#;
     project.write("chapters/one.toml", &format!("{}\n[[step]]\ngoal = \"Pass the new one\"\ncheck = {}\n", one_step(review), pass));
@@ -8210,8 +8132,8 @@ mod findings {
   fn starting_over_clears_the_kept_findings() {
     let project = Project::new();
     rejected(&project, "1. one");
+    project.write(".answer", "approve");
     project.saga(&["resolve", "1"]);
-    project.review("approve");
     assert!(project.saga(&["status"]).text.contains("    round 1\n"));
 
     project.saga(&["start", "--force", "plain"]);
@@ -8224,10 +8146,10 @@ mod findings {
   fn a_clean_verdict_after_resolving_passes_the_step() {
     let project = Project::new();
     rejected(&project, "1. one");
-    project.saga(&["resolve", "1"]);
-    let run = project.review("approve");
+    project.write(".answer", "approve");
+    let run = project.saga(&["resolve", "1"]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("step 2 of 2"), "{}", run.text);
     let status = project.saga(&["status"]).text;
     assert!(status.contains("  passed  1. Review it (2 rounds)\n    round 1\n    fixed   1. one\n"), "{}", status);
@@ -8239,17 +8161,15 @@ mod findings {
     project.write("chapters/steps.toml", STEPS);
     project.write("sagas/gated.toml", GATED);
     project.saga(&["start", "gated"]);
-    project.review("reject\n1. one");
     project.write("fixed.txt", "");
 
-    let step = project.saga(&["advance"]);
-    let waiting = project.saga(&["advance"]);
+    let waiting = project.review("reject\n1. one");
 
-    assert_eq!(step.code, 0, "{}", step.text);
-    assert!(waiting.text.contains("not yet: 1 findings open"), "{}", waiting.text);
-    assert!(!project.saga(&["current"]).text.contains("next: run saga advance"));
-    assert_eq!(project.saga(&["resolve", "1"]).code, 0);
-    assert!(project.saga(&["current"]).text.contains("next: run saga advance, which hands the work to your reviewer"));
+    assert!(waiting.text.starts_with("passed fix 1\n"), "{}", waiting.text);
+    assert!(waiting.text.contains("stop: review rejected"), "{}", waiting.text);
+    assert!(!project.saga(&["current"]).text.contains("next: stop, and the run"));
+    project.write(".answer", "approve");
+    assert!(project.saga(&["resolve", "1"]).text.contains("reviewed 1. Review it (approved, 2 rounds)\n"));
   }
 }
 
@@ -8258,7 +8178,7 @@ mod hints {
 
   const SKILL: &str = "skill: read saga's SKILL.md before acting on this output\n";
 
-  const HAND_OFF: &str = "hint: saga advance hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the step waits until it does\n";
+  const HAND_OFF: &str = "hint: the run hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the step waits until it does\n";
 
   const EDIT: &str = "hint: saga status shows the new order and numbers\n";
 
@@ -8276,10 +8196,10 @@ mod hints {
   }
 
   // The file step's hint block, its commands naming `selector` when several sagas are started.
-  fn file_block(selector: &str) -> String {
+  fn file_block(_selector: &str) -> String {
     format!(
-      "hint: saga advance{} runs this check itself, so the step passes only once its check holds: file done.txt must exist\n{}next: work toward the goal, then run saga advance{}\n",
-      selector, SKILL, selector
+      "hint: saga runs this check itself when you stop, so the step passes only once its check holds: file done.txt must exist\n{}next: work toward the goal, then stop\n",
+      SKILL
     )
   }
 
@@ -8289,14 +8209,13 @@ mod hints {
   }
 
   fn at_review(project: &Project) {
-    started(project);
-    project.write("done.txt", "");
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    project.write("sagas/hinted.toml", "version = 1\nname = \"Hinted\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n");
+    assert_eq!(project.saga(&["start", "hinted"]).code, 0);
   }
 
   fn with_finding(project: &Project) {
     at_review(project);
-    assert_eq!(project.review("reject\n1. one").code, 1);
+    assert_eq!(project.review("reject\n1. one").code, 2);
   }
 
   fn held(project: &Project) {
@@ -8320,10 +8239,10 @@ mod hints {
     let project = Project::new();
     started(&project);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
-    assert_eq!(block(&run.text), file_block(""), "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert_eq!(block(&run.text), file_block("").replace("next: work toward the goal, then stop", "next: fix what failed, then run saga retry"), "{}", run.text);
   }
 
   #[test]
@@ -8337,7 +8256,7 @@ mod hints {
     let run = project.saga(&["current"]);
 
     let expected = format!(
-      "hint: saga advance runs this check itself, so the step passes only once its check holds: command `test -f fixed.txt` must pass\n{}next: work toward the goal, then run saga advance\n",
+      "hint: saga runs this check itself when you stop, so the step passes only once its check holds: command `test -f fixed.txt` must pass\n{}next: fix what failed, then run saga retry\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
@@ -8350,7 +8269,7 @@ mod hints {
 
     let run = project.saga(&["current"]);
 
-    let next = "next: run saga advance, which hands the work to your reviewer and waits for its unlock\n";
+    let next = "next: stop, and the run hands the work to your reviewer\n";
     assert_eq!(block(&run.text), format!("{}{}{}", HAND_OFF, SKILL, next), "{}", run.text);
   }
 
@@ -8362,21 +8281,10 @@ mod hints {
     let run = project.saga(&["current"]);
 
     let expected = format!(
-      "hint: each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga advance again\n{}next: fix each open finding, then run saga resolve <k> for it\n",
+      "hint: each finding is a subtask; fix it, then mark it with saga resolve <k>, and closing the last one starts the next review\n{}next: fix each open finding, then run saga resolve <k> for it\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
-  }
-
-  #[test]
-  fn resolving_every_finding_returns_to_the_hand_off_hint() {
-    let project = Project::new();
-    with_finding(&project);
-
-    let run = project.saga(&["resolve", "1"]);
-
-    let next = "next: run saga advance, which hands the work to your reviewer and waits for its unlock\n";
-    assert_eq!(block(&run.text), format!("{}{}{}", HAND_OFF, SKILL, next), "{}", run.text);
   }
 
   #[test]
@@ -8384,7 +8292,7 @@ mod hints {
     let project = Project::new();
     held(&project);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     let expected = format!(
       "hint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key\n{}next: tell the user these steps wait on them, then stop\n",
@@ -8399,7 +8307,7 @@ mod hints {
     project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n");
     project.saga(&["start", "one"]);
     project.write("done.txt", "");
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["current"]);
 
@@ -8444,7 +8352,7 @@ mod hints {
   fn a_held_step_rejected_by_the_user_ends_with_the_held_hint_block() {
     let project = Project::new();
     held(&project);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let run = project.decide(&project.held_request(), "reject");
 
@@ -8457,7 +8365,7 @@ mod hints {
   fn a_held_verdict_ends_with_the_hint_block_of_the_saga_it_leaves() {
     let project = Project::new();
     held(&project);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let run = project.decide(&project.held_request(), "reject");
 
@@ -8470,7 +8378,7 @@ mod hints {
     let project = Project::new();
     project.write("sagas/last.toml", "version = 1\nname = \"Last\"\n\n[[step]]\ngoal = \"Approve it\"\ncheck = { gate = \"user_review\" }\n");
     project.saga(&["start", "last"]);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let run = project.decide(&project.held_request(), "accept");
 
@@ -8592,7 +8500,7 @@ mod hints {
     let run = project.saga(&["current", "--saga", "hinted"]);
 
     let expected = format!(
-      "hint: each finding is a subtask; fix it, then mark it with saga resolve --saga hinted <k>, and once all are resolved run saga advance --saga hinted again\n{}next: fix each open finding, then run saga resolve --saga hinted <k> for it\n",
+      "hint: each finding is a subtask; fix it, then mark it with saga resolve --saga hinted <k>, and closing the last one starts the next review\n{}next: fix each open finding, then run saga resolve --saga hinted <k> for it\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
@@ -8602,7 +8510,7 @@ mod hints {
   fn with_several_sagas_started_dont_lines_name_their_saga() {
     let project = Project::new();
     held(&project);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
     project.write("sagas/other.toml", FILE_THEN_REVIEW);
     project.saga(&["start", "other"]);
 
@@ -8672,7 +8580,7 @@ mod gates {
 
       let run = project.review("approve");
 
-      assert_eq!(run.code, 0, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       assert!(status_line(&project, 1).starts_with("  passed"));
     }
 
@@ -8682,7 +8590,7 @@ mod gates {
 
       let run = project.review("reject\n1. src/a.rs:1: one\n2. src/b.rs:2: two");
 
-      assert_eq!(run.code, 1, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       let status = project.saga(&["status"]).text;
       assert!(status.contains("  active  1. Review it (round 2)\n"), "{}", status);
       assert!(status.contains("    open    1. src/a.rs:1: one\n    open    2. src/b.rs:2: two\n"), "{}", status);
@@ -8758,17 +8666,18 @@ mod gates {
     #[test]
     fn a_review_whose_work_changed_meanwhile_is_cancelled_counting_nothing() {
       let project = started("reviewed", REVIEWED);
+      project.write("done.txt", "");
       project.write(".during", &format!("printf '%s' '{}' > sagas/reviewed.toml", REVIEWED.replace("Review it", "Review this")));
 
       let run = project.review("approve");
 
-      assert_eq!(run.code, 1, "{}", run.text);
+      assert_eq!(run.code, 0, "{}", run.text);
       // The advance stops the reviewer's group once the outcome lands, which can come before its unlock's exit code is
       // written, so the cancellation is read from the waiter.
       assert!(run.text.contains("changed during the review"), "{}", run.text);
       assert!(!project.read(".saga/state/reviewed.toml").contains("failures"));
       let current = project.saga(&["current"]).text;
-      assert!(current.contains("goal: Review this") && !current.contains("running: "), "{}", current);
+      assert!(current.contains("complete"), "{}", current);
     }
 
     #[test]
@@ -8776,7 +8685,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       project.write(".during", "touch reviewing; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done");
       project.write(".answer", "approve");
-      let mut reviewing = project.spawn(&["advance"]);
+      let mut reviewing = project.spawn(&["go"]);
       assert!(wait_until(|| project.root.join("reviewing").exists()));
 
       reviewing.kill().unwrap();
@@ -8817,7 +8726,7 @@ mod gates {
       project.write(".during", "touch reviewing; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done");
       project.write(".after", &replay);
       project.write(".answer", "approve");
-      let reviewing = project.spawn(&["advance"]);
+      let reviewing = project.spawn(&["go"]);
       assert!(wait_until(|| project.root.join("reviewing").exists()));
 
       // The waiter is stopped across the unlock and the replay, so its receipt stays unacknowledged until it resumes.
@@ -8829,13 +8738,12 @@ mod gates {
 
       assert!(replayed);
 
-      assert_eq!(run.code, 0, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       assert_eq!(project.read("replay-code").trim(), "0", "{}", project.read("replayed"));
       assert_eq!(project.read("replayed"), project.read(".unlocked"));
       assert!(project.read("replayed").starts_with("passed step 1"), "{}", project.read("replayed"));
-      let passed = |text: String| text.lines().filter(|line| !line.contains(" Run ended on step ")).count();
-      assert_eq!(passed(project.read("history-before")), 1, "{}", project.read("history-before"));
-      assert_eq!(passed(project.read(".saga/history/reviewed.log")), 1);
+      let ones = |text: String| text.lines().filter(|line| line.contains("tep 1") && !line.contains(" Run ended ")).count();
+      assert_eq!(ones(project.read("history-before")), ones(project.read(".saga/history/reviewed.log")), "{}", project.read("history-before"));
       assert!(status_line(&project, 2).starts_with("  active"), "{}", status_line(&project, 2));
     }
 
@@ -8844,7 +8752,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       project.write(".during", "touch reviewing; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done");
       project.write(".answer", "approve");
-      let mut reviewing = project.spawn(&["advance"]);
+      let mut reviewing = project.spawn(&["go"]);
       assert!(wait_until(|| project.root.join("reviewing").exists()));
 
       // The waiter is stopped before the unlock, so it cannot acknowledge the receipt, and killed only once the unlock
@@ -8882,7 +8790,7 @@ mod gates {
     fn holding_a_user_gate_publishes_a_key_only_the_user_can_read() {
       let project = started("signed", SIGNED);
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       assert!(!project.held_request().key.is_empty());
       let path = &project.key_path(&project.held_request());
@@ -8907,7 +8815,7 @@ mod gates {
     #[test]
     fn the_users_key_passes_the_held_step() {
       let project = started("signed", SIGNED);
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let run = project.decide(&project.held_request(), "accept");
 
@@ -8918,7 +8826,7 @@ mod gates {
     #[test]
     fn a_user_reject_keeps_the_hold_under_a_fresh_key() {
       let project = started("signed", SIGNED);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       let first = project.held_request();
 
       project.decide(&first, "reject");
@@ -8930,7 +8838,7 @@ mod gates {
     #[test]
     fn a_held_user_step_cannot_be_sent_back() {
       let project = started("signed", SIGNED);
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let run = project.decide(&project.held_request(), "send-back");
 
@@ -8941,7 +8849,7 @@ mod gates {
     #[test]
     fn status_names_the_users_rejection_under_the_held_step() {
       let project = started("signed", SIGNED);
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       project.decide(&project.held_request(), "reject");
 
@@ -8951,10 +8859,10 @@ mod gates {
     #[test]
     fn advance_step_is_no_way_past_a_hold() {
       let project = started("signed", SIGNED);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       let before = project.read(".saga/state/signed.toml");
 
-      assert_eq!(project.saga(&["advance", "--step", "1"]).code, 2);
+      assert_eq!(project.advance(&["--step", "1"]).code, 2);
       assert_eq!(project.read(".saga/state/signed.toml"), before);
     }
 
@@ -8964,7 +8872,7 @@ mod gates {
       project.block_requests();
       project.write("done.txt", "");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
       project.unblock_requests();
 
       assert_eq!(run.code, 2, "{}", run.text);
@@ -8976,7 +8884,7 @@ mod gates {
     fn accepting_a_held_check_that_still_fails_keeps_the_hold_under_a_fresh_key_counting_nothing() {
       let project = started("checked", CHECKED);
       for _ in 0..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       let first = project.held_request();
 
@@ -8993,7 +8901,7 @@ mod gates {
       let project = started("checked", &CHECKED.replace(r#"{ gate = "file_exists", path = "done.txt" }"#, r#"{ gate = "command_succeed", run = "sh check.sh" }"#));
       project.write("check.sh", "exit 1\n");
       for _ in 0..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       let first = project.held_request();
       project.write("check.sh", "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; exit 0\n");
@@ -9015,11 +8923,11 @@ mod gates {
     #[test]
     fn a_missing_key_file_is_reissued_by_the_next_locking_command() {
       let project = started("signed", SIGNED);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       let first = project.held_request();
       fs::remove_file(project.key_path(&first)).unwrap();
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let key = project.held_request();
       assert_ne!(key, first);
@@ -9030,11 +8938,11 @@ mod gates {
     #[test]
     fn a_mismatched_key_file_is_reissued_by_the_next_locking_command() {
       let project = started("signed", SIGNED);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       let path = project.key_path(&project.held_request());
       fs::write(&path, "not the key").unwrap();
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let key = project.held_request();
       assert_ne!(key.key, "not the key");
@@ -9064,7 +8972,7 @@ mod gates {
       let project = started("late", LATE);
       project.block_requests();
       project.write("done.txt", "");
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let later = project.saga(&["label", "--saga", "late", "1", "Shown"]);
       project.unblock_requests();
@@ -9079,12 +8987,12 @@ mod gates {
     fn a_guidance_only_edit_keeps_the_held_request() {
       let project = started("checked", CHECKED);
       for _ in 0..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       let first = project.held_request();
       project.write("sagas/checked.toml", &CHECKED.replacen("path = \"done.txt\" }\n", "path = \"done.txt\" }\nnext = \"write it\"\n", 1));
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 0, "{}", run.text);
       assert!(run.text.starts_with("Checked: held\n"), "{}", run.text);
@@ -9097,7 +9005,7 @@ mod gates {
     fn accept_yes_on_changed_held_work_retires_its_old_key() {
       let project = started("checked", CHECKED);
       for _ in 0..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       let first = project.held_request();
       project.write("sagas/checked.toml", &CHECKED.replace("Write the done file", "Write the finished file"));
@@ -9116,7 +9024,7 @@ mod gates {
     fn accepting_a_held_check_that_now_passes_passes_it() {
       let project = started("checked", CHECKED);
       for _ in 0..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       project.write("done.txt", "");
 
@@ -9130,13 +9038,12 @@ mod gates {
   mod check {
     use super::*;
 
-    // A check that signals it started, then waits for `go` or about twenty seconds, past `wait_until`'s ten, counting each run in ran.txt.
     const PAUSED: &str = r#"{ gate = "command_succeed", run = "echo x >> ran.txt; touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }"#;
 
     #[test]
     fn current_shows_the_check_running_while_reads_go_on() {
       let project = started("one", &one_step(PAUSED));
-      let advancing = project.spawn(&["advance"]);
+      let advancing = project.spawn(&["go"]);
       assert!(wait_until(|| project.root.join("checking").exists()));
 
       let current = project.saga(&["current"]);
@@ -9150,16 +9057,29 @@ mod gates {
     }
 
     #[test]
-    fn a_second_advance_while_a_check_runs_exits_2_without_running_its_check() {
+    fn a_stop_after_many_passes_names_ten_and_counts_the_rest() {
+      let pass = "[[step]]\ngoal = \"Pass\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n".repeat(12);
+      let fail = "[[step]]\ngoal = \"Fail\"\ncheck = { gate = \"command_succeed\", run = \"exit 1\" }\n";
+      let project = started("many", &format!("version = 1\nname = \"Many\"\n\n{}{}", pass, fail));
+
+      let run = project.saga(&["go"]);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("  passed 10. Pass\n  and 2 more\nstop: "), "{}", run.text);
+    }
+
+    #[test]
+    fn a_second_go_while_a_check_runs_waits_on_it_without_running_its_check() {
       let project = started("one", &one_step(PAUSED));
-      let advancing = project.spawn(&["advance"]);
+      let advancing = project.spawn(&["go"]);
       assert!(wait_until(|| project.root.join("checking").exists()));
 
-      let second = project.saga(&["advance"]);
+      let waiting = project.spawn(&["go"]);
       project.write("go", "");
       advancing.wait_with_output().unwrap();
+      let second = Run::from(waiting.wait_with_output().unwrap());
 
-      assert_eq!(second.code, 2, "{}", second.text);
+      assert_eq!(second.code, 0, "{}", second.text);
       assert_eq!(project.read("ran.txt"), "x\n");
     }
 
@@ -9168,10 +9088,10 @@ mod gates {
       let project = started("one", &one_step(PAUSED));
       project.write("sagas/two.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
       project.saga(&["start", "two"]);
-      let advancing = project.spawn(&["advance", "--saga", "one"]);
+      let advancing = project.spawn(&["go", "--saga", "one"]);
       assert!(wait_until(|| project.root.join("checking").exists()));
 
-      let mut other = project.spawn(&["advance", "--saga", "two"]);
+      let mut other = project.spawn(&["go", "--saga", "two"]);
       let finished = wait_until(|| other.try_wait().unwrap().is_some());
       let still_checking = !project.root.join("go").exists() && project.saga(&["current", "--saga", "one"]).text.contains("running: check");
       project.write("go", "");
@@ -9186,7 +9106,7 @@ mod gates {
     fn a_check_whose_advance_died_counts_one_failure_on_recovery() {
       let failing = PAUSED.replace("i+1)); done", "i+1)); done; exit 1");
       let project = started("one", &one_step(&failing));
-      let mut advancing = project.spawn(&["advance"]);
+      let mut advancing = project.spawn(&["go"]);
       assert!(wait_until(|| project.root.join("checking").exists()));
 
       advancing.kill().unwrap();
@@ -9206,7 +9126,7 @@ mod gates {
       let run = format!("'{}' label 1 x 2> err.txt; echo $? > code.txt", saga);
       let project = started("one", &one_step(&format!("{{ gate = \"command_succeed\", run = \"{}\" }}", run.replace('"', "\\\""))));
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       assert_eq!(project.read("code.txt").trim(), "2");
       assert!(project.read("err.txt").contains("a check cannot change a saga"), "{}", project.read("err.txt"));
@@ -9218,7 +9138,7 @@ mod gates {
       let run = format!("'{}' init 2> err.txt; echo $? > code.txt", saga);
       let project = started("one", &one_step(&format!("{{ gate = \"command_succeed\", run = \"{}\" }}", run.replace('"', "\\\""))));
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       assert_eq!(project.read("code.txt").trim(), "2");
       assert!(project.read("err.txt").contains("a check cannot change a saga"), "{}", project.read("err.txt"));
@@ -9229,7 +9149,7 @@ mod gates {
       let project = started("one", &one_step(r#"{ gate = "command_succeed", run = "sleep 30 & echo 0", output = "0" }"#));
       let began = std::time::Instant::now();
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 0, "{}", run.text);
       assert!(began.elapsed() < std::time::Duration::from_secs(10), "{:?}", began.elapsed());
@@ -9239,9 +9159,9 @@ mod gates {
     fn saga_state_names_a_checkpoint_that_failed_attempts_leave_unchanged() {
       let project = started("one", &one_step(r#"{ gate = "command_succeed", run = "echo $SAGA_STATE >> seen.txt; stat -c %Y $SAGA_STATE >> seen.txt; false" }"#));
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
       std::thread::sleep(std::time::Duration::from_millis(1100));
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let seen: Vec<String> = project.read("seen.txt").lines().map(String::from).collect();
       assert_eq!(seen.len(), 4, "{:?}", seen);
@@ -9273,7 +9193,7 @@ mod gates {
     fn a_held_check_keeps_its_own_gate() {
       let project = started("all", ALL);
       for _ in 0..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
 
       let run = project.saga(&["status", "--marks"]);
@@ -9343,9 +9263,9 @@ mod gates {
       );
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": \"sh own-review\" } } }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 0, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       let root = fs::canonicalize(&project.root).unwrap();
       let outside = project.state_home().join("saga").join(root.strip_prefix("/").unwrap()).join("review/reviewed");
       assert_eq!(project.read("dir.txt"), outside.to_string_lossy());
@@ -9359,7 +9279,7 @@ mod gates {
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": \"sh own-review\" } } }");
       project.write("own-review", "echo '{\"verdict\": \"approve\"}'\n");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with("saga: the saga config changed since saga start"), "{}", run.text);
@@ -9386,7 +9306,7 @@ mod gates {
         configure(&project, &format!("{{ \"saga\": {{ \"hooks\": {{ \"review\": {} }} }} }}", serde_json::to_string(command).unwrap()));
         project.write(script, "exit 1\n");
 
-        let run = project.saga(&["advance"]);
+        let run = project.advance(&[]);
 
         assert_eq!(run.code, 2, "{}: {}", command, run.text);
       }
@@ -9412,9 +9332,9 @@ mod gates {
       project.write("own-review", &format!("cat > brief.txt\nid=$(tail -n 1 brief.txt | sed -n 's/^unlock id: //p')\n'{}' unlock \"$id\" approve\n", saga));
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": \"sh own-review\" } } }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 0, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       let brief = project.read("brief.txt");
       assert!(brief.trim_end().lines().last().is_some_and(|line| line.starts_with("unlock id: ")), "{}", brief);
       assert!(status_line(&project, 2).starts_with("  active"), "{}", status_line(&project, 2));
@@ -9428,9 +9348,9 @@ mod gates {
       project.write("reply.txt", "{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"a.rs:1: wrong\"]}\n");
       replying(&project);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 1, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       assert!(status_line(&project, 2).starts_with("  locked"), "{}", status_line(&project, 2));
     }
 
@@ -9440,9 +9360,9 @@ mod gates {
     fn advances_until_held(project: &Project, limit: usize) -> Vec<i32> {
       let mut codes = Vec::new();
       for _ in 0..limit {
-        let code = project.saga(&["advance"]).code;
+        let code = project.advance(&[]).code;
         codes.push(code);
-        if code != 1 {
+        if code != 2 {
           break;
         }
       }
@@ -9456,7 +9376,7 @@ mod gates {
 
       let codes = advances_until_held(&project, 12);
 
-      let mut expected = vec![1; 9];
+      let mut expected = vec![2; 9];
       expected.push(0);
       assert_eq!(codes, expected);
       assert!(status_line(&project, 1).starts_with("  held"), "{}", status_line(&project, 1));
@@ -9469,7 +9389,7 @@ mod gates {
 
       let codes = advances_until_held(&project, 12);
 
-      assert_eq!(codes, vec![1, 1, 0]);
+      assert_eq!(codes, vec![2, 2, 0]);
     }
 
     #[test]
@@ -9477,7 +9397,7 @@ mod gates {
       let project = started("failing", FAILING);
       configure(&project, "{ \"saga\": { \"round_cap\": 0 } }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.contains("saga.round_cap is not a whole number of at least 1"), "{}", run.text);
@@ -9495,10 +9415,10 @@ mod gates {
       project.write("reply.txt", "Looks right.\n{\"verdict\": \"approve\", \"id\": \"{id}\"}\n");
       replying(&project);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 0, "{}", run.text);
-      assert!(run.text.starts_with("passed step 1"), "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("reviewed 1. "), "{}", run.text);
     }
 
     #[test]
@@ -9507,9 +9427,9 @@ mod gates {
       project.write("reply.txt", "Two problems.\n{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"src/a.rs:1: one\", \"src/b.rs:2: two\"]}\n");
       replying(&project);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 1, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       let status = project.saga(&["status"]).text;
       assert!(status.contains("    open    1. src/a.rs:1: one\n    open    2. src/b.rs:2: two\n"), "{}", status);
     }
@@ -9521,10 +9441,10 @@ mod gates {
       project.write("reply.txt", reply);
       replying(&project);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 0, "{}", run.text);
-      assert!(run.text.starts_with("passed step 1"), "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("reviewed 1. "), "{}", run.text);
     }
 
     #[test]
@@ -9533,7 +9453,7 @@ mod gates {
       project.write("reply.txt", "{\"verdict\": \"escalate\", \"id\": \"{id}\", \"reason\": \"needs a product call\"}\n");
       replying(&project);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 0, "{}", run.text);
       assert!(run.text.contains("held step 1: needs a product call"), "{}", run.text);
@@ -9546,10 +9466,10 @@ mod gates {
       project.write("scripts/forgetful", script);
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/forgetful\" } } }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 0, "{}", run.text);
-      assert!(run.text.starts_with("passed step 1"), "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.starts_with("reviewed 1. "), "{}", run.text);
       let id = |text: String| text.lines().find_map(|line| line.strip_prefix("unlock id: ").map(String::from));
       assert_eq!(id(project.read("followup.txt")), id(project.read("brief.txt")));
       let followup = project.read("followup.txt");
@@ -9565,9 +9485,9 @@ mod gates {
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/lingering\" } } }");
       let begun = std::time::Instant::now();
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert!(run.text.starts_with("passed step 1"), "{}", run.text);
+      assert!(run.text.starts_with("reviewed 1. "), "{}", run.text);
       assert!(begun.elapsed() < std::time::Duration::from_secs(20), "{:?}", begun.elapsed());
     }
 
@@ -9577,7 +9497,7 @@ mod gates {
       let script = "if [ -e brief.txt ]; then cat > /dev/null; echo $$ > following; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; else cat > brief.txt; echo thinking; fi\n";
       project.write("scripts/slow", script);
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/slow\" } } }");
-      let mut reviewing = project.spawn(&["advance"]);
+      let mut reviewing = project.spawn(&["go"]);
       assert!(wait_until(|| fs::read_to_string(project.root.join("following")).is_ok_and(|pid| !pid.trim().is_empty())));
       let following = project.read("following").trim().to_string();
 
@@ -9594,7 +9514,7 @@ mod gates {
       let reviewer = reviewer_script(&project, "cat > /dev/null; echo run >> runs.txt; echo thinking");
       configure(&project, &serde_json::json!({ "saga": { "hooks": { "review": reviewer } } }).to_string());
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert!(run.text.contains("held step 1: the reviewer gave no answer"), "{}", run.text);
       assert_eq!(project.read("runs.txt").lines().count(), 2);
@@ -9606,7 +9526,7 @@ mod gates {
       let reviewer = reviewer_script(&project, "cat > /dev/null; echo thinking");
       configure(&project, &serde_json::json!({ "saga": { "hooks": { "review": reviewer } } }).to_string());
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 0, "{}", run.text);
       assert!(run.text.contains("held step 1: the reviewer gave no answer"), "{}", run.text);
@@ -9617,7 +9537,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure_removed(&project);
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: no agent review set: run saga init or add saga.hooks.review to {}\n", CONFIG)), "{}", run.text);
@@ -9629,7 +9549,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{}");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with("saga: no agent review set: run saga init or add saga.hooks.review to "), "{}", run.text);
@@ -9640,7 +9560,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{ \"saga\": {} }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with("saga: no agent review set: run saga init or add saga.hooks.review to "), "{}", run.text);
@@ -9651,7 +9571,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": 3 } } }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: saga.hooks.review is neither a command nor a list of commands\n", CONFIG)), "{}", run.text);
@@ -9662,7 +9582,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": \"  \" } } }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with("saga: no agent review set: run saga init or add saga.hooks.review to "), "{}", run.text);
@@ -9673,7 +9593,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "saga = 1");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
@@ -9684,7 +9604,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "[]");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
@@ -9695,7 +9615,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{ \"saga\": \"sh scripts/review\" }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
@@ -9706,7 +9626,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "[{ \"reviewer\": \"cat > /dev/null; echo approve\" }]");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
@@ -9717,7 +9637,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{ \"saga\": [\"cat > /dev/null; echo approve\"] }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
@@ -9728,7 +9648,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{ \"saga\": null }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
@@ -9739,7 +9659,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": null } } }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
@@ -9752,9 +9672,9 @@ mod gates {
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/approve\" } } }");
       let begun = std::time::Instant::now();
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
-      assert_eq!(run.code, 0, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       assert!(begun.elapsed() < std::time::Duration::from_secs(10), "{:?}", begun.elapsed());
     }
 
@@ -9763,7 +9683,7 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       configure(&project, "{ \"saga\": { \"hooks\": { \"review\": 1 } } }");
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
@@ -9775,7 +9695,7 @@ mod gates {
       configure_removed(&project);
       fs::create_dir_all(project.root.join(CONFIG)).unwrap();
 
-      let run = project.saga(&["advance"]);
+      let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with(&format!("saga: cannot read {}: ", CONFIG)), "{}", run.text);
@@ -9818,7 +9738,7 @@ mod lint {
     project.write("sagas/two.toml", TWO_FILES);
     assert_eq!(project.saga(&["start", "two"]).code, 0);
     project.write("PLAN.md", "");
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
 
     let linted = lint(&project, &["two"]);
 
@@ -9835,7 +9755,7 @@ mod lint {
     project.write("sagas/whole.toml", "version = 1\nname = \"Whole\"\n\n[[step]]\nsaga = \"pair\"\n");
     assert_eq!(project.saga(&["start", "whole"]).code, 0);
     project.write("PLAN.md", "");
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
 
     let linted = lint(&project, &["whole"]);
 
@@ -9850,7 +9770,7 @@ mod lint {
     project.write("chapters/plan.toml", plan);
     project.write("sagas/whole.toml", "version = 1\nname = \"Whole\"\n\n[[step]]\nsaga = \"plan\"\n");
     assert_eq!(project.saga(&["start", "whole"]).code, 0);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
     project.write("chapters/plan.toml", &format!("{}\n[[step]]\ngoal = \"Write the notes\"\ncheck = {{ gate = \"file_exists\", path = \"NOTES.md\" }}\n", plan));
 
     let linted = lint(&project, &["whole"]);
@@ -9865,7 +9785,7 @@ mod lint {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "file_exists", path = "PLAN.md" }"#));
     assert_eq!(project.saga(&["start", "one"]).code, 0);
     for _ in 0..HOLD_AFTER {
-      project.saga(&["advance"]);
+      project.advance(&[]);
     }
     assert_eq!(project.saga(&["status"]).code, 3);
 
@@ -9881,7 +9801,7 @@ mod lint {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "file_exists", path = "PLAN.md" }"#));
     assert_eq!(project.saga(&["start", "one"]).code, 0);
     project.write("PLAN.md", "");
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let linted = lint(&project, &["one"]);
 
@@ -10141,7 +10061,7 @@ mod lint {
     let project = Project::new();
     project.write("sagas/three.toml", THREE);
     project.saga(&["start", "three"]);
-    project.saga(&["advance", "--saga", "three"]);
+    project.advance(&["--saga", "three"]);
     let added = "[[step]]\nid = \"x\"\ngoal = \"Added\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"b\"\nneeds = [\"x\"]";
     project.write("sagas/three.toml", &THREE.replacen("[[step]]\nid = \"b\"", added, 1));
     let state = project.read(".saga/state/three.toml");
@@ -10160,8 +10080,8 @@ mod lint {
     let project = Project::new();
     project.write("sagas/three.toml", THREE);
     project.saga(&["start", "three"]);
-    project.saga(&["advance", "--saga", "three"]);
-    project.saga(&["advance", "--saga", "three"]);
+    project.advance(&["--saga", "three"]);
+    project.advance(&["--saga", "three"]);
     let added = "[[step]]\nid = \"x\"\ngoal = \"Added\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"c\"\nneeds = [\"x\"]";
     project.write("sagas/three.toml", &THREE.replace("goal = \"First\"", "goal = \"First, reworded\"").replacen("[[step]]\nid = \"c\"", added, 1));
 
@@ -10347,6 +10267,7 @@ mod needs {
   fn started(entries: &[String]) -> Project {
     let project = Project::new();
     project.write("Cargo.toml", "");
+    project.write(".answer", "reject\n1. not yet");
     project.write("sagas/deps.toml", &saga_of(entries));
     let run = project.saga(&["start", "deps"]);
     assert_eq!(run.code, 0, "{}", run.text);
@@ -10422,7 +10343,7 @@ mod needs {
     fn an_entry_after_a_blocked_one_with_no_needs_is_blocked_through_it() {
       let project = started(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE), entry("c", None, FILE)]);
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
       let status = project.saga(&["status"]);
 
       assert!(status.text.contains("  blocked 3. Work c (needs 1)\n"), "{}", status.text);
@@ -10432,7 +10353,7 @@ mod needs {
     fn only_blocked_entries_left_hold_the_saga_and_current_lists_them() {
       let project = started(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE)]);
 
-      project.saga(&["advance"]);
+      project.advance(&[]);
       let status = project.saga(&["status"]);
       let current = project.saga(&["current"]);
 
@@ -10443,7 +10364,7 @@ mod needs {
     #[test]
     fn passing_the_last_hold_an_entry_waits_on_reopens_the_saga_there() {
       let project = started(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE)]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       let key = project.held_request();
 
       let unlocked = project.decide(&key, "accept");
@@ -10462,16 +10383,16 @@ mod needs {
       let commands: &[&[&str]] = &[
         &["current"],
         &["status"],
-        &["advance"],
+        &["go"],
         &["label", "4", "Renamed"],
         &["add", "--after", "4", r#"{ goal = "Extra", check = { gate = "file_exists", path = "extra" } }"#],
         &["move", "2", "--after", "3"],
       ];
       for args in commands {
         let project = started(&[entry("a", None, FILE), entry("b", Some(r#"["a"]"#), REVIEW), entry("c", None, REVIEW), entry("d", None, REVIEW)]);
-        let advanced = project.saga(&["advance"]);
-        assert_eq!(advanced.code, 0, "{}", advanced.text);
-        assert!(advanced.text.contains("goal: Work b\n"), "{}", advanced.text);
+        let advanced = project.advance(&[]);
+        assert_eq!(advanced.code, 2, "{}", advanced.text);
+        assert!(advanced.text.contains("stop: review rejected"), "{}", advanced.text);
         let edited = saga_of(&[entry("a", None, FILE), entry("c", None, REVIEW), entry("d", None, REVIEW), entry("b", Some(r#"["a"]"#), REVIEW)]);
         project.write("sagas/deps.toml", &edited);
         let state = project.read(".saga/state/deps.toml");
@@ -10491,9 +10412,9 @@ mod needs {
     #[test]
     fn adding_before_an_active_entry_cannot_bypass_the_new_work_through_an_explicit_need() {
       let project = started(&[entry("a", None, FILE), entry("b", Some(r#"["a"]"#), REVIEW)]);
-      let advanced = project.saga(&["advance"]);
-      assert_eq!(advanced.code, 0, "{}", advanced.text);
-      assert!(advanced.text.contains("goal: Work b\n"), "{}", advanced.text);
+      let advanced = project.advance(&[]);
+      assert_eq!(advanced.code, 2, "{}", advanced.text);
+      assert!(advanced.text.contains("stop: review rejected"), "{}", advanced.text);
       let before = project.read("sagas/deps.toml");
       let state = project.read(".saga/state/deps.toml");
 
@@ -10509,9 +10430,9 @@ mod needs {
     #[test]
     fn moving_before_an_active_entry_cannot_bypass_the_moved_work_through_an_explicit_need() {
       let project = started(&[entry("a", None, FILE), entry("b", Some(r#"["a"]"#), REVIEW), entry("c", None, REVIEW)]);
-      let advanced = project.saga(&["advance"]);
-      assert_eq!(advanced.code, 0, "{}", advanced.text);
-      assert!(advanced.text.contains("goal: Work b\n"), "{}", advanced.text);
+      let advanced = project.advance(&[]);
+      assert_eq!(advanced.code, 2, "{}", advanced.text);
+      assert!(advanced.text.contains("stop: review rejected"), "{}", advanced.text);
       let before = project.read("sagas/deps.toml");
       let state = project.read(".saga/state/deps.toml");
 
@@ -10528,7 +10449,7 @@ mod needs {
     #[test]
     fn adding_needs_a_running_saga_already_meets_needs_no_accept() {
       let project = started(&[entry("a", None, FILE), entry("b", None, REVIEW)]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       project.write("sagas/deps.toml", &saga_of(&[entry("a", None, FILE), entry("b", Some(r#"["a"]"#), REVIEW)]));
 
       let current = project.saga(&["current"]);
@@ -10545,7 +10466,7 @@ mod needs {
       project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}", step("Work a")));
       project.write("sagas/deps.toml", &format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}", entry("b", Some(r#"["a"]"#), FILE)));
       project.saga(&["start", "deps"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
 
       let current = project.saga(&["current"]);
@@ -10579,13 +10500,12 @@ mod needs {
 
       let added = project.read("during-add.txt");
       assert!(added.ends_with("0\n"), "{}", added);
-      assert!(project.saga(&["status"]).text.contains("  active  2. Work z\n"));
+      assert!(project.saga(&["status"]).text.contains("  passed  2. Work z\n"));
     }
 
     #[test]
     fn adding_an_entry_before_the_one_under_review_still_waits_for_it() {
       let project = started(&[entry("a", None, FILE), entry("b", None, REVIEW)]);
-      project.saga(&["advance"]);
       let saga = env!("CARGO_BIN_EXE_saga");
       let table = r#"{ id = "z", goal = "Work z", check = { gate = "file_exists", path = "Cargo.toml" } }"#;
       let during = [
@@ -10642,7 +10562,8 @@ mod needs {
 
       let reviewed = project.review("approve");
 
-      assert_eq!(reviewed.code, 0, "{}", reviewed.text);
+      assert_eq!(reviewed.code, 2, "{}", reviewed.text);
+      assert!(reviewed.text.starts_with("reviewed 1. Work a"), "{}", reviewed.text);
       assert!(project.saga(&["status"]).text.contains("  passed  1. Work a\n"));
     }
 
@@ -10666,7 +10587,7 @@ mod needs {
       project.saga(&["start", "deps"]);
 
       let mid = project.saga(&["status"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       let after = project.saga(&["status"]);
 
       assert!(mid.text.contains("  locked  2. Then\n"), "{}", mid.text);
@@ -10676,7 +10597,7 @@ mod needs {
     #[test]
     fn adding_an_entry_before_the_active_one_is_refused_as_its_new_unfinished_need() {
       let project = started(&[entry("a", None, FILE), entry("b", None, REVIEW)]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let added = project.saga(&["add", "--before", "2", r#"{ goal = "New", check = { gate = "file_exists", path = "Cargo.toml" } }"#]);
 
@@ -10688,7 +10609,7 @@ mod needs {
     #[test]
     fn adding_needs_that_are_already_met_leaves_nothing_to_accept() {
       let project = started(&[entry("a", None, FILE), entry("b", None, FILE)]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       project.write("sagas/deps.toml", &saga_of(&[entry("a", None, FILE), entry("b", Some(r#"["a"]"#), FILE)]));
 
       let accepted = project.saga(&["accept"]);
@@ -10706,8 +10627,8 @@ mod needs {
       let outer = format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}\n{}", entry("b", Some(r#"["a"]"#), FILE), entry("c", None, FILE));
       project.write("sagas/deps.toml", &outer);
       project.saga(&["start", "deps"]);
-      project.saga(&["advance"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
+      project.advance(&[]);
       project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
 
       let current = project.saga(&["current"]);
@@ -10723,12 +10644,13 @@ mod needs {
       project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}", step("Work a")));
       project.write("sagas/deps.toml", &format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}", entry("b", Some("[]"), REVIEW)));
       project.saga(&["start", "deps"]);
-      project.saga(&["advance"]);
+      project.write(".answer", "reject\n1. not yet");
+      project.advance(&[]);
       project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
 
       let status = project.saga(&["status"]);
 
-      assert!(!status.text.contains("  active  2. More a\n") && status.text.contains("  active  3. Work b\n"), "{}", status.text);
+      assert!(!status.text.contains("  active  2. More a\n") && status.text.contains("  active  3. Work b (round 2)\n"), "{}", status.text);
     }
 
     #[test]
@@ -10746,7 +10668,7 @@ mod needs {
       let gated = r#"{ gate = "command_succeed", run = "if [ -f armed ]; then touch started; while [ ! -f go ]; do sleep 0.05; done; else false; fi" }"#;
       let project = started(&[entry("h", None, gated), entry("c", Some("[]"), FILE), entry("e", Some("[]"), FILE)]);
       for _ in 0..5 {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       let key = project.held_request_of("deps", "Work h");
       project.write("armed", "");
@@ -10754,7 +10676,7 @@ mod needs {
       assert!(wait_until(|| project.root.join("started").exists()));
 
       let second = project.decide(&key, "accept");
-      let other = project.saga(&["advance"]);
+      let other = project.advance(&[]);
       project.write("go", "");
       let finished = retry.wait().unwrap();
 
@@ -10787,17 +10709,17 @@ mod needs {
       let entries = [entry("a", None, FILE), entry("b", Some("[]"), editing)];
       let project = started(&entries);
       project.write("edited.toml", &saga_of(&[entry("a", None, FILE).replace("Work a", "Work A"), entry("b", Some("[]"), editing)]));
-      let advanced = project.saga(&["advance"]);
+      let advanced = project.advance(&[]);
       project.write("sagas/deps.toml", &saga_of(&entries));
 
-      assert_eq!(advanced.code, 0, "{}", advanced.text);
+      assert_eq!(advanced.code, 2, "{}", advanced.text);
       assert!(project.saga(&["status"]).text.contains("  passed  2. Work b\n"));
     }
 
     #[test]
     fn passing_the_hold_a_blocked_entry_waits_on_logs_no_completion() {
       let project = started(&[entry("a", None, USER), entry("b", Some(r#"["a"]"#), FILE)]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       project.decide(&project.held_request(), "accept");
 
@@ -10819,7 +10741,7 @@ mod needs {
       project.write("sagas/deps.toml", "version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n[[step]]\nid = \"b\"\nsaga = \"b\"\n");
       project.saga(&["start", "deps"]);
       for _ in 0..6 {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       project.write("armed", "");
       let held = project.held_request_of("deps", "Try b");
@@ -10854,9 +10776,9 @@ mod needs {
     fn stamping_an_id_keeps_the_entrys_checkpoint() {
       let records = format!("[[step]]\nneeds = []\ngoal = \"Work b\"\ncheck = {}\n", r#"{ gate = "command_succeed", run = "echo \"$SAGA_STATE\" >> seen.txt; false" }"#);
       let project = started(&[records]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
       project.saga(&["label", "1", "x"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       let seen = project.read("seen.txt");
       let lines: Vec<&str> = seen.lines().collect();
@@ -10868,8 +10790,8 @@ mod needs {
       let first = r#"{ gate = "command_succeed", run = "echo \"$SAGA_STATE\" >> seen.txt" }"#;
       let project = started(&[entry("a", None, first), entry("b", None, first)]);
 
-      project.saga(&["advance"]);
-      project.saga(&["advance"]);
+      project.advance(&[]);
+      project.advance(&[]);
 
       let seen = project.read("seen.txt");
       let lines: Vec<&str> = seen.lines().collect();
@@ -10917,7 +10839,7 @@ mod beginning {
       Run::from(project.command(&["start", "two"]).output().unwrap());
       let before = state(&project);
 
-      let runs = [project.saga(&["advance", "--saga", "two"]), project.saga(&["advance", "--saga", "two"]), project.saga(&["resolve", "--saga", "two", "1"])];
+      let runs = [project.advance(&["--saga", "two"]), project.advance(&["--saga", "two"]), project.saga(&["resolve", "--saga", "two", "1"])];
 
       for run in &runs {
         assert_eq!(run.code, 2, "{}", run.text);
@@ -10961,11 +10883,11 @@ mod beginning {
       waiting(&project);
 
       let status = project.saga(&["status"]);
-      let advance = project.saga(&["advance"]);
+      let advance = project.advance(&[]);
 
       assert_eq!(status.code, 3, "{}", status.text);
-      assert_eq!(advance.code, 0, "{}", advance.text);
-      assert!(advance.text.starts_with("Two: waits for the user to begin it\n"), "{}", advance.text);
+      assert_eq!(advance.code, 2, "{}", advance.text);
+      assert!(advance.text.contains("two waits for the user to begin it\n"), "{}", advance.text);
     }
 
     #[test]
@@ -10992,7 +10914,7 @@ mod beginning {
 
       let status = project.saga(&["status"]);
       let current = project.saga(&["current"]);
-      let advance = project.saga(&["advance"]);
+      let advance = project.advance(&[]);
 
       assert_eq!(status.code, 1, "{}", status.text);
       assert!(current.text.contains("Two: waits for the user to begin it\n"), "{}", current.text);
@@ -11121,11 +11043,11 @@ mod beginning {
 
       let preview = project.saga(&["accept", "--saga", "two"]);
       let begun = project.begin_waiting();
-      let advanced = project.saga(&["advance", "--saga", "two"]);
+      let advanced = project.advance(&["--saga", "two"]);
 
       assert!(preview.text.starts_with("nothing to accept\n"), "{}", preview.text);
       assert_eq!(begun.code, 0, "{}", begun.text);
-      assert_ne!(advanced.code, 2, "{}", advanced.text);
+      assert!(!advanced.text.contains("changed since saga start"), "{}", advanced.text);
     }
 
     #[test]
@@ -11272,11 +11194,11 @@ mod dropping_a_chapter {
     let shown = project.drop_request();
     project.write("one", "");
 
-    let passed = project.saga(&["advance", "--saga", "plan"]);
+    let passed = project.advance(&["--saga", "plan"]);
     let preview = project.saga(&["accept", "--saga", "plan"]);
     let run = project.decide(&shown, "accept");
 
-    assert_eq!(passed.code, 1, "{}", passed.text);
+    assert_eq!(passed.code, 2, "{}", passed.text);
     assert!(preview.text.starts_with("chapter drop requested: 3: no longer wanted\n"), "{}", preview.text);
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(line(&project, 4).contains("dropped 4. Write last"), "{}", line(&project, 4));
@@ -11289,7 +11211,7 @@ mod dropping_a_chapter {
     let shown = project.drop_request();
     project.write("one", "");
 
-    project.saga(&["advance", "--saga", "plan"]);
+    project.advance(&["--saga", "plan"]);
     let preview = project.saga(&["accept", "--saga", "plan"]);
     let run = project.decide(&shown, "accept");
 
@@ -11305,7 +11227,6 @@ mod dropping_a_chapter {
       "goal = \"Review two\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Write two\"\ncheck = { gate = \"file_exists\", path = \"two\" }",
     ));
     project.write("one", "");
-    project.saga(&["advance", "--saga", "plan"]);
     assert_eq!(project.saga(&["drop", "--chapter", "2", "--reason", "no longer wanted", "plan"]).code, 3);
     let shown = project.drop_request();
     project.write(".during", &format!("'{}' accept --saga plan > during-preview.txt 2>&1", env!("CARGO_BIN_EXE_saga")));
@@ -11346,7 +11267,7 @@ mod dropping_a_chapter {
 
     let reviewed = project.review("approve");
 
-    assert_eq!(reviewed.code, 0, "{}", reviewed.text);
+    assert_eq!(reviewed.code, 2, "{}", reviewed.text);
     assert_eq!(project.read("pressed-code.txt").trim(), "0", "{}", project.read("pressed.txt"));
     let mid = project.read("mid-status.txt");
     assert!(mid.contains("  locked  3. Write last\n"), "{}", mid);
@@ -11365,7 +11286,7 @@ mod dropping_a_chapter {
     let project = planned(&gated);
     assert_eq!(project.saga(&["drop", "--chapter", "3", "--reason", "no longer wanted", "plan"]).code, 3);
     let request = project.drop_request();
-    let mut checking = project.spawn(&["advance", "--saga", "plan"]);
+    let mut checking = project.spawn(&["go", "--saga", "plan"]);
     assert!(wait_until(|| project.root.join("started").exists()));
 
     let pressed = project.decide(&request, "accept");
@@ -11375,7 +11296,7 @@ mod dropping_a_chapter {
 
     assert_eq!(pressed.code, 0, "{}", pressed.text);
     assert!(mid.contains("locked  4. Write last"), "{}", mid);
-    assert_eq!(finished.code(), Some(1));
+    assert_eq!(finished.code(), Some(2));
     assert!(line(&project, 1).contains("passed  1. Write one"), "{}", line(&project, 1));
     assert!(line(&project, 4).contains("dropped 4. Write last"), "{}", line(&project, 4));
   }
@@ -11399,14 +11320,14 @@ mod dropping_a_chapter {
   fn a_drop_pressed_mid_check_lands_as_the_check_ends_with_no_later_command() {
     let project = checking_with_a_drop_asked();
     let request = project.drop_request();
-    let mut checking = project.spawn(&["advance", "--saga", "plan"]);
+    let mut checking = project.spawn(&["go", "--saga", "plan"]);
     assert!(wait_until(|| project.root.join("started").exists()));
 
     project.decide(&request, "accept");
     project.write("go", "");
     let finished = checking.wait().unwrap();
 
-    assert_eq!(finished.code(), Some(1));
+    assert_eq!(finished.code(), Some(2));
     assert!(!drop_asked(&project), "{:?}", project.requests());
     assert!(state(&project).contains("no longer wanted"), "{}", state(&project));
   }
@@ -11415,7 +11336,7 @@ mod dropping_a_chapter {
   fn keep_pressed_mid_check_answers_at_once() {
     let project = checking_with_a_drop_asked();
     let request = project.drop_request();
-    let mut checking = project.spawn(&["advance", "--saga", "plan"]);
+    let mut checking = project.spawn(&["go", "--saga", "plan"]);
     assert!(wait_until(|| project.root.join("started").exists()));
 
     let kept = project.decide(&request, "reject");
@@ -11541,7 +11462,7 @@ mod dropping_a_chapter {
     fn a_chapter_whose_steps_all_passed_is_refused() {
       let project = planned(PLAN);
       project.write("one", "");
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
 
       let before = state(&project);
 
@@ -11586,7 +11507,7 @@ mod dropping_a_chapter {
     fn dropping_the_active_chapter_moves_on_to_the_next_keeping_step_numbers() {
       let project = planned(PLAN);
       project.write("one", "");
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
 
       dropped(&project, "2");
       let current = project.saga(&["current", "--saga", "plan"]);
@@ -11598,10 +11519,10 @@ mod dropping_a_chapter {
     fn a_saga_whose_other_steps_passed_is_complete_once_the_rest_is_dropped() {
       let project = planned(PLAN);
       project.write("one", "");
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
       dropped(&project, "2");
       project.write("last", "");
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
 
       let status = project.saga(&["status", "--saga", "plan"]);
 
@@ -11612,7 +11533,7 @@ mod dropping_a_chapter {
     fn a_held_step_of_the_dropped_chapter_is_no_longer_held_and_its_key_goes() {
       let project = planned(&PLAN.replace("{ gate = \"file_exists\", path = \"two\" }", "{ gate = \"user_review\" }"));
       project.write("one", "");
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
       assert!(line(&project, 2).starts_with("  held "), "{}", line(&project, 2));
       assert!(project.requests().iter().any(|request| request.toml.contains("kind = \"sign-off\"")), "{:?}", project.requests());
 
@@ -11692,9 +11613,9 @@ mod dropping_a_chapter {
     fn a_partly_passed_chapter_drops_its_passed_steps_too() {
       let project = planned(PLAN);
       project.write("one", "");
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
       project.write("two", "");
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
       assert!(line(&project, 2).starts_with("  passed "), "{}", line(&project, 2));
 
       dropped(&project, "2");
@@ -11792,9 +11713,9 @@ mod dropping_a_chapter {
     fn edits_to_worked_steps_of_a_dropped_chapter_need_no_accept() {
       let project = planned(PLAN);
       project.write("one", "");
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
       project.write("two", "");
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
       assert!(line(&project, 2).starts_with("  passed "), "{}", line(&project, 2));
       dropped(&project, "2");
       project.write("sagas/plan.toml", &PLAN.replace("Write two", "Write the second"));
@@ -11838,7 +11759,7 @@ mod dropping_a_chapter {
       dropped(&project, "2");
       project.write("one", "");
 
-      project.saga(&["advance", "--saga", "plan"]);
+      project.advance(&["--saga", "plan"]);
 
       assert!(line(&project, 4).starts_with("  active "), "{}", line(&project, 4));
     }
@@ -12051,7 +11972,6 @@ mod token_counts {
     project.write("sagas/plan.toml", PLAN);
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
     project.write("one", "");
-    project.saga(&["advance"]);
     project
   }
 
@@ -12060,10 +11980,9 @@ mod token_counts {
     let project = reviewing();
     project.write(".during", r#"echo '{"tokens": {"new": 1000, "cached": 20000}}'; echo '{"tokens": {"new": 500, "cached": 0}}'"#);
     project.review("reject\n1. a.rs:1 is wrong");
-    project.saga(&["resolve", "1"]);
     project.write(".during", r#"echo '{"tokens": {"new": 2500, "cached": 80000}}'"#);
-
-    project.review("approve");
+    project.write(".answer", "approve");
+    project.saga(&["resolve", "1"]);
 
     let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
     assert_eq!(run.text, "2 1 1500 20000\n2 2 2500 80000\n");
@@ -12077,7 +11996,7 @@ mod token_counts {
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/forgetful\" } } }");
     project.accept_yes(&[]);
 
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 15 150\n");
   }
@@ -12086,10 +12005,9 @@ mod token_counts {
   fn a_round_after_one_that_reported_no_tokens_keeps_its_own_number() {
     let project = reviewing();
     project.review("reject\n1. a.rs:1 is wrong");
-    project.saga(&["resolve", "1"]);
     project.write(".during", r#"echo '{"tokens": {"new": 7, "cached": 70}}'"#);
-
-    project.review("approve");
+    project.write(".answer", "approve");
+    project.saga(&["resolve", "1"]);
 
     assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 2 7 70\n");
   }
@@ -12124,7 +12042,7 @@ mod token_counts {
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/counting\" } } }");
     project.accept_yes(&[]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert!(run.text.contains("held step 2: the reviewer gave no answer"), "{}", run.text);
   }
@@ -12135,9 +12053,10 @@ mod token_counts {
     let two = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review one\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Review two\"\ncheck = { gate = \"agent_review\" }\n";
     project.write("sagas/plan.toml", two);
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
-    project.write(".during", r#"echo '{"tokens": {"new": 30, "cached": 40}}'"#);
-    project.review("approve");
-    project.write(".during", r#"echo '{"tokens": {"new": 1, "cached": 2}}'"#);
+    project.write(
+      ".during",
+      r#"if [ -f .seen ]; then echo '{"tokens": {"new": 1, "cached": 2}}'; else touch .seen; echo '{"tokens": {"new": 30, "cached": 40}}'; fi"#,
+    );
 
     project.review("approve");
 
@@ -12189,7 +12108,7 @@ mod token_counts {
 mod agent_output_kept {
   use super::*;
 
-  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review one\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Review two\"\ncheck = { gate = \"agent_review\" }\n";
+  const PLAN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Review one\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\ngoal = \"Sign two\"\ncheck = { gate = \"user_review\" }\n";
 
   fn started() -> Project {
     let project = Project::new();
@@ -12203,10 +12122,9 @@ mod agent_output_kept {
     let project = started();
     project.write(".during", "echo 'first round thoughts'");
     project.review("reject\n1. a.rs:1 is wrong");
-    project.saga(&["resolve", "1"]);
     project.write(".during", "echo 'second round thoughts'");
-
-    project.review("approve");
+    project.write(".answer", "approve");
+    project.saga(&["resolve", "1"]);
 
     let log = project.saga(&["status", "--saga", "plan", "--agent-output"]).text;
     assert!(log.contains("first round thoughts"), "{}", log);
@@ -12221,10 +12139,9 @@ mod agent_output_kept {
     let entry = "{ goal = \"Write two\", check = { gate = \"file_exists\", path = \"two\" } }";
     project.write(".during", &format!("'{}' add --after 1 '{}' > /dev/null 2>&1; echo 'first round thoughts'", env!("CARGO_BIN_EXE_saga"), entry));
     project.review("reject\n1. a.rs:1 is wrong");
-    project.saga(&["resolve", "1"]);
     project.write(".during", "echo 'second round thoughts'");
-
-    project.review("approve");
+    project.write(".answer", "approve");
+    project.saga(&["resolve", "1"]);
 
     let log = project.saga(&["status", "--saga", "plan", "--agent-output"]).text;
     assert!(log.contains("first round thoughts") && log.contains("second round thoughts"), "{}", log);
@@ -12242,23 +12159,10 @@ mod agent_output_kept {
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, &reviewer) } } }).to_string());
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let log = project.saga(&["status", "--saga", "plan", "--agent-output"]).text;
     assert!(log.contains("first run thoughts") && log.contains("follow-up thoughts"), "{}", log);
-  }
-
-  #[test]
-  fn a_run_of_the_next_step_starts_its_own_output() {
-    let project = started();
-    project.write(".during", "echo 'step one thoughts'");
-    project.review("approve");
-    project.write(".during", "echo 'step two thoughts'");
-
-    project.review("approve");
-
-    let log = project.saga(&["status", "--saga", "plan", "--agent-output"]).text;
-    assert!(!log.contains("step one thoughts"), "{}", log);
   }
 }
 
@@ -12278,7 +12182,7 @@ mod one_entry_at_a_time {
   fn advance_with_a_step_exits_2_with_the_usage() {
     let project = begun();
 
-    let run = project.saga(&["advance", "--step", "1"]);
+    let run = project.advance(&["--step", "1"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("usage"), "{}", run.text);
@@ -12292,7 +12196,7 @@ mod one_entry_at_a_time {
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
     project.write(".during", "touch reviewing; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done");
     project.write(".answer", "approve");
-    let reviewing = project.spawn(&["advance"]);
+    let reviewing = project.spawn(&["go"]);
     assert!(wait_until(|| project.root.join("reviewing").exists()));
 
     let during = project.saga(&["status", "--saga", "reviewed"]);
@@ -12300,7 +12204,7 @@ mod one_entry_at_a_time {
     let review = Run::from(reviewing.wait_with_output().unwrap());
     let after = project.saga(&["status", "--saga", "reviewed"]);
 
-    assert_eq!(review.code, 0, "{}", review.text);
+    assert_eq!(review.code, 2, "{}", review.text);
     assert!(during.text.contains("locked  3. Write side"), "{}", during.text);
     assert!(after.text.contains("active  2. Write after"), "{}", after.text);
     assert!(after.text.contains("locked  3. Write side"), "{}", after.text);
@@ -12328,7 +12232,7 @@ mod one_entry_at_a_time {
     project.write("sagas/plan.toml", &format!("version = 1\nname = \"Plan\"\n\n{}", entries));
     project.saga(&["start", "plan"]);
     project.write("a", "");
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write(
       "chapters/a.toml",
       "version = 1\nname = \"A\"\n\n[[step]]\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a\" }\n\n[[step]]\ngoal = \"More a\"\ncheck = { gate = \"file_exists\", path = \"more\" }\n",
@@ -12337,7 +12241,7 @@ mod one_entry_at_a_time {
     assert_eq!(moved.code, 0, "{}", moved.text);
     project.write("b", "");
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let status = project.saga(&["status", "--saga", "plan"]);
     assert!(status.text.contains("active  2. Write c"), "{}", status.text);
@@ -12365,7 +12269,7 @@ mod kept {
     project.write("sagas/run.toml", STEP_THEN_LAST);
     project.write("step.txt", "");
     project.saga(&["start", "run"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     assert!(!project.read(".saga/history/run.log").is_empty());
   }
 
@@ -12383,7 +12287,7 @@ mod kept {
     let project = Project::new();
     started(&project);
     project.write("last.txt", "");
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let run = run_id(&project);
     let state = project.read(".saga/state/run.toml");
     let history = project.read(".saga/history/run.log");
@@ -12784,7 +12688,7 @@ mod kept {
       let first_state = fs::read_to_string(first.join("state.toml")).unwrap();
       assert_eq!(restored(&project).code, 0);
       project.write("last.txt", "");
-      assert_eq!(project.saga(&["advance"]).code, 0);
+      assert_eq!(project.advance(&[]).code, 0);
       let state = project.read(".saga/state/run.toml");
       let history = project.read(".saga/history/run.log");
 
@@ -12837,7 +12741,7 @@ mod trust {
   fn checking(project: &Project) -> Child {
     project.write("sagas/gated.toml", GATED);
     assert_eq!(project.saga(&["start", "gated"]).code, 0);
-    let advancing = project.spawn(&["advance"]);
+    let advancing = project.spawn(&["go"]);
     assert!(wait_until(|| project.root.join("started").exists()));
     advancing
   }
@@ -12962,7 +12866,7 @@ mod trust {
       project.write("sagas/whole.toml", "version = 1\nname = \"Whole\"\n\n[[step]]\nsaga = \"pair\"\n");
       project.saga(&["start", "whole"]);
       project.write("one", "");
-      project.saga(&["advance"]);
+      project.advance(&[]);
 
       project.write("chapters/pair.toml", &project.read("chapters/pair.toml").replace("Write three", "Write the third"));
       let run = project.saga(&["current"]);
@@ -12979,7 +12883,7 @@ mod trust {
       project.write("sagas/gated.toml", &GATED.replace("Write the done file", "Write the last file"));
       let run = finished(&project, advancing);
 
-      assert_eq!(run.code, 1, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
       assert!(run.text.starts_with("passed step 1\n") || run.text.contains("step 2 of 2"), "{}", run.text);
     }
 
@@ -12991,7 +12895,7 @@ mod trust {
       project.write_config(&CONFIG.replace("5", "9"));
       let run = finished(&project, advancing);
 
-      assert_eq!(run.code, 1, "{}", run.text);
+      assert_eq!(run.code, 2, "{}", run.text);
     }
 
     #[test]
@@ -13337,7 +13241,7 @@ mod trust {
       project.write("sagas/checked.toml", &one_step(r#"{ gate = "file_exists", path = "done.txt" }"#));
       project.saga(&["start", "checked"]);
       for _ in 0..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
 
       let run = project.decide(&project.held_request(), "send-back");
@@ -13346,7 +13250,7 @@ mod trust {
       assert!(run.text.starts_with("sent back step 1\n"), "{}", run.text);
       assert!(project.requests().is_empty());
       project.write("done.txt", "");
-      assert!(project.saga(&["advance"]).says_complete());
+      assert!(project.advance(&[]).says_complete());
     }
 
     #[test]
@@ -13355,7 +13259,7 @@ mod trust {
       project.write("sagas/checked.toml", &one_step(r#"{ gate = "file_exists", path = "done.txt" }"#));
       project.saga(&["start", "checked"]);
       for _ in 0..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       let first = project.held_request();
 
@@ -13427,7 +13331,7 @@ mod trust {
       project.write("sagas/checked.toml", &one_step(check));
       project.saga(&["start", "checked"]);
       for _ in 0..HOLD_AFTER {
-        project.saga(&["advance"]);
+        project.advance(&[]);
       }
       let runs_before = project.read("runs").lines().count();
       let request = project.held_request();
@@ -13510,12 +13414,12 @@ mod decline {
   // Starts the two-review saga with a reviewer that keeps each brief in `.brief`, and rejects its first review with two
   // findings.
   fn rejected(project: &Project) {
-    let reviewer = reviewer_script(project, "tee .brief | sh scripts/review");
+    let reviewer = reviewer_script(project, "tee -a .briefs | tee .brief | sh scripts/review");
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer }, "round_cap": 5 } }).to_string());
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "reviews"]);
     let run = project.review("reject\n1. src/a.rs:1: one\n2. src/b.rs:2: two");
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
   }
 
   #[test]
@@ -13571,11 +13475,11 @@ mod decline {
     let project = Project::new();
     rejected(&project);
     project.saga(&["decline", "1", "settled"]);
-    project.saga(&["resolve", "2"]);
-
-    let run = project.review("approve");
+    project.write(".answer", "approve");
+    let run = project.saga(&["resolve", "2"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("reviewed 1. Review the first draft (approved, 2 rounds)\n"), "{}", run.text);
   }
 
   #[test]
@@ -13595,9 +13499,8 @@ mod decline {
     rejected(&project);
     project.write(".saga/decisions.md", "60. No upgrade paths\n");
     project.saga(&["resolve", "1"]);
+    project.write(".answer", "approve");
     project.saga(&["resolve", "2"]);
-
-    project.review("approve");
 
     let brief = project.read(".brief");
     let decisions = "Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:\n60. No upgrade paths\n";
@@ -13609,11 +13512,10 @@ mod decline {
     let project = Project::new();
     rejected(&project);
     project.saga(&["decline", "1", "settled"]);
+    project.write(".answer", "approve");
     project.saga(&["resolve", "2"]);
 
-    project.review("approve");
-
-    let brief = project.read(".brief");
+    let brief = project.read(".briefs");
     let heading = "Findings the working agent declined with its reason, which you weigh, raising one again when its reason does not hold:\n";
     assert!(brief.contains(&format!("{}1. src/a.rs:1: one (declined: settled)\n", heading)), "{}", brief);
   }
@@ -13624,16 +13526,14 @@ mod decline {
     rejected(&project);
     fs::create_dir_all(project.root.join(".saga/decisions.md")).unwrap();
     project.saga(&["resolve", "1"]);
-    project.saga(&["resolve", "2"]);
     fs::remove_file(project.root.join(".brief")).unwrap();
-    let before = project.read(".saga/state/reviews.toml");
-
-    let run = project.review("approve");
+    project.write(".answer", "approve");
+    let run = project.saga(&["resolve", "2"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.starts_with("saga: cannot read .saga/decisions.md: "), "{}", run.text);
+    assert!(run.text.contains("saga: cannot read .saga/decisions.md: "), "{}", run.text);
     assert!(!project.root.join(".brief").exists(), "the reviewer ran");
-    assert_eq!(project.read(".saga/state/reviews.toml"), before);
+    assert!(project.read(".saga/state/reviews.toml").contains("rejected = 1\n"));
   }
 
   #[test]
@@ -13668,7 +13568,7 @@ mod decline {
     rejected(&project);
     project.write("sagas/other.toml", REVIEW_TWICE);
     assert_eq!(project.saga(&["start", "other"]).code, 0);
-    assert_eq!(project.review_saga("other", "reject\n1. src/o.rs:1: other one").code, 1);
+    assert_eq!(project.review_saga("other", "reject\n1. src/o.rs:1: other one\n2. src/o.rs:2: other two").code, 2);
 
     let run = project.saga(&["decline", "--saga", "other", "1", "settled"]);
 
@@ -13682,9 +13582,9 @@ mod decline {
     let project = Project::new();
     rejected(&project);
     assert_eq!(project.saga(&["decline", "1", "settled"]).code, 0);
-    assert_eq!(project.saga(&["resolve", "2"]).code, 0);
+    project.write(".answer", "reject\n1. src/c.rs:3: three");
 
-    assert_eq!(project.review("reject\n1. src/c.rs:3: three").code, 1);
+    assert_eq!(project.saga(&["resolve", "2"]).code, 2);
 
     let status = project.saga(&["status"]).text;
     let kept = "    round 1\n    declined 1. src/a.rs:1: one: settled\n    fixed   2. src/b.rs:2: two\n";
@@ -13696,13 +13596,13 @@ mod decline {
     let project = Project::new();
     rejected(&project);
     assert_eq!(project.saga(&["decline", "1", "settled"]).code, 0);
-    assert_eq!(project.saga(&["resolve", "2"]).code, 0);
-    assert_eq!(project.review("reject\n1. src/c.rs:3: three").code, 1);
+    project.write(".answer", "reject\n1. src/c.rs:3: three");
+    assert_eq!(project.saga(&["resolve", "2"]).code, 2);
+    project.write(".answer", "approve");
+
     assert_eq!(project.saga(&["resolve", "1"]).code, 0);
 
-    assert_eq!(project.review("approve").code, 0);
-
-    let brief = project.read(".brief");
+    let brief = project.read(".briefs").split("Review step 2 ").next().unwrap_or_default().rsplit("Review step 1 ").next().unwrap_or_default().to_string();
     assert!(brief.contains("1. src/a.rs:1: one (declined: settled)\n"), "{}", brief);
   }
 
@@ -13711,10 +13611,9 @@ mod decline {
     let project = Project::new();
     rejected(&project);
     assert_eq!(project.saga(&["decline", "1", "settled"]).code, 0);
-    assert_eq!(project.saga(&["resolve", "2"]).code, 0);
-    assert_eq!(project.review("approve").code, 0);
+    project.write(".answer", "approve");
 
-    assert_eq!(project.review("approve").code, 0);
+    assert_eq!(project.saga(&["resolve", "2"]).code, 0);
 
     let brief = project.read(".brief");
     assert!(brief.contains("Review step 2 "), "{}", brief);
@@ -13753,7 +13652,7 @@ mod building {
   fn an_advance_whose_builder_writes_what_the_check_needs_passes_the_step() {
     let project = with_builder("cat > .brief; touch done.txt");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(status_line(&project, "built", 1).starts_with("  passed "), "{}", run.text);
@@ -13763,7 +13662,7 @@ mod building {
   fn a_builder_run_adds_its_reported_tokens_to_its_step() {
     let project = with_builder(r#"cat > /dev/null; echo '{"tokens": {"new": 600, "cached": 7000}}'; touch done.txt"#);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert_eq!(project.saga(&["status", "--saga", "built", "--tokens"]).text, "1 1 600 7000\n");
   }
@@ -13772,10 +13671,10 @@ mod building {
   fn an_advance_whose_builder_leaves_the_check_failing_does_not_pass_the_step() {
     let project = with_builder("cat > /dev/null");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
-    assert!(run.text.contains("not yet: "), "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("stop: "), "{}", run.text);
     assert!(status_line(&project, "built", 1).starts_with("  active "), "{}", run.text);
   }
 
@@ -13783,8 +13682,8 @@ mod building {
   fn the_next_advance_hands_a_failed_step_to_the_builder_again() {
     let project = with_builder("cat > /dev/null; echo ran >> .runs; test -f .second && touch done.txt; touch .second");
 
-    project.saga(&["advance"]);
-    let run = project.saga(&["advance"]);
+    project.advance(&[]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(project.read(".runs"), "ran\nran\n");
@@ -13794,7 +13693,7 @@ mod building {
   fn a_process_the_builder_left_running_is_stopped_before_the_check_runs() {
     let project = with_builder("cat > /dev/null; (sleep 1; touch late.txt) & touch done.txt");
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
     std::thread::sleep(std::time::Duration::from_millis(1500));
 
     assert!(!project.root.join("late.txt").exists());
@@ -13805,13 +13704,13 @@ mod building {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "hooks": { "review": "sh scripts/review", "build": "cat > /dev/null; touch done.txt" } } });
     project.write_config(&config.to_string());
-    let check = format!("'{}' current > .during; test -f done.txt", SAGA);
+    let check = format!("'{}' current > .current; test -f done.txt", SAGA);
     project.write("sagas/built.toml", &BUILD_THEN_REVIEW.replace("run = \"test -f done.txt\"", &format!("run = {:?}", check)));
     project.saga(&["start", "built"]);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
-    assert!(project.read(".during").contains("running: check"), "{}", project.read(".during"));
+    assert!(project.read(".current").contains("running: check"), "{}", project.read(".current"));
   }
 
   #[test]
@@ -13819,20 +13718,20 @@ mod building {
     let project = Project::new();
     let config = serde_json::json!({ "saga": { "hooks": { "review": "sh scripts/review", "build": "cat > /dev/null; touch done.txt" } } });
     project.write_config(&config.to_string());
-    let check = format!("'{}' current > .during; test -f done.txt", SAGA);
+    let check = format!("'{}' current > .current; test -f done.txt", SAGA);
     project.write("sagas/built.toml", &BUILD_THEN_REVIEW.replace("run = \"test -f done.txt\"", &format!("run = {:?}", check)));
     project.saga(&["start", "built"]);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
-    assert!(project.read(".during").contains("next: wait for the check, saga passes the step once it holds"), "{}", project.read(".during"));
+    assert!(project.read(".current").contains("next: wait for the check, saga passes the step once it holds"), "{}", project.read(".current"));
   }
 
   #[test]
   fn a_builder_that_exits_non_zero_still_has_its_check_decide() {
     let project = with_builder("cat > /dev/null; touch done.txt; exit 1");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -13841,7 +13740,7 @@ mod building {
   fn the_builder_reads_the_step_goal_and_check_on_its_input() {
     let project = with_builder("cat > .brief; touch done.txt");
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let brief = project.read(".brief");
     assert!(brief.contains("Write the file"), "{}", brief);
@@ -13853,7 +13752,7 @@ mod building {
     let project = with_builder("cat > .brief; touch done.txt");
     project.write(".saga/decisions.md", "7. Builds go through saga\n");
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert!(project.read(".brief").contains("7. Builds go through saga"), "{}", project.read(".brief"));
   }
@@ -13862,7 +13761,7 @@ mod building {
   fn the_builder_runs_with_its_session_folder_set() {
     let project = with_builder("cat > /dev/null; printf '%s' \"$SAGA_BUILD_DIR\" > .dir; touch done.txt");
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert!(project.read(".dir").ends_with(".saga/build/built/"), "{}", project.read(".dir"));
   }
@@ -13871,7 +13770,7 @@ mod building {
   fn current_prints_running_build_while_the_builder_runs() {
     let project = with_builder(&format!("cat > /dev/null; '{}' current > .current 2>&1; touch done.txt", SAGA));
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert!(project.read(".current").contains("running: build"), "{}", project.read(".current"));
   }
@@ -13880,16 +13779,16 @@ mod building {
   fn current_tells_the_agent_to_work_elsewhere_while_the_builder_writes() {
     let project = with_builder(&format!("cat > /dev/null; '{}' current > .current 2>&1; touch done.txt", SAGA));
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert!(project.read(".current").contains("next: wait for the builder, saga runs the check once it finishes"), "{}", project.read(".current"));
   }
 
   #[test]
   fn a_command_changing_the_step_while_the_builder_runs_is_refused() {
-    let project = with_builder(&format!("cat > /dev/null; '{}' advance > .inner 2>&1; echo $? > .inner-code; touch done.txt", SAGA));
+    let project = with_builder(&format!("cat > /dev/null; '{}' label 1 x > .inner 2>&1; echo $? > .inner-code; touch done.txt", SAGA));
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(project.read(".inner-code"), "2\n");
@@ -13899,10 +13798,10 @@ mod building {
   #[test]
   fn an_advance_on_an_agent_review_gate_runs_no_builder() {
     let project = with_builder("cat > /dev/null; touch done.txt; touch .ran");
-    project.saga(&["advance"]);
+    project.advance(&[]);
     fs::remove_file(project.root.join(".ran")).unwrap();
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert!(!project.root.join(".ran").exists());
   }
@@ -13914,11 +13813,11 @@ mod building {
     project.write("sagas/fixing.toml", FIXING);
     project.saga(&["start", "fixing"]);
     project.write(".answer", "reject\n1. too long");
-    project.saga(&["advance", "--saga", "fixing"]);
+    project.advance(&["--saga", "fixing"]);
 
-    let run = project.saga(&["advance", "--saga", "fixing"]);
+    let run = project.advance(&["--saga", "fixing"]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert!(project.root.join("fixed.txt").exists(), "{}", run.text);
     let current = project.saga(&["current", "--saga", "fixing"]).text;
     assert!(!current.contains("fix 1 of 1"), "{}", current);
@@ -13933,7 +13832,7 @@ mod building {
     project.saga(&["start", "built"]);
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2);
     assert!(run.text.contains("no agent build set: add saga.hooks.build to"), "{}", run.text);
@@ -13947,7 +13846,7 @@ mod building {
     project.write("sagas/built.toml", BUILD_THEN_REVIEW);
     project.saga(&["start", "built"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2);
     assert!(run.text.contains("cannot read "), "{}", run.text);
@@ -13959,7 +13858,7 @@ mod building {
     let config = serde_json::json!({ "saga": { "hooks": { "review": "sh scripts/review", "build": "cat > /dev/null; touch done.txt" } } });
     project.write_config(&config.to_string());
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -13990,7 +13889,7 @@ mod building {
 
     let current = project.saga(&["current"]).text;
 
-    assert!(current.contains("next: run saga advance, which hands this step to the builder and runs its check"), "{}", current);
+    assert!(current.contains("next: work toward the goal, then stop"), "{}", current);
   }
 }
 
@@ -14015,7 +13914,7 @@ mod gate_router {
     let project = started(r#"{ gate = "file_exists", path = "done.txt" }"#);
     project.write("done.txt", "");
 
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
   }
 
   #[test]
@@ -14023,7 +13922,7 @@ mod gate_router {
     let project = started(r#"{ gate = "file_exists", path = "done" }"#);
     fs::create_dir(project.root.join("done")).unwrap();
 
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
   }
 
   #[test]
@@ -14032,7 +13931,7 @@ mod gate_router {
     std::thread::sleep(std::time::Duration::from_millis(20));
     project.write("notes.md", "written");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -14045,7 +13944,7 @@ mod gate_router {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "file_updated", path = "notes.md" }"#));
     project.saga(&["start", "one"]);
 
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
   }
 
   #[test]
@@ -14053,14 +13952,14 @@ mod gate_router {
     let project = started(r#"{ gate = "file_updated", path = "notes.md" }"#);
     project.write("notes.md", "");
 
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
   }
 
   #[test]
   fn file_updated_fails_on_a_missing_file() {
     let project = started(r#"{ gate = "file_updated", path = "notes.md" }"#);
 
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
   }
 
   #[test]
@@ -14073,7 +13972,7 @@ mod gate_router {
     std::thread::sleep(std::time::Duration::from_millis(20));
     fs::write(project.root.join("screens/new.png"), [0x89, b'P', b'N', b'G']).unwrap();
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -14086,7 +13985,7 @@ mod gate_router {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "file_updated", path = "screens/" }"#));
     project.saga(&["start", "one"]);
 
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
   }
 
   #[test]
@@ -14094,7 +13993,7 @@ mod gate_router {
     let project = started(r#"{ gate = "file_updated", path = "screens/" }"#);
     project.write("screens/new.png", "");
 
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
   }
 
   #[test]
@@ -14135,7 +14034,7 @@ mod gate_router {
 
     let current = project.saga(&["current"]).text;
 
-    assert!(current.contains("next: work toward the goal, then run saga advance"), "{}", current);
+    assert!(current.contains("next: work toward the goal, then stop"), "{}", current);
   }
 }
 
@@ -14188,7 +14087,7 @@ mod agent_log {
   #[test]
   fn a_finished_builder_run_is_headed_by_its_agent_and_step_and_kept_with_its_lines() {
     let project = built("cat > /dev/null; echo building the file; echo a warning >&2; touch done.txt");
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let run = output(&project, "built");
 
@@ -14208,7 +14107,7 @@ mod agent_log {
     let builder = format!("cat > /dev/null; echo first line; {}; '{}' status --saga built --agent-output > mid.txt; touch done.txt", ready, saga);
     let project = built(&builder);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let mid = project.read("mid.txt");
     assert!(mid.starts_with("builder step 1: Write the file\nrunning "), "{}", mid);
@@ -14231,8 +14130,8 @@ mod agent_log {
   #[test]
   fn a_step_keeps_its_run_after_the_next_step_ran() {
     let project = twice();
-    assert_eq!(project.saga(&["advance"]).code, 0);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let run = project.saga(&["status", "--saga", "twice", "--agent-output", "--step", "1"]);
 
@@ -14274,7 +14173,7 @@ mod agent_log {
   #[test]
   fn an_ended_run_names_when_it_started_and_ended() {
     let project = built("cat > /dev/null; sleep 0.2; touch done.txt");
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let (started, ended, _) = ended(&output(&project, "built").text);
 
@@ -14284,7 +14183,7 @@ mod agent_log {
   #[test]
   fn a_builder_whose_check_fails_ends_with_the_checks_failure() {
     let project = built("cat > /dev/null; echo not done");
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
 
     let run = output(&project, "built");
 
@@ -14298,7 +14197,7 @@ mod agent_log {
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, reviewer) } } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = output(&project, "reviewed");
 
@@ -14311,7 +14210,7 @@ mod agent_log {
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, ECHOING) } } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let log = project.read(".saga/agents/reviewed.log");
 
@@ -14331,7 +14230,7 @@ mod agent_log {
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, ECHOING) } } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
-    let reviewed = project.saga(&["advance"]);
+    let reviewed = project.advance(&[]);
     assert_eq!(reviewed.code, 0, "{}", reviewed.text);
 
     let run = output(&project, "reviewed");
@@ -14347,10 +14246,10 @@ mod agent_log {
   #[test]
   fn the_next_agent_run_of_the_same_step_keeps_the_last_runs_lines() {
     let project = built("cat > /dev/null; if [ -f tried ]; then echo second run; touch done.txt; else echo first run; touch tried; fi");
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     let first = output(&project, "built").text;
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let second = output(&project, "built").text;
 
     assert!(first.contains("first run\n"), "{}", first);
@@ -14362,7 +14261,7 @@ mod agent_log {
     let project = built("cat > /dev/null; setsid sh -c 'sleep 20' & touch done.txt");
     let started = std::time::Instant::now();
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(started.elapsed() < std::time::Duration::from_secs(10), "advance took {:?}", started.elapsed());
@@ -14378,7 +14277,7 @@ mod agent_log {
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, &reviewer) } } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
-    let reviewed = project.saga(&["advance"]);
+    let reviewed = project.advance(&[]);
     assert_eq!(reviewed.code, 0, "{}", reviewed.text);
 
     let run = output(&project, "reviewed");
@@ -14396,7 +14295,7 @@ mod agent_log {
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, reviewer) } } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
-    let reviewed = project.saga(&["advance"]);
+    let reviewed = project.advance(&[]);
     assert_eq!(reviewed.code, 0, "{}", reviewed.text);
 
     let run = output(&project, "reviewed");
@@ -14407,7 +14306,7 @@ mod agent_log {
   #[test]
   fn a_restart_removes_the_agent_log() {
     let project = built("cat > /dev/null; echo built; touch done.txt");
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     project.saga(&["start", "--force", "built"]);
 
@@ -14415,7 +14314,7 @@ mod agent_log {
     assert_eq!(output(&project, "built").text, "");
   }
 
-  const THEN: &str = "\n\n[[step]]\ngoal = \"Then\"\ncheck = { gate = \"agent_review\" }\n";
+  const THEN: &str = "\n\n[[step]]\ngoal = \"Then\"\ncheck = { gate = \"user_review\" }\n";
 
   fn checked(check: &str) -> Project {
     started(&format!("version = 1\nname = \"Checked\"\n\n[[step]]\ngoal = \"Pass it\"\ncheck = {}{}", check, THEN), "checked")
@@ -14424,7 +14323,7 @@ mod agent_log {
   #[test]
   fn a_passing_command_check_is_logged_as_a_check_run_with_its_command_and_lines() {
     let project = checked(r#"{ gate = "command_succeed", run = "echo checking; echo noted >&2" }"#);
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let run = output(&project, "checked");
 
@@ -14444,7 +14343,7 @@ mod agent_log {
     let run = format!("echo first line; {}; '{}' status --saga checked --agent-output > mid.txt", ready, saga);
     let project = checked(&format!("{{ gate = \"command_succeed\", run = {} }}", serde_json::to_string(&run).unwrap()));
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let mid = project.read("mid.txt");
     assert!(mid.starts_with("check step 1: Pass it\nrunning "), "{}", mid);
@@ -14454,7 +14353,7 @@ mod agent_log {
   #[test]
   fn a_failing_command_check_logs_its_exit_code_and_a_failed_outcome() {
     let project = checked(r#"{ gate = "command_succeed", run = "echo broke; exit 3" }"#);
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
 
     let run = output(&project, "checked");
 
@@ -14466,7 +14365,7 @@ mod agent_log {
   fn a_check_with_output_logs_its_output_but_keeps_it_off_the_terminal() {
     let project = checked(r#"{ gate = "command_succeed", run = "echo secretish", output = "secretish" }"#);
 
-    let advanced = project.saga(&["advance"]);
+    let advanced = project.advance(&[]);
 
     assert!(!advanced.text.contains("secretish"), "{}", advanced.text);
     assert!(output(&project, "checked").text.contains("tool+ secretish\n"));
@@ -14476,7 +14375,7 @@ mod agent_log {
   fn a_file_check_logs_nothing() {
     let project = checked(r#"{ gate = "file_exists", path = "done.txt" }"#);
     project.write("done.txt", "");
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     assert_eq!(output(&project, "checked").text, "");
   }
@@ -14484,7 +14383,7 @@ mod agent_log {
   #[test]
   fn a_check_after_a_builder_writes_into_the_builder_s_round() {
     let project = built("cat > /dev/null; echo building; touch done.txt");
-    assert_eq!(project.saga(&["advance"]).code, 0);
+    assert_eq!(project.advance(&[]).code, 0);
 
     let run = output(&project, "built");
 
@@ -14553,7 +14452,7 @@ mod verifying_runs {
   fn a_builder_saga_starts_holds_a_token_verify_run_accepts() {
     let project = with_builder(&format!("cat > /dev/null; '{}' verify-run > .verify-out 2>&1; echo $? > .verified; touch done.txt", SAGA));
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert_eq!(project.read(".verified"), "0\n", "{}", project.read(".verify-out"));
     assert_eq!(project.read(".verify-out"), "");
@@ -14566,7 +14465,7 @@ mod verifying_runs {
     project.saga(&["start", "reviewed"]);
     project.write(".during", &format!("'{}' verify-run > .verify-out 2>&1; echo $? > .verified\n", SAGA));
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert_eq!(project.read(".verified"), "0\n", "{}", project.read(".verify-out"));
   }
@@ -14583,7 +14482,7 @@ mod verifying_runs {
     .join("; ");
     let project = with_builder(&builder);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert_eq!(project.read(".own"), "0\n");
     assert_eq!(project.read(".missing"), "2\n");
@@ -14599,7 +14498,7 @@ mod verifying_runs {
     project.write("sagas/built.toml", &BUILT.replace("run = \"test -f done.txt\"", &format!("run = {:?}", check)));
     project.saga(&["start", "built"]);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert_eq!(project.read(".during-check"), "2\n");
   }
@@ -14620,7 +14519,7 @@ mod verifying_runs {
     project.write("sagas/reviewed.toml", REVIEWED);
     project.saga(&["start", "reviewed"]);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert_eq!(project.read(".own"), "0\n");
     assert_eq!(project.read(".old"), "2\n");
@@ -14629,7 +14528,7 @@ mod verifying_runs {
   #[test]
   fn a_token_kept_after_its_run_ended_is_refused() {
     let project = with_builder("cat > /dev/null; printf '%s' \"$SAGA_RUN_TOKEN\" > .token; touch done.txt");
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let token = project.read(".token");
 
     let run = verify(&project, Some(&token));
@@ -14680,7 +14579,7 @@ mod features {
     let project = with_saga(serde_json::json!({ "hooks": { "review": "sh scripts/review", "build": "touch .ran" }, "features": { "builder": false } }));
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(!project.root.join(".ran").exists());
@@ -14690,12 +14589,12 @@ mod features {
   fn with_the_builder_off_the_check_still_decides_the_step() {
     let project = with_saga(serde_json::json!({ "hooks": { "review": "sh scripts/review" }, "features": { "builder": false } }));
 
-    let failed = project.saga(&["advance"]);
+    let failed = project.advance(&[]);
     project.write("done.txt", "");
-    let passed = project.saga(&["advance"]);
+    let passed = project.advance(&[]);
 
-    assert_eq!(failed.code, 1, "{}", failed.text);
-    assert!(failed.text.contains("not yet: "), "{}", failed.text);
+    assert_eq!(failed.code, 2, "{}", failed.text);
+    assert!(failed.text.contains("stop: "), "{}", failed.text);
     assert_eq!(passed.code, 0, "{}", passed.text);
   }
 
@@ -14704,7 +14603,7 @@ mod features {
     let project = with_saga(serde_json::json!({ "hooks": { "review": "sh scripts/review" }, "features": { "builder": false } }));
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -14715,14 +14614,14 @@ mod features {
 
     let current = project.saga(&["current"]);
 
-    assert!(current.text.contains("next: work toward the goal, then run saga advance"), "{}", current.text);
+    assert!(current.text.contains("next: work toward the goal, then stop"), "{}", current.text);
   }
 
   #[test]
   fn with_the_builder_on_advance_hands_the_step_to_the_builder() {
     let project = with_saga(serde_json::json!({ "hooks": { "review": "sh scripts/review", "build": "cat > /dev/null; touch .ran done.txt" }, "features": { "builder": true } }));
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(project.root.join(".ran").exists());
@@ -14743,7 +14642,7 @@ mod features {
 
     let run = project.saga(&["status", "--features"]);
 
-    assert_eq!((run.code, run.text.as_str()), (0, "auto_advance off\nbuilder on\nconfig_approval on\nsidebar on\nsound off\n"), "{}", run.text);
+    assert_eq!((run.code, run.text.as_str()), (0, "builder on\nconfig_approval on\nsidebar on\nsound off\n"), "{}", run.text);
   }
 
   #[test]
@@ -14773,7 +14672,7 @@ mod features {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature sidebar in "), "{}", run.text);
-    assert!(run.text.contains("; known: auto_advance, builder, config_approval\n"), "{}", run.text);
+    assert!(run.text.contains("; known: builder, config_approval\n"), "{}", run.text);
   }
 
   #[test]
@@ -14969,11 +14868,11 @@ mod features {
   fn an_unknown_feature_exits_2_naming_the_known_ones() {
     let project = with_saga(serde_json::json!({ "hooks": { "review": "sh scripts/review" }, "features": { "parallel": true } }));
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
-    assert!(run.text.contains("; known: auto_advance, builder, config_approval"), "{}", run.text);
+    assert!(run.text.contains("; known: builder, config_approval"), "{}", run.text);
   }
 
   #[test]
@@ -14983,7 +14882,7 @@ mod features {
     project.write("sagas/checked.toml", CHECKED);
     project.saga(&["start", "checked"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
@@ -14997,7 +14896,7 @@ mod features {
     project.write("sagas/reviewed.toml", REVIEWED);
     project.saga(&["start", "reviewed"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature parallel in "), "{}", run.text);
@@ -15008,510 +14907,11 @@ mod features {
   fn a_feature_that_is_not_true_or_false_exits_2() {
     let project = with_saga(serde_json::json!({ "hooks": { "review": "sh scripts/review" }, "features": { "builder": "yes" } }));
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("feature builder in "), "{}", run.text);
     assert!(run.text.contains(" takes true or false"), "{}", run.text);
-  }
-}
-
-mod auto_advance {
-  use super::*;
-
-  const FILED: &str = "version = 1\nname = \"Filed\"\n\n[[step]]\ngoal = \"Write the file\"\ncheck = { gate = \"command_succeed\", run = \"test -f done.txt\" }\n\n[[step]]\ngoal = \"Write the next\"\ncheck = { gate = \"command_succeed\", run = \"test -f next.txt\" }\n";
-
-  const REVIEWED: &str = "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n";
-
-  const PRINTED: &str =
-    "version = 1\nname = \"Printed\"\n\n[[step]]\ngoal = \"Print it\"\ncheck = { gate = \"command_succeed\", run = \"cat said.txt\", output = \"yes\" }\n\n[[step]]\ngoal = \"Then\"\ncheck = { gate = \"agent_review\" }\n";
-
-  const UPDATED: &str = "version = 1\nname = \"Updated\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_updated\", path = \"notes.md\" }\n\n[[step]]\ngoal = \"Then\"\ncheck = { gate = \"agent_review\" }\n";
-
-  const BUILT: &str = "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Build it\"\ncheck = { gate = \"agent_build\", run = \"true\" }\n";
-
-  const COUNTED: &str = "version = 1\nname = \"Counted\"\n\n[[step]]\ngoal = \"Count\"\ncheck = { gate = \"command_succeed\", run = \"echo run >> runs.txt\" }\n";
-
-  const NOISY: &str = "version = 1\nname = \"Noisy\"\n\n[[step]]\ngoal = \"Fail\"\ncheck = { gate = \"command_succeed\", run = \"echo out; echo err >&2; false\" }\n";
-
-  const SIGNED: &str = "version = 1\nname = \"Signed\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n";
-
-  fn status_line(project: &Project, saga: &str, number: usize) -> String {
-    let text = project.saga(&["status", "--saga", saga]).text;
-    let wanted = format!(" {}. ", number);
-    String::from(text.lines().find(|line| line.starts_with("  ") && line.contains(&wanted)).unwrap_or(""))
-  }
-
-  fn started(saga: &str, toml: &str, auto: bool) -> Project {
-    let project = Project::new();
-    let config = serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, "touch .reviewed; cat > /dev/null"), "build": "touch .built; cat > /dev/null" }, "features": { "auto_advance": auto } } });
-    project.write_config(&config.to_string());
-    project.write(&format!("sagas/{}.toml", saga), toml);
-    project.saga(&["start", saga]);
-    project
-  }
-
-  #[test]
-  fn with_the_feature_off_auto_advance_prints_nothing_and_passes_no_step() {
-    let project = started("filed", FILED, false);
-    project.write("done.txt", "");
-
-    let run = project.saga(&["advance", "--auto"]);
-
-    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
-    assert!(status_line(&project, "filed", 1).starts_with("  active"), "{}", status_line(&project, "filed", 1));
-  }
-
-  #[test]
-  fn an_agent_drop_stops_a_running_auto_check_and_asks_at_once() {
-    let waiting = r#"name = "Slow"
-version = 1
-
-[[step]]
-goal = "Wait"
-check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
-"#;
-    let project = started("slow", waiting, true);
-    let auto = project.spawn(&["advance", "--auto"]);
-    assert!(wait_until(|| project.root.join("checking").exists()));
-
-    let asked = project.saga(&["drop", "--reason", "done with it", "slow"]);
-    let hook = Run::from(auto.wait_with_output().unwrap());
-
-    assert_eq!(asked.code, 3, "{}", asked.text);
-    assert_eq!((hook.code, hook.text.as_str()), (0, ""), "{}", hook.text);
-  }
-
-  const CHAIN: &str = "version = 1\nname = \"Chain\"\n\n[[step]]\ngoal = \"One\"\ncheck = { gate = \"command_succeed\", run = \"echo one\" }\n\n[[step]]\ngoal = \"Two\"\ncheck = { gate = \"file_exists\", path = \"two.txt\" }\n\n[[step]]\ngoal = \"Three\"\ncheck = { gate = \"command_succeed\", run = \"test -f three.txt\" }\n\n[[step]]\ngoal = \"Review\"\ncheck = { gate = \"agent_review\" }\n";
-
-  #[test]
-  fn a_pass_goes_on_through_every_check_that_passes_and_stops_at_a_review() {
-    let project = started("chain", CHAIN, false);
-    project.write("two.txt", "two");
-    project.write("three.txt", "three");
-
-    let run = project.saga(&["advance", "--saga", "chain"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.starts_with("passed step 1\npassed step 2\npassed step 3\n"), "{}", run.text);
-    assert!(status_line(&project, "chain", 4).contains("active"), "{}", run.text);
-    let log = project.read(".saga/agents/chain.log");
-    assert_eq!(log.matches("check step 1: One").count(), 1, "{}", log);
-    assert_eq!(log.matches("check step 3: Three").count(), 1, "{}", log);
-    assert!(!log.contains("check step 2"), "{}", log);
-  }
-
-  #[test]
-  fn a_passing_fix_goes_on_through_the_next_fix_and_stops_at_the_review() {
-    let project = Project::new();
-    let reviewer = "echo review >> reviews.txt; brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [\"src/a.rs:1 a finding\"]}\\n' \"$id\"";
-    let config = serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, reviewer) } } });
-    project.write_config(&config.to_string());
-    project.write(
-      "chapters/fixes.toml",
-      "version = 1\nname = \"Fixes\"\n\n[[step]]\ngoal = \"Reproduce\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n\n[[step]]\ngoal = \"Fix\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n",
-    );
-    project.write(
-      "sagas/fixed.toml",
-      "version = 1\nname = \"Fixed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\non_dirty = \"fixes\"\n",
-    );
-    project.saga(&["start", "fixed"]);
-    let rejected = project.saga(&["advance", "--saga", "fixed"]);
-    assert_eq!(rejected.code, 1, "{}", rejected.text);
-    assert_eq!(project.saga(&["resolve", "--saga", "fixed", "1"]).code, 0);
-    let reviews = project.read("reviews.txt");
-
-    let run = project.saga(&["advance", "--saga", "fixed"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.starts_with("passed fix 1\npassed fix 2\n"), "{}", run.text);
-    assert!(run.text.contains("next: run saga advance"), "{}", run.text);
-    assert_eq!(project.read("reviews.txt"), reviews);
-    assert!(!project.read(".saga/state/fixed.toml").contains("[active.running]"));
-  }
-
-  #[test]
-  fn a_chain_stops_at_the_first_check_that_fails_counting_its_failure() {
-    let project = started("chain", CHAIN, false);
-    project.write("two.txt", "two");
-
-    let run = project.saga(&["advance", "--saga", "chain"]);
-
-    assert_eq!(run.code, 1, "{}", run.text);
-    assert!(run.text.starts_with("passed step 1\npassed step 2\nnot yet: "), "{}", run.text);
-    assert!(status_line(&project, "chain", 3).contains("active"), "{}", run.text);
-    assert!(project.read(".saga/state/chain.toml").contains("failures = 1"));
-  }
-
-  #[test]
-  fn a_chain_stops_at_a_user_step_and_holds_it() {
-    let project = started(
-      "chain",
-      "version = 1\nname = \"Chain\"\n\n[[step]]\ngoal = \"One\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n\n[[step]]\ngoal = \"Sign\"\ncheck = { gate = \"user_review\" }\n",
-      false,
-    );
-
-    let run = project.saga(&["advance", "--saga", "chain"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.starts_with("passed step 1\nheld step 2: by user\n"), "{}", run.text);
-  }
-
-  #[test]
-  fn an_auto_chain_keeps_its_passes_and_counts_no_failure_where_it_stops() {
-    let project = started("chain", CHAIN, true);
-    project.write("two.txt", "two");
-
-    let run = project.saga(&["advance", "--auto"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.starts_with("passed step 1\npassed step 2\n"), "{}", run.text);
-    assert!(!run.text.contains("not yet"), "{}", run.text);
-    assert!(status_line(&project, "chain", 3).contains("active"), "{}", run.text);
-    assert!(!project.read(".saga/state/chain.toml").contains("failures"));
-  }
-
-  #[test]
-  fn a_check_held_at_its_cap_runs_no_independent_check_after_it() {
-    let project = Project::new();
-    let config = serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, "cat > /dev/null") }, "round_cap": 1 } });
-    project.write_config(&config.to_string());
-    let saga = "version = 1\nname = \"Capped\"\n\n[[step]]\nid = \"a\"\ngoal = \"Fail\"\ncheck = { gate = \"command_succeed\", run = \"false\" }\n\n[[step]]\nid = \"b\"\nneeds = []\ngoal = \"Run\"\ncheck = { gate = \"command_succeed\", run = \"touch ran\" }\n";
-    project.write("sagas/capped.toml", saga);
-    project.saga(&["start", "capped"]);
-
-    let run = project.saga(&["advance", "--saga", "capped"]);
-
-    assert!(run.text.starts_with("held step 1: "), "{}", run.text);
-    assert!(!project.root.join("ran").exists(), "{}", run.text);
-  }
-
-  #[test]
-  fn a_chain_led_by_a_file_check_starts_the_log_afresh_at_its_first_command() {
-    let project = started(
-      "led",
-      "version = 1\nname = \"Led\"\n\n[[step]]\ngoal = \"File\"\ncheck = { gate = \"file_exists\", path = \"one.txt\" }\n\n[[step]]\ngoal = \"Command\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n\n[[step]]\ngoal = \"Review\"\ncheck = { gate = \"agent_review\" }\n",
-      false,
-    );
-    project.write("one.txt", "");
-    project.write(".saga/agents/led.log", "builder step 9: an earlier run\n");
-
-    project.saga(&["advance", "--saga", "led"]);
-
-    let log = project.read(".saga/agents/led.log");
-    assert!(log.starts_with("check step 2: Command\n"), "{}", log);
-  }
-
-  #[test]
-  fn a_passing_build_leaves_the_next_command_active_without_running_it() {
-    let project = started(
-      "built",
-      "version = 1\nname = \"Built\"\n\n[[step]]\ngoal = \"Build it\"\ncheck = { gate = \"agent_build\", run = \"true\" }\n\n[[step]]\ngoal = \"Then\"\ncheck = { gate = \"command_succeed\", run = \"touch ran\" }\n",
-      false,
-    );
-
-    let run = project.saga(&["advance", "--saga", "built"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(!project.root.join("ran").exists(), "{}", run.text);
-    assert!(status_line(&project, "built", 2).starts_with("  active"), "{}", run.text);
-    assert!(run.text.contains("goal: Then\n") && run.text.ends_with("next: work toward the goal, then run saga advance\n"), "{}", run.text);
-  }
-
-  #[test]
-  fn a_chain_in_one_saga_leaves_the_next_sagas_log_its_own() {
-    let project = started(
-      "alpha",
-      "version = 1\nname = \"Alpha\"\n\n[[step]]\ngoal = \"One\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n\n[[step]]\ngoal = \"Two\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n",
-      true,
-    );
-    project.write("sagas/beta.toml", "version = 1\nname = \"Beta\"\n\n[[step]]\ngoal = \"Solo\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n");
-    project.saga(&["start", "beta"]);
-    project.write(".saga/agents/beta.log", "builder step 9: an earlier run\n");
-
-    project.saga(&["advance", "--auto"]);
-
-    let log = project.read(".saga/agents/beta.log");
-    assert!(log.starts_with("check step 1: Solo\n"), "{}", log);
-  }
-
-  #[test]
-  fn a_failing_auto_check_withdraws_its_attempt_though_the_saga_broke_meanwhile() {
-    let waiting = r#"name = "Slow"
-version = 1
-
-[[step]]
-goal = "Wait"
-check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; false" }
-"#;
-    let project = started("slow", waiting, true);
-    let auto = project.spawn(&["advance", "--auto"]);
-    assert!(wait_until(|| project.root.join("checking").exists()));
-
-    project.write("sagas/slow.toml", "not a saga");
-    project.write("go", "");
-    let hook = Run::from(auto.wait_with_output().unwrap());
-
-    assert_eq!(hook.code, 0, "{}", hook.text);
-    let state = project.read(".saga/state/slow.toml");
-    assert!(!state.contains("[active.running]"), "{}", state);
-    assert!(!state.contains("failures"), "{}", state);
-  }
-
-  #[test]
-  fn an_agent_label_stops_a_running_auto_check_and_labels_at_once() {
-    let waiting = r#"name = "Slow"
-version = 1
-
-[[step]]
-goal = "Wait"
-check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
-"#;
-    let project = started("slow", waiting, true);
-    let auto = project.spawn(&["advance", "--auto"]);
-    assert!(wait_until(|| project.root.join("checking").exists()));
-
-    let labeled = project.saga(&["label", "--saga", "slow", "1", "Waiting"]);
-    let hook = Run::from(auto.wait_with_output().unwrap());
-
-    assert_eq!(labeled.code, 0, "{}", labeled.text);
-    assert_eq!((hook.code, hook.text.as_str()), (0, ""), "{}", hook.text);
-    let log = project.read(".saga/agents/slow.log");
-    assert!(log.contains(" cancelled\n"), "{}", log);
-  }
-
-  #[test]
-  fn an_auto_check_cancelled_by_a_drop_writes_nothing_into_the_next_run() {
-    let waiting = r#"name = "Slow"
-version = 1
-
-[[step]]
-goal = "Wait"
-check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
-"#;
-    let project = started("slow", waiting, true);
-    project.saga(&["drop", "--reason", "done with it", "slow"]);
-    let auto = project.spawn(&["advance", "--auto"]);
-    assert!(wait_until(|| project.root.join("checking").exists()));
-    project.decide(&project.drop_request(), "accept");
-    project.saga(&["start", "slow"]);
-
-    auto.wait_with_output().unwrap();
-
-    assert!(!project.root.join(".saga/agents/slow.run").exists());
-  }
-
-  #[test]
-  fn an_auto_check_cancelled_while_a_new_run_writes_the_log_leaves_that_run_alone() {
-    let waiting = r#"name = "Slow"
-version = 1
-
-[[step]]
-goal = "Wait"
-check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
-"#;
-    let project = started("slow", waiting, true);
-    let auto = project.spawn(&["advance", "--auto"]);
-    assert!(wait_until(|| project.root.join("checking").exists()));
-    project.saga(&["label", "--saga", "slow", "1", "Waiting"]);
-    fs::remove_file(project.root.join("checking")).unwrap();
-    let manual = project.spawn(&["advance", "--saga", "slow"]);
-    assert!(wait_until(|| project.root.join("checking").exists()));
-
-    project.write("go", "");
-    auto.wait_with_output().unwrap();
-    manual.wait_with_output().unwrap();
-
-    let record = project.read(".saga/agents/slow.run");
-    assert!(record.contains("check passed"), "{}", record);
-  }
-
-  #[test]
-  fn while_a_press_runs_auto_advance_prints_nothing_and_starts_no_check() {
-    let project = started("filed", FILED, true);
-    project.write("done.txt", "");
-    project.write(".saga/deciding/0123.lock", "");
-    let press = std::fs::OpenOptions::new().write(true).open(project.root.join(".saga/deciding/0123.lock")).unwrap();
-    press.try_lock().unwrap();
-
-    let run = project.saga(&["advance", "--auto"]);
-
-    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
-    assert!(status_line(&project, "filed", 1).starts_with("  active"), "{}", status_line(&project, "filed", 1));
-  }
-
-  #[test]
-  fn a_press_stops_a_running_auto_check_and_acts_at_once() {
-    let waiting = r#"name = "Slow"
-version = 1
-
-[[step]]
-goal = "Wait"
-check = { gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }
-"#;
-    let project = started("slow", waiting, true);
-    project.saga(&["drop", "--reason", "done with it", "slow"]);
-    let auto = project.spawn(&["advance", "--auto"]);
-    assert!(wait_until(|| project.root.join("checking").exists()));
-
-    let pressed = project.decide(&project.drop_request(), "accept");
-    let hook = Run::from(auto.wait_with_output().unwrap());
-
-    assert_eq!(pressed.code, 0, "{}", pressed.text);
-    assert!(pressed.text.starts_with("dropped slow\n"), "{}", pressed.text);
-    assert_eq!((hook.code, hook.text.as_str()), (0, ""), "{}", hook.text);
-  }
-
-  #[test]
-  fn while_a_config_change_waits_on_the_user_auto_advance_prints_nothing_and_leaves_the_accept_request() {
-    let project = started("filed", FILED, true);
-    let config = serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, "touch .reviewed; cat > /dev/null"), "build": "touch .built; cat > /dev/null" }, "features": { "auto_advance": true } }, "saga-window": { "auto_accept": { "other:changed": "always" } } });
-    project.write_config(&config.to_string());
-    project.saga(&["accept"]);
-    let before = project.accept_request();
-    project.write("done.txt", "");
-
-    let run = project.saga(&["advance", "--auto"]);
-    project.saga(&["accept"]);
-
-    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
-    assert_eq!(project.accept_request().id, before.id);
-  }
-
-  #[test]
-  fn with_the_feature_on_a_passing_command_step_advances_as_advance_does() {
-    let project = started("filed", FILED, true);
-    project.write("done.txt", "");
-
-    let run = project.saga(&["advance", "--auto"]);
-
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(run.text, "passed step 1\n");
-    assert!(status_line(&project, "filed", 2).starts_with("  active"), "{}", status_line(&project, "filed", 2));
-  }
-
-  #[test]
-  fn a_failing_check_prints_nothing_and_counts_no_failed_advance() {
-    let project = started("filed", FILED, true);
-
-    let runs: Vec<Run> = (0..=HOLD_AFTER).map(|_| project.saga(&["advance", "--auto"])).collect();
-
-    assert!(runs.iter().all(|run| run.code == 0 && run.text.is_empty()), "{:?}", runs.iter().map(|run| &run.text).collect::<Vec<_>>());
-    assert!(status_line(&project, "filed", 1).starts_with("  active"), "{}", status_line(&project, "filed", 1));
-    assert_eq!(project.saga(&["advance"]).text.lines().next(), Some("not yet: `test -f done.txt` exited with exit status: 1, expected 0"));
-  }
-
-  #[test]
-  fn a_review_step_starts_its_reviewer() {
-    let project = started("reviewed", REVIEWED, true);
-
-    project.saga(&["advance", "--auto"]);
-
-    assert!(project.root.join(".reviewed").exists());
-  }
-
-  #[test]
-  fn a_passing_command_output_step_advances() {
-    let project = started("printed", PRINTED, true);
-    project.write("said.txt", "yes");
-
-    project.saga(&["advance", "--auto"]);
-
-    assert!(status_line(&project, "printed", 2).starts_with("  active"), "{}", status_line(&project, "printed", 2));
-  }
-
-  #[test]
-  fn an_auto_check_writes_its_run_into_the_agent_log() {
-    let project = started("printed", PRINTED, true);
-    project.write("said.txt", "yes");
-    project.write(".saga/agents/printed.log", "builder step 9: an earlier run\n");
-    project.write(".saga/agents/printed.run", "an earlier record\n");
-
-    project.saga(&["advance", "--auto"]);
-
-    let log = project.read(".saga/agents/printed.log");
-    assert!(log.starts_with("check step 1: "), "{}", log);
-    assert!(log.contains(" check passed\n"), "{}", log);
-    let record = project.read(".saga/agents/printed.run");
-    assert!(record.contains("check passed"), "{}", record);
-  }
-
-  #[test]
-  fn a_passing_file_updated_step_advances() {
-    let project = started("updated", UPDATED, true);
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    project.write("notes.md", "written");
-
-    project.saga(&["advance", "--auto"]);
-
-    assert!(status_line(&project, "updated", 2).starts_with("  active"), "{}", status_line(&project, "updated", 2));
-  }
-
-  #[test]
-  fn a_build_step_starts_no_builder() {
-    let project = started("built", BUILT, true);
-
-    let run = project.saga(&["advance", "--auto"]);
-
-    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
-    assert!(!project.root.join(".built").exists());
-  }
-
-  #[test]
-  fn a_user_step_is_left_untouched() {
-    let project = started("signed", SIGNED, true);
-    let before = project.saga(&["status", "--saga", "signed"]).text;
-
-    let run = project.saga(&["advance", "--auto"]);
-
-    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
-    assert_eq!(project.saga(&["status", "--saga", "signed"]).text, before);
-  }
-
-  #[test]
-  fn bare_auto_advance_passes_every_started_saga_whose_step_passes() {
-    let project = started("filed", FILED, true);
-    project.write("sagas/printed.toml", PRINTED);
-    project.saga(&["start", "printed"]);
-    project.write("done.txt", "");
-    project.write("said.txt", "yes");
-
-    project.saga(&["advance", "--auto"]);
-
-    assert!(status_line(&project, "filed", 2).starts_with("  active"), "{}", status_line(&project, "filed", 2));
-    assert!(status_line(&project, "printed", 2).starts_with("  active"), "{}", status_line(&project, "printed", 2));
-  }
-
-  #[test]
-  fn auto_advance_with_saga_passes_only_that_saga() {
-    let project = started("filed", FILED, true);
-    project.write("sagas/printed.toml", PRINTED);
-    project.saga(&["start", "printed"]);
-    project.write("done.txt", "");
-    project.write("said.txt", "yes");
-
-    project.saga(&["advance", "--saga", "printed", "--auto"]);
-
-    assert!(status_line(&project, "filed", 1).starts_with("  active"), "{}", status_line(&project, "filed", 1));
-    assert!(status_line(&project, "printed", 2).starts_with("  active"), "{}", status_line(&project, "printed", 2));
-  }
-
-  #[test]
-  fn a_passing_check_runs_once() {
-    let project = started("counted", COUNTED, true);
-
-    project.saga(&["advance", "--auto"]);
-
-    assert_eq!(fs::read_to_string(project.root.join("runs.txt")).unwrap(), "run\n");
-  }
-
-  #[test]
-  fn a_noisy_failing_check_prints_nothing() {
-    let project = started("noisy", NOISY, true);
-
-    let run = project.saga(&["advance", "--auto"]);
-
-    assert_eq!((run.code, run.text.as_str()), (0, ""), "{}", run.text);
   }
 }
 
@@ -15802,7 +15202,7 @@ mod stale_accept {
     project.write("sagas/plan.toml", PLAN);
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
     project.write("one", "");
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     project.write("sagas/plan.toml", &PLAN.replace("Write one", "Write one again"));
     assert_eq!(project.saga(&["current"]).code, 2);
     project.accept_request();
@@ -15845,7 +15245,6 @@ mod the_press_stream {
   const SIGNED: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
 
   // A command step the agent acts on from the start.
-  const WORKED: &str = "version = 1\nname = \"Work\"\n\n[[step]]\nid = \"write\"\ngoal = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n\n[[step]]\nid = \"then\"\ngoal = \"Then this\"\ncheck = { gate = \"file_exists\", path = \"later.txt\" }\n";
 
   // A wait past its ready line, its further output gathered as it arrives.
   struct Waiting {
@@ -15869,10 +15268,10 @@ mod the_press_stream {
       let _ = send_rest.send(tail);
     });
     let line = receive_line.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default();
-    if line != "waiting for a step to act on\n" {
+    if line != "waiting for the user\n" {
       child.kill().unwrap();
       child.wait().unwrap();
-      panic!("saga wait printed {:?} rather than its ready line", line);
+      panic!("saga go --session printed {:?} rather than its ready line", line);
     }
     Waiting { child, rest }
   }
@@ -15910,7 +15309,7 @@ mod the_press_stream {
     project.write("sagas/plan.toml", SIGNED);
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
     let sign_off = project.request("sign-off", "");
-    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+    let child = waiting(project.spawn(&["go", "--session", "s1"]));
     (sign_off, child)
   }
 
@@ -15923,10 +15322,10 @@ mod the_press_stream {
     let run = finished(child);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("Plan: step 2 of 2\n"), "{}", run.text);
-    assert!(run.text.contains("goal: Write it\n"), "{}", run.text);
+    assert!(run.text.contains("Plan: stopped at step 2 of 2\n"), "{}", run.text);
+    assert!(run.text.contains("stop: check failed: done.txt is not a file\n"), "{}", run.text);
     assert!(run.text.contains("next: "), "{}", run.text);
-    assert!(run.text.contains("hint: saga current shows what to do next"), "{}", run.text);
+    assert!(run.text.contains("skill: read saga's SKILL.md before acting on this output"), "{}", run.text);
   }
 
   #[test]
@@ -15934,13 +15333,12 @@ mod the_press_stream {
     let project = Project::new();
     let (sign_off, child) = held_with_wait(&project);
 
-    // The window appends its line once the press's command exits, and the wait reads both together after a settle.
     press(&project, "1\tsaga\tq-1\tsign-off\tSign it\taccept\tacted");
     project.decide(&sign_off, "accept");
     let run = finished(child);
 
     let pressed = run.text.find("the user pressed accept on the sign-off request of saga: Sign it\n");
-    let step = run.text.find("goal: Write it");
+    let step = run.text.find("Plan: stopped at step 2 of 2");
     assert!(pressed.is_some() && pressed < step, "{}", run.text);
   }
 
@@ -15969,27 +15367,7 @@ mod the_press_stream {
     let pressed = run.text.find("the user pressed reject on the sign-off request of saga: Sign it\n");
     let held = run.text.find("Plan: held\n");
     assert!(pressed.is_some() && pressed < held, "{}", run.text);
-    assert!(run.text.contains("hint: saga current shows what to do next"), "{}", run.text);
-  }
-
-  #[test]
-  fn an_acted_press_that_changes_no_step_wakes_the_wait_with_every_started_saga() {
-    let project = Project::new();
-    // Started in reverse name order, so the wake's sort by name is what puts plan first.
-    project.write("sagas/work.toml", WORKED);
-    assert_eq!(project.saga(&["start", "work"]).code, 0);
-    let (_, child) = held_with_wait(&project);
-
-    press(&project, ACTED);
-    let run = finished(child);
-
-    let plan = project.saga(&["current", "--saga", "plan"]);
-    let work = project.saga(&["current", "--saga", "work"]);
-    let expected = format!(
-      "the user pressed accept on the accept request of other: Keep the header\n{}\n{}hint: saga current shows what to do next\n",
-      plan.text, work.text
-    );
-    assert_eq!((run.code, run.text.as_str()), (2, expected.as_str()));
+    assert!(run.text.contains("skill: read saga's SKILL.md before acting on this output"), "{}", run.text);
   }
 
   #[test]
@@ -16005,12 +15383,12 @@ mod the_press_stream {
   #[test]
   fn an_acted_press_with_no_saga_started_wakes_the_wait_with_the_press_alone() {
     let project = Project::new();
-    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+    let child = waiting(project.spawn(&["go", "--session", "s1"]));
 
     press(&project, ACTED);
     let run = finished(child);
 
-    let expected = "the user pressed accept on the accept request of other: Keep the header\nhint: saga current shows what to do next\n";
+    let expected = "the user pressed accept on the accept request of other: Keep the header\n";
     assert_eq!((run.code, run.text.as_str()), (2, expected));
   }
 
@@ -16047,65 +15425,81 @@ mod the_press_stream {
   }
 
   #[test]
-  fn a_failed_check_handing_back_the_same_step_wakes_the_wait() {
-    let project = Project::new();
-    project.write("sagas/work.toml", WORKED);
-    assert_eq!(project.saga(&["start", "work"]).code, 0);
-    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
-
-    assert_eq!(project.saga(&["advance"]).code, 1);
-    let run = finished(child);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("goal: Write it\n"), "{}", run.text);
-  }
-
-  #[test]
-  fn an_add_that_renumbers_the_active_step_leaves_the_wait_asleep() {
-    let project = Project::new();
-    project.write("sagas/work.toml", WORKED);
-    assert_eq!(project.saga(&["start", "work"]).code, 0);
-    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
-
-    let added = project.saga(&["add", "--after", "2", "{ goal = \"Last\", check = { gate = \"file_exists\", path = \"last.txt\" } }"]);
-
-    assert_eq!(added.code, 0, "{}", added.text);
-    assert!(still_waiting(child), "the wait woke on an add that gave the agent no new step");
-  }
-
-  #[test]
-  fn a_restart_of_a_saga_wakes_the_wait() {
-    let project = Project::new();
-    project.write("sagas/work.toml", WORKED);
-    assert_eq!(project.saga(&["start", "work"]).code, 0);
-    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
-
-    assert_eq!(project.saga(&["start", "--force", "work"]).code, 0);
-    let run = finished(child);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-  }
-
-  #[test]
   fn a_session_s_first_wait_skips_presses_from_before_it() {
     let project = Project::new();
     press(&project, ACTED);
 
-    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+    let child = waiting(project.spawn(&["go", "--session", "s1"]));
     stop(child);
   }
 
   #[test]
   fn a_malformed_cursor_exits_2() {
     let project = Project::new();
-    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+    let child = waiting(project.spawn(&["go", "--session", "s1"]));
     stop(child);
     let cursor = stream(&project).with_file_name("waits").join("s1.cursor");
     fs::write(&cursor, "garbage").unwrap();
 
-    let refused = project.saga(&["wait", "--session", "s1"]);
+    let refused = project.saga(&["go", "--session", "s1"]);
 
     assert_eq!(refused.code, 2, "{}", refused.text);
+  }
+
+  #[test]
+  fn a_session_wakes_on_the_first_agent_stop_without_running_later_sagas() {
+    let project = Project::new();
+    project.write("sagas/a.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 1" }"#));
+    project.write("sagas/b.toml", &one_step(r#"{ gate = "command_succeed", run = "touch ran-b" }"#));
+    project.saga(&["start", "a"]);
+    project.saga(&["start", "b"]);
+
+    let run = project.saga(&["go", "--session", "s1"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(!project.root.join("ran-b").exists(), "{}", run.text);
+  }
+
+  #[test]
+  fn an_unreadable_cursor_exits_2() {
+    let project = Project::new();
+    let child = waiting(project.spawn(&["go", "--session", "s1"]));
+    stop(child);
+    let cursor = stream(&project).with_file_name("waits").join("s1.cursor");
+    fs::remove_file(&cursor).unwrap();
+    fs::create_dir(&cursor).unwrap();
+
+    let refused = project.saga(&["go", "--session", "s1"]);
+
+    assert_eq!(refused.code, 2, "{}", refused.text);
+    assert!(refused.text.contains("cannot read "), "{}", refused.text);
+  }
+
+  #[test]
+  fn a_cursor_it_cannot_write_warns_and_goes_on() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
+    project.saga(&["start", "one"]);
+    assert!(project.advance(&[]).says_complete());
+    let partial = stream(&project).with_file_name("waits").join("s1.cursor.partial");
+    fs::create_dir_all(partial.join("full")).unwrap();
+
+    let run = project.saga(&["go", "--session", "s1"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("warning: cannot write "), "{}", run.text);
+  }
+
+  #[test]
+  fn a_stale_press_above_the_step_says_it_was_stale() {
+    let project = Project::new();
+    let (sign_off, child) = held_with_wait(&project);
+
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\taccept\tstale");
+    project.decide(&sign_off, "accept");
+    let run = finished(child);
+
+    assert!(run.text.contains(", which was stale\n"), "{}", run.text);
   }
 
   #[test]
@@ -16118,14 +15512,14 @@ mod the_press_stream {
     let run = finished(child);
 
     assert!(run.text.contains("warning: "), "{}", run.text);
-    assert!(run.text.contains("goal: Write it\n"), "{}", run.text);
+    assert!(run.text.contains("stop: check failed: done.txt is not a file\n"), "{}", run.text);
   }
 
   #[test]
   fn a_second_wait_for_the_same_session_replaces_the_first() {
     let project = Project::new();
     let (sign_off, first) = held_with_wait(&project);
-    let second = waiting(project.spawn(&["wait", "--session", "s1"]));
+    let second = waiting(project.spawn(&["go", "--session", "s1"]));
 
     let replaced = finished(first);
     project.decide(&sign_off, "accept");
@@ -16139,7 +15533,7 @@ mod the_press_stream {
   fn waits_for_two_sessions_both_wake_on_a_new_step() {
     let project = Project::new();
     let (sign_off, first) = held_with_wait(&project);
-    let second = waiting(project.spawn(&["wait", "--session", "s2"]));
+    let second = waiting(project.spawn(&["go", "--session", "s2"]));
 
     project.decide(&sign_off, "accept");
 
@@ -16151,7 +15545,7 @@ mod the_press_stream {
   fn a_session_id_holding_anything_but_letters_digits_and_dashes_exits_2() {
     let project = Project::new();
 
-    let run = project.saga(&["wait", "--session", "../x"]);
+    let run = project.saga(&["go", "--session", "../x"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
   }
@@ -16171,7 +15565,7 @@ mod the_press_stream {
     project.write("sagas/plan.toml", "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n");
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
     let sign_off = project.request("sign-off", "");
-    let child = waiting(project.spawn(&["wait", "--session", "s1"]));
+    let child = waiting(project.spawn(&["go", "--session", "s1"]));
 
     project.decide(&sign_off, "accept");
 
@@ -16336,10 +15730,10 @@ mod reviewer_pin_fails_closed {
     assert_eq!(reviewing_with(&project, "sh r.sh --first\nsh r.sh").code, 0);
     project.write("sagas/plan.toml", &format!("{}\n[[step]]\ngoal = \"Write two\"\ncheck = {{ gate = \"file_exists\", path = \"two\" }}\n", PLAN));
     project.write("one", "");
-    assert_eq!(project.saga(&["advance"]).code, 1);
+    assert_eq!(project.advance(&[]).code, 2);
     project.write("r.sh", "touch ran\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.starts_with("saga: the saga config changed since saga start"), "{}", run.text);
@@ -16486,10 +15880,10 @@ mod several_reviewers {
     let project = Project::new();
     reviewed(&project, TWO);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("passed step 1"), "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("reviewed 1. "), "{}", run.text);
   }
 
   #[test]
@@ -16497,7 +15891,7 @@ mod several_reviewers {
     let project = Project::new();
     reviewed(&project, TWO);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let log = project.read(".saga/agents/reviewed.log");
     // Reviewers run at once, so each run's lines land in the order the runs end.
@@ -16512,9 +15906,9 @@ mod several_reviewers {
     reviewed(&project, TWO);
     project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\", \"src/b.rs:2: two\"]}\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     let current = project.saga(&["current"]);
     assert!(current.text.contains("finding: 1. [2] src/a.rs:1: one (open)"), "{}", current.text);
     assert!(current.text.contains("finding: 2. [2] src/b.rs:2: two (open)"), "{}", current.text);
@@ -16527,7 +15921,7 @@ mod several_reviewers {
     project.write(".answer-1", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
     project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/b.rs:2: two\"]}\n");
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let current = project.saga(&["current"]);
     assert!(current.text.contains("finding: 1. [1] src/a.rs:1: one (open)"), "{}", current.text);
@@ -16541,7 +15935,7 @@ mod several_reviewers {
     project.write(".answer-1", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
     project.write(".answer-2", "{\"verdict\": \"escalate\", \"id\": \"ID\", \"reason\": \"ask the user\"}\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains("held step 1: [2] ask the user"), "{}", run.text);
@@ -16553,7 +15947,7 @@ mod several_reviewers {
     reviewed(&project, TWO);
     project.write(".answer-2", "no answer\n");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert!(run.text.contains("held step 1: [2] the reviewer gave no answer"), "{}", run.text);
     let status = project.saga(&["status", "--saga", "reviewed"]);
@@ -16578,9 +15972,9 @@ mod several_reviewers {
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     let during = fs::read_to_string(project.root.join(".status-during")).unwrap();
     assert!(during.contains("  active  1. Review it"), "{}", during);
     let current = project.saga(&["current"]);
@@ -16592,7 +15986,7 @@ mod several_reviewers {
     let project = Project::new();
     reviewed(&project, TWO);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let first = fs::read_to_string(project.root.join(".dir-1")).unwrap();
     let second = fs::read_to_string(project.root.join(".dir-2")).unwrap();
@@ -16606,7 +16000,7 @@ mod several_reviewers {
     reviewed(&project, TWO);
     project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let log = fs::read_to_string(project.root.join(".saga/agents/reviewed.log")).unwrap();
     assert!(log.contains("reviewer 1 step 1: Review it\n"), "{}", log);
@@ -16634,10 +16028,10 @@ mod several_reviewers {
     let second = [String::from("id=$(sed -n 's/^unlock id: //p')"), String::from("touch .started-2"), waits_for(".started-1"), approves_if(".started-1")].join("\n");
     reviewed_by(&project, TWO, &[first, second]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("passed step 1"), "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("reviewed 1. "), "{}", run.text);
   }
 
   #[test]
@@ -16651,10 +16045,10 @@ mod several_reviewers {
     .join("\n");
     reviewed_by(&project, TWO, &[first, second]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("passed step 1"), "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("reviewed 1. "), "{}", run.text);
   }
 
   #[test]
@@ -16673,7 +16067,7 @@ mod several_reviewers {
     });
     reviewed_by(&project, TWO, &scripts);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let log = fs::read_to_string(project.root.join(".saga/agents/reviewed.log")).unwrap();
     assert!(log.contains("line-1-a\nline-1-b\n"), "{}", log);
@@ -16708,7 +16102,7 @@ mod several_reviewers {
     .join("\n");
     reviewed_by(&project, TWO, &[first, second]);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert!(project.root.join(".refused").exists());
   }
@@ -16719,10 +16113,10 @@ mod several_reviewers {
     reviewed(&project, TWO);
     project.write(".saga/agents", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("passed step 1"), "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("reviewed 1. "), "{}", run.text);
     assert!(run.text.contains("warning: cannot write .saga/agents/reviewed.1.part"), "{}", run.text);
   }
 
@@ -16742,7 +16136,7 @@ mod several_reviewers {
     let project = Project::new();
     let scripts = ["1", "2"].map(|k| format!("echo $$ > .pid-{k}\ni=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done", k = k));
     reviewed_by(&project, TWO, &scripts);
-    let mut reviewing = project.spawn(&["advance"]);
+    let mut reviewing = project.spawn(&["go"]);
     assert!(wait_until(|| project.root.join(".pid-1").exists() && project.root.join(".pid-2").exists()));
     let alive = |k: &str| Path::new("/proc").join(project.read(&format!(".pid-{}", k)).trim()).exists();
 
@@ -16760,7 +16154,7 @@ mod several_reviewers {
     reviewed(&project, "{ \"saga\": { \"hooks\": { \"review\": [\"sh scripts/r1\"] } } }");
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": [] } } }");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("saga.hooks.review must name at least one command"), "{}", run.text);
@@ -16772,7 +16166,7 @@ mod several_reviewers {
     reviewed(&project, "{ \"saga\": { \"hooks\": { \"review\": [\"sh scripts/r1\"] } } }");
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": [\"sh scripts/r1\", \" \"] } } }");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("saga.hooks.review must name at least one command"), "{}", run.text);
@@ -16784,7 +16178,7 @@ mod several_reviewers {
     reviewed(&project, TWO);
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": [\"sh scripts/r2\", \"sh scripts/r1\"] } } }");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("the saga config changed since saga start"), "{}", run.text);
@@ -16819,7 +16213,7 @@ mod chapter_began {
     project.write("sagas/two.toml", TWO);
     project.saga(&["start", "two"]);
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let before = began(&project.saga(&["status", "--saga", "two"]).text, "chapter 2: Second");
 
     project.saga(&["add", "--after", "2", "{ label = \"Inserted\", goal = \"Write c\", check = { gate = \"file_exists\", path = \"c.txt\" } }"]);
@@ -16881,7 +16275,7 @@ mod screens {
     project.write(".saga/screens/early.png", "early");
     stamp(&project, ".saga/screens/early.png", std::time::UNIX_EPOCH + std::time::Duration::from_millis(began));
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let run = project.saga(&["status", "--saga", "chapter", "--screens", "2"]);
 
@@ -16963,9 +16357,9 @@ mod score_history {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "false" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     let lines = history(&project);
     assert!(lines.iter().any(|line| line.starts_with("Check failed on step 1: ")), "{:?}", lines);
   }
@@ -16976,7 +16370,7 @@ mod score_history {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "true" }"#));
     project.saga(&["start", "one"]);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     assert!(!history(&project).iter().any(|line| line.starts_with("Check failed")));
   }
@@ -16987,7 +16381,7 @@ mod score_history {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "echo a; echo b" }"#));
     project.saga(&["start", "one"]);
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let lines = history(&project);
     let ended = lines.iter().find_map(|line| line.strip_prefix("Run ended on step 1: ")).unwrap_or_else(|| panic!("{:?}", lines));
@@ -17004,7 +16398,7 @@ mod score_history {
     project.saga(&["start", "one"]);
     fs::create_dir_all(project.root.join(".saga/agents/one.log")).unwrap();
 
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let lines = history(&project);
     assert!(lines.iter().any(|line| line.starts_with("Run ended on step 1: check check passed ")), "{:?}", lines);
@@ -17018,7 +16412,7 @@ mod score_history {
     project.write("sagas/one.toml", &one_step(r#"{ gate = "agent_review" }"#));
     project.saga(&["start", "one"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     let lines = history(&project);
@@ -17068,9 +16462,9 @@ mod stats {
     let project = Project::new();
     project.write("sagas/scored.toml", SAGA);
     project.saga(&["start", "scored"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
+    project.advance(&[]);
 
     let table = score(&project);
 
@@ -17085,7 +16479,7 @@ mod stats {
     project.write("sagas/scored.toml", SAGA);
     project.saga(&["start", "scored"]);
     for _ in 0..HOLD_AFTER {
-      project.saga(&["advance"]);
+      project.advance(&[]);
     }
 
     let build = chapter(&score(&project), 0).clone();
@@ -17099,11 +16493,10 @@ mod stats {
     project.write("sagas/scored.toml", SAGA);
     project.saga(&["start", "scored"]);
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
     project.review("reject\n1. one\n2. two");
     project.saga(&["resolve", "1"]);
+    project.write(".answer", "approve");
     project.saga(&["resolve", "2"]);
-    project.review("approve");
 
     let build = chapter(&score(&project), 0).clone();
 
@@ -17119,7 +16512,6 @@ mod stats {
     project.write("sagas/scored.toml", SAGA);
     project.saga(&["start", "scored"]);
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
     project.review("approve");
 
     let build = chapter(&score(&project), 0).clone();
@@ -17134,7 +16526,6 @@ mod stats {
     project.write("sagas/scored.toml", SAGA);
     project.saga(&["start", "scored"]);
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
     project.write(".during", r#"echo '{"tokens": {"new": 10, "cached": 5}}'"#);
     project.review("approve");
 
@@ -17166,8 +16557,8 @@ mod stats {
     project.write("sagas/scored.toml", TWO);
     project.saga(&["start", "scored"]);
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
+    project.advance(&[]);
 
     let table = score(&project);
 
@@ -17183,9 +16574,8 @@ mod stats {
     project.write("sagas/scored.toml", SAGA);
     project.saga(&["start", "scored"]);
     let kept = project.saga(&["list"]).text.split_whitespace().last().unwrap().to_string();
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
     project.review("approve");
     project.saga(&["drop", "--reason", "done", "scored"]);
     project.saga(&["start", "scored"]);
@@ -17262,14 +16652,13 @@ mod stats {
     let project = Project::new();
     project.write("sagas/scored.toml", SAGA);
     project.saga(&["start", "scored"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
     project.write(".during", "echo looked; echo again");
     project.review("reject\n1. one\n2. two");
     project.saga(&["resolve", "1"]);
+    project.write(".answer", "approve");
     project.saga(&["decline", "2", "settled"]);
-    project.review("approve");
 
     let table = score(&project);
 
@@ -17308,7 +16697,6 @@ mod stats {
     project.write("sagas/scored.toml", &SAGA.replace("Review it", "Review it held: twice"));
     project.saga(&["start", "scored"]);
     project.write("a.txt", "a");
-    project.saga(&["advance"]);
     project.review("approve");
 
     let build = chapter(&score(&project), 0).clone();
@@ -17345,7 +16733,7 @@ mod stats {
     let project = Project::new();
     project.write("sagas/scored.toml", SAGA);
     project.saga(&["start", "scored"]);
-    project.saga(&["advance"]);
+    project.advance(&[]);
     let once = project.saga(&["stats", "--saga", "scored"]);
     let path = format!(".saga/scores/scored-{}.toml", project.saga(&["list"]).text.split_whitespace().last().unwrap());
     let first = project.read(&path);
@@ -17414,7 +16802,7 @@ mod brief_template {
 
   // Starts the saga with a reviewer that keeps its brief in `.brief`, and runs one approving review.
   fn reviewed(project: &Project, saga: &str) -> String {
-    let reviewer = reviewer_script(project, "tee .brief | sh scripts/review");
+    let reviewer = reviewer_script(project, "tee -a .briefs | tee .brief | sh scripts/review");
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer } } }).to_string());
     project.write("sagas/briefed.toml", saga);
     project.saga(&["start", "briefed"]);
@@ -17498,7 +16886,7 @@ mod brief_template {
 
     let run = project.review("approve");
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 0, "{}", run.text);
     assert!(!project.read(".saga/state/briefed.toml").contains("failures"));
     assert!(!project.saga(&["current"]).text.contains("running: "));
   }
@@ -17552,9 +16940,9 @@ mod named_agents {
     project.write("sagas/named.toml", NAMED);
     project.saga(&["start", "named"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 1, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert!(project.saga(&["current"]).text.contains("finding: 1. [2] src/a.rs:1: one (open)"));
   }
 
@@ -17567,7 +16955,7 @@ mod named_agents {
     project.write("sagas/named.toml", saga);
     project.saga(&["start", "named"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -17729,9 +17117,9 @@ mod placeholders {
     let project = Project::new();
     assert_eq!(configured(&project, serde_json::json!({ "saga": { "hooks": { "review": "sh scripts/r {review_dir}" } } })).code, 0);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert_eq!(project.read(".arg"), project.read(".dir"));
   }
 
@@ -17813,9 +17201,9 @@ mod placeholders {
     project.write("sagas/reviewed.toml", REVIEWED);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     let folders = [project.read(".arg-1"), project.read(".arg-2")];
     assert_eq!(folders, [project.read(".dir-1"), project.read(".dir-2")]);
     assert_ne!(folders[0], folders[1]);
@@ -17833,7 +17221,7 @@ mod placeholders {
     project.write("sagas/built.toml", BUILT);
     assert_eq!(project.saga(&["start", "built"]).code, 0);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(project.read(".arg"), project.read(".dir"));
@@ -17879,9 +17267,9 @@ mod placeholders {
     let begin = spaced_requests.iter().find(|request| request.toml.contains("kind = \"begin\"")).expect("a begin request");
     assert_eq!(with(&["decide", &begin.id, "accept", "--key", &begin.key]).code, 0);
 
-    let run = with(&["advance"]);
+    let run = with(&["go"]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.code, 2, "{}", run.text);
     assert!(project.read(".arg").contains("state home"), "{}", project.read(".arg"));
     assert_eq!(project.read(".arg"), project.read(".dir"));
   }
@@ -17947,22 +17335,22 @@ mod config_search {
     let project = Project::new();
     project.write("config-home/saga/scripts/review", "#!/bin/sh\n");
     project.remove(".saga/config.toml");
-    global(&project, "[saga]\nhooks.review = \"sh scripts/review\"\nfeatures = { auto_advance = true }\n");
+    global(&project, "[saga]\nhooks.review = \"sh scripts/review\"\nfeatures = { builder = false }\n");
 
     let run = project.saga(&["status", "--features"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+    assert!(run.text.contains("builder off"), "{}", run.text);
   }
 
   #[test]
   fn a_tools_config_json_is_read_by_nothing() {
     let project = Project::new();
-    project.write("tools.config.json", "{ \"saga\": { \"features\": { \"auto_advance\": true } } }");
+    project.write("tools.config.json", "{ \"saga\": { \"features\": { \"config_approval\": true } } }");
 
     let run = project.saga(&["status", "--features"]);
 
-    assert!(run.text.contains("auto_advance off"), "{}", run.text);
+    assert!(run.text.contains("builder on"), "{}", run.text);
   }
 
   #[test]
@@ -17971,21 +17359,18 @@ mod config_search {
     project.write("repo/.keep", "");
     let run = Run::from(project.command(&["status", "--features"]).current_dir(project.root.join("repo")).output().unwrap());
 
-    assert!(run.text.contains("auto_advance off"), "{}", run.text);
+    assert!(run.text.contains("builder on"), "{}", run.text);
   }
 
   #[test]
   fn a_project_table_matching_the_project_overrides_the_global_defaults() {
     let project = Project::new();
     project.remove(".saga/config.toml");
-    global(
-      &project,
-      &format!("[saga]\nfeatures = {{ auto_advance = false }}\n\n[project.\"{}\".saga]\nfeatures = {{ auto_advance = true }}\n", here(&project)),
-    );
+    global(&project, &format!("[saga]\nfeatures = {{ builder = true }}\n\n[project.\"{}\".saga]\nfeatures = {{ builder = false }}\n", here(&project)));
 
     let run = project.saga(&["status", "--features"]);
 
-    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+    assert!(run.text.contains("builder off"), "{}", run.text);
   }
 
   #[test]
@@ -17993,11 +17378,11 @@ mod config_search {
     let project = Project::new();
     project.remove(".saga/config.toml");
     let parent = project.root.canonicalize().unwrap().parent().unwrap().display().to_string();
-    global(&project, &format!("[project.\"{}/**\".saga]\nfeatures = {{ auto_advance = true }}\n", parent));
+    global(&project, &format!("[project.\"{}/**\".saga]\nfeatures = {{ builder = false }}\n", parent));
 
     let run = project.saga(&["status", "--features"]);
 
-    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+    assert!(run.text.contains("builder off"), "{}", run.text);
   }
 
   #[test]
@@ -18005,26 +17390,22 @@ mod config_search {
     let project = Project::new();
     project.remove(".saga/config.toml");
     let parent = project.root.canonicalize().unwrap().parent().unwrap().display().to_string();
-    let toml = format!(
-      "[project.\"{}\".saga]\nfeatures = {{ auto_advance = true }}\n\n[project.\"{}/**\".saga]\nfeatures = {{ auto_advance = false }}\n",
-      here(&project),
-      parent
-    );
+    let toml = format!("[project.\"{}\".saga]\nfeatures = {{ builder = false }}\n\n[project.\"{}/**\".saga]\nfeatures = {{ builder = true }}\n", here(&project), parent);
     global(&project, &toml);
 
     let run = project.saga(&["status", "--features"]);
 
-    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+    assert!(run.text.contains("builder off"), "{}", run.text);
   }
 
   #[test]
   fn a_project_table_for_another_project_changes_nothing() {
     let project = Project::new();
-    global(&project, "[project.\"/nowhere/else\".saga]\nfeatures = { auto_advance = true }\n");
+    global(&project, "[project.\"/nowhere/else\".saga]\nfeatures = { builder = false }\n");
 
     let run = project.saga(&["status", "--features"]);
 
-    assert!(run.text.contains("auto_advance off"), "{}", run.text);
+    assert!(run.text.contains("builder on"), "{}", run.text);
   }
 
   #[test]
@@ -18112,11 +17493,11 @@ mod config_search {
   fn with_no_xdg_config_home_the_global_config_sits_under_home() {
     let project = Project::new();
     project.remove(".saga/config.toml");
-    project.write("home/.config/saga/config.toml", "[saga]\nfeatures = { auto_advance = true }\n");
+    project.write("home/.config/saga/config.toml", "[saga]\nfeatures = { config_approval = true }\n");
 
     let run = Run::from(project.command(&["status", "--features"]).env_remove("XDG_CONFIG_HOME").env("HOME", project.root.join("home")).output().unwrap());
 
-    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+    assert!(run.text.contains("config_approval on"), "{}", run.text);
   }
 
   #[test]
@@ -18134,7 +17515,7 @@ mod config_search {
     project.write("config-home/saga/scripts/two", "#!/bin/sh\necho rewritten\n");
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("changed since saga start"), "{}", run.text);
@@ -18146,24 +17527,24 @@ mod config_search {
     project.remove(".saga/config.toml");
     let root = project.root.canonicalize().unwrap();
     let name = root.file_name().unwrap().to_str().unwrap().to_string();
-    global(&project, &format!("[project.\"~/{}\".saga]\nfeatures = {{ auto_advance = true }}\n", name));
+    global(&project, &format!("[project.\"~/{}\".saga]\nfeatures = {{ config_approval = true }}\n", name));
 
     let run = Run::from(project.command(&["status", "--features"]).env("HOME", root.parent().unwrap()).output().unwrap());
 
-    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+    assert!(run.text.contains("config_approval on"), "{}", run.text);
   }
 
   #[test]
   fn the_local_config_overrides_one_setting_and_keeps_the_rest_from_the_global() {
     let project = Project::new();
     project.write("config-home/saga/scripts/review", "#!/bin/sh\n");
-    global(&project, "[saga]\nhooks.review = \"sh scripts/review\"\nfeatures = { auto_advance = true }\n");
+    global(&project, "[saga]\nhooks.review = \"sh scripts/review\"\nfeatures = { config_approval = true }\n");
     project.write(".saga/config.toml", "[saga]\nround_cap = 2\n");
 
     let run = project.saga(&["status", "--features"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("auto_advance on"), "{}", run.text);
+    assert!(run.text.contains("config_approval on"), "{}", run.text);
   }
 
   #[test]
@@ -18222,7 +17603,7 @@ mod config_search {
     global(&project, "[saga]\nhooks.review = \"sh scripts/review\"\n");
     project.saga(&["start", "review"]);
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains("complete"), "{}", run.text);
@@ -18325,7 +17706,7 @@ mod config_search {
 
     let init = project.saga(&["init"]);
     let issues = project.saga(&["issues"]);
-    let built = project.saga(&["advance"]);
+    let built = project.advance(&[]);
 
     assert!(init.text.contains("kept the saga config"), "{}", init.text);
     assert!(issues.text.contains("Global"), "{}", issues.text);
@@ -18345,7 +17726,7 @@ mod config_search {
     global(&project, "[saga]\nhooks.review = \"sh scripts/other\"\n");
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("changed since saga start"), "{}", run.text);
@@ -18362,7 +17743,7 @@ mod config_search {
     project.write("config-home/saga/scripts/review", "#!/bin/sh\necho rewritten\n");
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("changed since saga start"), "{}", run.text);
@@ -18379,7 +17760,7 @@ mod config_search {
     global(&project, "[saga]\nhooks.review = \"sh scripts/moved\"\n");
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
   }
@@ -18408,7 +17789,7 @@ mod config_approval {
     project.write_config_as_written("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(accepts(&project), 0);
@@ -18421,7 +17802,7 @@ mod config_approval {
     project.write_config_as_written("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" }, \"features\": { \"config_approval\": true } } }");
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("changed since saga start"), "{}", run.text);
@@ -18435,13 +17816,13 @@ mod config_approval {
     project.write_config_as_written("{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/review\" } } }");
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert_eq!(accepts(&project), 1);
     assert_eq!(project.decide(&project.accept_request(), "accept").code, 0);
     project.write_config_as_written("{ \"saga\": { \"hooks\": { \"review\": \"sh other\" } } }");
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(accepts(&project), 0);
   }
@@ -18453,7 +17834,7 @@ mod config_approval {
     project.write_config_as_written("{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/review\" } }, \"saga-window\": { \"auto_accept\": { \"saga:sign-off\": \"always\" } } }");
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert_eq!(accepts(&project), 1);
@@ -18479,7 +17860,7 @@ mod config_approval {
     project.write_config_as_written("{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/review\" }, \"features\": { \"config_approval\": true } }, \"saga-window\": { \"auto_accept\": { \"saga:sign-off\": \"ask\" } } }");
     project.write("done.txt", "");
 
-    let run = project.saga(&["advance"]);
+    let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(accepts(&project), 0);
@@ -18493,5 +17874,258 @@ mod config_approval {
     let run = project.saga(&["status", "--features"]);
 
     assert!(run.text.contains("config_approval off\n"), "{}", run.text);
+  }
+}
+
+mod longship {
+  use super::*;
+
+  fn saga_of(steps: &[(&str, &str)]) -> String {
+    let mut text = String::from("version = 1\nname = \"Ship\"\n");
+    for (goal, check) in steps {
+      text.push_str(&format!("\n[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, check));
+    }
+    text
+  }
+
+  fn started(steps: &[(&str, &str)]) -> Project {
+    let project = Project::new();
+    project.write("sagas/ship.toml", &saga_of(steps));
+    assert_eq!(project.saga(&["start", "ship"]).code, 0);
+    project
+  }
+
+  const PASS: &str = r#"{ gate = "command_succeed", run = "exit 0" }"#;
+  const NEEDS_OK: &str = r#"{ gate = "command_succeed", run = "test -f ok" }"#;
+  const REVIEW: &str = r#"{ gate = "agent_review" }"#;
+  const USER: &str = r#"{ gate = "user_review" }"#;
+
+  #[test]
+  fn go_runs_every_passing_check_to_completion_and_exits_0() {
+    let project = started(&[("First", PASS), ("Second", PASS)]);
+
+    let run = project.saga(&["go"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("passed step 1\npassed step 2\n"), "{}", run.text);
+    assert!(run.text.contains("Ship: complete"), "{}", run.text);
+  }
+
+  #[test]
+  fn go_stops_at_a_failing_check_with_the_stop_message_and_exits_2() {
+    let project = started(&[("First", PASS), ("Second", NEEDS_OK)]);
+
+    let run = project.saga(&["go"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("Ship: stopped at step 2 of 2\n"), "{}", run.text);
+    assert!(run.text.contains("since your last answer:\n  passed 1. First\n"), "{}", run.text);
+    assert!(run.text.contains("stop: check failed: `test -f ok` exited with"), "{}", run.text);
+    assert!(run.text.ends_with("next: fix what failed, then run saga retry\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn go_runs_a_review_and_goes_on_past_its_approval() {
+    let project = started(&[("Review it", REVIEW), ("After", PASS)]);
+
+    let run = project.saga(&["go"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("reviewed 1. Review it (approved, 1 rounds)\npassed step 2\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn go_stops_at_a_rejected_review_with_its_findings() {
+    let project = started(&[("Review it", REVIEW), ("After", PASS)]);
+    project.write(".answer", "reject\n1. src/a.rs:3: the empty case is wrong");
+
+    let run = project.saga(&["go"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("stop: review rejected (round 1)\n  1. src/a.rs:3: the empty case is wrong\n"), "{}", run.text);
+    assert!(run.text.ends_with("next: fix each open finding, then run saga resolve <k> for it\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn go_reaching_a_user_step_holds_it_and_exits_0() {
+    let project = started(&[("First", PASS), ("Sign off", USER)]);
+
+    let run = project.saga(&["go"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("held step 2: by user"), "{}", run.text);
+  }
+
+  #[test]
+  fn retry_reruns_the_failed_check_and_goes_on() {
+    let project = started(&[("Make ok", NEEDS_OK), ("After", PASS)]);
+    assert_eq!(project.saga(&["go"]).code, 2);
+    project.write("ok", "");
+
+    let run = project.saga(&["retry"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("passed step 1\npassed step 2\n"), "{}", run.text);
+    assert!(project.saga(&["current"]).text.starts_with("complete"));
+  }
+
+  #[test]
+  fn retry_still_failing_counts_and_stops_again() {
+    let project = started(&[("Make ok", NEEDS_OK)]);
+    assert_eq!(project.saga(&["go"]).code, 2);
+
+    let run = project.saga(&["retry"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("stop: check failed"), "{}", run.text);
+  }
+
+  #[test]
+  fn retry_with_no_failed_check_exits_2() {
+    let project = started(&[("Review it", REVIEW)]);
+
+    let run = project.saga(&["retry"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("step 1 has no failed check to retry"), "{}", run.text);
+  }
+
+  #[test]
+  fn resolving_the_last_finding_starts_the_next_review() {
+    let project = started(&[("Review it", REVIEW), ("After", PASS)]);
+    project.write(".answer", "reject\n1. src/a.rs:3: wrong");
+    assert_eq!(project.saga(&["go"]).code, 2);
+    fs::remove_file(project.root.join(".answer")).unwrap();
+
+    let run = project.saga(&["resolve", "1"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("resolved finding 1\n"), "{}", run.text);
+    assert!(run.text.contains("reviewed 1. Review it (approved, 2 rounds)\npassed step 2\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_command_step_tells_the_agent_to_stop() {
+    let project = started(&[("Make ok", NEEDS_OK)]);
+
+    let run = project.saga(&["current"]);
+
+    assert!(run.text.ends_with("next: work toward the goal, then stop\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn advance_and_wait_are_gone() {
+    let project = started(&[("First", PASS)]);
+
+    for command in ["advance", "wait"] {
+      let run = project.saga(&[command]);
+      assert_eq!(run.code, 2, "{}: {}", command, run.text);
+      assert!(run.text.contains("usage"), "{}: {}", command, run.text);
+    }
+  }
+
+  #[test]
+  fn auto_advance_is_no_longer_a_feature() {
+    let project = Project::new();
+    project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/review\" }, \"features\": { \"auto_advance\": true } } }");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("unknown feature auto_advance"), "{}", run.text);
+    assert!(run.text.contains("known: builder, config_approval"), "{}", run.text);
+  }
+
+  fn exited(mut child: Child) -> Run {
+    for _ in 0..400 {
+      if child.try_wait().unwrap().is_some() {
+        return Run::from(child.wait_with_output().unwrap());
+      }
+      std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    panic!("saga go --session did not exit");
+  }
+
+  fn sleeping(mut child: Child) -> (Child, std::sync::mpsc::Receiver<String>) {
+    use std::io::BufRead;
+    let stdout = child.stdout.take().unwrap();
+    let (send_ready, ready) = std::sync::mpsc::channel();
+    let (send_rest, rest) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+      let mut reader = std::io::BufReader::new(stdout);
+      let mut seen = String::new();
+      let mut line = String::new();
+      while reader.read_line(&mut line).unwrap_or(0) > 0 {
+        let done = line == "waiting for the user\n";
+        seen.push_str(&line);
+        line.clear();
+        if done {
+          let _ = send_ready.send(());
+          break;
+        }
+      }
+      let mut tail = String::new();
+      let _ = std::io::Read::read_to_string(&mut reader, &mut tail);
+      seen.push_str(&tail);
+      let _ = send_rest.send(seen);
+    });
+    assert!(ready.recv_timeout(std::time::Duration::from_secs(20)).is_ok(), "saga go --session never slept");
+    (child, rest)
+  }
+
+  #[test]
+  fn a_session_driver_waits_on_a_sign_off_and_drives_on_after_the_press() {
+    let project = started(&[("Sign off", USER), ("Make ok", r#"{ gate = "command_succeed", run = "touch began; test -f ok" }"#)]);
+    let sign_off = project.request("sign-off", "");
+    let (mut child, rest) = sleeping(project.spawn(&["go", "--session", "s1"]));
+    assert!(!project.root.join("began").exists());
+
+    project.decide(&sign_off, "accept");
+    let mut code = None;
+    for _ in 0..400 {
+      if let Some(status) = child.try_wait().unwrap() {
+        code = status.code();
+        break;
+      }
+      std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if code.is_none() {
+      child.kill().unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    let text = format!("{}{}", rest.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default(), String::from_utf8_lossy(&output.stderr));
+
+    assert_eq!(code, Some(2), "{}", text);
+    assert!(project.root.join("began").exists());
+    assert!(text.contains("Ship: stopped at step 2 of 2\n"), "{}", text);
+    assert!(text.contains("stop: check failed"), "{}", text);
+  }
+
+  #[test]
+  fn a_session_driver_wakes_once_when_its_own_run_completes_the_saga() {
+    let project = started(&[("First", PASS)]);
+
+    let first = exited(project.spawn(&["go", "--session", "s1"]));
+    let second = exited(project.spawn(&["go", "--session", "s1"]));
+
+    assert_eq!(first.code, 2, "{}", first.text);
+    assert!(first.text.contains("Ship: complete"), "{}", first.text);
+    assert_eq!(second.code, 0, "{}", second.text);
+  }
+
+  #[test]
+  fn a_session_driver_visits_a_saga_with_a_ready_check_beside_one_held() {
+    let project = Project::new();
+    project.write("sagas/a.toml", &saga_of(&[("Sign off", USER)]));
+    project.write("sagas/b.toml", &saga_of(&[("Make ok", NEEDS_OK)]));
+    assert_eq!(project.saga(&["start", "a"]).code, 0);
+    assert_eq!(project.saga(&["start", "b"]).code, 0);
+
+    let run = exited(project.spawn(&["go", "--session", "s1"]));
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("stopped at step 1 of 1"), "{}", run.text);
+    assert!(run.text.contains("saga retry --saga b"), "{}", run.text);
   }
 }

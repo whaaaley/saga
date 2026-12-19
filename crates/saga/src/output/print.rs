@@ -131,35 +131,33 @@ pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Res
   };
   let open = state.findings().iter().any(|finding| !finding.closed());
   let hint = match (&working.check, state.fixing(), open) {
-    (Check::Verdict {}, None, true) => String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and once all are resolved run saga advance again"),
+    (Check::Verdict {}, None, true) => String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and closing the last one starts the next review"),
     (Check::Verdict {}, _, _) if working.by_user => String::from("this step waits on the user's own sign-off, given with the window's buttons"),
     (Check::Verdict {}, _, _) => String::from(HAND_OFF),
     (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. } | Check::Build { .. }, _, _) => {
-      format!("saga advance runs this check itself, so the step passes only once its check holds: {}", describe_check(&working.check))
+      format!("saga runs this check itself when you stop, so the step passes only once its check holds: {}", describe_check(&working.check))
     }
   };
+  features::enabled(features::BUILDER)?;
   let running = state.running().as_ref().map(|attempt| attempt.gate);
   let next = match (&working.check, running) {
     (Check::Build { .. }, Some(Gate::Build)) => String::from("wait for the builder, saga runs the check once it finishes"),
     (Check::Build { .. }, Some(Gate::Check)) => String::from("wait for the check, saga passes the step once it holds"),
-    _ => next_action(working, open && state.fixing().is_none(), features::enabled(features::BUILDER)?),
+    _ if state.failed().is_some() => working.texts.next.clone().unwrap_or_else(|| String::from("fix what failed, then run saga retry")),
+    _ => next_action(working, open && state.fixing().is_none()),
   };
   let mut lines = hint_lines(&hint);
   lines.push(format!("next: {}", next));
   print_named(lines, name)
 }
 
-pub(crate) fn next_action(chapter: &Chapter, open: bool, building: bool) -> String {
+pub(crate) fn next_action(chapter: &Chapter, open: bool) -> String {
   let texts = &chapter.texts;
   let (written, built_in) = match (&chapter.check, open) {
     (Check::Verdict {}, true) => (&texts.next_dirty, "fix each open finding, then run saga resolve <k> for it"),
-    (Check::Verdict {}, false) if chapter.by_user => (
-      &texts.next,
-      "run saga advance now, which holds this step and puts Accept and Reject on its row in the window, then show the user the work and stop",
-    ),
-    (Check::Verdict {}, false) => (&texts.next_review, "run saga advance, which hands the work to your reviewer and waits for its unlock"),
-    (Check::Build { .. }, _) if building => (&texts.next, "run saga advance, which hands this step to the builder and runs its check"),
-    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. } | Check::Build { .. }, _) => (&texts.next, "work toward the goal, then run saga advance"),
+    (Check::Verdict {}, false) if chapter.by_user => (&texts.next, "show the user the work, then stop"),
+    (Check::Verdict {}, false) => (&texts.next_review, "stop, and the run hands the work to your reviewer"),
+    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. } | Check::Build { .. }, _) => (&texts.next, "work toward the goal, then stop"),
   };
   written.clone().unwrap_or_else(|| String::from(built_in))
 }

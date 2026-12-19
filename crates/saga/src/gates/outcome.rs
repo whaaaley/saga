@@ -24,6 +24,15 @@ pub(crate) enum Unlocked {
   Recorded,
 }
 
+impl Unlocked {
+  pub(crate) fn applied(self) -> anyhow::Result<Receipt> {
+    match self {
+      Unlocked::Applied { receipt, .. } => Ok(receipt),
+      _ => Err(anyhow::Error::msg("the check's key opened no gate")),
+    }
+  }
+}
+
 pub(crate) struct Target {
   pub(crate) entry: String,
   pub(crate) inner: usize,
@@ -351,5 +360,15 @@ pub(crate) fn maintain() {
       }
       Err(problem) => warn::warn(format!("{:#}", problem)),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn only_an_applied_unlock_gives_its_receipt() {
+    assert_eq!(Unlocked::Recorded.applied().err().map(|error| error.to_string()).as_deref(), Some("the check's key opened no gate"));
   }
 }

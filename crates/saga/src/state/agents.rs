@@ -196,15 +196,6 @@ impl Log {
     log
   }
 
-  pub(crate) fn end_if_owned(&self, outcome: &str) {
-    let Some(record) = &self.record else { return };
-    let Some(_held) = record_lock(record) else { return };
-    let read = fs::read_to_string(record).unwrap_or_default();
-    if self.started.is_some_and(|started| field(&read, "started") == Some(started.to_string().as_str())) {
-      self.end(outcome);
-    }
-  }
-
   pub(crate) fn begin_part(name: &str, (k, who): (usize, &str), step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
     let agent = format!("reviewer {}", k);
     let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));

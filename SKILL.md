@@ -1,6 +1,6 @@
 ---
 name: saga
-description: "Runs a saga, an ordered list of steps each passed by a check, from the project's root: reading the active step with saga current, working toward its goal, passing it with saga advance, handing review gates to the reviewer with saga advance, and stopping only when held steps wait on the user. Use when working a saga or epic, running saga current, advance, resolve, status or init, or when a step is blocked."
+description: "Runs a saga, an ordered list of steps each passed by a check, from the project's root: reading the active step with saga current, working toward its goal, stopping so the saga go Stop hook checks it and hands review gates to the reviewer, answering failed checks with saga retry and rejected reviews with saga resolve, and stopping only when held steps wait on the user. Use when working a saga or epic, running saga current, go, retry, resolve, status or init, or when a step is blocked."
 ---
 
 Run every saga command yourself, never handing one to the user
@@ -13,7 +13,7 @@ Copy chapters and sagas from the saga-library repository into the project or `~/
 `init` writes only the reviewer into `.saga/config.toml`, copying no chapter, saga or script
 
 Set `hooks.review` in the `[saga]` table of the global `~/.config/saga/config.toml`, or of the project's `.saga/config.toml`, to `sh scripts/review`, copying `scripts/review` from the saga-library repository to `~/.config/saga/scripts/review` for the global file or to the project's own `scripts/review` for `.saga/config.toml`, and copying it again whenever saga-library's changes, before `saga start`
-The script keeps one session per saga and prints the reviewer's messages, which saga streams into the window's sidebar, so a reviewer command that prints nothing leaves the sidebar empty, and with `config_approval` on a later change to the config stops `saga advance` and `saga issues` until the user accepts it
+The script keeps one session per saga and prints the reviewer's messages, which saga streams into the window's sidebar, so a reviewer command that prints nothing leaves the sidebar empty, and with `config_approval` on a later change to the config stops `saga go` and `saga issues` until the user accepts it
 
 Add work as one labelled chapter naming it, then the library chapter carrying its method, as `saga add --after 4 '{ label = "Search", goal = "Write search into README.md as the contract", check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" } }'`, its review with `saga add --after 5 '{ goal = "Review the search contract with one reviewer, back and forth, until it comes back clean", check = { kind = "agent" } }'`, then `saga add --after 6 '{ saga = "tdd" }'`
 A library chapter's goals are generic, so a bare list of to-dos names the work but drops the failing tests and reviewer loops the include brings
@@ -30,19 +30,22 @@ A command saga runs itself passes only on real work, where a goal checked by the
 Write a reusable saga as `sagas/<name>.toml` holding `name` and one `[[step]]` table per step, each a `goal` and `check` or only `saga = "<name>"` to include a chapter from `chapters/`, write a reusable chapter the same way as `chapters/<name>.toml`, and start a one-off saga by its path
 `start` resolves a bare name to `sagas/<name>.toml` and an include to `chapters/<name>.toml`, looking in `~/.config/saga/` after the project, anything else as a path, so a one-off never joins the library
 
-Read the active step with `saga current`, work toward its goal, then run `saga advance`
-Only `advance` runs the check that passes a step, and the `next:` line says what to do after
+Read the active step with `saga current`, work toward its goal, then stop, letting the `saga go` Stop hook run its check
+Only a run checks a step, going on through every gate that passes and waking you only with a stop you answer, and the `next:` line says what to do after
 
 Follow each `next:` line exactly as printed, `--saga <name>` included
 It is written for the step's state, and the flag keeps the command from refusing when several sagas run
 
-Run `saga advance` on a review gate and wait for it to return, never running `saga unlock` yourself
+Stop on a review gate so the run hands it to the reviewer, never running `saga unlock` yourself
 The reviewer alone holds the gate's key, so an unlock from the agent it judges is refused and passes nothing
 
-Fix each open finding a rejected review prints, then mark it with `saga resolve <k>`, before running `saga advance` again
-Advance starts no review while a finding is open, and a resolve on an unfixed finding sends the same finding back next round
+Fix each open finding a rejected review prints, then mark it with `saga resolve <k>`, the last resolve going on into any fixes and the next review by itself
+A run starts no review while a finding is open, and a resolve on an unfixed finding sends the same finding back next round
 
-Work and advance each fix a rejected review prints, when the step holds `on_dirty`, until the `next:` line asks for review again
+Fix what a failed check printed, then run `saga retry`, which reruns that check and goes on from it
+A run never reruns a failed check by itself, so only a retry shows the fix holds
+
+Work each fix a rejected review prints, when the step holds `on_dirty`, until the run hands the step back to review
 The steps prove the fix before the reviewer sees it, and review refuses until the last one passes
 
 Let saga hold a step it cannot pass, a `user` step or one failed too often, and work on from the next step it prints
@@ -51,13 +54,13 @@ Held steps exist so a loop never waits on the user, and stopping to ask stalls e
 Ask for an approval the harness refused, such as a merge or push a step needs, through a saga user gate on that step, never in chat
 The user answers in the window, so a question in chat makes them answer twice outside it
 
-Skip a check gate blocked on the user's decision by running `saga advance` until saga holds it, and leave a review gate that needs the user to the reviewer, which escalates it with its own key
-The hold sets it aside for the user without anyone passing work that was not done, and advance on a review gate starts the review, whose rejections count toward the round cap, so only the reviewer holds one
+Skip a check gate blocked on the user's decision by running `saga retry` until saga holds it, and leave a review gate that needs the user to the reviewer, which escalates it with its own key
+The hold sets it aside for the user without anyone passing work that was not done, and a run on a review gate starts the review, whose rejections count toward the round cap, so only the reviewer holds one
 
-Install the hooks README.md's Claude Code hooks section gives into the settings the session loads before working a saga, the workspace form where the session starts above the project, and check `saga wait` is in that file's `Stop` hooks
-Without the `saga wait` hook nothing wakes the session when the user presses, so the saga stalls until the user writes in chat
+Install the hooks README.md's Claude Code hooks section gives into the settings the session loads before working a saga, the workspace form where the session starts above the project, and check `saga go --session` is in that file's `Stop` hooks
+Without the `saga go --session` hook nothing checks a step when you stop or wakes the session when the user presses, so the saga stalls until the user writes in chat
 
-End the turn once only the user's press is left, letting the `saga wait` Stop hook wake the session, never running `saga wait` or a polling loop yourself
+End the turn once only the user's press is left, letting the `saga go --session` Stop hook wake the session, never running `saga go --session` or a polling loop yourself
 The hook watches the window in the background, so a wait run by the agent blocks the user's messages until the press
 
 Run a project as one long-lived backbone saga grown with `saga add` as work comes up, pulling in fixed reusable sagas and chapters, such as a daily saga, as its entries

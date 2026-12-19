@@ -79,6 +79,10 @@ impl State {
     self.active.as_ref().map_or(0, |active| active.failures)
   }
 
+  pub(crate) fn failed(&self) -> Option<&String> {
+    self.active.as_ref().and_then(|active| active.failed.as_ref())
+  }
+
   pub(crate) fn rejected(&self) -> usize {
     self.active.as_ref().map_or(0, |active| active.rejected)
   }
@@ -118,6 +122,8 @@ pub(crate) struct Active {
   pub(crate) rejected: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) fixing: Option<usize>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) failed: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) findings: Vec<Finding>,
   #[serde(skip_serializing_if = "Option::is_none")]
