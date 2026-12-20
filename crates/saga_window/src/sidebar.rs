@@ -181,7 +181,7 @@ mod tests {
   fn chapters(status: &str, marks: &str) -> Vec<crate::parse::ChapterLine> {
     let shown = crate::parse::view(fixtures::exited(1, status), fixtures::exited(0, ""), fixtures::exited(1, marks));
     let crate::parse::View::Saga { status, .. } = shown else { panic!("{:?}", shown) };
-    status.chapters
+    status.chapters.clone()
   }
 
   const TWO_CHAPTERS: &str = "Saga\nchapter 1: First\n  passed  1. Plan\n  passed  2. Build\nchapter 2: Second\n  passed  3. Write\n  passed  4. Build\n  passed  5. Review\n  passed  6. Sign\n  active  7. Commit\n";

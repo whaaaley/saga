@@ -228,7 +228,7 @@ impl SagaWindow {
   }
 
   fn open_screen(&mut self, number: usize, place: usize, cx: &mut Context<Self>) {
-    let listed = self.shown_state().map(|state| state.screens).unwrap_or_default();
+    let listed = self.shown_state().map(|state| state.screens.clone()).unwrap_or_default();
     self.viewing = listed.into_iter().find(|(held, _)| *held == number).map(|(_, screens)| Viewer::new(screens, place));
     cx.notify();
   }
@@ -418,6 +418,7 @@ impl SagaWindow {
 
   fn glide_to_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else { return };
+    let status = status.clone();
     self.revealing = false;
     let Some(index) = go_to::first_held(&status.chapters) else { return self.place_list(false, window, cx) };
     self.reveal_step(status.chapters[index].number, window, cx);
@@ -450,6 +451,7 @@ impl SagaWindow {
 
   fn read_pill(&mut self, cx: &mut Context<Self>) {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else { return };
+    let status = status.clone();
     let lazy = self.lazy.borrow();
     let view = lazy.scroll.view();
     let height = f32::from(view.size.height);
@@ -801,9 +803,8 @@ impl SagaWindow {
     sidebar::past_steps(chapters, active).iter().filter_map(|step| kept.get(step).and_then(Option::as_ref)).collect()
   }
 
-  fn shown_state(&self) -> Option<Project> {
-    let tab = self.tabs.tabs.get(self.tabs.shown)?.clone();
-    self.states.get(&tab).cloned()
+  fn shown_state(&self) -> Option<&Project> {
+    self.states.get(self.tabs.tabs.get(self.tabs.shown)?)
   }
 
   fn arrow(&mut self, up: bool, arrow: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -859,6 +860,7 @@ impl SagaWindow {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else {
       return;
     };
+    let status = status.clone();
     let showing = self.launching.as_ref().filter(|_| self.opening.is_none()).and_then(|launching| Some((launching.show?, launching.placed)));
     let target = match (self.placing_item, showing) {
       (Some(item), _) => item,
@@ -1020,7 +1022,7 @@ impl SagaWindow {
 
   fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
     let shown = self.shown_state();
-    let event = match &shown {
+    let event = match shown {
       Some(Project { event: Some(event), .. }) => Some(event),
       _ => None,
     };
@@ -1284,7 +1286,7 @@ impl SagaWindow {
 
   fn body(&self, strip: &mut Option<AnyElement>, toasts: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
     let (view, failure) = match self.shown_state() {
-      Some(Project { view: Some(view), failure, .. }) => (view, failure),
+      Some(Project { view: Some(view), failure, .. }) => (view.clone(), failure.clone()),
       Some(_) => return div().flex_1().into_any_element(),
       None => (self.empty.clone(), None),
     };
@@ -1335,15 +1337,8 @@ impl SagaWindow {
     let begins = current.as_ref().is_some_and(|current| current.waiting);
     let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
     let mut lazy = self.lazy.borrow_mut();
-    let screens = self.shown_state().map(|state| state.screens.clone()).unwrap_or_default();
-    let mut listed = screens::with_screens(list_rows::list_rows(&status.chapters, &titled), &screens);
-    for row in &mut listed {
-      let list_rows::ListRow::Header(header) = row else { continue };
-      let first = status.chapters.iter().find(|chapter| chapter.group.as_ref().is_some_and(|(number, ..)| *number == header.number));
-      header.began = first.and_then(|chapter| chapter.began);
-      header.kind = status.kinds.iter().find(|(number, _)| *number == header.number).map(|(_, kind)| kind.clone());
-    }
-    lazy.sync(listed, begins);
+    let screens = self.shown_state().map_or(&[][..], |state| state.screens.as_slice());
+    let columns = lazy.sync_saga(&status, &titled, screens, begins, cx);
     let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
     let chaptered = lazy.rows.iter().any(|row| matches!(row, list_rows::ListRow::Header(_)));
     let selected = self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.selected.get(tab).copied());
@@ -1357,7 +1352,6 @@ impl SagaWindow {
         }
       });
     });
-    let columns = columns::list_columns(cx, &status.chapters);
     let shown_tab = self.tabs.tabs.get(self.tabs.shown);
     let pulses: HashMap<usize, gpui::Rgba> = self
       .pulses
@@ -1394,13 +1388,13 @@ impl SagaWindow {
     let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);
     let band = band::band_view(band, &self.band, columns, &key);
     if self.raw {
-      let output = self.shown_state().and_then(|shown| shown.agent).map(|agent| agent.run.printed).unwrap_or_default();
+      let output = self.shown_state().and_then(|shown| shown.agent.as_ref()).map_or("", |agent| agent.run.printed.as_str());
       let said = current.as_ref().map_or_else(|| String::from("complete"), |current| current.printed.clone());
       let following = raw_view::at_foot(f32::from(self.raw_scroll.offset().y), f32::from(self.raw_scroll.max_offset().y));
       if following {
         self.raw_scroll.scroll_to_bottom();
       }
-      let raw = raw_view::raw_view(&said, &output, &self.raw_scroll);
+      let raw = raw_view::raw_view(&said, output, &self.raw_scroll);
       let header = header::header(&status, complete, held, reason.is_some(), begins, signing, beside);
       return saga_view::saga_view(header, strip.take(), raw, div(), toasts.take());
     }
@@ -1440,7 +1434,7 @@ impl SagaWindow {
     let clicked: Clicked = Rc::new(move |_, shown, cx| entity.update(cx, |this, _| this.glide_to_latest(shown)));
     let latest = (state.agent.is_some() && !pane.log.at_latest()).then(|| pill::latest_pill(clicked));
     let input = SidebarInput {
-      run: state.agent.as_ref().map(|agent| &agent.run),
+      run: state.agent.as_ref().map(|agent| &*agent.run),
       failure: state.agent_failure.as_deref(),
       width,
       time,

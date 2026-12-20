@@ -1328,7 +1328,7 @@ mod tests {
       run: 7,
     };
     let reopened = View::Saga {
-      status: parse::parse_status(HOLDING_STATUS),
+      status: parse::parse_status(HOLDING_STATUS).into(),
       current: None,
       complete: false,
       held: false,

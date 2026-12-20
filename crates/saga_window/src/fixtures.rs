@@ -218,12 +218,12 @@ pub(crate) fn chapter(label: Label, steps: usize) -> ChapterLine {
 }
 
 pub(crate) fn held_view(chapters: Vec<ChapterLine>) -> View {
-  let status = Status {
+  let status = std::sync::Arc::new(Status {
     name: "release".into(),
     chapters,
     milestones: Vec::new(),
     kinds: Vec::new(),
-  };
+  });
   View::Saga {
     status,
     current: None,

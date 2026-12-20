@@ -1,12 +1,17 @@
+use crate::columns;
+use crate::columns::Columns;
 use crate::components::scroll::Scroll;
 use crate::components::scroll_fade::fade_height;
 use crate::parse;
-use crate::parse::{ChapterLine, Label, Step, StepLabel};
+use crate::parse::{ChapterLine, Label, Status, Step, StepLabel};
+use crate::screens::Screen;
 use crate::style::LINE;
 use crate::tabs::Row;
-use gpui::{AnyElement, App, List, ListAlignment, ListState, Window, list, px, rgb};
+use gpui::{AnyElement, App, List, ListAlignment, ListState, Pixels, Window, list, px, rgb};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum ListRow {
@@ -37,11 +42,39 @@ const OVERDRAW: f32 = 400.;
 
 const ROW_ESTIMATE: f32 = 36.;
 
+pub(crate) struct Estimate {
+  height: f32,
+  width: Pixels,
+}
+
+impl Estimate {
+  pub(crate) fn new(height: f32) -> Estimate {
+    Estimate { height, width: px(0.) }
+  }
+
+  pub(crate) fn keep(&mut self, state: &ListState, changed: bool) {
+    let width = state.viewport_bounds().size.width;
+    if changed || width != self.width {
+      self.width = width;
+      let _ = state.clone().with_uniform_item_height(px(self.height));
+    }
+  }
+}
+
 pub(crate) struct LazyList {
   pub(crate) from_top: bool,
   pub(crate) state: ListState,
   pub(crate) scroll: Scroll,
   pub(crate) rows: Rc<Vec<ListRow>>,
+  estimate: Estimate,
+  made: Option<Made>,
+}
+
+struct Made {
+  status: Arc<Status>,
+  titled: Vec<(usize, Option<String>)>,
+  screens: Vec<(usize, Vec<Screen>)>,
+  columns: Columns,
 }
 
 impl LazyList {
@@ -54,7 +87,28 @@ impl LazyList {
       state,
       scroll,
       rows: Rc::new(Vec::new()),
+      estimate: Estimate::new(ROW_ESTIMATE),
+      made: None,
     }
+  }
+
+  pub(crate) fn sync_saga(&mut self, status: &Arc<Status>, titled: &[(usize, Option<String>)], screens: &[(usize, Vec<Screen>)], from_top: bool, cx: &App) -> Columns {
+    let current = |made: &&Made| Arc::ptr_eq(&made.status, status) && made.titled == titled && made.screens == screens;
+    if let Some(made) = self.made.as_ref().filter(current)
+      && from_top == self.from_top
+    {
+      self.estimate.keep(&self.state, false);
+      return made.columns;
+    }
+    self.sync(crate::screens::with_screens(saga_rows(status, titled), screens), from_top);
+    let columns = columns::list_columns(cx, &status.chapters);
+    self.made = Some(Made {
+      status: status.clone(),
+      titled: titled.to_vec(),
+      screens: screens.to_vec(),
+      columns,
+    });
+    columns
   }
 
   pub(crate) fn sync(&mut self, rows: Vec<ListRow>, from_top: bool) {
@@ -63,11 +117,14 @@ impl LazyList {
       *self = LazyList::new(from_top);
     }
     let (range, count) = changed_range(&self.rows, &rows);
+    if range.is_empty() && count == 0 {
+      return self.estimate.keep(&self.state, false);
+    }
     self.state.splice(range, count);
     if rebuilt {
       self.state.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) });
     }
-    let _ = self.state.clone().with_uniform_item_height(px(ROW_ESTIMATE));
+    self.estimate.keep(&self.state, true);
     self.rows = Rc::new(rows);
   }
 }
@@ -77,7 +134,7 @@ fn need_rows(chapters: &[ChapterLine], needs: &[String]) -> Vec<Step> {
   let named = |need: &String| match need.strip_prefix("id:") {
     Some(id) => String::from(id),
     None => {
-      let heads = |chapter: &ChapterLine| chapter.group.as_ref().filter(|(number, _, _)| number.to_string() == *need).map(|(_, label, _)| label.clone());
+      let heads = |chapter: &ChapterLine| chapter.group.as_ref().filter(|(number, _, _)| need.parse() == Ok(*number)).map(|(_, label, _)| label.clone());
       let label = chapters.iter().find_map(heads);
       label.map_or_else(|| format!("chapter {}", need), |label| format!("chapter {}, {}", need, label))
     }
@@ -254,6 +311,18 @@ pub(crate) fn shown_at_rest(spot: RowSpot) -> bool {
   let RowSpot { top, size, view, scrolled, landing } = spot;
   let resting = top + scrolled - landing;
   resting >= fade_height(view) && resting + size <= view
+}
+
+pub(crate) fn saga_rows(status: &Status, titled: &[(usize, Option<String>)]) -> Vec<ListRow> {
+  let mut rows = list_rows(&status.chapters, titled);
+  let began: HashMap<usize, u64> = status.chapters.iter().filter_map(|chapter| Some((chapter.group.as_ref()?.0, chapter.began?))).collect();
+  let kinds: HashMap<usize, &(String, String)> = status.kinds.iter().map(|(number, kind)| (*number, kind)).collect();
+  for row in &mut rows {
+    let ListRow::Header(header) = row else { continue };
+    header.began = began.get(&header.number).copied();
+    header.kind = kinds.get(&header.number).map(|kind| (*kind).clone());
+  }
+  rows
 }
 
 pub(crate) fn changed_range<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>, usize) {
@@ -739,6 +808,57 @@ pub(crate) mod tests {
     let overflow = lazy.scroll.overflow();
 
     assert_eq!(overflow, 200. * ROW_ESTIMATE - 100.);
+  }
+
+  #[gpui::test]
+  fn a_list_made_wider_still_counts_each_row_not_laid_out_at_its_estimate(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext, Context, IntoElement, Render, Styled, div, point, px, size};
+    let cx = cx.add_empty_window();
+    let status = Arc::new(Status {
+      name: String::from("Release"),
+      chapters: (1..=200).map(|number| chapter(number, Label::Locked, 0)).collect(),
+      milestones: Vec::new(),
+      kinds: Vec::new(),
+    });
+    let mut lazy = LazyList::new(true);
+    struct Shown(ListState, Rc<Vec<ListRow>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        rows_list(&self.0, self.1.clone(), |_| div().h(px(ROW_ESTIMATE)).into_any_element()).size_full()
+      }
+    }
+    for width in [100., 100., 300., 300.] {
+      cx.update(|_, cx| lazy.sync_saga(&status, &[], &[], true, cx));
+      let view = (lazy.state.clone(), lazy.rows.clone());
+      cx.draw(point(px(0.), px(0.)), size(px(width), px(100.)), move |_, cx| cx.new(|_| Shown(view.0, view.1)).into_any_element());
+    }
+
+    assert_eq!(lazy.scroll.overflow(), 200. * ROW_ESTIMATE - 100.);
+  }
+
+  #[gpui::test]
+  fn a_saga_s_rows_are_made_again_only_when_it_or_its_buttons_change(cx: &mut gpui::TestAppContext) {
+    let held = |goal: &str| {
+      let mut line = chapter(1, Label::Held, 0);
+      line.goal = String::from(goal);
+      Arc::new(Status {
+        name: String::from("Release"),
+        chapters: vec![line],
+        milestones: Vec::new(),
+        kinds: Vec::new(),
+      })
+    };
+    let (first, second) = (held("Sign off"), held("Sign off again"));
+    let mut lazy = LazyList::new(true);
+    let mut rows = |status: &Arc<Status>, titled: &[(usize, Option<String>)]| {
+      cx.update(|cx| lazy.sync_saga(status, titled, &[], true, cx));
+      lazy.rows.clone()
+    };
+    let (made, kept, pressed, read) = (rows(&first, &[]), rows(&first, &[]), rows(&first, &[(1, None)]), rows(&second, &[(1, None)]));
+
+    assert!(Rc::ptr_eq(&made, &kept));
+    assert_eq!((made.len(), pressed.len()), (1, 2));
+    assert_eq!(read[..], list_rows(&second.chapters, &[(1, None)])[..]);
   }
 
   #[gpui::test]

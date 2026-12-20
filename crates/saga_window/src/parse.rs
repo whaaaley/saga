@@ -1,6 +1,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Label {
@@ -105,7 +106,7 @@ pub(crate) enum View {
   NotFound,
   NoSaga,
   Refused(String),
-  Saga { status: Status, current: Option<Box<Current>>, complete: bool, held: bool },
+  Saga { status: Arc<Status>, current: Option<Box<Current>>, complete: bool, held: bool },
 }
 
 pub(crate) fn candidates(executable: &Path) -> Vec<PathBuf> {
@@ -185,7 +186,7 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
     .collect();
   let waiting = current.as_ref().is_some_and(|current| current.waiting);
   View::Saga {
-    status: Status { chapters, ..parsed },
+    status: Arc::new(Status { chapters, ..parsed }),
     current,
     complete: code == 0,
     held: code == 3 && !waiting,
@@ -210,7 +211,7 @@ pub(crate) fn with_tokens(view: View, tokens: Run) -> View {
   let View::Saga { mut status, current, complete, held } = view else { return view };
   if let Ok((_, text)) = output(tokens) {
     let counted = parse_tokens(&text);
-    for chapter in &mut status.chapters {
+    for chapter in &mut Arc::make_mut(&mut status).chapters {
       let mut rounds: Vec<(usize, (u64, u64))> = counted.iter().filter(|(number, ..)| *number == chapter.number).map(|(_, round, counts)| (*round, *counts)).collect();
       rounds.sort_by_key(|(round, _)| *round);
       chapter.tokens = rounds;
@@ -371,7 +372,7 @@ pub(crate) fn need_state(chapters: &[ChapterLine], need: &str) -> Label {
   let steps = match need.strip_prefix("id:") {
     Some(_) => &chapters[..first],
     None => {
-      let start = chapters.iter().position(|chapter| chapter.group.as_ref().is_some_and(|(number, _, _)| number.to_string() == need)).unwrap_or(chapters.len());
+      let start = chapters.iter().position(|chapter| chapter.group.as_ref().is_some_and(|(number, _, _)| need.parse() == Ok(*number))).unwrap_or(chapters.len());
       let end = chapters[start..].iter().skip(1).position(|chapter| chapter.group.is_some()).map_or(chapters.len(), |after| start + 1 + after);
       &chapters[start..end]
     }

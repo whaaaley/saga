@@ -11,11 +11,15 @@ use crate::components::scroll_fade::scroll_fade;
 use crate::components::section_heading;
 use crate::components::shine;
 use crate::list_rows;
+use crate::list_rows::Estimate;
 use crate::parse;
 use crate::style::{AMBER, BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
 use gpui::{AnyElement, FontFeatures, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 const ROUND_FOOT: f32 = 8.;
 
@@ -61,11 +65,15 @@ fn colored_line(color: u32, line: String) -> AnyElement {
   div().whitespace_normal().text_color(rgb(color)).child(line).into_any_element()
 }
 
+fn is_check(round: &Round) -> bool {
+  round.agent.as_deref().is_some_and(|agent| agent.split(' ').next() == Some("check"))
+}
+
 fn round_title(round: &Round) -> String {
-  match round.agent.as_deref() {
-    Some("check") => String::from("CHECK"),
-    _ => format!("ROUND {}", round.number),
+  if is_check(round) {
+    return String::from("CHECK");
   }
+  format!("ROUND {}", round.number)
 }
 
 fn round_row(round: &Round, spaced: bool, past: bool) -> AnyElement {
@@ -200,7 +208,7 @@ fn round_view(round: Round, into: &mut Log, project: &Path) {
   for item in &round.items {
     match item {
       Item::Agent(line) => text.push(line.clone()),
-      Item::Commands(commands) if round.agent.as_deref() == Some("check") => {
+      Item::Commands(commands) if is_check(&round) => {
         agent_text(std::mem::take(&mut text), into, project);
         for command in commands {
           let (run, printed) = command.lines.split_at(command.lines.len().min(1));
@@ -235,13 +243,52 @@ pub(crate) fn entries(lines: &[String], project: &Path) -> Vec<Entry> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Prepared {
-  pub(crate) run: AgentRun,
-  pub(crate) entries: std::sync::Arc<Vec<Entry>>,
+  pub(crate) run: Arc<AgentRun>,
+  pub(crate) entries: Arc<Part>,
+}
+
+const FREED_IN_PLACE: usize = 1_000;
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Part {
+  pub(crate) entries: Vec<Entry>,
+  marks: Vec<u64>,
+}
+
+fn mark(entry: &Entry) -> u64 {
+  let mut hasher = DefaultHasher::new();
+  match entry {
+    Entry::Text { line, top, bottom, past } => (line, top, bottom, past).hash(&mut hasher),
+    entry => format!("{:?}", entry).hash(&mut hasher),
+  }
+  hasher.finish()
+}
+
+impl Part {
+  fn new(entries: Vec<Entry>) -> Part {
+    Part {
+      marks: entries.iter().map(mark).collect(),
+      entries,
+    }
+  }
+}
+
+impl Drop for Part {
+  fn drop(&mut self) {
+    let entries = std::mem::take(&mut self.entries);
+    if entries.len() > FREED_IN_PLACE {
+      std::thread::spawn(move || drop(entries));
+    }
+  }
 }
 
 impl Prepared {
   fn new(run: AgentRun, entries: Vec<Entry>) -> Prepared {
-    Prepared { run, entries: std::sync::Arc::new(entries) }
+    let run = AgentRun { lines: Vec::new(), ..run };
+    Prepared {
+      run: Arc::new(run),
+      entries: Arc::new(Part::new(entries)),
+    }
   }
 }
 
@@ -276,34 +323,83 @@ fn run_entries(run: &AgentRun, project: &Path) -> Vec<Entry> {
     .collect()
 }
 
-fn stacked(past: &[&Prepared]) -> Vec<Entry> {
-  let mut found: Vec<Entry> = Vec::new();
-  for run in past {
-    let under = !found.is_empty();
-    found.extend(run.entries.iter().cloned().map(|entry| match entry {
-      Entry::Round(round, spaced, past) => Entry::Round(round, spaced || under, past),
-      entry => entry,
-    }));
+fn following(entry: &Entry) -> Option<Entry> {
+  match entry {
+    Entry::Round(round, false, past) => Some(Entry::Round(round.clone(), true, *past)),
+    _ => None,
   }
-  found
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Stack {
+  parts: Vec<Arc<Part>>,
+}
+
+impl Stack {
+  fn new(past: &[&Prepared], live: Option<&Prepared>) -> Stack {
+    let parts = past.iter().copied().chain(live).map(|run| run.entries.clone()).filter(|part| !part.entries.is_empty());
+    Stack { parts: parts.collect() }
+  }
+
+  fn len(&self) -> usize {
+    self.parts.iter().map(|part| part.entries.len()).sum()
+  }
+
+  fn same(&self, other: &Stack) -> bool {
+    self.parts.len() == other.parts.len() && self.parts.iter().zip(&other.parts).all(|(was, now)| Arc::ptr_eq(was, now))
+  }
+
+  fn draw(&self, index: usize, draw: impl Fn(&Entry) -> AnyElement) -> AnyElement {
+    let mut at = index;
+    for (place, part) in self.parts.iter().enumerate() {
+      if let Some(entry) = part.entries.get(at) {
+        let followed = if place > 0 { following(entry) } else { None };
+        return draw(followed.as_ref().unwrap_or(entry));
+      }
+      at -= part.entries.len();
+    }
+    div().into_any_element()
+  }
+
+  fn changed(&self, now: &Stack) -> (Range<usize>, usize) {
+    let shared = |(was, now): &(&Arc<Part>, &Arc<Part>)| Arc::ptr_eq(was, now);
+    let head = self.parts.iter().zip(&now.parts).take_while(shared).count();
+    let shorter = self.parts.len().min(now.parts.len()) - head;
+    let tail = self.parts.iter().rev().zip(now.parts.iter().rev()).take(shorter).take_while(shared).count();
+    let above: usize = self.parts[..head].iter().map(|part| part.entries.len()).sum();
+    let (old, new) = (&self.parts[head..self.parts.len() - tail], &now.parts[head..now.parts.len() - tail]);
+    let (range, count) = match (old, new) {
+      ([old], [new]) => list_rows::changed_range(&old.marks, &new.marks),
+      _ => (0..old.iter().map(|part| part.entries.len()).sum(), new.iter().map(|part| part.entries.len()).sum()),
+    };
+    (above + range.start..above + range.end, count)
+  }
+
+  #[cfg(test)]
+  fn entries(&self) -> Vec<Entry> {
+    let placed = self.parts.iter().enumerate();
+    placed
+      .flat_map(|(place, part)| part.entries.iter().map(move |entry| following(entry).filter(|_| place > 0).unwrap_or_else(|| entry.clone())))
+      .collect()
+  }
 }
 
 #[cfg(test)]
 pub(crate) fn past_entries(past: &[AgentRun], project: &Path) -> Vec<Entry> {
   let prepared: Vec<Prepared> = past.iter().map(|run| Prepared::new(run.clone(), run_entries(run, project))).collect();
-  stacked(&prepared.iter().collect::<Vec<_>>())
+  Stack::new(&prepared.iter().collect::<Vec<_>>(), None).entries()
 }
 
-pub(crate) fn draw_at(entry: &Entry, index: usize, scroll: &gpui::ScrollHandle) -> AnyElement {
-  let drawn = match entry.clone() {
-    Entry::Round(round, spaced, past) => round_row(&round, spaced, past),
-    Entry::Commands(commands) => commands_band(&commands),
-    Entry::Diff(rows) => diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE, &format!("diff-{index}"), scroll),
-    Entry::Result(round) => result(&round, round.result.clone()),
+pub(crate) fn draw(entry: &Entry) -> AnyElement {
+  let drawn = match entry {
+    Entry::Round(round, spaced, past) => round_row(round, *spaced, *past),
+    Entry::Commands(commands) => commands_band(commands),
+    Entry::Diff(rows) => diff_block::diff_block(rows, EDGE, MONO_SIZE * MONO_ADVANCE),
+    Entry::Result(round) => result(round, round.result.clone()),
     Entry::Text { line, top, bottom, past } => {
-      let shown = div().px(px(EDGE)).child(colored_line(prose_color(&line, past), line));
-      let padded = if top { div().pt_2() } else { div() };
-      let padded = if bottom { padded.pb_2() } else { padded };
+      let shown = div().px(px(EDGE)).child(colored_line(prose_color(line, *past), line.clone()));
+      let padded = if *top { div().pt_2() } else { div() };
+      let padded = if *bottom { padded.pb_2() } else { padded };
       padded.child(shown).into_any_element()
     }
   };
@@ -327,12 +423,9 @@ pub(crate) fn kept_diff_scrolls(old: &[Entry], new: &[Entry], scrolls: &mut std:
 pub(crate) struct SidebarLog {
   state: ListState,
   pub(crate) scroll: Scroll,
-  lines: Vec<String>,
   following: bool,
-  past: Vec<usize>,
-  pub(crate) entries: Rc<Vec<Entry>>,
-  diff_scrolls: Rc<std::cell::RefCell<std::collections::HashMap<usize, gpui::ScrollHandle>>>,
-  live_run: Option<(usize, u64)>,
+  estimate: Estimate,
+  entries: Rc<Stack>,
 }
 
 impl SidebarLog {
@@ -341,12 +434,9 @@ impl SidebarLog {
     SidebarLog {
       scroll: Scroll::over_list(state.clone(), rgb(LINE)),
       state,
-      lines: Vec::new(),
       following: true,
-      past: Vec::new(),
-      entries: Rc::new(Vec::new()),
-      diff_scrolls: Rc::default(),
-      live_run: None,
+      estimate: Estimate::new(ENTRY_ESTIMATE),
+      entries: Rc::default(),
     }
   }
 
@@ -358,35 +448,24 @@ impl SidebarLog {
 
   pub(crate) fn sync(&mut self, past: &[&Prepared], live: Option<&Prepared>) {
     self.settle();
-    let steps: Vec<usize> = past.iter().map(|run| run.run.step).collect();
-    let lines = live.map_or(&[][..], |run| run.run.lines.as_slice());
-    let live_run = live.map(|run| (run.run.step, run.run.started));
-    if live_run != self.live_run {
-      self.diff_scrolls.borrow_mut().clear();
-      self.live_run = live_run;
+    let entries = Stack::new(past, live);
+    if entries.same(&self.entries) {
+      return self.estimate.keep(&self.state, false);
     }
-    if lines == self.lines.as_slice() && steps == self.past {
-      return;
+    let (range, count) = self.entries.changed(&entries);
+    if range.is_empty() && count == 0 {
+      self.entries = Rc::new(entries);
+      return self.estimate.keep(&self.state, false);
     }
-    let top = (self.following && !self.entries.is_empty()).then(|| {
+    let top = (self.following && self.entries.len() > 0).then(|| {
       self.scroll.hold(self.scroll.scrolled().min(self.scroll.overflow()) - 0.5);
       self.state.logical_scroll_top()
     });
-    let mut entries = stacked(past);
-    let mut live = live.map_or_else(Vec::new, |run| run.entries.as_ref().clone());
-    if let Some(Entry::Round(_, spaced, _)) = live.first_mut() {
-      *spaced |= !entries.is_empty();
-    }
-    entries.extend(live);
-    kept_diff_scrolls(&self.entries, &entries, &mut self.diff_scrolls.borrow_mut());
-    let (range, count) = list_rows::changed_range(&self.entries, &entries);
     self.state.splice(range, count);
     if let Some(top) = top {
       self.state.scroll_to(top);
     }
-    let _ = self.state.clone().with_uniform_item_height(px(ENTRY_ESTIMATE));
-    self.lines = lines.to_vec();
-    self.past = steps;
+    self.estimate.keep(&self.state, true);
     self.entries = Rc::new(entries);
   }
 
@@ -422,7 +501,7 @@ impl SidebarLog {
 
 pub(crate) fn log_list(log: &SidebarLog, fade: f32, draw: impl Fn(usize, &Entry) -> AnyElement + 'static) -> AnyElement {
   let entries = log.entries.clone();
-  let shown = gpui::list(log.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| draw(index, &entries[index]));
+  let shown = gpui::list(log.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| entries.draw(index, &draw));
   scroll_fade(log.scroll.list_area(shown.size_full()).size_full(), log.scroll.scrolled(), rgb(PANEL), fade).size_full().into_any_element()
 }
 
@@ -563,7 +642,7 @@ mod tests {
 
     log.sync(&[&earlier(past)], Some(&live(&lines)));
 
-    let spaced: Vec<bool> = log.entries.iter().filter_map(|entry| if let Entry::Round(_, spaced, _) = entry { Some(*spaced) } else { None }).collect();
+    let spaced: Vec<bool> = log.entries.entries().iter().filter_map(|entry| if let Entry::Round(_, spaced, _) = entry { Some(*spaced) } else { None }).collect();
     assert_eq!(spaced, vec![false, true]);
   }
 
@@ -682,6 +761,7 @@ mod tests {
   fn a_round_is_titled_in_capitals_as_a_chapter_is() {
     assert_eq!(round_title(&round(2, Some("reviewer"))), "ROUND 2");
     assert_eq!(round_title(&round(3, Some("check"))), "CHECK");
+    assert_eq!(round_title(&round(8, Some("check round 8"))), "CHECK");
   }
 
   #[test]
@@ -707,18 +787,63 @@ mod tests {
     let mut more = lines.clone();
     more.push(String::from("then more"));
     let mut log = SidebarLog::new();
-    log.sync(&[], Some(&live(&lines)));
+    let shown = live(&lines);
+    log.sync(&[], Some(&shown));
     let first = log.entries.clone();
 
-    log.sync(&[], Some(&live(&lines)));
+    log.sync(&[], Some(&shown));
     let same = log.entries.clone();
-    log.sync(&[], Some(&live(&more)));
-    let changed = log.entries.clone();
     log.sync(&[], Some(&live(&more)));
 
     assert!(Rc::ptr_eq(&first, &same));
-    assert_eq!(*changed, entries(&more, Path::new("")));
-    assert!(Rc::ptr_eq(&changed, &log.entries));
+    assert_eq!(log.entries.entries(), entries(&more, Path::new("")));
+  }
+
+  #[test]
+  fn each_line_a_numbered_check_prints_is_a_row_of_its_own() {
+    let lines = ["run: started 1 check round 8", "tool: scripts/check test", "tool+ one ... ok", "tool+ two ... ok"].map(String::from);
+
+    let found = entries(&lines, Path::new(""));
+
+    assert!(matches!(&found[..], [Entry::Round(..), Entry::Commands(_), Entry::Text { .. }, Entry::Text { .. }]), "{:?}", found);
+  }
+
+  #[test]
+  fn a_log_read_again_with_the_same_lines_keeps_its_rows() {
+    let mut log = SidebarLog::new();
+    log.sync(&[], Some(&live(&numbered(5))));
+    let again = live(&numbered(5));
+    log.sync(&[], Some(&again));
+
+    assert_eq!((log.state.item_count(), log.entries.entries()), (again.entries.entries.len(), again.entries.entries.clone()));
+    assert!(Arc::ptr_eq(&log.entries.parts[0], &again.entries));
+  }
+
+  #[test]
+  fn a_row_draws_the_entry_it_stands_for_in_whichever_run_holds_it() {
+    let (past, short) = (live(&numbered(3)), live(&numbered(2)));
+    let stack = Stack::new(&[&past], Some(&short));
+    let drawn = RefCell::new(Vec::new());
+    for index in 0..=stack.len() {
+      stack.draw(index, |entry| {
+        drawn.borrow_mut().push(entry.clone());
+        div().into_any_element()
+      });
+    }
+
+    assert_eq!(drawn.into_inner(), stack.entries());
+  }
+
+  #[test]
+  fn only_the_run_that_changed_is_compared_and_spliced() {
+    let lines = |count: usize| live(&numbered(count));
+    let (past, short, long) = (lines(3), lines(5), lines(7));
+    let stack = |runs: &[&Prepared]| Stack::new(runs, None);
+    let grown = stack(&[&past, &short]).changed(&stack(&[&past, &long]));
+    let read_again = stack(&[&past, &short]).changed(&stack(&[&past, &lines(5)]));
+    let joined = stack(&[&short]).changed(&stack(&[&past, &short]));
+
+    assert_eq!((grown, read_again, joined), ((13..14, 3), (14..14, 0), (0..0, 6)));
   }
 
   #[gpui::test]
@@ -1110,7 +1235,7 @@ mod tests {
   fn a_prepared_live_run_holds_the_entries_its_lines_draw() {
     let printed = "builder step 3: Build\nrunning 1\nrun: started 1 builder\nEdit src/a.rs\n@@ -1 +1 @@\n+let x = 2;\n";
 
-    let prepared = prepare(printed, false, Path::new("")).map(|run| (run.run.step, run.entries.as_ref().clone()));
+    let prepared = prepare(printed, false, Path::new("")).map(|run| (run.run.step, run.entries.entries.clone()));
     let expected = agent_output::parse(printed).map(|run| (run.step, entries(&run.lines, Path::new(""))));
 
     assert_eq!(prepared, expected);
@@ -1120,7 +1245,7 @@ mod tests {
   fn a_prepared_past_run_holds_the_faded_entries_it_draws_above_the_live_run() {
     let printed = "check step 4: Check\nended 1 2 check passed\nrun: started 1 check\nrun: ended 2 check passed\n";
 
-    let prepared = prepare(printed, true, Path::new("")).map(|run| run.entries.as_ref().clone());
+    let prepared = prepare(printed, true, Path::new("")).map(|run| run.entries.entries.clone());
     let expected = agent_output::parse(printed).map(|run| past_entries(&[run], Path::new("")));
 
     assert_eq!(prepared, expected);

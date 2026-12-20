@@ -1,8 +1,9 @@
 use crate::parse;
 use crate::parse::{Current, Run, Status, View};
+use std::sync::Arc;
 
 pub(super) struct Saga {
-  pub(super) status: Status,
+  pub(super) status: Arc<Status>,
   pub(super) current: Option<Current>,
   pub(super) complete: bool,
   pub(super) held: bool,

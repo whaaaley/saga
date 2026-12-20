@@ -180,8 +180,8 @@ fn rows_state(name: &'static str, status: &'static str, current: &'static str, a
   })
 }
 
-fn list_area(saga: &Saga, lazy: &LazyList, cx: &App) -> Div {
-  let mut drawing = drawn(&lazy.rows, columns::list_columns(cx, &saga.status.chapters));
+fn list_area(saga: &Saga, lazy: &LazyList, columns: Columns) -> Div {
+  let mut drawing = drawn(&lazy.rows, columns);
   for number in held_numbers(saga) {
     let held = SignOffButtons { row: Some(number), ..accepting(AMBER) };
     drawing.buttons.insert(number, held);
@@ -239,7 +239,7 @@ fn saga_views() -> Vec<State> {
       let begins = matches!(waiting, Some(Waiting::Begin)).then(begin_buttons);
       let header = saga_header(&saga, false, waiting.as_ref().and_then(signing), begins);
       let strip = requested.then(|| requests::requests_strip(vec![request_row("canon", "new rule: quote every value", ("Reject", "Accept"), false)], None));
-      let view = saga_view::saga_view(header, strip, list_area(&saga, &lazy, cx), band, None);
+      let view = saga_view::saga_view(header, strip, list_area(&saga, &lazy, columns::list_columns(cx, &saga.status.chapters)), band, None);
       div().size_full().flex().flex_col().child(view).child(status_line(Some((event, 240)), false)).into_any_element()
     })
   };
@@ -332,7 +332,7 @@ fn covered_saga_view() -> State {
   let scroll = Scroll::new(rgb(LINE));
   state("A toast over it, the active step below the view", COLUMN, Some(760.), move |_, cx| {
     let band = saga_band(&saga, &scroll, band_input(&saga), cx);
-    let area = list_area(&saga, &lazy, cx).child(pill::go_to_pill(String::from("Active step 6"), Toward::Down, Rc::new(|_, _, _| {})));
+    let area = list_area(&saga, &lazy, columns::list_columns(cx, &saga.status.chapters)).child(pill::go_to_pill(String::from("Active step 6"), Toward::Down, Rc::new(|_, _, _| {})));
     let nothing: toasts::Dismissed = Rc::new(|_, _, _| {});
     let toast = toasts::toast_stack(vec![toast_card(1, ToastKind::Waiting, "Step waiting for you", "saga: release", true)], TOAST_TOP, nothing.clone(), nothing);
     let view = saga_view::saga_view(saga_header(&saga, false, None, None), None, area, band, Some(toast));
@@ -502,7 +502,9 @@ fn lists() -> Vec<State> {
   let shown = |name, code, status, current, from_top| {
     let saga = samples::saga(code, status, current);
     let lazy = synced(&saga, from_top);
-    state(name, COLUMN, Some(480.), move |_, cx| div().size_full().flex().flex_col().child(list_area(&saga, &lazy, cx)).into_any_element())
+    state(name, COLUMN, Some(480.), move |_, cx| {
+      div().size_full().flex().flex_col().child(list_area(&saga, &lazy, columns::list_columns(cx, &saga.status.chapters))).into_any_element()
+    })
   };
   vec![
     shown("From the top", 1, samples::RUNNING, samples::RUNNING_CURRENT, true),
@@ -646,7 +648,7 @@ fn run_log(name: &'static str, printed: &'static str, past: Option<&'static str>
     let clicked = log.clone();
     let latest = (live.is_some() && !shown.at_latest()).then(|| pill::latest_pill(Rc::new(move |_, window, _| clicked.borrow().glide_to_latest(window))));
     let input = SidebarInput {
-      run: live.as_ref().map(|live| &live.run),
+      run: live.as_ref().map(|live| &*live.run),
       failure,
       width,
       time: live.as_ref().map(|live| agent_output::top_bar_time(&live.run, 94, &parse::ago(240))),
@@ -689,7 +691,7 @@ fn run_log_entries() -> Vec<State> {
   let shown = |name, printed, past, keep: fn(&Entry) -> bool| {
     let prepared = agent_sidebar::prepare(printed, past, Path::new(""));
     state(name, width, None, move |_, _| {
-      let entries = prepared.iter().flat_map(|prepared| prepared.entries.iter()).filter(|entry| keep(entry)).map(agent_sidebar::draw);
+      let entries = prepared.iter().flat_map(|prepared| prepared.entries.entries.iter()).filter(|entry| keep(entry)).map(agent_sidebar::draw);
       div().bg(rgb(PANEL)).flex().flex_col().children(entries).into_any_element()
     })
   };
