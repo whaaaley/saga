@@ -174,7 +174,7 @@ fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, chained: bo
   let (id, launched, _, held) = outcome::issue(name, saga, state, gate, target, &working.check, None)?;
   let commanded = matches!(working.check, Check::Command { .. } | Check::Build { .. });
   let log = match prepared {
-    None if commanded => Log::begin(name, "check", number, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round)), chained),
+    None if commanded => Log::begin(name, crate::state::agents::Head::of("check"), number, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round)), chained),
     _ => Log::none(),
   };
   drop(guard);

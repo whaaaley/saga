@@ -158,6 +158,8 @@ fn reviewed(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Re
         inner: kept.inner().unwrap_or_default(),
         round: kept.rejected() + 1,
         findings: progress::split_findings(&text),
+        reviewers: kept.active.as_ref().map(|active| active.issued.clone()).unwrap_or_default(),
+        fixes: Vec::new(),
       };
       kept.kept.push(round);
       (held(saga, kept, &text, 0), line, vec![rejected_event, held_event], 0, 0)
@@ -170,6 +172,8 @@ fn reviewed(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Re
         active.failures += 1;
         active.rejected += 1;
         active.fixing = if entering { Some(0) } else { None };
+        active.round_reviewers = active.issued.clone();
+        active.fixes = if entering { chapter.steps.iter().map(|fix| fix.goal.clone()).collect() } else { Vec::new() };
       }
       (rejected, format!("not yet: {}", text), vec![rejected_event], 0, 1)
     }
@@ -323,4 +327,8 @@ fn retried(saga: &Saga, state: State, entry: &str, inner: usize, answer: Answer)
 fn passed_held(saga: &Saga, state: State, place: usize) -> Moved {
   let (state, line, events, code, failed, _) = passing::pass_held(saga, state, place);
   (state, line, events, code, failed)
+}
+
+pub(crate) fn with_issued(state: State, reviewers: Vec<String>) -> State {
+  progress::with_issued(state, reviewers)
 }

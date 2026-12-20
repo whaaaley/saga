@@ -140,6 +140,22 @@ pub(crate) struct Log {
   printed: Arc<std::sync::atomic::AtomicUsize>,
 }
 
+pub(crate) struct Head<'a> {
+  pub(crate) agent: &'a str,
+  pub(crate) model: Option<&'a str>,
+}
+
+impl Head<'_> {
+  pub(crate) fn of(agent: &str) -> Head<'_> {
+    Head { agent, model: None }
+  }
+
+  fn line(&self, round: usize) -> String {
+    let model = self.model.map_or_else(String::new, |model| format!(" model {}", model));
+    format!("{} round {}{}", self.agent, round, model)
+  }
+}
+
 #[derive(Clone)]
 struct Part {
   name: String,
@@ -155,7 +171,8 @@ fn part_path(name: &str, k: usize) -> PathBuf {
 }
 
 impl Log {
-  pub(crate) fn begin(name: &str, agent: &str, step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>, chained: bool) -> Log {
+  pub(crate) fn begin(name: &str, head: Head, step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>, chained: bool) -> Log {
+    let agent = head.agent.split(' ').next().unwrap_or(head.agent);
     let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
     let written = place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner));
@@ -174,7 +191,7 @@ impl Log {
         fs::File::create(log_path(name))?
       };
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
-      writeln!(file, "run: started {} {}", started, agent.split(' ').next().unwrap_or(agent))?;
+      writeln!(file, "run: started {} {}", started, head.line(round))?;
       let placed = written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
       let heading = format!("head {} step {}: {}\n", agent, step, goal);
       fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}", std::process::id(), started, placed, heading))?;
@@ -192,11 +209,11 @@ impl Log {
     log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
     log.counted = place.map(|place| (String::from(name), place, round));
     log.started = Some(started);
-    log.scored = Arc::new(Mutex::new(Some((String::from(agent.split(' ').next().unwrap_or(agent)), step))));
+    log.scored = Arc::new(Mutex::new(Some((String::from(agent), step))));
     log
   }
 
-  pub(crate) fn begin_part(name: &str, (k, who): (usize, &str), step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
+  pub(crate) fn begin_part(name: &str, (k, who, model): (usize, &str, Option<&str>), step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
     let agent = format!("reviewer {}", k);
     let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
@@ -204,7 +221,8 @@ impl Log {
     let opened = fs::create_dir_all(FOLDER).and_then(|()| {
       let mut file = fs::File::create(part_path(name, k))?;
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
-      writeln!(file, "run: started {} reviewer {} {}", started, k, who)?;
+      let named = format!("reviewer {} {}", k, who);
+      writeln!(file, "run: started {} {}", started, Head { agent: &named, model }.line(round))?;
       Ok(file)
     });
     let file = match opened {

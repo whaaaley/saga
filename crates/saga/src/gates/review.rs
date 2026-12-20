@@ -66,13 +66,14 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     true => reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?,
     false => vec![token],
   };
-  let placed = |k: usize| listed.then_some((k, reviewer_name(&written[k])));
-  let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, placed(k), number, &goal, &ids[k], counted.clone())).collect();
+  let named = |k: usize| written.get(k).map_or("", String::as_str);
+  let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, listed.then_some(k), named(k), number, &goal, &ids[k], counted.clone())).collect();
   let lease = take_driver_lease(&name)?;
   let mut launches = Vec::new();
   for k in 0..reviewers.len() {
     launches.push(launch(&reviewers[k], &sessions[k], &tokens[k], &logs[k], &output_path(&name, if listed { k } else { 0 })?)?);
   }
+  let state = machine::with_issued(state, (0..reviewers.len()).map(|k| reviewer_label(named(k))).collect());
   let state = store::with_checkpoint(&name, state)?;
   let attempt_number = state.attempts + 1;
   let attempt_hash = keys::hash_key(&id);
@@ -118,7 +119,7 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     attempt_hash: attempt_hash.clone(),
     id: ids[k].clone(),
     reviewer: &reviewers[k],
-    who: reviewer_name(&written[k]),
+    who: named(k),
     session: sessions[k].clone(),
     brief: brief(saga, number, &ids[k], &settled),
     number,
@@ -173,14 +174,53 @@ struct Reviewing<'a> {
   started: u64,
 }
 
-fn reviewer_name(command: &str) -> &str {
-  command.split_whitespace().last().unwrap_or(command)
+pub(crate) fn reviewer_named(command: &str) -> (String, Option<String>) {
+  let owned = shell_words(command);
+  let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+  let after = |flag: &str| words.iter().position(|word| *word == flag).and_then(|at| words.get(at + 1)).map(|word| String::from(*word));
+  let script = words.iter().find(|word| !matches!(**word, "sh" | "bash" | "python3" | "python" | "env")).copied().unwrap_or(command);
+  let file = Path::new(script).file_name().map_or_else(|| String::from(script), |name| name.to_string_lossy().into_owned());
+  (after("--agent").unwrap_or(file), after("--model"))
 }
 
-fn run_log(name: &str, k: Option<(usize, &str)>, number: usize, goal: &str, id: &str, counted: Option<(String, usize, usize)>) -> Log {
+fn shell_words(command: &str) -> Vec<String> {
+  let mut words = Vec::new();
+  let mut word: Option<String> = None;
+  let mut quote: Option<char> = None;
+  let mut chars = command.chars();
+  while let Some(c) = chars.next() {
+    match (quote, c) {
+      (Some(open), c) if c == open => quote = None,
+      (Some('"'), '\\') => word.get_or_insert_default().extend(chars.next()),
+      (Some(_), c) => word.get_or_insert_default().push(c),
+      (None, '\'' | '"') => {
+        quote = Some(c);
+        word.get_or_insert_default();
+      }
+      (None, '\\') => word.get_or_insert_default().extend(chars.next()),
+      (None, c) if c.is_whitespace() => words.extend(word.take()),
+      (None, c) => word.get_or_insert_default().push(c),
+    }
+  }
+  words.extend(word);
+  words
+}
+
+pub(crate) fn reviewer_label(command: &str) -> String {
+  match reviewer_named(command) {
+    (name, Some(model)) => format!("{} ({})", name, model),
+    (name, None) => name,
+  }
+}
+
+fn run_log(name: &str, k: Option<usize>, command: &str, number: usize, goal: &str, id: &str, counted: Option<(String, usize, usize)>) -> Log {
+  let (who, model) = reviewer_named(command);
   match k {
-    Some((k, who)) => Log::begin_part(name, (k + 1, who), number, goal, Some(id), counted),
-    None => Log::begin(name, "reviewer", number, goal, Some(id), counted, false),
+    Some(k) => Log::begin_part(name, (k + 1, &who, model.as_deref()), number, goal, Some(id), counted),
+    None => {
+      let named = format!("reviewer {}", who);
+      Log::begin(name, crate::state::agents::Head { agent: &named, model: model.as_deref() }, number, goal, Some(id), counted, false)
+    }
   }
 }
 
@@ -227,7 +267,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
         answered = false;
         crate::gates::spawn::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
         log.end("no verdict");
-        log = run_log(job.name, job.ballot.map(|k| (k, job.who)), job.number, job.goal, &job.id, job.counted.clone());
+        log = run_log(job.name, job.ballot, job.who, job.number, job.goal, &job.id, job.counted.clone());
         let token = keys::fresh_id()?;
         (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &token, &log, &output_path(job.name, job.ballot.unwrap_or(0))?)?;
         let guard = store::lock()?;
@@ -1075,6 +1115,13 @@ fn unpinnable(command: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_quoted_script_path_names_its_reviewer_by_the_bare_file_name() {
+    assert_eq!(reviewer_named("sh '/state/scripts/review.sh' --model m"), (String::from("review.sh"), Some(String::from("m"))));
+    assert_eq!(reviewer_named("sh '/my state/it'\\''s/review.sh'").0, String::from("review.sh"));
+    assert_eq!(reviewer_named("sh \"/a b/c\\\"d.sh\" --model x\\ y"), (String::from("c\"d.sh"), Some(String::from("x y"))));
+  }
 
   #[test]
   fn a_lease_already_held_refuses_a_second_driver() {

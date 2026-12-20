@@ -54,6 +54,7 @@ pub(crate) enum StepLabel {
   Fixed,
   Declined,
   Round,
+  Stopped,
   Rejected,
   Failed,
   Asked,
@@ -193,7 +194,7 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
 }
 
 pub(crate) fn round_tokens(chapter: &ChapterLine, heading: &str) -> Option<(u64, u64)> {
-  let round: usize = heading.strip_prefix("round ")?.parse().ok()?;
+  let round: usize = heading.strip_prefix("round ")?.split(' ').next()?.parse().ok()?;
   chapter.tokens.iter().find(|(number, _)| *number == round).map(|(_, counts)| *counts)
 }
 
@@ -438,6 +439,7 @@ pub(crate) fn parse_step_line(line: &str) -> Option<Step> {
     "declined" => StepLabel::Declined,
     "rejected" => StepLabel::Rejected,
     "failed" => StepLabel::Failed,
+    "stopped" => StepLabel::Stopped,
     _ => return None,
   };
   Some(Step {
@@ -613,6 +615,14 @@ mod tests {
     let found = tabs::listed("one complete run 1\nplan in progress run 1\n");
 
     assert_eq!(found, vec![fixtures::listed_saga("one", true), fixtures::listed_saga("plan", false)]);
+  }
+
+  #[test]
+  fn a_kept_rounds_fix_lines_read_as_done_or_stopped() {
+    let chapters = parse_status("Saga\n  passed  1. Review it (2 rounds)\n    round 1 / codex\n    fixed   1. one\n    done    Fix it\n    stopped Prove it\n  active  2. Write it\n").chapters;
+
+    let found: Vec<(StepLabel, String)> = chapters[0].steps.iter().map(|step| (step.label.clone(), step.goal.clone())).collect();
+    assert_eq!(found[2..], [(StepLabel::Done, String::from("Fix it")), (StepLabel::Stopped, String::from("Prove it"))]);
   }
 
   #[test]

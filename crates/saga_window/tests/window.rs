@@ -882,3 +882,46 @@ fn a_later_reviewer_s_part_joins_the_round_its_first_reviewer_opened() {
 
   assert_eq!(rounds.iter().map(agent_output::joined).collect::<Vec<_>>(), vec![false, true]);
 }
+
+#[test]
+fn a_round_is_numbered_by_its_head_lines_round_field() {
+  let lines = ["run: started 1000 reviewer 1 codex round 3 model gpt-5.5", "run: ended 2000 rejected"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!(rounds[0].number, 3);
+}
+
+#[test]
+fn a_follow_up_stays_in_its_round_by_its_round_field() {
+  let lines = [
+    "run: started 1000 reviewer 1 codex round 2",
+    "run: ended 2000 no verdict",
+    "run: started 3000 reviewer 1 codex round 2",
+    "run: ended 4000 approved",
+    "run: started 5000 check text round 2",
+  ]
+  .map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert!(rounds.iter().all(|round| round.number == 2), "{:?}", rounds.iter().map(|round| round.number).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_reviewer_with_a_model_is_named_with_it() {
+  let lines = ["run: started 1000 reviewer 1 codex round 1 model gpt-5.5", "run: started 1000 reviewer 2 agy round 1"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!(rounds[0].names, vec![String::from("codex (gpt-5.5)"), String::from("agy")]);
+}
+
+#[test]
+fn a_lone_named_reviewer_heads_its_round_by_name_and_keeps_a_result_bar() {
+  let lines = ["run: started 1000 reviewer review round 1 model m", "Looks right.", "run: ended 2000 approved"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!((agent_output::heading_names(&rounds[0]), agent_output::result_label(&rounds[0])), (Some(String::from("review (m)")), String::from("Result")));
+}

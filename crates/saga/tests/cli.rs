@@ -4512,6 +4512,40 @@ check = { gate = "file_exists", path = "last.txt" }
     }
 
     #[test]
+    fn a_kept_round_lists_the_fixes_that_ran_in_answer_to_it() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      project.write("repro.txt", "");
+      project.write("fixed.txt", "");
+      project.advance(&[]);
+      project.write(".answer", "approve");
+      project.saga(&["resolve", "1"]);
+
+      let run = project.saga(&["status"]);
+
+      assert!(run.text.contains("    fixed   1. too vague\n    done    Reproduce it\n    done    Fix it\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_round_that_approved_lists_no_fixes() {
+      let project = Project::new();
+      start_gated(&project);
+      reject(&project, "too vague");
+      project.write("repro.txt", "");
+      project.write("fixed.txt", "");
+      project.advance(&[]);
+      project.write(".answer", "approve");
+      project.saga(&["resolve", "1"]);
+
+      let run = project.saga(&["status"]);
+
+      let after = run.text.split("\n    round 2").nth(1).unwrap_or_else(|| panic!("{}", run.text));
+      let block: Vec<&str> = after.lines().skip(1).take_while(|line| line.starts_with("    ")).collect();
+      assert!(block.is_empty(), "{}", run.text);
+    }
+
+    #[test]
     fn failed_steps_count_toward_hold_after_with_the_rejected_review() {
       let project = Project::new();
       start_gated(&project);
@@ -8025,7 +8059,7 @@ mod findings {
 
     let run = project.saga(&["status"]);
 
-    assert!(run.text.contains("  active  1. Review it (round 2)\n    round 1\n    fixed   1. one\n    open    2. two\n"), "{}", run.text);
+    assert!(run.text.contains("  active  1. Review it (round 2)\n    round 1 / review\n    fixed   1. one\n    open    2. two\n"), "{}", run.text);
   }
 
   #[test]
@@ -8060,7 +8094,11 @@ mod findings {
 
     let run = project.saga(&["status"]);
 
-    assert!(run.text.contains("  active  1. Review it (round 3)\n    round 1\n    fixed   1. one\n    round 2\n    open    1. three\n"), "{}", run.text);
+    assert!(
+      run.text.contains("  active  1. Review it (round 3)\n    round 1 / review\n    fixed   1. one\n    round 2 / review\n    open    1. three\n"),
+      "{}",
+      run.text
+    );
   }
 
   #[test]
@@ -8073,7 +8111,7 @@ mod findings {
 
     let run = project.saga(&["status"]);
 
-    assert!(run.text.contains("  passed  1. Review it (2 rounds)\n    round 1\n    fixed   1. one\n    fixed   2. two\n"), "{}", run.text);
+    assert!(run.text.contains("  passed  1. Review it (2 rounds)\n    round 1 / review\n    fixed   1. one\n    fixed   2. two\n"), "{}", run.text);
   }
 
   #[test]
@@ -8086,10 +8124,10 @@ mod findings {
     for round in 1..HOLD_AFTER - 1 {
       project.write(".answer", &format!("reject\n1. finding {}", round + 1));
       assert_eq!(project.saga(&["resolve", "1"]).code, 2);
-      expected.push(format!("    round {}\n    fixed   1. finding {}", round, round));
+      expected.push(format!("    round {} / review\n    fixed   1. finding {}", round, round));
     }
-    expected.push(format!("    round {}\n    fixed   1. finding {}", HOLD_AFTER - 1, HOLD_AFTER - 1));
-    expected.push(format!("    round {}\n    open    1. the last\n", HOLD_AFTER));
+    expected.push(format!("    round {} / review\n    fixed   1. finding {}", HOLD_AFTER - 1, HOLD_AFTER - 1));
+    expected.push(format!("    round {} / review\n    open    1. the last\n", HOLD_AFTER));
     project.write(".answer", "reject\n1. the last");
 
     let holding = project.saga(&["resolve", "1"]);
@@ -8123,7 +8161,7 @@ mod findings {
 
     assert!(reopened.text.starts_with("Wrapper: step 2 of 4"), "{}", reopened.text);
     let status = project.saga(&["status"]).text;
-    assert!(status.contains("    round 1\n    fixed   1. kept\n"), "{}", status);
+    assert!(status.contains("    round 1 / review\n    fixed   1. kept\n"), "{}", status);
     assert!(!status.contains("dropped"), "{}", status);
   }
 
@@ -8133,7 +8171,7 @@ mod findings {
     rejected(&project, "1. one");
     project.write(".answer", "approve");
     project.saga(&["resolve", "1"]);
-    assert!(project.saga(&["status"]).text.contains("    round 1\n"));
+    assert!(project.saga(&["status"]).text.contains("    round 1 / review\n"));
 
     project.saga(&["start", "--force", "plain"]);
 
@@ -8151,7 +8189,7 @@ mod findings {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("step 2 of 2"), "{}", run.text);
     let status = project.saga(&["status"]).text;
-    assert!(status.contains("  passed  1. Review it (2 rounds)\n    round 1\n    fixed   1. one\n"), "{}", status);
+    assert!(status.contains("  passed  1. Review it (2 rounds)\n    round 1 / review\n    fixed   1. one\n"), "{}", status);
   }
 
   #[test]
@@ -13922,7 +13960,7 @@ mod decline {
     assert_eq!(project.saga(&["resolve", "2"]).code, 2);
 
     let status = project.saga(&["status"]).text;
-    let kept = "    round 1\n    declined 1. src/a.rs:1: one: settled\n    fixed   2. src/b.rs:2: two\n";
+    let kept = "    round 1 / reviewer.sh\n    declined 1. src/a.rs:1: one: settled\n    fixed   2. src/b.rs:2: two\n";
     assert!(status.contains(kept), "{}", status);
   }
 
@@ -14554,7 +14592,7 @@ mod agent_log {
     let ended = lines.last().and_then(|line| line.strip_prefix("run: ended ")).unwrap_or_else(|| panic!("{}", log));
     let (at, outcome) = ended.split_once(' ').unwrap_or_else(|| panic!("{}", log));
     let (started, agent) = started.split_once(' ').unwrap_or_else(|| panic!("{}", log));
-    assert_eq!(agent, "reviewer", "{}", log);
+    assert_eq!(agent, "reviewer reviewer.sh round 1", "{}", log);
     assert!(started.parse::<u64>().unwrap() <= at.parse::<u64>().unwrap(), "{}", log);
     assert_eq!(outcome, "approved", "{}", log);
   }
@@ -16339,7 +16377,34 @@ mod several_reviewers {
     // Reviewers run at once, so each run's lines land in the order the runs end.
     let mut started: Vec<&str> = log.lines().filter(|line| line.starts_with("run: started ")).map(|line| line.splitn(4, ' ').nth(3).unwrap_or_default()).collect();
     started.sort_unstable();
-    assert_eq!(started, ["reviewer 1 scripts/r1", "reviewer 2 scripts/r2"], "{}", log);
+    assert_eq!(started, ["reviewer 1 r1 round 1", "reviewer 2 r2 round 1"], "{}", log);
+  }
+
+  const NAMED: &str = "{ \"saga\": { \"hooks\": { \"review\": [\"sh scripts/r1 --model m1\", \"sh scripts/r2 --agent agy\"] } } }";
+
+  #[test]
+  fn a_start_line_names_its_reviewer_by_agent_or_script_with_its_model_and_round() {
+    let project = Project::new();
+    reviewed(&project, NAMED);
+
+    project.advance(&[]);
+
+    let log = project.read(".saga/agents/reviewed.log");
+    let mut started: Vec<&str> = log.lines().filter(|line| line.starts_with("run: started ")).map(|line| line.splitn(4, ' ').nth(3).unwrap_or_default()).collect();
+    started.sort_unstable();
+    assert_eq!(started, ["reviewer 1 r1 round 1 model m1", "reviewer 2 agy round 1"], "{}", log);
+  }
+
+  #[test]
+  fn a_round_heading_names_its_reviewers_and_models() {
+    let project = Project::new();
+    reviewed(&project, NAMED);
+    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
+    project.advance(&[]);
+
+    let status = project.saga(&["status"]);
+
+    assert!(status.text.contains("    round 1 / r1 (m1), agy\n"), "{}", status.text);
   }
 
   #[test]

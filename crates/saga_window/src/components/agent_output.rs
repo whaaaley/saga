@@ -82,11 +82,23 @@ fn opened(number: usize, started: u64) -> Round {
 }
 
 fn reviewer_of(agent: &str) -> Option<(usize, String)> {
-  let mut words = agent.split(' ');
-  let (Some("reviewer"), Some(k)) = (words.next(), words.next()) else { return None };
-  let k: usize = k.parse().ok()?;
-  let name = words.next().map_or_else(|| format!("reviewer {k}"), String::from);
-  Some((k, name))
+  let mut words = agent.split(' ').peekable();
+  let (Some("reviewer"), Some(second)) = (words.next(), words.next()) else { return None };
+  let (k, name) = match second.parse::<usize>() {
+    Ok(k) => (k, words.next().filter(|word| *word != "round").map_or_else(|| format!("reviewer {k}"), String::from)),
+    Err(_) if second != "round" => (0, String::from(second)),
+    Err(_) => return None,
+  };
+  Some((k, field_after(agent, "model").map_or(name.clone(), |model| format!("{} ({})", name, model))))
+}
+
+fn field_after<'a>(agent: &'a str, key: &str) -> Option<&'a str> {
+  let words: Vec<&str> = agent.split(' ').collect();
+  words.windows(2).find(|pair| pair[0] == key).map(|pair| pair[1])
+}
+
+fn round_field(agent: Option<&str>) -> Option<usize> {
+  field_after(agent?, "round")?.parse().ok()
 }
 
 fn joins_round(rounds: &[Round], number: usize, k: usize) -> bool {
@@ -126,7 +138,7 @@ pub fn joined(round: &Round) -> bool {
 
 pub fn result_label(round: &Round) -> String {
   match &round.reviewer {
-    Some((_, name)) => name.clone(),
+    Some((k, name)) if *k > 0 => name.clone(),
     _ => String::from("Result"),
   }
 }
@@ -143,7 +155,8 @@ pub fn rounds(lines: &[String]) -> Vec<Round> {
       let reviewer = agent.as_deref().and_then(reviewer_of);
       let last = rounds.last().map_or(0, |round| round.number);
       let joins = last > 0 && reviewer.as_ref().is_some_and(|(k, _)| joins_round(&rounds, last, *k));
-      let mut round = opened(if joins { last } else { last + 1 }, at.parse().unwrap_or_default());
+      let number = round_field(agent.as_deref()).unwrap_or(if joins { last } else { last + 1 });
+      let mut round = opened(number, at.parse().unwrap_or_default());
       round.agent = agent;
       round.reviewer = reviewer;
       rounds.push(round);

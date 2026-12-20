@@ -1,5 +1,5 @@
 use crate::format::saga::{Entry, Saga};
-use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, Lifecycle, Passed, Rounds, State};
+use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, KeptFix, Lifecycle, Passed, Rounds, State};
 use crate::trust::pin;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
@@ -48,19 +48,47 @@ pub(crate) fn record_rounds(state: State) -> State {
 }
 
 pub(crate) fn keep_findings(state: State) -> State {
-  if state.findings().is_empty() {
+  let Some(active) = state.active.as_ref().filter(|active| !active.findings.is_empty() || !active.round_reviewers.is_empty()) else {
     return state;
-  }
+  };
+  let ran = active.fixing.unwrap_or(active.fixes.len());
   let round = Kept {
-    id: state.entry().clone().unwrap_or_default(),
-    inner: state.inner().unwrap_or_default(),
-    round: state.rejected(),
-    findings: state.findings().clone(),
+    id: active.entry.clone(),
+    inner: active.inner,
+    round: active.rejected,
+    findings: active.findings.clone(),
+    reviewers: active.round_reviewers.clone(),
+    fixes: active.fixes.iter().enumerate().map(|(index, goal)| KeptFix { goal: goal.clone(), done: index < ran }).collect(),
   };
   let kept = state.kept.iter().cloned().chain(std::iter::once(round)).collect();
   let mut next = State { kept, ..state };
-  next.active.iter_mut().for_each(|active| active.findings = Vec::new());
+  next.active.iter_mut().for_each(|active| {
+    active.findings = Vec::new();
+    active.round_reviewers = Vec::new();
+    active.fixes = Vec::new();
+  });
   next
+}
+
+pub(crate) fn with_issued(mut state: State, reviewers: Vec<String>) -> State {
+  state.active.iter_mut().for_each(|active| active.issued = reviewers.clone());
+  state
+}
+
+pub(crate) fn keep_approval(state: State) -> State {
+  let Some(active) = state.active.as_ref().filter(|active| !active.issued.is_empty()) else {
+    return state;
+  };
+  let round = Kept {
+    id: active.entry.clone(),
+    inner: active.inner,
+    round: active.rejected + 1,
+    findings: Vec::new(),
+    reviewers: active.issued.clone(),
+    fixes: Vec::new(),
+  };
+  let kept = state.kept.iter().cloned().chain(std::iter::once(round)).collect();
+  State { kept, ..state }
 }
 
 pub(crate) fn all_attempts(state: &State) -> Vec<Attempt> {
@@ -503,6 +531,9 @@ pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
     fixing: None,
     failed: None,
     findings: Vec::new(),
+    issued: Vec::new(),
+    round_reviewers: Vec::new(),
+    fixes: Vec::new(),
     running: None,
   }
 }

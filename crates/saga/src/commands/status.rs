@@ -248,17 +248,21 @@ pub(crate) fn print_listing(saga: &Saga, state: &State) {
         }
       }
       for round in state.kept.iter().filter(|round| machine::index_of(saga, &round.id, round.inner) == Some(index)) {
-        print_round(round.round, &round.findings);
+        print_round(round.round, &round.reviewers, &round.findings);
+        for fix in &round.fixes {
+          println!("    {:<7} {}", if fix.done { "done" } else { "stopped" }, fix.goal);
+        }
       }
       if label == "active" && !state.findings().is_empty() {
-        print_round(state.rejected(), state.findings());
+        print_round(state.rejected(), &state.active.as_ref().map(|active| active.round_reviewers.clone()).unwrap_or_default(), state.findings());
       }
     }
   }
 }
 
-pub(crate) fn print_round(round: usize, findings: &[Finding]) {
-  println!("    round {}", round);
+pub(crate) fn print_round(round: usize, reviewers: &[String], findings: &[Finding]) {
+  let heading: Vec<String> = std::iter::once(round.to_string()).chain((!reviewers.is_empty()).then(|| reviewers.join(", "))).collect();
+  println!("    round {}", heading.join(" / "));
   for (number, finding) in findings.iter().enumerate() {
     match &finding.declined {
       Some(reason) => println!("    declined {}. {}: {}", number + 1, finding.text, reason),

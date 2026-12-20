@@ -28,6 +28,18 @@ pub fn clipped(text: impl Into<SharedString>, background: Rgba) -> Div {
   fade::trailing(text.into(), Fill { background, hovered: None }).w_full()
 }
 
+fn spinner_mark() -> AnyElement {
+  let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
+  svg()
+    .path(String::from(SPINNER_PATH))
+    .flex_none()
+    .size(px(MARK_SIZE))
+    .mt(px(style::first_line_icon_top(13., MARK_SIZE)))
+    .text_color(rgb(BLUE))
+    .with_transformation(turn)
+    .into_any_element()
+}
+
 pub fn spinner() -> AnyElement {
   let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
   svg().path(String::from(SPINNER_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(BLUE)).with_transformation(turn).into_any_element()
@@ -173,11 +185,20 @@ fn round_row(step: &Step, tokens: Option<(u64, u64)>, inset: f32) -> AnyElement 
   div().pl(px(inset)).pr(px(EDGE)).py_1().flex().items_center().gap_3().child(label).children(counts).into_any_element()
 }
 
+pub(crate) fn fix_mark(label: &StepLabel) -> Option<&'static str> {
+  match label {
+    StepLabel::Done => Some(CHECKED_PATH),
+    StepLabel::Active => Some(SPINNER_PATH),
+    StepLabel::Locked | StepLabel::Stopped => Some(UNCHECKED_PATH),
+    _ => None,
+  }
+}
+
 pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   let color: Hsla = match step.label {
     StepLabel::Done => rgb(GREEN).into(),
-    StepLabel::Active => rgb(BLUE).into(),
-    StepLabel::Locked => locked(),
+    StepLabel::Active => rgb(TEXT).into(),
+    StepLabel::Locked | StepLabel::Stopped => locked(),
     StepLabel::Open => rgb(TEXT).into(),
     StepLabel::Fixed => rgb(GREEN).into(),
     StepLabel::Round => rgb(MUTED).into(),
@@ -195,7 +216,12 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
   let inset = div().pl(px(inset)).pr(px(EDGE)).py_1();
+  if step.label == StepLabel::Active {
+    let turning = spinner_mark();
+    return inset.flex().items_start().gap_2().child(turning).child(goal.flex_1().min_w(px(0.))).into_any_element();
+  }
   let path = match step.label {
+    _ if let Some(path) = fix_mark(&step.label) => path,
     StepLabel::Open | StepLabel::Waiting => UNCHECKED_PATH,
     StepLabel::Fixed => CHECKED_PATH,
     StepLabel::Declined => DECLINED_PATH,
@@ -446,7 +472,7 @@ mod tests {
     struct Shown(Rc<RefCell<usize>>);
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let labels = [StepLabel::Fixed, StepLabel::Round, StepLabel::Declined];
+        let labels = [StepLabel::Fixed, StepLabel::Round, StepLabel::Declined, StepLabel::Active, StepLabel::Stopped];
         *self.0.borrow_mut() = labels.len();
         div().flex().flex_col().children(labels.into_iter().map(|label| step_row(&line(label), 40.)))
       }
@@ -454,7 +480,15 @@ mod tests {
     let view = drawn.clone();
     cx.draw(point(px(0.), px(0.)), size(px(900.), px(2_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
-    assert_eq!(*drawn.borrow(), 3);
+    assert_eq!(*drawn.borrow(), 5);
+  }
+
+  #[test]
+  fn a_fix_draws_its_mark_by_its_state() {
+    assert_eq!(fix_mark(&StepLabel::Done), Some(CHECKED_PATH));
+    assert_eq!(fix_mark(&StepLabel::Active), Some(SPINNER_PATH));
+    assert_eq!(fix_mark(&StepLabel::Locked), Some(UNCHECKED_PATH));
+    assert_eq!(fix_mark(&StepLabel::Stopped), Some(UNCHECKED_PATH));
   }
 
   const COLUMNS: Columns = Columns { number: 34., key: 90., mark: 120. };

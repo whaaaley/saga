@@ -163,14 +163,26 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
   rows
 }
 
+pub(crate) fn clean_rounds(steps: &[Step]) -> Vec<String> {
+  let finding = |step: &Step| matches!(step.label, StepLabel::Open | StepLabel::Fixed | StepLabel::Declined);
+  steps
+    .iter()
+    .enumerate()
+    .filter(|(_, step)| step.label == StepLabel::Round)
+    .filter(|(at, _)| !steps[at + 1..].iter().take_while(|step| step.label != StepLabel::Round).any(finding))
+    .map(|(_, step)| step.goal.clone())
+    .collect()
+}
+
 fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   let heading = |round: usize| Step {
     label: StepLabel::Round,
     goal: format!("round {}", round),
   };
-  let numbered = |step: &Step| step.goal.strip_prefix("round ").and_then(|round| round.parse::<usize>().ok());
+  let numbered = |step: &Step| step.goal.strip_prefix("round ").and_then(|round| round.split(' ').next()?.parse::<usize>().ok());
   let headed: Vec<usize> = chapter.steps.iter().filter(|step| step.label == StepLabel::Round).filter_map(numbered).collect();
   let mut unheaded = chapter.tokens.iter().filter(|(round, _)| !headed.contains(round)).peekable();
+  let clean = clean_rounds(&chapter.steps);
   let mut rows = Vec::new();
   for step in &chapter.steps {
     if step.label != StepLabel::Round {
@@ -181,7 +193,13 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
     while let Some((earlier, counts)) = unheaded.next_if(|(earlier, _)| *earlier < round) {
       rows.push(ListRow::Round(heading(*earlier), Some(*counts)));
     }
-    rows.push(ListRow::Round(step.clone(), parse::round_tokens(chapter, &step.goal)));
+    let tokens = parse::round_tokens(chapter, &step.goal);
+    let note = ["", "  no findings"][usize::from(clean.contains(&step.goal))];
+    let shown = Step {
+      goal: format!("{}{}", step.goal, note),
+      ..step.clone()
+    };
+    rows.push(ListRow::Round(shown, tokens));
   }
   rows.extend(unheaded.map(|(round, counts)| ListRow::Round(heading(*round), Some(*counts))));
   rows
@@ -261,6 +279,27 @@ pub(crate) fn rows_list(state: &ListState, rows: Rc<Vec<ListRow>>, draw: impl Fn
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
+
+  #[test]
+  fn a_round_with_no_finding_under_it_reads_as_clean() {
+    let step = |label: StepLabel, goal: &str| Step { label, goal: String::from(goal) };
+    let steps = [
+      step(StepLabel::Round, "round 1 / codex"),
+      step(StepLabel::Fixed, "1. one"),
+      step(StepLabel::Done, "Fix it"),
+      step(StepLabel::Round, "round 2 / codex"),
+    ];
+
+    assert_eq!(clean_rounds(&steps), vec![String::from("round 2 / codex")]);
+  }
+
+  #[test]
+  fn a_round_with_only_fixes_under_it_reads_as_clean() {
+    let step = |label: StepLabel, goal: &str| Step { label, goal: String::from(goal) };
+    let steps = [step(StepLabel::Round, "round 1 / codex"), step(StepLabel::Done, "Fix it")];
+
+    assert_eq!(clean_rounds(&steps), vec![String::from("round 1 / codex")]);
+  }
 
   #[test]
   fn a_row_in_view_now_is_not_in_view_once_a_glide_carries_the_list_past_it() {
@@ -475,7 +514,7 @@ pub(crate) mod tests {
     };
 
     assert_eq!(rounds(&clean), vec![(String::from("round 1"), Some((6_000, 1_200_000)))]);
-    let expected = vec![(String::from("round 1"), Some((1, 2))), (String::from("round 2"), Some((3, 4))), (String::from("round 3"), Some((5, 6)))];
+    let expected = vec![(String::from("round 1"), Some((1, 2))), (String::from("round 2  no findings"), Some((3, 4))), (String::from("round 3"), Some((5, 6)))];
     assert_eq!(rounds(&later), expected);
   }
 

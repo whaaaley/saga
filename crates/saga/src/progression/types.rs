@@ -126,6 +126,12 @@ pub(crate) struct Active {
   pub(crate) failed: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) findings: Vec<Finding>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) issued: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) round_reviewers: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) fixes: Vec<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) running: Option<Attempt>,
 }
@@ -244,6 +250,16 @@ pub(crate) struct Kept {
   pub(crate) inner: usize,
   pub(crate) round: usize,
   pub(crate) findings: Vec<Finding>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) reviewers: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) fixes: Vec<KeptFix>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct KeptFix {
+  pub(crate) goal: String,
+  pub(crate) done: bool,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
