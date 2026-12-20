@@ -79,36 +79,21 @@ fn need_rows(chapters: &[ChapterLine], needs: &[String]) -> Vec<Step> {
     None => {
       let heads = |chapter: &ChapterLine| chapter.group.as_ref().filter(|(number, _, _)| number.to_string() == *need).map(|(_, label, _)| label.clone());
       let label = chapters.iter().find_map(heads);
-      label.map_or_else(|| need.clone(), |label| format!("{} {}", need, label))
+      label.map_or_else(|| format!("chapter {}", need), |label| format!("chapter {}, {}", need, label))
     }
   };
-  if needs.is_empty() {
-    return Vec::new();
-  }
-  if states.iter().all(|state| *state == Label::Passed) {
-    let met: Vec<&str> = needs.iter().map(|need| need.strip_prefix("id:").unwrap_or(need)).collect();
-    return vec![Step {
-      label: StepLabel::Fixed,
-      goal: format!("needs {}", met.join(", ")),
-    }];
-  }
-  let mut rows = vec![Step {
-    label: StepLabel::Round,
-    goal: String::from("needs"),
-  }];
-  let paired = needs.iter().zip(states);
-  for (need, state) in paired {
-    let row = match state {
-      Label::Passed => Step { label: StepLabel::Fixed, goal: named(need) },
-      Label::Held => Step {
-        label: StepLabel::Waiting,
-        goal: format!("{}, held for you", named(need)),
-      },
-      _ => Step { label: StepLabel::Open, goal: named(need) },
-    };
-    rows.push(row);
-  }
-  rows
+  let waiting = |(need, state): (&String, Label)| match state {
+    Label::Passed => None,
+    Label::Held => Some(Step {
+      label: StepLabel::Asked,
+      goal: format!("waits on {}, held for you", named(need)),
+    }),
+    _ => Some(Step {
+      label: StepLabel::Round,
+      goal: format!("waits on {}", named(need)),
+    }),
+  };
+  needs.iter().zip(states).filter_map(waiting).collect()
 }
 
 pub(crate) fn milestone_done(from: &[ChapterLine]) -> bool {
@@ -553,7 +538,7 @@ pub(crate) mod tests {
   }
 
   #[test]
-  fn a_chapter_whose_entry_writes_needs_lists_them_under_its_header_as_a_round_lists_findings() {
+  fn a_chapter_lists_each_need_not_yet_met_under_its_header() {
     let met = grouped(1, "Contract", Label::Passed, &[]);
     let held = grouped(2, "Sign-off", Label::Held, &[]);
     let coming = grouped(3, "Fade", Label::Locked, &[]);
@@ -565,17 +550,15 @@ pub(crate) mod tests {
     let at = rows.iter().position(|row| *row == header(&release)).unwrap_or(0);
     let expected = [
       header(&release),
-      need(StepLabel::Round, "needs"),
-      need(StepLabel::Fixed, "1 Contract"),
-      need(StepLabel::Waiting, "2 Sign-off, held for you"),
-      need(StepLabel::Open, "3 Fade"),
+      need(StepLabel::Asked, "waits on chapter 2, Sign-off, held for you"),
+      need(StepLabel::Round, "waits on chapter 3, Fade"),
       ListRow::Step(release.clone()),
     ];
     assert_eq!(rows[at..], expected[..]);
   }
 
   #[test]
-  fn a_chapter_whose_needs_have_all_passed_folds_them_to_one_line() {
+  fn a_chapter_whose_needs_have_all_passed_lists_none() {
     let first = grouped(1, "Contract", Label::Passed, &[]);
     let second = grouped(2, "Sign-off", Label::Passed, &[]);
     let release = grouped(3, "Release", Label::Active, &["1", "2"]);
@@ -583,7 +566,7 @@ pub(crate) mod tests {
     let rows = list_rows(&[first, second, release.clone()], &[]);
 
     let at = rows.iter().position(|row| *row == header(&release)).unwrap_or(0);
-    assert_eq!(rows[at..], [header(&release), need(StepLabel::Fixed, "needs 1, 2"), ListRow::Step(release.clone())][..]);
+    assert_eq!(rows[at..], [header(&release), ListRow::Step(release.clone())][..]);
   }
 
   #[test]
@@ -599,13 +582,13 @@ pub(crate) mod tests {
 
   #[test]
   fn a_need_on_steps_before_any_chapter_reads_as_its_written_id() {
-    let setup = chapter(1, Label::Passed, 0);
-    let release = grouped(2, "Release", Label::Locked, &["id:setup", "id:setup"]);
+    let setup = chapter(1, Label::Active, 0);
+    let release = grouped(2, "Release", Label::Locked, &["id:setup"]);
 
     let rows = list_rows(&[setup, release.clone()], &[]);
 
     let at = rows.iter().position(|row| *row == header(&release)).unwrap_or(0);
-    assert_eq!(rows[at..], [header(&release), need(StepLabel::Fixed, "needs setup, setup"), ListRow::Step(release.clone())][..]);
+    assert_eq!(rows[at..], [header(&release), need(StepLabel::Round, "waits on setup"), ListRow::Step(release.clone())][..]);
   }
 
   #[test]

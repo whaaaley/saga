@@ -192,7 +192,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
     StepLabel::Fixed => rgb(GREEN).into(),
     StepLabel::Round => rgb(MUTED).into(),
     StepLabel::Declined => rgb(MUTED).into(),
-    StepLabel::Rejected | StepLabel::Asked | StepLabel::Waiting => rgb(AMBER).into(),
+    StepLabel::Rejected | StepLabel::Asked => rgb(AMBER).into(),
     StepLabel::Failed => rgb(RED).into(),
   };
   let shown = match step.label {
@@ -211,7 +211,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   }
   let path = match step.label {
     _ if let Some(path) = fix_mark(&step.label) => path,
-    StepLabel::Open | StepLabel::Waiting => UNCHECKED_PATH,
+    StepLabel::Open => UNCHECKED_PATH,
     StepLabel::Fixed => CHECKED_PATH,
     StepLabel::Declined => DECLINED_PATH,
     _ => return inset.child(goal).into_any_element(),
