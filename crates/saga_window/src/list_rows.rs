@@ -194,12 +194,14 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
       rows.push(ListRow::Round(heading(*earlier), Some(*counts)));
     }
     let tokens = parse::round_tokens(chapter, &step.goal);
-    let note = ["", "  no findings"][usize::from(clean.contains(&step.goal))];
-    let shown = Step {
-      goal: format!("{}{}", step.goal, note),
-      ..step.clone()
+    rows.push(ListRow::Round(step.clone(), tokens));
+    let clean_row = || {
+      ListRow::Detail(Step {
+        label: StepLabel::Fixed,
+        goal: String::from("no findings"),
+      })
     };
-    rows.push(ListRow::Round(shown, tokens));
+    rows.extend(clean.contains(&step.goal).then(clean_row));
   }
   rows.extend(unheaded.map(|(round, counts)| ListRow::Round(heading(*round), Some(*counts))));
   rows
@@ -279,6 +281,34 @@ pub(crate) fn rows_list(state: &ListState, rows: Rc<Vec<ListRow>>, draw: impl Fn
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
+
+  #[test]
+  fn a_clean_round_draws_no_findings_as_a_passed_row_under_its_label() {
+    let mut chapter = parse::chapter_line(Label::Passed, "1", String::from("Review it"), 1).expect("a line");
+    chapter.steps = vec![Step {
+      label: StepLabel::Round,
+      goal: String::from("round 1 / codex"),
+    }];
+
+    let rows = details(&chapter);
+
+    assert_eq!(
+      rows,
+      vec![
+        ListRow::Round(
+          Step {
+            label: StepLabel::Round,
+            goal: String::from("round 1 / codex")
+          },
+          None
+        ),
+        ListRow::Detail(Step {
+          label: StepLabel::Fixed,
+          goal: String::from("no findings")
+        })
+      ]
+    );
+  }
 
   #[test]
   fn a_round_with_no_finding_under_it_reads_as_clean() {
@@ -514,7 +544,7 @@ pub(crate) mod tests {
     };
 
     assert_eq!(rounds(&clean), vec![(String::from("round 1"), Some((6_000, 1_200_000)))]);
-    let expected = vec![(String::from("round 1"), Some((1, 2))), (String::from("round 2  no findings"), Some((3, 4))), (String::from("round 3"), Some((5, 6)))];
+    let expected = vec![(String::from("round 1"), Some((1, 2))), (String::from("round 2"), Some((3, 4))), (String::from("round 3"), Some((5, 6)))];
     assert_eq!(rounds(&later), expected);
   }
 

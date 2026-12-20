@@ -23,7 +23,7 @@ fn shown_label(label: &str) -> &str {
 
 fn band_icon(label: &str, marked: Option<Mark>) -> AnyElement {
   let shown = match label {
-    "step" | "also active" => chapter_row::spinner(),
+    "step" | "also active" => chapter_row::spinner(GLYPH_SIZE).into_any_element(),
     "held" => svg().path(String::from(HELD_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(AMBER)).into_any_element(),
     "next" => svg().path(String::from(UNCHECKED_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(MUTED)).into_any_element(),
     _ => return chapter_row::mark_glyph(marked, GLYPH_SIZE),
@@ -114,4 +114,29 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
   let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);
   let content = div().w_full().flex().py_2().max_h_full().child(rows);
   scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(style::band_shade()).border_t_1().border_color(rgb(LINE))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use gpui::{AppContext, Context, Render, Window, point, size};
+  use std::cell::RefCell;
+  use std::rc::Rc;
+
+  #[gpui::test]
+  fn an_active_band_draws_its_spinner(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let drawn: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
+    struct Shown(Rc<RefCell<usize>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        *self.0.borrow_mut() = 2;
+        div().flex().child(band_icon("step", None)).child(band_icon("also active", None))
+      }
+    }
+    let view = drawn.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(200.), px(100.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
+
+    assert_eq!(*drawn.borrow(), 2);
+  }
 }

@@ -52,7 +52,10 @@ fn tone_color(line: &str, quiet: u32) -> u32 {
 }
 
 fn printed_line(line: String, quiet: u32) -> AnyElement {
-  let color = tone_color(&line, quiet);
+  colored_line(tone_color(&line, quiet), line)
+}
+
+fn colored_line(color: u32, line: String) -> AnyElement {
   if line.is_empty() {
     return div().h(px(MONO_SIZE * LINE_RATIO / 2.)).into_any_element();
   }
@@ -66,22 +69,21 @@ fn round_title(round: &Round) -> String {
   }
 }
 
-fn round_row(round: &Round, spaced: bool) -> AnyElement {
+fn round_row(round: &Round, spaced: bool, past: bool) -> AnyElement {
   let began = (round.started > 0).then_some(round.started);
   let names = agent_output::heading_names(round).map(section_heading::Aside::Names);
-  let row = section_heading::section_heading(&round_title(round), names, began, rgb(TEXT), rgb(MUTED));
+  let row = section_heading::section_heading(&round_title(round), names, began, rgb(heading_color(past)), rgb(MUTED));
   let row = if spaced { row.pt(px(HEADING_GAP)) } else { row };
   row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Entry {
-  Round(Round, bool),
+  Round(Round, bool, bool),
   Commands(Vec<Command>),
   Diff(Vec<Row>),
-  Text { line: String, top: bool, bottom: bool },
+  Text { line: String, top: bool, bottom: bool, past: bool },
   Result(Round),
-  Faded(Box<Entry>),
 }
 
 #[derive(Default)]
@@ -106,7 +108,7 @@ impl Log {
       ..round.clone()
     };
     let spaced = self.entries.iter().any(|entry| matches!(entry, Entry::Round(..)));
-    self.push(Entry::Round(head, spaced));
+    self.push(Entry::Round(head, spaced, false));
     self.after_round = true;
   }
 
@@ -118,6 +120,7 @@ impl Log {
         line,
         top: index == 0 && top,
         bottom: index == last,
+        past: false,
       });
     }
   }
@@ -246,7 +249,13 @@ pub(crate) fn prepare(printed: &str, past: bool, project: &Path) -> Option<Prepa
   Some(Prepared::new(run, entries))
 }
 
-pub(crate) const PAST_RUN_OPACITY: f32 = 0.45;
+pub(crate) fn heading_color(past: bool) -> u32 {
+  if past { MUTED } else { TEXT }
+}
+
+pub(crate) fn prose_color(line: &str, past: bool) -> u32 {
+  if past { MUTED } else { tone_color(line, MUTED) }
+}
 
 fn run_entries(run: &AgentRun, project: &Path) -> Vec<Entry> {
   let mut log = Log::default();
@@ -254,7 +263,15 @@ fn run_entries(run: &AgentRun, project: &Path) -> Vec<Entry> {
     round.step = Some(run.step);
     round_view(round, &mut log, project);
   }
-  log.entries.into_iter().map(|entry| Entry::Faded(Box::new(entry))).collect()
+  log
+    .entries
+    .into_iter()
+    .map(|entry| match entry {
+      Entry::Text { line, top, bottom, .. } => Entry::Text { line, top, bottom, past: true },
+      Entry::Round(round, spaced, _) => Entry::Round(round, spaced, true),
+      entry => entry,
+    })
+    .collect()
 }
 
 fn stacked(past: &[&Prepared]) -> Vec<Entry> {
@@ -262,10 +279,7 @@ fn stacked(past: &[&Prepared]) -> Vec<Entry> {
   for run in past {
     let under = !found.is_empty();
     found.extend(run.entries.iter().cloned().map(|entry| match entry {
-      Entry::Faded(inner) => match *inner {
-        Entry::Round(round, spaced) => Entry::Faded(Box::new(Entry::Round(round, spaced || under))),
-        inner => Entry::Faded(Box::new(inner)),
-      },
+      Entry::Round(round, spaced, past) => Entry::Round(round, spaced || under, past),
       entry => entry,
     }));
   }
@@ -280,13 +294,12 @@ pub(crate) fn past_entries(past: &[AgentRun], project: &Path) -> Vec<Entry> {
 
 pub(crate) fn draw(entry: &Entry) -> AnyElement {
   let drawn = match entry.clone() {
-    Entry::Faded(inner) => return div().opacity(PAST_RUN_OPACITY).child(draw(&inner)).into_any_element(),
-    Entry::Round(round, spaced) => round_row(&round, spaced),
+    Entry::Round(round, spaced, past) => round_row(&round, spaced, past),
     Entry::Commands(commands) => commands_band(&commands),
     Entry::Diff(rows) => diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE),
     Entry::Result(round) => result(&round, round.result.clone()),
-    Entry::Text { line, top, bottom } => {
-      let shown = div().px(px(EDGE)).child(printed_line(line, MUTED));
+    Entry::Text { line, top, bottom, past } => {
+      let shown = div().px(px(EDGE)).child(colored_line(prose_color(&line, past), line));
       let padded = if top { div().pt_2() } else { div() };
       let padded = if bottom { padded.pb_2() } else { padded };
       padded.child(shown).into_any_element()
@@ -335,7 +348,7 @@ impl SidebarLog {
     });
     let mut entries = stacked(past);
     let mut live = live.map_or_else(Vec::new, |run| run.entries.as_ref().clone());
-    if let Some(Entry::Round(_, spaced)) = live.first_mut() {
+    if let Some(Entry::Round(_, spaced, _)) = live.first_mut() {
       *spaced |= !entries.is_empty();
     }
     entries.extend(live);
@@ -421,6 +434,37 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_past_run_draws_every_printed_line_muted_while_the_live_run_keeps_its_tones() {
+    let action = "Bash scripts/check test";
+    let prose = "I read the diff.";
+    assert_eq!(
+      [prose_color(action, false), prose_color(prose, false), prose_color(action, true), prose_color(prose, true)],
+      [tone_color(action, MUTED), MUTED, MUTED, MUTED]
+    );
+    assert_eq!(tone_color(action, MUTED), TEXT);
+  }
+
+  #[test]
+  fn a_past_run_marks_its_round_head_past_and_mutes_it_while_a_live_head_keeps_the_text_color() {
+    let log = "reviewer step 4: Review\nended 1 3 rejected\nrun: started 1 reviewer review round 1\nrun: ended 3 rejected\n";
+
+    let entries = past_entries(&[agent_output::parse(log).unwrap()], Path::new(""));
+
+    let heads: Vec<bool> = entries.iter().filter_map(|entry| if let Entry::Round(_, _, past) = entry { Some(*past) } else { None }).collect();
+    assert_eq!((heads, heading_color(true), heading_color(false)), (vec![true], MUTED, TEXT));
+  }
+
+  #[test]
+  fn a_past_run_marks_its_text_past_and_fades_no_entry() {
+    let log = "reviewer step 4: Review\nended 1 3 rejected\nrun: started 1 reviewer review round 1\nI read the diff.\nrun: ended 3 rejected\n";
+
+    let entries = past_entries(&[agent_output::parse(log).unwrap()], Path::new(""));
+
+    let texts: Vec<bool> = entries.iter().filter_map(|entry| if let Entry::Text { past, .. } = entry { Some(*past) } else { None }).collect();
+    assert_eq!(texts, vec![true]);
+  }
   use gpui::{AppContext, Bounds, Context, Pixels, Render, Window, canvas, point, size};
   use std::cell::RefCell;
   use std::rc::Rc;
@@ -431,8 +475,7 @@ mod tests {
 
     let entries = past_entries(&[past], Path::new(""));
 
-    let Entry::Faded(first) = &entries[0] else { panic!("an earlier run's entries are dimmed") };
-    let Entry::Round(round, _) = first.as_ref() else { panic!("the run opens with its round's row") };
+    let Entry::Round(round, ..) = &entries[0] else { panic!("the run opens with its round's row") };
     assert_eq!(agent_output::heading_names(round), Some(String::from("step 4")));
   }
 
@@ -442,8 +485,7 @@ mod tests {
 
     let entries = past_entries(&[agent_output::parse(log).unwrap()], Path::new(""));
 
-    let Entry::Faded(first) = &entries[0] else { panic!("an earlier run's entries are dimmed") };
-    let Entry::Round(round, _) = first.as_ref() else { panic!("the run opens with its round's row") };
+    let Entry::Round(round, ..) = &entries[0] else { panic!("the run opens with its round's row") };
     assert_eq!(agent_output::heading_names(round), Some(String::from("step 4 / codex, agy")));
   }
 
@@ -460,7 +502,7 @@ mod tests {
     ]
     .map(String::from);
 
-    let spaced: Vec<bool> = entries(&lines, Path::new("")).iter().filter_map(|entry| if let Entry::Round(_, spaced) = entry { Some(*spaced) } else { None }).collect();
+    let spaced: Vec<bool> = entries(&lines, Path::new("")).iter().filter_map(|entry| if let Entry::Round(_, spaced, _) = entry { Some(*spaced) } else { None }).collect();
 
     assert_eq!(spaced, vec![false, true]);
   }
@@ -471,8 +513,7 @@ mod tests {
 
     let entries = past_entries(&[run(4), run(5)], Path::new(""));
 
-    let faded = entries.iter().filter_map(|entry| if let Entry::Faded(inner) = entry { Some(inner.as_ref()) } else { None });
-    let spaced: Vec<bool> = faded.filter_map(|entry| if let Entry::Round(_, spaced) = entry { Some(*spaced) } else { None }).collect();
+    let spaced: Vec<bool> = entries.iter().filter_map(|entry| if let Entry::Round(_, spaced, _) = entry { Some(*spaced) } else { None }).collect();
     assert_eq!(spaced, vec![false, true]);
   }
 
@@ -484,8 +525,8 @@ mod tests {
 
     log.sync(&[&earlier(past)], Some(&live(&lines)));
 
-    let spaced: Vec<bool> = log.entries.iter().filter_map(|entry| if let Entry::Round(_, spaced) = entry { Some(*spaced) } else { None }).collect();
-    assert_eq!(spaced, vec![true]);
+    let spaced: Vec<bool> = log.entries.iter().filter_map(|entry| if let Entry::Round(_, spaced, _) = entry { Some(*spaced) } else { None }).collect();
+    assert_eq!(spaced, vec![false, true]);
   }
 
   type Seen = Rc<RefCell<Option<Bounds<Pixels>>>>;
@@ -508,6 +549,36 @@ mod tests {
       reviewer: None,
       names: Vec::new(),
     }
+  }
+
+  #[gpui::test]
+  fn a_past_and_a_live_text_line_each_draw(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let seen: Seen = Rc::new(RefCell::new(None));
+    struct Shown(Seen);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let text = |line: &str, past: bool| {
+          draw(&Entry::Text {
+            line: String::from(line),
+            top: false,
+            bottom: false,
+            past,
+          })
+        };
+        div()
+          .flex()
+          .flex_col()
+          .child(text("Bash scripts/check", true))
+          .child(text("", false))
+          .child(printed_line(String::from("I read it."), MUTED))
+          .child(marker(self.0.clone()))
+      }
+    }
+    let view = seen.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
+
+    assert!(seen.borrow().is_some());
   }
 
   #[gpui::test]

@@ -1,3 +1,4 @@
+use crate::animation;
 use crate::columns::{Columns, MARK_GAP};
 use crate::components::fade;
 use crate::components::fade::Fill;
@@ -11,7 +12,6 @@ use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
 use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, EDGE, FAINT, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE, LINE_RATIO, LIT, MARK_SIZE, MUTED, RED, TEXT};
-use crate::{animation, locked};
 use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -28,34 +28,22 @@ pub fn clipped(text: impl Into<SharedString>, background: Rgba) -> Div {
   fade::trailing(text.into(), Fill { background, hovered: None }).w_full()
 }
 
-fn spinner_mark() -> AnyElement {
+pub fn spinner(size: f32) -> gpui::Svg {
   let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
-  svg()
-    .path(String::from(SPINNER_PATH))
-    .flex_none()
-    .size(px(MARK_SIZE))
-    .mt(px(style::first_line_icon_top(13., MARK_SIZE)))
-    .text_color(rgb(BLUE))
-    .with_transformation(turn)
-    .into_any_element()
-}
-
-pub fn spinner() -> AnyElement {
-  let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
-  svg().path(String::from(SPINNER_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(BLUE)).with_transformation(turn).into_any_element()
+  svg().path(String::from(SPINNER_PATH)).flex_none().size(px(size)).text_color(rgb(BLUE)).with_transformation(turn)
 }
 
 fn icon(chapter: &ChapterLine) -> AnyElement {
   let glyph = |path: &str, color: Hsla| svg().path(String::from(path)).size(px(GLYPH_SIZE)).text_color(color);
   let shown = match chapter.label {
     Label::Passed => glyph(CHECKED_PATH, rgb(GREEN).into()).into_any_element(),
-    Label::Locked => glyph(UNCHECKED_PATH, locked()).into_any_element(),
+    Label::Locked => glyph(UNCHECKED_PATH, rgb(MUTED).into()).into_any_element(),
     Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Failed) => glyph(WARNING_PATH, rgb(RED).into()).into_any_element(),
     Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Asked) => glyph(UNCHECKED_PATH, rgb(AMBER).into()).into_any_element(),
     Label::Held => glyph(HELD_PATH, rgb(AMBER).into()).into_any_element(),
-    Label::Dropped => glyph(HELD_PATH, locked()).into_any_element(),
-    Label::Blocked => glyph(LOCK_PATH, locked()).into_any_element(),
-    Label::Active => spinner(),
+    Label::Dropped => glyph(HELD_PATH, rgb(MUTED).into()).into_any_element(),
+    Label::Blocked => glyph(LOCK_PATH, rgb(MUTED).into()).into_any_element(),
+    Label::Active => spinner(GLYPH_SIZE).into_any_element(),
   };
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
 }
@@ -82,12 +70,12 @@ fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
   let (number, goal) = match chapter.label {
     Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
     Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
-    Label::Locked => (locked(), locked()),
+    Label::Locked => (rgb(MUTED).into(), rgb(MUTED).into()),
     Label::Held if failed => (rgb(RED).into(), rgb(RED).into()),
     Label::Held if explained => (rgb(TEXT).into(), rgb(TEXT).into()),
     Label::Held => (rgb(AMBER).into(), rgb(AMBER).into()),
-    Label::Blocked => (locked(), locked()),
-    Label::Dropped => (locked(), locked()),
+    Label::Blocked => (rgb(MUTED).into(), rgb(MUTED).into()),
+    Label::Dropped => (rgb(MUTED).into(), rgb(MUTED).into()),
   };
   if pulsing {
     return (rgb(TEXT).into(), goal);
@@ -177,7 +165,7 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
 
 const STEP_LINE: f32 = 13. * LINE_RATIO;
 
-fn round_row(step: &Step, tokens: Option<(u64, u64)>, inset: f32) -> AnyElement {
+fn round_label(step: &Step, tokens: Option<(u64, u64)>, inset: f32) -> AnyElement {
   let label = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(MUTED)).child(step.goal.clone());
   let counts = tokens.map(|(new, cached)| {
     let written = format!("{} new, {} cached", parse::compact(new), parse::compact(cached));
@@ -199,7 +187,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   let color: Hsla = match step.label {
     StepLabel::Done => rgb(GREEN).into(),
     StepLabel::Active => rgb(TEXT).into(),
-    StepLabel::Locked | StepLabel::Stopped => locked(),
+    StepLabel::Locked | StepLabel::Stopped => rgb(MUTED).into(),
     StepLabel::Open => rgb(TEXT).into(),
     StepLabel::Fixed => rgb(GREEN).into(),
     StepLabel::Round => rgb(MUTED).into(),
@@ -218,7 +206,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   }
   let inset = div().pl(px(inset)).pr(px(EDGE)).py_1();
   if step.label == StepLabel::Active {
-    let turning = spinner_mark();
+    let turning = spinner(MARK_SIZE).mt(px(style::first_line_icon_top(13., MARK_SIZE))).into_any_element();
     return inset.flex().items_start().gap_2().child(turning).child(goal.flex_1().min_w(px(0.))).into_any_element();
   }
   let path = match step.label {
@@ -292,7 +280,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
         .into_any_element()
     }
     ListRow::Detail(step) | ListRow::Need(step) => step_row(step, content_inset(row, chaptered, columns)),
-    ListRow::Round(step, tokens) => round_row(step, *tokens, content_inset(row, chaptered, columns)),
+    ListRow::Round(step, tokens) => round_label(step, *tokens, content_inset(row, chaptered, columns)),
     ListRow::Buttons(number) => {
       let inline = div().pl(px(content_inset(row, chaptered, columns))).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
       match buttons.get(number) {
@@ -441,9 +429,13 @@ mod tests {
           tokens: Vec::new(),
           milestone: None,
         };
+        let labeled = |label: Label| parse::ChapterLine { label, ..dropped.clone() };
         let rows = [
           ListRow::Milestone(heading.clone()),
           ListRow::Header(heading),
+          ListRow::Step(labeled(Label::Locked)),
+          ListRow::Step(labeled(Label::Blocked)),
+          ListRow::Step(labeled(Label::Active)),
           ListRow::Step(dropped),
           ListRow::Round(line(StepLabel::Round), Some((84_000, 1_200_000))),
         ];
@@ -463,7 +455,7 @@ mod tests {
     let view = drawn.clone();
     cx.draw(point(px(0.), px(0.)), size(px(900.), px(2_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
-    assert_eq!(*drawn.borrow(), 4);
+    assert_eq!(*drawn.borrow(), 7);
   }
 
   #[gpui::test]

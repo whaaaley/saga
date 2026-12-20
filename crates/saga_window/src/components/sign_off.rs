@@ -19,6 +19,14 @@ pub struct SignOffButtons {
   pub ringed: Option<bool>,
 }
 
+pub(crate) fn button_colors(accept: bool, busy: bool, accent: u32) -> (u32, u32) {
+  match (busy, accept) {
+    (true, _) => (LINE, MUTED),
+    (false, true) => (accent, BACKGROUND),
+    (false, false) => (LINE, TEXT),
+  }
+}
+
 fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
   let label = if accept { buttons.labels.1 } else { buttons.labels.0 };
   let id = match (large, buttons.row) {
@@ -27,11 +35,8 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
     (false, None) => ("band-button", usize::from(accept)),
   };
   let mut shown = div().id(id).flex().items_center().justify_center().rounded(px(if large { DIALOG_RADIUS } else { 6. })).child(label);
-  shown = if accept {
-    shown.bg(rgb(buttons.accent)).text_color(rgb(BACKGROUND))
-  } else {
-    shown.bg(rgb(LINE)).text_color(rgb(TEXT))
-  };
+  let (fill, ink) = button_colors(accept, buttons.busy, buttons.accent);
+  shown = shown.bg(rgb(fill)).text_color(rgb(ink));
   shown = shown.font_weight(FontWeight::SEMIBOLD);
   shown = if large {
     shown.w_full().h(px(44.)).text_size(px(15.)).line_height(px(15. * LINE_RATIO))
@@ -39,7 +44,7 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
     shown.h(px(28.)).px_3().text_size(px(13.)).line_height(px(13. * LINE_RATIO))
   };
   if buttons.busy {
-    return shown.opacity(0.5).into_any_element();
+    return shown.into_any_element();
   }
   let pressed = buttons.on_press.clone();
   let shown = shown.cursor_pointer().on_click(move |_, window, cx| pressed(accept, window, cx));
@@ -148,6 +153,15 @@ fn facts_table(facts: Vec<Fact>) -> AnyElement {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_busy_button_sits_on_the_quiet_fill_with_a_muted_label() {
+    let blue = crate::style::BLUE;
+    assert_eq!(
+      [button_colors(true, false, blue), button_colors(false, false, blue), button_colors(true, true, blue), button_colors(false, true, blue)],
+      [(blue, BACKGROUND), (LINE, TEXT), (LINE, MUTED), (LINE, MUTED)]
+    );
+  }
   use gpui::{AppContext, Bounds, Context, Pixels, Render, canvas, point, size};
   use std::cell::RefCell;
 
@@ -173,6 +187,33 @@ mod tests {
     let value = String::from(value);
     cx.draw(point(px(0.), px(0.)), size(px(320.), px(2_000.)), move |_, cx| cx.new(|_| Shown(view, value, opens)).into_any_element());
     after.borrow().map(|bounds| f32::from(bounds.top()))
+  }
+
+  #[gpui::test]
+  fn busy_and_idle_band_buttons_each_draw(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let drawn: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
+    struct Shown(Rc<RefCell<usize>>);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let buttons = |busy: bool| SignOffButtons {
+          rejectable: true,
+          busy,
+          on_press: Rc::new(|_, _, _| {}),
+          title: None,
+          labels: ("Reject", "Accept"),
+          row: Some(1),
+          accent: crate::style::BLUE,
+          ringed: None,
+        };
+        *self.0.borrow_mut() = 2;
+        div().flex().flex_col().child(band_buttons(&buttons(true))).child(band_buttons(&buttons(false)))
+      }
+    }
+    let view = drawn.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(400.), px(400.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
+
+    assert_eq!(*drawn.borrow(), 2);
   }
 
   const LONG: &str = "Review the implementation with the reviewer agent against the project's style guide too, fixing each finding";

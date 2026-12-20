@@ -27,7 +27,7 @@ use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MARK_SIZE, 
 use crate::tabs::{Inputs, Lifecycle, Project, SagaTab, SagaTabs};
 use crate::toasts::{TOAST_TOP, ToastKind, Toasts};
 use crate::watch::Wanted;
-use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size};
+use gpui::{AnyElement, App, Bounds, Context, FocusHandle, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size};
 
 mod animation;
 mod columns;
@@ -102,10 +102,6 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]";
-
-pub(crate) fn locked() -> Hsla {
-  rgb(MUTED).into()
-}
 
 fn legend() -> Vec<(AnyElement, String)> {
   vec![
