@@ -2,7 +2,7 @@ use crate::components::scroll::Scroll;
 use crate::sign_off;
 use crate::style;
 use crate::style::{BACKGROUND, HOVERED, LINE, LINE_RATIO, MUTED, PANEL, SURFACE, TEXT};
-use gpui::{AnyElement, App, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, App, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Pixels, Render, Window, div, prelude::*, px, rgb};
 
 use std::path::PathBuf;
 
@@ -81,7 +81,7 @@ pub(crate) struct Preview {
   components: Vec<Component>,
   shown: usize,
   list: Scroll,
-  opened: bool,
+  fitted: Option<Pixels>,
   states: Scroll,
   executable: PathBuf,
   started_build: Option<u64>,
@@ -96,7 +96,7 @@ impl Preview {
       components: catalog::components(),
       shown,
       list: Scroll::new(rgb(LINE)),
-      opened: false,
+      fitted: None,
       states: Scroll::new(rgb(LINE)),
       started_build: sign_off::standing_at(&executable).map(|standing| standing.inode),
       executable,
@@ -126,9 +126,11 @@ impl Preview {
     cx.notify();
   }
 
-  fn open_list_at_shown(&self, cx: &mut Context<Self>) {
-    self.list.jump(reveal(&self.list, self.shown).unwrap_or(0.));
-    cx.notify();
+  fn keep_shown_in_view(&self, cx: &mut Context<Self>) {
+    if let Some(to) = reveal(&self.list, self.shown) {
+      self.list.jump(to);
+      cx.notify();
+    }
   }
 
   fn component_list(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -203,9 +205,9 @@ impl Preview {
 
 impl Render for Preview {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    if !self.opened {
-      self.opened = true;
-      cx.on_next_frame(window, |this, _, cx| this.open_list_at_shown(cx));
+    let height = window.viewport_size().height;
+    if self.fitted.replace(height) != Some(height) {
+      cx.on_next_frame(window, |this, _, cx| this.keep_shown_in_view(cx));
     }
     stress::begin_frame();
     crate::animation::run_frame(window);
@@ -370,16 +372,61 @@ mod tests {
     assert!(landing > 0. && landing <= foot, "{} of {}", landing, foot);
   }
 
+  fn open_on(component: usize, height: f32, cx: &mut TestAppContext) -> (&'static str, &mut gpui::VisualTestContext) {
+    let bounds = gpui::Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(1280.), px(height)));
+    let options = gpui::WindowOptions {
+      window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+      ..Default::default()
+    };
+    let window = cx.update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Preview::new(component, cx)))).expect("a window");
+    let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.run_until_parked();
+    (format!("component-{}", component).leak(), cx)
+  }
+
+  fn run_next_frame(cx: &mut gpui::VisualTestContext) {
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+  }
+
   #[gpui::test]
   fn the_list_opens_on_a_component_named_below_the_view(cx: &mut TestAppContext) {
-    let (preview, cx) = cx.add_window_view(|_, cx| Preview::new(names().len() - 1, cx));
+    let (row, cx) = open_on(names().len() - 1, 400., cx);
+    let before = cx.debug_bounds(row).expect("the named row");
+
+    run_next_frame(cx);
+
+    let after = cx.debug_bounds(row).expect("the named row");
+    assert!(before.top() >= px(400.), "the row starts in view at {:?}", before);
+    assert!(after.top() >= px(0.) && after.bottom() <= px(400.), "the row opens at {:?}", after);
+  }
+
+  #[gpui::test]
+  fn the_list_stays_still_as_the_window_shrinks_with_the_shown_component_in_view(cx: &mut TestAppContext) {
+    let (row, cx) = open_on(0, 900., cx);
+    run_next_frame(cx);
+    let before = cx.debug_bounds(row).expect("the shown row");
+
     cx.simulate_resize(gpui::size(px(1280.), px(400.)));
     cx.run_until_parked();
+    run_next_frame(cx);
 
-    preview.update(cx, |preview, cx| preview.open_list_at_shown(cx));
+    assert_eq!(cx.debug_bounds(row), Some(before));
+  }
 
-    let (scrolled, foot) = preview.read_with(cx, |preview, _| (preview.list.scrolled(), preview.list.overflow()));
-    assert!(scrolled > 0. && scrolled <= foot, "{} of {}", scrolled, foot);
+  #[gpui::test]
+  fn the_list_keeps_the_shown_component_in_view_as_the_window_shrinks(cx: &mut TestAppContext) {
+    let (row, cx) = open_on(names().len() - 1, 900., cx);
+    run_next_frame(cx);
+
+    cx.simulate_resize(gpui::size(px(1280.), px(400.)));
+    cx.run_until_parked();
+    let before = cx.debug_bounds(row).expect("the shown row");
+    run_next_frame(cx);
+
+    let after = cx.debug_bounds(row).expect("the shown row");
+    assert!(before.bottom() > px(400.), "the row never left the view: {:?}", before);
+    assert!(after.top() >= px(0.) && after.bottom() <= px(400.), "the row sits at {:?}", after);
   }
 
   #[gpui::test]
