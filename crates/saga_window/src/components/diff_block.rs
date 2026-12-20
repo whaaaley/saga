@@ -1,10 +1,7 @@
 use crate::components::diff;
 use crate::components::diff::{Kind, Row};
-use crate::style::{BACKGROUND, HUNK, LINE, MUTED};
-use gpui::{AnyElement, App, FontFeatures, InteractiveElement, IntoElement, ParentElement, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, px, rgb, rgba};
-
-const THUMB_INSET: f32 = 4.;
-const THUMB_HEIGHT: f32 = 4.;
+use crate::style::{BACKGROUND, BLUE, LINE, MUTED};
+use gpui::{AnyElement, FontFeatures, IntoElement, ParentElement, Styled, div, px, rgb, rgba};
 
 fn code(text: String, spans: Option<&[crate::components::highlight::Span]>) -> AnyElement {
   match spans {
@@ -38,7 +35,7 @@ pub fn diff_block(rows: &[Row], inset: f32, sign_width: f32, name: &str, scroll:
     let selector = format!("{name}-row-{k}");
     let line = div().debug_selector(move || selector).flex().flex_none().px(px(inset)).whitespace_nowrap();
     match row {
-      Row::Hunk(text) => line.text_color(rgb(HUNK)).child(text.clone()),
+      Row::Hunk(text) => line.text_color(rgb(BLUE)).child(text.clone()),
       Row::NoNewline(text) => line.text_color(rgb(MUTED)).child(div().w(px(sign_width)).flex_none()).child(text.clone()),
       Row::Line(kind, text, spans) => {
         let (sign, color) = match kind {

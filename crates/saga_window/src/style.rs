@@ -40,12 +40,6 @@ pub(crate) const RED: u32 = 0xf87171;
 
 pub(crate) const AMBER: u32 = 0xfbbf24;
 
-pub(crate) const ADDED: u32 = 0x3dd68c;
-
-pub(crate) const REMOVED: u32 = 0xf2555a;
-
-pub(crate) const HUNK: u32 = 0x2aa4e0;
-
 pub(crate) const CODE_KEYWORD: u32 = 0xc678dd;
 
 pub(crate) const CODE_STRING: u32 = 0x98c379;

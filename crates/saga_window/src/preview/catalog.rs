@@ -1000,20 +1000,17 @@ fn text_effects() -> Vec<State> {
   ]
 }
 
-pub(crate) const COLORS: [(&str, u32, &str); 21] = [
+pub(crate) const COLORS: [(&str, u32, &str); 18] = [
   ("BACKGROUND", style::BACKGROUND, "the window and its dialogs"),
   ("PANEL", style::PANEL, "sidebars, band and status bar"),
   ("LINE", style::LINE, "borders, thumbs and a quiet button"),
   ("LIT", style::LIT, "a selected step, a toast under the pointer"),
   ("MUTED", style::MUTED, "labels and locked steps"),
   ("TEXT", style::TEXT, "text"),
-  ("BLUE", style::BLUE, "active, running and the header's Accept"),
-  ("GREEN", style::GREEN, "passed"),
+  ("BLUE", style::BLUE, "active, running, the header's Accept, a diff's line numbers"),
+  ("GREEN", style::GREEN, "passed, a diff's added lines"),
   ("AMBER", style::AMBER, "waiting on you"),
-  ("RED", style::RED, "failed"),
-  ("ADDED", style::ADDED, "a diff's added lines"),
-  ("REMOVED", style::REMOVED, "a diff's removed lines"),
-  ("HUNK", style::HUNK, "a diff's line numbers"),
+  ("RED", style::RED, "failed, a diff's removed lines"),
   ("CODE_KEYWORD", style::CODE_KEYWORD, "a keyword in code"),
   ("CODE_STRING", style::CODE_STRING, "a string in code"),
   ("CODE_COMMENT", style::CODE_COMMENT, "a comment in code"),
@@ -1044,7 +1041,14 @@ fn palette() -> Vec<State> {
     let rows = COLORS.map(|(name, color, used)| {
       let code = div().flex_none().w(px(80.)).font_family(MONO_FAMILY).text_size(px(12.)).text_color(rgb(MUTED)).child(format!("#{:06x}", color));
       let named = div().flex_none().w(px(190.)).child(name);
-      div().flex().items_center().gap_3().child(swatch(rgb(color))).child(named).child(code).child(div().text_color(rgb(MUTED)).child(used))
+      div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(swatch(rgb(color)))
+        .child(named)
+        .child(code)
+        .child(div().flex_1().min_w(px(0.)).text_color(rgb(MUTED)).child(used))
     });
     div().p(px(EDGE)).flex().flex_col().gap_2().children(rows).into_any_element()
   });
@@ -1053,8 +1057,8 @@ fn palette() -> Vec<State> {
   let mixed = state("Mixed from them", COLUMN, None, move |_, _| {
     let solid = MIXES.map(|(name, color, from, percent, used)| (name, rgb(color), format!("{}% {}, {}% BACKGROUND", percent, from, 100 - percent), used));
     let clear = [
-      ("Added line", "ADDED", tint(Kind::Added), "behind a diff's added lines"),
-      ("Removed line", "REMOVED", tint(Kind::Removed), "behind a diff's removed lines"),
+      ("Added line", "GREEN", tint(Kind::Added), "behind a diff's added lines"),
+      ("Removed line", "RED", tint(Kind::Removed), "behind a diff's removed lines"),
       ("Dialog", "SCRIM", style::scrim(style::SCRIM_ALPHA), "over the window behind a dialog"),
       ("Screenshot", "SCRIM", style::scrim(style::VIEWER_SCRIM_ALPHA), "over the window behind a screenshot"),
     ];

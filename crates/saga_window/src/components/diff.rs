@@ -1,4 +1,4 @@
-use crate::style::{ADDED, REMOVED};
+use crate::style::{GREEN, RED};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
@@ -134,8 +134,8 @@ fn hunks(lines: &[String], at: usize, highlighted: &[Option<Vec<super::highlight
 
 pub fn color(kind: Kind) -> u32 {
   match kind {
-    Kind::Added => ADDED,
-    Kind::Removed => REMOVED,
+    Kind::Added => GREEN,
+    Kind::Removed => RED,
     Kind::Context => 0,
   }
 }

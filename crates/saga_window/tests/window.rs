@@ -860,8 +860,8 @@ fn signed_lines_before_any_hunk_header_stay_prose() {
 
 #[test]
 fn added_and_removed_lines_take_their_colors_on_an_eight_percent_tint() {
-  assert_eq!((diff::color(Kind::Added), diff::tint(Kind::Added)), (0x3DD68C, Some(0x3DD68C14)));
-  assert_eq!((diff::color(Kind::Removed), diff::tint(Kind::Removed)), (0xF2555A, Some(0xF2555A14)));
+  assert_eq!((diff::color(Kind::Added), diff::tint(Kind::Added)), (0x34D399, Some(0x34D39914)));
+  assert_eq!((diff::color(Kind::Removed), diff::tint(Kind::Removed)), (0xF87171, Some(0xF8717114)));
   assert_eq!(diff::tint(Kind::Context), None);
 }
 
