@@ -4,6 +4,7 @@ use crate::style::{MARK_SIZE, MUTED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
 
 const SHORTCUTS_WIDTH: f32 = 840.;
+const KEYS_WIDTH: f32 = 108.;
 
 pub struct Shortcut {
   pub keys: String,
@@ -19,13 +20,21 @@ pub fn legend() -> Vec<(AnyElement, String)> {
   ]
 }
 
+fn halves<T>(mut listed: Vec<T>) -> (Vec<T>, Vec<T>) {
+  let rest = listed.split_off(listed.len().div_ceil(2));
+  (listed, rest)
+}
+
 pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, String)>, opacity: f32) -> AnyElement {
-  let rows = div().flex().flex_col().gap_2().children(shortcuts.into_iter().map(|shortcut| {
-    let keys = div().flex_none().w(px(140.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(shortcut.keys);
-    div().flex().gap_4().child(keys).child(div().text_color(rgb(MUTED)).child(shortcut.action))
-  }));
+  let row = |shortcut: Shortcut| {
+    let keys = div().flex_none().w(px(KEYS_WIDTH)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(shortcut.keys);
+    div().flex().gap_4().child(keys).child(div().flex_1().min_w(px(0.)).text_color(rgb(MUTED)).child(shortcut.action))
+  };
+  let (left, right) = halves(shortcuts);
+  let column = |shortcuts: Vec<Shortcut>| div().flex_1().min_w(px(0.)).flex().flex_col().gap_2().children(shortcuts.into_iter().map(row));
+  let rows = div().flex().gap_4().child(column(left)).child(column(right));
   let marks = div().flex().flex_col().gap_2().children(legend.into_iter().map(|(glyph, meaning)| {
-    let shown = div().flex_none().w(px(140.)).flex().items_center().child(glyph);
+    let shown = div().flex_none().w(px(KEYS_WIDTH)).flex().items_center().child(glyph);
     let meaning = div().flex_1().min_w(px(0.)).text_color(rgb(MUTED)).child(meaning);
     div().flex().gap_4().items_start().child(shown).child(meaning)
   }));
@@ -34,4 +43,14 @@ pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, Strin
   let legend_title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Marks");
   let content = vec![title.into_any_element(), rows.into_any_element(), legend_title.into_any_element(), marks.into_any_element(), hint.into_any_element()];
   dialog::dialog("shortcuts", SHORTCUTS_WIDTH, opacity, content)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_shortcuts_split_in_order_into_two_columns_the_left_taking_the_odd_one() {
+    assert_eq!(halves(vec![1, 2, 3, 4, 5]), (vec![1, 2, 3], vec![4, 5]));
+  }
 }
