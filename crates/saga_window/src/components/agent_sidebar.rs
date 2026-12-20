@@ -105,7 +105,7 @@ impl Log {
       tokens: None,
       ..round.clone()
     };
-    let spaced = round.number > 1;
+    let spaced = self.entries.iter().any(|entry| matches!(entry, Entry::Round(..)));
     self.push(Entry::Round(head, spaced));
     self.after_round = true;
   }
@@ -445,6 +445,24 @@ mod tests {
     let Entry::Faded(first) = &entries[0] else { panic!("an earlier run's entries are dimmed") };
     let Entry::Round(round, _) = first.as_ref() else { panic!("the run opens with its round's row") };
     assert_eq!(agent_output::heading_names(round), Some(String::from("step 4 / codex, agy")));
+  }
+
+  #[test]
+  fn a_second_launch_of_the_same_round_number_takes_the_gap_above_its_head() {
+    let lines = [
+      "run: started 1 check text round 1",
+      "tool: test -n x",
+      "tool exit 1",
+      "run: ended 2 check failed",
+      "run: started 3 check text round 1",
+      "tool: test -n x",
+      "run: ended 4 check passed",
+    ]
+    .map(String::from);
+
+    let spaced: Vec<bool> = entries(&lines, Path::new("")).iter().filter_map(|entry| if let Entry::Round(_, spaced) = entry { Some(*spaced) } else { None }).collect();
+
+    assert_eq!(spaced, vec![false, true]);
   }
 
   #[test]
