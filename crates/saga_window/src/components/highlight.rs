@@ -1,4 +1,4 @@
-use crate::style::{MUTED, TEXT};
+use crate::style::{CODE_COMMENT, CODE_FUNCTION, CODE_KEYWORD, CODE_NUMBER, CODE_STRING, CODE_TYPE, MUTED, TEXT};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -8,21 +8,14 @@ use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter}
 
 pub type Span = (std::ops::Range<usize>, u32);
 
-const KEYWORD: u32 = 0xC678DD;
-const STRING: u32 = 0x98C379;
-const COMMENT: u32 = 0x5C6370;
-const NUMBER: u32 = 0xD19A66;
-const FUNCTION: u32 = 0x61AFEF;
-const TYPE: u32 = 0xE5C07B;
-
 fn tone(name: &str) -> u32 {
   match name.split('.').next().unwrap_or(name) {
-    "keyword" | "storage" => KEYWORD,
-    "string" => STRING,
-    "comment" => COMMENT,
-    "number" | "constant" | "boolean" => NUMBER,
-    "function" => FUNCTION,
-    "type" => TYPE,
+    "keyword" | "storage" => CODE_KEYWORD,
+    "string" => CODE_STRING,
+    "comment" => CODE_COMMENT,
+    "number" | "constant" | "boolean" => CODE_NUMBER,
+    "function" => CODE_FUNCTION,
+    "type" => CODE_TYPE,
     "punctuation" | "operator" => MUTED,
     _ => TEXT,
   }
@@ -266,9 +259,9 @@ pub fn command_spans(command: &str) -> Vec<Span> {
       let names: Vec<String> = stack.as_slice().iter().map(|scope| scope.build_string()).collect();
       let within = |class: &str| names.iter().any(|name| name.starts_with(class));
       let color = if within("comment") {
-        COMMENT
+        CODE_COMMENT
       } else if within("string") {
-        STRING
+        CODE_STRING
       } else {
         names.iter().rev().map(|name| tone(name)).find(|color| *color != TEXT).unwrap_or(TEXT)
       };
@@ -296,13 +289,6 @@ pub fn styled(text: String, spans: &[Span]) -> gpui::StyledText {
 mod tests {
   use super::*;
   use std::path::{Path, PathBuf};
-
-  const KEYWORD: u32 = 0xC678DD;
-  const STRING: u32 = 0x98C379;
-  const COMMENT: u32 = 0x5C6370;
-  const NUMBER: u32 = 0xD19A66;
-  const FUNCTION: u32 = 0x61AFEF;
-  const TYPE: u32 = 0xE5C07B;
 
   fn color_at(drawn: &[Span], at: usize) -> Option<u32> {
     drawn.iter().find(|(range, _)| range.contains(&at)).map(|(_, color)| *color)
@@ -332,6 +318,13 @@ mod tests {
   }
 
   #[test]
+  fn a_command_s_comment_takes_the_comment_color() {
+    let colors: Vec<(usize, u32)> = command_spans("ls # list them").into_iter().map(|(range, color)| (range.start, color)).filter(|(_, color)| *color == CODE_COMMENT).collect();
+
+    assert_eq!(colors.first(), Some(&(3, CODE_COMMENT)));
+  }
+
+  #[test]
   fn rust_typescript_toml_and_markdown_paths_name_a_language_and_others_none() {
     let known = ["a.rs", "a.ts", "a.tsx", "a.toml", "a.md"].map(|path| language(path).is_some());
     let unknown = ["a.py", "run.sh", "NOTES", "a.zzq"].map(|path| language(path).is_none());
@@ -353,7 +346,7 @@ mod tests {
       color_of(line, rust, "/* first */"),
     ];
 
-    assert_eq!(drawn, [Some(KEYWORD), Some(TYPE), Some(FUNCTION), Some(STRING), Some(NUMBER), Some(COMMENT)]);
+    assert_eq!(drawn, [Some(CODE_KEYWORD), Some(CODE_TYPE), Some(CODE_FUNCTION), Some(CODE_STRING), Some(CODE_NUMBER), Some(CODE_COMMENT)]);
   }
 
   #[test]
@@ -370,7 +363,7 @@ mod tests {
       color_of("# Title", markdown, "#"),
     ];
 
-    assert_eq!(drawn, [Some(KEYWORD), Some(KEYWORD), Some(STRING), Some(MUTED)]);
+    assert_eq!(drawn, [Some(CODE_KEYWORD), Some(CODE_KEYWORD), Some(CODE_STRING), Some(MUTED)]);
   }
 
   #[test]
@@ -380,7 +373,7 @@ mod tests {
 
     let drawn = [color_of(line, rust, "1.5"), color_of(line, rust, "true"), color_of(line, rust, "*")];
 
-    assert_eq!(drawn, [Some(NUMBER), Some(NUMBER), Some(MUTED)]);
+    assert_eq!(drawn, [Some(CODE_NUMBER), Some(CODE_NUMBER), Some(MUTED)]);
   }
 
   #[test]
@@ -420,7 +413,7 @@ mod tests {
     let plain: Vec<bool> = drawn.iter().map(Option::is_none).collect();
     let keyword = drawn[3].as_deref().and_then(|spans| color_at(spans, 0));
 
-    assert_eq!((plain, keyword), (vec![true, true, false, false, true], Some(KEYWORD)));
+    assert_eq!((plain, keyword), (vec![true, true, false, false, true], Some(CODE_KEYWORD)));
   }
 
   fn first_color(printed: &[&str], project: &Path, at: usize) -> Option<u32> {
@@ -432,7 +425,7 @@ mod tests {
     let folder = project("inside", &[("src/a.rs", "/* opens\nlet x = 1; */\n")]);
     let printed = ["Edit src/a.rs", "@@ -1,0 +2,1 @@", "+let x = 1; */"];
 
-    assert_eq!((first_color(&printed, &folder, 2), first_color(&printed, nowhere(), 2)), (Some(COMMENT), Some(KEYWORD)));
+    assert_eq!((first_color(&printed, &folder, 2), first_color(&printed, nowhere(), 2)), (Some(CODE_COMMENT), Some(CODE_KEYWORD)));
   }
 
   #[test]
@@ -440,7 +433,7 @@ mod tests {
     let folder = project("sides", &[("src/a.rs", "/* opens\nlet x = 1; */\n")]);
     let printed = ["Edit src/a.rs", "@@ -2,2 +2,1 @@", " let x = 1; */", "-let y = 2;"];
 
-    assert_eq!((first_color(&printed, &folder, 2), first_color(&printed, &folder, 3)), (Some(COMMENT), Some(KEYWORD)));
+    assert_eq!((first_color(&printed, &folder, 2), first_color(&printed, &folder, 3)), (Some(CODE_COMMENT), Some(CODE_KEYWORD)));
   }
 
   #[test]
@@ -448,7 +441,7 @@ mod tests {
     let folder = project("changed", &[("src/a.rs", "/* opens\nsomething else */\n")]);
     let printed = ["Edit src/a.rs", "@@ -1,0 +2,1 @@", "+let x = 1; */"];
 
-    assert_eq!(first_color(&printed, &folder, 2), Some(KEYWORD));
+    assert_eq!(first_color(&printed, &folder, 2), Some(CODE_KEYWORD));
   }
 
   #[test]
@@ -461,7 +454,7 @@ mod tests {
 
     let drawn = [up.as_str(), absolute.as_str(), "Edit linked.rs"].map(|edit| first_color(&[edit, "@@ -1,0 +2,1 @@", "+let x = 1; */"], &inner, 2));
 
-    assert_eq!(drawn, [Some(KEYWORD); 3]);
+    assert_eq!(drawn, [Some(CODE_KEYWORD); 3]);
   }
 
   #[test]
@@ -471,7 +464,7 @@ mod tests {
     let drawn = log_spans(&printed, nowhere());
     let colors: Vec<Option<u32>> = [4, 5].iter().map(|at| drawn[*at].as_deref().and_then(|spans| color_at(spans, 0))).collect();
 
-    assert_eq!(colors, vec![Some(COMMENT), Some(KEYWORD)]);
+    assert_eq!(colors, vec![Some(CODE_COMMENT), Some(CODE_KEYWORD)]);
   }
 
   #[test]
@@ -494,6 +487,6 @@ mod tests {
 
     let drawn = command_spans(command);
 
-    assert_eq!((color_at(&drawn, 0), color_at(&drawn, command.find('"').unwrap_or(0))), (Some(KEYWORD), Some(STRING)));
+    assert_eq!((color_at(&drawn, 0), color_at(&drawn, command.find('"').unwrap_or(0))), (Some(CODE_KEYWORD), Some(CODE_STRING)));
   }
 }

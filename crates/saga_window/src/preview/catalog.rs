@@ -5,6 +5,8 @@ use crate::columns::Columns;
 use crate::components::agent_sidebar::{Entry, SidebarInput, SidebarLog};
 use crate::components::band::BandInput;
 use crate::components::chapter_row::{Drawn, Pick};
+use crate::components::diff;
+use crate::components::diff::Kind;
 use crate::components::fade::Fill;
 use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
@@ -26,7 +28,7 @@ use crate::sign_off::{Focus, Waiting};
 use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MARK_SIZE, MONO_FAMILY, MUTED, PANEL, RED, TEXT};
 use crate::toasts::{TOAST_TOP, ToastKind};
 use crate::{animation, columns, issues, keybindings, list_rows, parse, screens, style};
-use gpui::{AnyElement, App, Div, FontWeight, IntoElement, ParentElement, ScrollHandle, Styled, div, px, rgb};
+use gpui::{AnyElement, App, Div, FontWeight, IntoElement, ParentElement, Rgba, ScrollHandle, Styled, div, px, rgb};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
@@ -947,7 +949,7 @@ fn text_effects() -> Vec<State> {
   ]
 }
 
-const COLORS: [(&str, u32, &str); 20] = [
+pub(crate) const COLORS: [(&str, u32, &str); 31] = [
   ("BACKGROUND", style::BACKGROUND, "the window and its dialogs"),
   ("PANEL", style::PANEL, "sidebars, band and status bar"),
   ("HOVERED", style::HOVERED, "a tab under the pointer"),
@@ -968,17 +970,45 @@ const COLORS: [(&str, u32, &str); 20] = [
   ("WAITING", style::WAITING, "a waiting tab at its brightest"),
   ("ATTENTION", style::ATTENTION, "a tab with a bell at its brightest"),
   ("RED", style::RED, "failed"),
+  ("ADDED", style::ADDED, "a diff's added lines"),
+  ("REMOVED", style::REMOVED, "a diff's removed lines"),
+  ("HUNK", style::HUNK, "a diff's line numbers"),
+  ("CODE_KEYWORD", style::CODE_KEYWORD, "a keyword in code"),
+  ("CODE_STRING", style::CODE_STRING, "a string in code"),
+  ("CODE_COMMENT", style::CODE_COMMENT, "a comment in code"),
+  ("CODE_NUMBER", style::CODE_NUMBER, "a number or constant in code"),
+  ("CODE_FUNCTION", style::CODE_FUNCTION, "a function in code"),
+  ("CODE_TYPE", style::CODE_TYPE, "a type in code"),
+  ("SHINE", style::SHINE, "the light crossing a running label"),
+  ("SCRIM", style::SCRIM, "the dark behind a dialog, half clear"),
 ];
+
+fn swatch(fill: Rgba) -> Div {
+  div().flex_none().w(px(56.)).h(px(24.)).rounded(px(4.)).border_1().border_color(rgb(LINE)).bg(fill)
+}
 
 fn palette() -> Vec<State> {
   let colors = state("Colors", COLUMN, None, |_, _| {
     let rows = COLORS.map(|(name, color, used)| {
-      let swatch = div().flex_none().w(px(56.)).h(px(24.)).rounded(px(4.)).border_1().border_color(rgb(LINE)).bg(rgb(color));
       let code = div().flex_none().w(px(80.)).font_family(MONO_FAMILY).text_size(px(12.)).text_color(rgb(MUTED)).child(format!("#{:06x}", color));
-      let named = div().flex_none().w(px(140.)).child(name);
-      div().flex().items_center().gap_3().child(swatch).child(named).child(code).child(div().text_color(rgb(MUTED)).child(used))
+      let named = div().flex_none().w(px(190.)).child(name);
+      div().flex().items_center().gap_3().child(swatch(rgb(color))).child(named).child(code).child(div().text_color(rgb(MUTED)).child(used))
     });
     div().p(px(EDGE)).flex().flex_col().gap_2().children(rows).into_any_element()
   });
-  vec![colors]
+  let tint = |kind| diff::tint(kind).map_or(style::band_shade(), gpui::rgba);
+  let mixes = [
+    ("BACKGROUND and LINE", style::active_row(), "an active step's row"),
+    ("ADDED, faint", tint(Kind::Added), "behind a diff's added lines"),
+    ("REMOVED, faint", tint(Kind::Removed), "behind a diff's removed lines"),
+    ("SCRIM, half clear", style::scrim(), "over the window behind a dialog"),
+  ];
+  let mixed = state("Mixed from them", COLUMN, None, move |_, _| {
+    let rows = mixes.map(|(name, color, used)| {
+      let named = div().flex_none().w(px(190.)).child(name);
+      div().flex().items_center().gap_3().child(swatch(color)).child(named).child(div().text_color(rgb(MUTED)).child(used))
+    });
+    div().p(px(EDGE)).flex().flex_col().gap_2().children(rows).into_any_element()
+  });
+  vec![colors, mixed]
 }

@@ -28,6 +28,7 @@ pub fn scroll_fade(area: Div, scrolled: f32, background: Rgba, height: f32) -> D
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::style::PANEL;
   use gpui::rgb;
 
   #[test]
@@ -37,20 +38,20 @@ mod tests {
 
   #[test]
   fn an_area_at_its_top_draws_no_gradient() {
-    assert!(fade_box(0., rgb(0x0c0f11), 140.).is_none());
+    assert!(fade_box(0., rgb(PANEL), 140.).is_none());
   }
 
   #[test]
   fn an_area_scrolled_down_draws_one_box_as_tall_as_asked() {
-    let (height, top) = fade_box(200., rgb(0x0c0f11), 140.).unwrap();
+    let (height, top) = fade_box(200., rgb(PANEL), 140.).unwrap();
 
     assert_eq!(height, 140.);
-    assert_eq!(top, rgb(0x0c0f11));
+    assert_eq!(top, rgb(PANEL));
   }
 
   #[test]
   fn an_area_part_way_back_to_its_top_draws_the_box_fainter_at_the_same_height() {
-    let (height, top) = fade_box(12., rgb(0x0c0f11), 140.).unwrap();
+    let (height, top) = fade_box(12., rgb(PANEL), 140.).unwrap();
 
     assert_eq!(height, 140.);
     assert!(top.a > 0. && top.a < 1.);

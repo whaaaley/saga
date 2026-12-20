@@ -1,10 +1,8 @@
 use crate::components::diff;
 use crate::components::diff::{Kind, Row};
-use crate::style::{LINE, MUTED};
+use crate::style::{BACKGROUND, HUNK, LINE, MUTED};
 use gpui::{AnyElement, App, FontFeatures, InteractiveElement, IntoElement, ParentElement, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, px, rgb, rgba};
 
-const BACKGROUND: u32 = 0x101315;
-const HUNK: u32 = 0x2aa4e0;
 const THUMB_INSET: f32 = 4.;
 const THUMB_HEIGHT: f32 = 4.;
 

@@ -1,3 +1,5 @@
+use crate::style::{ADDED, REMOVED};
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
   Prose(Vec<String>),
@@ -18,8 +20,6 @@ pub enum Kind {
   Context,
 }
 
-pub const ADDED: u32 = 0x3dd68c;
-pub const REMOVED: u32 = 0xf2555a;
 const TINT_ALPHA: u32 = 0x14;
 
 pub fn split(lines: &[String], project: &std::path::Path) -> Vec<Piece> {

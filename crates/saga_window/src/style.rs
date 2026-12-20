@@ -33,6 +33,30 @@ pub(crate) const RED: u32 = 0xf87171;
 
 pub(crate) const AMBER: u32 = 0xfbbf24;
 
+pub(crate) const ADDED: u32 = 0x3dd68c;
+
+pub(crate) const REMOVED: u32 = 0xf2555a;
+
+pub(crate) const HUNK: u32 = 0x2aa4e0;
+
+pub(crate) const CODE_KEYWORD: u32 = 0xc678dd;
+
+pub(crate) const CODE_STRING: u32 = 0x98c379;
+
+pub(crate) const CODE_COMMENT: u32 = 0x5c6370;
+
+pub(crate) const CODE_NUMBER: u32 = 0xd19a66;
+
+pub(crate) const CODE_FUNCTION: u32 = 0x61afef;
+
+pub(crate) const CODE_TYPE: u32 = 0xe5c07b;
+
+pub(crate) const SHINE: u32 = 0xffffff;
+
+pub(crate) const SCRIM: u32 = 0x000000;
+
+pub(crate) const SCRIM_ALPHA: f32 = 0.5;
+
 pub(crate) const LINE_RATIO: f32 = 24. / 14.;
 
 pub(crate) fn first_line_icon_top(size: f32, icon: f32) -> f32 {
@@ -70,6 +94,14 @@ pub(crate) fn tabular_figures() -> FontFeatures {
 
 pub(crate) fn band_shade() -> Rgba {
   gpui::rgb(PANEL)
+}
+
+pub(crate) fn active_row() -> Rgba {
+  blend(gpui::rgb(BACKGROUND), gpui::rgb(LINE), 0.5)
+}
+
+pub(crate) fn scrim() -> Rgba {
+  Rgba { a: SCRIM_ALPHA, ..gpui::rgb(SCRIM) }
 }
 
 pub(crate) fn blend(low: Rgba, high: Rgba, amount: f32) -> Rgba {

@@ -11,7 +11,7 @@ use crate::list_rows::{Header, ListRow};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BACKGROUND, BLUE, COLUMN_GAP, EDGE, FAINT, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE, LINE_RATIO, LIT, MARK_SIZE, MUTED, RED, TEXT};
+use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, FAINT, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE_RATIO, LIT, MARK_SIZE, MUTED, RED, TEXT};
 use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -91,7 +91,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
   }
   let leading = band_label.map(|label| div().flex_none().w(px(columns.key)).h(px(ICON_SIZE)).text_color(rgb(MUTED)).child(clipped(String::from(label), style::band_shade())));
   let lit = band_label.is_none() && highlighted(&chapter.label);
-  let background = style::blend(rgb(BACKGROUND), rgb(LINE), 0.5);
+  let background = style::active_row();
   let mut line = div()
     .flex()
     .items_start()

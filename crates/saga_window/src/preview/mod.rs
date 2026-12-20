@@ -233,6 +233,41 @@ mod tests {
 
   const DRAWS_NOTHING_ITSELF: [&str; 4] = ["agent_output", "diff", "highlight", "raw_text"];
 
+  fn source_files(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let entries = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+    entries.flat_map(|path| if path.is_dir() { source_files(&path) } else { vec![path] }).collect()
+  }
+
+  fn writes_a_color(line: &str) -> bool {
+    let hex = line.split("0x").skip(1).any(|rest| rest.chars().take_while(char::is_ascii_hexdigit).count() == 6);
+    let called = |name: &&str| line.match_indices(&format!("{}(", name)).any(|(at, _)| !line[..at].ends_with('_'));
+    hex || ["black", "white", "hsla"].iter().any(called)
+  }
+
+  #[test]
+  fn only_the_palette_writes_a_color() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let files = source_files(&folder).into_iter().filter(|path| !path.ends_with("style.rs"));
+    let found: Vec<String> = files
+      .flat_map(|path| {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<String> = text.lines().filter(|line| writes_a_color(line)).map(|line| format!("{}: {}", path.display(), line.trim())).collect();
+        lines
+      })
+      .collect();
+
+    assert!(found.is_empty(), "{:#?}", found);
+  }
+
+  #[test]
+  fn the_palette_page_shows_every_color_of_the_palette() {
+    let style = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/style.rs")).unwrap();
+    let written: HashSet<&str> = style.lines().filter(|line| line.contains(": u32 = 0x")).filter_map(|line| line.split("const ").nth(1)?.split(':').next()).collect();
+    let shown: HashSet<&str> = catalog::COLORS.iter().map(|(name, ..)| *name).collect();
+
+    assert_eq!(written, shown);
+  }
+
   #[test]
   fn every_component_file_is_shown_or_draws_nothing_itself() {
     let shown: HashSet<String> = catalog::components().iter().flat_map(|component| component.files).map(|file| String::from(*file)).collect();
