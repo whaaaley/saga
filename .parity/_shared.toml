@@ -9,7 +9,6 @@ include = [
   "CLAUDE.md",
   ".github/workflows/release.yaml",
   ".github/workflows/check.yaml",
-  "scripts/ci/**",
   "LICENSE",
 ]
 secrets = [".env", ".env.*", ".dev.vars", ".dev.vars.*", "!*.example"]

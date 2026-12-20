@@ -6,6 +6,7 @@ on:
       - main
   workflow_dispatch:
 
+# A release runs to its end, since one cut short could leave a tag with no release; the next push waits for it.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -56,7 +57,8 @@ jobs:
       - name: Clone repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ needs.release.outputs.tag }}
+          # The commit the checks ran on, which cadence tagged; a bare tag name could match a branch first.
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up Rust
@@ -74,6 +76,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
           REPO: ${{ github.repository }}
+        # A rerun skips a binary the release already holds, and replaces one whose upload never finished.
         run: |
           state=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[] | select(.name == "saga-linux-x86_64.tar.gz") | .state')
           if [ "$state" = uploaded ]; then exit 0; fi

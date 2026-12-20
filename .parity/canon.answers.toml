@@ -27,6 +27,11 @@ why = "saga-window builds on Linux only, so there is no platform matrix"
 verdict = "project"
 behavior = "aligning would run builds on platforms saga cannot build"
 
+[[files.".github/workflows/release.yaml".63f916f26c3c]]
+why = "saga has no go.mod; the only Go it runs is cadence, by its pinned version"
+verdict = "project"
+behavior = "aligning would read a go.mod saga does not have"
+
 [[files.".github/workflows/release.yaml".7984270a145e]]
 why = "saga is Rust, built with rustup, not Go"
 verdict = "project"
@@ -37,42 +42,26 @@ why = "saga ships one Linux archive, not a per-platform Go binary matrix"
 verdict = "project"
 behavior = "aligning would build Go binaries saga does not have"
 
-[[files.".github/workflows/release.yaml".ae7e0b91c402]]
+[[files.".github/workflows/release.yaml".e4014a5809c8]]
 why = "saga uploads its one Linux archive, not per-platform Go binaries"
 verdict = "project"
 behavior = "aligning would upload Go binaries saga does not build"
 
-[[files.".github/workflows/release.yaml".b529826f1acc]]
-why = "saga adopted cadence first, as the maintainer asked; canon, via, parity and treescan switch to it next"
+[[files.".github/workflows/release.yaml".e9bb5c1c9f52]]
+why = "saga uploads its one Linux archive, not per-platform Go binaries"
 verdict = "project"
-behavior = "aligning would bring back the hand-run release script the maintainer replaced with cadence"
-
-[[files.".github/workflows/release.yaml".c0d1a30ef9a5]]
-why = "saga adopted cadence first, as the maintainer asked; canon, via, parity and treescan switch to it next"
-verdict = "project"
-behavior = "aligning would bring back the hand-run release script the maintainer replaced with cadence"
-
-[[files.".github/workflows/release.yaml".e5f3d08fe0ea]]
-why = "saga adopted cadence first, as the maintainer asked; canon, via, parity and treescan switch to it next"
-verdict = "project"
-behavior = "aligning would bring back the hand-run release script the maintainer replaced with cadence"
+behavior = "aligning would upload Go binaries saga does not build"
 
 [[files.".github/workflows/release.yaml".eb2f0af2c4a3]]
 why = "saga runs on ubuntu alone, where bash is the default shell"
 verdict = "project"
 behavior = "no behavior change; canon needs bash on windows"
-[files."scripts/ci/build-archive.sh"]
+[files.".hooks/commit-msg"]
 
-[[files."scripts/ci/build-archive.sh".file]]
-why = "saga packs saga and saga-window into one archive with its tag written in for saga update; canon uploads bare Go binaries"
-verdict = "project"
-behavior = "without it saga update has no archive to download"
-[files."scripts/ci/create-release.sh"]
-
-[[files."scripts/ci/create-release.sh".file]]
-why = "cadence replaces this script in saga; the others drop it when they switch"
-verdict = "project"
-behavior = "aligning would keep a release script no workflow runs"
+[[files.".hooks/commit-msg".4645c6829604]]
+why = "motto replaces validate-commit; saga's hook switches once the maintainer approves running it"
+verdict = "reference"
+notes = "until then saga's hook checks messages with the validate-commit clone"
 [files."scripts/loc.sh"]
 
 [[files."scripts/loc.sh".89e4068eb451]]
