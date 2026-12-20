@@ -98,6 +98,10 @@ impl Scroll {
     }
   }
 
+  pub fn turned(&self) -> bool {
+    self.turned.get()
+  }
+
   pub fn take_turned(&self) -> bool {
     self.turned.replace(false)
   }
@@ -107,17 +111,23 @@ impl Scroll {
   }
 
   pub fn jump(&self, distance: f32) {
+    self.turned.set(true);
+    self.hold(distance);
+  }
+
+  pub fn hold(&self, distance: f32) {
     self.glide.set(None);
     self.set(distance);
   }
 
   pub fn glide(&self, distance: f32, window: &mut Window) {
+    self.turned.set(true);
     self.start(distance, glide_time(distance - self.scrolled()), window);
   }
 
   pub fn follow(&self, distance: f32, window: &mut Window) {
     if (self.landing() - distance).abs() >= 1. {
-      self.glide(distance, window);
+      self.start(distance, glide_time(distance - self.scrolled()), window);
     }
   }
 

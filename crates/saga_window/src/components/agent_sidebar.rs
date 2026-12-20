@@ -349,7 +349,14 @@ impl SidebarLog {
     }
   }
 
+  fn settle(&mut self) {
+    let lands_at_foot = self.scroll.overflow() - self.scroll.landing() < 1.;
+    let turned = self.scroll.take_turned();
+    self.following = lands_at_foot || (self.following && !turned);
+  }
+
   pub(crate) fn sync(&mut self, past: &[&Prepared], live: Option<&Prepared>) {
+    self.settle();
     let steps: Vec<usize> = past.iter().map(|run| run.run.step).collect();
     let lines = live.map_or(&[][..], |run| run.run.lines.as_slice());
     let live_run = live.map(|run| (run.run.step, run.run.started));
@@ -360,9 +367,8 @@ impl SidebarLog {
     if lines == self.lines.as_slice() && steps == self.past {
       return;
     }
-    self.following = self.entries.is_empty() || self.scroll.overflow() - self.scroll.landing() < 1.;
     let top = (self.following && !self.entries.is_empty()).then(|| {
-      self.scroll.jump(self.scroll.scrolled().min(self.scroll.overflow()) - 0.5);
+      self.scroll.hold(self.scroll.scrolled().min(self.scroll.overflow()) - 0.5);
       self.state.logical_scroll_top()
     });
     let mut entries = stacked(past);
@@ -384,9 +390,7 @@ impl SidebarLog {
   }
 
   pub(crate) fn follow(&mut self, window: &mut gpui::Window) {
-    if self.scroll.take_turned() {
-      self.following = self.scroll.overflow() - self.scroll.landing() < 1.;
-    }
+    self.settle();
     if !self.following {
       return;
     }
@@ -394,7 +398,8 @@ impl SidebarLog {
   }
 
   pub(crate) fn at_latest(&self) -> bool {
-    self.scroll.overflow() - self.scroll.scrolled() < 1.
+    let followed = self.following && !self.scroll.turned();
+    followed || self.scroll.overflow() - self.scroll.scrolled() < 1.
   }
 
   pub(crate) fn latest(&self) -> f32 {
@@ -797,6 +802,58 @@ mod tests {
     draw_log(cx, &log);
 
     assert_eq!((at_foot, log.borrow().at_latest()), (true, false));
+  }
+
+  #[gpui::test]
+  fn a_followed_log_stays_at_its_latest_line_while_lines_stream_in_faster_than_it_glides(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
+    draw_following(cx, &log);
+
+    let mut seen = Vec::new();
+    for count in [220, 260, 300] {
+      log.borrow_mut().sync(&[], Some(&live(&numbered(count))));
+      draw_following(cx, &log);
+      draw_following(cx, &log);
+      let behind = log.borrow().latest() - log.borrow().scroll.scrolled() >= 1.;
+      seen.push((behind, log.borrow().at_latest()));
+    }
+
+    assert_eq!(seen, vec![(true, true); 3]);
+  }
+
+  #[gpui::test]
+  fn a_log_the_user_scrolls_back_up_stops_following(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
+    draw_following(cx, &log);
+    log.borrow().scroll.jump(360.);
+
+    log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
+    draw_following(cx, &log);
+
+    let log = log.borrow();
+    assert_eq!((log.at_latest(), log.latest() - log.scroll.landing() >= 1.), (false, true));
+  }
+
+  #[gpui::test]
+  fn a_log_the_user_returns_to_its_foot_shows_no_pill_as_the_next_lines_stream_in(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
+    draw_following(cx, &log);
+    log.borrow().scroll.jump(360.);
+    draw_following(cx, &log);
+    cx.update(|window, _| log.borrow().glide_to_latest(window));
+    draw_following(cx, &log);
+
+    log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
+    draw_following(cx, &log);
+
+    let log = log.borrow();
+    assert_eq!((log.at_latest(), log.latest() - log.scroll.landing() < 1.), (true, true));
   }
 
   #[gpui::test]
