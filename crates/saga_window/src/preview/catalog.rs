@@ -25,6 +25,7 @@ use crate::components::{
   agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, file_name, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine, shortcuts, sign_off, status_bar, switcher,
   tabs, toasts,
 };
+use crate::go_to;
 use crate::go_to::Toward;
 use crate::icons::SEARCH_PATH;
 use crate::issues::{Issue, Listing};
@@ -33,11 +34,11 @@ use crate::parse::Mark;
 use crate::preview::stress;
 use crate::preview::stress::{Arriving, Sweep};
 use crate::sign_off::{Focus, Waiting};
-use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MARK_SIZE, MONO_FAMILY, MUTED, PANEL, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MARK_SIZE, MONO_FAMILY, MUTED, PANEL, RED, SURFACE, TEXT};
 use crate::tabs::{FirstRead, bar_share};
 use crate::toasts::{TOAST_TOP, ToastKind};
 use crate::{animation, columns, issues, keybindings, list_rows, parse, screens, style};
-use gpui::{AnyElement, App, Div, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, rgb};
+use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Rgba, StatefulInteractiveElement, Styled, div, point, px, rgb};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
@@ -47,6 +48,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const COLUMN: f32 = 720.;
 const WIDE_WINDOW: f32 = 1600.;
+const BOTH_WINDOW: f32 = 1000.;
 const SIDEBAR_HEIGHT: f32 = 640.;
 const BAND_WINDOW: f32 = 480.;
 const DIALOG_FRAME: f32 = 900.;
@@ -90,11 +92,16 @@ pub(super) fn components() -> Vec<Component> {
     component("Parts", "Marks and icons", &["components/chapter_row", "components/tabs"], marks()),
     component("Parts", "Text effects", &["components/shine", "components/fade", "components/file_name"], text_effects()),
     component("Parts", "Palette", &["style"], palette()),
-    component("Stress", "Long saga", &["list_rows", "components/scroll"], vec![stress_page("2,000 steps in 200 chapters", true, false)]),
-    component("Stress", "Long run log", &["components/agent_sidebar"], vec![stress_page("200 rounds of 10 commands", false, true)]),
+    component("Stress", "Long saga", &["list_rows", "components/scroll"], vec![stress_page("2,000 steps in 200 chapters", true, false, WIDE_WINDOW)]),
+    component("Stress", "Long run log", &["components/agent_sidebar"], vec![stress_page("200 rounds of 10 commands", false, true, WIDE_WINDOW)]),
     component("Stress", "Long raw view", &["components/raw_view", "components/raw_text"], vec![long_raw_page()]),
     component("Stress", "Long backlog", &["components/issues_sidebar", "issues"], vec![long_backlog_page()]),
-    component("Stress", "Both at once", &["components/saga_view"], vec![stress_page("The long saga beside the long run log", true, true)]),
+    component(
+      "Stress",
+      "Both at once",
+      &["components/saga_view"],
+      vec![stress_page("The long saga beside the long run log in a window 1,000 wide", true, true, BOTH_WINDOW)],
+    ),
   ]
 }
 
@@ -332,11 +339,19 @@ fn tab_bars() -> Vec<State> {
 
 fn covered_saga_view() -> State {
   let saga = samples::saga(1, samples::RUNNING, samples::RUNNING_CURRENT);
-  let lazy = synced(&saga, true);
-  let scroll = Scroll::new(rgb(LINE));
-  state("A toast over it, the active step below the view", COLUMN, Some(760.), move |_, cx| {
+  let lazy = synced(&saga, false);
+  let (scroll, tries) = (Scroll::new(rgb(LINE)), Cell::new(0));
+  state("A toast over it, the active step below the view", COLUMN, Some(760.), move |window, cx| {
+    let at_top = lazy.scroll.overflow() > 0. && lazy.scroll.scrolled() < 0.5;
+    if !at_top && tries.get() < 10 {
+      tries.set(tries.get() + 1);
+      lazy.scroll.jump(0.);
+      window.on_next_frame(|window, _| window.refresh());
+    }
     let band = saga_band(&saga, &scroll, band_input(&saga), cx);
-    let area = list_area(&saga, &lazy, columns::list_columns(cx, &saga.status.chapters)).child(pill::go_to_pill(String::from("Active step 6"), Toward::Down, Rc::new(|_, _, _| {})));
+    let chapters = &saga.status.chapters;
+    let pill = go_to::list_pill(&lazy, chapters).zip(go_to::pill_label(chapters)).map(|(toward, label)| pill::go_to_pill(label, toward, Rc::new(|_, _, _| {})));
+    let area = list_area(&saga, &lazy, columns::list_columns(cx, chapters)).children(pill);
     let nothing: toasts::Dismissed = Rc::new(|_, _, _| {});
     let toast = toasts::toast_stack(vec![toast_card(1, ToastKind::Waiting, "Step waiting for you", "saga: release", true)], TOAST_TOP, nothing.clone(), nothing);
     let view = saga_view::saga_view(saga_header(&saga, false, None, None), None, area, band, Some(toast));
@@ -706,10 +721,11 @@ struct LongLog {
   log: Rc<RefCell<SidebarLog>>,
   sweep: Sweep,
   arriving: Rc<Arriving>,
+  width: f32,
 }
 
 impl LongLog {
-  fn new(sweep: Sweep, rounds: usize) -> Option<LongLog> {
+  fn new(sweep: Sweep, rounds: usize, width: f32) -> Option<LongLog> {
     let prepared = |arrived| agent_sidebar::prepare(&stress::long_log(rounds, arrived), false, Path::new(""));
     Some(LongLog {
       fewer: prepared(0)?,
@@ -718,6 +734,7 @@ impl LongLog {
       log: Rc::new(RefCell::new(SidebarLog::new())),
       sweep,
       arriving: Rc::new(Arriving::new()),
+      width,
     })
   }
 
@@ -735,7 +752,7 @@ impl LongLog {
     let input = SidebarInput {
       run: Some(&live.run),
       failure: None,
-      width: agent_output::sidebar_width(WIDE_WINDOW),
+      width: self.width,
       time: Some(agent_output::top_bar_time(&live.run, 94, &parse::ago(240))),
       none_kept: None,
       latest,
@@ -815,22 +832,27 @@ fn long_raw_page() -> State {
 
 fn long_backlog_page() -> State {
   let held: OnceCell<LongBacklog> = OnceCell::new();
-  state("2,000 issues in chains of ten", COLUMN, Some(SIDEBAR_HEIGHT), move |_, _| {
+  state("2,000 issues in chains of ten", issues_sidebar::ISSUES_SIDEBAR_WIDTH, Some(SIDEBAR_HEIGHT), move |_, _| {
     let long = held.get_or_init(|| LongBacklog::new(Sweep::new(), stress::ISSUES));
     stressed(stress::controls(&long.sweep, None), long.draw())
   })
 }
 
-fn stress_page(name: &'static str, saga: bool, log: bool) -> State {
-  let side = agent_output::sidebar_width(WIDE_WINDOW);
-  let width = if saga { COLUMN } else { 0. } + if log { side } else { 0. };
+fn stress_widths(saga: bool, log: bool, window: f32) -> (f32, f32) {
+  let (list, side) = agent_output::columns(window);
+  let width = if saga { if log { list } else { COLUMN } } else { 0. } + if log { side } else { 0. };
+  (width, side)
+}
+
+fn stress_page(name: &'static str, saga: bool, log: bool, window: f32) -> State {
+  let (width, side) = stress_widths(saga, log, window);
   let held: RefCell<Option<Stressed>> = RefCell::new(None);
   state(name, width, Some(SIDEBAR_HEIGHT), move |window, cx| {
     let mut held = held.borrow_mut();
     let (sweep, long_saga, long_log) = held.get_or_insert_with(|| {
       let sweep = Sweep::new();
       let saga = saga.then(|| LongSaga::new(sweep.beside(), stress::STEPS));
-      let log = log.then(|| LongLog::new(sweep.beside(), stress::ROUNDS)).flatten();
+      let log = log.then(|| LongLog::new(sweep.beside(), stress::ROUNDS, side)).flatten();
       (sweep, saga, log)
     });
     let controls = stress::controls(sweep, long_log.as_ref().map(|long| &long.arriving));
@@ -888,6 +910,8 @@ fn run_log_entries() -> Vec<State> {
   ]
 }
 
+const UNREAD: Option<&str> = Some("saga: hooks.issues exited 1: bd: no database found");
+
 fn issue_lists() -> Vec<State> {
   let shown = |name, found: Vec<Issue>, failure: Option<&'static str>, height| {
     let (found, pane) = (Arc::new(Listing::new(found)), RefCell::new(IssuesPane::new()));
@@ -903,7 +927,8 @@ fn issue_lists() -> Vec<State> {
   let found = || issues::parse(samples::ISSUES).unwrap_or_default();
   vec![
     shown("Active, next, locked and their dependencies", found(), None, 780.),
-    shown("A backlog that could not be read", found(), Some("saga: hooks.issues exited 1: bd: no database found"), 780.),
+    shown("A later read failed, the last backlog kept", found(), UNREAD, 780.),
+    shown("The first read failed", Vec::new(), UNREAD, 160.),
     shown("Empty", Vec::new(), None, 160.),
   ]
 }
@@ -963,26 +988,104 @@ fn changed_config() -> Waiting {
   }])
 }
 
+type Pose = fn(Point<Pixels>) -> Vec<viewer::Act>;
+
+fn zoomed(center: Point<Pixels>) -> Vec<viewer::Act> {
+  let at = center + point(px(-120.), px(-150.));
+  vec![viewer::Act::Zoom { notches: 5., at }]
+}
+
+fn dragged(center: Point<Pixels>) -> Vec<viewer::Act> {
+  let to = center + point(px(-200.), px(-250.));
+  let mut acts = zoomed(center);
+  acts.extend([viewer::Act::Grab(center), viewer::Act::Drag(to), viewer::Act::Release(to)]);
+  acts
+}
+
+struct PosedViewer {
+  viewing: Viewer,
+  pose: Option<Pose>,
+  closed: bool,
+  first: (Vec<screens::Screen>, usize, Option<Pose>),
+  visit: u64,
+}
+
+impl PosedViewer {
+  fn new(screens: Vec<screens::Screen>, at: usize, pose: Option<Pose>) -> PosedViewer {
+    PosedViewer {
+      viewing: Viewer::new(screens.clone(), at),
+      pose,
+      closed: false,
+      first: (screens, at, pose),
+      visit: super::visit(),
+    }
+  }
+
+  fn as_first_on_each_visit(&mut self) {
+    if self.visit != super::visit() {
+      let (screens, at, pose) = self.first.clone();
+      *self = PosedViewer::new(screens, at, pose);
+    }
+  }
+
+  fn act(&mut self, act: viewer::Act) {
+    self.closed |= self.viewing.act(act);
+  }
+
+  fn settled(&mut self) -> bool {
+    let Some(pose) = self.pose else { return true };
+    let area = self.viewing.area.get();
+    if area.is_empty() {
+      return false;
+    }
+    self.pose = None;
+    for act in pose(area.center()) {
+      self.viewing.act(act);
+    }
+    true
+  }
+}
+
+fn posed_viewer(posed: &Rc<RefCell<PosedViewer>>, window: &gpui::Window) -> AnyElement {
+  posed.borrow_mut().as_first_on_each_visit();
+  if !posed.borrow_mut().settled() {
+    window.on_next_frame(|window, _| window.refresh());
+  }
+  let state = posed.clone();
+  if posed.borrow().closed {
+    let reopen = move |_: &gpui::ClickEvent, window: &mut gpui::Window, _: &mut App| {
+      state.borrow_mut().closed = false;
+      window.refresh();
+    };
+    let button = div().id("viewer-reopen").debug_selector(|| String::from("viewer-reopen")).px_3().py_1().rounded_full().border_1().border_color(rgb(LINE));
+    let button = button.bg(rgb(SURFACE)).text_color(rgb(TEXT)).cursor_pointer().on_click(reopen).child("Open the viewer again");
+    return div().size_full().flex().items_center().justify_center().child(button).into_any_element();
+  }
+  let on_act: viewer::OnAct = Rc::new(move |act, window, _| {
+    state.borrow_mut().act(act);
+    window.refresh();
+  });
+  viewer::viewer(&posed.borrow().viewing, 1., on_act)
+}
+
 fn viewers() -> Vec<State> {
   let screens = sample_screens();
-  let shown = |name, screens: Vec<screens::Screen>, at, notches: f32| {
-    let mut viewing = Viewer::new(screens, at);
-    viewing.act(viewer::Act::Zoom { notches, at: gpui::Point::default() });
-    let viewing = Rc::new(RefCell::new(viewing));
-    state(name, DIALOG_FRAME, Some(600.), move |_, _| {
-      let state = viewing.clone();
-      let on_act: viewer::OnAct = Rc::new(move |act, window, _| {
-        state.borrow_mut().act(act);
-        window.refresh();
-      });
-      viewer::viewer(&viewing.borrow(), 1., on_act)
-    })
+  let shown = |name, screens: Vec<screens::Screen>, at, pose: Option<Pose>| {
+    let posed = Rc::new(RefCell::new(PosedViewer::new(screens, at, pose)));
+    state(name, DIALOG_FRAME, Some(600.), move |window, _| posed_viewer(&posed, window))
   };
+  let mut three = screens.clone();
+  let mut middle = three[0].clone();
+  middle.path = middle.path.with_file_name("window-again.png");
+  three.insert(1, middle);
   vec![
-    shown("Just opened, the first of two", screens.clone(), 0, 0.),
-    shown("Zoomed in", screens.clone(), 0, 5.),
-    shown("One that cannot be read, the last of two", screens.clone(), 1, 0.),
-    shown("A step's only screenshot", screens[..1].to_vec(), 0, 0.),
+    shown("Just opened, the first of two", screens.clone(), 0, None),
+    shown("The middle of three, an arrow on each side", three.clone(), 1, None),
+    shown("Zoomed in at the pointer", screens.clone(), 0, Some(zoomed)),
+    shown("Zoomed in, then dragged", screens.clone(), 0, Some(dragged)),
+    shown("The last of two, both readable", three[..2].to_vec(), 1, None),
+    shown("One that cannot be read, the last of two", screens.clone(), 1, None),
+    shown("A step's only screenshot", screens[..1].to_vec(), 0, None),
   ]
 }
 
@@ -1262,7 +1365,7 @@ fn palette() -> Vec<State> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use gpui::{AppContext, Context, Render, TestAppContext, Window, point, size};
+  use gpui::{AppContext, Context, Render, TestAppContext, Window, size};
   use std::alloc::{GlobalAlloc, Layout, System};
 
   struct Counted;
@@ -1315,6 +1418,105 @@ mod tests {
     assert!(large * 2 <= small * 3, "{}: {} allocations small, {} ten times larger", name, small, large);
   }
 
+  fn posed(cx: &mut TestAppContext, pose: Option<Pose>) -> (f32, Point<Pixels>) {
+    let posed = Rc::new(RefCell::new(PosedViewer::new(sample_screens(), 0, pose)));
+    let drawn = posed.clone();
+    allocated_by_a_redraw(cx, Rc::new(RefCell::new(move |window: &mut Window, _: &App| posed_viewer(&drawn, window))));
+    let viewing = &posed.borrow().viewing;
+    (viewing.zoom, viewing.offset)
+  }
+
+  #[gpui::test]
+  fn a_posed_viewer_zooms_at_its_pointer_and_then_drags_the_picture_from_there(cx: &mut TestAppContext) {
+    let (still, zoomed_at, dragged_to) = (posed(cx, None), posed(cx, Some(zoomed)), posed(cx, Some(dragged)));
+
+    assert_eq!(still, (1., Point::default()));
+    assert!(zoomed_at.0 > 3. && zoomed_at.1.x > px(0.) && zoomed_at.1.y > px(0.), "{:?}", zoomed_at);
+    let by = dragged_to.1 - zoomed_at.1;
+    assert!((by.x + px(200.)).abs() < px(0.5) && (by.y + px(250.)).abs() < px(0.5), "{:?}", by);
+  }
+
+  #[gpui::test]
+  fn a_closed_viewer_offers_to_open_again_and_opens_on_that_click(cx: &mut TestAppContext) {
+    let posed = Rc::new(RefCell::new(PosedViewer::new(sample_screens(), 0, None)));
+    posed.borrow_mut().act(viewer::Act::Close);
+    let drawn = posed.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| ShownPosed(drawn));
+    cx.simulate_resize(size(px(900.), px(600.)));
+    cx.run_until_parked();
+    let reopen = cx.debug_bounds("viewer-reopen").expect("the reopen button");
+
+    cx.simulate_click(reopen.center(), gpui::Modifiers::none());
+
+    assert!(!posed.borrow().closed);
+    assert!(cx.debug_bounds("viewer-close").is_some());
+  }
+
+  struct ShownPosed(Rc<RefCell<PosedViewer>>);
+
+  impl Render for ShownPosed {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+      div().size_full().flex().child(posed_viewer(&self.0, window))
+    }
+  }
+
+  #[test]
+  fn the_stress_pages_split_their_width_as_the_window_does() {
+    let (list, side) = agent_output::columns(BOTH_WINDOW);
+
+    assert_eq!(
+      [stress_widths(true, false, WIDE_WINDOW), stress_widths(false, true, WIDE_WINDOW), stress_widths(true, true, BOTH_WINDOW)],
+      [
+        (COLUMN, agent_output::sidebar_width(WIDE_WINDOW)),
+        (agent_output::sidebar_width(WIDE_WINDOW), agent_output::sidebar_width(WIDE_WINDOW)),
+        (list + side, side)
+      ]
+    );
+    assert_eq!(list + side, BOTH_WINDOW);
+  }
+
+  #[test]
+  fn a_viewer_changed_on_one_visit_opens_as_first_shown_on_the_next() {
+    let mut posed = PosedViewer::new(sample_screens(), 0, Some(zoomed));
+    posed.act(viewer::Act::Step(1));
+    posed.act(viewer::Act::Close);
+    posed.as_first_on_each_visit();
+    let kept = (posed.viewing.at, posed.closed);
+
+    super::super::next_visit();
+    posed.as_first_on_each_visit();
+
+    assert_eq!((kept, posed.viewing.at, posed.closed, posed.pose.is_some()), ((1, true), 0, false, true));
+  }
+
+  #[gpui::test]
+  fn the_covered_saga_view_opens_at_its_top_and_points_down_to_its_active_step(cx: &mut TestAppContext) {
+    struct Page(State);
+    impl Render for Page {
+      fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().child((self.0.draw)(window, cx))
+      }
+    }
+    let page = covered_saga_view();
+    let width = page.width;
+    let (view, cx) = cx.add_window_view(move |_, _| Page(page));
+    cx.simulate_resize(size(px(width), px(300.)));
+    for _ in 0..4 {
+      view.update(cx, |_, cx| cx.notify());
+      cx.run_until_parked();
+    }
+
+    let pill = cx.debug_bounds("go-to-pill").expect("the pill");
+    assert!(pill.top() > px(0.), "{:?}", pill);
+  }
+
+  #[test]
+  fn only_a_viewer_with_a_pose_waits_to_be_measured() {
+    let waits = |at, pose| !PosedViewer::new(sample_screens(), at, pose).settled();
+
+    assert_eq!((waits(0, None), waits(1, None), waits(0, Some(zoomed))), (false, false, true));
+  }
+
   #[gpui::test]
   fn a_redraw_of_a_saga_ten_times_longer_allocates_no_more(cx: &mut TestAppContext) {
     assert_a_redraw_stays_level(cx, "step list", |times| {
@@ -1326,7 +1528,7 @@ mod tests {
   #[gpui::test]
   fn a_redraw_of_a_run_log_ten_times_longer_allocates_no_more(cx: &mut TestAppContext) {
     assert_a_redraw_stays_level(cx, "run log", |times| {
-      let long = LongLog::new(Sweep::new(), times).expect("a log");
+      let long = LongLog::new(Sweep::new(), times, agent_output::sidebar_width(WIDE_WINDOW)).expect("a log");
       Rc::new(RefCell::new(move |window: &mut Window, cx: &App| long.draw(window, cx)))
     });
   }
@@ -1359,7 +1561,10 @@ mod tests {
     let cx = cx.add_empty_window();
     let sweep = Sweep::new();
     sweep.on.set(true);
-    let held = Rc::new(RefCell::new((LongSaga::new(sweep.beside(), stress::STEPS), LongLog::new(sweep.beside(), stress::ROUNDS).expect("a long log"))));
+    let held = Rc::new(RefCell::new((
+      LongSaga::new(sweep.beside(), stress::STEPS),
+      LongLog::new(sweep.beside(), stress::ROUNDS, agent_output::sidebar_width(WIDE_WINDOW)).expect("a long log"),
+    )));
     for _ in 0..6 {
       let shown = held.clone();
       cx.draw(point(px(0.), px(0.)), size(px(1_600.), px(600.)), move |_, cx| cx.new(|_| Shown(shown)).into_any_element());

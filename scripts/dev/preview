@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens saga-window-preview and keeps it current: each change under the window's sources builds a release binary at low
+# Opens saga-window-preview and keeps it current: each change to the window's sources or manifests builds a release binary at low
 # priority, and the open preview restarts onto it, on the component it was showing. A build that fails keeps the last one open.
 # usage: scripts/dev/preview [<component>]
 set -euo pipefail
@@ -19,7 +19,7 @@ preview=$(cargo metadata --no-deps --format-version 1 --locked | sed 's/.*"targe
 window=$!
 while kill -0 "$window" 2> /dev/null; do
   # A deleted file leaves only its folder's time newer, so folders count too.
-  if [ -n "$(find crates/saga_window/src crates/saga_window/Cargo.toml crates/saga_format/src Cargo.lock assets -newer "$stamp" -print -quit)" ]; then
+  if [ -n "$(find crates/saga_window/src crates/saga_window/Cargo.toml crates/saga_format/src crates/saga_format/Cargo.toml Cargo.toml Cargo.lock assets -newer "$stamp" -print -quit)" ]; then
     build || echo "the build failed; the preview still shows the last one that passed" >&2
   fi
   sleep 1

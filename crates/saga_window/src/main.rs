@@ -454,18 +454,12 @@ impl SagaWindow {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else { return };
     let status = status.clone();
     let lazy = self.lazy.borrow();
-    let view = lazy.scroll.view();
-    let height = f32::from(view.size.height);
     let resting = lazy.state.logical_scroll_top().item_ix >= lazy.rows.len();
     if resting && lazy.state.max_offset_for_scrollbar().y > px(0.) {
       lazy.state.scroll_by(-lazy.state.viewport_bounds().size.height);
       cx.notify();
     }
-    let target = centered_index(&status.chapters).map(|index| row_of(&lazy.rows, index));
-    let toward = target.filter(|_| height > 0.).and_then(|target| {
-      let measured = lazy.scroll.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
-      go_to::pill_toward(target, measured, height, go_to::first_shown(lazy.state.logical_scroll_top().item_ix, lazy.rows.len()))
-    });
+    let toward = go_to::list_pill(&lazy, &status.chapters);
     drop(lazy);
     if toward != self.pill {
       self.pill = toward;

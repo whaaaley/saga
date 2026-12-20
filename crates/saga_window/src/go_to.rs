@@ -57,6 +57,14 @@ pub(crate) fn first_held(chapters: &[ChapterLine]) -> Option<usize> {
   chapters.iter().position(|chapter| chapter.label == Label::Held)
 }
 
+pub(crate) fn list_pill(lazy: &list_rows::LazyList, chapters: &[ChapterLine]) -> Option<Toward> {
+  let view = lazy.scroll.view();
+  let height = f32::from(view.size.height);
+  let target = centered_index(chapters).map(|index| row_of(&lazy.rows, index)).filter(|_| height > 0. && !lazy.from_top)?;
+  let measured = lazy.scroll.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
+  pill_toward(target, measured, height, first_shown(lazy.state.logical_scroll_top().item_ix, lazy.rows.len()))
+}
+
 pub(crate) fn first_shown(top_item: usize, items: usize) -> Option<usize> {
   Some(top_item).filter(|&top| top < items)
 }

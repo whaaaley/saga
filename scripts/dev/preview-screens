@@ -29,7 +29,7 @@ if [ $# -eq 0 ]; then
 else
   components=("$@")
 fi
-printf 'output HEADLESS-1 resolution %s\ndefault_border none\n' "${CAPTURE_SIZE:-1280x6400}" > "$work/sway.cfg"
+printf 'output HEADLESS-1 resolution %s\ndefault_border none\n' "${CAPTURE_SIZE:-1600x6400}" > "$work/sway.cfg"
 XDG_RUNTIME_DIR=$display WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c "$work/sway.cfg" > "$work/sway.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 50); do
@@ -69,6 +69,6 @@ for component in "${components[@]}"; do
   shoot "$component" "$component"
 done
 if [ $# -eq 0 ]; then
-  swaymsg -q -s "$(echo "$display"/sway-ipc.*.sock)" output HEADLESS-1 resolution 1280x600
+  swaymsg -q -s "$(echo "$display"/sway-ipc.*.sock)" output HEADLESS-1 resolution 1600x600
   shoot "${components[-1]}" component-list
 fi

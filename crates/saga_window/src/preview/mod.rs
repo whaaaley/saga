@@ -38,6 +38,18 @@ impl State {
   }
 }
 
+thread_local! {
+  static VISIT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn visit() -> u64 {
+  VISIT.get()
+}
+
+pub(super) fn next_visit() {
+  VISIT.set(VISIT.get() + 1);
+}
+
 fn slug(name: &str) -> String {
   name.to_lowercase().replace(' ', "-")
 }
@@ -119,6 +131,7 @@ impl Preview {
 
   fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
     self.shown = index;
+    next_visit();
     if let Some(to) = reveal(&self.list, index) {
       self.list.glide(to, window);
     }

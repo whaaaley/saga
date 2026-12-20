@@ -138,6 +138,7 @@ fn issue_row(index: usize, issue: &Issue, listing: &Listing, project: &Path) -> 
   let mut row = div()
     .id(("issue", index))
     .debug_selector(move || format!("issue-{}", index))
+    .w_full()
     .flex()
     .items_start()
     .gap_3()
@@ -276,6 +277,20 @@ mod tests {
     assert_eq!(first, (true, false));
     let last = cx.debug_bounds("issue-299").expect("the last issue");
     assert!(last.bottom() <= px(400.), "{:?}", last);
+  }
+
+  #[gpui::test]
+  fn a_long_title_wraps_inside_the_sidebar(cx: &mut TestAppContext) {
+    let (held, cx) = opened(3, cx);
+    let short = cx.debug_bounds("issue-0").expect("the first issue");
+
+    let mut issues: Vec<Issue> = (0..3).map(|at| held.borrow().listing.issue(at).clone()).collect();
+    issues[0].title = "Quote a value holding a comma ".repeat(8);
+    held.borrow_mut().listing = Arc::new(Listing::new(issues));
+    redraw(cx);
+
+    let long = cx.debug_bounds("issue-0").expect("the first issue");
+    assert!(long.right() <= px(ISSUES_SIDEBAR_WIDTH) && long.size.height > short.size.height, "{:?} {:?}", short, long);
   }
 
   #[gpui::test]

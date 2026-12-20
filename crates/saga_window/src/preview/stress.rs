@@ -21,6 +21,7 @@ pub(super) const ARRIVING_LINES: usize = 40;
 const SHOWN_TIME: Duration = Duration::from_secs(2);
 const WARM_UP: Duration = Duration::from_secs(1);
 const SWEEP_SPEED: f32 = 4_000.;
+const LONGEST_STEP: Duration = Duration::from_millis(100);
 const LINES_EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
@@ -121,7 +122,7 @@ impl Sweep {
       self.moved.set(None);
       return None;
     }
-    let since = self.moved.replace(Some(now)).map_or(Duration::ZERO, |moved| now.duration_since(moved));
+    let since = self.moved.replace(Some(now)).map_or(Duration::ZERO, |moved| now.duration_since(moved).min(LONGEST_STEP));
     let (to, down) = swept(scrolled, overflow, self.down.get(), since.as_secs_f32() * SWEEP_SPEED);
     self.down.set(down);
     Some(to)
@@ -389,7 +390,17 @@ mod tests {
     assert_eq!(sweep.step(0., 9_000., start), None);
     sweep.on.set(true);
 
-    assert_eq!((sweep.step(0., 9_000., start), sweep.step(0., 9_000., start + Duration::from_millis(500))), (Some(0.), Some(SWEEP_SPEED / 2.)));
+    assert_eq!((sweep.step(0., 9_000., start), sweep.step(0., 9_000., start + Duration::from_millis(50))), (Some(0.), Some(SWEEP_SPEED / 20.)));
+  }
+
+  #[test]
+  fn a_frame_drawn_late_moves_the_sweep_no_further_than_a_tenth_of_a_second() {
+    let sweep = Sweep::new();
+    sweep.on.set(true);
+    let start = Instant::now();
+    sweep.step(0., 90_000., start);
+
+    assert_eq!(sweep.step(0., 90_000., start + Duration::from_secs(10)), Some(SWEEP_SPEED / 10.));
   }
 
   #[test]

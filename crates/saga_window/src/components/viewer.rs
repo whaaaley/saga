@@ -35,11 +35,11 @@ pub type OnAct = Rc<dyn Fn(Act, &mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct Viewer {
   screens: Vec<Screen>,
-  at: usize,
-  zoom: f32,
-  offset: Point<Pixels>,
+  pub(crate) at: usize,
+  pub(crate) zoom: f32,
+  pub(crate) offset: Point<Pixels>,
   held: Option<(Point<Pixels>, bool)>,
-  area: Rc<Cell<Bounds<Pixels>>>,
+  pub(crate) area: Rc<Cell<Bounds<Pixels>>>,
 }
 
 fn rest(picture: Size<Pixels>, area: Size<Pixels>) -> f32 {

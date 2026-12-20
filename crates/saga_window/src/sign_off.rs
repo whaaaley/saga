@@ -9,7 +9,7 @@ use std::process::Command;
 
 pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<Mark>) -> Vec<(String, String)> {
   let Some(current) = current else {
-    return vec![(String::from("state"), format!("complete: all {} chapters passed", total))];
+    return vec![(String::from("state"), format!("complete: all {} steps passed", total))];
   };
   if current.waiting {
     return vec![
@@ -963,7 +963,7 @@ mod tests {
 
   #[test]
   fn the_band_once_complete_states_it() {
-    assert_eq!(band(None, 12, None), vec![(String::from("state"), "complete: all 12 chapters passed".to_string())]);
+    assert_eq!(band(None, 12, None), vec![(String::from("state"), "complete: all 12 steps passed".to_string())]);
   }
 
   #[test]
