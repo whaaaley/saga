@@ -1,6 +1,8 @@
 use crate::list_rows::ListRow;
+use crate::picture;
+use crate::picture::Picture;
 use crate::style::{LINE, MONO_FAMILY, MUTED, PANEL};
-use gpui::{AnyElement, App, Image, ImageFormat, InteractiveElement, IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, SvgRenderer, Window, div, img, px, rgb};
+use gpui::{AnyElement, App, Image, ImageFormat, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, SvgRenderer, Window, div, px, rgb};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,7 +12,7 @@ pub(crate) type Open = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Screen {
   pub(crate) path: PathBuf,
-  pub(crate) image: Option<Arc<RenderImage>>,
+  pub(crate) image: Option<Arc<Picture>>,
 }
 
 pub(crate) fn screens_command(saga: &str, step: usize) -> Vec<String> {
@@ -33,9 +35,10 @@ pub(crate) fn undecodable(path: &Path) -> String {
   format!("cannot show {}", shown_name(path))
 }
 
-pub(crate) fn decode(path: &Path) -> Option<Arc<RenderImage>> {
+pub(crate) fn decode(path: &Path) -> Option<Arc<Picture>> {
   let bytes = std::fs::read(path).ok()?;
-  Image::from_bytes(ImageFormat::Png, bytes).to_image_data(SvgRenderer::new(Arc::new(()))).ok()
+  let full = Image::from_bytes(ImageFormat::Png, bytes).to_image_data(SvgRenderer::new(Arc::new(()))).ok()?;
+  Some(Arc::new(Picture::new(full)))
 }
 
 pub(crate) fn decoded(paths: Vec<PathBuf>) -> Vec<Screen> {
@@ -64,7 +67,7 @@ fn caption(path: &Path) -> AnyElement {
 fn thumbnail(screen: &Screen) -> AnyElement {
   let frame = div().w(px(160.)).h(px(90.)).overflow_hidden().bg(rgb(PANEL)).border_1().border_color(rgb(LINE));
   match &screen.image {
-    Some(image) => frame.child(img(image.clone()).size_full()).into_any_element(),
+    Some(image) => frame.child(picture::shown(image.clone())).into_any_element(),
     None => frame.p(px(6.)).text_xs().text_color(rgb(MUTED)).child(undecodable(&screen.path)).into_any_element(),
   }
 }
@@ -91,13 +94,16 @@ pub(crate) fn screens_shown(screens: &[Screen]) -> AnyElement {
   let shown = screens.iter().enumerate().map(|(place, screen)| {
     let body = match &screen.image {
       Some(image) => {
-        let size = image.size(0);
-        let ratio = size.width.0 as f32 / size.height.0.max(1) as f32;
-        div()
-          .debug_selector(move || format!("screen-image-{}", place))
-          .w_full()
-          .aspect_ratio(ratio)
-          .child(img(image.clone()).debug_selector(move || format!("screen-picture-{}", place)).size_full().border_1().border_color(rgb(LINE)))
+        let size = image.size();
+        let ratio = size.width / size.height;
+        div().debug_selector(move || format!("screen-image-{}", place)).w_full().aspect_ratio(ratio).child(
+          div()
+            .debug_selector(move || format!("screen-picture-{}", place))
+            .size_full()
+            .border_1()
+            .border_color(rgb(LINE))
+            .child(picture::shown(image.clone())),
+        )
       }
       None => div().debug_selector(move || format!("screen-missing-{}", place)).text_sm().text_color(rgb(MUTED)).child(undecodable(&screen.path)),
     };

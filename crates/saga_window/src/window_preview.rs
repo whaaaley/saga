@@ -20,6 +20,7 @@ mod layout;
 mod list_rows;
 mod notices;
 mod parse;
+mod picture;
 mod preview;
 mod screens;
 mod sidebar;

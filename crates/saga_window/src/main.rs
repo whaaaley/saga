@@ -41,6 +41,7 @@ mod layout;
 mod list_rows;
 mod notices;
 mod parse;
+mod picture;
 #[cfg(test)]
 mod preview;
 use saga_format::projects;
