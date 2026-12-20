@@ -27,7 +27,9 @@ actions!(
     GoToActive,
     ToggleSidebar,
     ToggleIssues,
-    JumpToLatest
+    JumpToLatest,
+    PreviousScreen,
+    NextScreen
   ]
 );
 
@@ -77,6 +79,8 @@ fn table() -> Vec<Entry> {
     entry("ctrl-b", ToggleIssues, Some("Show or hide the issues")),
     entry("ctrl-r", ToggleSidebar, Some("Show or hide the run log")),
     entry("ctrl-j", JumpToLatest, Some("Glide the run log to its newest line")),
+    entry("left", PreviousScreen, Some("Show the previous screenshot")),
+    entry("right", NextScreen, Some("Show the next screenshot")),
     entry("space", PageDown, Some("Scroll the list down a page")),
     entry("shift-space", PageUp, Some("Scroll the list up a page")),
     entry("pagedown", PageDown, None),
@@ -151,6 +155,14 @@ mod tests {
   fn ctrl_j_glides_the_run_log_to_its_newest_line() {
     assert!(binds("ctrl-j", &JumpToLatest));
     assert_eq!(listed("Ctrl+J").as_deref(), Some("Glide the run log to its newest line"));
+  }
+
+  #[test]
+  fn left_and_right_show_the_screenshots_beside_the_viewer_s() {
+    assert!(binds("left", &PreviousScreen));
+    assert!(binds("right", &NextScreen));
+    assert_eq!(listed("Left").as_deref(), Some("Show the previous screenshot"));
+    assert_eq!(listed("Right").as_deref(), Some("Show the next screenshot"));
   }
 
   #[test]

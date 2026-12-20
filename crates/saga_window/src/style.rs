@@ -57,6 +57,8 @@ pub(crate) const SCRIM: u32 = 0x000000;
 
 pub(crate) const SCRIM_ALPHA: f32 = 0.5;
 
+pub(crate) const VIEWER_SCRIM_ALPHA: f32 = 0.85;
+
 pub(crate) const LINE_RATIO: f32 = 24. / 14.;
 
 pub(crate) fn first_line_icon_top(size: f32, icon: f32) -> f32 {
@@ -100,8 +102,8 @@ pub(crate) fn active_row() -> Rgba {
   blend(gpui::rgb(BACKGROUND), gpui::rgb(LINE), 0.5)
 }
 
-pub(crate) fn scrim() -> Rgba {
-  Rgba { a: SCRIM_ALPHA, ..gpui::rgb(SCRIM) }
+pub(crate) fn scrim(alpha: f32) -> Rgba {
+  Rgba { a: alpha, ..gpui::rgb(SCRIM) }
 }
 
 pub(crate) fn blend(low: Rgba, high: Rgba, amount: f32) -> Rgba {

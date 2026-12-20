@@ -62,6 +62,7 @@ mod components {
   pub mod switcher;
   pub mod tabs;
   pub mod toasts;
+  pub mod viewer;
 }
 
 const WINDOW_WIDTH: f32 = 1280.;

@@ -369,6 +369,20 @@ mod tests {
   }
 
   #[gpui::test]
+  fn the_screenshot_viewer_s_page_works_as_the_window_s_does(cx: &mut TestAppContext) {
+    let place = catalog::components().iter().position(|component| component.name == "Screenshot viewer").unwrap();
+    let (_, cx) = cx.add_window_view(|_, cx| Preview::new(place, cx));
+    cx.simulate_resize(gpui::size(px(1280.), px(4_000.)));
+    cx.run_until_parked();
+    let next = cx.debug_bounds("viewer-next").unwrap();
+
+    cx.simulate_click(next.center(), Modifiers::none());
+    cx.run_until_parked();
+
+    assert_ne!(cx.debug_bounds("viewer-next"), Some(next));
+  }
+
+  #[gpui::test]
   fn a_click_and_an_arrow_key_each_change_the_shown_component(cx: &mut TestAppContext) {
     let (preview, cx) = cx.add_window_view(|window, cx| {
       let preview = Preview::new(0, cx);

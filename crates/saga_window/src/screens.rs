@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub(crate) type Open = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type Open = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct Screen {
@@ -84,13 +84,13 @@ pub(crate) fn screens_strip(screens: &[Screen], on_open: Open) -> AnyElement {
       .cursor_pointer()
       .child(thumbnail(screen))
       .child(caption(&screen.path))
-      .on_click(move |_, window, cx| open(window, cx))
+      .on_click(move |_, window, cx| open(place, window, cx))
   });
   let label = div().text_sm().text_color(rgb(MUTED)).child("screens");
   div().flex().flex_col().gap(px(6.)).child(label).child(div().flex().flex_row().flex_wrap().gap(px(10.)).children(thumbs)).into_any_element()
 }
 
-pub(crate) fn screens_shown(screens: &[Screen]) -> AnyElement {
+pub(crate) fn screens_shown(screens: &[Screen], on_open: Open) -> AnyElement {
   let shown = screens.iter().enumerate().map(|(place, screen)| {
     let body = match &screen.image {
       Some(image) => {
@@ -107,6 +107,8 @@ pub(crate) fn screens_shown(screens: &[Screen]) -> AnyElement {
       }
       None => div().debug_selector(move || format!("screen-missing-{}", place)).text_sm().text_color(rgb(MUTED)).child(undecodable(&screen.path)),
     };
+    let open = on_open.clone();
+    let body = body.id(("screen-shown", place)).cursor_pointer().on_click(move |_, window, cx| open(place, window, cx));
     div().flex().flex_col().gap(px(6.)).child(caption(&screen.path)).child(body)
   });
   div().flex().flex_col().gap(px(14.)).children(shown).into_any_element()
@@ -190,15 +192,15 @@ mod tests {
   }
 
   #[gpui::test]
-  fn a_held_row_draws_a_thumbnail_per_screen_and_a_click_opens_the_dialog(cx: &mut gpui::TestAppContext) {
+  fn a_held_row_draws_a_thumbnail_per_screen_and_a_click_opens_the_one_clicked(cx: &mut gpui::TestAppContext) {
     let screens = decoded(vec![written("one.png", DOT), written("two.png", DOT)]);
-    let opened = Rc::new(Cell::new(0));
+    let opened = Rc::new(Cell::new(None));
     let counted = opened.clone();
     let cx = draw(
       cx,
       Rc::new(move || {
         let counted = counted.clone();
-        screens_strip(&screens, Rc::new(move |_, _| counted.set(counted.get() + 1)))
+        screens_strip(&screens, Rc::new(move |place, _, _| counted.set(Some(place))))
       }),
     );
     let first = cx.debug_bounds("screen-thumb-0");
@@ -209,13 +211,13 @@ mod tests {
     }
 
     assert!(first.is_some() && second.is_some(), "{:?} {:?}", first, second);
-    assert_eq!(opened.get(), 1);
+    assert_eq!(opened.get(), Some(1));
   }
 
   #[gpui::test]
   fn the_dialog_draws_each_screen_and_names_one_it_cannot_decode(cx: &mut gpui::TestAppContext) {
     let screens = decoded(vec![written("shown.png", DOT), written("broken.png", &DOT[..12])]);
-    let cx = draw(cx, Rc::new(move || screens_shown(&screens)));
+    let cx = draw(cx, Rc::new(move || screens_shown(&screens, Rc::new(|_, _, _| {}))));
 
     assert!(cx.debug_bounds("screen-image-0").is_some());
     assert!(cx.debug_bounds("screen-missing-1").is_some());
@@ -223,9 +225,23 @@ mod tests {
   }
 
   #[gpui::test]
+  fn a_click_on_a_dialog_s_screen_opens_it(cx: &mut gpui::TestAppContext) {
+    let screens = decoded(vec![written("first.png", DOT), written("second.png", DOT)]);
+    let opened = Rc::new(Cell::new(None));
+    let clicked = opened.clone();
+    let on_open: Open = Rc::new(move |place, _, _| clicked.set(Some(place)));
+    let cx = draw(cx, Rc::new(move || div().w(px(40.)).child(screens_shown(&screens, on_open.clone())).into_any_element()));
+
+    let second = cx.debug_bounds("screen-image-1").unwrap();
+    cx.simulate_click(second.center(), Modifiers::none());
+
+    assert_eq!(opened.get(), Some(1));
+  }
+
+  #[gpui::test]
   fn a_shown_screen_is_as_tall_as_its_width_keeps_its_aspect(cx: &mut gpui::TestAppContext) {
     let screens = decoded(vec![written("wide.png", include_bytes!("../tests/fixtures/wide.png"))]);
-    let cx = draw(cx, Rc::new(move || div().w(px(400.)).child(screens_shown(&screens)).into_any_element()));
+    let cx = draw(cx, Rc::new(move || div().w(px(400.)).child(screens_shown(&screens, Rc::new(|_, _, _| {}))).into_any_element()));
 
     let bounds = cx.debug_bounds("screen-image-0").unwrap();
     let picture = cx.debug_bounds("screen-picture-0").unwrap();

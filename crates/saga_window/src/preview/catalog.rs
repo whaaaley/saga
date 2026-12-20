@@ -15,6 +15,8 @@ use crate::components::sign_off::{Fact, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::ToastCard;
+use crate::components::viewer;
+use crate::components::viewer::Viewer;
 use crate::components::{
   agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine, shortcuts, sign_off, status_bar, switcher, tabs,
   toasts,
@@ -70,6 +72,7 @@ pub(super) fn components() -> Vec<Component> {
     component("Sidebars", "Run log entries", &["components/agent_sidebar", "components/diff_block"], run_log_entries()),
     component("Sidebars", "Issues", &["components/issues_sidebar"], issue_lists()),
     component("Over the window", "Sign off dialog", &["components/sign_off", "components/dialog"], sign_off_dialogs()),
+    component("Over the window", "Screenshot viewer", &["components/viewer", "picture"], viewers()),
     component("Over the window", "Switcher", &["components/switcher"], switchers()),
     component("Over the window", "Shortcuts", &["components/shortcuts"], shortcut_lists()),
     component("Over the window", "Toasts", &["components/toasts"], toast_stacks()),
@@ -597,9 +600,11 @@ fn screen_strips() -> Vec<State> {
   let shown = strip.clone();
   vec![
     state("Thumbnails under a held step, one unreadable", COLUMN, None, move |_, _| {
-      div().p(px(EDGE)).child(screens::screens_strip(&strip, Rc::new(|_, _| {}))).into_any_element()
+      div().p(px(EDGE)).child(screens::screens_strip(&strip, Rc::new(|_, _, _| {}))).into_any_element()
     }),
-    state("Inside the sign-off dialog", dialog::SIGN_OFF_WIDTH, None, move |_, _| div().p_6().child(screens::screens_shown(&shown)).into_any_element()),
+    state("Inside the sign-off dialog", dialog::SIGN_OFF_WIDTH, None, move |_, _| {
+      div().p_6().child(screens::screens_shown(&shown, Rc::new(|_, _, _| {}))).into_any_element()
+    }),
   ]
 }
 
@@ -754,6 +759,29 @@ fn changed_config() -> Waiting {
   }])
 }
 
+fn viewers() -> Vec<State> {
+  let screens = sample_screens();
+  let shown = |name, screens: Vec<screens::Screen>, at, notches: f32| {
+    let mut viewing = Viewer::new(screens, at);
+    viewing.act(viewer::Act::Zoom { notches, at: gpui::Point::default() });
+    let viewing = Rc::new(RefCell::new(viewing));
+    state(name, DIALOG_FRAME, Some(600.), move |_, _| {
+      let state = viewing.clone();
+      let on_act: viewer::OnAct = Rc::new(move |act, window, _| {
+        state.borrow_mut().act(act);
+        window.refresh();
+      });
+      viewer::viewer(&viewing.borrow(), 1., on_act)
+    })
+  };
+  vec![
+    shown("Just opened, the first of two", screens.clone(), 0, 0.),
+    shown("Zoomed in", screens.clone(), 0, 5.),
+    shown("One that cannot be read, the last of two", screens.clone(), 1, 0.),
+    shown("A step's only screenshot", screens[..1].to_vec(), 0, 0.),
+  ]
+}
+
 fn sign_off_dialogs() -> Vec<State> {
   let shown = |name, height, made: Box<dyn Fn() -> SignOffDialog>| state(name, DIALOG_FRAME, Some(height), move |_, _| sign_off::sign_off_dialog(made(), 1.));
   let pictures = sample_screens();
@@ -776,7 +804,7 @@ fn sign_off_dialogs() -> Vec<State> {
       "With screenshots",
       680.,
       Box::new(move || SignOffDialog {
-        screens: Some(screens::screens_shown(&pictures)),
+        screens: Some(screens::screens_shown(&pictures, Rc::new(|_, _, _| {}))),
         ..sign_off_dialog(held(), &["Show the user the running window"], Focus::Accept)
       }),
     ),
@@ -1001,7 +1029,8 @@ fn palette() -> Vec<State> {
     ("BACKGROUND and LINE", style::active_row(), "an active step's row"),
     ("ADDED, faint", tint(Kind::Added), "behind a diff's added lines"),
     ("REMOVED, faint", tint(Kind::Removed), "behind a diff's removed lines"),
-    ("SCRIM, half clear", style::scrim(), "over the window behind a dialog"),
+    ("SCRIM, half clear", style::scrim(style::SCRIM_ALPHA), "over the window behind a dialog"),
+    ("SCRIM, nearly solid", style::scrim(style::VIEWER_SCRIM_ALPHA), "over the window behind a screenshot"),
   ];
   let mixed = state("Mixed from them", COLUMN, None, move |_, _| {
     let rows = mixes.map(|(name, color, used)| {

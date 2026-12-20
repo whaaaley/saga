@@ -7,13 +7,14 @@ use crate::components::sign_off::{Fact, Open, Pressed, SignOffButtons, SignOffDi
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
-use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher};
+use crate::components::viewer::Viewer;
+use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher, viewer};
 use crate::focus::Ringed;
 use crate::go_to::{Toward, centered_index, placement, row_of};
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH};
 use crate::keybindings::{
-  CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, StepDown, StepUp, SwitcherDown,
-  SwitcherPick, SwitcherUp, ToggleIssues, ToggleSidebar, ToggleSwitcher,
+  CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextScreen, NextTab, OpenSignOff, PageDown, PageUp, PreviousScreen, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, StepDown, StepUp,
+  SwitcherDown, SwitcherPick, SwitcherUp, ToggleIssues, ToggleSidebar, ToggleSwitcher,
 };
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, Placing};
@@ -87,6 +88,7 @@ mod components {
   pub mod switcher;
   pub mod tabs;
   pub mod toasts;
+  pub mod viewer;
 }
 
 use std::borrow::Cow;
@@ -145,6 +147,7 @@ struct SagaWindow {
   listing: Vec<(SagaTab, Lifecycle)>,
   switcher: Option<usize>,
   signing: Option<(DialogTarget, Focus, Option<Opened>)>,
+  viewing: Option<Viewer>,
   signing_request: Option<(PathBuf, socket::Filed)>,
   chapter_facts: Option<ChapterFacts>,
   openings: u64,
@@ -222,7 +225,23 @@ impl SagaWindow {
     cx.notify();
   }
 
+  fn open_screen(&mut self, number: usize, place: usize, cx: &mut Context<Self>) {
+    let listed = self.shown_state().map(|state| state.screens).unwrap_or_default();
+    self.viewing = listed.into_iter().find(|(held, _)| *held == number).map(|(_, screens)| Viewer::new(screens, place));
+    cx.notify();
+  }
+
+  fn act_on_screen(&mut self, act: viewer::Act, cx: &mut Context<Self>) {
+    if self.viewing.as_mut().is_some_and(|viewing| viewing.act(act)) {
+      self.viewing = None;
+    }
+    cx.notify();
+  }
+
   fn close_dialogs(&mut self, cx: &mut Context<Self>) {
+    if self.viewing.is_some() {
+      return self.act_on_screen(viewer::Act::Close, cx);
+    }
     self.switcher = None;
     self.showing_shortcuts = false;
     let open = self.signing.take().map(|(target, _, _)| target);
@@ -351,11 +370,11 @@ impl SagaWindow {
     })
   }
 
-  fn dialog_screens(&self, target: &DialogTarget) -> Option<AnyElement> {
+  fn dialog_screens(&self, target: &DialogTarget, cx: &mut Context<Self>) -> Option<AnyElement> {
     let DialogTarget::Row(number) = target else { return None };
     let state = self.shown_state()?;
     let (_, paths) = state.screens.iter().find(|(held, paths)| held == number && !paths.is_empty())?;
-    Some(screens::screens_shown(paths))
+    Some(screens::screens_shown(paths, screen_opener(*number, cx)))
   }
 
   fn dialog_sign_off(&self, target: &DialogTarget) -> Option<(SagaTab, SignOff)> {
@@ -1344,14 +1363,7 @@ impl SagaWindow {
       .filter(|((tab, _), _)| Some(tab) == shown_tab)
       .filter_map(|((_, number), at)| Some((*number, animation::pass_pulse(at.elapsed())?)))
       .collect();
-    let opens = screens
-      .iter()
-      .map(|(number, _)| {
-        let (window, number) = (cx.entity(), *number);
-        let open: screens::Open = Rc::new(move |_, cx| window.update(cx, |this, cx| this.open_dialog(DialogTarget::Row(number), cx)));
-        (number, open)
-      })
-      .collect();
+    let opens = screens.iter().map(|(number, _)| (*number, screen_opener(*number, cx))).collect();
     let drawn = chapter_row::Drawn {
       buttons: row_buttons,
       opens,
@@ -1491,16 +1503,23 @@ impl Render for SagaWindow {
           }
         }),
       )
-      .on_action(cx.listener(|this, _: &ToggleSwitcher, _, cx| this.toggle_switcher(cx)))
-      .on_action(cx.listener(|this, _: &SwitcherUp, window, cx| this.arrow(true, true, window, cx)))
-      .on_action(cx.listener(|this, _: &SwitcherDown, window, cx| this.arrow(false, true, window, cx)))
-      .on_action(cx.listener(|this, _: &StepUp, window, cx| this.arrow(true, false, window, cx)))
-      .on_action(cx.listener(|this, _: &StepDown, window, cx| this.arrow(false, false, window, cx)))
-      .on_action(cx.listener(|this, _: &SwitcherPick, _, cx| this.confirm(cx)))
-      .on_action(cx.listener(|this, _: &SignOffFocus, window, cx| this.move_sign_off_focus(false, window, cx)))
-      .on_action(cx.listener(|this, _: &SignOffFocusBack, window, cx| this.move_sign_off_focus(true, window, cx)))
       .on_action(cx.listener(|this, _: &CloseShortcuts, _, cx| this.close_dialogs(cx)));
-    if self.switcher.is_none() && self.signing.is_none() {
+    if self.viewing.is_some() {
+      shown = shown
+        .on_action(cx.listener(|this, _: &PreviousScreen, _, cx| this.act_on_screen(viewer::Act::Step(-1), cx)))
+        .on_action(cx.listener(|this, _: &NextScreen, _, cx| this.act_on_screen(viewer::Act::Step(1), cx)));
+    } else {
+      shown = shown
+        .on_action(cx.listener(|this, _: &ToggleSwitcher, _, cx| this.toggle_switcher(cx)))
+        .on_action(cx.listener(|this, _: &SwitcherUp, window, cx| this.arrow(true, true, window, cx)))
+        .on_action(cx.listener(|this, _: &SwitcherDown, window, cx| this.arrow(false, true, window, cx)))
+        .on_action(cx.listener(|this, _: &StepUp, window, cx| this.arrow(true, false, window, cx)))
+        .on_action(cx.listener(|this, _: &StepDown, window, cx| this.arrow(false, false, window, cx)))
+        .on_action(cx.listener(|this, _: &SwitcherPick, _, cx| this.confirm(cx)))
+        .on_action(cx.listener(|this, _: &SignOffFocus, window, cx| this.move_sign_off_focus(false, window, cx)))
+        .on_action(cx.listener(|this, _: &SignOffFocusBack, window, cx| this.move_sign_off_focus(true, window, cx)));
+    }
+    if self.viewing.is_none() && self.switcher.is_none() && self.signing.is_none() {
       shown = shown
         .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.show_tabs(tabs::stepped(&this.tabs, -1), cx)))
         .on_action(cx.listener(|this, _: &NextTab, _, cx| this.show_tabs(tabs::stepped(&this.tabs, 1), cx)))
@@ -1534,7 +1553,7 @@ impl Render for SagaWindow {
     self.toast_wake = fade;
     left = left.child(shown_body).child(self.status_bar(cx));
     shown = shown.relative().children(self.issues_sidebar(f32::from(window.viewport_size().width))).child(left).children(self.agent_sidebar(window, cx));
-    let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some();
+    let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some() || self.viewing.is_some();
     self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
     let opacity = self.dialog_shown.map_or(1., |at| animation::dialog_opacity(animation::dialog_fade_share(at.elapsed())));
     if self.showing_shortcuts {
@@ -1583,7 +1602,7 @@ impl Render for SagaWindow {
         listed,
         note,
         facts,
-        screens: self.dialog_screens(&target),
+        screens: self.dialog_screens(&target, cx),
         focus: match focus {
           Focus::Accept => Some(true),
           Focus::Reject => Some(false),
@@ -1593,8 +1612,18 @@ impl Render for SagaWindow {
       };
       shown = shown.child(components::sign_off::sign_off_dialog(dialog, opacity));
     }
+    if let Some(viewing) = &self.viewing {
+      let window = cx.entity();
+      let on_act: viewer::OnAct = Rc::new(move |act, _, cx| window.update(cx, |this, cx| this.act_on_screen(act, cx)));
+      shown = shown.child(viewer::viewer(viewing, opacity, on_act));
+    }
     shown
   }
+}
+
+fn screen_opener(number: usize, cx: &mut Context<SagaWindow>) -> screens::Open {
+  let window = cx.entity();
+  Rc::new(move |place, _, cx| window.update(cx, |this, cx| this.open_screen(number, place, cx)))
 }
 
 fn project_facts(project: &Path) -> (Option<String>, Option<PathBuf>, Option<PathBuf>) {
@@ -2248,6 +2277,7 @@ fn main() {
           listing: Vec::new(),
           switcher: None,
           signing: None,
+          viewing: None,
           signing_request: None,
           chapter_facts: None,
           openings: 0,

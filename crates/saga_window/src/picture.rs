@@ -72,10 +72,14 @@ pub(crate) fn across(picture: Size<Pixels>, area: Bounds<Pixels>) -> Bounds<Pixe
   Bounds::new(area.origin, size(area.size.width, picture.height * (area.size.width / picture.width)))
 }
 
+pub(crate) fn device_width(width: Pixels, window: &gpui::Window) -> u32 {
+  (f32::from(width) * window.scale_factor()).round() as u32
+}
+
 pub(crate) fn shown(picture: Arc<Picture>) -> impl IntoElement {
   let paint = move |area: Bounds<Pixels>, _: (), window: &mut gpui::Window, _: &mut gpui::App| {
     let placed = across(picture.size(), area);
-    let width = (f32::from(placed.size.width) * window.scale_factor()).round() as u32;
+    let width = device_width(placed.size.width, window);
     let _ = window.paint_image(area, placed, Corners::default(), picture.fitted(width), 0, false);
   };
   canvas(|_, _, _| {}, paint).size_full()
