@@ -76,6 +76,14 @@ fn main() {
     println!("{}", preview::names().join("\n"));
     return;
   }
+  let measured = match preview::stress::measured(&args).transpose() {
+    Ok(measured) => measured,
+    Err(refused) => {
+      eprintln!("{}", refused);
+      exit(2);
+    }
+  };
+  let args = measured.as_ref().map_or(args, |(name, _)| vec![name.clone()]);
   let chosen = match preview::chosen(&args) {
     Ok(chosen) => chosen,
     Err(refused) => {
@@ -89,6 +97,12 @@ fn main() {
       eprintln!("cannot load the window's fonts: {}", error);
     }
     cx.on_window_closed(|cx, _| cx.quit()).detach();
+    if let Some((_, seconds)) = measured {
+      preview::stress::measure(std::time::Duration::from_secs_f32(seconds), cx, |report, cx| {
+        println!("{}", report);
+        cx.quit();
+      });
+    }
     let options = WindowOptions {
       window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx))),
       app_id: Some(String::from("saga-window-preview")),

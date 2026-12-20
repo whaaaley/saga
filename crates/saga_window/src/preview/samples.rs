@@ -26,7 +26,11 @@ fn spent(status: &str) -> String {
 }
 
 pub(super) fn saga(code: i32, status: &str, current: &str) -> Saga {
-  let view = parse::with_tokens(parse::view(printed(code, status), printed(0, current), printed(0, MARKS)), printed(0, &spent(status)));
+  saga_marked(code, status, current, MARKS)
+}
+
+pub(super) fn saga_marked(code: i32, status: &str, current: &str, marks: &str) -> Saga {
+  let view = parse::with_tokens(parse::view(printed(code, status), printed(0, current), printed(0, marks)), printed(0, &spent(status)));
   let View::Saga { status, current, complete, held } = view else { panic!("the sample status is no saga's") };
   Saga {
     status,

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 mod catalog;
 mod samples;
+pub(crate) mod stress;
 
 const LIST_WIDTH: f32 = 220.;
 const STATES_WIDTH: f32 = 960.;
@@ -47,7 +48,7 @@ pub(crate) fn names() -> Vec<String> {
 
 pub(crate) fn chosen(args: &[String]) -> Result<usize, String> {
   let names = names();
-  let usage = || format!("usage: saga-window-preview [--list | <component>]\ncomponents: {}", names.join(", "));
+  let usage = || format!("usage: saga-window-preview [--list | <component> | --measure <component> <seconds>]\ncomponents: {}", names.join(", "));
   match args {
     [] => Ok(0),
     [name] => names.iter().position(|known| known == name).ok_or_else(|| format!("no component {}\n{}", name, usage())),
@@ -206,6 +207,7 @@ impl Render for Preview {
       self.opened = true;
       cx.on_next_frame(window, |this, _, cx| this.open_list_at_shown(cx));
     }
+    stress::begin_frame();
     crate::animation::run_frame(window);
     let list = self.component_list(cx);
     let states = self.shown_states(window, cx);

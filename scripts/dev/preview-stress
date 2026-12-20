@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Measures how long saga-window-preview takes to draw a frame of each stress page while it scrolls, in a headless sway of its own.
+# usage: scripts/dev/preview-stress [<component>...], every stress page when none is named; STRESS_SECONDS is how long each is measured, 5 when unset
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+# Sway's socket path must fit a Unix socket name, so the display lives in a short folder under the runtime one.
+display=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/saga-stress.XXXXXX")
+pids=()
+cleanup() {
+  for pid in "${pids[@]}"; do
+    kill "$pid" 2> /dev/null || true
+  done
+  wait 2> /dev/null || true
+  rm -rf "$work" "$display"
+}
+trap cleanup EXIT
+nice -n 19 cargo build --release --locked -q -p saga_window --bin saga-window-preview
+preview=$(cargo metadata --no-deps --format-version 1 --locked | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')/release/saga-window-preview
+[ $# -gt 0 ] || set -- long-saga long-run-log both-at-once
+printf 'output HEADLESS-1 mode --custom 1600x1000@165Hz\ndefault_border none\n' > "$work/sway.cfg"
+XDG_RUNTIME_DIR=$display WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c "$work/sway.cfg" > "$work/sway.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 50); do
+  [ -S "$display/wayland-1" ] && break
+  sleep 0.1
+done
+if [ ! -S "$display/wayland-1" ]; then
+  echo "the headless display never came up:" >&2
+  cat "$work/sway.log" >&2
+  exit 2
+fi
+export XDG_RUNTIME_DIR=$display WAYLAND_DISPLAY=wayland-1
+for component in "$@"; do
+  said=$("$preview" --measure "$component" "${STRESS_SECONDS:-5}" | tail -1)
+  echo "$component: $said"
+done
