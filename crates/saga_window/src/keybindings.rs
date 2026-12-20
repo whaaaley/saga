@@ -16,6 +16,8 @@ actions!(
     ToggleSwitcher,
     SwitcherUp,
     SwitcherDown,
+    StepUp,
+    StepDown,
     SwitcherPick,
     ShowShortcuts,
     CloseShortcuts,
@@ -32,6 +34,7 @@ actions!(
 struct Entry {
   binding: KeyBinding,
   keys: &'static str,
+  also: Option<&'static str>,
   does: Option<&'static str>,
 }
 
@@ -39,7 +42,15 @@ fn entry<A: gpui::Action>(keys: &'static str, action: A, does: Option<&'static s
   Entry {
     binding: KeyBinding::new(keys, action, None),
     keys,
+    also: None,
     does,
+  }
+}
+
+fn entry_or<A: gpui::Action>(keys: &'static str, also: &'static str, action: A, does: &'static str) -> Entry {
+  Entry {
+    also: Some(also),
+    ..entry(keys, action, Some(does))
   }
 }
 
@@ -59,6 +70,10 @@ fn table() -> Vec<Entry> {
     entry("ctrl-p", ToggleSwitcher, Some("Show a saga in progress")),
     entry("ctrl-enter", OpenSignOff, Some("Sign off what waits on you")),
     entry("ctrl-g", GoToActive, Some("Go to the active step")),
+    entry_or("up", "k", SwitcherUp, "Select the step above that ran"),
+    entry_or("down", "j", SwitcherDown, "Select the step below that ran"),
+    entry("k", StepUp, None),
+    entry("j", StepDown, None),
     entry("ctrl-b", ToggleIssues, Some("Show or hide the issues")),
     entry("ctrl-r", ToggleSidebar, Some("Show or hide the run log")),
     entry("ctrl-j", JumpToLatest, Some("Glide the run log to its newest line")),
@@ -69,8 +84,6 @@ fn table() -> Vec<Entry> {
     entry("ctrl-?", ShowShortcuts, Some("Show these shortcuts")),
     entry("ctrl-shift-/", ShowShortcuts, None),
     entry("escape", CloseShortcuts, Some("Close this dialog")),
-    entry("up", SwitcherUp, None),
-    entry("down", SwitcherDown, None),
     entry("enter", SwitcherPick, None),
     entry("tab", SignOffFocus, None),
     entry("shift-tab", SignOffFocusBack, None),
@@ -86,7 +99,10 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
     .into_iter()
     .filter_map(|entry| {
       Some(Shortcut {
-        keys: shown_keys(entry.keys),
+        keys: match entry.also {
+          Some(also) => format!("{} or {}", shown_keys(entry.keys), shown_keys(also)),
+          None => shown_keys(entry.keys),
+        },
         action: String::from(entry.does?),
       })
     })
@@ -163,5 +179,22 @@ mod tests {
   fn ctrl_r_shows_or_hides_the_run_log() {
     assert!(binds("ctrl-r", &ToggleSidebar));
     assert_eq!(listed("Ctrl+R").as_deref(), Some("Show or hide the run log"));
+  }
+
+  #[test]
+  fn k_and_j_move_the_step_selection_and_up_and_down_do_too() {
+    assert!(binds("k", &StepUp));
+    assert!(binds("j", &StepDown));
+    assert!(binds("up", &SwitcherUp));
+    assert!(binds("down", &SwitcherDown));
+  }
+
+  #[test]
+  fn the_dialog_names_both_keys_of_each_direction_right_after_ctrl_g() {
+    let keys: Vec<String> = shortcuts().into_iter().map(|shortcut| shortcut.keys).collect();
+    let go = keys.iter().position(|keys| keys == "Ctrl+G").expect("Ctrl+G is listed");
+    assert_eq!(keys[go + 1..go + 3], ["Up or K", "Down or J"]);
+    assert_eq!(listed("Up or K").as_deref(), Some("Select the step above that ran"));
+    assert_eq!(listed("Down or J").as_deref(), Some("Select the step below that ran"));
   }
 }

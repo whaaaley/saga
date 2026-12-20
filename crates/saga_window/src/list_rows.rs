@@ -213,6 +213,10 @@ pub(crate) enum Placing {
   Shift(f32),
 }
 
+pub(crate) fn key_glides(measured: Option<(f32, f32)>, view: f32, scrolled: f32, landing: f32) -> bool {
+  !measured.is_some_and(|(top, size)| shown_at_rest(RowSpot { top, size, view, scrolled, landing }))
+}
+
 pub(crate) fn placing(target: usize, measured: Option<(f32, f32)>, view: f32) -> Placing {
   match measured {
     Some((top, height)) => Placing::Shift(centering_shift(top, height, view)),
@@ -675,6 +679,16 @@ pub(crate) mod tests {
     let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 0)], &[]);
 
     assert_eq!(changed_range(&rows, &rows), (2..2, 0));
+  }
+
+  #[test]
+  fn a_key_glides_to_a_row_in_view_now_that_a_running_glide_carries_off() {
+    assert!(key_glides(Some((300., 40.)), 600., 0., 500.));
+  }
+
+  #[test]
+  fn a_key_leaves_the_list_on_a_row_the_running_glide_lands_in_view() {
+    assert!(!key_glides(Some((900., 40.)), 600., 0., 500.));
   }
 
   #[test]

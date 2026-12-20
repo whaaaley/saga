@@ -51,6 +51,44 @@ pub(crate) fn past_steps(chapters: &[crate::parse::ChapterLine], active: usize) 
   Vec::new()
 }
 
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(crate) enum KeyRoute {
+  Switcher,
+  Step,
+  Nothing,
+}
+
+pub(crate) struct Open {
+  pub(crate) switcher: bool,
+  pub(crate) dialog: bool,
+  pub(crate) raw: bool,
+}
+
+pub(crate) fn key_route(open: Open, arrow: bool) -> KeyRoute {
+  match (open.switcher, open.dialog || open.raw, arrow) {
+    (true, _, true) => KeyRoute::Switcher,
+    (false, false, _) => KeyRoute::Step,
+    _ => KeyRoute::Nothing,
+  }
+}
+
+pub(crate) fn walked_steps(chapters: &[crate::parse::ChapterLine], active: Option<usize>) -> Vec<usize> {
+  chapters
+    .iter()
+    .filter(|line| active.is_none_or(|active| line.number < active) && crate::components::chapter_row::ran(line))
+    .map(|line| line.number)
+    .collect()
+}
+
+pub(crate) fn stepped(selected: Option<usize>, walk: &[usize], up: bool) -> Option<usize> {
+  match (selected, up) {
+    (None, true) => walk.last().copied(),
+    (None, false) => None,
+    (Some(step), true) => walk.iter().rev().find(|ran| **ran < step).copied().or(Some(step)),
+    (Some(step), false) => walk.iter().find(|ran| **ran > step).copied(),
+  }
+}
+
 pub(crate) fn unread<T>(past: &[usize], kept: &std::collections::HashMap<usize, T>) -> Vec<usize> {
   past.iter().copied().filter(|step| !kept.contains_key(step)).collect()
 }
@@ -164,5 +202,73 @@ mod tests {
     let kept = std::collections::HashMap::from([(3, String::from("check step 3: Write\n"))]);
 
     assert_eq!(unread(&[3, 4], &kept), vec![4]);
+  }
+
+  const HELD: &str = "Saga\nchapter 1: First\n  passed  1. Plan\n  passed  2. Build\n  passed  3. Sign\n  held    4. Review\n  locked  5. Commit\n";
+  const HELD_MARKS: &str = "Saga 1 command_succeed\nSaga 2 agent_build\nSaga 3 user_review\nSaga 4 agent_review\nSaga 5 command_succeed\n";
+
+  #[test]
+  fn the_keys_walk_the_steps_above_the_active_one_that_ran() {
+    assert_eq!(walked_steps(&chapters(TWO_CHAPTERS, MARKS), Some(7)), vec![1, 2, 3, 4, 5]);
+  }
+
+  #[test]
+  fn with_no_active_step_the_keys_walk_every_step_that_ran_a_held_one_included() {
+    assert_eq!(walked_steps(&chapters(HELD, HELD_MARKS), None), vec![1, 2, 4]);
+  }
+
+  #[test]
+  fn up_with_no_selection_selects_the_nearest_step_that_ran() {
+    assert_eq!(stepped(None, &[3, 4, 5], true), Some(5));
+  }
+
+  #[test]
+  fn up_selects_the_step_above_and_stays_put_on_the_first() {
+    assert_eq!(stepped(Some(4), &[3, 4, 5], true), Some(3));
+    assert_eq!(stepped(Some(3), &[3, 4, 5], true), Some(3));
+  }
+
+  #[test]
+  fn down_selects_the_step_below_and_clears_past_the_last() {
+    assert_eq!(stepped(Some(4), &[3, 4, 5], false), Some(5));
+    assert_eq!(stepped(Some(5), &[3, 4, 5], false), None);
+  }
+
+  #[test]
+  fn down_with_no_selection_keeps_none() {
+    assert_eq!(stepped(None, &[3, 4, 5], false), None);
+  }
+
+  #[test]
+  fn up_with_no_step_that_ran_selects_nothing() {
+    assert_eq!(stepped(None, &[], true), None);
+  }
+
+  fn open(switcher: bool, dialog: bool, raw: bool) -> Open {
+    Open { switcher, dialog, raw }
+  }
+
+  #[test]
+  fn with_nothing_open_the_arrows_and_k_and_j_move_the_step_selection() {
+    assert_eq!(key_route(open(false, false, false), true), KeyRoute::Step);
+    assert_eq!(key_route(open(false, false, false), false), KeyRoute::Step);
+  }
+
+  #[test]
+  fn in_the_switcher_the_arrows_move_its_selection_and_k_and_j_do_nothing() {
+    assert_eq!(key_route(open(true, false, false), true), KeyRoute::Switcher);
+    assert_eq!(key_route(open(true, false, false), false), KeyRoute::Nothing);
+  }
+
+  #[test]
+  fn a_shortcuts_or_sign_off_dialog_keeps_every_key_from_the_steps() {
+    assert_eq!(key_route(open(false, true, false), true), KeyRoute::Nothing);
+    assert_eq!(key_route(open(false, true, false), false), KeyRoute::Nothing);
+  }
+
+  #[test]
+  fn raw_mode_keeps_every_key_from_the_steps() {
+    assert_eq!(key_route(open(false, false, true), true), KeyRoute::Nothing);
+    assert_eq!(key_route(open(false, false, true), false), KeyRoute::Nothing);
   }
 }

@@ -13,8 +13,8 @@ use crate::focus::Ringed;
 use crate::go_to::Toward;
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH};
 use crate::keybindings::{
-  CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, SwitcherDown, SwitcherPick, SwitcherUp,
-  ToggleIssues, ToggleSidebar, ToggleSwitcher,
+  CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, StepDown, StepUp, SwitcherDown,
+  SwitcherPick, SwitcherUp, ToggleIssues, ToggleSidebar, ToggleSwitcher,
 };
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, ListRow, Placing};
@@ -805,6 +805,48 @@ impl SagaWindow {
     self.states.get(&tab).cloned()
   }
 
+  fn arrow(&mut self, up: bool, arrow: bool, window: &mut Window, cx: &mut Context<Self>) {
+    let open = sidebar::Open {
+      switcher: self.switcher.is_some(),
+      dialog: self.showing_shortcuts || self.signing.is_some(),
+      raw: self.raw,
+    };
+    match sidebar::key_route(open, arrow) {
+      sidebar::KeyRoute::Switcher => self.move_selection(if up { -1 } else { 1 }, cx),
+      sidebar::KeyRoute::Step => self.step_key(up, window, cx),
+      sidebar::KeyRoute::Nothing => {}
+    }
+  }
+
+  fn step_key(&mut self, up: bool, window: &mut Window, cx: &mut Context<Self>) {
+    let Some(tab) = self.tabs.tabs.get(self.tabs.shown).cloned() else { return };
+    let Some(Project {
+      view: Some(View::Saga { status, complete, .. }),
+      ..
+    }) = self.shown_state()
+    else {
+      return;
+    };
+    let active = status.chapters.iter().find(|chapter| chapter.label == Label::Active).map(|chapter| chapter.number).filter(|_| !complete);
+    let walk = sidebar::walked_steps(&status.chapters, active);
+    let selected = self.selected.get(&tab).copied();
+    let chosen = sidebar::stepped(selected, &walk, up);
+    if chosen == selected {
+      return;
+    }
+    self.select_step(chosen, cx);
+    let Some(step) = chosen else { return };
+    let Ok(item) = list_rows::shown_item(&self.lazy.borrow().rows, tabs::Row::Step(step)) else { return };
+    let list = self.list();
+    let view = list.view();
+    let measured = list.item(item).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
+    if !list_rows::key_glides(measured, f32::from(view.size.height), list.scrolled(), list.landing()) {
+      return;
+    }
+    self.placing_item = Some(item);
+    self.place_list(true, window, cx);
+  }
+
   fn go_to_active(&mut self, cx: &mut Context<Self>) {
     self.select_step(None, cx);
     self.placing_item = None;
@@ -1477,8 +1519,10 @@ impl Render for SagaWindow {
         }),
       )
       .on_action(cx.listener(|this, _: &ToggleSwitcher, _, cx| this.toggle_switcher(cx)))
-      .on_action(cx.listener(|this, _: &SwitcherUp, _, cx| this.move_selection(-1, cx)))
-      .on_action(cx.listener(|this, _: &SwitcherDown, _, cx| this.move_selection(1, cx)))
+      .on_action(cx.listener(|this, _: &SwitcherUp, window, cx| this.arrow(true, true, window, cx)))
+      .on_action(cx.listener(|this, _: &SwitcherDown, window, cx| this.arrow(false, true, window, cx)))
+      .on_action(cx.listener(|this, _: &StepUp, window, cx| this.arrow(true, false, window, cx)))
+      .on_action(cx.listener(|this, _: &StepDown, window, cx| this.arrow(false, false, window, cx)))
       .on_action(cx.listener(|this, _: &SwitcherPick, _, cx| this.confirm(cx)))
       .on_action(cx.listener(|this, _: &SignOffFocus, window, cx| this.move_sign_off_focus(false, window, cx)))
       .on_action(cx.listener(|this, _: &SignOffFocusBack, window, cx| this.move_sign_off_focus(true, window, cx)))
