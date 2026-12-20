@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 code='*.rs'; others='' # this project's files, then any projects to compare as name|files|repository|tag, split by spaces
+check=; [ "${1:-}" != --check ] || { check=1; shift; }
 out=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 cd "$(dirname "$0")/.."
 
 # Writes results-size.svg into the folder given, the repository root by default: lines of code, tests included, without blanks, comments, generated files or fixtures.
+# With --check it writes nothing and clones nothing, and fails when the chart there shows another count for this project.
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
@@ -25,6 +27,11 @@ count() {
 
 own=$(count . "$code")
 [ "$own" -gt 0 ] || { echo "loc: no lines of code in $code" >&2; exit 1; }
+if [ -n "$check" ]; then
+  shown=$(sed -n 's/.*aria-label="Lines of code: [^ ]* \([0-9]*\).*/\1/p' "$out/results-size.svg")
+  [ "$shown" = "$own" ] || { echo "results-size.svg shows ${shown:-no} lines, but the tracked files hold $own: run scripts/loc.sh" >&2; exit 1; }
+  exit 0
+fi
 # Named by the repository it was cloned from, so a clone in another folder draws the same chart, or by the folder when it has no origin.
 name=$(basename -s .git "$(git remote get-url origin 2>/dev/null || pwd)")
 printf '%s|%s\n' "$name" "$own" >"$scratch/rows"

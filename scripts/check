@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."
 lint() {
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
+    # The size chart shows the count the tracked files hold now.
+    scripts/loc.sh --check
 }
 
 test() {

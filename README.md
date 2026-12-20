@@ -381,6 +381,7 @@ It holds no code for any one agent harness: it keeps its own state, runs each ch
 <img src="results-size.svg" width="100%" alt="Lines of code of saga">
 
 `scripts/loc.sh` counts saga's lines of Rust, tests included, without blanks, comments or generated code, and writes the chart.
+`scripts/check lint` fails when `results-size.svg` shows a different line count from the tracked files; run `scripts/loc.sh` to draw it again.
 
 ## Install
 
