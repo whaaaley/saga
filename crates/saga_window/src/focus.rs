@@ -4,8 +4,8 @@ pub(crate) type Ringed = (DialogTarget, bool);
 
 pub(crate) fn drawn_pairs(strip: &[DialogTarget], header: Option<bool>, rows: &[(usize, bool)]) -> Vec<(DialogTarget, bool)> {
   let mut pairs: Vec<(DialogTarget, bool)> = header.map(|rejectable| (DialogTarget::Header, rejectable)).into_iter().collect();
-  pairs.extend(strip.iter().map(|target| (target.clone(), true)));
   pairs.extend(rows.iter().map(|(number, rejectable)| (DialogTarget::Row(*number), *rejectable)));
+  pairs.extend(strip.iter().map(|target| (target.clone(), true)));
   pairs
 }
 
@@ -62,13 +62,13 @@ mod tests {
   }
 
   #[test]
-  fn the_pairs_run_from_the_header_through_the_requests_strip_to_the_held_rows() {
+  fn the_pairs_run_from_the_header_through_the_held_rows_to_the_requests_strip() {
     let request = DialogTarget::Request {
       project: PathBuf::from("/p"),
       tool: String::from("other"),
       id: String::from("a1"),
     };
-    let expected = vec![(DialogTarget::Header, false), (request.clone(), true), (DialogTarget::Row(4), true), (DialogTarget::Row(9), false)];
+    let expected = vec![(DialogTarget::Header, false), (DialogTarget::Row(4), true), (DialogTarget::Row(9), false), (request.clone(), true)];
 
     assert_eq!(drawn_pairs(&[request], Some(false), &[(4, true), (9, false)]), expected);
   }
