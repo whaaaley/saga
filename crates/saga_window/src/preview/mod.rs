@@ -206,6 +206,7 @@ impl Render for Preview {
       self.opened = true;
       cx.on_next_frame(window, |this, _, cx| this.open_list_at_shown(cx));
     }
+    crate::animation::run_frame(window);
     let list = self.component_list(cx);
     let states = self.shown_states(window, cx);
     div()

@@ -45,7 +45,7 @@ pub struct TabFillInput {
   pub shown: bool,
   pub bell: bool,
   pub waiting: bool,
-  pub step: u64,
+  pub step: f64,
   pub since_ding: Option<std::time::Duration>,
 }
 
@@ -169,7 +169,7 @@ mod tests {
   use crate::animation::{DING_FADE, PULSE_STEPS};
   use std::time::Duration;
 
-  fn unseen(bell: bool, step: u64, since_ding: Option<Duration>) -> TabFillInput {
+  fn unseen(bell: bool, step: f64, since_ding: Option<Duration>) -> TabFillInput {
     TabFillInput {
       shown: false,
       bell,
@@ -179,7 +179,7 @@ mod tests {
     }
   }
 
-  fn waiting(shown: bool, step: u64) -> TabFillInput {
+  fn waiting(shown: bool, step: f64) -> TabFillInput {
     TabFillInput {
       shown,
       bell: false,
@@ -195,7 +195,7 @@ mod tests {
       shown: true,
       bell: true,
       waiting: false,
-      step: PULSE_STEPS / 2,
+      step: PULSE_STEPS / 2.,
       since_ding: Some(Duration::ZERO),
     };
 
@@ -204,60 +204,60 @@ mod tests {
 
   #[test]
   fn an_unseen_tab_with_no_bell_or_ding_has_no_fill() {
-    assert_eq!(tab_fill(&unseen(false, PULSE_STEPS / 2, None)), None);
+    assert_eq!(tab_fill(&unseen(false, PULSE_STEPS / 2., None)), None);
   }
 
   #[test]
   fn a_belled_tab_starts_its_pulse_at_its_surface() {
-    assert_eq!(tab_fill(&unseen(true, 0, None)), Some(rgb(SURFACE)));
+    assert_eq!(tab_fill(&unseen(true, 0., None)), Some(rgb(SURFACE)));
   }
 
   #[test]
   fn a_belled_tab_peaks_its_pulse_at_attention_orange() {
-    assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2, None)), Some(rgb(ATTENTION)));
+    assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2., None)), Some(rgb(ATTENTION)));
   }
 
   #[test]
   fn a_ding_turns_an_unseen_tab_blue_at_once() {
-    assert_eq!(tab_fill(&unseen(false, 0, Some(Duration::ZERO))), Some(rgb(DING)));
+    assert_eq!(tab_fill(&unseen(false, 0., Some(Duration::ZERO))), Some(rgb(DING)));
   }
 
   #[test]
   fn a_ding_has_faded_to_the_surface_just_before_ding_fade_ends() {
     let bytes = |color: Rgba| [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as u32);
-    let fill = tab_fill(&unseen(false, 0, Some(DING_FADE - Duration::from_millis(1)))).map(bytes);
+    let fill = tab_fill(&unseen(false, 0., Some(DING_FADE - Duration::from_millis(1)))).map(bytes);
 
     assert_eq!(fill, Some(bytes(rgb(SURFACE))));
   }
 
   #[test]
   fn a_ding_on_a_belled_tab_shows_blue_over_the_pulse() {
-    assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2, Some(Duration::ZERO))), Some(rgb(DING)));
+    assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2., Some(Duration::ZERO))), Some(rgb(DING)));
   }
 
   #[test]
   fn a_ding_on_a_belled_tab_fades_to_the_surface_not_the_pulse() {
     let bytes = |color: Rgba| [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as u32);
-    let fill = tab_fill(&unseen(true, PULSE_STEPS / 2, Some(DING_FADE - Duration::from_millis(1)))).map(bytes);
+    let fill = tab_fill(&unseen(true, PULSE_STEPS / 2., Some(DING_FADE - Duration::from_millis(1)))).map(bytes);
 
     assert_eq!(fill, Some(bytes(rgb(SURFACE))));
   }
 
   #[test]
   fn a_tab_waiting_on_the_user_peaks_its_pulse_at_waiting_amber_even_while_shown() {
-    let drawn = (tab_fill(&waiting(true, PULSE_STEPS / 2)), tab_fill(&waiting(false, PULSE_STEPS / 2)));
+    let drawn = (tab_fill(&waiting(true, PULSE_STEPS / 2.)), tab_fill(&waiting(false, PULSE_STEPS / 2.)));
 
     assert_eq!(drawn, (Some(rgb(WAITING)), Some(rgb(WAITING))));
   }
 
   #[test]
   fn a_tab_waiting_on_the_user_starts_its_pulse_at_its_surface() {
-    assert_eq!(tab_fill(&waiting(false, 0)), Some(rgb(SURFACE)));
+    assert_eq!(tab_fill(&waiting(false, 0.)), Some(rgb(SURFACE)));
   }
 
   #[test]
   fn a_belled_tab_pulses_again_once_its_ding_has_faded() {
-    assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2, Some(DING_FADE))), Some(rgb(ATTENTION)));
+    assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2., Some(DING_FADE))), Some(rgb(ATTENTION)));
   }
 
   struct Bar(Option<String>);

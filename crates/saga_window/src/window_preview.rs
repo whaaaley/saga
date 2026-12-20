@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 
-use crate::animation::ANIMATION_STEP;
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR};
 use crate::preview::Preview;
 use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
@@ -66,6 +65,7 @@ mod components {
 
 const WINDOW_WIDTH: f32 = 1280.;
 const WINDOW_HEIGHT: f32 = 900.;
+const BUILD_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 fn main() {
   let args: Vec<String> = std::env::args().skip(1).collect();
@@ -99,14 +99,12 @@ fn main() {
         window.on_next_frame(move |window, _| window.on_next_frame(move |_, _| println!("shown {}", name)));
         cx.spawn(async move |this, cx| {
           loop {
-            cx.background_executor().timer(ANIMATION_STEP).await;
-            let stepped = this.update(cx, |preview: &mut Preview, cx| {
+            cx.background_executor().timer(BUILD_POLL).await;
+            let stepped = this.update(cx, |preview: &mut Preview, _| {
               if let Some((inode, executable, shown)) = preview.newer_build() {
                 eprintln!("{}", sign_off::restart(&executable, &[shown], &mut || {}));
                 preview.keep_running(inode);
               }
-              animation::tick(std::time::Instant::now());
-              cx.notify();
             });
             if stepped.is_err() {
               break;

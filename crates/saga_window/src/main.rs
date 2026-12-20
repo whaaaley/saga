@@ -1,4 +1,3 @@
-use crate::animation::ANIMATION_STEP;
 use crate::components::agent_sidebar::SidebarInput;
 use crate::components::band::BandInput;
 use crate::components::pill::Clicked;
@@ -1158,7 +1157,7 @@ impl SagaWindow {
       let ticking = this.clone();
       let ticks = cx.spawn(async move |cx| {
         loop {
-          cx.background_executor().timer(ANIMATION_STEP).await;
+          cx.background_executor().timer(PRESS_REDRAW).await;
           if ticking.update(cx, |_, cx| cx.notify()).is_err() {
             break;
           }
@@ -1440,6 +1439,9 @@ impl SagaWindow {
 
 impl Render for SagaWindow {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    if self.animates() {
+      animation::run_frame(window);
+    }
     if let Some(launching) = self.launching.as_mut() {
       if let Some(line) = launching.frame() {
         println!("{}", line);
@@ -1622,6 +1624,8 @@ fn git(project: &Path, arguments: &[&str]) -> String {
 const VIEWABLE: [(&str, &[u8]); 3] = [("png", b"\x89PNG\r\n\x1a\n"), ("jpg", b"\xff\xd8\xff"), ("jpeg", b"\xff\xd8\xff")];
 
 const SNAPSHOT_LIMIT: u64 = 64 * 1024 * 1024;
+
+const PRESS_REDRAW: std::time::Duration = std::time::Duration::from_millis(80);
 
 fn image_snapshot(path: &Path) -> Option<PathBuf> {
   use std::io::{Read, Write};
@@ -2209,21 +2213,6 @@ fn main() {
               let _ = this.update(cx, |window, cx| window.reread_agent_logs(&logs, cx));
             }
             changed.extend(batch.map_or(everything, |found| found.projects));
-          }
-        })
-        .detach();
-        cx.spawn(async move |this, cx| {
-          loop {
-            cx.background_executor().timer(ANIMATION_STEP).await;
-            let stepped = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
-              if window.animates() {
-                animation::tick(std::time::Instant::now());
-                cx.notify();
-              }
-            };
-            if this.update(cx, stepped).is_err() {
-              break;
-            }
           }
         })
         .detach();

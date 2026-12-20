@@ -1,11 +1,9 @@
-pub(crate) const ANIMATION_STEPS: u64 = 12;
+pub(crate) const STEPS_A_SECOND: f64 = 12.;
 
-pub(crate) const ANIMATION_STEP: std::time::Duration = std::time::Duration::from_nanos(1_000_000_000 / ANIMATION_STEPS);
+pub(crate) const PULSE_STEPS: f64 = STEPS_A_SECOND * 1.5;
 
-pub(crate) const PULSE_STEPS: u64 = ANIMATION_STEPS * 3 / 2;
-
-pub(crate) fn step_at(started: std::time::Instant, now: std::time::Instant) -> u64 {
-  (now.duration_since(started).as_nanos() / ANIMATION_STEP.as_nanos()) as u64
+pub(crate) fn step_at(started: std::time::Instant, now: std::time::Instant) -> f64 {
+  now.duration_since(started).as_secs_f64() * STEPS_A_SECOND
 }
 
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -13,11 +11,16 @@ static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::n
 static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn tick(now: std::time::Instant) {
-  SHOWN.store(step_at(*STARTED.get_or_init(|| now), now), std::sync::atomic::Ordering::Relaxed);
+  SHOWN.store(step_at(*STARTED.get_or_init(|| now), now).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
-pub(crate) fn animation_step() -> u64 {
-  SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+pub(crate) fn animation_step() -> f64 {
+  f64::from_bits(SHOWN.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub(crate) fn run_frame(window: &gpui::Window) {
+  tick(std::time::Instant::now());
+  window.request_animation_frame();
 }
 
 pub(crate) const DING_FADE: std::time::Duration = std::time::Duration::from_secs(1);
@@ -27,20 +30,20 @@ pub(crate) fn pass_pulse(since: std::time::Duration) -> Option<gpui::Rgba> {
   (faded < 1.).then(|| crate::style::blend(gpui::rgb(crate::style::DING), gpui::rgb(crate::style::BACKGROUND), faded))
 }
 
-pub(crate) fn spinner_turn(step: u64) -> f32 {
-  (step % 12) as f32 / 12.
+pub(crate) fn spinner_turn(step: f64) -> f32 {
+  (step / STEPS_A_SECOND).fract() as f32
 }
 
-pub(crate) fn pulse_turn(step: u64) -> f32 {
-  (step % PULSE_STEPS) as f32 / PULSE_STEPS as f32
+pub(crate) fn pulse_turn(step: f64) -> f32 {
+  (step / PULSE_STEPS).fract() as f32
 }
 
-pub(crate) fn shine_level(step: u64, index: usize, length: usize) -> f32 {
-  let center = (step % (length as u64 + 4)) as f32 - 2.;
+pub(crate) fn shine_level(step: f64, index: usize, length: usize) -> f32 {
+  let center = (step % (length as f64 + 4.)) as f32 - 2.;
   ((3. - (index as f32 - center).abs()) / 3.).max(0.)
 }
 
-pub(crate) fn pulse_level(step: u64) -> f32 {
+pub(crate) fn pulse_level(step: f64) -> f32 {
   let turn = pulse_turn(step);
   let rise = if turn < 0.5 { turn * 2. } else { 2. - turn * 2. };
   gpui::ease_in_out(rise)
@@ -89,86 +92,67 @@ mod tests {
 
   #[test]
   fn the_shine_is_white_at_its_center_and_fades_over_two_characters_each_side() {
-    let levels: Vec<f32> = (3..=11).map(|index| shine_level(9, index, 17)).collect();
+    let levels: Vec<f32> = (3..=11).map(|index| shine_level(9., index, 17)).collect();
 
     assert_eq!(levels, vec![0., 0., 1. / 3., 2. / 3., 1., 2. / 3., 1. / 3., 0., 0.]);
   }
 
   #[test]
   fn the_shine_walks_one_character_a_step_and_starts_again_past_the_label() {
-    assert_eq!(shine_level(10, 8, 17), 1.);
-    assert_eq!(shine_level(10 + 21, 8, 17), 1.);
+    assert_eq!(shine_level(10., 8, 17), 1.);
+    assert_eq!(shine_level(10. + 21., 8, 17), 1.);
   }
 
   #[test]
-  fn a_spinner_turns_a_twelfth_each_step_and_starts_again_after_a_full_turn() {
-    let turns: Vec<f32> = (0..25).map(spinner_turn).collect();
-
-    let expected: Vec<f32> = (0..25).map(|step| (step % 12) as f32 / 12.).collect();
-    assert_eq!(turns, expected);
+  fn the_shine_moves_between_characters_within_a_step() {
+    assert_eq!((shine_level(10.5, 8, 17), shine_level(10.5, 9, 17)), (2.5 / 3., 2.5 / 3.));
   }
 
   #[test]
-  fn a_pulse_moves_evenly_through_its_cycle_and_starts_again() {
-    let turns: Vec<f32> = (0..PULSE_STEPS * 2 + 1).map(pulse_turn).collect();
-
-    let expected: Vec<f32> = (0..PULSE_STEPS * 2 + 1).map(|step| (step % PULSE_STEPS) as f32 / PULSE_STEPS as f32).collect();
-    assert_eq!(turns, expected);
-  }
-
-  #[test]
-  fn twelve_steps_take_a_second_to_within_a_microsecond() {
-    let second = ANIMATION_STEP * ANIMATION_STEPS as u32;
-
-    assert!(second.abs_diff(std::time::Duration::from_secs(1)) < std::time::Duration::from_micros(1), "{:?}", second);
-  }
-
-  #[test]
-  fn a_redraw_before_the_next_tick_keeps_the_step() {
+  fn a_spinner_makes_a_whole_turn_a_second_moving_on_every_frame() {
     let started = std::time::Instant::now();
+    let turn = |thousandths| spinner_turn(step_at(started, started + std::time::Duration::from_millis(thousandths)));
 
-    let step = step_at(started, started + ANIMATION_STEP * 3 - std::time::Duration::from_millis(1));
+    let turns = [turn(0), turn(6), turn(250), turn(1_250)];
 
-    assert_eq!(step, 2);
+    let expected = [0., 0.006, 0.25, 0.25];
+    assert!(turns.iter().zip(expected).all(|(turn, expected)| (turn - expected).abs() < 1e-4), "{:?}", turns);
   }
 
   #[test]
-  fn the_step_advances_once_at_each_tick() {
-    let started = std::time::Instant::now();
+  fn a_pulse_rises_and_falls_once_each_cycle_and_starts_again() {
+    let turns = [0., PULSE_STEPS / 4., PULSE_STEPS / 2., PULSE_STEPS].map(pulse_turn);
+    let levels = [0., PULSE_STEPS / 2., PULSE_STEPS].map(pulse_level);
 
-    let step = step_at(started, started + ANIMATION_STEP * 3);
-
-    assert_eq!(step, 3);
+    assert_eq!((turns, levels), ([0., 0.25, 0.5, 0.], [0., 1., 0.]));
   }
 
   #[test]
-  fn a_read_between_ticks_keeps_the_step_the_last_tick_stored() {
+  fn a_read_between_ticks_sees_the_step_the_last_tick_stored() {
     let now = std::time::Instant::now();
     tick(now);
-    tick(now + ANIMATION_STEP * 5);
+    tick(now + std::time::Duration::from_secs(1));
 
-    let step = animation_step();
-
-    assert_eq!(step, animation_step());
-    assert!(step >= 5, "{}", step);
+    assert!(animation_step() >= STEPS_A_SECOND / 2., "{}", animation_step());
   }
 
-  #[test]
-  fn no_window_component_animates_on_every_frame() {
-    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut found = Vec::new();
-    let mut folders = vec![folder];
-    while let Some(next) = folders.pop() {
-      for entry in std::fs::read_dir(next).unwrap().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-          folders.push(path);
-        } else if std::fs::read_to_string(&path).unwrap_or_default().contains(&["with_", "animation("].concat()) {
-          found.push(path);
-        }
+  #[gpui::test]
+  fn a_moving_window_asks_for_the_next_frame_each_time_it_draws_one(cx: &mut gpui::TestAppContext) {
+    struct Moving;
+    impl gpui::Render for Moving {
+      fn render(&mut self, window: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        run_frame(window);
+        gpui::div()
       }
     }
+    let (_, cx) = cx.add_window_view(|_, _| Moving);
 
-    assert!(found.is_empty(), "{:?}", found);
+    let mut asked = || {
+      let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+      cx.run_until_parked();
+      ran > 0
+    };
+
+    assert_eq!([asked(), asked(), asked()], [true; 3]);
   }
 }
