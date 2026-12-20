@@ -56,7 +56,7 @@ pub(crate) const CODE_NUMBER: u32 = 0xd19a66;
 
 pub(crate) const CODE_FUNCTION: u32 = 0x61afef;
 
-pub(crate) const CODE_TYPE: u32 = 0xe5c07b;
+pub(crate) const CODE_TYPE: u32 = 0x6eb4bf;
 
 pub(crate) const SHINE: u32 = 0xffffff;
 
