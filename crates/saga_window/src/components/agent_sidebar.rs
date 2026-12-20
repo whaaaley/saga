@@ -72,8 +72,8 @@ fn round_row(round: &Round, spaced: bool, past: bool) -> AnyElement {
   let began = (round.started > 0).then_some(round.started);
   let names = agent_output::heading_names(round).map(section_heading::Aside::Names);
   let row = section_heading::section_heading(&round_title(round), names, began, rgb(heading_color(past)), rgb(MUTED));
-  let row = if spaced { row.pt(px(HEADING_GAP)) } else { row };
-  row.px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
+  let above = if spaced { HEADING_GAP } else { EDGE };
+  row.pt(px(above)).px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
 
 #[derive(Debug, Clone, PartialEq)]
