@@ -159,9 +159,10 @@ fn mark_column(mark: Option<Mark>, running: bool, width: f32) -> AnyElement {
     .h(px(ICON_SIZE))
     .flex()
     .items_center()
+    .justify_end()
     .gap(px(MARK_GAP))
-    .child(mark_glyph(mark, MARK_SIZE))
     .child(label)
+    .child(mark_glyph(mark, MARK_SIZE))
     .into_any_element()
 }
 
