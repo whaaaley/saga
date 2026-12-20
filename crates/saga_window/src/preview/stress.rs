@@ -15,7 +15,7 @@ const PAST_RUNS: usize = 4;
 const PAST_ROUNDS: usize = if cfg!(test) { 1 } else { 3 };
 pub(super) const ARRIVING_LINES: usize = 40;
 
-const KEPT_FRAMES: usize = 1_000;
+const SHOWN_TIME: Duration = Duration::from_secs(2);
 const WARM_UP: Duration = Duration::from_secs(1);
 const SWEEP_SPEED: f32 = 4_000.;
 const LINES_EVERY: Duration = Duration::from_millis(250);
@@ -32,10 +32,12 @@ thread_local! {
 }
 
 impl Meter {
-  fn end(&mut self, now: Instant) {
+  fn end(&mut self, now: Instant, kept: Option<Duration>) {
     let Some(began) = self.began.take() else { return };
     self.frames.push_back((now, now.duration_since(began)));
-    if self.frames.len() > KEPT_FRAMES {
+    while let Some(kept) = kept
+      && self.frames.front().is_some_and(|(ended, _)| now.duration_since(*ended) > kept)
+    {
       self.frames.pop_front();
     }
   }
@@ -77,7 +79,10 @@ pub(crate) fn measure(time: Duration, cx: &mut App, done: impl FnOnce(String, &m
 }
 
 pub(super) fn end_of_frame() -> AnyElement {
-  canvas(|_, _, _| (), |_, _, _, _| METER.with_borrow_mut(|meter| meter.end(Instant::now()))).absolute().size(px(1.)).into_any_element()
+  canvas(|_, _, _| (), |_, _, _, _| METER.with_borrow_mut(|meter| meter.end(Instant::now(), (!DRIVEN.get()).then_some(SHOWN_TIME))))
+    .absolute()
+    .size(px(1.))
+    .into_any_element()
 }
 
 pub(super) struct Sweep {
@@ -295,23 +300,26 @@ mod tests {
     for (frame, spent) in [4_u64, 6, 5, 20, 4].into_iter().enumerate() {
       let end = start + Duration::from_millis(100 * (frame as u64 + 1));
       meter.began = Some(end - Duration::from_millis(spent));
-      meter.end(end);
-      meter.end(end);
+      meter.end(end, None);
+      meter.end(end, None);
     }
 
     assert_eq!(meter.report(), "5.0 ms a frame, 95th 20.0 ms, worst 20.0 ms, 10 frames a second");
   }
 
   #[test]
-  fn a_meter_keeps_only_its_newest_frames() {
+  fn a_meter_shows_the_rate_of_its_last_two_seconds_and_a_measure_keeps_every_frame() {
     let start = Instant::now();
-    let mut meter = Meter::default();
-    for _ in 0..KEPT_FRAMES + 5 {
-      meter.began = Some(start);
-      meter.end(start);
+    let (mut shown, mut whole) = (Meter::default(), Meter::default());
+    for at in (0..4).map(|second| second * 1_000).chain((4_100..=6_000).step_by(100)) {
+      let end = start + Duration::from_millis(at);
+      (shown.began, whole.began) = (Some(end), Some(end));
+      shown.end(end, Some(SHOWN_TIME));
+      whole.end(end, None);
     }
 
-    assert_eq!((meter.frames.len(), meter.report().ends_with(" 0 frames a second")), (KEPT_FRAMES, true));
+    assert_eq!((shown.frames.len(), whole.frames.len()), (20, 24));
+    assert!(shown.report().ends_with(" 10 frames a second"), "{}", shown.report());
   }
 
   #[test]
@@ -332,7 +340,7 @@ mod tests {
     let said = Rc::new(RefCell::new(None));
     let heard = said.clone();
     begin_frame();
-    METER.with_borrow_mut(|meter| meter.end(Instant::now()));
+    METER.with_borrow_mut(|meter| meter.end(Instant::now(), None));
     cx.update(|cx| measure(Duration::from_secs(2), cx, move |report, _| *heard.borrow_mut() = Some(report)));
     cx.run_until_parked();
     cx.executor().advance_clock(WARM_UP);

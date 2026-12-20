@@ -106,6 +106,7 @@ fn main() {
     let options = WindowOptions {
       window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx))),
       app_id: Some(String::from("saga-window-preview")),
+      inactive_frame_interval: None,
       ..WindowOptions::default()
     };
     let opened = cx.open_window(options, |window, cx| {
