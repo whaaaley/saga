@@ -152,7 +152,15 @@ pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiti
     .pb(px(20.))
     .child(div().flex().justify_between().items_end().child(title).child(side));
   if let Some((line, buttons)) = signing {
-    shown = shown.child(div().flex().items_center().justify_between().gap_4().child(div().text_color(rgb(AMBER)).child(line)).child(buttons));
+    shown = shown.child(
+      div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(div().flex_1().min_w(px(0.)).text_color(rgb(AMBER)).child(line))
+        .child(div().flex_none().child(buttons)),
+    );
   }
   shown.child(segments(status, complete))
 }
@@ -160,6 +168,7 @@ pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiti
 #[cfg(test)]
 mod tests {
   use super::*;
+  use gpui::InteractiveElement;
 
   const RELEASED: &str =
     "Plan\nmilestone 1: Release\nchapter 1: Build\n  passed  1. Build it\nchapter 2: Ship\n  passed  2. Ship it\nmilestone 2: Again\nchapter 3: Next\n  active  3. Grow it\nchapter 4: Ship again\n  locked  4. Ship again\n";
@@ -240,5 +249,20 @@ mod tests {
   #[test]
   fn a_waiting_saga_with_no_drop_says_waiting() {
     assert_eq!(header_state(false, false, false, true).0, "WAITING");
+  }
+
+  #[gpui::test]
+  fn a_long_sign_off_line_wraps_and_leaves_its_buttons_whole(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let status = parse::parse_status(RELEASED);
+    let line = "Show the user the design, Make every test pass changed outside saga: Accept takes the change ".repeat(2);
+    let buttons = div().w(px(150.)).h(px(28.)).debug_selector(|| String::from("buttons")).into_any_element();
+
+    cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(720.), px(900.)), move |_, _| {
+      div().w(px(720.)).child(header(&status, false, false, false, false, Some((line, buttons)), None)).into_any_element()
+    });
+
+    let shown = cx.debug_bounds("buttons").unwrap();
+    assert_eq!((shown.size.width, shown.right()), (px(150.), px(720. - EDGE)));
   }
 }
