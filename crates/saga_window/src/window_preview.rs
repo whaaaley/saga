@@ -43,6 +43,7 @@ mod components {
   pub mod diff;
   pub mod diff_block;
   pub mod fade;
+  pub mod file_name;
   pub mod header;
   pub mod highlight;
   pub mod issues_sidebar;

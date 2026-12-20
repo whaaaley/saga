@@ -18,8 +18,8 @@ use crate::components::toasts::ToastCard;
 use crate::components::viewer;
 use crate::components::viewer::Viewer;
 use crate::components::{
-  agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine, shortcuts, sign_off, status_bar, switcher, tabs,
-  toasts,
+  agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, file_name, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine, shortcuts, sign_off, status_bar, switcher,
+  tabs, toasts,
 };
 use crate::go_to::Toward;
 use crate::icons::SEARCH_PATH;
@@ -81,7 +81,7 @@ pub(super) fn components() -> Vec<Component> {
     component("Parts", "Sign off buttons", &["components/sign_off"], button_rows()),
     component("Parts", "Close button", &["components/close_button"], close_buttons()),
     component("Parts", "Marks and icons", &["components/chapter_row", "components/tabs"], marks()),
-    component("Parts", "Text effects", &["components/shine", "components/fade"], text_effects()),
+    component("Parts", "Text effects", &["components/shine", "components/fade", "components/file_name"], text_effects()),
     component("Parts", "Palette", &["style"], palette()),
   ]
 }
@@ -617,7 +617,7 @@ fn screen_strips() -> Vec<State> {
       div().p(px(EDGE)).child(screens::screens_strip(&strip, Rc::new(|_, _, _| {}))).into_any_element()
     }),
     state("Inside the sign-off dialog", dialog::SIGN_OFF_WIDTH, None, move |_, _| {
-      div().p_6().child(screens::screens_shown(&shown, Rc::new(|_, _, _| {}))).into_any_element()
+      div().p_6().child(screens::screens_strip(&shown, Rc::new(|_, _, _| {}))).into_any_element()
     }),
   ]
 }
@@ -818,7 +818,7 @@ fn sign_off_dialogs() -> Vec<State> {
       "With screenshots",
       680.,
       Box::new(move || SignOffDialog {
-        screens: Some(screens::screens_shown(&pictures, Rc::new(|_, _, _| {}))),
+        screens: Some(screens::screens_strip(&pictures, Rc::new(|_, _, _| {}))),
         ..sign_off_dialog(held(), &["Show the user the running window"], Focus::Accept)
       }),
     ),
@@ -988,6 +988,10 @@ fn text_effects() -> Vec<State> {
     shine("Shine, at rest", false),
     fade("Trailing fade, cut off", LONG),
     fade("Trailing fade, text that fits", "A short line"),
+    state("A file name cut in its middle", 320., None, |_, _| {
+      let name = file_name::cut("export-button-beside-the-table-title-at-720-wide-dark.png");
+      div().p(px(EDGE)).child(name).into_any_element()
+    }),
   ]
 }
 

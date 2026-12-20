@@ -1,3 +1,4 @@
+use crate::components::file_name;
 use crate::list_rows::ListRow;
 use crate::picture;
 use crate::picture::Picture;
@@ -60,12 +61,14 @@ pub(crate) fn with_screens(rows: Vec<ListRow>, screens: &[(usize, Vec<Screen>)])
   placed
 }
 
+const THUMB_WIDTH: f32 = 160.;
+
 fn caption(path: &Path) -> AnyElement {
-  div().text_xs().font_family(MONO_FAMILY).text_color(rgb(MUTED)).child(shown_name(path)).into_any_element()
+  div().w(px(THUMB_WIDTH)).text_xs().font_family(MONO_FAMILY).text_color(rgb(MUTED)).child(file_name::cut(shown_name(path))).into_any_element()
 }
 
 fn thumbnail(screen: &Screen) -> AnyElement {
-  let frame = div().w(px(160.)).h(px(90.)).overflow_hidden().bg(rgb(PANEL)).border_1().border_color(rgb(LINE));
+  let frame = div().w(px(THUMB_WIDTH)).h(px(90.)).overflow_hidden().bg(rgb(PANEL)).border_1().border_color(rgb(LINE));
   match &screen.image {
     Some(image) => frame.child(picture::shown(image.clone())).into_any_element(),
     None => frame.p(px(6.)).text_xs().text_color(rgb(MUTED)).child(undecodable(&screen.path)).into_any_element(),
@@ -88,30 +91,6 @@ pub(crate) fn screens_strip(screens: &[Screen], on_open: Open) -> AnyElement {
   });
   let label = div().text_sm().text_color(rgb(MUTED)).child("screens");
   div().flex().flex_col().gap(px(6.)).child(label).child(div().flex().flex_row().flex_wrap().gap(px(10.)).children(thumbs)).into_any_element()
-}
-
-pub(crate) fn screens_shown(screens: &[Screen], on_open: Open) -> AnyElement {
-  let shown = screens.iter().enumerate().map(|(place, screen)| {
-    let body = match &screen.image {
-      Some(image) => {
-        let size = image.size();
-        let ratio = size.width / size.height;
-        div().debug_selector(move || format!("screen-image-{}", place)).w_full().aspect_ratio(ratio).child(
-          div()
-            .debug_selector(move || format!("screen-picture-{}", place))
-            .size_full()
-            .border_1()
-            .border_color(rgb(LINE))
-            .child(picture::shown(image.clone())),
-        )
-      }
-      None => div().debug_selector(move || format!("screen-missing-{}", place)).text_sm().text_color(rgb(MUTED)).child(undecodable(&screen.path)),
-    };
-    let open = on_open.clone();
-    let body = body.id(("screen-shown", place)).cursor_pointer().on_click(move |_, window, cx| open(place, window, cx));
-    div().flex().flex_col().gap(px(6.)).child(caption(&screen.path)).child(body)
-  });
-  div().flex().flex_col().gap(px(14.)).children(shown).into_any_element()
 }
 
 #[cfg(test)]
@@ -212,43 +191,6 @@ mod tests {
 
     assert!(first.is_some() && second.is_some(), "{:?} {:?}", first, second);
     assert_eq!(opened.get(), Some(1));
-  }
-
-  #[gpui::test]
-  fn the_dialog_draws_each_screen_and_names_one_it_cannot_decode(cx: &mut gpui::TestAppContext) {
-    let screens = decoded(vec![written("shown.png", DOT), written("broken.png", &DOT[..12])]);
-    let cx = draw(cx, Rc::new(move || screens_shown(&screens, Rc::new(|_, _, _| {}))));
-
-    assert!(cx.debug_bounds("screen-image-0").is_some());
-    assert!(cx.debug_bounds("screen-missing-1").is_some());
-    assert!(cx.debug_bounds("screen-image-1").is_none());
-  }
-
-  #[gpui::test]
-  fn a_click_on_a_dialog_s_screen_opens_it(cx: &mut gpui::TestAppContext) {
-    let screens = decoded(vec![written("first.png", DOT), written("second.png", DOT)]);
-    let opened = Rc::new(Cell::new(None));
-    let clicked = opened.clone();
-    let on_open: Open = Rc::new(move |place, _, _| clicked.set(Some(place)));
-    let cx = draw(cx, Rc::new(move || div().w(px(40.)).child(screens_shown(&screens, on_open.clone())).into_any_element()));
-
-    let second = cx.debug_bounds("screen-image-1").unwrap();
-    cx.simulate_click(second.center(), Modifiers::none());
-
-    assert_eq!(opened.get(), Some(1));
-  }
-
-  #[gpui::test]
-  fn a_shown_screen_is_as_tall_as_its_width_keeps_its_aspect(cx: &mut gpui::TestAppContext) {
-    let screens = decoded(vec![written("wide.png", include_bytes!("../tests/fixtures/wide.png"))]);
-    let cx = draw(cx, Rc::new(move || div().w(px(400.)).child(screens_shown(&screens, Rc::new(|_, _, _| {}))).into_any_element()));
-
-    let bounds = cx.debug_bounds("screen-image-0").unwrap();
-    let picture = cx.debug_bounds("screen-picture-0").unwrap();
-
-    assert_eq!(bounds.size.width, px(400.));
-    assert!((f32::from(bounds.size.height) - 100.).abs() <= 2., "{:?}", bounds.size);
-    assert_eq!(picture, bounds);
   }
 
   #[test]

@@ -69,6 +69,7 @@ mod components {
   pub mod diff;
   pub mod diff_block;
   pub mod fade;
+  pub mod file_name;
   pub mod header;
   pub mod highlight;
   pub mod issues_sidebar;
@@ -374,7 +375,7 @@ impl SagaWindow {
     let DialogTarget::Row(number) = target else { return None };
     let state = self.shown_state()?;
     let (_, paths) = state.screens.iter().find(|(held, paths)| held == number && !paths.is_empty())?;
-    Some(screens::screens_shown(paths, screen_opener(*number, cx)))
+    Some(screens::screens_strip(paths, screen_opener(*number, cx)))
   }
 
   fn dialog_sign_off(&self, target: &DialogTarget) -> Option<(SagaTab, SignOff)> {

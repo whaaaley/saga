@@ -1,7 +1,6 @@
 use crate::components::dialog;
 use crate::components::dialog::SIGN_OFF_WIDTH;
-use crate::components::fade;
-use crate::components::fade::Fill;
+use crate::components::file_name;
 use crate::style::{BACKGROUND, LINE, LINE_RATIO, MUTED, PANEL, RED, TEXT};
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
 use std::rc::Rc;
@@ -138,10 +137,7 @@ fn facts_table(facts: Vec<Fact>) -> AnyElement {
     let key = div().flex_none().w(px(FACT_KEY_WIDTH)).text_color(rgb(MUTED)).child(fact.key);
     let value = div().id(("fact", index)).flex_1().min_w_0().overflow_hidden().text_color(rgb(fact.color));
     let value = match fact.open {
-      Some(open) => {
-        let path = fade::trailing(fact.value, Fill { background: rgb(PANEL), hovered: None });
-        value.child(path).cursor_pointer().on_click(move |_, window, cx| open(window, cx))
-      }
+      Some(open) => value.child(file_name::cut(fact.value)).cursor_pointer().on_click(move |_, window, cx| open(window, cx)),
       None => value.whitespace_normal().child(fact.value),
     };
     div().flex().child(key).child(value)
