@@ -292,11 +292,11 @@ pub(crate) fn past_entries(past: &[AgentRun], project: &Path) -> Vec<Entry> {
   stacked(&prepared.iter().collect::<Vec<_>>())
 }
 
-pub(crate) fn draw(entry: &Entry) -> AnyElement {
+pub(crate) fn draw_at(entry: &Entry, index: usize, scroll: &gpui::ScrollHandle) -> AnyElement {
   let drawn = match entry.clone() {
     Entry::Round(round, spaced, past) => round_row(&round, spaced, past),
     Entry::Commands(commands) => commands_band(&commands),
-    Entry::Diff(rows) => diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE),
+    Entry::Diff(rows) => diff_block::diff_block(&rows, EDGE, MONO_SIZE * MONO_ADVANCE, &format!("diff-{index}"), scroll),
     Entry::Result(round) => result(&round, round.result.clone()),
     Entry::Text { line, top, bottom, past } => {
       let shown = div().px(px(EDGE)).child(colored_line(prose_color(&line, past), line));
@@ -313,6 +313,13 @@ const OVERDRAW: f32 = 400.;
 
 const ENTRY_ESTIMATE: f32 = MONO_SIZE * LINE_RATIO;
 
+pub(crate) fn kept_diff_scrolls(old: &[Entry], new: &[Entry], scrolls: &mut std::collections::HashMap<usize, gpui::ScrollHandle>) {
+  scrolls.retain(|index, _| match (old.get(*index), new.get(*index)) {
+    (Some(Entry::Diff(was)), Some(Entry::Diff(now))) => now.starts_with(was),
+    _ => false,
+  });
+}
+
 pub(crate) struct SidebarLog {
   state: ListState,
   pub(crate) scroll: Scroll,
@@ -320,6 +327,8 @@ pub(crate) struct SidebarLog {
   following: bool,
   past: Vec<usize>,
   pub(crate) entries: Rc<Vec<Entry>>,
+  diff_scrolls: Rc<std::cell::RefCell<std::collections::HashMap<usize, gpui::ScrollHandle>>>,
+  live_run: Option<(usize, u64)>,
 }
 
 impl SidebarLog {
@@ -332,12 +341,19 @@ impl SidebarLog {
       following: true,
       past: Vec::new(),
       entries: Rc::new(Vec::new()),
+      diff_scrolls: Rc::default(),
+      live_run: None,
     }
   }
 
   pub(crate) fn sync(&mut self, past: &[&Prepared], live: Option<&Prepared>) {
     let steps: Vec<usize> = past.iter().map(|run| run.run.step).collect();
     let lines = live.map_or(&[][..], |run| run.run.lines.as_slice());
+    let live_run = live.map(|run| (run.run.step, run.run.started));
+    if live_run != self.live_run {
+      self.diff_scrolls.borrow_mut().clear();
+      self.live_run = live_run;
+    }
     if lines == self.lines.as_slice() && steps == self.past {
       return;
     }
@@ -352,6 +368,7 @@ impl SidebarLog {
       *spaced |= !entries.is_empty();
     }
     entries.extend(live);
+    kept_diff_scrolls(&self.entries, &entries, &mut self.diff_scrolls.borrow_mut());
     let (range, count) = list_rows::changed_range(&self.entries, &entries);
     self.state.splice(range, count);
     if let Some(top) = top {
@@ -380,11 +397,19 @@ impl SidebarLog {
   pub(crate) fn latest(&self) -> f32 {
     self.scroll.overflow()
   }
+
+  pub(crate) fn drawn_entries(&self) -> impl Fn(usize, &Entry) -> AnyElement + 'static {
+    let scrolls = self.diff_scrolls.clone();
+    move |index, entry| {
+      let scroll = scrolls.borrow_mut().entry(index).or_default().clone();
+      draw_at(entry, index, &scroll)
+    }
+  }
 }
 
-pub(crate) fn log_list(log: &SidebarLog, fade: f32, draw: impl Fn(&Entry) -> AnyElement + 'static) -> AnyElement {
+pub(crate) fn log_list(log: &SidebarLog, fade: f32, draw: impl Fn(usize, &Entry) -> AnyElement + 'static) -> AnyElement {
   let entries = log.entries.clone();
-  let shown = gpui::list(log.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| draw(&entries[index]));
+  let shown = gpui::list(log.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| draw(index, &entries[index]));
   scroll_fade(log.scroll.list_area(shown.size_full()).size_full(), log.scroll.scrolled(), rgb(PANEL), fade).size_full().into_any_element()
 }
 
@@ -426,7 +451,7 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
     .text_size(px(SMALL_SIZE))
     .text_color(rgb(MUTED))
     .child(shine::shine(agent_output::footer(run), rgb(MUTED), run.running));
-  let log = div().relative().flex_1().min_h(px(0.)).child(log_list(log, input.fade, draw)).children(input.latest);
+  let log = div().relative().flex_1().min_h(px(0.)).child(log_list(log, input.fade, log.drawn_entries())).children(input.latest);
   let shown = sidebar.child(head).children(failure).child(log).child(footer);
   shown.into_any_element()
 }
@@ -559,12 +584,13 @@ mod tests {
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let text = |line: &str, past: bool| {
-          draw(&Entry::Text {
+          let entry = Entry::Text {
             line: String::from(line),
             top: false,
             bottom: false,
             past,
-          })
+          };
+          draw_at(&entry, 0, &gpui::ScrollHandle::new())
         };
         div()
           .flex()
@@ -659,7 +685,7 @@ mod tests {
           *drawn.borrow_mut() += 1;
           div().h(px(18.)).into_any_element()
         };
-        div().size_full().child(log_list(&self.0.borrow(), 100., count))
+        div().size_full().child(log_list(&self.0.borrow(), 100., move |_, entry| count(entry)))
       }
     }
     let log = Rc::new(RefCell::new(log));
@@ -674,7 +700,7 @@ mod tests {
     struct Shown(Rc<RefCell<SidebarLog>>);
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(log_list(&self.0.borrow(), 100., |_| div().h(px(18.)).into_any_element()))
+        div().size_full().child(log_list(&self.0.borrow(), 100., |_, _| div().h(px(18.)).into_any_element()))
       }
     }
     let shown = log.clone();
@@ -686,7 +712,7 @@ mod tests {
     impl Render for Shown {
       fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.0.borrow_mut().follow(window);
-        div().size_full().child(log_list(&self.0.borrow(), 100., |_| div().h(px(18.)).into_any_element()))
+        div().size_full().child(log_list(&self.0.borrow(), 100., |_, _| div().h(px(18.)).into_any_element()))
       }
     }
     let shown = log.clone();
@@ -832,6 +858,127 @@ mod tests {
       printed: String::new(),
     };
     Prepared::new(run, entries(lines, Path::new("")))
+  }
+
+  #[gpui::test]
+  fn each_diff_keeps_its_own_sideways_scroll_across_draws_while_a_plain_wheel_scrolls_the_sidebar(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let long = "+let label = format!(\"round {} of {}\", count + 1, total.max(count + 1).min(cap)).to_string();";
+    let mut lines = numbered(60);
+    lines.extend(["Edit src/a.rs", "@@ -1 +1 @@", long, "Edit src/b.rs", "@@ -1 +1 @@", long].map(String::from));
+    let mut log = SidebarLog::new();
+    log.sync(&[], Some(&live(&lines)));
+    let diffs: Vec<usize> = log.entries.iter().enumerate().filter_map(|(index, entry)| matches!(entry, Entry::Diff(_)).then_some(index)).collect();
+    let log = Rc::new(RefCell::new(log));
+    struct Shown(Rc<RefCell<SidebarLog>>);
+    impl Render for Shown {
+      fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.0.borrow_mut().follow(window);
+        let log = self.0.borrow();
+        div().size_full().child(log_list(&log, 100., log.drawn_entries()))
+      }
+    }
+    let redraw = |cx: &mut gpui::VisualTestContext| {
+      let shown = log.clone();
+      cx.draw(point(px(0.), px(0.)), size(px(300.), px(400.)), move |_, cx| cx.new(|_| Shown(shown)).into_any_element());
+      cx.run_until_parked();
+    };
+    redraw(cx);
+    redraw(cx);
+    let row = |cx: &mut gpui::VisualTestContext, index: usize| cx.debug_bounds(Box::leak(format!("diff-{index}-row-1").into_boxed_str()));
+    let first = row(cx, diffs[0]);
+    let second = row(cx, diffs[1]).map(|bounds| f32::from(bounds.left()));
+
+    let over = first.map(|bounds| point(bounds.left() + px(60.), bounds.center().y)).unwrap_or_default();
+    cx.simulate_event(gpui::ScrollEvent {
+      position: over,
+      delta: gpui::ScrollDelta::Pixels(point(px(-80.), px(0.))),
+      ..Default::default()
+    });
+    redraw(cx);
+    redraw(cx);
+    let first_after = row(cx, diffs[0]).map(|bounds| f32::from(bounds.left()));
+    let second_after = row(cx, diffs[1]).map(|bounds| f32::from(bounds.left()));
+    let sidebar_before = log.borrow().scroll.scrolled();
+    cx.simulate_event(gpui::ScrollEvent {
+      position: over,
+      delta: gpui::ScrollDelta::Pixels(point(px(0.), px(120.))),
+      ..Default::default()
+    });
+    redraw(cx);
+    let sidebar_after = log.borrow().scroll.scrolled();
+
+    let first_moved = first.map(|bounds| f32::from(bounds.left())).zip(first_after).is_some_and(|(was, now)| now < was);
+    let second_kept = second.zip(second_after).is_some_and(|(was, now)| was == now);
+    assert_eq!((first_moved, second_kept, sidebar_after != sidebar_before), (true, true, true));
+  }
+
+  #[gpui::test]
+  fn the_run_log_sidebar_draws_a_diff_through_its_scroll(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let lines: Vec<String> = ["builder step 3: Build", "run: started 1 builder", "Edit src/a.rs", "@@ -1 +1 @@", "+let x = 2;"].map(String::from).to_vec();
+    let prepared = live(&lines);
+    let mut log = SidebarLog::new();
+    log.sync(&[], Some(&prepared));
+    let diff = log.entries.iter().position(|entry| matches!(entry, Entry::Diff(_)));
+    struct Shown(AgentRun, SidebarLog);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let input = SidebarInput {
+          run: Some(&self.0),
+          failure: None,
+          width: 300.,
+          time: None,
+          none_kept: None,
+          empty_width: 200.,
+          latest: None,
+          fade: 100.,
+        };
+        agent_sidebar(input, &self.1)
+      }
+    }
+    let run = prepared.run.clone();
+    cx.draw(point(px(0.), px(0.)), size(px(300.), px(400.)), move |_, cx| cx.new(|_| Shown(run, log)).into_any_element());
+
+    let selector: &'static str = Box::leak(format!("diff-{}-row-1", diff.unwrap_or_default()).into_boxed_str());
+    assert!(diff.is_some() && cx.debug_bounds(selector).is_some());
+  }
+
+  #[test]
+  fn a_diff_keeps_its_scroll_only_while_the_same_diff_grows_at_its_place() {
+    let diff = |texts: &[&str]| Entry::Diff(texts.iter().map(|text| Row::Hunk(String::from(*text))).collect());
+    let text = Entry::Text {
+      line: String::from("read"),
+      top: false,
+      bottom: false,
+      past: false,
+    };
+    let old = [diff(&["@@ a"]), diff(&["@@ b"]), diff(&["@@ c"])];
+    let new = [diff(&["@@ a", "+x"]), diff(&["@@ other"]), text];
+    let mut scrolls: std::collections::HashMap<usize, gpui::ScrollHandle> = (0..3).map(|index| (index, gpui::ScrollHandle::new())).collect();
+
+    kept_diff_scrolls(&old, &new, &mut scrolls);
+
+    let mut kept: Vec<usize> = scrolls.keys().copied().collect();
+    kept.sort();
+    assert_eq!(kept, vec![0]);
+  }
+
+  #[test]
+  fn switching_to_another_run_with_the_same_diff_starts_its_scroll_afresh() {
+    let lines: Vec<String> = ["builder step 3: Build", "run: started 1 builder", "Edit src/a.rs", "@@ -1 +1 @@", "+let x = 2;"].map(String::from).to_vec();
+    let first = live(&lines);
+    let mut second = live(&lines);
+    second.run.started = 5;
+    second.run.step = 4;
+    let mut log = SidebarLog::new();
+    log.sync(&[], Some(&first));
+    let diff = log.entries.iter().position(|entry| matches!(entry, Entry::Diff(_))).unwrap_or_default();
+    log.diff_scrolls.borrow_mut().insert(diff, gpui::ScrollHandle::new());
+
+    log.sync(&[], Some(&second));
+
+    assert!(log.diff_scrolls.borrow().is_empty());
   }
 
   fn earlier(run: AgentRun) -> Prepared {
