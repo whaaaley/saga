@@ -248,7 +248,7 @@ run: started 1797738023289 reviewer 1 codex round 1 model gpt-6.2-sol
 I'll read the new tests and check each against the contract in README.md.
 tool: /bin/bash -lc \"git status --short; git diff -- tests/export.rs\"
 tool: cargo test --test export -- --nocapture
-tool+ cargo test --test export empty_table
+tool+ cargo test --test export empty_table -- --nocapture --test-threads=1
 tool exit 101
 {\"tokens\":{\"new\":48210,\"cached\":912400}}
 {\"verdict\":\"reject\",\"id\":\"<id>\",\"findings\":[\"tests/export.rs:41: The test passes when the header row is missing.\",\"The empty table case asserts nothing.\"]}
