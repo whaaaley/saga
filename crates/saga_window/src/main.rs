@@ -47,6 +47,7 @@ mod screens;
 mod sidebar;
 mod sign_off;
 mod sign_off_facts;
+mod smoothing;
 mod socket;
 mod sound;
 mod style;
@@ -2022,6 +2023,10 @@ fn main() {
   if let Some(line) = warning {
     eprintln!("{}", line);
   }
+  let (smoothing, warning) = smoothing::configured_smoothing(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
+  if let Some(line) = warning {
+    eprintln!("{}", line);
+  }
   let layout_file = layout::layout_path(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
   let (layout_file, layout) = match layout_file {
     Some(path) => match layout::loaded_layout(fs::read_to_string(&path)) {
@@ -2038,6 +2043,7 @@ fn main() {
 
   let application = gpui_platform::application().with_assets(Assets);
   application.run(move |cx: &mut App| {
+    cx.set_text_rendering_mode(smoothing);
     let inter = vec![Cow::Borrowed(INTER_REGULAR), Cow::Borrowed(INTER_SEMIBOLD)];
     if let Err(error) = cx.text_system().add_fonts(inter) {
       eprintln!("cannot load Inter: {}", error);

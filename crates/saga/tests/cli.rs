@@ -18079,6 +18079,53 @@ mod config_search {
   }
 
   #[test]
+  fn a_global_subpixel_text_is_accepted_and_is_no_feature_flag() {
+    let project = Project::new();
+    global(&project, "[saga-window]\nsubpixel_text = false\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text.lines().count(), 4, "{}", run.text);
+    assert!(!run.text.contains("subpixel_text"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_subpixel_text_that_is_not_true_or_false_exits_2() {
+    let project = Project::new();
+    global(&project, "[saga-window]\nsubpixel_text = \"no\"\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("config-home/saga/config.toml"), "{}", run.text);
+    assert!(run.text.contains("saga-window.subpixel_text takes true or false"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_subpixel_text_in_the_project_config_exits_2_naming_the_global_file() {
+    let project = Project::new();
+    project.write(".saga/config.toml", "[saga-window]\nsubpixel_text = false\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window.subpixel_text is allowed only in the top-level [saga-window] of"), "{}", run.text);
+    assert!(run.text.contains("config-home/saga/config.toml"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_subpixel_text_in_a_project_table_exits_2() {
+    let project = Project::new();
+    global(&project, "[project.\"/\".saga-window]\nsubpixel_text = false\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window.subpixel_text is allowed only in the top-level [saga-window] of"), "{}", run.text);
+  }
+
+  #[test]
   fn a_global_reviewer_runs_its_script_from_the_global_folder() {
     let project = Project::new();
     project.remove(".saga/config.toml");
@@ -18336,6 +18383,24 @@ mod config_search {
 
     let run = project.advance(&[]);
 
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  #[test]
+  fn changing_subpixel_text_mid_run_needs_no_accept() {
+    let project = Project::new();
+    project.write("config-home/saga/scripts/review", "#!/bin/sh\n");
+    global(&project, "[saga]\nhooks.review = \"sh scripts/review\"\n\n[saga-window]\nsubpixel_text = true\n");
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+    global(&project, "[saga]\nhooks.review = \"sh scripts/review\"\n\n[saga-window]\nsubpixel_text = false\n");
+    project.write("done.txt", "");
+
+    let accept = project.saga(&["accept", "--saga", "one"]);
+    let run = project.advance(&[]);
+
+    assert_eq!(accept.code, 0, "{}", accept.text);
+    assert!(accept.text.contains("nothing to accept"), "{}", accept.text);
     assert_eq!(run.code, 0, "{}", run.text);
   }
 }

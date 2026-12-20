@@ -167,10 +167,22 @@ fn parsed(path: &Path, shown: &Path) -> Result<Option<Table>, Failure> {
   toml::from_str::<Table>(&text).map(Some).map_err(|error| refused(shown, error.message().trim().to_string()))
 }
 
+const MACHINE_ONLY: [&str; 2] = ["sound_command", "subpixel_text"];
+
 fn sound_elsewhere(shown: &Path, window: &Option<Table>) -> Result<(), Failure> {
-  if window.as_ref().is_some_and(|window| window.contains_key("sound_command")) {
+  if let Some(key) = MACHINE_ONLY.iter().find(|key| window.as_ref().is_some_and(|window| window.contains_key(**key))) {
     let global = global_file().map(|file| file.display().to_string()).unwrap_or_default();
-    return Err(refused(shown, format!("saga-window.sound_command is allowed only in the top-level [saga-window] of {}", global)));
+    return Err(refused(shown, format!("saga-window.{} is allowed only in the top-level [saga-window] of {}", key, global)));
+  }
+  Ok(())
+}
+
+fn machine_settings_taken(shown: &Path, window: &mut Table) -> Result<(), Failure> {
+  if window.get("subpixel_text").is_some_and(|value| !value.is_boolean()) {
+    return Err(refused(shown, String::from("saga-window.subpixel_text takes true or false")));
+  }
+  for key in MACHINE_ONLY {
+    window.remove(key);
   }
   Ok(())
 }
@@ -222,7 +234,7 @@ fn layers() -> Result<Vec<Layer>, Failure> {
     let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut top = layer_of(&path, &tables, Some(&folder))?;
     if let Some(window) = top.window.as_mut() {
-      window.remove("sound_command");
+      machine_settings_taken(&path, window)?;
     }
     checked(&path, &tables, &top)?;
     found.push(top);
