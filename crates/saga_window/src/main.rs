@@ -927,7 +927,7 @@ impl SagaWindow {
       on_close,
       issues,
       sidebar,
-      reading: tabs::reading_more(self.first_read.read, self.first_read.total),
+      reading: self.first_read.tab_bar(!self.tabs.tabs.is_empty()),
     })
   }
 
@@ -1254,8 +1254,8 @@ impl SagaWindow {
     let (status, current, complete, held) = match view {
       View::NotFound => return message::centered(SEARCH_PATH, MUTED, "saga not found".into()),
       View::NoSaga => {
-        if let Some(text) = tabs::reading_projects(self.first_read.read, self.first_read.total) {
-          return message::loading(text);
+        if let Some(text) = self.first_read.loading() {
+          return message::loading(text, tabs::bar_share(self.first_read.read, self.first_read.total));
         }
         return message::centered(SEARCH_PATH, MUTED, String::from("no saga is started"));
       }
@@ -2113,10 +2113,32 @@ fn main() {
               });
             }
             let (sent, landing) = std::sync::mpsc::channel();
+            let (progress_sent, progress) = std::sync::mpsc::channel();
+            if first {
+              let progress = std::sync::Arc::new(std::sync::Mutex::new(progress));
+              let this = this.clone();
+              cx.spawn(async move |cx| {
+                loop {
+                  let receiver = progress.clone();
+                  let next = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| found.recv().ok()) }).await;
+                  let Some(landed) = next else { break };
+                  let advanced = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+                    window.first_read = window.first_read.progressed(landed);
+                    cx.notify();
+                  };
+                  if this.update(cx, advanced).is_err() {
+                    break;
+                  }
+                }
+              })
+              .detach();
+            }
             let (each_sagas, each_reading, known) = (sagas.clone(), reading.clone(), inputs.clone());
             cx.background_executor()
               .spawn(async move {
-                let read = |project: &Path| tabs::poll_with_inputs(&each_sagas, &[project.to_path_buf()], known.clone(), &selected);
+                let progress_sent = std::sync::Mutex::new(progress_sent);
+                let report = |landed: tabs::ReadLanded| drop(progress_sent.lock().map(|sent| sent.send(landed)));
+                let read = |project: &Path| tabs::poll_with_inputs(&each_sagas, &[project.to_path_buf()], known.clone(), &selected, &report);
                 tabs::read_each(&each_reading, read, |_, polled| drop(sent.send(polled)));
               })
               .detach();
@@ -2136,9 +2158,6 @@ fn main() {
               let results = tabs::replayed(&mut cache, &open);
               let open = open.clone();
               let landed = move |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
-                if first {
-                  window.first_read = window.first_read.landed();
-                }
                 window.polled(results, open, started, cx);
               };
               if this.update(cx, landed).is_err() {

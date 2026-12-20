@@ -229,6 +229,24 @@ pub(crate) fn read_each<T: Send>(projects: &[PathBuf], read: impl Fn(&Path) -> T
   });
 }
 
+pub(crate) fn reported_reads<T, R>(listed: Vec<T>, mut read: impl FnMut(T) -> R, report: &mut dyn FnMut(ReadLanded)) -> Vec<R> {
+  report(ReadLanded::List(listed.len()));
+  listed
+    .into_iter()
+    .map(|item| {
+      let done = read(item);
+      report(ReadLanded::Status);
+      done
+    })
+    .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ReadLanded {
+  List(usize),
+  Status,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FirstRead {
   pub(crate) read: usize,
@@ -238,7 +256,15 @@ pub(crate) struct FirstRead {
 
 impl FirstRead {
   pub(crate) fn reading(self) -> bool {
-    self.read < self.total
+    !self.settled && self.read < self.total
+  }
+
+  pub(crate) fn loading(self) -> Option<String> {
+    (!self.settled).then(|| format!("reading {} of {}", self.read, self.total))
+  }
+
+  pub(crate) fn tab_bar(self, tabs_drawn: bool) -> Option<String> {
+    tab_bar_reading(self.read, self.total, tabs_drawn && !self.settled)
   }
 
   pub(crate) fn holds_sign_offs(self) -> bool {
@@ -249,20 +275,35 @@ impl FirstRead {
     FirstRead { settled: true, ..self }
   }
 
-  pub(crate) fn landed(self) -> FirstRead {
+  pub(crate) fn progressed(self, landed: ReadLanded) -> FirstRead {
+    if self.settled {
+      return self;
+    }
+    let total = match landed {
+      ReadLanded::List(sagas) => self.total + sagas,
+      ReadLanded::Status => self.total,
+    };
     FirstRead {
-      read: (self.read + 1).min(self.total),
+      read: (self.read + 1).min(total),
+      total,
       ..self
     }
   }
 }
 
-pub(crate) fn reading_projects(read: usize, total: usize) -> Option<String> {
-  (read < total).then(|| format!("reading projects, {} of {} read", read, total))
+pub(crate) fn tab_bar_reading(read: usize, total: usize, tabs_drawn: bool) -> Option<String> {
+  reading_more(read, total).filter(|_| tabs_drawn)
+}
+
+pub(crate) fn bar_share(read: usize, total: usize) -> f32 {
+  match total {
+    0 => 0.,
+    _ => read.min(total) as f32 / total as f32,
+  }
 }
 
 pub(crate) fn reading_more(read: usize, total: usize) -> Option<String> {
-  (read < total).then(|| format!("reading {} more projects", total - read))
+  (read < total).then(|| format!("reading {} more", total - read))
 }
 
 pub(crate) fn failed_views(tabs: &SagaTabs, project: &Path, problem: &View) -> Vec<(SagaTab, View)> {
@@ -395,10 +436,10 @@ pub(crate) fn agent_read(run: Run, past: bool, project: &std::path::Path) -> Res
   }
 }
 
-pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<SagaTab, usize>) -> (Vec<Polled>, Vec<HeardPoll>) {
+pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<SagaTab, usize>, report: &(dyn Fn(ReadLanded) + Sync)) -> (Vec<Polled>, Vec<HeardPoll>) {
   let mut results = Vec::new();
   let mut heard = Vec::new();
-  let read = |project: &Path| poll_project(sagas, project, selected);
+  let read = |project: &Path| poll_project(sagas, project, selected, report);
   let deliver = |_: &Path, (result, heard_project)| {
     results.push(result);
     heard.push(heard_project);
@@ -407,7 +448,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
   (results, heard)
 }
 
-fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, usize>) -> (Polled, HeardPoll) {
+fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, usize>, report: &(dyn Fn(ReadLanded) + Sync)) -> (Polled, HeardPoll) {
   let project = &project.to_path_buf();
   {
     let polled_list = socket::holds_current_saga(project).then(|| parse::output(parse::run(sagas, project, &[String::from("list")])));
@@ -418,11 +459,15 @@ fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, u
     };
     let mut views = Vec::new();
     let mut heard_runs = Vec::new();
-    for saga in listed(&listing).into_iter().filter(|saga| version::declares_current_version(project, &saga.name)) {
+    let current: Vec<Listed> = listed(&listing).into_iter().filter(|saga| version::declares_current_version(project, &saga.name)).collect();
+    let status_read = |saga: Listed| {
       let commands = poll_commands(&saga.name);
       let saga_view = parse::view(parse::run(sagas, project, &commands[0]), parse::run(sagas, project, &commands[1]), parse::run(sagas, project, &commands[2]));
       let saga_view = parse::with_tokens(saga_view, parse::run(sagas, project, &commands[4]));
       let preview = parse::run(sagas, project, &commands[3]);
+      (saga, saga_view, preview)
+    };
+    for (saga, saga_view, preview) in reported_reads(current, status_read, &mut |landed| report(landed)) {
       let cursor = format!("{}:0", saga.run);
       let read = || notices::events_read(parse::run(sagas, project, &[String::from("status"), String::from("--saga"), saga.name.clone(), String::from("--events-after"), cursor]));
       let events = matches!(saga_view, View::Saga { .. }).then(read).flatten();
@@ -479,8 +524,8 @@ pub(crate) fn updated_inputs(inputs: Inputs, project: &Path, listed: &[String], 
   found
 }
 
-pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: Inputs, selected: &HashMap<SagaTab, usize>) -> (Vec<(Polled, HeardPoll)>, Inputs) {
-  let (results, heard) = poll(sagas, projects, selected);
+pub(crate) fn poll_with_inputs(sagas: &[PathBuf], projects: &[PathBuf], inputs: Inputs, selected: &HashMap<SagaTab, usize>, report: &(dyn Fn(ReadLanded) + Sync)) -> (Vec<(Polled, HeardPoll)>, Inputs) {
+  let (results, heard) = poll(sagas, projects, selected, report);
   let mut found = inputs;
   for (project, runs) in &heard {
     let Some(runs) = runs else { continue };
@@ -534,18 +579,57 @@ mod tests {
   use super::*;
 
   #[test]
-  fn a_first_read_with_projects_left_names_how_many_are_read() {
-    assert_eq!(reading_projects(3, 14), Some(String::from("reading projects, 3 of 14 read")));
+  fn the_reader_reports_its_list_and_each_finished_status_before_the_last_status_is_released() {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (sent, reported) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+      let read = |k: usize| {
+        if k == 2 {
+          let _ = held.recv();
+        }
+        k
+      };
+      reported_reads(vec![1, 2], read, &mut |landed| {
+        let _ = sent.send(landed);
+      })
+    });
+    let wait = std::time::Duration::from_secs(5);
+
+    let before_release = (reported.recv_timeout(wait).ok(), reported.recv_timeout(wait).ok());
+    let _ = release.send(());
+    let last = reported.recv_timeout(wait).ok();
+
+    assert_eq!((before_release, last, reader.join().ok()), ((Some(ReadLanded::List(2)), Some(ReadLanded::Status)), Some(ReadLanded::Status), Some(vec![1, 2])));
   }
 
   #[test]
-  fn a_first_read_with_every_project_read_shows_no_reading_text() {
-    assert_eq!(reading_projects(14, 14), None);
+  fn a_list_grows_the_total_and_each_status_read_advances_the_count_while_another_is_pending() {
+    let first = FirstRead { read: 0, total: 2, settled: false };
+
+    let listed = first.progressed(ReadLanded::List(2));
+    let one_status = listed.progressed(ReadLanded::Status);
+
+    assert_eq!(((listed.read, listed.total), (one_status.read, one_status.total), one_status.reading()), ((1, 4), (2, 4), true));
+  }
+
+  #[test]
+  fn the_bar_fills_to_the_share_of_reads_done() {
+    assert_eq!((bar_share(9, 20), bar_share(0, 0), bar_share(20, 20)), (0.45, 0., 1.));
+  }
+
+  #[test]
+  fn the_tab_bar_counts_reads_left_only_once_a_tab_is_drawn() {
+    assert_eq!((tab_bar_reading(5, 14, false), tab_bar_reading(5, 14, true)), (None, Some(String::from("reading 9 more"))));
+  }
+
+  #[test]
+  fn a_first_read_with_projects_left_names_how_many_are_read() {
+    assert_eq!(FirstRead { read: 3, total: 14, settled: false }.loading(), Some(String::from("reading 3 of 14")));
   }
 
   #[test]
   fn the_tab_bar_names_the_projects_left_to_read() {
-    assert_eq!(reading_more(5, 14), Some(String::from("reading 9 more projects")));
+    assert_eq!(reading_more(5, 14), Some(String::from("reading 9 more")));
   }
 
   #[test]
@@ -555,7 +639,7 @@ mod tests {
 
   #[test]
   fn no_projects_to_read_shows_no_reading_text() {
-    assert_eq!((reading_projects(0, 0), reading_more(0, 0)), (None, None));
+    assert_eq!(reading_more(0, 0), None);
   }
 
   #[test]
@@ -570,19 +654,19 @@ mod tests {
 
   #[test]
   fn a_project_landing_counts_one_more_read() {
-    assert_eq!(FirstRead { read: 2, total: 5, settled: false }.landed(), FirstRead { read: 3, total: 5, settled: false });
+    assert_eq!(FirstRead { read: 2, total: 5, settled: false }.progressed(ReadLanded::Status), FirstRead { read: 3, total: 5, settled: false });
   }
 
   #[test]
   fn a_landing_after_every_project_was_read_counts_no_further() {
-    assert_eq!(FirstRead { read: 5, total: 5, settled: false }.landed(), FirstRead { read: 5, total: 5, settled: false });
+    assert_eq!(FirstRead { read: 5, total: 5, settled: false }.progressed(ReadLanded::Status), FirstRead { read: 5, total: 5, settled: false });
   }
 
   #[test]
   fn a_read_after_the_first_one_ended_shows_no_reading_text() {
-    let done = FirstRead { read: 1, total: 2, settled: false }.landed().landed();
+    let done = FirstRead { read: 1, total: 2, settled: false }.progressed(ReadLanded::Status).progressed(ReadLanded::Status);
 
-    assert_eq!((reading_projects(done.read, done.total), reading_more(done.read, done.total)), (None, None));
+    assert_eq!((done.settle().loading(), reading_more(done.read, done.total)), (None, None));
   }
 
   #[test]
@@ -684,13 +768,45 @@ mod tests {
   use std::env;
 
   #[test]
+  fn the_loading_view_stays_after_the_last_read_until_the_first_read_settles() {
+    let counted = FirstRead { read: 4, total: 4, settled: false };
+
+    assert_eq!((counted.loading(), counted.settle().loading()), (Some(String::from("reading 4 of 4")), None));
+  }
+
+  #[test]
+  fn a_settled_first_read_shows_no_progress_whatever_events_land_after_it() {
+    let settled = FirstRead { read: 2, total: 5, settled: false }.settle().progressed(ReadLanded::List(3));
+
+    assert_eq!((settled.loading(), settled.tab_bar(true), settled.reading()), (None, None, false));
+  }
+
+  #[test]
+  fn a_poll_reports_its_list_and_then_each_saga_status_it_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = std::env::temp_dir().join(format!("saga-poll-report-{}", std::process::id()));
+    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+    std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
+    std::fs::write(project.join("run.toml"), "version = 1\nname = \"Run\"\n").unwrap();
+    let saga = project.join("saga");
+    std::fs::write(&saga, "#!/bin/sh\n[ \"$1\" = list ] && echo 'run in progress run 1' && exit 0\nexit 2\n").unwrap();
+    std::fs::set_permissions(&saga, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let landed = std::sync::Mutex::new(Vec::new());
+
+    let _ = poll_with_inputs(&[saga], std::slice::from_ref(&project), Inputs::new(), &HashMap::new(), &|read| landed.lock().unwrap().push(read));
+    let _ = std::fs::remove_dir_all(&project);
+
+    assert_eq!(landed.into_inner().unwrap(), vec![ReadLanded::List(1), ReadLanded::Status]);
+  }
+
+  #[test]
   fn a_project_holding_no_current_saga_polls_as_an_empty_listing() {
     let project = std::env::temp_dir().join(format!("saga-poll-old-{}", std::process::id()));
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
     std::fs::write(project.join("run.toml"), "name = \"Run\"\n").unwrap();
 
-    let (polled, _) = poll(&[], std::slice::from_ref(&project), &HashMap::new());
+    let (polled, _) = poll(&[], std::slice::from_ref(&project), &HashMap::new(), &|_| {});
     let _ = std::fs::remove_dir_all(&project);
 
     assert_eq!(polled.len(), 1);
