@@ -360,29 +360,29 @@ pub fn empty_text_width(sidebar_width: f32) -> f32 {
 }
 
 pub fn balanced_width(text: &str, max: f32, measure: &dyn Fn(&str) -> f32) -> f32 {
-  let lines = wrapped_lines(text, max, measure);
-  let widest = lines.iter().map(|line| measure(line)).fold(0., f32::max);
-  let words: Vec<&str> = text.split_whitespace().collect();
-  let mut candidates: Vec<f32> = Vec::new();
-  for start in 0..words.len() {
-    for end in start + 1..=words.len() {
-      candidates.push(measure(&words[start..end].join(" ")));
-    }
-  }
-  candidates.retain(|width| *width <= widest);
+  let space = measure(" ");
+  let words: Vec<f32> = text.split_whitespace().map(measure).collect();
+  let lines = line_widths(&words, space, max);
+  let widest = lines.iter().copied().fold(0., f32::max);
+  let mut candidates: Vec<f32> = (0..words.len()).flat_map(|start| joined_widths(&words[start..], space)).filter(|width| *width <= widest).collect();
   candidates.sort_by(f32::total_cmp);
-  candidates.into_iter().find(|width| wrapped_lines(text, *width, measure).len() == lines.len()).unwrap_or(widest)
+  candidates.into_iter().find(|width| line_widths(&words, space, *width).len() == lines.len()).unwrap_or(widest)
 }
 
-fn wrapped_lines(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
-  let mut lines: Vec<String> = Vec::new();
-  for word in text.split_whitespace() {
+fn joined_widths(words: &[f32], space: f32) -> Vec<f32> {
+  let mut joined: Vec<f32> = Vec::new();
+  for word in words {
+    joined.push(joined.last().map_or(*word, |line| line + space + word));
+  }
+  joined
+}
+
+fn line_widths(words: &[f32], space: f32, max: f32) -> Vec<f32> {
+  let mut lines: Vec<f32> = Vec::new();
+  for word in words {
     match lines.last_mut() {
-      Some(line) if measure(&format!("{} {}", line, word)) <= width => {
-        line.push(' ');
-        line.push_str(word);
-      }
-      _ => lines.push(String::from(word)),
+      Some(line) if *line + space + word <= max => *line = *line + space + word,
+      _ => lines.push(*word),
     }
   }
   lines
@@ -404,4 +404,30 @@ pub fn issues_fit(window_width: f32, issues_width: f32, open: (bool, bool)) -> b
 
 pub fn shown(window_width: f32) -> bool {
   window_width >= AGENT_SIDEBAR_MIN_WINDOW
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn balanced_text_takes_the_narrowest_width_that_keeps_its_line_count() {
+    let letters = |text: &str| text.len() as f32;
+
+    let widths = [balanced_width("aaaa bbbb cccc dd", 14., &letters), balanced_width("aaaa bbbb", 20., &letters), balanced_width("", 20., &letters)];
+
+    assert_eq!(widths, [9., 9., 0.]);
+  }
+
+  #[test]
+  fn balancing_measures_each_word_and_the_space_once() {
+    let count = std::cell::Cell::new(0);
+
+    balanced_width("one two three four five", 12., &|text| {
+      count.set(count.get() + 1);
+      text.len() as f32
+    });
+
+    assert_eq!(count.get(), 6);
+  }
 }

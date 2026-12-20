@@ -625,16 +625,11 @@ fn run_log(name: &'static str, printed: &'static str, past: Option<&'static str>
       width,
       time: live.as_ref().map(|live| agent_output::top_bar_time(&live.run, 94, &parse::ago(240))),
       none_kept: None,
-      empty_width: empty_width(agent_output::NO_AGENT_YET, width, cx),
       latest,
       fade: scroll_fade::fade_height(SIDEBAR_HEIGHT),
     };
-    agent_sidebar::agent_sidebar(input, &shown)
+    agent_sidebar::agent_sidebar(input, &shown, &|text| columns::measure(cx, text, 14., FontWeight::NORMAL))
   })
-}
-
-fn empty_width(said: &str, width: f32, cx: &App) -> f32 {
-  agent_output::balanced_width(said, agent_output::empty_text_width(width), &|text| columns::measure(cx, text, 14., FontWeight::NORMAL))
 }
 
 fn run_logs() -> Vec<State> {
@@ -646,12 +641,11 @@ fn run_logs() -> Vec<State> {
       failure: None,
       width,
       time: None,
-      empty_width: empty_width(&said, width, cx),
       none_kept: Some(said),
       latest: None,
       fade: 0.,
     };
-    agent_sidebar::agent_sidebar(input, &SidebarLog::new())
+    agent_sidebar::agent_sidebar(input, &SidebarLog::new(), &|text| columns::measure(cx, text, 14., FontWeight::NORMAL))
   });
   vec![
     run_log("A builder at work", samples::BUILD_LOG, None, None, false),

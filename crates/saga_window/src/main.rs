@@ -1425,19 +1425,16 @@ impl SagaWindow {
     let entity = cx.entity();
     let clicked: Clicked = Rc::new(move |_, shown, cx| entity.update(cx, |this, _| this.glide_to_latest(shown)));
     let latest = (state.agent.is_some() && !pane.log.at_latest()).then(|| pill::latest_pill(clicked));
-    let said = none_kept.clone().unwrap_or_else(|| String::from(agent_output::NO_AGENT_YET));
-    let empty_width = agent_output::balanced_width(&said, agent_output::empty_text_width(width), &|text| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL));
     let input = SidebarInput {
       run: state.agent.as_ref().map(|agent| &agent.run),
       failure: state.agent_failure.as_deref(),
       width,
       time,
       none_kept,
-      empty_width,
       latest,
       fade: scroll_fade::fade_height(f32::from(self.lazy.borrow().scroll.view().size.height)),
     };
-    Some(agent_sidebar::agent_sidebar(input, &pane.log))
+    Some(agent_sidebar::agent_sidebar(input, &pane.log, &|text| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL)))
   }
 }
 

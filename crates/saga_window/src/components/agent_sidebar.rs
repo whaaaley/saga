@@ -29,7 +29,6 @@ pub struct SidebarInput<'a> {
   pub width: f32,
   pub time: Option<String>,
   pub none_kept: Option<String>,
-  pub empty_width: f32,
   pub latest: Option<AnyElement>,
   pub fade: f32,
 }
@@ -425,7 +424,7 @@ pub(crate) fn log_list(log: &SidebarLog, fade: f32, draw: impl Fn(usize, &Entry)
   scroll_fade(log.scroll.list_area(shown.size_full()).size_full(), log.scroll.scrolled(), rgb(PANEL), fade).size_full().into_any_element()
 }
 
-pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
+pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&str) -> f32) -> AnyElement {
   let sidebar = div()
     .flex_none()
     .w(px(input.width))
@@ -441,7 +440,8 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog) -> AnyElement {
   let failure = input.failure.map(|failure| div().px(px(EDGE)).pt(px(EDGE)).text_color(rgb(RED)).child(String::from(failure)));
   let Some(run) = input.run else {
     let said = input.none_kept.unwrap_or_else(|| String::from(agent_output::NO_AGENT_YET));
-    let message = div().w(px(input.empty_width)).whitespace_normal().text_center().child(said);
+    let balanced = agent_output::balanced_width(&said, agent_output::empty_text_width(input.width), measure);
+    let message = div().w(px(balanced)).whitespace_normal().text_center().child(said);
     let empty = div().flex_1().min_h(px(0.)).flex().items_center().justify_center().text_color(rgb(MUTED)).child(message);
     return sidebar.children(failure).child(empty).into_any_element();
   };
@@ -652,6 +652,29 @@ mod tests {
     let (first, second) = (right("command-line-0"), right("command-line-1"));
     assert_eq!(second, 400. - EDGE);
     assert!(first < second, "the first line ends at {}", first);
+  }
+
+  #[test]
+  fn a_log_with_a_run_measures_no_empty_text_while_one_without_a_run_balances_its_own() {
+    let measured = |run: Option<&AgentRun>| {
+      let count = std::cell::Cell::new(0);
+      let input = SidebarInput {
+        run,
+        failure: None,
+        width: 400.,
+        time: None,
+        none_kept: None,
+        latest: None,
+        fade: 0.,
+      };
+      let _ = agent_sidebar(input, &SidebarLog::new(), &|text| {
+        count.set(count.get() + 1);
+        text.len() as f32
+      });
+      count.get() > 0
+    };
+
+    assert_eq!((measured(Some(&live(&numbered(1)).run)), measured(None)), (false, true));
   }
 
   #[test]
