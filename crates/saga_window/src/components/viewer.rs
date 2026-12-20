@@ -6,7 +6,7 @@ use crate::screens::{Screen, shown_name, undecodable};
 use crate::style;
 use crate::style::{EDGE, GLYPH_SIZE, LINE, MONO_FAMILY, MUTED, PANEL, SURFACE, TEXT, TOP_BAR_HEIGHT};
 use gpui::{
-  AnyElement, App, Bounds, Corners, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent, Size, StatefulInteractiveElement, Styled,
+  AnyElement, App, Bounds, Corners, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent, Size, StatefulInteractiveElement, Styled,
   Transformation, Window, canvas, div, percentage, point, px, rgb, size, svg,
 };
 use std::cell::Cell;
@@ -73,6 +73,18 @@ impl Viewer {
 
   fn picture(&self) -> Option<&Arc<Picture>> {
     self.screens.get(self.at)?.image.as_ref()
+  }
+
+  fn cursor(&self) -> CursorStyle {
+    let area = self.area.get().size;
+    let shown = self.picture().map(|picture| placed(picture.size(), self.area.get(), self.zoom, self.offset).size);
+    match shown {
+      Some(shown) if shown.width > area.width || shown.height > area.height => match self.held {
+        Some(_) => CursorStyle::ClosedHand,
+        None => CursorStyle::OpenHand,
+      },
+      _ => CursorStyle::Arrow,
+    }
   }
 
   fn step(&mut self, by: isize) {
@@ -194,6 +206,7 @@ pub fn viewer(viewer: &Viewer, opacity: f32, on_act: OnAct) -> AnyElement {
     .flex_1()
     .min_h(px(0.))
     .overflow_hidden()
+    .cursor(viewer.cursor())
     .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| grab(event.position, window, cx))
     .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
       if event.dragging() {
@@ -250,6 +263,19 @@ mod tests {
 
     assert_eq!((large.size, large.center()), (size(px(1_000.), px(500.)), point(px(524.), px(424.))));
     assert_eq!(small.size, size(px(200.), px(100.)));
+  }
+
+  #[test]
+  fn a_picture_past_the_view_shows_an_open_hand_that_closes_while_held() {
+    let mut viewer = opened(vec![screen("large.png", 2_000, 1_000)], 0);
+    let at = point(px(524.), px(424.));
+    let mut cursors = vec![viewer.cursor()];
+    for act in [Act::Grab(at), Act::Release(at), Act::Zoom { notches: 3., at }, Act::Grab(at), Act::Release(at)] {
+      viewer.act(act);
+      cursors.push(viewer.cursor());
+    }
+
+    assert_eq!(cursors, [CursorStyle::Arrow, CursorStyle::Arrow, CursorStyle::Arrow, CursorStyle::OpenHand, CursorStyle::ClosedHand, CursorStyle::OpenHand]);
   }
 
   #[test]
