@@ -91,6 +91,22 @@ finding: 2. tests/export.rs:96: (2) The empty table case asserts nothing. (open)
 next: fix each open finding, mark it with saga resolve, then stop
 ";
 
+pub(super) const LONG_REVIEW_CURRENT: &str = "\
+CSV export: step 6 of 10
+round: 3
+goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+check: an approving unlock from its opener
+finding: 1. src/export.rs:41: (1) A value holding a comma, a quote and a line break at once is quoted only for the comma, so the quote inside it ends the field early and every later column of that row moves one place to the right when a spreadsheet opens the file. (open)
+finding: 2. src/export.rs:58: (2) The header row is written before the filter runs, so a table with no matching row still exports a header alone, while the contract says an empty result writes no file. (open)
+finding: 3. tests/export.rs:77: (3) No test covers a value holding a comma and a quote. (open)
+finding: 4. tests/export.rs:96: (4) The empty table case asserts nothing: it calls the export and drops the result, so it passes whether the file is empty, missing or holds the rows of the case before it. (open)
+finding: 5. src/export/writers/spreadsheet/quoting/line_breaks_inside_quoted_values.rs:1204: (5) The path above is long on purpose, and so is /home/you/projects/csv-export/target/release/build/export-5f2c9d1e7a3b4860/out/generated_quoting_table.rs, which has no space to wrap at. (open)
+finding: 6. src/cli.rs:112: (6) --output accepts a folder and then fails with a bare operating system error instead of naming the argument. (open)
+finding: 7. src/cli.rs:130: (7) The exit status is 0 when the disk fills part way through, so a script cannot tell a cut-off export from a whole one. (open)
+finding: 8. docs/export.md:18: (8) The example shows a semicolon between values, but the export writes commas. (open)
+next: fix each open finding, mark it with saga resolve, then stop
+";
+
 pub(super) const REVIEWING_CURRENT: &str = "\
 CSV export: step 6 of 10
 round: 3

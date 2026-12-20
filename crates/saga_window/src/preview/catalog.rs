@@ -28,6 +28,7 @@ use crate::list_rows::{LazyList, ListRow};
 use crate::parse::Mark;
 use crate::sign_off::{Focus, Waiting};
 use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MARK_SIZE, MONO_FAMILY, MUTED, PANEL, RED, TEXT};
+use crate::tabs::{FirstRead, bar_share};
 use crate::toasts::{TOAST_TOP, ToastKind};
 use crate::{animation, columns, issues, keybindings, list_rows, parse, screens, style};
 use gpui::{AnyElement, App, Div, FontWeight, IntoElement, ParentElement, Rgba, ScrollHandle, Styled, div, px, rgb};
@@ -422,6 +423,7 @@ fn bands() -> Vec<State> {
   };
   vec![
     shown("Findings open", 1, samples::RUNNING, samples::RUNNING_CURRENT, |_| {}),
+    shown("A review too long for the band", 1, samples::RUNNING, samples::LONG_REVIEW_CURRENT, |_| {}),
     shown("Reviewer at work", 1, samples::RUNNING, samples::REVIEWING_CURRENT, |_| {}),
     shown("Check running beside another active step", 1, samples::CHECKING, samples::CHECKING_CURRENT, |_| {}),
     shown("Held for you, one step blocked", 3, samples::HELD, samples::HELD_CURRENT, |_| {}),
@@ -452,10 +454,22 @@ fn status_bars() -> Vec<State> {
   ]
 }
 
+const PROJECTS: usize = 12;
+const PROJECTS_A_SECOND: f64 = 3.;
+
+fn projects_read(step: f64) -> usize {
+  let read = (step / animation::STEPS_A_SECOND * PROJECTS_A_SECOND) as usize;
+  ((3 + read) % (PROJECTS + 4)).min(PROJECTS)
+}
+
 fn messages() -> Vec<State> {
   const REFUSAL: &str = "saga: bad saga: TOML parse error at line 342, column 3\n    |\n342 | [[chapter]]\n    | ^\nunknown field `chapter`, expected `step`";
   vec![
-    state("Reading projects", COLUMN, Some(260.), |_, _| message::loading(String::from("reading 3 of 12 projects"), 0.25)),
+    state("Reading projects, one after another", COLUMN, Some(260.), |_, _| {
+      let read = projects_read(animation::animation_step());
+      let shown = FirstRead { read, total: PROJECTS, settled: false };
+      message::loading(shown.loading().unwrap_or_default(), bar_share(read, PROJECTS))
+    }),
     state("Saga not found", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("saga not found"))),
     state("No saga started", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("no saga is started"))),
     state("Refused", COLUMN, Some(300.), |_, _| message::refused(REFUSAL)),

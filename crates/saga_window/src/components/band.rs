@@ -119,7 +119,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use gpui::{AppContext, Context, Render, Window, point, size};
+  use gpui::{AppContext, Context, InteractiveElement, Render, Window, point, size};
   use std::cell::RefCell;
   use std::rc::Rc;
 
@@ -138,5 +138,49 @@ mod tests {
     cx.draw(point(px(0.), px(0.)), size(px(200.), px(100.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
     assert_eq!(*drawn.borrow(), 2);
+  }
+
+  struct Reviewed {
+    findings: usize,
+    scroll: Scroll,
+  }
+
+  impl Render for Reviewed {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+      let findings: String = (1..=self.findings)
+        .map(|number| format!("finding: {}. src/export.rs:{}: {} (open)\n", number, number, "a long finding ".repeat(self.findings)))
+        .collect();
+      let printed = format!("S: step 1 of 1\nround: 2\ngoal: Review it\ncheck: an approving unlock from its opener\n{}next: fix it\n", findings);
+      let current = parse::parse_current(&printed);
+      let input = BandInput {
+        current: current.as_ref(),
+        chapters: &[],
+        total: 1,
+        active: 1,
+        mark: None,
+        failure: None,
+        dropping: false,
+        dropping_chapter: None,
+      };
+      let band = band_view(input, &self.scroll, columns::list_columns(cx, &[]), &|_| 80.);
+      let list = div().debug_selector(|| String::from("list")).flex_1().min_h_0();
+      div().w(px(720.)).h(px(480.)).flex().flex_col().child(list).child(band)
+    }
+  }
+
+  fn list_height(findings: usize, cx: &mut gpui::TestAppContext) -> Option<f32> {
+    let (_, cx) = cx.add_window_view(move |_, _| Reviewed { findings, scroll: Scroll::new(rgb(LINE)) });
+    cx.run_until_parked();
+    cx.debug_bounds("list").map(|bounds| f32::from(bounds.size.height))
+  }
+
+  #[gpui::test]
+  fn a_review_too_long_for_the_band_leaves_the_list_over_half_the_window(cx: &mut gpui::TestAppContext) {
+    assert_eq!(list_height(40, cx), Some(264.));
+  }
+
+  #[gpui::test]
+  fn a_review_of_one_finding_takes_less_than_the_most_the_band_may(cx: &mut gpui::TestAppContext) {
+    assert!(list_height(1, cx).is_some_and(|height| height > 264.));
   }
 }
