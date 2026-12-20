@@ -1,5 +1,6 @@
 use crate::components::dialog;
 use crate::components::dialog::SIGN_OFF_WIDTH;
+use crate::components::dialog::{CLOSE_ROOM, Close};
 use crate::components::file_name;
 use crate::style::{BACKGROUND, LINE, LINE_RATIO, MUTED, PANEL, RED, TEXT};
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
@@ -99,8 +100,8 @@ fn ringed(focused: bool, accent: u32, shown: AnyElement) -> AnyElement {
   div().flex_1().p(px(RING_GAP)).rounded(px(radius)).border(px(RING_WIDTH)).border_color(ring).child(shown).into_any_element()
 }
 
-pub fn sign_off_dialog(shown: SignOffDialog, opacity: f32) -> AnyElement {
-  let title = div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
+pub fn sign_off_dialog(shown: SignOffDialog, opacity: f32, on_close: Close) -> AnyElement {
+  let title = div().pr(px(CLOSE_ROOM)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
   let note = shown.note.map(|note| div().text_color(rgb(MUTED)).child(note));
   let listed = (!shown.listed.is_empty()).then(|| listed_lines(shown.listed));
   let screens = shown.screens.map(|screens| div().id("dialog-screens").max_h(px(LINES_HEIGHT)).overflow_y_scroll().child(screens));
@@ -114,7 +115,7 @@ pub fn sign_off_dialog(shown: SignOffDialog, opacity: f32) -> AnyElement {
   let mut content = vec![waiting.into_any_element()];
   content.extend(facts);
   content.extend([row.into_any_element(), hint.into_any_element()]);
-  dialog::dialog("sign-off", SIGN_OFF_WIDTH, opacity, content)
+  dialog::dialog("sign-off", SIGN_OFF_WIDTH, opacity, on_close, content)
 }
 
 const LINES_HEIGHT: f32 = 320.;

@@ -5,6 +5,7 @@ use crate::columns::Columns;
 use crate::components::agent_sidebar::{Entry, SidebarInput, SidebarLog};
 use crate::components::band::BandInput;
 use crate::components::chapter_row::{Drawn, Pick};
+use crate::components::dialog::Close;
 use crate::components::diff;
 use crate::components::diff::Kind;
 use crate::components::fade::Fill;
@@ -88,6 +89,10 @@ pub(super) fn components() -> Vec<Component> {
 
 fn words(lines: &[&str]) -> Vec<String> {
   lines.iter().map(|line| String::from(*line)).collect()
+}
+
+fn unclosed() -> Close {
+  Rc::new(|_, _| {})
 }
 
 fn padded() -> Div {
@@ -797,7 +802,7 @@ fn viewers() -> Vec<State> {
 }
 
 fn sign_off_dialogs() -> Vec<State> {
-  let shown = |name, height, made: Box<dyn Fn() -> SignOffDialog>| state(name, DIALOG_FRAME, Some(height), move |_, _| sign_off::sign_off_dialog(made(), 1.));
+  let shown = |name, height, made: Box<dyn Fn() -> SignOffDialog>| state(name, DIALOG_FRAME, Some(height), move |_, _| sign_off::sign_off_dialog(made(), 1., unclosed()));
   let pictures = sample_screens();
   let held = || Waiting::Held {
     number: 9,
@@ -878,14 +883,14 @@ fn switchers() -> Vec<State> {
       .collect()
   };
   vec![
-    state("Three sagas, the second chosen", DIALOG_FRAME, Some(340.), move |_, _| switcher::switcher_dialog(rows(), 1, 1.)),
-    state("None in progress", DIALOG_FRAME, Some(260.), |_, _| switcher::switcher_dialog(Vec::new(), 0, 1.)),
+    state("Three sagas, the second chosen", DIALOG_FRAME, Some(340.), move |_, _| switcher::switcher_dialog(rows(), 1, 1., unclosed())),
+    state("None in progress", DIALOG_FRAME, Some(260.), |_, _| switcher::switcher_dialog(Vec::new(), 0, 1., unclosed())),
   ]
 }
 
 fn shortcut_lists() -> Vec<State> {
   vec![state("Every shortcut and mark", DIALOG_FRAME, Some(900.), |_, _| {
-    shortcuts::shortcuts_dialog(keybindings::shortcuts(), shortcuts::legend(), 1.)
+    shortcuts::shortcuts_dialog(keybindings::shortcuts(), shortcuts::legend(), 1., unclosed())
   })]
 }
 

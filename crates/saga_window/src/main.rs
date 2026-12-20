@@ -1,5 +1,6 @@
 use crate::components::agent_sidebar::SidebarInput;
 use crate::components::band::BandInput;
+use crate::components::dialog::Close;
 use crate::components::pill::Clicked;
 use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
@@ -1557,8 +1558,10 @@ impl Render for SagaWindow {
     let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some() || self.viewing.is_some();
     self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
     let opacity = self.dialog_shown.map_or(1., |at| animation::dialog_opacity(animation::dialog_fade_share(at.elapsed())));
+    let window_entity = cx.entity();
+    let on_close: Close = Rc::new(move |_, cx| window_entity.update(cx, |this, cx| this.close_dialogs(cx)));
     if self.showing_shortcuts {
-      shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), shortcuts::legend(), opacity));
+      shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), shortcuts::legend(), opacity, on_close.clone()));
     }
     if let Some(selected) = self.switcher {
       let rows = tabs::switcher_rows(&self.listing)
@@ -1568,7 +1571,7 @@ impl Render for SagaWindow {
           name: tab.saga,
         })
         .collect();
-      shown = shown.child(switcher::switcher_dialog(rows, selected, opacity));
+      shown = shown.child(switcher::switcher_dialog(rows, selected, opacity, on_close.clone()));
     }
     if let Some((target, focus, _)) = self.signing.clone()
       && let Some((mut title, mut lines, labels, rejectable)) = self.dialog_view(&target)
@@ -1611,7 +1614,7 @@ impl Render for SagaWindow {
         buttons,
         hint: sign_off::dialog_hint(labels, focus),
       };
-      shown = shown.child(components::sign_off::sign_off_dialog(dialog, opacity));
+      shown = shown.child(components::sign_off::sign_off_dialog(dialog, opacity, on_close));
     }
     if let Some(viewing) = &self.viewing {
       let window = cx.entity();
