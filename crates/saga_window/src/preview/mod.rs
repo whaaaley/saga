@@ -262,10 +262,22 @@ mod tests {
   #[test]
   fn the_palette_page_shows_every_color_of_the_palette() {
     let style = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/style.rs")).unwrap();
-    let written: HashSet<&str> = style.lines().filter(|line| line.contains(": u32 = 0x")).filter_map(|line| line.split("const ").nth(1)?.split(':').next()).collect();
-    let shown: HashSet<&str> = catalog::COLORS.iter().map(|(name, ..)| *name).collect();
+    let named = |value: &str| -> HashSet<String> {
+      let lines = style.lines().filter(|line| line.contains(value));
+      lines.filter_map(|line| line.split("const ").nth(1)?.split(':').next()).map(String::from).collect()
+    };
+    let colors: HashSet<String> = catalog::COLORS.iter().map(|(name, ..)| String::from(*name)).collect();
+    let mixes: HashSet<String> = catalog::MIXES.iter().map(|(name, ..)| String::from(*name)).collect();
 
-    assert_eq!(written, shown);
+    assert_eq!((named(": u32 = 0x"), named(": u32 = mix(")), (colors, mixes));
+  }
+
+  #[test]
+  fn each_mix_on_the_palette_page_is_made_as_it_says() {
+    for (name, color, from, percent, _) in catalog::MIXES {
+      let (_, from, _) = catalog::COLORS.into_iter().find(|(known, ..)| *known == from).unwrap();
+      assert_eq!(color, crate::style::mix(from, percent), "{}", name);
+    }
   }
 
   #[test]

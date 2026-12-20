@@ -1000,26 +1000,16 @@ fn text_effects() -> Vec<State> {
   ]
 }
 
-pub(crate) const COLORS: [(&str, u32, &str); 31] = [
+pub(crate) const COLORS: [(&str, u32, &str); 21] = [
   ("BACKGROUND", style::BACKGROUND, "the window and its dialogs"),
   ("PANEL", style::PANEL, "sidebars, band and status bar"),
-  ("HOVERED", style::HOVERED, "a tab under the pointer"),
-  ("BAND", style::BAND, "commands and results in the run log"),
-  ("SURFACE", style::SURFACE, "the shown tab, pills and toasts"),
   ("LINE", style::LINE, "borders, thumbs and a quiet button"),
   ("LIT", style::LIT, "a selected step, a toast under the pointer"),
-  ("RULE", style::RULE, "the rule beside a heading"),
-  ("MILESTONE_DIM", style::MILESTONE_DIM, "an unpassed milestone's tick"),
-  ("FAINT", style::FAINT, "token counts"),
   ("MUTED", style::MUTED, "labels and locked steps"),
   ("TEXT", style::TEXT, "text"),
   ("BLUE", style::BLUE, "active, running and the header's Accept"),
-  ("PULSE_LOW", style::PULSE_LOW, "the active segment at its dimmest"),
-  ("DING", style::DING, "a step or tab that just changed"),
   ("GREEN", style::GREEN, "passed"),
   ("AMBER", style::AMBER, "waiting on you"),
-  ("WAITING", style::WAITING, "a waiting tab at its brightest"),
-  ("ATTENTION", style::ATTENTION, "a tab with a bell at its brightest"),
   ("RED", style::RED, "failed"),
   ("ADDED", style::ADDED, "a diff's added lines"),
   ("REMOVED", style::REMOVED, "a diff's removed lines"),
@@ -1032,6 +1022,17 @@ pub(crate) const COLORS: [(&str, u32, &str); 31] = [
   ("CODE_TYPE", style::CODE_TYPE, "a type in code"),
   ("SHINE", style::SHINE, "the light crossing a running label"),
   ("SCRIM", style::SCRIM, "the dark behind a dialog, half clear"),
+];
+
+pub(crate) const MIXES: [(&str, u32, &str, u32, &str); 8] = [
+  ("HOVERED", style::HOVERED, "LINE", 30, "a tab under the pointer"),
+  ("BAND", style::BAND, "LINE", 50, "the active step's row, commands and results in the run log"),
+  ("SURFACE", style::SURFACE, "LINE", 65, "the shown tab, pills and toasts"),
+  ("RULE", style::RULE, "MUTED", 45, "the rule beside a heading, an unpassed milestone's tick"),
+  ("FAINT", style::FAINT, "MUTED", 70, "token counts"),
+  ("DING", style::DING, "BLUE", 40, "a step or tab that just changed, the active segment at its dimmest"),
+  ("WAITING", style::WAITING, "AMBER", 40, "a waiting tab at its brightest"),
+  ("ATTENTION", style::ATTENTION, "RED", 40, "a tab with a bell at its brightest"),
 ];
 
 fn swatch(fill: Rgba) -> Div {
@@ -1048,17 +1049,21 @@ fn palette() -> Vec<State> {
     div().p(px(EDGE)).flex().flex_col().gap_2().children(rows).into_any_element()
   });
   let tint = |kind| diff::tint(kind).map_or(style::band_shade(), gpui::rgba);
-  let mixes = [
-    ("BACKGROUND and LINE", style::active_row(), "an active step's row"),
-    ("ADDED, faint", tint(Kind::Added), "behind a diff's added lines"),
-    ("REMOVED, faint", tint(Kind::Removed), "behind a diff's removed lines"),
-    ("SCRIM, half clear", style::scrim(style::SCRIM_ALPHA), "over the window behind a dialog"),
-    ("SCRIM, nearly solid", style::scrim(style::VIEWER_SCRIM_ALPHA), "over the window behind a screenshot"),
-  ];
+  let see_through = |name: &str, color: gpui::Rgba| format!("{:.0}% {}, see-through", color.a * 100., name);
   let mixed = state("Mixed from them", COLUMN, None, move |_, _| {
-    let rows = mixes.map(|(name, color, used)| {
-      let named = div().flex_none().w(px(190.)).child(name);
-      div().flex().items_center().gap_3().child(swatch(color)).child(named).child(div().text_color(rgb(MUTED)).child(used))
+    let solid = MIXES.map(|(name, color, from, percent, used)| (name, rgb(color), format!("{}% {}, {}% BACKGROUND", percent, from, 100 - percent), used));
+    let clear = [
+      ("Added line", "ADDED", tint(Kind::Added), "behind a diff's added lines"),
+      ("Removed line", "REMOVED", tint(Kind::Removed), "behind a diff's removed lines"),
+      ("Dialog", "SCRIM", style::scrim(style::SCRIM_ALPHA), "over the window behind a dialog"),
+      ("Screenshot", "SCRIM", style::scrim(style::VIEWER_SCRIM_ALPHA), "over the window behind a screenshot"),
+    ];
+    let clear = clear.map(|(name, from, color, used)| (name, color, see_through(from, color), used));
+    let rows = solid.into_iter().chain(clear).map(|(name, color, recipe, used)| {
+      let named = div().flex_none().w(px(110.)).child(name);
+      let recipe = div().flex_none().w(px(230.)).child(recipe);
+      let used = div().flex_1().min_w(px(0.)).text_color(rgb(MUTED)).child(used);
+      div().flex().items_center().gap_3().child(swatch(color)).child(named).child(recipe).child(used)
     });
     div().p(px(EDGE)).flex().flex_col().gap_2().children(rows).into_any_element()
   });

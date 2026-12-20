@@ -804,7 +804,7 @@ A started saga may belong to one agent session, so a session's hooks drive and w
 `saga-window-preview`, built beside `saga-window`, shows each of the window's components in every state it can take, on made-up sagas in the shapes `saga` prints, so a design is judged without a running saga in that state.
 
 - `saga-window-preview [<component>]` opens on the component named, or the first, its list at the left choosing another by a click or the arrow keys; a name it does not hold exits 2, and `--list` prints every name.
-- It draws through the window's own component functions and palette, never a copy, and its tests fail when a component file has no page, when a color is written outside `crates/saga_window/src/style.rs`, or when one of that file's colors is missing from the Palette page.
+- It draws through the window's own component functions and palette, never a copy, and its tests fail when a component file has no page, when a color is written outside `crates/saga_window/src/style.rs`, when a mix of two colors is not the mix the Palette page says, or when one of that file's colors is missing from the Palette page.
 - `scripts/dev/preview [<component>]` opens it and keeps it current, building a release binary at low priority on each change to the window's sources and restarting the open preview on the component it showed, while a failed build keeps the last one open.
 - `scripts/dev/preview-screens [<component>...]` writes `.saga/screens/<component>.png` for each component named, or every one, from a headless display of its own, so the user's screen is never touched; it needs `sway` and `grim`.
 

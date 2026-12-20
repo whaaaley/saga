@@ -91,7 +91,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
   }
   let leading = band_label.map(|label| div().flex_none().w(px(columns.key)).h(px(ICON_SIZE)).text_color(rgb(MUTED)).child(clipped(String::from(label), style::band_shade())));
   let lit = band_label.is_none() && highlighted(&chapter.label);
-  let background = style::active_row();
+  let background = rgb(style::BAND);
   let mut line = div()
     .flex()
     .items_start()

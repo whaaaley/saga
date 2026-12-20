@@ -1,5 +1,5 @@
 use crate::parse::{Label, Status};
-use crate::style::{AMBER, BLUE, EDGE, GREEN, LINE, MILESTONE_DIM, MUTED, PULSE_LOW, RED, SEGMENT_GAP};
+use crate::style::{AMBER, BLUE, DING, EDGE, GREEN, LINE, MUTED, RED, RULE, SEGMENT_GAP};
 use crate::{animation, parse, style};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, relative, rgb};
 
@@ -13,7 +13,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
     let fill = if complete {
       rgb(GREEN)
     } else if track.active {
-      mix(PULSE_LOW, BLUE, animation::pulse_level(animation::animation_step()))
+      mix(DING, BLUE, animation::pulse_level(animation::animation_step()))
     } else {
       rgb(BLUE)
     };
@@ -58,7 +58,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
     let last = track.first + track.total - 1;
     after_tick = ends.contains_key(&last);
     if let Some(passed) = ends.get(&last) {
-      bar = bar.child(tick_gap()).child(tick(if *passed { BLUE } else { MILESTONE_DIM }));
+      bar = bar.child(tick_gap()).child(tick(if *passed { BLUE } else { RULE }));
     }
   }
   bar

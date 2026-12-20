@@ -1,31 +1,38 @@
 use gpui::{FontFeatures, Rgba};
 use std::sync::Arc;
 
+const fn mixed(color: u32, percent: u32, shift: u32) -> u32 {
+  let (high, low) = ((color >> shift) & 0xff, (BACKGROUND >> shift) & 0xff);
+  ((high * percent + low * (100 - percent) + 50) / 100) << shift
+}
+
+pub(crate) const fn mix(color: u32, percent: u32) -> u32 {
+  mixed(color, percent, 16) | mixed(color, percent, 8) | mixed(color, percent, 0)
+}
+
 pub(crate) const BACKGROUND: u32 = 0x101315;
 
 pub(crate) const TEXT: u32 = 0xdcdee0;
 
 pub(crate) const MUTED: u32 = 0x9499a0;
-pub(crate) const FAINT: u32 = 0x6b7178;
+pub(crate) const FAINT: u32 = mix(MUTED, 70);
 
 pub(crate) const LINE: u32 = 0x22272b;
 
-pub(crate) const SURFACE: u32 = 0x1c1f23;
-pub(crate) const BAND: u32 = 0x191d20;
+pub(crate) const SURFACE: u32 = mix(LINE, 65);
+pub(crate) const BAND: u32 = mix(LINE, 50);
 
-pub(crate) const HOVERED: u32 = 0x16191c;
+pub(crate) const HOVERED: u32 = mix(LINE, 30);
 pub(crate) const LIT: u32 = 0x262a2f;
-pub(crate) const RULE: u32 = 0x454b52;
+pub(crate) const RULE: u32 = mix(MUTED, 45);
 
 pub(crate) const BLUE: u32 = 0x0ea5e9;
 
-pub(crate) const PULSE_LOW: u32 = 0x3c6071;
+pub(crate) const ATTENTION: u32 = mix(RED, 40);
 
-pub(crate) const ATTENTION: u32 = 0x733d2e;
+pub(crate) const DING: u32 = mix(BLUE, 40);
 
-pub(crate) const DING: u32 = 0x25506e;
-
-pub(crate) const WAITING: u32 = 0x6b5418;
+pub(crate) const WAITING: u32 = mix(AMBER, 40);
 
 pub(crate) const GREEN: u32 = 0x34d399;
 
@@ -76,8 +83,6 @@ pub(crate) const COLUMN_GAP: f32 = 12.;
 
 pub(crate) const SEGMENT_GAP: f32 = 6.;
 
-pub(crate) const MILESTONE_DIM: u32 = 0x4a5057;
-
 pub(crate) const TOP_BAR_HEIGHT: f32 = 48.;
 
 pub(crate) const EDGE: f32 = 12.;
@@ -96,10 +101,6 @@ pub(crate) fn tabular_figures() -> FontFeatures {
 
 pub(crate) fn band_shade() -> Rgba {
   gpui::rgb(PANEL)
-}
-
-pub(crate) fn active_row() -> Rgba {
-  blend(gpui::rgb(BACKGROUND), gpui::rgb(LINE), 0.5)
 }
 
 pub(crate) fn scrim(alpha: f32) -> Rgba {
