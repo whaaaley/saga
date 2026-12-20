@@ -1,3 +1,4 @@
+use crate::issues::{Issue, IssueStatus};
 use crate::style::{EDGE, LINE, MONO_FAMILY, MUTED, SURFACE, TEXT};
 use gpui::{AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, canvas, div, px, rgb};
 use std::cell::{Cell, RefCell};
@@ -6,12 +7,14 @@ use std::fmt::Write;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-const STEPS: usize = 2_000;
+pub(super) const STEPS: usize = 2_000;
 const STEPS_A_CHAPTER: usize = 10;
-const ROUNDS: usize = if cfg!(test) { 3 } else { 60 };
+pub(super) const ROUNDS: usize = if cfg!(test) { 3 } else { 60 };
 const CHECK_LINES: usize = if cfg!(test) { 120 } else { 1_500 };
 const COMMANDS_A_ROUND: usize = 10;
 const PAST_RUNS: usize = 4;
+pub(super) const ISSUES: usize = 2_000;
+const ISSUES_A_CHAIN: usize = 10;
 const PAST_ROUNDS: usize = if cfg!(test) { 1 } else { 3 };
 pub(super) const ARRIVING_LINES: usize = 40;
 
@@ -180,10 +183,10 @@ pub(super) fn controls(sweep: &Sweep, arriving: Option<&Rc<Arriving>>) -> AnyEle
     .into_any_element()
 }
 
-pub(super) fn long_saga() -> (String, String, String) {
+pub(super) fn long_saga(steps: usize) -> (String, String, String) {
   let (mut status, mut marks) = (String::from("Long saga\n"), String::new());
-  let active = STEPS / 2;
-  for step in 1..=STEPS {
+  let active = steps / 2;
+  for step in 1..=steps {
     let chapter = step.div_ceil(STEPS_A_CHAPTER);
     if step % STEPS_A_CHAPTER == 1 {
       if chapter % 10 == 1 {
@@ -222,7 +225,7 @@ pub(super) fn long_saga() -> (String, String, String) {
   }
   let current = format!(
     "Long saga: step {} of {}\ngoal: Write step {} of the export\ncheck: command scripts/check test\nnext: work toward the goal, then stop\n",
-    active, STEPS, active
+    active, steps, active
   );
   (status, current, marks)
 }
@@ -255,15 +258,32 @@ fn review_round(log: &mut String, round: usize) {
   let _ = writeln!(log, "run: ended {} rejected", 1_797_741_740_736_usize + round * 60_000 + 50_000);
 }
 
-pub(super) fn long_log(arrived: usize) -> String {
+pub(super) fn long_log(rounds: usize, arrived: usize) -> String {
   let mut log = String::from("check step 9: Cover each line the export adds\nrunning 1797741740736\n");
-  for round in 1..=ROUNDS {
+  for round in 1..=rounds {
     check_round(&mut log, round, CHECK_LINES);
     let _ = writeln!(log, "run: ended {} check failed", 1_797_741_740_736_usize + round * 60_000 + 20_000);
     review_round(&mut log, round);
   }
-  check_round(&mut log, ROUNDS + 1, CHECK_LINES + arrived);
+  check_round(&mut log, rounds + 1, CHECK_LINES + arrived);
   log
+}
+
+pub(super) fn long_backlog(count: usize) -> Vec<Issue> {
+  let issue = |number: usize| Issue {
+    id: format!("sg-{:04}", number),
+    title: format!("Quote a value holding a comma, case {}, so a spreadsheet reads it back as one column", number),
+    status: match number {
+      number if number * 5 <= count * 2 => IssueStatus::Closed,
+      number if number % 100 == 0 => IssueStatus::InProgress,
+      _ => IssueStatus::Open,
+    },
+    priority: Some((number % 5) as u8),
+    labels: vec![String::from("export")],
+    deps: (number % ISSUES_A_CHAIN != 1).then(|| format!("sg-{:04}", number - 1)).into_iter().chain([String::from("sg-0001")]).collect(),
+    link: None,
+  };
+  (1..=count).map(issue).collect()
 }
 
 pub(super) fn past_logs() -> Vec<String> {

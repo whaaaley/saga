@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 nice -n 19 cargo build --release --locked -q -p saga_window --bin saga-window-preview
 preview=$(cargo metadata --no-deps --format-version 1 --locked | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')/release/saga-window-preview
-[ $# -gt 0 ] || set -- long-saga long-run-log both-at-once
+[ $# -gt 0 ] || set -- long-saga long-run-log long-raw-view long-backlog both-at-once
 printf 'output HEADLESS-1 mode --custom 1600x1000@165Hz\ndefault_border none\n' > "$work/sway.cfg"
 XDG_RUNTIME_DIR=$display WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c "$work/sway.cfg" > "$work/sway.log" 2>&1 &
 pids+=($!)

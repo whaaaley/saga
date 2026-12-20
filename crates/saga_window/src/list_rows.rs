@@ -7,7 +7,7 @@ use crate::parse::{ChapterLine, Label, Status, Step, StepLabel};
 use crate::screens::Screen;
 use crate::style::LINE;
 use crate::tabs::Row;
-use gpui::{AnyElement, App, List, ListAlignment, ListState, Pixels, Window, list, px, rgb};
+use gpui::{AnyElement, App, List, ListAlignment, ListOffset, ListState, Pixels, Window, list, px, rgb};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -38,7 +38,7 @@ pub(crate) fn buttons_item(rows: &[ListRow], number: usize) -> Option<usize> {
   rows.iter().position(|row| *row == ListRow::Buttons(number))
 }
 
-const OVERDRAW: f32 = 400.;
+pub(crate) const OVERDRAW: f32 = 400.;
 
 const ROW_ESTIMATE: f32 = 36.;
 
@@ -58,6 +58,18 @@ impl Estimate {
       self.width = width;
       let _ = state.clone().with_uniform_item_height(px(self.height));
     }
+  }
+}
+
+pub(crate) fn splice_in_place(state: &ListState, range: Range<usize>, count: usize, place_after: impl Fn(usize) -> usize) {
+  let top = state.logical_scroll_top();
+  let read = range.contains(&top.item_ix) && (top.item_ix > 0 || top.offset_in_item > px(0.));
+  state.splice(range, count);
+  if read {
+    state.scroll_to(ListOffset {
+      item_ix: place_after(top.item_ix),
+      offset_in_item: top.offset_in_item,
+    });
   }
 }
 

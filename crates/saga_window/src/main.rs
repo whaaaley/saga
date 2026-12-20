@@ -174,7 +174,8 @@ struct SagaWindow {
   waited: Option<HashSet<Waited>>,
   sidebar_open: bool,
   raw: bool,
-  raw_scroll: gpui::ScrollHandle,
+  raw_pane: std::cell::RefCell<raw_view::RawPane>,
+  issues_pane: std::cell::RefCell<issues_sidebar::IssuesPane>,
   issues_open: bool,
   backlogs: HashMap<PathBuf, issues::Backlog>,
   muted: HashSet<PathBuf>,
@@ -997,12 +998,13 @@ impl SagaWindow {
     }
     let backlog = self.shown_backlog();
     let project = &self.tabs.tabs.get(self.tabs.shown)?.project;
+    let issues = backlog.and_then(|backlog| backlog.issues.clone()).unwrap_or_default();
     let input = issues_sidebar::IssuesInput {
-      issues: backlog.and_then(|backlog| backlog.issues.as_deref()).unwrap_or_default(),
+      issues: &issues,
       project,
       failure: backlog.and_then(|backlog| backlog.failure.as_deref()),
     };
-    Some(issues_sidebar::issues_sidebar(input))
+    Some(issues_sidebar::issues_sidebar(input, &mut self.issues_pane.borrow_mut()))
   }
 
   fn glide_to_latest(&self, window: &mut Window) {
@@ -1388,13 +1390,9 @@ impl SagaWindow {
     let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);
     let band = band::band_view(band, &self.band, columns, &key);
     if self.raw {
-      let output = self.shown_state().and_then(|shown| shown.agent.as_ref()).map_or("", |agent| agent.run.printed.as_str());
-      let said = current.as_ref().map_or_else(|| String::from("complete"), |current| current.printed.clone());
-      let following = raw_view::at_foot(f32::from(self.raw_scroll.offset().y), f32::from(self.raw_scroll.max_offset().y));
-      if following {
-        self.raw_scroll.scroll_to_bottom();
-      }
-      let raw = raw_view::raw_view(&said, output, &self.raw_scroll);
+      let run = self.shown_state().and_then(|shown| shown.agent.as_ref()).map(|agent| &agent.run);
+      let said = current.as_ref().map_or("complete", |current| current.printed.as_str());
+      let raw = raw_view::raw_view(said, run, &mut self.raw_pane.borrow_mut());
       let header = header::header(&status, complete, held, reason.is_some(), begins, signing, beside);
       return saga_view::saga_view(header, strip.take(), raw, div(), toasts.take());
     }
@@ -2300,7 +2298,8 @@ fn main() {
           waited: None,
           sidebar_open: true,
           raw: false,
-          raw_scroll: gpui::ScrollHandle::new(),
+          raw_pane: std::cell::RefCell::new(raw_view::RawPane::new()),
+          issues_pane: std::cell::RefCell::new(issues_sidebar::IssuesPane::new()),
           issues_open: true,
           backlogs: HashMap::new(),
           muted: HashSet::new(),

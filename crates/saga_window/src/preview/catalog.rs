@@ -2,6 +2,7 @@ use super::samples;
 use super::samples::Saga;
 use super::{Component, Draw, State};
 use crate::columns::Columns;
+use crate::components::agent_output::AgentRun;
 use crate::components::agent_sidebar::{Entry, Prepared, SidebarInput, SidebarLog};
 use crate::components::band::BandInput;
 use crate::components::chapter_row::{Drawn, Pick};
@@ -9,6 +10,8 @@ use crate::components::dialog::Close;
 use crate::components::diff;
 use crate::components::diff::Kind;
 use crate::components::fade::Fill;
+use crate::components::issues_sidebar::{IssuesInput, IssuesPane};
+use crate::components::raw_view::RawPane;
 use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
 use crate::components::section_heading::Aside;
@@ -24,7 +27,7 @@ use crate::components::{
 };
 use crate::go_to::Toward;
 use crate::icons::SEARCH_PATH;
-use crate::issues::Issue;
+use crate::issues::{Issue, Listing};
 use crate::list_rows::{LazyList, ListRow};
 use crate::parse::Mark;
 use crate::preview::stress;
@@ -34,11 +37,12 @@ use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MARK_SIZE, MONO_F
 use crate::tabs::{FirstRead, bar_share};
 use crate::toasts::{TOAST_TOP, ToastKind};
 use crate::{animation, columns, issues, keybindings, list_rows, parse, screens, style};
-use gpui::{AnyElement, App, Div, FontWeight, IntoElement, ParentElement, Rgba, ScrollHandle, Styled, div, px, rgb};
-use std::cell::{Cell, RefCell};
+use gpui::{AnyElement, App, Div, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, rgb};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const COLUMN: f32 = 720.;
@@ -88,6 +92,8 @@ pub(super) fn components() -> Vec<Component> {
     component("Parts", "Palette", &["style"], palette()),
     component("Stress", "Long saga", &["list_rows", "components/scroll"], vec![stress_page("2,000 steps in 200 chapters", true, false)]),
     component("Stress", "Long run log", &["components/agent_sidebar"], vec![stress_page("200 rounds of 10 commands", false, true)]),
+    component("Stress", "Long raw view", &["components/raw_view", "components/raw_text"], vec![long_raw_page()]),
+    component("Stress", "Long backlog", &["components/issues_sidebar", "issues"], vec![long_backlog_page()]),
     component("Stress", "Both at once", &["components/saga_view"], vec![stress_page("The long saga beside the long run log", true, true)]),
   ]
 }
@@ -346,9 +352,9 @@ fn covered_saga_view() -> State {
 
 fn raw_saga_view() -> State {
   let saga = samples::saga(1, samples::RUNNING, samples::RUNNING_CURRENT);
-  let scroll = ScrollHandle::new();
+  let (pane, run) = (RefCell::new(RawPane::new()), raw_run(samples::REVIEW_LOG));
   state("Raw on", COLUMN, Some(760.), move |_, _| {
-    let raw = raw_view::raw_view(samples::RUNNING_CURRENT, samples::REVIEW_LOG, &scroll);
+    let raw = raw_view::raw_view(samples::RUNNING_CURRENT, run.as_ref(), &mut pane.borrow_mut());
     let view = saga_view::saga_view(saga_header(&saga, false, None, None), None, raw, div(), None);
     div()
       .size_full()
@@ -484,10 +490,18 @@ fn messages() -> Vec<State> {
   ]
 }
 
+fn raw_run(printed: &str) -> Option<Arc<AgentRun>> {
+  agent_sidebar::prepare(printed, false, Path::new("")).map(|prepared| prepared.run)
+}
+
+fn stacked(shown: AnyElement) -> AnyElement {
+  div().size_full().flex().flex_col().child(shown).into_any_element()
+}
+
 fn raw_views() -> Vec<State> {
   let shown = |name, said: &'static str, output: &'static str| {
-    let scroll = ScrollHandle::new();
-    state(name, COLUMN, Some(480.), move |_, _| raw_view::raw_view(said, output, &scroll))
+    let (pane, run) = (RefCell::new(RawPane::new()), raw_run(output));
+    state(name, COLUMN, Some(480.), move |_, _| stacked(raw_view::raw_view(said, run.as_ref(), &mut pane.borrow_mut())))
   };
   vec![
     shown("The step and its agent's run", samples::RUNNING_CURRENT, samples::REVIEW_LOG),
@@ -665,8 +679,8 @@ struct LongSaga {
 }
 
 impl LongSaga {
-  fn new(sweep: Sweep) -> LongSaga {
-    let (status, current, marks) = stress::long_saga();
+  fn new(sweep: Sweep, steps: usize) -> LongSaga {
+    let (status, current, marks) = stress::long_saga(steps);
     let saga = samples::saga_marked(1, &status, &current, &marks);
     LongSaga { lazy: synced(&saga, true), saga, sweep }
   }
@@ -695,8 +709,8 @@ struct LongLog {
 }
 
 impl LongLog {
-  fn new(sweep: Sweep) -> Option<LongLog> {
-    let prepared = |arrived| agent_sidebar::prepare(&stress::long_log(arrived), false, Path::new(""));
+  fn new(sweep: Sweep, rounds: usize) -> Option<LongLog> {
+    let prepared = |arrived| agent_sidebar::prepare(&stress::long_log(rounds, arrived), false, Path::new(""));
     Some(LongLog {
       fewer: prepared(0)?,
       more: prepared(stress::ARRIVING_LINES)?,
@@ -733,6 +747,80 @@ impl LongLog {
 
 type Stressed = (Sweep, Option<LongSaga>, Option<LongLog>);
 
+struct LongRaw {
+  run: Option<Arc<AgentRun>>,
+  pane: RefCell<RawPane>,
+  sweep: Sweep,
+}
+
+impl LongRaw {
+  fn new(sweep: Sweep, rounds: usize) -> LongRaw {
+    LongRaw {
+      run: raw_run(&stress::long_log(rounds, 0)),
+      pane: RefCell::new(RawPane::new()),
+      sweep,
+    }
+  }
+
+  fn draw(&self) -> AnyElement {
+    let mut pane = self.pane.borrow_mut();
+    if let Some(to) = self.sweep.step(pane.scroll.scrolled(), pane.scroll.overflow(), Instant::now()) {
+      pane.scroll.jump(to);
+    }
+    raw_view::raw_view(samples::RUNNING_CURRENT, self.run.as_ref(), &mut pane)
+  }
+}
+
+struct LongBacklog {
+  issues: Arc<Listing>,
+  pane: RefCell<IssuesPane>,
+  sweep: Sweep,
+}
+
+impl LongBacklog {
+  fn new(sweep: Sweep, count: usize) -> LongBacklog {
+    LongBacklog {
+      issues: Arc::new(Listing::new(stress::long_backlog(count))),
+      pane: RefCell::new(IssuesPane::new()),
+      sweep,
+    }
+  }
+
+  fn draw(&self) -> AnyElement {
+    let mut pane = self.pane.borrow_mut();
+    if let Some(to) = self.sweep.step(pane.scroll.scrolled(), pane.scroll.overflow(), Instant::now()) {
+      pane.scroll.jump(to);
+    }
+    let input = IssuesInput {
+      issues: &self.issues,
+      project: Path::new("/"),
+      failure: None,
+    };
+    issues_sidebar::issues_sidebar(input, &mut pane)
+  }
+}
+
+fn stressed(controls: AnyElement, shown: AnyElement) -> AnyElement {
+  let pane = div().flex_1().min_h(px(0.)).flex().flex_col().child(shown);
+  div().size_full().relative().flex().flex_col().child(controls).child(pane).child(stress::end_of_frame()).into_any_element()
+}
+
+fn long_raw_page() -> State {
+  let held: OnceCell<LongRaw> = OnceCell::new();
+  state("The long run log as printed", COLUMN, Some(SIDEBAR_HEIGHT), move |_, _| {
+    let long = held.get_or_init(|| LongRaw::new(Sweep::new(), stress::ROUNDS));
+    stressed(stress::controls(&long.sweep, None), long.draw())
+  })
+}
+
+fn long_backlog_page() -> State {
+  let held: OnceCell<LongBacklog> = OnceCell::new();
+  state("2,000 issues in chains of ten", COLUMN, Some(SIDEBAR_HEIGHT), move |_, _| {
+    let long = held.get_or_init(|| LongBacklog::new(Sweep::new(), stress::ISSUES));
+    stressed(stress::controls(&long.sweep, None), long.draw())
+  })
+}
+
 fn stress_page(name: &'static str, saga: bool, log: bool) -> State {
   let side = agent_output::sidebar_width(WIDE_WINDOW);
   let width = if saga { COLUMN } else { 0. } + if log { side } else { 0. };
@@ -741,8 +829,8 @@ fn stress_page(name: &'static str, saga: bool, log: bool) -> State {
     let mut held = held.borrow_mut();
     let (sweep, long_saga, long_log) = held.get_or_insert_with(|| {
       let sweep = Sweep::new();
-      let saga = saga.then(|| LongSaga::new(sweep.beside()));
-      let log = log.then(|| LongLog::new(sweep.beside())).flatten();
+      let saga = saga.then(|| LongSaga::new(sweep.beside(), stress::STEPS));
+      let log = log.then(|| LongLog::new(sweep.beside(), stress::ROUNDS)).flatten();
       (sweep, saga, log)
     });
     let controls = stress::controls(sweep, long_log.as_ref().map(|long| &long.arriving));
@@ -802,12 +890,14 @@ fn run_log_entries() -> Vec<State> {
 
 fn issue_lists() -> Vec<State> {
   let shown = |name, found: Vec<Issue>, failure: Option<&'static str>, height| {
+    let (found, pane) = (Arc::new(Listing::new(found)), RefCell::new(IssuesPane::new()));
     state(name, issues_sidebar::ISSUES_SIDEBAR_WIDTH, Some(height), move |_, _| {
-      issues_sidebar::issues_sidebar(issues_sidebar::IssuesInput {
+      let input = IssuesInput {
         issues: &found,
         project: Path::new(""),
         failure,
-      })
+      };
+      issues_sidebar::issues_sidebar(input, &mut pane.borrow_mut())
     })
   };
   let found = || issues::parse(samples::ISSUES).unwrap_or_default();
@@ -1173,6 +1263,89 @@ fn palette() -> Vec<State> {
 mod tests {
   use super::*;
   use gpui::{AppContext, Context, Render, TestAppContext, Window, point, size};
+  use std::alloc::{GlobalAlloc, Layout, System};
+
+  struct Counted;
+
+  thread_local! {
+    static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+  }
+
+  unsafe impl GlobalAlloc for Counted {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+      let _ = ALLOCATED.try_with(|allocated| allocated.set(allocated.get() + 1));
+      unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, held: *mut u8, layout: Layout) {
+      unsafe { System.dealloc(held, layout) }
+    }
+  }
+
+  #[global_allocator]
+  static COUNTED: Counted = Counted;
+
+  type Drawn = Rc<RefCell<dyn FnMut(&mut Window, &App) -> AnyElement>>;
+
+  fn allocated_by_a_redraw(cx: &mut TestAppContext, drawn: Drawn) -> usize {
+    struct Shown(Drawn);
+    impl Render for Shown {
+      fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = (self.0.borrow_mut())(window, cx);
+        div().size_full().flex().child(shown)
+      }
+    }
+    let (view, cx) = cx.add_window_view(|_, _| Shown(drawn));
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    let mut redraw = || {
+      let before = ALLOCATED.get();
+      view.update(cx, |_, cx| cx.notify());
+      cx.run_until_parked();
+      ALLOCATED.get() - before
+    };
+    for _ in 0..3 {
+      redraw();
+    }
+    redraw()
+  }
+
+  fn assert_a_redraw_stays_level(cx: &mut TestAppContext, name: &str, drawn: impl Fn(usize) -> Drawn) {
+    let (small, large) = (allocated_by_a_redraw(cx, drawn(1)), allocated_by_a_redraw(cx, drawn(10)));
+
+    assert!(large * 2 <= small * 3, "{}: {} allocations small, {} ten times larger", name, small, large);
+  }
+
+  #[gpui::test]
+  fn a_redraw_of_a_saga_ten_times_longer_allocates_no_more(cx: &mut TestAppContext) {
+    assert_a_redraw_stays_level(cx, "step list", |times| {
+      let mut long = LongSaga::new(Sweep::new(), 200 * times);
+      Rc::new(RefCell::new(move |_: &mut Window, cx: &App| long.draw(cx)))
+    });
+  }
+
+  #[gpui::test]
+  fn a_redraw_of_a_run_log_ten_times_longer_allocates_no_more(cx: &mut TestAppContext) {
+    assert_a_redraw_stays_level(cx, "run log", |times| {
+      let long = LongLog::new(Sweep::new(), times).expect("a log");
+      Rc::new(RefCell::new(move |window: &mut Window, cx: &App| long.draw(window, cx)))
+    });
+  }
+
+  #[gpui::test]
+  fn a_redraw_of_a_raw_view_ten_times_longer_allocates_no_more(cx: &mut TestAppContext) {
+    assert_a_redraw_stays_level(cx, "raw view", |times| {
+      let long = LongRaw::new(Sweep::new(), times);
+      Rc::new(RefCell::new(move |_: &mut Window, _: &App| long.draw()))
+    });
+  }
+
+  #[gpui::test]
+  fn a_redraw_of_a_backlog_ten_times_longer_allocates_no_more(cx: &mut TestAppContext) {
+    assert_a_redraw_stays_level(cx, "backlog", |times| {
+      let long = LongBacklog::new(Sweep::new(), 100 * times);
+      Rc::new(RefCell::new(move |_: &mut Window, _: &App| long.draw()))
+    });
+  }
 
   #[gpui::test]
   fn a_sweep_scrolls_the_long_saga_down_and_the_long_log_up_from_its_foot(cx: &mut TestAppContext) {
@@ -1186,7 +1359,7 @@ mod tests {
     let cx = cx.add_empty_window();
     let sweep = Sweep::new();
     sweep.on.set(true);
-    let held = Rc::new(RefCell::new((LongSaga::new(sweep.beside()), LongLog::new(sweep.beside()).expect("a long log"))));
+    let held = Rc::new(RefCell::new((LongSaga::new(sweep.beside(), stress::STEPS), LongLog::new(sweep.beside(), stress::ROUNDS).expect("a long log"))));
     for _ in 0..6 {
       let shown = held.clone();
       cx.draw(point(px(0.), px(0.)), size(px(1_600.), px(600.)), move |_, cx| cx.new(|_| Shown(shown)).into_any_element());
@@ -1196,5 +1369,22 @@ mod tests {
     let log = &held.1.log.borrow().scroll;
     assert!(held.0.lazy.scroll.scrolled() > 0.);
     assert!(log.scrolled() < log.overflow(), "{} of {}", log.scrolled(), log.overflow());
+  }
+
+  #[gpui::test]
+  fn a_sweep_scrolls_the_long_backlog_down_and_the_long_raw_view_up_from_its_foot(cx: &mut TestAppContext) {
+    let sweep = Sweep::new();
+    sweep.on.set(true);
+    let held = Rc::new((LongBacklog::new(sweep.beside(), 200), LongRaw::new(sweep.beside(), 1)));
+    let shown = held.clone();
+
+    allocated_by_a_redraw(
+      cx,
+      Rc::new(RefCell::new(move |_: &mut Window, _: &App| div().size_full().flex().child(shown.0.draw()).child(shown.1.draw()).into_any_element())),
+    );
+
+    let (backlog, raw) = (&held.0.pane.borrow().scroll, &held.1.pane.borrow().scroll);
+    assert!(backlog.scrolled() > 0.);
+    assert!(raw.scrolled() < raw.overflow(), "{} of {}", raw.scrolled(), raw.overflow());
   }
 }
