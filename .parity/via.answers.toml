@@ -7,16 +7,37 @@ verdict = "project"
 behavior = "aligning would set up Go and skip the headers the workspace needs"
 [files.".github/workflows/release.yaml"]
 
-[[files.".github/workflows/release.yaml".1b32acb70e86]]
+[[files.".github/workflows/release.yaml".436111c5c861]]
 why = "saga ships a Linux archive of saga and saga-window; via ships no binaries"
 verdict = "project"
 behavior = "without it saga's release has no binaries"
+
+[[files.".github/workflows/release.yaml".b529826f1acc]]
+why = "saga adopted cadence first, as the maintainer asked; canon, via, parity and treescan switch to it next"
+verdict = "project"
+behavior = "aligning would bring back the hand-run release script the maintainer replaced with cadence"
+
+[[files.".github/workflows/release.yaml".c0d1a30ef9a5]]
+why = "saga adopted cadence first, as the maintainer asked; canon, via, parity and treescan switch to it next"
+verdict = "project"
+behavior = "aligning would bring back the hand-run release script the maintainer replaced with cadence"
+
+[[files.".github/workflows/release.yaml".e5f3d08fe0ea]]
+why = "saga adopted cadence first, as the maintainer asked; canon, via, parity and treescan switch to it next"
+verdict = "project"
+behavior = "aligning would bring back the hand-run release script the maintainer replaced with cadence"
 [files."scripts/ci/build-archive.sh"]
 
 [[files."scripts/ci/build-archive.sh".file]]
 why = "saga packs saga and saga-window into one archive for saga update; via ships no binaries"
 verdict = "project"
 behavior = "without it saga update has no archive to download"
+[files."scripts/ci/create-release.sh"]
+
+[[files."scripts/ci/create-release.sh".file]]
+why = "cadence replaces this script in saga; the others drop it when they switch"
+verdict = "project"
+behavior = "aligning would keep a release script no workflow runs"
 [files."scripts/loc.sh"]
 
 [[files."scripts/loc.sh".65da44a2e190]]

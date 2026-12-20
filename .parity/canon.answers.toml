@@ -27,11 +27,6 @@ why = "saga-window builds on Linux only, so there is no platform matrix"
 verdict = "project"
 behavior = "aligning would run builds on platforms saga cannot build"
 
-[[files.".github/workflows/release.yaml".52ec9515d0c9]]
-why = "saga uploads its one Linux archive, not per-platform Go binaries"
-verdict = "project"
-behavior = "aligning would upload files saga never builds"
-
 [[files.".github/workflows/release.yaml".7984270a145e]]
 why = "saga is Rust, built with rustup, not Go"
 verdict = "project"
@@ -41,6 +36,26 @@ behavior = "aligning would set up a toolchain saga does not use"
 why = "saga ships one Linux archive, not a per-platform Go binary matrix"
 verdict = "project"
 behavior = "aligning would build Go binaries saga does not have"
+
+[[files.".github/workflows/release.yaml".ae7e0b91c402]]
+why = "saga uploads its one Linux archive, not per-platform Go binaries"
+verdict = "project"
+behavior = "aligning would upload Go binaries saga does not build"
+
+[[files.".github/workflows/release.yaml".b529826f1acc]]
+why = "saga adopted cadence first, as the maintainer asked; canon, via, parity and treescan switch to it next"
+verdict = "project"
+behavior = "aligning would bring back the hand-run release script the maintainer replaced with cadence"
+
+[[files.".github/workflows/release.yaml".c0d1a30ef9a5]]
+why = "saga adopted cadence first, as the maintainer asked; canon, via, parity and treescan switch to it next"
+verdict = "project"
+behavior = "aligning would bring back the hand-run release script the maintainer replaced with cadence"
+
+[[files.".github/workflows/release.yaml".e5f3d08fe0ea]]
+why = "saga adopted cadence first, as the maintainer asked; canon, via, parity and treescan switch to it next"
+verdict = "project"
+behavior = "aligning would bring back the hand-run release script the maintainer replaced with cadence"
 
 [[files.".github/workflows/release.yaml".eb2f0af2c4a3]]
 why = "saga runs on ubuntu alone, where bash is the default shell"
@@ -54,15 +69,10 @@ verdict = "project"
 behavior = "without it saga update has no archive to download"
 [files."scripts/ci/create-release.sh"]
 
-[[files."scripts/ci/create-release.sh".160523f7f41d]]
-why = "Each repo keeps its own release series, raised by hand when a feature ships; saga's is v0.2, canon's v0.7."
+[[files."scripts/ci/create-release.sh".file]]
+why = "cadence replaces this script in saga; the others drop it when they switch"
 verdict = "project"
-behavior = "aligning would tag saga's releases in canon's series"
-
-[[files."scripts/ci/create-release.sh".4cfeead27f90]]
-why = "saga has no chart; scripts/check takes no chart argument, so there is nothing stale to stop a release"
-verdict = "project"
-behavior = "saga's release runs no chart check"
+behavior = "aligning would keep a release script no workflow runs"
 [files."scripts/loc.sh"]
 
 [[files."scripts/loc.sh".89e4068eb451]]
