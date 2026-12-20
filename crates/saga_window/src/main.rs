@@ -10,22 +10,22 @@ use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState}
 use crate::components::toasts::{Dismissed, ToastCard};
 use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher};
 use crate::focus::Ringed;
-use crate::go_to::Toward;
-use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH, TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH};
+use crate::go_to::{Toward, centered_index, placement, row_of};
+use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH};
 use crate::keybindings::{
   CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextTab, OpenSignOff, PageDown, PageUp, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, StepDown, StepUp, SwitcherDown,
   SwitcherPick, SwitcherUp, ToggleIssues, ToggleSidebar, ToggleSwitcher,
 };
 use crate::layout::Layout;
-use crate::list_rows::{LazyList, ListRow, Placing};
+use crate::list_rows::{LazyList, Placing};
 use crate::notices::{HeardPoll, Notices, Polled};
-use crate::parse::{ChapterLine, Label, Mark, View};
+use crate::parse::{ChapterLine, Mark, View};
 use crate::sign_off::{Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waited, Waiting};
 use crate::sign_off_facts::ChapterFacts;
 use crate::socket::{Filed, StripRow};
-use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MUTED, RED, TEXT};
 use crate::tabs::{Inputs, Lifecycle, Project, SagaTab, SagaTabs};
-use crate::toasts::{TOAST_TOP, ToastKind, Toasts};
+use crate::toasts::{TOAST_TOP, Toasts};
 use crate::watch::Wanted;
 use gpui::{AnyElement, App, Bounds, Context, FocusHandle, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size};
 
@@ -42,6 +42,8 @@ mod layout;
 mod list_rows;
 mod notices;
 mod parse;
+#[cfg(test)]
+mod preview;
 use saga_format::projects;
 mod screens;
 mod sidebar;
@@ -101,17 +103,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
-
-const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]";
-
-fn legend() -> Vec<(AnyElement, String)> {
-  vec![
-    (chapter_row::mark_glyph(Some(Mark::Check), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::Check))),
-    (chapter_row::mark_glyph(Some(Mark::Review), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::Review))),
-    (chapter_row::mark_glyph(Some(Mark::Build), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::Build))),
-    (chapter_row::mark_glyph(Some(Mark::User), MARK_SIZE), String::from(chapter_row::mark_meaning(Mark::User))),
-  ]
-}
 
 struct AgentPane {
   tab: Option<SagaTab>,
@@ -320,13 +311,7 @@ impl SagaWindow {
       }
       _ => {
         let (tab, sign_off) = self.dialog_sign_off(target)?;
-        let lines = match &sign_off.waiting {
-          Waiting::Changed(goals) => goals.clone(),
-          Waiting::ChangedConfig(changes) => changes.iter().flat_map(|change| [format!("{} was: {}", change.key, change.was), format!("{} now: {}", change.key, change.now)]).collect(),
-          Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
-          Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
-          Waiting::Complete | Waiting::Begin => vec![tab.saga.clone()],
-        };
+        let lines = sign_off::waiting_lines(&sign_off.waiting, &tab.saga);
         Some((sign_off::sign_off_title(&sign_off.waiting), lines, sign_off::button_labels(&sign_off.waiting), sign_off.reject.is_some()))
       }
     }
@@ -617,12 +602,7 @@ impl SagaWindow {
       .showing
       .iter()
       .map(|(id, toast, _)| {
-        let (icon, color) = match toast.kind {
-          ToastKind::Failed => (TOAST_FAILED_PATH, RED),
-          ToastKind::Waiting => (TOAST_WAITING_PATH, AMBER),
-          ToastKind::ChapterDone => (TOAST_CHAPTER_PATH, GREEN),
-          ToastKind::SagaComplete => (TOAST_SAGA_PATH, GREEN),
-        };
+        let (icon, color) = toasts::face(toast.kind);
         ToastCard {
           id: *id,
           icon,
@@ -1003,8 +983,7 @@ impl SagaWindow {
   }
 
   fn glide_to_latest(&self, window: &mut Window) {
-    let pane = self.agent_pane.borrow();
-    pane.log.scroll.glide(pane.log.latest(), window);
+    self.agent_pane.borrow().log.glide_to_latest(window);
   }
 
   fn sidebar_available(&self) -> bool {
@@ -1357,13 +1336,7 @@ impl SagaWindow {
         }
       });
     });
-    let numbers = status.chapters.iter().map(|chapter| chapter.number.to_string());
-    let words = status.chapters.iter().filter_map(|chapter| chapter.mark).map(|mark| String::from(parse::mark_word(mark)));
-    let columns = columns::Columns {
-      number: columns::widest(numbers, &|text| columns::measure(cx, text, 14., gpui::FontWeight::SEMIBOLD)),
-      key: 0.,
-      mark: columns::mark_column(columns::widest(words, &|text| columns::measure(cx, text, 12., gpui::FontWeight::NORMAL))),
-    };
+    let columns = columns::list_columns(cx, &status.chapters);
     let shown_tab = self.tabs.tabs.get(self.tabs.shown);
     let pulses: HashMap<usize, gpui::Rgba> = self
       .pulses
@@ -1565,7 +1538,7 @@ impl Render for SagaWindow {
     self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
     let opacity = self.dialog_shown.map_or(1., |at| animation::dialog_opacity(animation::dialog_fade_share(at.elapsed())));
     if self.showing_shortcuts {
-      shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), legend(), opacity));
+      shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), shortcuts::legend(), opacity));
     }
     if let Some(selected) = self.switcher {
       let rows = tabs::switcher_rows(&self.listing)
@@ -1727,39 +1700,6 @@ fn strip_target(row: &StripRow) -> DialogTarget {
     tool: row.filed.tool.clone(),
     id: row.filed.id.clone(),
   }
-}
-
-fn centered_line(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> usize {
-  let Some(index) = centered_index(chapters) else { return 0 };
-  row_of(&list_rows::list_rows(chapters, buttons), index)
-}
-
-fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
-  let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
-  let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
-  let unreached = chapters.iter().position(|chapter| chapter.label == Label::Locked);
-  held.or(active).or(unreached).or(chapters.len().checked_sub(1))
-}
-
-fn row_of(rows: &[ListRow], index: usize) -> usize {
-  let mut steps = rows.iter().enumerate().filter(|(_, row)| matches!(row, ListRow::Step(_)));
-  steps.nth(index).map_or(0, |(item, _)| item)
-}
-
-fn placement(before: Option<&View>, after: &View) -> Option<bool> {
-  let Some(before) = before else { return Some(false) };
-  if parse::restarted(before, after) {
-    return Some(false);
-  }
-  let View::Saga { status, complete, .. } = after else { return None };
-  let View::Saga { status: was, complete: was_complete, .. } = before else { return Some(false) };
-  if parse::active_number(status, *complete) != parse::active_number(was, *was_complete) {
-    return Some(true);
-  }
-  if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters, &[]) != centered_line(&was.chapters, &[]) {
-    return Some(true);
-  }
-  None
 }
 
 async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<watch::Batch>>>, cx: &mut gpui::AsyncApp) -> Option<watch::Batch> {

@@ -5,9 +5,11 @@ use crate::notices;
 use crate::notices::{HeardPoll, Polled, RunKey};
 use crate::parse::{Run, View};
 use crate::sign_off::{SignOff, SignOffs, Waiting};
-use crate::{USAGE, parse, sign_off, socket, version, watch};
+use crate::{parse, sign_off, socket, version, watch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+pub(crate) const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]";
 
 pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
   if args.is_empty() {

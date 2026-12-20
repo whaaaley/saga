@@ -2,7 +2,7 @@ use crate::components::tabs;
 use crate::go_to::Toward;
 use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH};
 use crate::style::{BLUE, MUTED, SURFACE, TEXT};
-use gpui::{AnyElement, App, ClickEvent, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
+use gpui::{AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
 use std::rc::Rc;
 
 pub type Clicked = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -43,6 +43,7 @@ pub fn latest_pill(clicked: Clicked) -> AnyElement {
 
 fn pill(id: &'static str, face: GoToFace, clicked: Clicked) -> AnyElement {
   let pill = tabs::tab_frame(id)
+    .debug_selector(move || String::from(id))
     .px_2()
     .bg(rgb(SURFACE))
     .cursor_pointer()

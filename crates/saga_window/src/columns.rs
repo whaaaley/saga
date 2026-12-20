@@ -1,3 +1,5 @@
+use crate::parse;
+use crate::parse::ChapterLine;
 use crate::style::{ICON_SIZE, SANS_FAMILY};
 use gpui::{App, FontWeight, font, px};
 
@@ -27,6 +29,16 @@ pub(crate) fn measure(cx: &App, text: &str, size: f32, weight: FontWeight) -> f3
   face.weight = weight;
   let id = system.resolve_font(&face);
   text.chars().filter_map(|ch| system.advance(id, px(size), ch).ok()).map(|advance| f32::from(advance.width)).sum()
+}
+
+pub(crate) fn list_columns(cx: &App, chapters: &[ChapterLine]) -> Columns {
+  let numbers = chapters.iter().map(|chapter| chapter.number.to_string());
+  let words = chapters.iter().filter_map(|chapter| chapter.mark).map(|mark| String::from(parse::mark_word(mark)));
+  Columns {
+    number: widest(numbers, &|text| measure(cx, text, 14., FontWeight::SEMIBOLD)),
+    key: 0.,
+    mark: mark_column(widest(words, &|text| measure(cx, text, 12., FontWeight::NORMAL))),
+  }
 }
 
 #[cfg(test)]

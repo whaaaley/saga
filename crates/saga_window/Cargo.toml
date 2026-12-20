@@ -2,10 +2,16 @@
 name = "saga_window"
 version.workspace = true
 edition.workspace = true
+default-run = "saga-window"
 
 [[bin]]
 name = "saga-window"
 path = "src/main.rs"
+
+[[bin]]
+name = "saga-window-preview"
+path = "src/window_preview.rs"
+test = false
 
 [dependencies]
 gpui.workspace = true

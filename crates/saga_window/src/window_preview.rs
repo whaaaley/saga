@@ -1,0 +1,125 @@
+#![allow(dead_code)]
+
+use crate::animation::ANIMATION_STEP;
+use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR};
+use crate::preview::Preview;
+use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use saga_format::{projects, version};
+use std::borrow::Cow;
+use std::process::exit;
+
+mod animation;
+mod columns;
+#[cfg(test)]
+mod fixtures;
+mod focus;
+mod go_to;
+mod icons;
+mod issues;
+mod keybindings;
+mod layout;
+mod list_rows;
+mod notices;
+mod parse;
+mod preview;
+mod screens;
+mod sidebar;
+mod sign_off;
+mod sign_off_facts;
+mod socket;
+mod sound;
+mod style;
+mod tabs;
+mod toasts;
+mod watch;
+
+mod components {
+  pub mod agent_output;
+  pub mod agent_sidebar;
+  pub mod band;
+  pub mod chapter_row;
+  pub mod close_button;
+  pub mod dialog;
+  pub mod diff;
+  pub mod diff_block;
+  pub mod fade;
+  pub mod header;
+  pub mod highlight;
+  pub mod issues_sidebar;
+  pub mod message;
+  pub mod pill;
+  pub mod raw_text;
+  pub mod raw_view;
+  pub mod requests;
+  pub mod saga_view;
+  pub mod scroll;
+  pub mod scroll_fade;
+  pub mod section_heading;
+  pub mod shine;
+  pub mod shortcuts;
+  pub mod sign_off;
+  pub mod status_bar;
+  pub mod switcher;
+  pub mod tabs;
+  pub mod toasts;
+}
+
+const WINDOW_WIDTH: f32 = 1280.;
+const WINDOW_HEIGHT: f32 = 900.;
+
+fn main() {
+  let args: Vec<String> = std::env::args().skip(1).collect();
+  if args == ["--list"] {
+    println!("{}", preview::names().join("\n"));
+    return;
+  }
+  let chosen = match preview::chosen(&args) {
+    Ok(chosen) => chosen,
+    Err(refused) => {
+      eprintln!("{}", refused);
+      exit(2);
+    }
+  };
+  gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
+    let fonts = [INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR].map(Cow::Borrowed);
+    if let Err(error) = cx.text_system().add_fonts(fonts.to_vec()) {
+      eprintln!("cannot load the window's fonts: {}", error);
+    }
+    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    let options = WindowOptions {
+      window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx))),
+      app_id: Some(String::from("saga-window-preview")),
+      ..WindowOptions::default()
+    };
+    let opened = cx.open_window(options, |window, cx| {
+      cx.new(|cx| {
+        let shown = Preview::new(chosen, cx);
+        window.focus(&shown.focus, cx);
+        let name = shown.shown_name();
+        window.on_next_frame(move |window, _| window.on_next_frame(move |_, _| println!("shown {}", name)));
+        cx.spawn(async move |this, cx| {
+          loop {
+            cx.background_executor().timer(ANIMATION_STEP).await;
+            let stepped = this.update(cx, |preview: &mut Preview, cx| {
+              if let Some((inode, executable, shown)) = preview.newer_build() {
+                eprintln!("{}", sign_off::restart(&executable, &[shown], &mut || {}));
+                preview.keep_running(inode);
+              }
+              animation::tick(std::time::Instant::now());
+              cx.notify();
+            });
+            if stepped.is_err() {
+              break;
+            }
+          }
+        })
+        .detach();
+        shown
+      })
+    });
+    if let Err(error) = opened {
+      eprintln!("cannot open the preview: {}", error);
+      exit(2);
+    }
+  });
+}

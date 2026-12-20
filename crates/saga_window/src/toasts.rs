@@ -1,3 +1,5 @@
+use crate::icons::{TOAST_CHAPTER_PATH, TOAST_FAILED_PATH, TOAST_SAGA_PATH, TOAST_WAITING_PATH};
+use crate::style::{AMBER, GREEN, RED};
 use crate::tabs;
 use crate::tabs::SagaTab;
 use std::path::Path;
@@ -13,6 +15,15 @@ pub(crate) enum ToastKind {
   Waiting,
   ChapterDone,
   SagaComplete,
+}
+
+pub(crate) fn face(kind: ToastKind) -> (&'static str, u32) {
+  match kind {
+    ToastKind::Failed => (TOAST_FAILED_PATH, RED),
+    ToastKind::Waiting => (TOAST_WAITING_PATH, AMBER),
+    ToastKind::ChapterDone => (TOAST_CHAPTER_PATH, GREEN),
+    ToastKind::SagaComplete => (TOAST_SAGA_PATH, GREEN),
+  }
 }
 
 #[derive(Debug, PartialEq, Clone)]

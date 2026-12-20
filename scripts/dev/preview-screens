@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Screenshots every component of saga-window-preview into .saga/screens/<component>.png, in a headless sway of its own.
+# The preview prints `shown <component>` once it has drawn, and each capture waits for that line.
+# usage: scripts/dev/preview-screens [<component>...], every component when none is named
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+# Sway's socket path must fit a Unix socket name, so the display lives in a short folder under the runtime one.
+display=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/saga-preview.XXXXXX")
+pids=()
+cleanup() {
+  for pid in "${pids[@]}"; do
+    kill "$pid" 2> /dev/null || true
+  done
+  wait 2> /dev/null || true
+  rm -rf "$work" "$display"
+}
+trap cleanup EXIT
+nice -n 19 cargo build --release --locked -q -p saga_window --bin saga-window-preview
+preview=$(cargo metadata --no-deps --format-version 1 --locked | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')/release/saga-window-preview
+if [ $# -eq 0 ]; then
+  listed=$("$preview" --list)
+  mapfile -t components <<< "$listed"
+  if [ -z "$listed" ]; then
+    echo "the preview lists no component" >&2
+    exit 2
+  fi
+else
+  components=("$@")
+fi
+printf 'output HEADLESS-1 resolution %s\ndefault_border none\n' "${CAPTURE_SIZE:-1280x6400}" > "$work/sway.cfg"
+XDG_RUNTIME_DIR=$display WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c "$work/sway.cfg" > "$work/sway.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 50); do
+  [ -S "$display/wayland-1" ] && break
+  sleep 0.1
+done
+if [ ! -S "$display/wayland-1" ]; then
+  echo "the headless display never came up:" >&2
+  cat "$work/sway.log" >&2
+  exit 2
+fi
+export XDG_RUNTIME_DIR=$display WAYLAND_DISPLAY=wayland-1
+mkdir -p .saga/screens
+for component in "${components[@]}"; do
+  "$preview" "$component" > "$work/out" 2> "$work/err" &
+  window=$!
+  pids+=("$window")
+  waited=0
+  until grep -qx "shown $component" "$work/out"; do
+    if ! kill -0 "$window" 2> /dev/null || [ "$waited" -ge 300 ]; then
+      echo "the preview never showed $component" >&2
+      cat "$work/err" >&2
+      exit 2
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  # One more animation step lets lists measured on the first frame settle on the next.
+  sleep 0.4
+  grim ".saga/screens/$component.png"
+  kill "$window"
+  wait "$window" 2> /dev/null || true
+  echo "shot .saga/screens/$component.png"
+done

@@ -4,6 +4,10 @@ use gpui::{App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, S
 
 pub const CLOSE_SIZE: f32 = 20.;
 
+pub fn lit<E: Styled>(button: E) -> E {
+  button.bg(rgb(LINE))
+}
+
 pub fn close_button(id: impl Into<ElementId>, closed: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
   div()
     .id(id)
@@ -14,7 +18,7 @@ pub fn close_button(id: impl Into<ElementId>, closed: impl Fn(&mut Window, &mut 
     .size(px(CLOSE_SIZE))
     .rounded(px(4.))
     .cursor_pointer()
-    .hover(|style| style.bg(rgb(LINE)))
+    .hover(lit)
     .on_click(move |_: &ClickEvent, window, cx| {
       cx.stop_propagation();
       closed(window, cx);

@@ -1,4 +1,7 @@
-use crate::parse::{ChapterLine, Label};
+use crate::list_rows;
+use crate::list_rows::ListRow;
+use crate::parse;
+use crate::parse::{ChapterLine, Label, View};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Toward {
@@ -6,8 +9,41 @@ pub(crate) enum Toward {
   Down,
 }
 
+pub(crate) fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
+  let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
+  let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
+  let unreached = chapters.iter().position(|chapter| chapter.label == Label::Locked);
+  held.or(active).or(unreached).or(chapters.len().checked_sub(1))
+}
+
+pub(crate) fn centered_line(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> usize {
+  let Some(index) = centered_index(chapters) else { return 0 };
+  row_of(&list_rows::list_rows(chapters, buttons), index)
+}
+
+pub(crate) fn row_of(rows: &[ListRow], index: usize) -> usize {
+  let mut steps = rows.iter().enumerate().filter(|(_, row)| matches!(row, ListRow::Step(_)));
+  steps.nth(index).map_or(0, |(item, _)| item)
+}
+
+pub(crate) fn placement(before: Option<&View>, after: &View) -> Option<bool> {
+  let Some(before) = before else { return Some(false) };
+  if parse::restarted(before, after) {
+    return Some(false);
+  }
+  let View::Saga { status, complete, .. } = after else { return None };
+  let View::Saga { status: was, complete: was_complete, .. } = before else { return Some(false) };
+  if parse::active_number(status, *complete) != parse::active_number(was, *was_complete) {
+    return Some(true);
+  }
+  if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters, &[]) != centered_line(&was.chapters, &[]) {
+    return Some(true);
+  }
+  None
+}
+
 pub(crate) fn pill_label(chapters: &[ChapterLine]) -> Option<String> {
-  let index = crate::centered_index(chapters)?;
+  let index = centered_index(chapters)?;
   let chapter = &chapters[index];
   let named = match chapter.label {
     Label::Active => "Active step",

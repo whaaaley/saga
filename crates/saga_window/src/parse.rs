@@ -593,8 +593,9 @@ pub(crate) fn active_mark(status: &Status, complete: bool) -> Option<Mark> {
 mod tests {
   use super::*;
   use crate::fixtures::{AT_2, AT_3, CHANGED_PREVIEW, CURRENT, GROUPED, HELD_CURRENT, NOTHING_CHANGED, ON_2, ON_3, ROUNDS_STATUS, STATUS};
+  use crate::go_to::{centered_line, placement};
   use crate::tabs::Lifecycle;
-  use crate::{centered_line, fixtures, layout, placement, sign_off, socket, tabs};
+  use crate::{fixtures, layout, sign_off, socket, tabs};
   use std::env;
 
   #[test]
@@ -1381,6 +1382,17 @@ mod tests {
     let after = fixtures::held_view(vec![fixtures::chapter(Label::Passed, 0), fixtures::chapter(Label::Held, 0)]);
 
     assert_eq!(placement(Some(&before), &after), Some(true));
+  }
+
+  #[test]
+  fn a_list_moves_on_a_new_active_step_jumps_on_a_restart_and_stays_otherwise() {
+    let view = |status: &str| view(fixtures::exited(1, status), fixtures::exited(0, "Plan: step 1 of 2\n"), fixtures::exited(0, ""));
+    let first = view("Plan\n  active  1. Build it\n  locked  2. Ship it\n");
+    let second = view("Plan\n  passed  1. Build it\n  active  2. Ship it\n");
+
+    let moves = [(None, &first), (Some(&first), &first), (Some(&first), &second), (Some(&second), &first)].map(|(before, after)| placement(before, after));
+
+    assert_eq!(moves, [Some(false), None, Some(true), Some(false)]);
   }
 
   #[test]

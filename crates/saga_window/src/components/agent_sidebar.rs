@@ -408,6 +408,10 @@ impl SidebarLog {
       draw_at(entry, index, &scroll)
     }
   }
+
+  pub(crate) fn glide_to_latest(&self, window: &mut gpui::Window) {
+    self.scroll.glide(self.latest(), window);
+  }
 }
 
 pub(crate) fn log_list(log: &SidebarLog, fade: f32, draw: impl Fn(usize, &Entry) -> AnyElement + 'static) -> AnyElement {
@@ -793,6 +797,21 @@ mod tests {
     draw_log(cx, &log);
 
     assert_eq!((at_foot, log.borrow().at_latest()), (true, false));
+  }
+
+  #[gpui::test]
+  fn gliding_to_latest_lands_on_the_newest_line(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
+    draw_log(cx, &log);
+    log.borrow().scroll.jump(360.);
+    draw_log(cx, &log);
+
+    cx.update(|window, _| log.borrow().glide_to_latest(window));
+
+    let log = log.borrow();
+    assert_eq!((log.at_latest(), log.scroll.landing()), (false, log.latest()));
   }
 
   #[gpui::test]

@@ -361,6 +361,16 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) ->
   listed.into_iter().enumerate().map(numbered).collect()
 }
 
+pub(crate) fn waiting_lines(waiting: &Waiting, saga: &str) -> Vec<String> {
+  match waiting {
+    Waiting::Changed(goals) => goals.clone(),
+    Waiting::ChangedConfig(changes) => changes.iter().flat_map(|change| [format!("{} was: {}", change.key, change.was), format!("{} now: {}", change.key, change.now)]).collect(),
+    Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
+    Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
+    Waiting::Complete | Waiting::Begin => vec![String::from(saga)],
+  }
+}
+
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
@@ -1356,6 +1366,27 @@ mod tests {
       reject: None,
     };
     assert_eq!(found, Some(expected));
+  }
+
+  #[test]
+  fn a_dialog_s_lines_name_what_each_sign_off_waits_on() {
+    let change = ConfigChange {
+      key: String::from("hooks.review"),
+      was: String::from("sh old"),
+      now: String::from("sh new"),
+    };
+    let held = Waiting::Held { number: 2, goal: String::from("Show it") };
+    let waits = [
+      Waiting::Changed(vec![String::from("Build it")]),
+      Waiting::ChangedConfig(vec![change]),
+      Waiting::Drop(String::from("replaced")),
+      held,
+      Waiting::Begin,
+    ];
+
+    let lines = waits.map(|waiting| waiting_lines(&waiting, "plan").join("; "));
+
+    assert_eq!(lines, ["Build it", "hooks.review was: sh old; hooks.review now: sh new", "replaced", "Show it", "plan"]);
   }
 
   #[test]

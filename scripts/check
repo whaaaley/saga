@@ -18,7 +18,7 @@ test() {
 
 cov() {
     # Files a test cannot mount, so a line changed there counts for nothing and its choices belong in tested code.
-    glue="crates/saga_window/src/main.rs"
+    glue="crates/saga_window/src/main.rs crates/saga_window/src/window_preview.rs"
     report=$(mktemp)
     trap 'rm -f "$report"' EXIT
     # Every saga of the tree builds into one llvm-cov target, so a second run waits rather than deleting the first's binaries.

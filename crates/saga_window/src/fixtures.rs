@@ -8,15 +8,15 @@ use crate::{parse, sound};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-pub(crate) fn tab(project: &str, saga: &str) -> super::SagaTab {
-  super::SagaTab {
+pub(crate) fn tab(project: &str, saga: &str) -> SagaTab {
+  SagaTab {
     project: std::path::PathBuf::from(project),
     saga: String::from(saga),
   }
 }
 
-pub(crate) fn tab_set(tabs: Vec<super::SagaTab>, closed: Vec<super::SagaTab>, shown: usize) -> super::SagaTabs {
-  super::SagaTabs { tabs, closed, shown }
+pub(crate) fn tab_set(tabs: Vec<SagaTab>, closed: Vec<SagaTab>, shown: usize) -> SagaTabs {
+  SagaTabs { tabs, closed, shown }
 }
 
 pub(crate) fn standing(inode: u64) -> Option<Standing> {
@@ -26,7 +26,7 @@ pub(crate) fn standing(inode: u64) -> Option<Standing> {
 pub(crate) fn listed_saga(name: &str, complete: bool) -> Listed {
   Listed {
     name: String::from(name),
-    lifecycle: if complete { super::Lifecycle::Complete } else { super::Lifecycle::InProgress },
+    lifecycle: if complete { Lifecycle::Complete } else { Lifecycle::InProgress },
     run: 1,
   }
 }
