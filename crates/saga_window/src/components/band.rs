@@ -85,7 +85,8 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     };
     let marked = mark.filter(|mark| label == parse::mark_word(*mark) && !dropping);
     let is_step = matches!(label.as_str(), "step" | "also active" | "held");
-    let listed_step = chapters.iter().find(|chapter| is_step && chapter.number.to_string() == shown_number);
+    let step: Option<usize> = shown_number.parse().ok().filter(|_| is_step);
+    let listed_step = step.and_then(|step| chapters.iter().find(|chapter| chapter.number == step));
     if let Some(chapter) = listed_step {
       return chapter_row::band_line(chapter, shown_label(&label), columns);
     }
