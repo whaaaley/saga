@@ -3,7 +3,7 @@
 saga is one Cargo workspace of three crates, laid out as Zed lays out its own.
 
 - `crates/saga` builds the `saga` CLI: every command, the saga file format, the state, the gates and the trust records.
-- `crates/saga_window` builds `saga-window`, the window, on gpui, with its bundled fonts and icons from `assets/` and its sounds from its own `assets/sounds/`.
+- `crates/saga_window` builds `saga-window`, the window, and `saga-window-preview`, which draws each of its components in every state from the same modules, on gpui, with its bundled fonts and icons from `assets/` and its sounds from its own `assets/sounds/`.
 - `crates/saga_format` holds the two facts both binaries read about files on disk: where the project registry lives and which saga format version a saga file must declare.
 
 The window never links the CLI's code.

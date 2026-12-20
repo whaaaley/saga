@@ -799,6 +799,15 @@ A started saga may belong to one agent session, so a session's hooks drive and w
 - `--tab` naming no started saga, a `--show` row the saga does not hold, a `--show` without `--tab` or of any other form, and a flag without its value exit 2 before the window opens, with `no started saga <saga>`, `<saga> holds no <row>` or the usage.
 - `scripts/screens <name> --tab <saga> --show <row>` launches a test `saga-window` with those flags on its own runtime folder, so the user's window is never replaced, captures its output with `grim` once the window prints `shown <row>` on standard output, which it does once the row sits in view after its first read draws, writes `.saga/screens/<name>.png`, and closes the test window and its display, pressing no key and moving no focus or workspace; it exits 2 with the window's refusal when the flags are refused, and with `the window never showed <row>` when no such line comes within `SCREENS_WAIT` seconds, `120` when unset, since a debug build's first read of a large project takes most of a minute, capturing nothing either way.
 
+### Window preview
+
+`saga-window-preview`, built beside `saga-window`, shows each of the window's components in every state it can take, on made-up sagas in the shapes `saga` prints, so a design is judged without a running saga in that state.
+
+- `saga-window-preview [<component>]` opens on the component named, or the first, its list at the left choosing another by a click or the arrow keys; a name it does not hold exits 2, and `--list` prints every name.
+- It draws through the window's own component functions and palette, never a copy, and its tests fail when a component file has no page, when a color is written outside `crates/saga_window/src/style.rs`, or when one of that file's colors is missing from the Palette page.
+- `scripts/dev/preview [<component>]` opens it and keeps it current, building a release binary at low priority on each change to the window's sources and restarting the open preview on the component it showed, while a failed build keeps the last one open.
+- `scripts/dev/preview-screens [<component>...]` writes `.saga/screens/<component>.png` for each component named, or every one, from a headless display of its own, so the user's screen is never touched; it needs `sway` and `grim`.
+
 To have an agent see a saga through:
 
 1. Copy the chapters and sagas you want from the saga-library repository into the project or `~/.config/saga/`, `scripts/check` into the project, filled in for it, and `scripts/review` into `~/.config/saga/scripts/`, setting `hooks.review = "sh scripts/review"` in the global config, so every project runs the same reviewer; a project that needs its own copies `scripts/review` into its tree and sets `hooks.review = "sh scripts/review"` in its `.saga/config.toml`, which overrides the global one.
@@ -1155,6 +1164,7 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 - `crates/saga/src/state/`: The state: its types, its signed store, progression through the steps, the runner record and the history log.
 - `crates/saga/src/output/`: What commands print: the step, its hints and warnings.
 - `crates/saga_window/src/`: The window, built as `saga-window`, with its reusable pieces in `crates/saga_window/src/components/`.
+- `crates/saga_window/src/preview/`: The window preview, built as `saga-window-preview` from `window_preview.rs`: its component list, each component's states, and the made-up sagas they draw.
 - `crates/saga_format/src/`: The facts both binaries read about files on disk: the project registry's path and the saga format version.
 - `assets/`: The window's bundled files: the Inter and JetBrains Mono fonts in `fonts/` and the icons in `icons/`, the sounds living in the window crate's own `crates/saga_window/assets/sounds/`, Phosphor's own files copied unchanged beside the spinner.
 - `scripts/`: `check`, the project's format, lint and test gate, whose test phase runs the CLI's crate alone, so the CLI never needs the window to build or pass, and then the whole workspace, and `sounds`, which writes the window's sounds into `crates/saga_window/assets/sounds/` with sox.
