@@ -13,7 +13,7 @@ use crate::components::shine;
 use crate::list_rows;
 use crate::parse;
 use crate::style::{AMBER, BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, FontFeatures, FontWeight, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
+use gpui::{AnyElement, FontFeatures, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -130,13 +130,16 @@ fn commands_band(commands: &[Command]) -> AnyElement {
   let rows = commands.iter().map(|command| {
     let lines = div().flex_1().min_w(px(0.)).flex().flex_col();
     let fill = || Fill { background: rgb(BAND), hovered: None };
-    let shown = command.lines.iter().enumerate().map(|(at, line)| match at {
-      0 => fade::trailing(highlight::styled(line.clone(), &command.spans), fill()),
-      _ => fade::trailing(line.clone(), fill()),
+    let shown = command.lines.iter().enumerate().map(|(at, line)| {
+      let text = match at {
+        0 => fade::trailing(highlight::styled(line.clone(), &command.spans), fill()),
+        _ => fade::trailing(line.clone(), fill()),
+      };
+      let exit = command.exit.filter(|_| at == 0).map(|code| div().flex_none().pl_2().text_color(rgb(RED)).child(format!("exit {}", code)));
+      div().flex().child(text.flex_1().debug_selector(move || format!("command-line-{}", at))).children(exit)
     });
     let lines = lines.children(shown);
-    let exit = command.exit.map(|code| div().flex_none().text_color(rgb(RED)).child(format!("exit {}", code)));
-    div().flex().items_start().py_1().child(div().flex_none().pr_2().text_color(rgb(MUTED)).child("$")).child(lines).children(exit)
+    div().flex().items_start().py_1().child(div().flex_none().pr_2().text_color(rgb(MUTED)).child("$")).child(lines)
   });
   div().px(px(EDGE)).py_1().bg(rgb(BAND)).text_color(rgb(TEXT)).flex().flex_col().children(rows).into_any_element()
 }
@@ -623,6 +626,23 @@ mod tests {
     cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
     assert_eq!(seen.borrow().map(|bounds| f32::from(bounds.top())), Some(FOOT_HEIGHT));
+  }
+
+  #[gpui::test]
+  fn an_exit_code_narrows_only_the_command_s_first_line(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let long = "crates/saga_window/src/components/agent_sidebar.rs:203 ".repeat(4);
+    let command = Command {
+      lines: vec![long.clone(), long],
+      spans: Vec::new(),
+      exit: Some(1),
+    };
+    cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, _| div().w(px(400.)).child(commands_band(&[command])).into_any_element());
+
+    let mut right = |line| f32::from(cx.debug_bounds(line).unwrap().right());
+    let (first, second) = (right("command-line-0"), right("command-line-1"));
+    assert_eq!(second, 400. - EDGE);
+    assert!(first < second, "the first line ends at {}", first);
   }
 
   #[test]
