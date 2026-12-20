@@ -82,7 +82,7 @@ pub(crate) const TOP_BAR_HEIGHT: f32 = 48.;
 
 pub(crate) const EDGE: f32 = 12.;
 
-pub(crate) const FOOT_HEIGHT: f32 = 32.;
+pub(crate) const FOOT_HEIGHT: f32 = 33.;
 
 pub(crate) const PANEL: u32 = 0x0c0f11;
 

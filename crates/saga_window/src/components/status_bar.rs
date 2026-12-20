@@ -14,7 +14,6 @@ pub fn status_bar(event: Option<&(u64, String)>, raw: bool, toggle: impl Fn(&Cli
     .h(px(FOOT_HEIGHT))
     .pl(px(EDGE))
     .pr(px(4.))
-    .pt(px(1.))
     .text_size(px(11.))
     .line_height(px(11. * LINE_RATIO))
     .bg(band_shade())

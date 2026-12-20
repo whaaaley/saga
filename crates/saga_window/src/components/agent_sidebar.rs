@@ -158,7 +158,7 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let tokens = round.tokens.map(|(new, cached)| div().child(format!("{} +{} cached", parse::compact(new), parse::compact(cached))));
   let took = div().child(agent_output::elapsed(at.saturating_sub(round.started) / 1000));
   let facts = div().flex().text_color(rgb(MUTED)).children(tokens.map(|tokens| tokens.pr(px(16.)))).child(took);
-  let bar = div().flex().items_center().justify_between().h(px(FOOT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
+  let bar = div().flex().items_center().justify_between().h(px(RESULT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
   let bar = bar.text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO));
   let bar = bar.child(verdict).child(facts);
   let lines = (!said.is_empty()).then(|| div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED))));
@@ -313,6 +313,8 @@ pub(crate) fn draw_at(entry: &Entry, index: usize, scroll: &gpui::ScrollHandle) 
 
 const OVERDRAW: f32 = 400.;
 
+const RESULT_HEIGHT: f32 = 32.;
+
 const ENTRY_ESTIMATE: f32 = MONO_SIZE * LINE_RATIO;
 
 pub(crate) fn kept_diff_scrolls(old: &[Entry], new: &[Entry], scrolls: &mut std::collections::HashMap<usize, gpui::ScrollHandle>) {
@@ -456,7 +458,6 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&st
     .items_center()
     .h(px(FOOT_HEIGHT))
     .px(px(EDGE))
-    .pt(px(1.))
     .line_height(px(SMALL_SIZE * LINE_RATIO))
     .border_t_1()
     .border_color(rgb(LINE))
@@ -634,7 +635,7 @@ mod tests {
     let view = seen.clone();
     cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
-    assert_eq!(seen.borrow().map(|bounds| f32::from(bounds.top())), Some(FOOT_HEIGHT));
+    assert_eq!(seen.borrow().map(|bounds| f32::from(bounds.top())), Some(RESULT_HEIGHT));
   }
 
   #[gpui::test]
