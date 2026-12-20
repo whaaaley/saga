@@ -925,3 +925,19 @@ fn a_lone_named_reviewer_heads_its_round_by_name_and_keeps_a_result_bar() {
 
   assert_eq!((agent_output::heading_names(&rounds[0]), agent_output::result_label(&rounds[0])), (Some(String::from("review (m)")), String::from("Result")));
 }
+
+#[test]
+fn a_narrowing_window_closes_the_issues_before_the_run_log() {
+  let narrow = agent_output::AGENT_SIDEBAR_MIN_WINDOW + 100.;
+  let wide = agent_output::AGENT_SIDEBAR_MIN_WINDOW + 400.;
+
+  assert_eq!(
+    (
+      agent_output::issues_fit(narrow, 380., (true, true)),
+      agent_output::shown(narrow),
+      agent_output::issues_fit(wide, 380., (true, true)),
+      agent_output::issues_fit(narrow, 380., (true, false))
+    ),
+    (false, true, true, true)
+  );
+}

@@ -945,8 +945,12 @@ impl SagaWindow {
     cx.notify();
   }
 
-  fn issues_sidebar(&self) -> Option<AnyElement> {
-    if !self.issues_open {
+  fn issues_shown(&self, window_width: f32) -> bool {
+    agent_output::issues_fit(window_width, issues_sidebar::ISSUES_SIDEBAR_WIDTH, (self.issues_open, self.sidebar_open && self.sidebar_available()))
+  }
+
+  fn issues_sidebar(&self, window_width: f32) -> Option<AnyElement> {
+    if !self.issues_shown(window_width) {
       return None;
     }
     let backlog = self.shown_backlog();
@@ -1381,8 +1385,9 @@ impl SagaWindow {
     if !self.sidebar_open || !self.sidebar_available() {
       return None;
     }
-    let issues_width = if self.issues_open { issues_sidebar::ISSUES_SIDEBAR_WIDTH } else { 0. };
-    let (_, width) = agent_output::columns(f32::from(window.viewport_size().width) - issues_width);
+    let window_width = f32::from(window.viewport_size().width);
+    let issues_width = if self.issues_shown(window_width) { issues_sidebar::ISSUES_SIDEBAR_WIDTH } else { 0. };
+    let (_, width) = agent_output::columns(window_width - issues_width);
     if width <= 0. {
       return None;
     }
@@ -1516,7 +1521,7 @@ impl Render for SagaWindow {
     let mut body = div().relative().flex_1().min_h_0().flex().flex_col().child(shown_body);
     body = body.children(toasts);
     left = left.child(body).child(self.status_bar(cx));
-    shown = shown.relative().children(self.issues_sidebar()).child(left).children(self.agent_sidebar(window, cx));
+    shown = shown.relative().children(self.issues_sidebar(f32::from(window.viewport_size().width))).child(left).children(self.agent_sidebar(window, cx));
     let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some();
     self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
     let opacity = self.dialog_shown.map_or(1., |at| animation::dialog_opacity(animation::dialog_fade_share(at.elapsed())));

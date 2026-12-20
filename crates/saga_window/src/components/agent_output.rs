@@ -397,6 +397,11 @@ pub fn sidebar_width(window_width: f32) -> f32 {
   if shown(window_width) { window_width * AGENT_SIDEBAR_WIDTH } else { 0.0 }
 }
 
+pub fn issues_fit(window_width: f32, issues_width: f32, open: (bool, bool)) -> bool {
+  let (issues_open, run_log_open) = open;
+  issues_open && (!run_log_open || shown(window_width - issues_width))
+}
+
 pub fn shown(window_width: f32) -> bool {
   window_width >= AGENT_SIDEBAR_MIN_WINDOW
 }
