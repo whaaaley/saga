@@ -558,6 +558,21 @@ mod tests {
   }
 
   #[test]
+  fn a_click_on_a_restore_row_presses_it_while_a_folded_tool_line_opens_the_dialog() {
+    let project = fixtures::socket_folder("restore-click");
+    let requests = vec![(
+      project.clone(),
+      vec![filed("saga", "restore", "old"), filed("saga", "restore", "older"), filed("probe", "changed", ""), filed("probe", "changed", "")],
+    )];
+
+    let rows = strip_rows(&requests, &[]);
+    let _ = std::fs::remove_dir_all(&project);
+
+    let opens: Vec<(&str, bool)> = rows.iter().map(|row| (row.labels.1, crate::sign_off::strip_click_opens_dialog(&row.requests))).collect();
+    assert_eq!(opens, vec![("Accept all", true), ("Restore", false), ("Restore", false)]);
+  }
+
+  #[test]
   fn the_strip_leaves_out_the_restore_of_a_started_saga() {
     let project = fixtures::socket_folder("restore-started");
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();

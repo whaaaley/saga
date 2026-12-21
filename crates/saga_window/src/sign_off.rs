@@ -452,6 +452,10 @@ pub(crate) fn still_bound(opened: &Opened, tab: &SagaTab, run: u64, sign_off: &S
   &opened.tab == tab && opened.run == run && &opened.sign_off == sign_off
 }
 
+pub(crate) fn strip_click_opens_dialog(fold: &[Filed]) -> bool {
+  fold.len() > 1
+}
+
 pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
   found && !busy
 }

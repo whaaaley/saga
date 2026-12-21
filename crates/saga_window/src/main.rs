@@ -543,7 +543,7 @@ impl SagaWindow {
     if self.others_pressing.is_some() {
       return;
     }
-    if self.fold_of(target).len() > 1 {
+    if sign_off::strip_click_opens_dialog(&self.fold_of(target)) {
       self.open_dialog(target.clone(), cx);
       return;
     }
