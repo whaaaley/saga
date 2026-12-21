@@ -180,21 +180,23 @@ impl Log {
     let _held = record_lock(&run_path(name));
     let record = fs::read_to_string(run_path(name)).unwrap_or_default();
     let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(name, entry), inner)));
-    let same_step = (written.is_some() && last == written) || chained;
+    let placed_same = written.is_some() && last == written;
+    let same_step = placed_same || chained;
     let started = now_millis();
     let opened = fs::create_dir_all(FOLDER).and_then(|()| {
-      let mut file = if same_step {
+      let (mut file, from) = if same_step {
         let mut kept = fs::OpenOptions::new().append(true).open(log_path(name))?;
         writeln!(kept)?;
-        kept
+        let from = if placed_same { from(&record) } else { kept.metadata()?.len() };
+        (kept, from)
       } else {
-        fs::File::create(log_path(name))?
+        (fs::File::create(log_path(name))?, 0)
       };
       writeln!(file, "{} step {}: {}", agent, step, goal)?;
       writeln!(file, "run: started {} {}", started, head.line(round))?;
       let placed = written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
       let heading = format!("head {} step {}: {}\n", agent, step, goal);
-      fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}", std::process::id(), started, placed, heading))?;
+      fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}from {}\n", std::process::id(), started, placed, heading, from))?;
       let _ = fs::remove_file(stamps_path(name));
       Ok(file)
     });
@@ -253,14 +255,16 @@ impl Log {
     let record = fs::read_to_string(run_path(&part.name)).unwrap_or_default();
     let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(&part.name, entry), inner)));
     let same_step = part.written.is_some() && last == part.written;
-    if same_step {
+    let from = if same_step {
       fs::OpenOptions::new().append(true).open(log_path(&part.name))?.write_all(format!("\n{}", text).as_bytes())?;
+      from(&record)
     } else {
       fs::write(log_path(&part.name), &text)?;
-    }
+      0
+    };
     let placed = part.written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
     let outcome = outcome.lines().next().unwrap_or_default();
-    let run = format!("pid {}\nstarted {}\n{}{}ended {}\noutcome {}\n", std::process::id(), part.started, placed, part.heading, ended, outcome);
+    let run = format!("pid {}\nstarted {}\n{}{}from {}\nended {}\noutcome {}\n", std::process::id(), part.started, placed, part.heading, from, ended, outcome);
     fs::write(run_path(&part.name), run)?;
     fs::remove_file(&self.path)
   }
@@ -397,7 +401,8 @@ impl Log {
     };
     let Some((log, record)) = &self.kept else { return };
     let made = log.parent().map_or(Ok(()), fs::create_dir_all);
-    let copied = made.and_then(|()| fs::copy(&path, log)).and_then(|_| record_from.as_ref().map_or(Ok(0), |from| fs::copy(from, record)));
+    let start = record_from.as_ref().map_or(0, |from| from_path(from));
+    let copied = made.and_then(|()| copy_from(&path, start, log)).and_then(|_| record_from.as_ref().map_or(Ok(0), |from| fs::copy(from, record)));
     if let Err(error) = copied {
       warn::warn(format!("cannot write {}: {}", log.display(), error));
     }
@@ -438,6 +443,21 @@ pub(crate) fn remove(name: &str) {
     let _ = fs::remove_file(found.path());
   }
   let _ = fs::remove_dir_all(PathBuf::from(FOLDER).join(name));
+}
+
+fn copy_from(path: &Path, start: u64, to: &Path) -> std::io::Result<u64> {
+  use std::io::Seek;
+  let mut source = fs::File::open(path)?;
+  source.seek(std::io::SeekFrom::Start(start))?;
+  std::io::copy(&mut source, &mut fs::File::create(to)?)
+}
+
+fn from(record: &str) -> u64 {
+  field(record, "from").and_then(|at| at.parse().ok()).unwrap_or_default()
+}
+
+fn from_path(record: &Path) -> u64 {
+  from(&fs::read_to_string(record).unwrap_or_default())
 }
 
 fn field<'a>(record: &'a str, key: &str) -> Option<&'a str> {

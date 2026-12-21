@@ -14538,6 +14538,39 @@ mod agent_log {
     assert!(!run.text.contains("writing two"), "{}", run.text);
   }
 
+  fn chained() -> Project {
+    let one = "[[step]]\ngoal = \"Check one\"\ncheck = { gate = \"command_succeed\", run = \"echo checking one\" }\n";
+    let two = "[[step]]\ngoal = \"Check two\"\ncheck = { gate = \"command_succeed\", run = \"echo checking two; test -f two.txt\" }\n";
+    started(&format!("version = 1\nname = \"Chained\"\n\n{}\n{}", one, two), "chained")
+  }
+
+  #[test]
+  fn a_step_reached_by_a_chain_keeps_no_check_of_the_step_before() {
+    let project = chained();
+    project.advance(&[]);
+
+    let run = project.saga(&["status", "--saga", "chained", "--agent-output", "--step", "2"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("check step 2: Check two\nended "), "{}", run.text);
+    assert!(run.text.contains("checking two\n"), "{}", run.text);
+    assert!(!run.text.contains("checking one"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_step_reached_by_a_chain_keeps_every_run_of_its_own() {
+    let project = chained();
+    project.advance(&[]);
+    project.write("two.txt", "");
+    assert_eq!(project.saga(&["retry", "--saga", "chained"]).code, 0);
+
+    let run = project.saga(&["status", "--saga", "chained", "--agent-output", "--step", "2"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text.matches("checking two\n").count(), 2, "{}", run.text);
+    assert!(!run.text.contains("checking one"), "{}", run.text);
+  }
+
   #[test]
   fn a_step_that_never_ran_prints_nothing() {
     let project = twice();
