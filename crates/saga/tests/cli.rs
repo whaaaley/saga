@@ -16012,6 +16012,44 @@ mod the_press_stream {
   }
 
   #[test]
+  fn a_session_that_reported_one_rejection_wakes_when_a_review_already_running_rejects_again() {
+    let project = Project::new();
+    project.write("sagas/plain.toml", "version = 1\nname = \"Plain\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n");
+    project.saga(&["start", "plain"]);
+    project.write(".answer", "reject\n1. the first finding");
+    let first = project.saga(&["go", "--session", "s1"]);
+    assert_eq!(first.code, 2, "{}", first.text);
+    project.write(".answer", "reject\n1. the second finding");
+    project.write(".during", "for _ in $(seq 300); do [ -f release ] && break; sleep 0.05; done\n");
+    project.remove(".last-id");
+    let mut resolve = project.spawn(&["resolve", "1"]);
+    let reviewing = (0..300).any(|_| {
+      std::thread::sleep(std::time::Duration::from_millis(50));
+      project.root.join(".last-id").exists()
+    });
+    resolve.kill().unwrap();
+    resolve.wait().unwrap();
+    assert!(reviewing, "the second review never started");
+
+    let mut child = project.spawn(&["go", "--session", "s1"]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    project.write("release", "");
+    let exited = (0..300).any(|_| {
+      std::thread::sleep(std::time::Duration::from_millis(50));
+      child.try_wait().unwrap().is_some()
+    });
+    if !exited {
+      child.kill().unwrap();
+      child.wait().unwrap();
+      panic!("the session slept through the second rejection");
+    }
+    let second = Run::from(child.wait_with_output().unwrap());
+
+    assert_eq!(second.code, 2, "{}", second.text);
+    assert!(second.text.contains("the second finding"), "{}", second.text);
+  }
+
+  #[test]
   fn a_session_wakes_on_the_first_agent_stop_without_running_later_sagas() {
     let project = Project::new();
     project.write("sagas/a.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 1" }"#));

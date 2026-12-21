@@ -320,7 +320,8 @@ pub(crate) fn go_session(session: &str) -> Outcome {
       return Ok(0);
     }
     first = false;
-    let fingerprint = session::fingerprint(blocks.iter().map(|(name, ran)| (name.as_str(), ran.0.as_slice(), &ran.1)));
+    let marks: Vec<String> = blocks.iter().map(|(_, ran)| format!("{} {}", ran.3.run, ran.3.seq)).collect();
+    let fingerprint = session::fingerprint(blocks.iter().zip(&marks).map(|((name, ran), mark)| (name.as_str(), mark.as_str(), ran.0.as_slice(), &ran.1)));
     let last = fs::read_to_string(&reported_path).ok();
     if session::wakes(woke, &presses) && !session::already_reported(presses.acted(), last.as_deref(), &fingerprint) {
       save_reported(&reported_path, &fingerprint);

@@ -47,8 +47,8 @@ pub(crate) fn woke(passes: &[String], stop: &Stop) -> bool {
   stop.agent() || (*stop == Stop::Complete && !passes.is_empty())
 }
 
-pub(crate) fn fingerprint<'a>(blocks: impl Iterator<Item = (&'a str, &'a [String], &'a Stop)>) -> String {
-  blocks.map(|(name, passes, stop)| format!("{name}\n{passes:?}\n{stop:?}")).collect::<Vec<_>>().join("\n\n")
+pub(crate) fn fingerprint<'a>(blocks: impl Iterator<Item = (&'a str, &'a str, &'a [String], &'a Stop)>) -> String {
+  blocks.map(|(name, mark, passes, stop)| format!("{name}\n{mark}\n{passes:?}\n{stop:?}")).collect::<Vec<_>>().join("\n\n")
 }
 
 pub(crate) fn already_reported(acted: bool, last: Option<&str>, now: &str) -> bool {
@@ -129,7 +129,7 @@ mod tests {
   #[test]
   fn a_stop_already_reported_to_the_session_does_not_wake_it_again() {
     let stop = Stop::Complete;
-    let now = fingerprint([("work", &[][..], &stop)].into_iter());
+    let now = fingerprint([("work", "1 4", &[][..], &stop)].into_iter());
     assert!(already_reported(false, Some(&now), &now));
     assert!(!already_reported(false, None, &now));
     assert!(!already_reported(false, Some("other"), &now));
@@ -137,12 +137,19 @@ mod tests {
   }
 
   #[test]
+  fn the_fingerprint_changes_with_each_event_the_saga_records() {
+    let stop = Stop::Rejected;
+    assert_ne!(fingerprint([("work", "1 4", &[][..], &stop)].into_iter()), fingerprint([("work", "1 6", &[][..], &stop)].into_iter()));
+    assert_ne!(fingerprint([("work", "1 4", &[][..], &stop)].into_iter()), fingerprint([("work", "2 4", &[][..], &stop)].into_iter()));
+  }
+
+  #[test]
   fn the_fingerprint_changes_with_the_passes_or_the_saga() {
     let stop = Stop::Complete;
     let passes = vec!["passed step 1".to_string()];
-    let bare = fingerprint([("work", &[][..], &stop)].into_iter());
-    assert_ne!(bare, fingerprint([("work", passes.as_slice(), &stop)].into_iter()));
-    assert_ne!(bare, fingerprint([("plan", &[][..], &stop)].into_iter()));
+    let bare = fingerprint([("work", "1 4", &[][..], &stop)].into_iter());
+    assert_ne!(bare, fingerprint([("work", "1 4", passes.as_slice(), &stop)].into_iter()));
+    assert_ne!(bare, fingerprint([("plan", "1 4", &[][..], &stop)].into_iter()));
   }
 
   #[test]
