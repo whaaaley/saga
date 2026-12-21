@@ -122,6 +122,9 @@ impl Sweep {
       self.moved.set(None);
       return None;
     }
+    if overflow <= 0. {
+      return None;
+    }
     let since = self.moved.replace(Some(now)).map_or(Duration::ZERO, |moved| now.duration_since(moved).min(LONGEST_STEP));
     let (to, down) = swept(scrolled, overflow, self.down.get(), since.as_secs_f32() * SWEEP_SPEED);
     self.down.set(down);
@@ -391,6 +394,19 @@ mod tests {
     sweep.on.set(true);
 
     assert_eq!((sweep.step(0., 9_000., start), sweep.step(0., 9_000., start + Duration::from_millis(50))), (Some(0.), Some(SWEEP_SPEED / 20.)));
+  }
+
+  #[test]
+  fn a_sweep_waits_for_its_pane_s_layout_before_it_turns() {
+    let sweep = Sweep::new();
+    sweep.on.set(true);
+    let start = Instant::now();
+    assert_eq!(sweep.step(0., 0., start), None);
+
+    assert_eq!(
+      (sweep.step(9_000., 9_000., start + Duration::from_millis(50)), sweep.step(9_000., 9_000., start + Duration::from_millis(100))),
+      (Some(9_000.), Some(9_000. - SWEEP_SPEED / 20.))
+    );
   }
 
   #[test]
