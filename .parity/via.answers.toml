@@ -22,8 +22,8 @@ why = "saga has no go.mod; the only Go it runs is cadence, by its pinned version
 verdict = "project"
 behavior = "aligning would read a go.mod saga does not have"
 
-[[files.".github/workflows/release.yaml".95f85e4e0782]]
-why = "saga ships a Linux archive of saga and saga-window; via ships no binaries"
+[[files.".github/workflows/release.yaml".c8bdfa2b59b4]]
+why = "saga ships a Linux archive of saga and saga-window, built with SAGA_VERSION set to the release tag; via ships no binaries"
 verdict = "project"
 behavior = "without it saga's release has no binaries"
 [files.".gitignore"]

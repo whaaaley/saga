@@ -5,7 +5,17 @@ cd "$(dirname "$0")/../.."
 # Builds both binaries and packs them with every license they carry, since the window embeds Inter and Phosphor's
 # icons, whose licenses must travel with each copy.
 
+# SAGA_VERSION is the tag the release made, which both binaries print for --version; a build without it is no release.
+: "${SAGA_VERSION:?SAGA_VERSION must name the release tag}"
+export SAGA_VERSION
 cargo build --release --workspace
+for binary in saga saga-window; do
+  printed=$("target/release/$binary" --version)
+  if [ "$printed" != "$binary $SAGA_VERSION" ]; then
+    echo "$binary --version printed '$printed', not '$binary $SAGA_VERSION'" >&2
+    exit 1
+  fi
+done
 staging=$(mktemp -d)
 cp target/release/saga target/release/saga-window "$staging/"
 cp LICENSE "$staging/LICENSE"

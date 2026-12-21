@@ -416,6 +416,58 @@ impl Run {
 mod usage {
   use super::*;
 
+  fn built_version() -> String {
+    saga_format::version::build_version(option_env!("SAGA_VERSION"))
+  }
+
+  #[test]
+  fn version_prints_one_line_naming_the_build_and_exits_0() {
+    let project = Project::new();
+
+    for flag in ["--version", "-v"] {
+      let output = project.command(&[flag]).output().unwrap();
+
+      assert_eq!(output.status.code(), Some(0));
+      assert_eq!(String::from_utf8_lossy(&output.stdout), format!("saga {}\n", built_version()));
+      assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    }
+  }
+
+  #[test]
+  fn version_runs_inside_a_check_and_writes_nothing() {
+    let project = Project::new();
+
+    let before = Command::new("find").arg(&project.root).output().unwrap().stdout;
+
+    let output = project.command(&["--version"]).env("SAGA_CHECK", "1").output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), format!("saga {}\n", built_version()));
+    assert_eq!(Command::new("find").arg(&project.root).output().unwrap().stdout, before);
+    assert!(!project.state_home().exists());
+  }
+
+  #[test]
+  fn version_beside_another_word_exits_2_with_the_usage() {
+    let project = Project::new();
+
+    for args in [&["--version", "status"][..], &["status", "-v"][..], &["-v", "-v"][..]] {
+      let run = project.saga(args);
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains("saga --version"), "{}", run.text);
+    }
+  }
+
+  #[test]
+  fn the_usage_lists_version() {
+    let project = Project::new();
+
+    let run = project.saga(&[]);
+
+    assert!(run.text.contains("saga --version"), "{}", run.text);
+  }
+
   #[test]
   fn an_unknown_command_exits_2() {
     let project = Project::new();

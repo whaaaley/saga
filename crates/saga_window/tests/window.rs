@@ -24,6 +24,51 @@ fn a_project_that_is_not_a_directory_exits_2() {
   assert_eq!(ended.code, Some(2));
 }
 
+fn built_version() -> String {
+  saga_format::version::build_version(option_env!("SAGA_VERSION"))
+}
+
+#[test]
+fn version_prints_the_window_s_one_line_and_exits_0_reading_no_config() {
+  let runtime = Runtime::new("version");
+  std::fs::create_dir_all(runtime.folder.join("saga")).unwrap();
+  std::fs::write(runtime.folder.join("saga/config.toml"), "[saga-window\nsound = maybe\n").unwrap();
+  std::fs::write(runtime.folder.join("saga/tabs.toml"), "not toml [").unwrap();
+
+  for flag in ["--version", "-v"] {
+    let ended = runtime.window(&[flag]);
+
+    assert_eq!(ended.code, Some(0), "{}", ended.stderr);
+    assert_eq!(ended.stdout, format!("saga-window {}\n", built_version()));
+    assert_eq!(ended.stderr, "");
+  }
+}
+
+#[test]
+fn saga_window_version_prints_the_window_s_line() {
+  let runtime = Runtime::new("saga-window-version");
+
+  for flag in ["--version", "-v"] {
+    let ended = runtime.saga(&["window", flag]);
+
+    assert_eq!(ended.code, Some(0), "{}", ended.stderr);
+    assert_eq!(ended.stdout, format!("saga-window {}\n", built_version()));
+  }
+}
+
+#[test]
+fn version_beside_another_word_exits_2_with_usage() {
+  let runtime = Runtime::new("version-beside");
+
+  for args in [["--version", "--all"], ["-v", "."]] {
+    let ended = runtime.window(&args);
+
+    assert_eq!(ended.code, Some(2));
+    assert!(ended.stderr.contains("usage"), "{}", ended.stderr);
+    assert_eq!(ended.stdout, "");
+  }
+}
+
 #[path = "../src/components/agent_output.rs"]
 mod agent_output;
 
@@ -540,6 +585,7 @@ fn a_tab_no_project_lists_is_refused_before_the_window_opens() {
 // How a run ended, its exit code, or none when it outlived its deadline and was killed, and its standard error.
 struct Ended {
   code: Option<i32>,
+  stdout: String,
   stderr: String,
 }
 
@@ -572,6 +618,8 @@ impl Runtime {
     use std::os::unix::process::CommandExt;
     let stderr_path = self.folder.join("stderr");
     let stderr_file = std::fs::File::create(&stderr_path).unwrap();
+    let stdout_path = self.folder.join("stdout");
+    let stdout_file = std::fs::File::create(&stdout_path).unwrap();
     let mut child = command
       .process_group(0)
       .env("XDG_RUNTIME_DIR", &self.folder)
@@ -581,7 +629,7 @@ impl Runtime {
       .env_remove("WAYLAND_DISPLAY")
       .env_remove("DISPLAY")
       .stdin(std::process::Stdio::null())
-      .stdout(std::process::Stdio::null())
+      .stdout(stdout_file)
       .stderr(stderr_file)
       .spawn()
       .unwrap();
@@ -599,7 +647,8 @@ impl Runtime {
     Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).stderr(std::process::Stdio::null()).status().unwrap();
     let _ = child.wait();
     let stderr = std::fs::read_to_string(&stderr_path).unwrap();
-    Ended { code, stderr }
+    let stdout = std::fs::read_to_string(&stdout_path).unwrap();
+    Ended { code, stdout, stderr }
   }
 }
 

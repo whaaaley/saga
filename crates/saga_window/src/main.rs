@@ -2055,6 +2055,10 @@ fn opened_tab(sagas: &[PathBuf], projects: &[PathBuf], launching: &tabs::Launchi
 
 fn main() {
   let args: Vec<String> = env::args().skip(1).collect();
+  if matches!(args.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), ["--version"] | ["-v"]) {
+    println!("saga-window {}", saga_format::version::build_version(option_env!("SAGA_VERSION")));
+    return;
+  }
   let launch = match tabs::launch(&args) {
     Ok(launch) => launch,
     Err(refused) => {

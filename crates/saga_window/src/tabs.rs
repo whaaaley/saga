@@ -9,7 +9,7 @@ use crate::{parse, sign_off, socket, version, watch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub(crate) const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...] | saga-window --preview <saga>";
+pub(crate) const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...] | saga-window --preview <saga> | saga-window --version";
 
 pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
   if args.is_empty() {
@@ -64,6 +64,9 @@ fn row(written: &str) -> Option<Row> {
 
 pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
   let usage = || String::from(USAGE);
+  if args.iter().any(|word| word == "--version" || word == "-v") {
+    return Err(usage());
+  }
   let (mut tab, mut show, mut all, mut rest, mut preview) = (None, None, false, Vec::new(), None);
   let mut words = args.iter();
   while let Some(word) = words.next() {
@@ -1268,6 +1271,13 @@ mod tests {
     let announced = launching.waiting();
 
     assert_eq!((unplaced, placed, drawn, announced), (false, true, true, false));
+  }
+
+  #[test]
+  fn a_version_flag_beside_any_other_word_is_refused_even_where_a_value_goes() {
+    for args in ["--preview --version", "--preview -v", "--tab --version", "-C -v", "--tab work --show --version", ". --version", "-v -v"] {
+      assert_eq!(launch(&words(args)).err(), Some(String::from(USAGE)), "{}", args);
+    }
   }
 
   #[test]

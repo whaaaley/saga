@@ -103,7 +103,7 @@ mod state {
   pub(crate) mod store;
 }
 
-const USAGE: &str = "usage: saga init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] [--session <id>] <saga> | current [--saga <name>] | current --session <id> | claim --session <id> <name> | go [--saga <name>] | go --session <id> | retry [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | verify-run | issues | window [<project>...]";
+const USAGE: &str = "usage: saga --version | init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] [--session <id>] <saga> | current [--saga <name>] | current --session <id> | claim --session <id> <name> | go [--saga <name>] | go --session <id> | retry [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | verify-run | issues | window [<project>...]";
 
 type Outcome = anyhow::Result<i32>;
 
@@ -112,6 +112,10 @@ type Pressed = Result<i32, Failure>;
 fn main() {
   let args: Vec<String> = std::env::args().skip(1).collect();
   let words: Vec<&str> = args.iter().map(|arg| arg.as_str()).collect();
+  if matches!(words.as_slice(), ["--version"] | ["-v"]) {
+    println!("saga {}", saga_format::version::build_version(option_env!("SAGA_VERSION")));
+    return;
+  }
 
   let is_window = matches!(words.as_slice(), ["window", ..]);
   let is_lint = matches!(words.as_slice(), ["lint", ..] | ["show", ..]);
