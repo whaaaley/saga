@@ -328,6 +328,11 @@ pub(crate) fn tab_name(project: &Path) -> String {
   real.file_name().map_or_else(|| real.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
+pub(crate) fn named(project: &Path, name: &str, separator: &str) -> String {
+  let folder = tab_name(project);
+  if folder == name { folder } else { format!("{}{}{}", folder, separator, name) }
+}
+
 pub(crate) fn stepped(tabs: &SagaTabs, step: isize) -> SagaTabs {
   let mut next = tabs.clone();
   let count = tabs.tabs.len() as isize;

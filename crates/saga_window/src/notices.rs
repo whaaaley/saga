@@ -235,7 +235,7 @@ pub(crate) fn activity_toasts(before: &Notices, polls: &[ProjectPoll], shown: Op
       if shown == Some(&key.tab) {
         continue;
       }
-      let named = format!("{}: {}", tabs::tab_name(&key.tab.project), key.tab.saga);
+      let named = tabs::named(&key.tab.project, &key.tab.saga, ": ");
       let toast = |kind, title: &str, body: String| Toast {
         kind,
         title: String::from(title),
@@ -663,7 +663,7 @@ mod tests {
 
     assert_eq!(kinds(&toasts), vec![ToastKind::Waiting]);
     assert_eq!(toasts[0].title, "Step waiting for you");
-    assert_eq!(toasts[0].body, "demo: demo");
+    assert_eq!(toasts[0].body, "demo");
   }
 
   #[test]
@@ -674,7 +674,16 @@ mod tests {
 
     assert_eq!(kinds(&toasts), vec![ToastKind::ChapterDone]);
     assert_eq!(toasts[0].title, "Chapter done");
-    assert_eq!(toasts[0].body, "demo: demo: chapter 3 build");
+    assert_eq!(toasts[0].body, "demo: chapter 3 build");
+  }
+
+  #[test]
+  fn a_chapter_done_toast_names_the_project_and_a_saga_named_otherwise() {
+    let was = before("plan", 1, seen(Lifecycle::InProgress, 0, 1, "1 plan"));
+
+    let toasts = activity_toasts(&was, &poll("plan", 1, seen(Lifecycle::InProgress, 0, 3, "3 build")), None);
+
+    assert_eq!(toasts[0].body, "demo: plan: chapter 3 build");
   }
 
   #[test]
@@ -684,7 +693,7 @@ mod tests {
     let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::Complete, 0, 3, "3 commit")), None);
 
     assert_eq!(kinds(&toasts), vec![ToastKind::SagaComplete]);
-    assert_eq!(toasts[0].body, "demo: demo");
+    assert_eq!(toasts[0].body, "demo");
   }
 
   #[test]

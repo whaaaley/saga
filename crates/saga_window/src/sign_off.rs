@@ -392,7 +392,7 @@ pub(crate) enum DialogTarget {
 }
 
 pub(crate) fn source(project: &std::path::Path, name: &str) -> String {
-  format!("{} / {}", crate::tabs::tab_name(project), name)
+  crate::tabs::named(project, name, " / ")
 }
 
 pub(crate) fn dialog_source(target: &DialogTarget, tab: Option<&crate::tabs::SagaTab>, filed: Option<&Filed>) -> Option<String> {
@@ -548,7 +548,7 @@ mod tests {
   #[test]
   fn a_dialog_names_its_source_by_project_folder_and_saga_or_tool() {
     assert_eq!(source(std::path::Path::new("/w/tooling/saga"), "work"), "saga / work");
-    assert_eq!(source(std::path::Path::new("/w/tooling/canon"), "canon"), "canon / canon");
+    assert_eq!(source(std::path::Path::new("/w/tooling/canon"), "canon"), "canon");
   }
 
   #[test]
@@ -583,7 +583,13 @@ mod tests {
     let unnamed = Filed { saga: String::new(), ..filed.clone() };
 
     assert_eq!(dialog_source(&request, None, Some(&filed)), Some(String::from("saga / plan")));
-    assert_eq!(dialog_source(&request, None, Some(&unnamed)), Some(String::from("saga / saga")));
+    assert_eq!(dialog_source(&request, None, Some(&unnamed)), Some(String::from("saga")));
+    let own = DialogTarget::Request {
+      project: PathBuf::from("/w/tooling/plan"),
+      tool: String::from("saga"),
+      id: String::from("r-3"),
+    };
+    assert_eq!(dialog_source(&own, None, Some(&filed)), Some(String::from("plan")));
   }
   use crate::fixtures::{CHANGED_PREVIEW, HELD_CURRENT, NOTHING_CHANGED};
   use crate::{fixtures, parse, socket};
