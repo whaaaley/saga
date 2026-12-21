@@ -184,6 +184,10 @@ pub(crate) struct SagaTabs {
   pub(crate) shown: usize,
 }
 
+pub(crate) fn known(tabs: &SagaTabs) -> Vec<SagaTab> {
+  tabs.tabs.iter().chain(&tabs.closed).cloned().collect()
+}
+
 pub(crate) fn reconciled(tabs: &SagaTabs, found: Vec<(PathBuf, Vec<Listed>)>) -> SagaTabs {
   let mut listed_tabs = Vec::new();
   let mut polled = Vec::new();

@@ -305,6 +305,13 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) 
   others
 }
 
+pub(crate) type AskedRequest = (PathBuf, String, String);
+
+pub(crate) fn asked_requests(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) -> std::collections::HashSet<AskedRequest> {
+  let asked = |row: StripRow| row.requests.into_iter().map(move |request| (row.project.clone(), request.tool, request.id));
+  strip_rows(requests, known).into_iter().flat_map(asked).collect()
+}
+
 fn started(project: &Path, saga: &str) -> bool {
   project.join(".saga/state").join(format!("{}.toml", saga)).exists()
 }
@@ -430,6 +437,7 @@ mod tests {
   use crate::fixtures;
   use crate::version::SAGA_VERSION;
   use saga_format::stream::Line as _;
+  use std::collections::HashSet;
 
   fn refused(stderr: &str) -> crate::parse::Run {
     let (stdout, stderr) = (String::new(), String::from(stderr));
@@ -711,6 +719,47 @@ mod tests {
       id: String::from(id),
       ..filed(tool, kind, "")
     }
+  }
+
+  #[test]
+  fn a_saga_sign_off_of_a_shown_tab_is_asked_on_its_row_alone_while_another_tool_s_request_is_asked_as_a_request() {
+    let of = |tool: &str, kind: &str, id: &str| Filed {
+      id: String::from(id),
+      ..filed(tool, kind, "plan")
+    };
+    let requests = vec![(
+      PathBuf::from("/a"),
+      vec![of("saga", "sign-off", "s1"), of("saga", "begin", "b1"), of("saga", "accept", "a1"), of("saga", "drop", "d1"), of("other", "changed", "o1")],
+    )];
+
+    let asked = asked_requests(&requests, &[tab("/a", "plan")]);
+
+    assert_eq!(asked, HashSet::from([(PathBuf::from("/a"), String::from("other"), String::from("o1"))]));
+  }
+
+  #[test]
+  fn a_request_is_asked_as_a_request_exactly_when_the_strip_shows_it() {
+    let requests = vec![(
+      PathBuf::from("/a"),
+      vec![numbered("saga", "sign-off", "s1"), numbered("saga", "restore", "r1"), numbered("other", "changed", "o1"), numbered("other", "changed", "o2")],
+    )];
+
+    let asked = asked_requests(&requests, &[]);
+    let shown: HashSet<AskedRequest> = strip_rows(&requests, &[])
+      .iter()
+      .flat_map(|row| row.requests.iter().map(|request| (row.project.clone(), request.tool.clone(), request.id.clone())))
+      .collect();
+
+    assert_eq!((shown.contains(&(PathBuf::from("/a"), String::from("saga"), String::from("r1"))), asked), (true, shown));
+  }
+
+  #[test]
+  fn a_saga_sign_off_sharing_its_id_with_another_tool_s_request_is_still_asked_on_its_row_alone() {
+    let requests = vec![(PathBuf::from("/a"), vec![numbered("saga", "sign-off", "x1")]), (PathBuf::from("/b"), vec![numbered("other", "changed", "x1")])];
+
+    let asked = asked_requests(&requests, &[tab("/a", "")]);
+
+    assert_eq!(asked, HashSet::from([(PathBuf::from("/b"), String::from("other"), String::from("x1"))]));
   }
 
   #[test]

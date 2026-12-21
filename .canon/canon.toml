@@ -188,9 +188,9 @@ hits = ["fn close_dialogs(&mut self, cx: &mut Context<Self>) {\n  if sign_off::d
 misses = ["fn close_dialogs(&mut self, cx: &mut Context<Self>) {\n  if true {\n    self.record_dismissal(cx);\n  }\n}\n"]
 
 [patterns.requests-open-as-dialogs-too]
-regex = 'fn waiting_now[\s\S]*?for \(project, filed\) in &self\.others[\s\S]*?DialogTarget::Request \{[\s\S]*?now\.push\(Waited \{[\s\S]*?target,'
-hits = ["fn waiting_now(&self) -> Vec<Waited> {\n  for (project, filed) in &self.others {\n    let target = DialogTarget::Request { project, filed };\n    now.push(Waited {\n      target,\n"]
-misses = ["fn waiting_now(&self) -> Vec<Waited> {\n  for filed in &self.mine {\n    let target = DialogTarget::Request { project, filed };\n    now.push(Waited {\n      target,\n"]
+regex = 'fn request_waits[\s\S]*?for \(project, filed\) in others[\s\S]*?DialogTarget::Request \{[\s\S]*?now\.push\(Waited \{[\s\S]*?target,'
+hits = ["fn request_waits(others: &[(PathBuf, Vec<Filed>)]) -> Vec<Waited> {\n  for (project, filed) in others {\n    let target = DialogTarget::Request { project, filed };\n    now.push(Waited {\n      target,\n"]
+misses = ["fn request_waits(mine: &[Filed]) -> Vec<Waited> {\n  for filed in mine {\n    let target = DialogTarget::Request { project, filed };\n    now.push(Waited {\n      target,\n"]
 
 [patterns.requests-open-as-dialogs-too-2]
 regex = 'fn open_new_sign_off[\s\S]*?self\.open_dialog\(opened\.target\.clone\(\), cx\)'
@@ -1560,16 +1560,17 @@ Decided by Dustin on 2026-12-08.
 
 [[rule]]
 title = "Requests open as dialogs too"
-paths = ["crates/saga_window/src/main.rs"]
+paths = ["crates/saga_window/src/main.rs", "crates/saga_window/src/sign_off.rs"]
 claims = [
   { op = "matches", pattern = "requests-open-as-dialogs-too" },
   { op = "matches", pattern = "requests-open-as-dialogs-too-2" },
   { op = "contains", value = "sign_off::newly_waiting(self.waited.as_ref(), &self.waiting_now())" },
+  { op = "contains", value = "sign_off::request_waits(&others, &self.tabs, &pending)" },
   { op = "matches", pattern = "dialog-first-inline-after-esc" },
 ]
 why = """
 A tool's request in the strip opens the sign-off dialog by itself as a new sign-off does, and stays in the strip after Esc.
-Since the move to canon it is checked in crates/saga_window/src/main.rs: matches `fn waiting_now[\\s\\S]*?for \\(project, filed\\) in &self\\.others[\\s\\S]*?DialogTarget::Request \\{[\\s\\S]*?now\\.push\\(Waited \\{[\\s\\S]*?target,`; matches `fn open_new_sign_off[\\s\\S]*?self\\.open_dialog\\(opened\\.target\\.clone\\(\\), cx\\)`; contains `sign_off::newly_waiting(self.waited.as_ref(), &self.waiting_now())`; matches `fn close_dialogs[\\s\\S]*?sign_off::dismissal\\(open\\.as_ref\\(\\)\\)[\\s\\S]*?self\\.record_dismissal\\(cx\\)`.
+Since the move to canon it is checked in crates/saga_window/src/main.rs and crates/saga_window/src/sign_off.rs: `fn request_waits` builds a `DialogTarget::Request` wait for each request the strip shows, `fn waiting_now` adds them with `sign_off::request_waits(&others, &self.tabs, &pending)`, and `fn open_new_sign_off` opens the newly waiting target with `self.open_dialog(opened.target.clone(), cx)`.
 Decided by Dustin on 2026-12-09.
 """
 

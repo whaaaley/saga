@@ -1261,8 +1261,7 @@ impl SagaWindow {
   fn shown_strip(&self) -> Vec<StripRow> {
     let mut requests: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(folder, filed)| (folder.clone(), filed.clone())).collect();
     requests.sort_by(|a, b| a.0.cmp(&b.0));
-    let known: Vec<SagaTab> = self.tabs.tabs.iter().chain(&self.tabs.closed).cloned().collect();
-    socket::strip_rows(&requests, &known)
+    socket::strip_rows(&requests, &tabs::known(&self.tabs))
   }
 
   fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2011,36 +2010,10 @@ impl SagaWindow {
       {
         now.push(sign_off::header_waited(tab, run, sign_off));
       }
-      let mut waited = |target: DialogTarget, sign_off: &SignOff| {
-        now.push(Waited {
-          tab: Some(tab.clone()),
-          run,
-          target,
-          waiting: Some(sign_off.waiting.clone()),
-          request: String::new(),
-        })
-      };
-      for (number, sign_off) in state.rows.iter().filter(|(_, sign_off)| !pressed_by_window(sign_off)) {
-        waited(DialogTarget::Row(*number), sign_off);
-      }
+      now.extend(sign_off::row_waits(tab, run, &state.rows, &pressed_by_window));
     }
-    for (project, filed) in &self.others {
-      for request in filed.iter().filter(|request| !pending.contains(&request.id)) {
-        let target = DialogTarget::Request {
-          project: project.clone(),
-          tool: request.tool.clone(),
-          id: request.id.clone(),
-        };
-        let identity = format!("{}\t{}\t{}\t{}", project.display(), request.tool, request.kind, request.title);
-        now.push(Waited {
-          tab: None,
-          run: 0,
-          target,
-          waiting: None,
-          request: identity,
-        });
-      }
-    }
+    let others: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(project, filed)| (project.clone(), filed.clone())).collect();
+    now.extend(sign_off::request_waits(&others, &self.tabs, &pending));
     now
   }
 
