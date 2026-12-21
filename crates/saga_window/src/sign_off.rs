@@ -371,6 +371,16 @@ pub(crate) fn waiting_lines(waiting: &Waiting, saga: &str) -> Vec<String> {
   }
 }
 
+pub(crate) fn dialog_lines(sign_off: &SignOff, saga: &str, view: Option<&View>) -> Vec<String> {
+  let mut lines = waiting_lines(&sign_off.waiting, saga);
+  let (Waiting::Held { number, goal } | Waiting::Failed { number, goal }) = &sign_off.waiting else { return lines };
+  let Some(View::Saga { current: Some(current), .. }) = view else { return lines };
+  let opening = format!("{}. {} (", number, goal);
+  let reason = current.held.iter().find_map(|line| line.strip_prefix(&opening)?.strip_suffix(')'));
+  lines.extend(reason.filter(|reason| *reason != "by user").map(String::from));
+  lines
+}
+
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
     Waiting::Changed(_) => String::from("CHANGED STEPS"),
@@ -1730,6 +1740,19 @@ mod tests {
 
     let targets: Vec<DialogTarget> = waits.into_iter().map(|waited| waited.target).collect();
     assert_eq!(targets, vec![DialogTarget::Row(5)]);
+  }
+
+  #[test]
+  fn the_dialog_of_a_review_held_by_its_failing_fix_names_the_fix_and_why_it_was_held() {
+    let status = "Gated\n  held    1. Review it\n  locked  2. Write the last file\n";
+    let current = "Gated: held\nheld: 1. Review it (fix 1, Reproduce it: repro.txt is not a file)\nnext: tell the user these steps wait on them, then stop\n";
+    let marks = "gated 1 agent_review\ngated 2 file_exists\n";
+    let view = crate::parse::view(fixtures::exited(3, status), fixtures::exited(0, current), fixtures::exited(3, marks));
+    let rows = row_sign_offs(&view, &fixtures::exited(0, NOTHING_CHANGED), &fixtures::key);
+
+    let lines = dialog_lines(&rows[0].1, "gated", Some(&view));
+
+    assert_eq!(lines, vec![String::from("Review it"), String::from("fix 1, Reproduce it: repro.txt is not a file")]);
   }
 
   #[test]

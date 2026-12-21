@@ -127,7 +127,11 @@ fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Res
     Settled::Hold => {
       let failures = state.failures() + 1;
       let events = vec![failed_event, format!("Step {} held: {}", number, chapter.goal)];
-      (held(saga, progress::keep_findings(state), &why, failures), format!("held step {}: {}", number, why), events, 0, 0)
+      let resume = state.fixing().and(state.active.clone()).map(|active| Active { failures: 0, failed: None, ..active });
+      let reason = resume.as_ref().and_then(|active| active.fixing).map_or(why.clone(), |fix| fix_reason(chapter, fix, &why));
+      let mut aside = held(saga, progress::keep_findings(state), &reason, failures);
+      aside.held.iter_mut().last().into_iter().for_each(|newest| newest.resume = resume.clone());
+      (aside, format!("held step {}: {}", number, reason), events, 0, 0)
     }
     Settled::Fail | Settled::EnterFixes => {
       let failures = state.failures() + 1;
@@ -242,7 +246,19 @@ pub(crate) fn with_attempts(state: State, attempts: usize) -> State {
 pub(crate) fn renamed(state: &State, renamed: &dyn Fn(String) -> String, restamp_attempt: &dyn Fn(Attempt) -> Attempt) -> State {
   State {
     passed: state.passed.iter().cloned().map(|entry| Passed { id: renamed(entry.id.clone()), ..entry }).collect(),
-    held: state.held.iter().cloned().map(|chapter| Held { id: renamed(chapter.id.clone()), ..chapter }).collect(),
+    held: state
+      .held
+      .iter()
+      .cloned()
+      .map(|chapter| Held {
+        id: renamed(chapter.id.clone()),
+        resume: chapter.resume.clone().map(|active| Active {
+          entry: renamed(active.entry.clone()),
+          ..active
+        }),
+        ..chapter
+      })
+      .collect(),
     rounds: state
       .rounds
       .iter()
@@ -307,9 +323,10 @@ pub(crate) fn route_press(saga: &Saga, held: &Held, answer: Answer) -> Result<Pr
   match answer {
     Answer::Escalate(_) => Err("a held step takes approve or reject"),
     Answer::SendBack if chapter.by_user => Err("a held user step takes approve or reject"),
+    Answer::SendBack if held.resume.is_some() => Err("a review held by its failing fix takes accept or reject"),
     Answer::Reject(_) | Answer::SendBack if command && !chapter.by_user => Ok(Press::SendBack),
     Answer::SendBack => Ok(Press::SendBack),
-    Answer::Approve if command => Ok(Press::Retry),
+    Answer::Approve if command || held.resume.is_some() => Ok(Press::Retry),
     Answer::Approve => Ok(Press::Pass),
     Answer::Reject(reason) => Ok(Press::Reject(reason)),
   }
@@ -321,14 +338,50 @@ pub(crate) fn rejected_hold(state: State, place: usize, reason: &str) -> State {
   kept
 }
 
+fn fix_reason(chapter: &crate::format::saga::Chapter, fix: usize, why: &str) -> String {
+  let goal = chapter.steps.get(fix).map(|step| step.goal.as_str()).unwrap_or_default();
+  format!("fix {}, {}: {}", fix + 1, goal, why)
+}
+
+fn resumed(saga: &Saga, state: State, place: usize, resume: Active) -> Moved {
+  let held = state.held[place].clone();
+  let chapter = &saga.chapter[progress::held_index(saga, &held)];
+  let fix = resume.fixing.unwrap_or_default();
+  let next = (fix + 1 < chapter.steps.len()).then_some(fix + 1);
+  let round = resume.rejected;
+  let kept = state.kept.iter().filter(|kept| !(kept.id == held.id && kept.inner == held.inner && kept.round == round)).cloned().collect();
+  let rounds = state.rounds.iter().filter(|rounds| !(rounds.id == held.id && rounds.inner == held.inner)).cloned().collect();
+  let passed = state.passed.iter().filter(|record| record.id != held.id).cloned().collect();
+  let event = format!("Step {} fix {} passed on the user's Accept", progress::held_index(saga, &held) + 1, fix + 1);
+  let active = Active { fixing: next, ..resume };
+  let paused = state.paused.iter().filter(|paused| paused.entry != held.id).cloned().collect();
+  let reopened = State {
+    held: progress::without(&state.held, place),
+    passed,
+    kept,
+    rounds,
+    paused,
+    active: Some(active),
+    ..state
+  };
+  (reopened, format!("passed fix {}", fix + 1), vec![event], 0, 0)
+}
+
 fn retried(saga: &Saga, state: State, entry: &str, inner: usize, answer: Answer) -> anyhow::Result<(Moved, Option<usize>)> {
   let Some(place) = state.held.iter().position(|held| held.id == entry && held.inner == inner) else {
     return Err(anyhow::Error::msg("the held step this retry checks is no longer held"));
   };
-  match answer {
-    Answer::Approve => Ok((passed_held(saga, state, place), None)),
-    Answer::Reject(why) | Answer::Escalate(why) => Ok(((rejected_hold(state, place, &why), format!("not yet: {}", why), Vec::new(), 1, 1), Some(place))),
-    Answer::SendBack => Err(anyhow::Error::msg("a check gate takes approve or reject")),
+  let resume = state.held[place].resume.clone();
+  match (answer, resume) {
+    (Answer::Approve, Some(resume)) => Ok((resumed(saga, state, place, resume), None)),
+    (Answer::Approve, None) => Ok((passed_held(saga, state, place), None)),
+    (Answer::Reject(why) | Answer::Escalate(why), Some(resume)) => {
+      let chapter = &saga.chapter[progress::held_index(saga, &state.held[place])];
+      let reason = fix_reason(chapter, resume.fixing.unwrap_or_default(), &why);
+      Ok(((rejected_hold(state, place, &reason), format!("not yet: {}", reason), Vec::new(), 1, 1), Some(place)))
+    }
+    (Answer::Reject(why) | Answer::Escalate(why), None) => Ok(((rejected_hold(state, place, &why), format!("not yet: {}", why), Vec::new(), 1, 1), Some(place))),
+    (Answer::SendBack, _) => Err(anyhow::Error::msg("a check gate takes approve or reject")),
   }
 }
 

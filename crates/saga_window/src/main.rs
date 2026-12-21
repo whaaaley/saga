@@ -340,7 +340,7 @@ impl SagaWindow {
       }
       _ => {
         let (tab, sign_off) = self.dialog_sign_off(target)?;
-        let lines = sign_off::waiting_lines(&sign_off.waiting, &tab.saga);
+        let lines = sign_off::dialog_lines(&sign_off, &tab.saga, self.states.get(&tab).and_then(|state| state.view.as_ref()));
         Some((sign_off::sign_off_title(&sign_off.waiting), lines, sign_off::button_labels(&sign_off.waiting), sign_off.reject.is_some()))
       }
     }

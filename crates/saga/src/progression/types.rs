@@ -155,6 +155,8 @@ pub(crate) struct Held {
   pub(crate) work: String,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) failed: usize,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) resume: Option<Active>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]

@@ -4259,6 +4259,153 @@ check = { gate = "file_exists", path = "last.txt" }
     String::from(text.lines().find(|line| line.starts_with("  ") && !line.starts_with("    ") && line.contains(&wanted)).unwrap_or(""))
   }
 
+  mod held_fix {
+    use super::*;
+
+    fn held_on_its_first_fix(project: &Project) {
+      start_gated(project);
+      reject(project, "1. the name is wrong");
+      for _ in 0..HOLD_AFTER * 2 {
+        if status_line(project, 1).starts_with("  held ") {
+          return;
+        }
+        project.advance(&[]);
+      }
+      panic!("{}", project.saga(&["status"]).text);
+    }
+
+    #[test]
+    fn accepting_a_review_held_by_its_failing_fix_reruns_that_fix_and_goes_on_to_the_next_rather_than_passing_the_review() {
+      let project = Project::new();
+      held_on_its_first_fix(&project);
+      project.write("repro.txt", "");
+
+      let run = project.decide(&project.held_request(), "accept");
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(status_line(&project, 1).starts_with("  active "), "{}", project.saga(&["status"]).text);
+      assert!(project.saga(&["current"]).text.contains("step 1 of 2, fix 2 of 2\n"), "{}", project.saga(&["current"]).text);
+    }
+
+    #[test]
+    fn accepting_a_review_held_by_its_failing_fix_whose_check_still_fails_keeps_the_hold() {
+      let project = Project::new();
+      held_on_its_first_fix(&project);
+
+      let before = (project.held_request(), project.saga(&["status"]).text);
+
+      let run = project.decide(&before.0, "accept");
+
+      let fresh = project.held_request();
+      assert_eq!(run.code, 1, "{}", run.text);
+      assert_ne!(fresh.id, before.0.id);
+      assert_eq!(project.saga(&["status"]).text, before.1);
+      project.write("repro.txt", "");
+      assert_eq!(project.decide(&fresh, "accept").code, 0);
+      assert!(project.saga(&["current"]).text.contains("step 1 of 2, fix 2 of 2\n"), "{}", project.saga(&["current"]).text);
+    }
+
+    #[test]
+    fn sending_back_a_review_held_by_its_failing_fix_is_refused_and_keeps_the_hold_and_its_request() {
+      let project = Project::new();
+      held_on_its_first_fix(&project);
+      let request = project.held_request();
+
+      let run = project.decide(&request, "send-back");
+
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(status_line(&project, 1).starts_with("  held "), "{}", project.saga(&["status"]).text);
+      assert_eq!(project.held_request().id, request.id);
+    }
+
+    #[test]
+    fn accepting_a_held_fix_after_saga_add_stamps_the_entry_ids_reopens_the_renamed_review() {
+      let project = Project::new();
+      held_on_its_first_fix(&project);
+      let added = project.saga(&["add", "--saga", "gated", "--after", "2", "{ goal = \"Write more\", check = { gate = \"file_exists\", path = \"more.txt\" } }"]);
+      assert_eq!(added.code, 0, "{}", added.text);
+      project.write("repro.txt", "");
+
+      let run = project.decide(&project.held_request(), "accept");
+
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(project.saga(&["current"]).text.contains("step 1 of 3, fix 2 of 2\n"), "{}", project.saga(&["current"]).text);
+    }
+
+    #[test]
+    fn a_held_fix_reopened_inside_a_longer_entry_leaves_no_paused_copy_of_the_step_after_it() {
+      let project = Project::new();
+      project.write("chapters/steps.toml", STEPS);
+      project.write(
+        "chapters/pair.toml",
+        "version = 1\nname = \"Pair\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\non_dirty = \"steps\"\n\n[[step]]\ngoal = \"Write the last file\"\ncheck = { gate = \"file_exists\", path = \"last.txt\" }\n",
+      );
+      project.write("sagas/paired.toml", "version = 1\nname = \"Paired\"\n\n[[step]]\nsaga = \"pair\"\n");
+      assert_eq!(project.saga(&["start", "paired"]).code, 0);
+      reject(&project, "1. the name is wrong");
+      for _ in 0..HOLD_AFTER * 2 {
+        if status_line(&project, 1).starts_with("  held ") {
+          break;
+        }
+        project.advance(&[]);
+      }
+      project.write("repro.txt", "");
+      project.decide(&project.held_request(), "accept");
+
+      let state = project.read(".saga/state/paired.toml");
+
+      assert!(!state.contains("[[paused]]"), "{}", state);
+      assert!(status_line(&project, 1).starts_with("  active "), "{}", project.saga(&["status"]).text);
+    }
+
+    #[test]
+    fn rejecting_a_review_held_by_its_failing_fix_keeps_the_fix_in_its_reason_and_records_the_rejection() {
+      let project = Project::new();
+      held_on_its_first_fix(&project);
+
+      let run = project.decide(&project.held_request(), "reject");
+
+      let history = project.read(".saga/history/gated.log");
+      assert_eq!(run.code, 0, "{}", run.text);
+      assert!(
+        project.saga(&["current"]).text.contains("held: 1. Review it (fix 1, Reproduce it: repro.txt is not a file)\n"),
+        "{}",
+        project.saga(&["current"]).text
+      );
+      assert!(history.contains("Sign-off rejected on step 1"), "{}", history);
+    }
+
+    #[test]
+    fn a_review_held_by_its_failing_fix_names_that_fix_in_its_hold() {
+      let project = Project::new();
+      held_on_its_first_fix(&project);
+
+      let run = project.saga(&["current"]);
+
+      assert!(run.text.contains("held: 1. Review it (fix 1, Reproduce it: repro.txt is not a file)\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_review_whose_rerun_fix_passes_reviews_again_once_its_last_fix_passes_and_its_finding_is_resolved() {
+      let project = Project::new();
+      held_on_its_first_fix(&project);
+      project.write("repro.txt", "");
+      project.decide(&project.held_request(), "accept");
+      project.write("fixed.txt", "");
+      project.advance(&[]);
+      let unreviewed = status_line(&project, 1);
+      project.write(".answer", "approve");
+
+      let run = project.saga(&["resolve", "1"]);
+
+      let history = project.read(".saga/history/gated.log");
+      assert!(unreviewed.starts_with("  active "), "{}", unreviewed);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(status_line(&project, 1).starts_with("  passed "), "{}", project.saga(&["status"]).text);
+      assert!(history.contains("Run ended on step 1: reviewer approved"), "{}", history);
+    }
+  }
+
   mod validation {
     use super::*;
 
@@ -4575,7 +4722,7 @@ check = { gate = "file_exists", path = "last.txt" }
       let run = project.saga(&["current"]);
 
       assert!(run.text.starts_with("Gated: held\nheld: 1. Review it ("), "{}", run.text);
-      assert!(!run.text.contains("fix"), "{}", run.text);
+      assert!(!run.text.contains(", fix "), "{}", run.text);
     }
 
     #[test]
@@ -4590,7 +4737,7 @@ check = { gate = "file_exists", path = "last.txt" }
       let run = project.saga(&["current"]);
 
       assert!(run.text.starts_with("Gated: held\nheld: 1. Review it"), "{}", run.text);
-      assert!(!run.text.contains("fix"), "{}", run.text);
+      assert!(!run.text.contains(", fix "), "{}", run.text);
     }
 
     #[test]

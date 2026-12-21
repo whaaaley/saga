@@ -217,16 +217,18 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
       (reopened, format!("sent back step {}", index + 1), vec![event], 0, false)
     }
     Press::Retry => {
+      let fixing = held.resume.as_ref().and_then(|resume| resume.fixing);
       let target = Target {
         entry: held.id.clone(),
         inner: held.inner,
-        fixing: None,
+        fixing,
         work: held.work.clone(),
         whole: pin::entry_whole(&saga, &held.id),
       };
       let mut consumed = state;
       consumed.held[place].key = String::new();
-      let check = saga.chapter[index].check.clone();
+      let chapter = &saga.chapter[index];
+      let check = fixing.and_then(|fix| chapter.steps.get(fix)).map_or(chapter.check.clone(), |step| step.check.clone());
       let (id, launched, _, held) = issue(name, &saga, consumed, Gate::Retry, target, &check, Some(hash))?;
       held.into_iter().for_each(|line| message::print(&Message::Said(Said::Held(line))));
       return Ok(Unlocked::Retry {
@@ -242,7 +244,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
       (passed, outcome, events, code, keyless)
     }
     Press::Reject(reason) => {
-      let mut kept = machine::rejected_hold(state, place, &reason);
+      let mut kept = if held.resume.is_some() { state } else { machine::rejected_hold(state, place, &reason) };
       let published = keys::publish_key(name, &saga, &mut kept.held[place]);
       let event = format!("Sign-off rejected on step {}: {}", index + 1, reason);
       (kept, format!("rejected step {}: {}", index + 1, reason), vec![event], if published { 0 } else { 2 }, !published)
