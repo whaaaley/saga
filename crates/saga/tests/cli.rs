@@ -15874,6 +15874,35 @@ mod the_press_stream {
     assert!(run.text.contains(", which failed: no key\n"), "{}", run.text);
   }
 
+  fn read_to_the_end(project: &Project, deadline: std::time::Instant) {
+    let cursor = stream(project).with_file_name("waits").join("s1.cursor");
+    let end = fs::metadata(stream(project)).unwrap().len().to_string();
+    while !fs::read_to_string(&cursor).is_ok_and(|at| at.trim() == end) {
+      assert!(std::time::Instant::now() < deadline, "the wait never read the press stream to its end");
+      std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+  }
+
+  #[test]
+  fn a_failed_press_read_on_an_earlier_wake_is_named_when_the_sign_off_wakes_the_wait() {
+    let project = Project::new();
+    let (sign_off, child) = held_with_wait(&project);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\taccept\tfailed: no key");
+    read_to_the_end(&project, deadline);
+    press(&project, "skipped");
+    read_to_the_end(&project, deadline);
+    project.decide(&sign_off, "accept");
+    let run = finished(child);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    let woke = run.text.rsplit_once("waiting for the user\n").map_or(run.text.as_str(), |(_, after)| after);
+    let pressed = woke.find(", which failed: no key\n");
+    let stopped = woke.find("Plan: stopped at step 2 of 2\n");
+    assert!(pressed.is_some() && pressed < stopped, "{}", run.text);
+  }
+
   #[test]
   fn a_rejected_sign_off_wakes_the_wait_with_the_press_and_the_held_saga() {
     let project = Project::new();

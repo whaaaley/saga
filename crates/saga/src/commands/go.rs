@@ -334,7 +334,6 @@ pub(crate) fn go_session(session: &str) -> Outcome {
       return Ok(2);
     }
     drop(deciding);
-    presses.take();
     let Some(left) = deadline.checked_duration_since(Instant::now()) else { return Ok(0) };
     message::print(&Message::Sleeping);
     use std::io::Write;
