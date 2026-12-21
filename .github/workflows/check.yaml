@@ -27,6 +27,37 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+
+      # Each commit a pull request or push brings must be one Conventional Commits line, as the commit-msg hook asks of each commit made here.
+      # A push that opens a branch has no earlier commit, so it brings the commits no other branch on GitHub holds; a manual run brings none.
+      - name: Commit messages
+        if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          GOBIN="$RUNNER_TEMP" go install github.com/whaaaley/motto@v0.1.3
+          if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ]; then
+            commits=$(git rev-list "$BASE..$HEAD_SHA")
+          else
+            commits=$(git rev-list "$HEAD_SHA" --not --exclude="origin/$GITHUB_REF_NAME" --exclude=origin/HEAD --remotes=origin)
+          fi
+          for commit in $commits; do
+            git log -1 --format=%B "$commit" > "$RUNNER_TEMP/message"
+            "$RUNNER_TEMP/motto" --file "$RUNNER_TEMP/message"
+          done
+
+      # The repository's own GitHub page holds its description, website, topics and badges, read with the job's token.
+      - name: GitHub page
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/check github
+
       - name: Set up Rust
         run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
 

@@ -1,10 +1,10 @@
 [files]
 [files.".github/workflows/check.yaml"]
 
-[[files.".github/workflows/check.yaml".3580731adc48]]
-why = "saga is Rust and its window crate needs Wayland, X11 and fontconfig headers"
+[[files.".github/workflows/check.yaml".63f916f26c3c]]
+why = "saga has no go.mod; the only Go it runs is motto and cadence, each by its pinned version"
 verdict = "project"
-behavior = "aligning would set up Go and skip the headers the workspace needs"
+behavior = "aligning would read a go.mod saga does not have"
 
 [[files.".github/workflows/check.yaml".8d10c93cf956]]
 why = "saga has no chart or Go coverage step, and saga-window builds on Linux only, so its lint and tests run in one Linux job"
@@ -15,6 +15,11 @@ behavior = "aligning would run checks and platforms saga does not have"
 why = "saga's tests run through scripts/check test"
 verdict = "project"
 behavior = "aligning would run go test on a Rust workspace"
+
+[[files.".github/workflows/check.yaml".e14cec8ed582]]
+why = "saga is Rust, set up with rustup, rustfmt and clippy, and its window crate builds gpui against Wayland, X11 and fontconfig headers"
+verdict = "project"
+behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
 [files.".github/workflows/release.yaml"]
 
 [[files.".github/workflows/release.yaml".1961c06a04b8]]
@@ -56,9 +61,167 @@ behavior = "aligning would upload Go binaries saga does not build"
 why = "saga runs on ubuntu alone, where bash is the default shell"
 verdict = "project"
 behavior = "no behavior change; canon needs bash on windows"
+[files.".gitignore"]
+
+[[files.".gitignore".c6a60e0f4fed]]
+why = "saga is Rust and builds into /target, with no go.work, proposals, prototypes, poc or node_modules"
+verdict = "project"
+behavior = "aligning would ignore Go and prototype folders saga never has and stop ignoring its build output"
+[files."docs/agent-interface.md"]
+
+[[files."docs/agent-interface.md".file]]
+why = "saga's agent interface shows the exact text saga prints to agents, which the Go tools have no counterpart for"
+verdict = "project"
+behavior = "aligning would drop the output contract saga's renderer is tested against"
+[files."docs/architecture.md"]
+
+[[files."docs/architecture.md".file]]
+why = "saga's two crates, the CLI and the window, need a map of how they fit"
+verdict = "project"
+behavior = "aligning would drop the map of saga's crates"
+[files."docs/benchmarks.md"]
+
+[[files."docs/benchmarks.md".file]]
+why = "saga has no benchmark suite to report"
+verdict = "project"
+behavior = "aligning would publish benchmarks saga has not measured"
+[files."docs/performance.md"]
+
+[[files."docs/performance.md".file]]
+why = "saga has no performance write-up yet; a later chapter weighs writing one as the Go tools do"
+verdict = "project"
+behavior = "aligning would add a document with nothing measured behind it"
+[files."docs/reference.md"]
+
+[[files."docs/reference.md".file]]
+why = "saga's README is its whole contract, which agents read through CLAUDE.md, so it keeps no separate reference"
+verdict = "project"
+behavior = "aligning would move saga's contract out of the README agents read"
+notes = "splitting the README into a short one and docs/reference.md is a chapter of the work saga for the user to decide"
+[files."docs/setup.md"]
+
+[[files."docs/setup.md".file]]
+why = "saga's setup lists the via targets and reviewer scripts a saga config runs"
+verdict = "project"
+behavior = "aligning would drop the reviewer setup saga needs"
+[files."scripts/bench-compare.sh"]
+
+[[files."scripts/bench-compare.sh".file]]
+why = "the script benchmarks canon against alint and ast-grep, tools saga does not compete with"
+verdict = "project"
+behavior = "aligning would compare saga against tools of another kind"
+[files."scripts/check"]
+
+[[files."scripts/check".07385445b31d]]
+why = "the usage names the checks saga has: cov, decisions and github, with no chart, coverage or structure"
+verdict = "project"
+behavior = "the usage would name checks saga does not have"
+
+[[files."scripts/check".13dfb74b5269]]
+why = "saga runs the installed canon for its decisions and has no benchmark results chart to check"
+verdict = "project"
+behavior = "aligning would check a results chart saga does not have"
+
+[[files."scripts/check".197845998f24]]
+why = "saga's chapters run scripts/check cov, which holds every changed src line to a test under cargo llvm-cov, in place of a Go library held at 100%"
+verdict = "project"
+behavior = "aligning would drop the changed-line coverage every saga chapter runs"
+
+[[files."scripts/check".34072b759e2f]]
+why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
+verdict = "project"
+behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+
+[[files."scripts/check".626ee867c77a]]
+why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace"
+verdict = "project"
+behavior = "aligning would run Go tooling against a Rust workspace"
+
+[[files."scripts/check".80d861719ada]]
+why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
+verdict = "project"
+behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+
+[[files."scripts/check".8d131a04fe4a]]
+why = "saga is Rust: cargo fmt and clippy check it in place of gofmt, go vet and exhaustive"
+verdict = "project"
+behavior = "aligning would run Go tooling against a Rust workspace"
+
+[[files."scripts/check".90082b91b239]]
+why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
+verdict = "project"
+behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+
+[[files."scripts/check".950c91bf50db]]
+why = "each tool's scripts/check names the tool it checks"
+verdict = "project"
+behavior = "the header would name another tool"
+
+[[files."scripts/check".96d32c03afc6]]
+why = "Go's pinned bounds-check counts have no Rust counterpart, and saga has no _hot files"
+verdict = "project"
+behavior = "aligning would run Go tooling against a Rust workspace"
+
+[[files."scripts/check".a63b68b23eaa]]
+why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
+verdict = "project"
+behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+
+[[files."scripts/check".b361a96e7e45]]
+why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
+verdict = "project"
+behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+[files."scripts/ci/build-archive.sh"]
+
+[[files."scripts/ci/build-archive.sh".file]]
+why = "saga ships one Linux archive of saga and saga-window, built by this script in the release workflow"
+verdict = "project"
+behavior = "aligning would drop the archive the release uploads"
+[files."scripts/dev/align-icons.py"]
+
+[[files."scripts/dev/align-icons.py".file]]
+why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
+verdict = "project"
+behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/dev/capture"]
+
+[[files."scripts/dev/capture".file]]
+why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
+verdict = "project"
+behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/dev/preview"]
+
+[[files."scripts/dev/preview".file]]
+why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
+verdict = "project"
+behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/dev/preview-screens"]
+
+[[files."scripts/dev/preview-screens".file]]
+why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
+verdict = "project"
+behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/dev/preview-stress"]
+
+[[files."scripts/dev/preview-stress".file]]
+why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
+verdict = "project"
+behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/dev/sounds"]
+
+[[files."scripts/dev/sounds".file]]
+why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
+verdict = "project"
+behavior = "aligning would drop a tool the window's work uses"
 [files."scripts/loc.sh"]
 
 [[files."scripts/loc.sh".89e4068eb451]]
 why = "line 3 names each repo's own code and comparisons, the one line meant to differ"
 verdict = "project"
 behavior = "aligning would count Go files in a Rust repo"
+[files."scripts/screens"]
+
+[[files."scripts/screens".file]]
+why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
+verdict = "project"
+behavior = "aligning would drop a tool the window's work uses"
