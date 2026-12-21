@@ -9659,6 +9659,22 @@ mod gates {
     }
 
     #[test]
+    fn a_round_held_by_an_escalation_keeps_its_heading_with_its_reviewers() {
+      let project = started("reviewed", REVIEWED);
+      project.write("reply.txt", "{\"verdict\": \"escalate\", \"id\": \"{id}\", \"reason\": \"needs a product call\"}\n");
+      replying(&project);
+
+      project.advance(&[]);
+
+      let status = project.saga(&["status", "--saga", "reviewed"]).text;
+      assert!(status.contains("  held    1. Review it\n    round 1 / reply\n"), "{}", status);
+      project.decide(&project.held_request(), "accept");
+      let passed = project.saga(&["status", "--saga", "reviewed"]).text;
+      assert!(passed.contains("  passed  1. Review it\n    round 1 / reply\n"), "{}", passed);
+      assert_eq!(passed.matches("round 1").count(), 1, "{}", passed);
+    }
+
+    #[test]
     fn a_reviewer_printing_no_verdict_is_asked_once_more_and_its_resent_verdict_applies() {
       let project = started("reviewed", REVIEWED);
       let script = "if [ -e brief.txt ]; then cat > followup.txt; id=$(sed -n 's/^unlock id: //p' followup.txt); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; else cat > brief.txt; echo thinking; fi\n";

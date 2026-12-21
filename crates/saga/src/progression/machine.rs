@@ -150,7 +150,7 @@ fn reviewed(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Re
   let line = format!("held step {}: {}", number, text);
   Ok(match next::settle(true, verdict, state.failures(), cap, None, chapter.steps.len()) {
     Settled::Pass | Settled::NextFix(_) => passed(saga, state),
-    Settled::Hold if verdict == Verdict::Escalate => (held(saga, progress::keep_findings(state), &text, 0), line, vec![held_event], 0, 0),
+    Settled::Hold if verdict == Verdict::Escalate => (held(saga, progress::keep_last_round(progress::keep_findings(state)), &text, 0), line, vec![held_event], 0, 0),
     Settled::Hold => {
       let mut kept = progress::keep_findings(state);
       let round = Kept {

@@ -75,7 +75,7 @@ pub(crate) fn with_issued(mut state: State, reviewers: Vec<String>) -> State {
   state
 }
 
-pub(crate) fn keep_approval(state: State) -> State {
+pub(crate) fn keep_last_round(state: State) -> State {
   let Some(active) = state.active.as_ref().filter(|active| !active.issued.is_empty()) else {
     return state;
   };

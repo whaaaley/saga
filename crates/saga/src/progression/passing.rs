@@ -6,7 +6,7 @@ use crate::state::history;
 
 pub(crate) fn pass_active(saga: &Saga, state: State) -> Applied {
   let number = state.at(saga) + 1;
-  let worked = progress::record_rounds(progress::keep_approval(progress::keep_findings(state)));
+  let worked = progress::record_rounds(progress::keep_last_round(progress::keep_findings(state)));
   let index = worked.at(saga);
   let passed = progress::wake(saga, progress::step(saga, worked));
   let events = history::passed_events(saga, index, &passed);
