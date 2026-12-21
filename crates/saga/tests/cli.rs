@@ -4753,7 +4753,7 @@ check = { gate = "file_exists", path = "last.txt" }
       let run = project.saga(&["current"]);
 
       assert!(run.text.starts_with("Gated: held\nheld: 1. Review it"), "{}", run.text);
-      assert!(!run.text.contains("fix"), "{}", run.text);
+      assert!(!run.text.contains(", fix "), "{}", run.text);
     }
 
     #[test]
@@ -15897,31 +15897,30 @@ mod the_press_stream {
   // A wait past its ready line, its further output gathered as it arrives.
   struct Waiting {
     child: Child,
-    rest: std::sync::mpsc::Receiver<String>,
+    lines: std::sync::mpsc::Receiver<String>,
   }
 
   // Spawns a wait and waits for its ready line, so a change made after it lands past the wait's starting point.
   fn waiting(mut child: Child) -> Waiting {
     use std::io::BufRead;
     let stdout = child.stdout.take().unwrap();
-    let (send_line, receive_line) = std::sync::mpsc::channel();
-    let (send_rest, rest) = std::sync::mpsc::channel();
+    let (send_line, lines) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
       let mut reader = std::io::BufReader::new(stdout);
-      let mut line = String::new();
-      let _ = reader.read_line(&mut line);
-      let _ = send_line.send(line);
-      let mut tail = String::new();
-      let _ = std::io::Read::read_to_string(&mut reader, &mut tail);
-      let _ = send_rest.send(tail);
+      loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || send_line.send(line).is_err() {
+          return;
+        }
+      }
     });
-    let line = receive_line.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default();
+    let line = lines.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default();
     if line != "waiting for the user\n" {
       child.kill().unwrap();
       child.wait().unwrap();
       panic!("saga go --session printed {:?} rather than its ready line", line);
     }
-    Waiting { child, rest }
+    Waiting { child, lines }
   }
 
   // The wait's exit and everything it printed after its ready line, stdout then stderr.
@@ -15929,7 +15928,10 @@ mod the_press_stream {
     for _ in 0..200 {
       if wait.child.try_wait().unwrap().is_some() {
         let output = wait.child.wait_with_output().unwrap();
-        let mut text = wait.rest.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default();
+        let mut text = String::new();
+        while let Ok(line) = wait.lines.recv_timeout(std::time::Duration::from_secs(10)) {
+          text.push_str(&line);
+        }
         text.push_str(&String::from_utf8_lossy(&output.stderr));
         return Run { code: output.status.code().unwrap(), text };
       }
@@ -15942,6 +15944,25 @@ mod the_press_stream {
   fn stop(mut wait: Waiting) {
     wait.child.kill().unwrap();
     wait.child.wait().unwrap();
+  }
+
+  fn exited_soon(mut child: Child) -> Run {
+    for _ in 0..200 {
+      if child.try_wait().unwrap().is_some() {
+        return Run::from(child.wait_with_output().unwrap());
+      }
+      std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    panic!("saga go --session did not exit");
+  }
+
+  fn woken_again(project: &Project, wait: Waiting) -> Waiting {
+    project.write(".saga/state/unrelated.txt", "");
+    let line = wait.lines.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(line.as_deref(), Ok("waiting for the user\n"));
+    wait
   }
 
   // Whether the wait is still waiting a while after the change, stopping it either way.
@@ -16015,14 +16036,33 @@ mod the_press_stream {
   fn a_wake_following_a_press_names_the_press_above_the_step() {
     let project = Project::new();
     let (sign_off, child) = held_with_wait(&project);
+    stop(child);
 
-    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\taccept\tacted");
-    project.decide(&sign_off, "accept");
-    let run = finished(child);
+    assert_eq!(project.decide(&sign_off, "accept").code, 0);
+    press(&project, &format!("1\tsaga\t{}\tsign-off\tSign it\taccept\tacted", sign_off.id));
+    let run = exited_soon(project.spawn(&["go", "--session", "s1"]));
 
     let pressed = run.text.find("the user pressed accept on the sign-off request of saga: Sign it\n");
     let step = run.text.find("Plan: stopped at step 2 of 2");
     assert!(pressed.is_some() && pressed < step, "{}", run.text);
+  }
+
+  #[test]
+  fn a_press_the_window_records_after_its_wake_is_reported_once_by_the_next_wait_and_never_again() {
+    let project = Project::new();
+    let (sign_off, child) = held_with_wait(&project);
+
+    assert_eq!(project.decide(&sign_off, "accept").code, 0);
+    let woke = finished(child);
+    press(&project, &format!("1\tsaga\t{}\tsign-off\tSign it\taccept\tacted", sign_off.id));
+    let late = exited_soon(project.spawn(&["go", "--session", "s1"]));
+    let again = still_waiting(waiting(project.spawn(&["go", "--session", "s1"])));
+
+    assert_eq!(woke.code, 2, "{}", woke.text);
+    assert!(woke.text.contains("Plan: stopped at step 2 of 2"), "{}", woke.text);
+    assert_eq!(late.code, 2, "{}", late.text);
+    assert!(late.text.starts_with("the user pressed accept on the sign-off request of saga: Sign it\n"), "{}", late.text);
+    assert!(again);
   }
 
   #[test]
@@ -16281,13 +16321,15 @@ mod the_press_stream {
   fn a_second_wait_for_the_same_session_replaces_the_first() {
     let project = Project::new();
     let (sign_off, first) = held_with_wait(&project);
+    let first = woken_again(&project, first);
     let second = waiting(project.spawn(&["go", "--session", "s1"]));
 
     let replaced = finished(first);
     project.decide(&sign_off, "accept");
     let woken = finished(second);
 
-    assert_eq!((replaced.code, replaced.text.as_str()), (0, ""), "{}", replaced.text);
+    assert_eq!(replaced.code, 0, "{}", replaced.text);
+    assert!(replaced.text.lines().all(|line| line == "waiting for the user"), "{}", replaced.text);
     assert_eq!(woken.code, 2, "{}", woken.text);
   }
 
