@@ -167,7 +167,7 @@ fn parsed(path: &Path, shown: &Path) -> Result<Option<Table>, Failure> {
   toml::from_str::<Table>(&text).map(Some).map_err(|error| refused(shown, error.message().trim().to_string()))
 }
 
-const MACHINE_ONLY: [&str; 2] = ["sound_command", "subpixel_text"];
+const MACHINE_ONLY: [&str; 3] = ["sound_command", "subpixel_text", "shortcuts_on_start"];
 
 fn sound_elsewhere(shown: &Path, window: &Option<Table>) -> Result<(), Failure> {
   if let Some(key) = MACHINE_ONLY.iter().find(|key| window.as_ref().is_some_and(|window| window.contains_key(**key))) {
@@ -178,8 +178,10 @@ fn sound_elsewhere(shown: &Path, window: &Option<Table>) -> Result<(), Failure> 
 }
 
 fn machine_settings_taken(shown: &Path, window: &mut Table) -> Result<(), Failure> {
-  if window.get("subpixel_text").is_some_and(|value| !value.is_boolean()) {
-    return Err(refused(shown, String::from("saga-window.subpixel_text takes true or false")));
+  for key in ["subpixel_text", "shortcuts_on_start"] {
+    if window.get(key).is_some_and(|value| !value.is_boolean()) {
+      return Err(refused(shown, format!("saga-window.{} takes true or false", key)));
+    }
   }
   for key in MACHINE_ONLY {
     window.remove(key);

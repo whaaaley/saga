@@ -18150,6 +18150,53 @@ mod config_search {
   }
 
   #[test]
+  fn a_global_shortcuts_on_start_is_accepted_and_is_no_feature_flag() {
+    let project = Project::new();
+    global(&project, "[saga-window]\nshortcuts_on_start = false\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.text.lines().count(), 4, "{}", run.text);
+    assert!(!run.text.contains("shortcuts_on_start"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_shortcuts_on_start_that_is_not_true_or_false_exits_2() {
+    let project = Project::new();
+    global(&project, "[saga-window]\nshortcuts_on_start = \"no\"\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("config-home/saga/config.toml"), "{}", run.text);
+    assert!(run.text.contains("saga-window.shortcuts_on_start takes true or false"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_shortcuts_on_start_in_the_project_config_exits_2_naming_the_global_file() {
+    let project = Project::new();
+    project.write(".saga/config.toml", "[saga-window]\nshortcuts_on_start = false\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window.shortcuts_on_start is allowed only in the top-level [saga-window] of"), "{}", run.text);
+    assert!(run.text.contains("config-home/saga/config.toml"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_shortcuts_on_start_in_a_project_table_exits_2() {
+    let project = Project::new();
+    global(&project, "[project.\"/\".saga-window]\nshortcuts_on_start = false\n");
+
+    let run = project.saga(&["status", "--features"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("saga-window.shortcuts_on_start is allowed only in the top-level [saga-window] of"), "{}", run.text);
+  }
+
+  #[test]
   fn a_global_reviewer_runs_its_script_from_the_global_folder() {
     let project = Project::new();
     project.remove(".saga/config.toml");
