@@ -771,7 +771,7 @@ Every command exits 0 on success, 1 from `status` while a saga is in progress, 2
 ### Releases
 
 - The release workflow runs on each push to `main` and on a manual dispatch, and its release job runs only once the checks of `check.yaml` pass, so a run whose checks fail publishes nothing.
-- The release job runs cadence, `go run github.com/whaaaley/cadence@v0.1.4 release`, which tags and publishes the release on the commit the checks ran on, numbered from the Conventional Commits since the newest `vX.Y.Z` tag: before 1.0.0 a `feat` or a breaking change raises the minor version and anything else the patch.
+- The release job runs cadence, `go run github.com/whaaaley/cadence@v0.2.0 release`, which tags and publishes the release on the commit the checks ran on, numbered from the Conventional Commits since the newest `vX.Y.Z` tag: before 1.0.0 a `feat` or a breaking change raises the minor version and anything else the patch.
 - A tag is never moved or reused, and a rerun of a released commit prints the same tag and publishes nothing new, so the release workflow never cancels a run in progress, since a run cut short between the tag and the release would leave a tag with no release.
 - Each commit message is checked by the `commit-msg` hook in `.hooks/`: one Conventional Commits subject line of at most 72 characters, with no `Co-Authored-By`, generated-by or session lines.
 - The release job hands its tag to the archive job, which checks out that tag, builds `saga` and `saga-window`, and uploads `saga-linux-x86_64.tar.gz` to the release, skipping an archive already uploaded and replacing one left half uploaded, so a rerun finishes the release and a binary and its release never name different tags.
