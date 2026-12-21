@@ -197,18 +197,19 @@ pub(crate) fn fix_mark(label: &StepLabel) -> Option<&'static str> {
   }
 }
 
+pub(crate) fn step_color(label: &StepLabel) -> u32 {
+  match label {
+    StepLabel::Done | StepLabel::Active => BLUE,
+    StepLabel::Locked | StepLabel::Stopped | StepLabel::Round | StepLabel::Declined => MUTED,
+    StepLabel::Open => TEXT,
+    StepLabel::Fixed => GREEN,
+    StepLabel::Rejected | StepLabel::Asked | StepLabel::Warned => AMBER,
+    StepLabel::Failed => RED,
+  }
+}
+
 pub fn step_row(step: &Step, inset: f32) -> AnyElement {
-  let color: Hsla = match step.label {
-    StepLabel::Done => rgb(GREEN).into(),
-    StepLabel::Active => rgb(TEXT).into(),
-    StepLabel::Locked | StepLabel::Stopped => rgb(MUTED).into(),
-    StepLabel::Open => rgb(TEXT).into(),
-    StepLabel::Fixed => rgb(GREEN).into(),
-    StepLabel::Round => rgb(MUTED).into(),
-    StepLabel::Declined => rgb(MUTED).into(),
-    StepLabel::Rejected | StepLabel::Asked | StepLabel::Warned => rgb(AMBER).into(),
-    StepLabel::Failed => rgb(RED).into(),
-  };
+  let color: Hsla = rgb(step_color(&step.label)).into();
   let shown = match step.label {
     StepLabel::Rejected => format!("rejected: {}", step.goal),
     StepLabel::Failed => format!("failed {}", step.goal),
@@ -615,6 +616,15 @@ mod tests {
     cx.draw(point(px(0.), px(0.)), size(px(900.), px(2_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
     assert_eq!(*drawn.borrow(), 5);
+  }
+
+  #[test]
+  fn a_fix_draws_in_blue_done_or_running_while_a_resolved_finding_stays_green() {
+    assert_eq!(step_color(&StepLabel::Done), BLUE);
+    assert_eq!(step_color(&StepLabel::Active), BLUE);
+    assert_eq!(step_color(&StepLabel::Fixed), GREEN);
+    assert_eq!(step_color(&StepLabel::Open), TEXT);
+    assert_eq!(step_color(&StepLabel::Stopped), MUTED);
   }
 
   #[test]
