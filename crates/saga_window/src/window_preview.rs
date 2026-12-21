@@ -47,6 +47,7 @@ mod components {
   pub mod header;
   pub mod highlight;
   pub mod issues_sidebar;
+  pub mod log_pane;
   pub mod message;
   pub mod pill;
   pub mod raw_text;

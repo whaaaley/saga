@@ -6,15 +6,14 @@ use crate::components::diff_block;
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::highlight;
-use crate::components::scroll::Scroll;
+use crate::components::log_pane::LogPane;
 use crate::components::scroll_fade::scroll_fade;
 use crate::components::section_heading;
 use crate::components::shine;
 use crate::list_rows;
-use crate::list_rows::Estimate;
 use crate::parse;
 use crate::style::{AMBER, BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, FontFeatures, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Styled, div, px, rgb};
+use gpui::{AnyElement, FontFeatures, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, div, px, rgb};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
@@ -386,6 +385,20 @@ impl Stack {
     (above + range.start..above + range.end, count)
   }
 
+  fn starts(&self) -> Vec<usize> {
+    let lengths = self.parts.iter().map(|part| part.entries.len());
+    lengths.scan(0, |start, len| Some(std::mem::replace(start, *start + len))).collect()
+  }
+
+  fn place_in(&self, index: usize, now: &Stack) -> usize {
+    let (was, is) = (self.starts(), now.starts());
+    let Some(place) = was.iter().rposition(|start| *start <= index) else { return 0 };
+    let offset = index - was[place];
+    let found = now.parts.iter().position(|part| Arc::ptr_eq(part, &self.parts[place]));
+    let last = (place + 1 == self.parts.len()).then(|| now.parts.len().checked_sub(1)).flatten();
+    found.or(last).map_or(0, |at| is[at] + offset)
+  }
+
   #[cfg(test)]
   fn entries(&self) -> Vec<Entry> {
     let placed = self.parts.iter().enumerate();
@@ -418,8 +431,6 @@ pub(crate) fn draw_at(entry: &Entry, index: usize, scroll: &gpui::ScrollHandle) 
   text.line_height(px(MONO_SIZE * LINE_RATIO)).text_color(rgb(TEXT)).child(drawn).into_any_element()
 }
 
-const OVERDRAW: f32 = 400.;
-
 const RESULT_HEIGHT: f32 = 32.;
 
 const ENTRY_ESTIMATE: f32 = MONO_SIZE * LINE_RATIO;
@@ -432,10 +443,7 @@ pub(crate) fn kept_diff_scrolls<'a, 'b>(old: impl Fn(usize) -> Option<&'a Entry>
 }
 
 pub(crate) struct SidebarLog {
-  state: ListState,
-  pub(crate) scroll: Scroll,
-  following: bool,
-  estimate: Estimate,
+  pub(crate) pane: LogPane,
   pub(crate) entries: Rc<Stack>,
   diff_scrolls: Rc<std::cell::RefCell<std::collections::HashMap<usize, gpui::ScrollHandle>>>,
   live_run: Option<(usize, u64)>,
@@ -443,26 +451,16 @@ pub(crate) struct SidebarLog {
 
 impl SidebarLog {
   pub(crate) fn new() -> SidebarLog {
-    let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
     SidebarLog {
-      scroll: Scroll::over_list(state.clone(), rgb(LINE)),
-      state,
-      following: true,
-      estimate: Estimate::new(ENTRY_ESTIMATE),
+      pane: LogPane::new(ENTRY_ESTIMATE),
       entries: Rc::default(),
       diff_scrolls: Rc::default(),
       live_run: None,
     }
   }
 
-  fn settle(&mut self) {
-    let lands_at_foot = self.scroll.overflow() - self.scroll.landing() < 1.;
-    let turned = self.scroll.take_turned();
-    self.following = lands_at_foot || (self.following && !turned);
-  }
-
   pub(crate) fn sync(&mut self, past: &[&Prepared], live: Option<&Prepared>) {
-    self.settle();
+    self.pane.settle();
     let live_run = live.map(|run| (run.run.step, run.run.started));
     if live_run != self.live_run {
       self.diff_scrolls.borrow_mut().clear();
@@ -470,45 +468,44 @@ impl SidebarLog {
     }
     let entries = Stack::new(past, live);
     if entries.same(&self.entries) {
-      return self.estimate.keep(&self.state, false);
+      return self.pane.unchanged();
     }
     let (range, count) = self.entries.changed(&entries);
     if range.is_empty() && count == 0 {
       self.entries = Rc::new(entries);
-      return self.estimate.keep(&self.state, false);
+      return self.pane.unchanged();
     }
-    let top = (self.following && self.entries.len() > 0).then(|| {
-      self.scroll.hold(self.scroll.scrolled().min(self.scroll.overflow()) - 0.5);
-      self.state.logical_scroll_top()
+    let top = (self.pane.following && self.entries.len() > 0).then(|| {
+      self.pane.scroll.hold(self.pane.scroll.scrolled().min(self.pane.scroll.overflow()) - 0.5);
+      self.pane.state.logical_scroll_top()
     });
     kept_diff_scrolls(|index| self.entries.get(index), |index| entries.get(index), &mut self.diff_scrolls.borrow_mut());
-    self.state.splice(range, count);
-    if let Some(top) = top {
-      self.state.scroll_to(top);
+    match top {
+      Some(_) => self.pane.splice_keeping(range, count, top),
+      None => self.pane.splice(range, count, |at| self.entries.place_in(at, &entries)),
     }
-    self.estimate.keep(&self.state, true);
     self.entries = Rc::new(entries);
   }
 
   pub(crate) fn follow(&mut self, window: &mut gpui::Window) {
-    self.settle();
-    if !self.following {
+    self.pane.settle();
+    if !self.pane.following {
       return;
     }
-    self.scroll.follow(self.latest(), window);
+    self.pane.scroll.follow(self.latest(), window);
   }
 
   pub(crate) fn at_latest(&self) -> bool {
-    let followed = self.following && !self.scroll.turned();
-    followed || self.scroll.overflow() - self.scroll.scrolled() < 1.
+    let followed = self.pane.following && !self.pane.scroll.turned();
+    followed || self.pane.scroll.overflow() - self.pane.scroll.scrolled() < 1.
   }
 
   pub(crate) fn latest(&self) -> f32 {
-    self.scroll.overflow()
+    self.pane.scroll.overflow()
   }
 
   pub(crate) fn glide_to_latest(&self, window: &mut gpui::Window) {
-    self.scroll.glide(self.latest(), window);
+    self.pane.scroll.glide(self.latest(), window);
   }
 
   pub(crate) fn drawn_entries(&self) -> impl Fn(usize, &Entry) -> AnyElement + 'static {
@@ -522,8 +519,10 @@ impl SidebarLog {
 
 pub(crate) fn log_list(log: &SidebarLog, fade: f32, draw: impl Fn(usize, &Entry) -> AnyElement + 'static) -> AnyElement {
   let entries = log.entries.clone();
-  let shown = gpui::list(log.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| entries.draw(index, &draw));
-  scroll_fade(log.scroll.list_area(shown.size_full()).size_full(), log.scroll.scrolled(), rgb(PANEL), fade).size_full().into_any_element()
+  let shown = gpui::list(log.pane.state.clone(), move |index, _: &mut gpui::Window, _: &mut gpui::App| entries.draw(index, &draw));
+  scroll_fade(log.pane.scroll.list_area(shown.size_full()).size_full(), log.pane.scroll.scrolled(), rgb(PANEL), fade)
+    .size_full()
+    .into_any_element()
 }
 
 pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&str) -> f32) -> AnyElement {
@@ -836,7 +835,7 @@ mod tests {
     let again = live(&numbered(5));
     log.sync(&[], Some(&again));
 
-    assert_eq!((log.state.item_count(), log.entries.entries()), (again.entries.entries.len(), again.entries.entries.clone()));
+    assert_eq!((log.pane.state.item_count(), log.entries.entries()), (again.entries.entries.len(), again.entries.entries.clone()));
     assert!(Arc::ptr_eq(&log.entries.parts[0], &again.entries));
   }
 
@@ -928,12 +927,12 @@ mod tests {
 
     log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
     draw_following(cx, &log);
-    let first_frame = log.borrow().scroll.scrolled();
-    let last_old = log.borrow().scroll.item(202).map(|bounds| f32::from(bounds.bottom()));
-    let foot = f32::from(log.borrow().scroll.view().bottom());
+    let first_frame = log.borrow().pane.scroll.scrolled();
+    let last_old = log.borrow().pane.scroll.item(202).map(|bounds| f32::from(bounds.bottom()));
+    let foot = f32::from(log.borrow().pane.scroll.view().bottom());
     draw_following(cx, &log);
 
-    let scroll = log.borrow().scroll.clone();
+    let scroll = log.borrow().pane.scroll.clone();
     assert!(last_old.is_some_and(|bottom| (bottom - foot).abs() < 1.), "the last old line sat at {:?}, the foot at {}", last_old, foot);
     assert!((scroll.scrolled() - first_frame).abs() < 1., "the second frame moved from {} to {}", first_frame, scroll.scrolled());
     assert!(scroll.overflow() - scroll.landing() < 1., "glides to {} of {}", scroll.landing(), scroll.overflow());
@@ -957,7 +956,7 @@ mod tests {
       draw_following(cx, &log);
     }
 
-    let scroll = log.borrow().scroll.clone();
+    let scroll = log.borrow().pane.scroll.clone();
     assert!(scroll.overflow() - scroll.landing() < 1., "lands on {} of {}", scroll.landing(), scroll.overflow());
   }
 
@@ -968,7 +967,7 @@ mod tests {
     log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_log(cx, &log);
     let at_foot = log.borrow().at_latest();
-    log.borrow().scroll.jump(360.);
+    log.borrow().pane.scroll.jump(360.);
     draw_log(cx, &log);
 
     assert_eq!((at_foot, log.borrow().at_latest()), (true, false));
@@ -986,7 +985,7 @@ mod tests {
       log.borrow_mut().sync(&[], Some(&live(&numbered(count))));
       draw_following(cx, &log);
       draw_following(cx, &log);
-      let behind = log.borrow().latest() - log.borrow().scroll.scrolled() >= 1.;
+      let behind = log.borrow().latest() - log.borrow().pane.scroll.scrolled() >= 1.;
       seen.push((behind, log.borrow().at_latest()));
     }
 
@@ -999,13 +998,13 @@ mod tests {
     let log = Rc::new(RefCell::new(SidebarLog::new()));
     log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_following(cx, &log);
-    log.borrow().scroll.jump(360.);
+    log.borrow().pane.scroll.jump(360.);
 
     log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
     draw_following(cx, &log);
 
     let log = log.borrow();
-    assert_eq!((log.at_latest(), log.latest() - log.scroll.landing() >= 1.), (false, true));
+    assert_eq!((log.at_latest(), log.latest() - log.pane.scroll.landing() >= 1.), (false, true));
   }
 
   #[gpui::test]
@@ -1014,7 +1013,7 @@ mod tests {
     let log = Rc::new(RefCell::new(SidebarLog::new()));
     log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_following(cx, &log);
-    log.borrow().scroll.jump(360.);
+    log.borrow().pane.scroll.jump(360.);
     draw_following(cx, &log);
     cx.update(|window, _| log.borrow().glide_to_latest(window));
     draw_following(cx, &log);
@@ -1023,7 +1022,7 @@ mod tests {
     draw_following(cx, &log);
 
     let log = log.borrow();
-    assert_eq!((log.at_latest(), log.latest() - log.scroll.landing() < 1.), (true, true));
+    assert_eq!((log.at_latest(), log.latest() - log.pane.scroll.landing() < 1.), (true, true));
   }
 
   #[gpui::test]
@@ -1032,13 +1031,13 @@ mod tests {
     let log = Rc::new(RefCell::new(SidebarLog::new()));
     log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_log(cx, &log);
-    log.borrow().scroll.jump(360.);
+    log.borrow().pane.scroll.jump(360.);
     draw_log(cx, &log);
 
     cx.update(|window, _| log.borrow().glide_to_latest(window));
 
     let log = log.borrow();
-    assert_eq!((log.at_latest(), log.scroll.landing()), (false, log.latest()));
+    assert_eq!((log.at_latest(), log.pane.scroll.landing()), (false, log.latest()));
   }
 
   #[gpui::test]
@@ -1047,11 +1046,11 @@ mod tests {
     let log = Rc::new(RefCell::new(SidebarLog::new()));
     log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_log(cx, &log);
-    log.borrow().scroll.jump(360.);
+    log.borrow().pane.scroll.jump(360.);
     draw_log(cx, &log);
 
     let latest = log.borrow().latest();
-    log.borrow().scroll.jump(latest);
+    log.borrow().pane.scroll.jump(latest);
     draw_log(cx, &log);
     let returned = log.borrow().at_latest();
     log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
@@ -1059,7 +1058,7 @@ mod tests {
       draw_following(cx, &log);
     }
 
-    let scroll = log.borrow().scroll.clone();
+    let scroll = log.borrow().pane.scroll.clone();
     assert_eq!((returned, scroll.overflow() - scroll.landing() < 1.), (true, true));
   }
 
@@ -1069,14 +1068,34 @@ mod tests {
     let log = Rc::new(RefCell::new(SidebarLog::new()));
     log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
     draw_log(cx, &log);
-    log.borrow().scroll.jump(360.);
+    log.borrow().pane.scroll.jump(360.);
     draw_log(cx, &log);
-    let held = log.borrow().state.logical_scroll_top().item_ix;
+    let held = log.borrow().pane.state.logical_scroll_top().item_ix;
 
     log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
     draw_log(cx, &log);
 
-    assert_eq!(log.borrow().state.logical_scroll_top().item_ix, held);
+    assert_eq!(log.borrow().pane.state.logical_scroll_top().item_ix, held);
+  }
+
+  #[gpui::test]
+  fn a_log_scrolled_up_holds_its_line_as_an_earlier_run_arrives_above_while_lines_arrive_below(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let log = Rc::new(RefCell::new(SidebarLog::new()));
+    log.borrow_mut().sync(&[], Some(&live(&numbered(200))));
+    draw_log(cx, &log);
+    log.borrow().pane.scroll.jump(360.);
+    draw_log(cx, &log);
+    let held = log.borrow().pane.state.logical_scroll_top().item_ix;
+    let entry = log.borrow().entries.get(held).cloned();
+    let earlier = live(&numbered(40));
+
+    log.borrow_mut().sync(&[&earlier], Some(&live(&numbered(260))));
+    draw_log(cx, &log);
+
+    let top = log.borrow().pane.state.logical_scroll_top().item_ix;
+    assert_eq!(top, held + earlier.entries.entries.len());
+    assert_eq!(log.borrow().entries.get(top).cloned(), entry);
   }
 
   #[test]
@@ -1165,14 +1184,14 @@ mod tests {
     redraw(cx);
     let first_after = row(cx, diffs[0]).map(|bounds| f32::from(bounds.left()));
     let second_after = row(cx, diffs[1]).map(|bounds| f32::from(bounds.left()));
-    let sidebar_before = log.borrow().scroll.scrolled();
+    let sidebar_before = log.borrow().pane.scroll.scrolled();
     cx.simulate_event(gpui::ScrollEvent {
       position: over,
       delta: gpui::ScrollDelta::Pixels(point(px(0.), px(120.))),
       ..Default::default()
     });
     redraw(cx);
-    let sidebar_after = log.borrow().scroll.scrolled();
+    let sidebar_after = log.borrow().pane.scroll.scrolled();
 
     let first_moved = first.map(|bounds| f32::from(bounds.left())).zip(first_after).is_some_and(|(was, now)| now < was);
     let second_kept = second.zip(second_after).is_some_and(|(was, now)| was == now);

@@ -370,7 +370,7 @@ fn raw_saga_view() -> State {
   let saga = samples::saga(1, samples::RUNNING, samples::RUNNING_CURRENT);
   let (pane, run) = (RefCell::new(RawPane::new()), raw_run(samples::REVIEW_LOG));
   state("Raw on", COLUMN, Some(760.), move |_, _| {
-    let raw = raw_view::raw_view(samples::RUNNING_CURRENT, run.as_ref(), &mut pane.borrow_mut());
+    let raw = raw_view::raw_view(samples::RUNNING_CURRENT, &[], run.as_ref(), &mut pane.borrow_mut());
     let view = saga_view::saga_view(saga_header(&saga, false, None, None), None, raw, div(), None);
     div()
       .size_full()
@@ -515,14 +515,16 @@ fn stacked(shown: AnyElement) -> AnyElement {
 }
 
 fn raw_views() -> Vec<State> {
-  let shown = |name, said: &'static str, output: &'static str| {
+  let shown = |name, said: &'static str, past: &'static [&'static str], output: &'static str| {
     let (pane, run) = (RefCell::new(RawPane::new()), raw_run(output));
-    state(name, COLUMN, Some(480.), move |_, _| stacked(raw_view::raw_view(said, run.as_ref(), &mut pane.borrow_mut())))
+    let past: Vec<Arc<AgentRun>> = past.iter().filter_map(|printed| raw_run(printed)).collect();
+    state(name, COLUMN, Some(480.), move |_, _| stacked(raw_view::raw_view(said, &past, run.as_ref(), &mut pane.borrow_mut())))
   };
   vec![
-    shown("The step and its agent's run", samples::RUNNING_CURRENT, samples::REVIEW_LOG),
-    shown("No run yet", samples::RUNNING_CURRENT, ""),
-    shown("A complete saga", "complete", samples::CHECK_LOG),
+    shown("The step and its agent's run", samples::RUNNING_CURRENT, &[], samples::REVIEW_LOG),
+    shown("Earlier steps above the live run", "complete", &[samples::CHECK_LOG], samples::SHORT_REVIEW_LOG),
+    shown("No run yet", samples::RUNNING_CURRENT, &[], ""),
+    shown("A complete saga", "complete", &[], samples::CHECK_LOG),
   ]
 }
 
@@ -667,8 +669,8 @@ fn run_log(name: &'static str, printed: &'static str, past: Option<&'static str>
     let mut shown = log.borrow_mut();
     shown.sync(&past.iter().collect::<Vec<_>>(), live.as_ref());
     if !at_top.get() {
-      let laid_out = shown.scroll.view().size.height > px(0.);
-      shown.scroll.jump(0.);
+      let laid_out = shown.pane.scroll.view().size.height > px(0.);
+      shown.pane.scroll.jump(0.);
       at_top.set(laid_out);
     } else if !from_top {
       shown.follow(window);
@@ -744,8 +746,8 @@ impl LongLog {
     let live = if self.arriving.more(now) { &self.more } else { &self.fewer };
     let mut log = self.log.borrow_mut();
     log.sync(&self.past.iter().collect::<Vec<_>>(), Some(live));
-    match self.sweep.step(log.scroll.scrolled(), log.scroll.overflow(), now) {
-      Some(to) => log.scroll.jump(to),
+    match self.sweep.step(log.pane.scroll.scrolled(), log.pane.scroll.overflow(), now) {
+      Some(to) => log.pane.scroll.jump(to),
       None => log.follow(window),
     }
     let clicked = self.log.clone();
@@ -782,10 +784,10 @@ impl LongRaw {
 
   fn draw(&self) -> AnyElement {
     let mut pane = self.pane.borrow_mut();
-    if let Some(to) = self.sweep.step(pane.scroll.scrolled(), pane.scroll.overflow(), Instant::now()) {
-      pane.scroll.jump(to);
+    if let Some(to) = self.sweep.step(pane.log.scroll.scrolled(), pane.log.scroll.overflow(), Instant::now()) {
+      pane.log.scroll.jump(to);
     }
-    raw_view::raw_view(samples::RUNNING_CURRENT, self.run.as_ref(), &mut pane)
+    raw_view::raw_view(samples::RUNNING_CURRENT, &[], self.run.as_ref(), &mut pane)
   }
 }
 
@@ -1581,7 +1583,7 @@ mod tests {
     }
 
     let held = held.borrow();
-    let log = &held.1.log.borrow().scroll;
+    let log = &held.1.log.borrow().pane.scroll;
     assert!(held.0.lazy.scroll.scrolled() > 0.);
     assert!(log.scrolled() < log.overflow(), "{} of {}", log.scrolled(), log.overflow());
   }
@@ -1598,7 +1600,7 @@ mod tests {
       Rc::new(RefCell::new(move |_: &mut Window, _: &App| div().size_full().flex().child(shown.0.draw()).child(shown.1.draw()).into_any_element())),
     );
 
-    let (backlog, raw) = (&held.0.pane.borrow().scroll, &held.1.pane.borrow().scroll);
+    let (backlog, raw) = (&held.0.pane.borrow().scroll, &held.1.pane.borrow().log.scroll);
     assert!(backlog.scrolled() > 0.);
     assert!(raw.scrolled() < raw.overflow(), "{} of {}", raw.scrolled(), raw.overflow());
   }

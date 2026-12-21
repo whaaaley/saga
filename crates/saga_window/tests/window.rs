@@ -35,7 +35,7 @@ fn raw_mode_shows_saga_current_then_the_run_output_each_line_as_printed() {
   let current = "Window: step 5 of 9\ngoal: Write it\n\n  indented\n";
   let output = "reviewer step 4: Review it\nrun: started 1 reviewer 1 codex\n";
 
-  let lines = raw_text::raw_lines(current, output);
+  let lines = raw_text::raw_lines(current, &[], output);
 
   let printed = |line: &str| raw_text::RawLine::Printed(String::from(line));
   assert_eq!(

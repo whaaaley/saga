@@ -267,6 +267,15 @@ The header row is covered now. One case from the contract is still missing.
 run: ended 1797741923736 rejected
 ";
 
+pub(super) const SHORT_REVIEW_LOG: &str = "\
+reviewer step 6: Review the export with the reviewer agent
+ended 1797741800736 1797741860736 approved
+run: started 1797741800736 reviewer round 1
+The quoting holds for every value the contract names.
+{\"verdict\":\"approve\",\"id\":\"<id>\"}
+run: ended 1797741860736 approved
+";
+
 pub(super) const BUILD_LOG: &str = "\
 builder step 7: Implement the export until every test passes
 running 1797741740736

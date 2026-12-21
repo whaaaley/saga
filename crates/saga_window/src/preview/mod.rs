@@ -248,7 +248,7 @@ mod tests {
   use gpui::{Modifiers, TestAppContext};
   use std::collections::HashSet;
 
-  const DRAWS_NOTHING_ITSELF: [&str; 4] = ["agent_output", "diff", "highlight", "raw_text"];
+  const DRAWS_NOTHING_ITSELF: [&str; 5] = ["agent_output", "diff", "highlight", "log_pane", "raw_text"];
 
   fn source_files(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
     let entries = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());

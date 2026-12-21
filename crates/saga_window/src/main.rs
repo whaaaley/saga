@@ -75,6 +75,7 @@ mod components {
   pub mod header;
   pub mod highlight;
   pub mod issues_sidebar;
+  pub mod log_pane;
   pub mod message;
   pub mod pill;
   pub mod raw_text;
@@ -1401,7 +1402,16 @@ impl SagaWindow {
     if self.raw {
       let run = self.shown_state().and_then(|shown| shown.agent.as_ref()).map(|agent| &agent.run);
       let said = current.as_ref().map_or("complete", |current| current.printed.as_str());
-      let raw = raw_view::raw_view(said, run, &mut self.raw_pane.borrow_mut());
+      let waiting = current.as_ref().is_some_and(|current| current.waiting);
+      let kept = self
+        .tabs
+        .tabs
+        .get(self.tabs.shown)
+        .filter(|_| !waiting)
+        .map(|tab| self.past_shown(tab, &status.chapters, parse::active_number(&status, complete)))
+        .unwrap_or_default();
+      let past: Vec<std::sync::Arc<agent_output::AgentRun>> = kept.iter().map(|kept| kept.run.clone()).collect();
+      let raw = raw_view::raw_view(said, &past, run, &mut self.raw_pane.borrow_mut());
       let header = header::header(&status, complete, held, reason.is_some(), begins, signing, beside);
       return saga_view::saga_view(header, strip.take(), raw, div(), toasts.take());
     }
