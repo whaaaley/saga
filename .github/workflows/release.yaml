@@ -41,7 +41,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=$(go run github.com/whaaaley/cadence@v0.2.0 release)
+          tag=$(go run github.com/whaaaley/cadence@v0.2.2 release)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
     outputs:
