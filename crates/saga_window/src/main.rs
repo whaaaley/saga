@@ -233,7 +233,7 @@ impl SagaWindow {
 
   fn open_screen(&mut self, number: usize, place: usize, cx: &mut Context<Self>) {
     let listed = self.shown_state().map(|state| state.screens.clone()).unwrap_or_default();
-    self.viewing = listed.into_iter().find(|(held, _)| *held == number).map(|(_, screens)| Viewer::new(screens, place));
+    self.viewing = listed.into_iter().find(|(held, _)| *held == number).map(|(_, screens)| Viewer::new(screens::opened(screens), place));
     cx.notify();
   }
 

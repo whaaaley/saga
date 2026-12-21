@@ -16914,6 +16914,71 @@ mod screens {
     assert_eq!((run.code, run.text), (0, expected));
   }
 
+  const TWO_CHAPTERS: &str = "version = 1\nname = \"Chapters\"\n\n[[step]]\nlabel = \"First\"\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a.txt\" }\n\n[[step]]\nlabel = \"Second\"\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n";
+
+  #[test]
+  fn screens_of_a_step_in_an_ended_chapter_stop_where_the_next_chapter_began() {
+    let project = Project::new();
+    project.write("sagas/chapters.toml", TWO_CHAPTERS);
+    project.saga(&["start", "chapters"]);
+    project.write("a.txt", "a");
+    project.advance(&[]);
+    let status = project.saga(&["status", "--saga", "chapters"]).text;
+    let began: Vec<u64> = status.lines().filter_map(|line| line.strip_prefix("    began ")?.parse().ok()).collect();
+    let at = |ms: u64| std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+    project.write(".saga/screens/first.png", "first");
+    stamp(&project, ".saga/screens/first.png", at(began[0]));
+    project.write(".saga/screens/second.png", "second");
+    stamp(&project, ".saga/screens/second.png", at(began[1]));
+
+    let first = project.saga(&["status", "--saga", "chapters", "--screens", "1"]);
+    let second = project.saga(&["status", "--saga", "chapters", "--screens", "2"]);
+
+    let path = |name: &str| format!("{}\n", project.root.join(".saga/screens").join(name).display());
+    assert_eq!((first.code, first.text), (0, path("first.png")));
+    assert_eq!((second.code, second.text), (0, path("second.png")));
+  }
+
+  const TWO_SIGN_OFFS: &str = "version = 1\nname = \"Signs\"\n\n[[step]]\nlabel = \"Both\"\ngoal = \"Sign one\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\ngoal = \"Sign two\"\ncheck = { gate = \"user_review\" }\n";
+
+  #[test]
+  fn screens_of_a_signed_off_step_stop_where_its_sign_off_passed() {
+    let project = Project::new();
+    project.write("sagas/signs.toml", TWO_SIGN_OFFS);
+    project.saga(&["start", "signs"]);
+    let status = project.saga(&["status", "--saga", "signs"]).text;
+    let began: u64 = status.lines().find_map(|line| line.strip_prefix("    began ")).and_then(|at| at.parse().ok()).unwrap();
+    project.write(".saga/screens/first.png", "first");
+    stamp(&project, ".saga/screens/first.png", std::time::UNIX_EPOCH + std::time::Duration::from_millis(began));
+    assert_eq!(project.decide(&project.request("sign-off", ""), "accept").code, 0);
+    project.write(".saga/screens/second.png", "second");
+    stamp(&project, ".saga/screens/second.png", later());
+
+    let first = project.saga(&["status", "--saga", "signs", "--screens", "1"]);
+    let second = project.saga(&["status", "--saga", "signs", "--screens", "2"]);
+
+    let path = |name: &str| project.root.join(".saga/screens").join(name).display().to_string();
+    assert_eq!((first.code, first.text), (0, format!("{}\n", path("first.png"))));
+    assert_eq!((second.code, second.text), (0, format!("{}\n{}\n", path("first.png"), path("second.png"))));
+  }
+
+  #[test]
+  fn screens_of_a_signed_off_step_keep_their_bound_once_an_add_stamps_the_entry_ids() {
+    let project = Project::new();
+    project.write("sagas/signs.toml", TWO_SIGN_OFFS);
+    project.saga(&["start", "signs"]);
+    assert_eq!(project.decide(&project.request("sign-off", ""), "accept").code, 0);
+    project.write(".saga/screens/after.png", "after");
+    stamp(&project, ".saga/screens/after.png", later());
+
+    let added = project.saga(&["add", "--saga", "signs", "--after", "2", "{ goal = \"Sign three\", check = { gate = \"user_review\" } }"]);
+    let run = project.saga(&["status", "--saga", "signs", "--screens", "1"]);
+
+    assert_eq!(added.code, 0, "{}", added.text);
+    assert!(project.read("sagas/signs.toml").contains("id = \"c1\""));
+    assert_eq!((run.code, run.text), (0, String::new()));
+  }
+
   #[test]
   fn screens_of_a_step_whose_chapter_has_not_begun_prints_nothing() {
     let project = Project::new();

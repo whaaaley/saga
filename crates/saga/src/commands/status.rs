@@ -134,6 +134,11 @@ pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
   };
   let here = std::env::current_dir().and_then(fs::canonicalize).with_context(|| "cannot read the working folder")?;
   let since = std::time::UNIX_EPOCH + std::time::Duration::from_millis(began.at);
+  let opens = |id: &str| saga.entries.iter().any(|entry| entry.id == id && entry.group.is_some());
+  let next = state.began.iter().filter(|other| opens(&other.id)).map(|other| other.at).filter(|at| *at > began.at).min();
+  let inner = number - 1 - saga.entries[at].first;
+  let signed = state.signed.iter().find(|signed| signed.id == saga.entries[at].id && signed.inner == inner).map(|signed| signed.at);
+  let until = signed.into_iter().chain(next).min().map(|at| std::time::UNIX_EPOCH + std::time::Duration::from_millis(at));
   let mut found: Vec<std::path::PathBuf> = [".saga/design", ".saga/screens"]
     .into_iter()
     .filter_map(|folder| fs::read_dir(folder).ok())
@@ -141,7 +146,7 @@ pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
     .filter_map(Result::ok)
     .map(|file| file.path())
     .filter(|path| path.extension().is_some_and(|extension| extension == "png"))
-    .filter(|path| fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.modified().is_ok_and(|written| written >= since)))
+    .filter(|path| fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.modified().is_ok_and(|written| written >= since && until.is_none_or(|until| written < until))))
     .collect();
   found.sort();
   for path in found {

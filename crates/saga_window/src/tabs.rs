@@ -488,17 +488,10 @@ fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, u
       let agent_command = crate::sidebar::agent_command(&saga.name, chosen);
       let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command), false, std::path::Path::new(project)));
       let rows = sign_off::row_sign_offs(&saga_view, &preview, &key);
-      let screens = rows
-        .iter()
-        .filter(|(_, sign_off)| matches!(sign_off.waiting, Waiting::Held { .. }))
-        .map(|(number, _)| {
-          let listed = match parse::run(sagas, project, &crate::screens::screens_command(&saga.name, *number)) {
-            Run::Exited { code: 0, stdout, .. } => crate::screens::read_screens(Ok(&stdout)),
-            _ => Vec::new(),
-          };
-          (*number, crate::screens::decoded(listed))
-        })
-        .collect();
+      let held: Vec<usize> = rows.iter().filter(|(_, sign_off)| matches!(sign_off.waiting, Waiting::Held { .. })).map(|(number, _)| *number).collect();
+      let list = |number: usize| crate::screens::listed(parse::run(sagas, project, &crate::screens::screens_command(&saga.name, number)));
+      let run = format!("{}\0{}\0{}", project.display(), saga.name, saga.run);
+      let screens = crate::screens::step_screens(&run, crate::screens::shown_steps(&saga_view, &held), list);
       let waiting = SignOffs {
         target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()).or_else(|| sign_off::refused_drop(&requests, &saga.name)),
         rows,
@@ -799,6 +792,37 @@ mod tests {
     let _ = std::fs::remove_dir_all(&project);
 
     assert_eq!(landed.into_inner().unwrap(), vec![ReadLanded::List(1), ReadLanded::Status]);
+  }
+
+  #[test]
+  fn a_poll_lists_the_screens_of_a_passed_user_step() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = std::env::temp_dir().join(format!("saga-poll-screens-{}", std::process::id()));
+    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+    std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
+    std::fs::write(project.join("run.toml"), "version = 1\nname = \"Run\"\n").unwrap();
+    let saga = project.join("saga");
+    let script = [
+      "#!/bin/sh",
+      "case \"$*\" in",
+      "  list) echo 'run complete run 1' ;;",
+      "  'status --saga run') printf 'Run\\nchapter 1: Only\\n  passed  1. Show it\\n'; exit 0 ;;",
+      "  'status --saga run --marks') echo 'run 1 user_review' ;;",
+      "  'status --saga run --screens 1') echo /p/.saga/screens/shown.png ;;",
+      "  'current --saga run') echo complete ;;",
+      "  'accept --saga run') echo 'nothing to accept' ;;",
+      "  *) exit 0 ;;",
+      "esac",
+    ];
+    std::fs::write(&saga, script.join("\n") + "\n").unwrap();
+    std::fs::set_permissions(&saga, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (polled, _) = poll(&[saga], std::slice::from_ref(&project), &HashMap::new(), &|_| {});
+    let _ = std::fs::remove_dir_all(&project);
+
+    let Ok(views) = &polled[0].1 else { panic!("the poll read no saga") };
+    let screens: Vec<(usize, Vec<PathBuf>)> = views[0].2.screens.iter().map(|(number, shown)| (*number, shown.iter().map(|screen| screen.path.clone()).collect())).collect();
+    assert_eq!(screens, vec![(1, vec![PathBuf::from("/p/.saga/screens/shown.png")])]);
   }
 
   #[test]

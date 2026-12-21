@@ -49,6 +49,8 @@ pub(crate) struct State {
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) began: Vec<Began>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) signed: Vec<Signed>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) paused: Vec<Active>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) events: Vec<Event>,
@@ -280,6 +282,13 @@ pub(crate) enum Lifecycle {
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(crate) struct Began {
   pub(crate) id: String,
+  pub(crate) at: u64,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Signed {
+  pub(crate) id: String,
+  pub(crate) inner: usize,
   pub(crate) at: u64,
 }
 

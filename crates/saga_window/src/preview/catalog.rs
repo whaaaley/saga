@@ -643,7 +643,7 @@ fn held_steps() -> Vec<State> {
 
 fn sample_screens() -> Vec<screens::Screen> {
   let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-  screens::decoded(vec![assets.join("window.png"), assets.join("missing.png")])
+  screens::opened(screens::decoded(vec![assets.join("window.png"), assets.join("missing.png")]))
 }
 
 fn screen_strips() -> Vec<State> {

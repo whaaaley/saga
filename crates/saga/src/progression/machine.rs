@@ -9,7 +9,7 @@ pub(crate) use crate::progression::progress::{
   with_attempt, with_phase, without_attempt,
 };
 
-use crate::progression::types::{Active, Attempt, Began, Dropped, Gate, Held, Kept, Passed, Rounds, State};
+use crate::progression::types::{Active, Attempt, Began, Dropped, Gate, Held, Kept, Passed, Rounds, Signed, State};
 use crate::progression::{dropping, holding, passing, progress};
 
 pub(crate) enum Event {
@@ -270,6 +270,14 @@ pub(crate) fn renamed(state: &State, renamed: &dyn Fn(String) -> String, restamp
       .collect(),
     dropped: state.dropped.iter().cloned().map(|dropped| Dropped { id: renamed(dropped.id.clone()), ..dropped }).collect(),
     began: state.began.iter().map(|began| Began { id: renamed(began.id.clone()), at: began.at }).collect(),
+    signed: state
+      .signed
+      .iter()
+      .map(|signed| Signed {
+        id: renamed(signed.id.clone()),
+        ..signed.clone()
+      })
+      .collect(),
     active: state.active.clone().map(|active| Active {
       entry: renamed(active.entry.clone()),
       running: active.running.clone().map(restamp_attempt),

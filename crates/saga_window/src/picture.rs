@@ -42,6 +42,16 @@ impl Picture {
     }
   }
 
+  pub(crate) fn at_most(full: Arc<RenderImage>, width: u32) -> Picture {
+    let (from_width, from_height) = pixels(&full);
+    if from_width <= width {
+      return Picture::new(full);
+    }
+    let height = (from_height as f32 * width as f32 / from_width as f32).round() as u32;
+    let small = shrunk(&full, width, height).unwrap_or(full);
+    Picture::new(small)
+  }
+
   pub(crate) fn size(&self) -> Size<Pixels> {
     let (width, height) = pixels(&self.levels[0]);
     size(px(width as f32), px(height as f32))
