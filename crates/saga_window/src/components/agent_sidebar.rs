@@ -349,16 +349,27 @@ impl Stack {
     self.parts.len() == other.parts.len() && self.parts.iter().zip(&other.parts).all(|(was, now)| Arc::ptr_eq(was, now))
   }
 
-  fn draw(&self, index: usize, draw: impl Fn(&Entry) -> AnyElement) -> AnyElement {
+  fn placed(&self, index: usize) -> Option<(usize, &Entry)> {
     let mut at = index;
     for (place, part) in self.parts.iter().enumerate() {
       if let Some(entry) = part.entries.get(at) {
-        let followed = if place > 0 { following(entry) } else { None };
-        return draw(followed.as_ref().unwrap_or(entry));
+        return Some((place, entry));
       }
       at -= part.entries.len();
     }
-    div().into_any_element()
+    None
+  }
+
+  fn get(&self, index: usize) -> Option<&Entry> {
+    self.placed(index).map(|(_, entry)| entry)
+  }
+
+  fn draw(&self, index: usize, draw: impl Fn(usize, &Entry) -> AnyElement) -> AnyElement {
+    let Some((place, entry)) = self.placed(index) else {
+      return div().into_any_element();
+    };
+    let followed = if place > 0 { following(entry) } else { None };
+    draw(index, followed.as_ref().unwrap_or(entry))
   }
 
   fn changed(&self, now: &Stack) -> (Range<usize>, usize) {
@@ -390,11 +401,11 @@ pub(crate) fn past_entries(past: &[AgentRun], project: &Path) -> Vec<Entry> {
   Stack::new(&prepared.iter().collect::<Vec<_>>(), None).entries()
 }
 
-pub(crate) fn draw(entry: &Entry) -> AnyElement {
+pub(crate) fn draw_at(entry: &Entry, index: usize, scroll: &gpui::ScrollHandle) -> AnyElement {
   let drawn = match entry {
     Entry::Round(round, spaced, past) => round_row(round, *spaced, *past),
     Entry::Commands(commands) => commands_band(commands),
-    Entry::Diff(rows) => diff_block::diff_block(rows, EDGE, MONO_SIZE * MONO_ADVANCE),
+    Entry::Diff(rows) => diff_block::diff_block(rows, EDGE, MONO_SIZE * MONO_ADVANCE, &format!("diff-{index}"), scroll),
     Entry::Result(round) => result(round, round.result.clone()),
     Entry::Text { line, top, bottom, past } => {
       let shown = div().px(px(EDGE)).child(colored_line(prose_color(line, *past), line.clone()));
@@ -413,8 +424,8 @@ const RESULT_HEIGHT: f32 = 32.;
 
 const ENTRY_ESTIMATE: f32 = MONO_SIZE * LINE_RATIO;
 
-pub(crate) fn kept_diff_scrolls(old: &[Entry], new: &[Entry], scrolls: &mut std::collections::HashMap<usize, gpui::ScrollHandle>) {
-  scrolls.retain(|index, _| match (old.get(*index), new.get(*index)) {
+pub(crate) fn kept_diff_scrolls<'a, 'b>(old: impl Fn(usize) -> Option<&'a Entry>, new: impl Fn(usize) -> Option<&'b Entry>, scrolls: &mut std::collections::HashMap<usize, gpui::ScrollHandle>) {
+  scrolls.retain(|index, _| match (old(*index), new(*index)) {
     (Some(Entry::Diff(was)), Some(Entry::Diff(now))) => now.starts_with(was),
     _ => false,
   });
@@ -425,7 +436,9 @@ pub(crate) struct SidebarLog {
   pub(crate) scroll: Scroll,
   following: bool,
   estimate: Estimate,
-  entries: Rc<Stack>,
+  pub(crate) entries: Rc<Stack>,
+  diff_scrolls: Rc<std::cell::RefCell<std::collections::HashMap<usize, gpui::ScrollHandle>>>,
+  live_run: Option<(usize, u64)>,
 }
 
 impl SidebarLog {
@@ -437,6 +450,8 @@ impl SidebarLog {
       following: true,
       estimate: Estimate::new(ENTRY_ESTIMATE),
       entries: Rc::default(),
+      diff_scrolls: Rc::default(),
+      live_run: None,
     }
   }
 
@@ -448,6 +463,11 @@ impl SidebarLog {
 
   pub(crate) fn sync(&mut self, past: &[&Prepared], live: Option<&Prepared>) {
     self.settle();
+    let live_run = live.map(|run| (run.run.step, run.run.started));
+    if live_run != self.live_run {
+      self.diff_scrolls.borrow_mut().clear();
+      self.live_run = live_run;
+    }
     let entries = Stack::new(past, live);
     if entries.same(&self.entries) {
       return self.estimate.keep(&self.state, false);
@@ -461,6 +481,7 @@ impl SidebarLog {
       self.scroll.hold(self.scroll.scrolled().min(self.scroll.overflow()) - 0.5);
       self.state.logical_scroll_top()
     });
+    kept_diff_scrolls(|index| self.entries.get(index), |index| entries.get(index), &mut self.diff_scrolls.borrow_mut());
     self.state.splice(range, count);
     if let Some(top) = top {
       self.state.scroll_to(top);
@@ -486,16 +507,16 @@ impl SidebarLog {
     self.scroll.overflow()
   }
 
+  pub(crate) fn glide_to_latest(&self, window: &mut gpui::Window) {
+    self.scroll.glide(self.latest(), window);
+  }
+
   pub(crate) fn drawn_entries(&self) -> impl Fn(usize, &Entry) -> AnyElement + 'static {
     let scrolls = self.diff_scrolls.clone();
     move |index, entry| {
       let scroll = scrolls.borrow_mut().entry(index).or_default().clone();
       draw_at(entry, index, &scroll)
     }
-  }
-
-  pub(crate) fn glide_to_latest(&self, window: &mut gpui::Window) {
-    self.scroll.glide(self.latest(), window);
   }
 }
 
@@ -825,7 +846,7 @@ mod tests {
     let stack = Stack::new(&[&past], Some(&short));
     let drawn = RefCell::new(Vec::new());
     for index in 0..=stack.len() {
-      stack.draw(index, |entry| {
+      stack.draw(index, |_, entry| {
         drawn.borrow_mut().push(entry.clone());
         div().into_any_element()
       });
@@ -1113,7 +1134,7 @@ mod tests {
     lines.extend(["Edit src/a.rs", "@@ -1 +1 @@", long, "Edit src/b.rs", "@@ -1 +1 @@", long].map(String::from));
     let mut log = SidebarLog::new();
     log.sync(&[], Some(&live(&lines)));
-    let diffs: Vec<usize> = log.entries.iter().enumerate().filter_map(|(index, entry)| matches!(entry, Entry::Diff(_)).then_some(index)).collect();
+    let diffs: Vec<usize> = log.entries.entries().iter().enumerate().filter_map(|(index, entry)| matches!(entry, Entry::Diff(_)).then_some(index)).collect();
     let log = Rc::new(RefCell::new(log));
     struct Shown(Rc<RefCell<SidebarLog>>);
     impl Render for Shown {
@@ -1165,7 +1186,7 @@ mod tests {
     let prepared = live(&lines);
     let mut log = SidebarLog::new();
     log.sync(&[], Some(&prepared));
-    let diff = log.entries.iter().position(|entry| matches!(entry, Entry::Diff(_)));
+    let diff = log.entries.entries().iter().position(|entry| matches!(entry, Entry::Diff(_)));
     struct Shown(AgentRun, SidebarLog);
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -1175,14 +1196,13 @@ mod tests {
           width: 300.,
           time: None,
           none_kept: None,
-          empty_width: 200.,
           latest: None,
           fade: 100.,
         };
-        agent_sidebar(input, &self.1)
+        agent_sidebar(input, &self.1, &|_| 0.)
       }
     }
-    let run = prepared.run.clone();
+    let run = (*prepared.run).clone();
     cx.draw(point(px(0.), px(0.)), size(px(300.), px(400.)), move |_, cx| cx.new(|_| Shown(run, log)).into_any_element());
 
     let selector: &'static str = Box::leak(format!("diff-{}-row-1", diff.unwrap_or_default()).into_boxed_str());
@@ -1202,7 +1222,7 @@ mod tests {
     let new = [diff(&["@@ a", "+x"]), diff(&["@@ other"]), text];
     let mut scrolls: std::collections::HashMap<usize, gpui::ScrollHandle> = (0..3).map(|index| (index, gpui::ScrollHandle::new())).collect();
 
-    kept_diff_scrolls(&old, &new, &mut scrolls);
+    kept_diff_scrolls(|index| old.get(index), |index| new.get(index), &mut scrolls);
 
     let mut kept: Vec<usize> = scrolls.keys().copied().collect();
     kept.sort();
@@ -1210,15 +1230,30 @@ mod tests {
   }
 
   #[test]
+  fn a_growing_run_keeps_the_scroll_of_a_diff_that_grows_in_place() {
+    let mut lines: Vec<String> = ["builder step 3: Build", "run: started 1 builder", "Edit src/a.rs", "@@ -1 +1 @@", "+let x = 2;"].map(String::from).to_vec();
+    let mut log = SidebarLog::new();
+    log.sync(&[], Some(&live(&lines)));
+    let diff = log.entries.entries().iter().position(|entry| matches!(entry, Entry::Diff(_))).unwrap_or_default();
+    log.diff_scrolls.borrow_mut().insert(diff, gpui::ScrollHandle::new());
+
+    lines.push(String::from("+let y = 3;"));
+    log.sync(&[], Some(&live(&lines)));
+
+    assert!(log.diff_scrolls.borrow().contains_key(&diff));
+  }
+
+  #[test]
   fn switching_to_another_run_with_the_same_diff_starts_its_scroll_afresh() {
     let lines: Vec<String> = ["builder step 3: Build", "run: started 1 builder", "Edit src/a.rs", "@@ -1 +1 @@", "+let x = 2;"].map(String::from).to_vec();
     let first = live(&lines);
-    let mut second = live(&lines);
-    second.run.started = 5;
-    second.run.step = 4;
+    let mut run = (*first.run).clone();
+    run.started = 5;
+    run.step = 4;
+    let second = Prepared::new(run, entries(&lines, Path::new("")));
     let mut log = SidebarLog::new();
     log.sync(&[], Some(&first));
-    let diff = log.entries.iter().position(|entry| matches!(entry, Entry::Diff(_))).unwrap_or_default();
+    let diff = log.entries.entries().iter().position(|entry| matches!(entry, Entry::Diff(_))).unwrap_or_default();
     log.diff_scrolls.borrow_mut().insert(diff, gpui::ScrollHandle::new());
 
     log.sync(&[], Some(&second));

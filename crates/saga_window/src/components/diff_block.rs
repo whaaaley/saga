@@ -1,7 +1,10 @@
 use crate::components::diff;
 use crate::components::diff::{Kind, Row};
 use crate::style::{BACKGROUND, BLUE, LINE, MUTED};
-use gpui::{AnyElement, FontFeatures, IntoElement, ParentElement, Styled, div, px, rgb, rgba};
+use gpui::{AnyElement, App, FontFeatures, InteractiveElement, IntoElement, ParentElement, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, px, rgb, rgba};
+
+const THUMB_INSET: f32 = 4.;
+const THUMB_HEIGHT: f32 = 4.;
 
 fn code(text: String, spans: Option<&[crate::components::highlight::Span]>) -> AnyElement {
   match spans {

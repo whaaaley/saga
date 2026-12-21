@@ -893,8 +893,11 @@ fn run_log_entries() -> Vec<State> {
   let width = agent_output::sidebar_width(WIDE_WINDOW);
   let shown = |name, printed, past, keep: fn(&Entry) -> bool| {
     let prepared = agent_sidebar::prepare(printed, past, Path::new(""));
+    let count = prepared.iter().map(|prepared| prepared.entries.entries.len()).sum();
+    let scrolls: Vec<gpui::ScrollHandle> = (0..count).map(|_| gpui::ScrollHandle::new()).collect();
     state(name, width, None, move |_, _| {
-      let entries = prepared.iter().flat_map(|prepared| prepared.entries.entries.iter()).filter(|entry| keep(entry)).map(agent_sidebar::draw);
+      let entries = prepared.iter().flat_map(|prepared| prepared.entries.entries.iter()).filter(|entry| keep(entry));
+      let entries = entries.zip(&scrolls).enumerate().map(|(index, (entry, scroll))| agent_sidebar::draw_at(entry, index, scroll));
       div().bg(rgb(PANEL)).flex().flex_col().children(entries).into_any_element()
     })
   };

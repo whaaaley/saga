@@ -14,8 +14,8 @@ use crate::focus::Ringed;
 use crate::go_to::{Toward, centered_index, placement, row_of};
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH};
 use crate::keybindings::{
-  CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextScreen, NextTab, OpenSignOff, PageDown, PageUp, PreviousScreen, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, StepDown, StepUp,
-  SwitcherDown, SwitcherPick, SwitcherUp, ToggleIssues, ToggleSidebar, ToggleSwitcher,
+  CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextScreen, NextTab, OpenSignOff, PageDown, PageUp, PreviousScreen, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, StepDown,
+  StepUp, SwitcherDown, SwitcherPick, SwitcherUp, ToggleIssues, ToggleSidebar, ToggleSwitcher,
 };
 use crate::layout::Layout;
 use crate::list_rows::{LazyList, Placing};
@@ -805,7 +805,7 @@ impl SagaWindow {
   fn arrow(&mut self, up: bool, arrow: bool, window: &mut Window, cx: &mut Context<Self>) {
     let open = sidebar::Open {
       switcher: self.switcher.is_some(),
-      dialog: self.showing_shortcuts || self.signing.is_some(),
+      dialog: self.showing_shortcuts || self.signing.is_some() || self.viewing.is_some(),
       raw: self.raw,
     };
     match sidebar::key_route(open, arrow) {
@@ -824,7 +824,7 @@ impl SagaWindow {
     else {
       return;
     };
-    let active = status.chapters.iter().find(|chapter| chapter.label == Label::Active).map(|chapter| chapter.number).filter(|_| !complete);
+    let active = status.chapters.iter().find(|chapter| chapter.label == crate::parse::Label::Active).map(|chapter| chapter.number).filter(|_| !complete);
     let walk = sidebar::walked_steps(&status.chapters, active);
     let selected = self.selected.get(&tab).copied();
     let chosen = sidebar::stepped(selected, &walk, up);
