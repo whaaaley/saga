@@ -237,8 +237,11 @@ S
 chapter 1: Settle the export's contract
   passed  1. Show the user the design
 chapter 2: Write the rows
-    needs 1
-  active  4. Write tests for the export
+  passed  4. Write tests for the export
+chapter 3: Add the export button
+    began 1797741740736
+    needs 1, 2
+  active  5. Make every test pass
 ";
 
 pub(super) const REVIEW_LOG: &str = "\

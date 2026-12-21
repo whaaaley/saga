@@ -7,16 +7,19 @@ use crate::components::shine;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
 use crate::icons::{CHECKED_PATH, DECLINED_PATH, GATE_PATH, HELD_PATH, LOCK_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, UNCHECKED_PATH, WARNING_PATH};
-use crate::list_rows::{Header, ListRow};
+use crate::list_rows::{Header, ListRow, Need, NeedState};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, FAINT, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE_RATIO, LIT, MARK_SIZE, MUTED, RED, TEXT};
+use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, FAINT, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE, LINE_RATIO, LIT, MARK_SIZE, MUTED, PANEL, RED, TEXT};
+use crate::tabs::Row;
 use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, Transformation, div, percentage, px, rgb, svg};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 pub type Pick = Rc<dyn Fn(usize, bool, &mut gpui::Window, &mut gpui::App)>;
+
+pub type Glide = Rc<dyn Fn(Row, &mut gpui::Window, &mut gpui::App)>;
 
 const CHAPTER_INDENT: f32 = 24.;
 
@@ -239,18 +242,143 @@ fn heading_block(text: AnyElement, gap: f32) -> Div {
   div().px(px(EDGE)).pt(px(gap)).pb_1().child(text)
 }
 
-fn header(header: &Header, heading: Heading) -> AnyElement {
+fn header(header: &Header, heading: Heading, glide: &Glide) -> AnyElement {
   let color = heading_color(heading, &header.state);
   let gap = if heading == Heading::Milestone { HEADING_GAP * 2. } else { HEADING_GAP };
-  heading_block(header_text(header, heading, color), gap).text_color(color).into_any_element()
+  heading_block(header_text(header, heading, color, glide), gap).text_color(color).into_any_element()
 }
 
-fn header_text(header: &Header, heading: Heading, color: Rgba) -> AnyElement {
+#[derive(Debug, PartialEq)]
+pub(crate) enum NeedsShown {
+  Nothing,
+  Folded(String),
+  Chips,
+}
+
+pub(crate) fn needs_shown(needs: &[Need]) -> NeedsShown {
+  if needs.is_empty() {
+    return NeedsShown::Nothing;
+  }
+  if needs.iter().all(|need| need.state == NeedState::Passed) {
+    let names: Vec<&str> = needs.iter().map(|need| need.name.as_str()).collect();
+    return NeedsShown::Folded(format!("needs {}", names.join(", ")));
+  }
+  NeedsShown::Chips
+}
+
+pub(crate) fn chip_text(need: &Need) -> String {
+  match need.state {
+    NeedState::Held => format!("{} held for you", need.name),
+    _ => need.name.clone(),
+  }
+}
+
+pub(crate) fn chip_card(need: &Need) -> Vec<(String, u32)> {
+  let mut lines = vec![(need.entry.clone(), TEXT)];
+  if need.state == NeedState::Held {
+    lines.push((String::from("held for your sign-off"), AMBER));
+  }
+  lines
+}
+
+const NEED_DOT: f32 = 8.;
+
+const NEED_CARD_WIDTH: f32 = 360.;
+
+fn need_dot(color: u32, filled: bool) -> Div {
+  let dot = div().flex_none().size(px(NEED_DOT)).rounded_full().border_1().border_color(rgb(color));
+  if filled { dot.bg(rgb(color)) } else { dot }
+}
+
+struct NeedCard(Vec<(String, u32)>);
+
+impl gpui::Render for NeedCard {
+  fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+    let lines = self.0.iter().map(|(line, color)| div().max_w(px(NEED_CARD_WIDTH - 20.)).text_color(rgb(*color)).child(line.clone()));
+    div()
+      .debug_selector(|| String::from("need-card"))
+      .max_w(px(NEED_CARD_WIDTH))
+      .flex()
+      .flex_col()
+      .gap_0p5()
+      .py_1p5()
+      .px_2p5()
+      .rounded(px(6.))
+      .bg(rgb(PANEL))
+      .border_1()
+      .border_color(rgb(LINE))
+      .font_family(style::SANS_FAMILY)
+      .text_size(px(12.))
+      .children(lines)
+  }
+}
+
+fn need_chip(header: usize, at: usize, need: &Need, glide: &Glide) -> AnyElement {
+  let color = match need.state {
+    NeedState::Passed => GREEN,
+    NeedState::Held => AMBER,
+    NeedState::Coming => MUTED,
+  };
+  let name = format!("need-chip-{}-{}", header, at);
+  let card = chip_card(need);
+  let chip = div()
+    .id(SharedString::from(name.clone()))
+    .debug_selector(move || name.clone())
+    .flex()
+    .flex_none()
+    .items_center()
+    .gap_1()
+    .text_color(rgb(color))
+    .cursor_pointer()
+    .hover(|style| style.underline())
+    .child(need_dot(color, need.state == NeedState::Passed))
+    .child(chip_text(need))
+    .tooltip(move |_, cx| gpui::AppContext::new(cx, |_| NeedCard(card.clone())).into());
+  match need.target {
+    Some(target) => {
+      let glide = glide.clone();
+      chip.on_click(move |_, window, cx| glide(target, window, cx)).into_any_element()
+    }
+    None => chip.into_any_element(),
+  }
+}
+
+fn needs_aside(header: &Header, glide: &Glide) -> Option<AnyElement> {
+  let shown = match needs_shown(&header.needs) {
+    NeedsShown::Nothing => return None,
+    NeedsShown::Folded(text) => div()
+      .debug_selector(|| String::from("needs-folded"))
+      .flex_shrink(1.)
+      .min_w(px(0.))
+      .flex()
+      .items_center()
+      .gap_1()
+      .text_color(rgb(GREEN))
+      .child(need_dot(GREEN, true))
+      .child(div().min_w(px(0.)).child(text)),
+    NeedsShown::Chips => {
+      let chips = header.needs.iter().enumerate().map(|(at, need)| need_chip(header.number, at, need, glide));
+      div()
+        .flex_shrink(1.)
+        .min_w(px(0.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x_2()
+        .gap_y_1()
+        .child(div().flex_none().text_color(rgb(MUTED)).child("needs"))
+        .children(chips)
+    }
+  };
+  Some(shown.pl_3().into_any_element())
+}
+
+fn header_text(header: &Header, heading: Heading, color: Rgba, glide: &Glide) -> AnyElement {
   let title = match heading {
     Heading::Chapter => format!("Chapter {}", header.number),
     Heading::Milestone => format!("Milestone {}", header.number),
   };
-  let kicker = section_heading::section_heading(&title, header.kind.as_ref().map(section_heading::Aside::Kind), header.began, color, rgb(MUTED));
+  let kicker = section_heading::section_heading(&title, header.kind.as_ref().map(section_heading::Aside::Kind), needs_aside(header, glide), header.began, color, rgb(MUTED));
   let label = div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(header.label.clone());
   div().flex().flex_col().gap_1().child(kicker).child(label).into_any_element()
 }
@@ -262,6 +390,7 @@ pub struct Drawn {
   pub chaptered: bool,
   pub selected: Option<usize>,
   pub columns: Columns,
+  pub glide: Glide,
 }
 
 pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
@@ -269,8 +398,8 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
   let (chaptered, selected, columns) = (drawing.chaptered, drawing.selected, drawing.columns);
   let indent = if chaptered { CHAPTER_INDENT } else { 0. };
   let drawn = match row {
-    ListRow::Milestone(milestone) => self::header(milestone, Heading::Milestone),
-    ListRow::Header(chapter) => self::header(chapter, Heading::Chapter),
+    ListRow::Milestone(milestone) => self::header(milestone, Heading::Milestone, &drawing.glide),
+    ListRow::Header(chapter) => self::header(chapter, Heading::Chapter, &drawing.glide),
     ListRow::Step(chapter) => {
       let (number, ran, pick) = (chapter.number, ran(chapter), pick.clone());
       div()
@@ -279,7 +408,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
         .on_click(move |_, window, cx| pick(number, ran, window, cx))
         .into_any_element()
     }
-    ListRow::Detail(step) | ListRow::Need(step) => step_row(step, content_inset(row, chaptered, columns)),
+    ListRow::Detail(step) => step_row(step, content_inset(row, chaptered, columns)),
     ListRow::Round(step, tokens) => round_label(step, *tokens, content_inset(row, chaptered, columns)),
     ListRow::Buttons(number) => {
       let inline = div().pl(px(content_inset(row, chaptered, columns))).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
@@ -308,7 +437,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
 pub(crate) fn content_inset(row: &ListRow, chaptered: bool, columns: Columns) -> f32 {
   let indent = if chaptered { CHAPTER_INDENT } else { 0. };
   match row {
-    ListRow::Milestone(..) | ListRow::Header(_) | ListRow::Need(_) => EDGE,
+    ListRow::Milestone(..) | ListRow::Header(_) => EDGE,
     ListRow::Step(_) => EDGE + indent,
     ListRow::Detail(_) | ListRow::Round(..) | ListRow::Buttons(_) | ListRow::Screens(..) => detail_indent(columns) + indent,
   }
@@ -321,6 +450,10 @@ fn highlighted(label: &Label) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn unglided() -> Glide {
+    Rc::new(|_: Row, _: &mut gpui::Window, _: &mut gpui::App| {})
+  }
 
   use crate::list_rows::Header;
   use crate::parse::StepLabel;
@@ -379,10 +512,11 @@ mod tests {
             state,
             began: Some(0),
             kind: None,
+            needs: Vec::new(),
           };
           let tops = self.0.clone();
           let marker = canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top())), |_, _, _, _| {}).h(px(1.)).w_full();
-          column = column.child(div().h(px(100.)).child(marker)).child(header(&named, heading));
+          column = column.child(div().h(px(100.)).child(marker)).child(header(&named, heading, &unglided()));
         }
         column
       }
@@ -414,6 +548,7 @@ mod tests {
           state: Label::Active,
           began: Some(0),
           kind: None,
+          needs: Vec::new(),
         };
         let dropped = parse::ChapterLine {
           label: Label::Dropped,
@@ -446,6 +581,7 @@ mod tests {
           chaptered: true,
           selected: None,
           columns: COLUMNS,
+          glide: unglided(),
         };
         let pick: Pick = Rc::new(|_, _, _, _| {});
         *self.0.borrow_mut() = rows.len();
@@ -490,17 +626,128 @@ mod tests {
     Step { label, goal: String::from("needs") }
   }
 
+  fn needed(name: &str, state: NeedState) -> Need {
+    Need {
+      name: String::from(name),
+      entry: format!("chapter {}, Label", name),
+      state,
+      target: Some(Row::Chapter(1)),
+    }
+  }
+
   #[test]
-  fn a_chapter_s_needs_start_under_its_header_s_label() {
-    let header = ListRow::Header(Header {
-      number: 1,
+  fn a_chapter_with_no_needs_shows_nothing_in_its_heading() {
+    assert_eq!(needs_shown(&[]), NeedsShown::Nothing);
+  }
+
+  #[test]
+  fn needs_all_passed_fold_to_one_line_naming_each() {
+    let needs = [needed("150", NeedState::Passed), needed("153", NeedState::Passed), needed("154", NeedState::Passed)];
+
+    assert_eq!(needs_shown(&needs), NeedsShown::Folded(String::from("needs 150, 153, 154")));
+  }
+
+  #[test]
+  fn a_need_not_yet_passed_keeps_every_chip() {
+    for state in [NeedState::Held, NeedState::Coming] {
+      let needs = [needed("150", NeedState::Passed), needed("153", state)];
+
+      assert_eq!(needs_shown(&needs), NeedsShown::Chips, "{:?}", state);
+    }
+  }
+
+  #[test]
+  fn a_held_chip_reads_held_for_you_and_the_others_their_name() {
+    assert_eq!(chip_text(&needed("153", NeedState::Held)), "153 held for you");
+    assert_eq!(chip_text(&needed("150", NeedState::Passed)), "150");
+    assert_eq!(chip_text(&needed("setup", NeedState::Coming)), "setup");
+  }
+
+  #[test]
+  fn a_hovered_chip_names_its_entry_and_a_held_one_its_sign_off() {
+    assert_eq!(chip_card(&needed("154", NeedState::Coming)), vec![(String::from("chapter 154, Label"), TEXT)]);
+    assert_eq!(chip_card(&needed("153", NeedState::Held)), vec![(String::from("chapter 153, Label"), TEXT), (String::from("held for your sign-off"), AMBER)]);
+  }
+
+  fn chips_header(needs: Vec<Need>) -> Header {
+    Header {
+      number: 4,
       label: String::from("Release"),
       state: Label::Locked,
       began: None,
       kind: None,
-    });
+      needs,
+    }
+  }
 
-    assert_eq!(content_inset(&ListRow::Need(line(StepLabel::Round)), true, COLUMNS), content_inset(&header, true, COLUMNS));
+  struct Heading4(Header);
+
+  impl gpui::Render for Heading4 {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+      div().size_full().child(header(&self.0, Heading::Chapter, &unglided()))
+    }
+  }
+
+  #[gpui::test]
+  fn hovering_a_need_chip_shows_its_card_under_the_pointer(cx: &mut gpui::TestAppContext) {
+    let needs = vec![needed("150", NeedState::Passed), needed("153", NeedState::Held)];
+    let (_, cx) = cx.add_window_view(|_, _| Heading4(chips_header(needs)));
+    cx.run_until_parked();
+    let chip = cx.debug_bounds("need-chip-4-1").expect("the held chip");
+
+    cx.simulate_mouse_move(chip.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+
+    let card = cx.debug_bounds("need-card").expect("the card shows on hover");
+    assert!(card.top() >= chip.center().y, "{:?} {:?}", card, chip);
+  }
+
+  #[gpui::test]
+  fn needs_past_a_narrow_heading_wrap_inside_it(cx: &mut gpui::TestAppContext) {
+    let needs: Vec<Need> = (150..158).map(|number| needed(&number.to_string(), NeedState::Coming)).collect();
+    let (_, cx) = cx.add_window_view(|_, _| Heading4(chips_header(needs)));
+    cx.simulate_resize(gpui::size(px(360.), px(800.)));
+    cx.run_until_parked();
+
+    let chips: Vec<gpui::Bounds<gpui::Pixels>> = (0..8).filter_map(|at| cx.debug_bounds(Box::leak(format!("need-chip-4-{}", at).into_boxed_str()))).collect();
+
+    assert_eq!(chips.len(), 8);
+    assert!(chips.iter().all(|chip| chip.right() <= px(360.)), "{:?}", chips);
+    assert!(chips[7].top() > chips[0].top(), "{:?}", chips);
+  }
+
+  #[gpui::test]
+  fn a_long_chapter_label_wraps_inside_the_hover_card(cx: &mut gpui::TestAppContext) {
+    let mut long = needed("153", NeedState::Held);
+    long.entry = format!("chapter 153, {}", "a label that runs on and on ".repeat(14));
+    let (_, cx) = cx.add_window_view(|_, _| Heading4(chips_header(vec![long])));
+    cx.run_until_parked();
+    let chip = cx.debug_bounds("need-chip-4-0").expect("the chip");
+
+    cx.simulate_mouse_move(chip.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+
+    let card = cx.debug_bounds("need-card").expect("the card");
+    assert!(card.size.width <= px(NEED_CARD_WIDTH), "{:?}", card);
+    assert!(card.size.height > px(60.), "{:?}", card);
+  }
+
+  #[gpui::test]
+  fn folded_needs_stay_inside_a_narrow_heading_beside_its_time(cx: &mut gpui::TestAppContext) {
+    let needs: Vec<Need> = (150..158).map(|number| needed(&number.to_string(), NeedState::Passed)).collect();
+    let mut header = chips_header(needs);
+    header.began = Some(1_797_738_023_289);
+    let (_, cx) = cx.add_window_view(|_, _| Heading4(header));
+    cx.simulate_resize(gpui::size(px(360.), px(800.)));
+    cx.run_until_parked();
+
+    let folded = cx.debug_bounds("needs-folded").expect("the folded needs");
+    let time = cx.debug_bounds("heading-time").expect("the time");
+
+    assert!(folded.right() <= time.left(), "{:?} {:?}", folded, time);
+    assert!(time.right() <= px(360.), "{:?}", time);
   }
 
   #[test]

@@ -22,7 +22,6 @@ pub(crate) enum ListRow {
   Screens(usize, Vec<crate::screens::Screen>),
   Detail(Step),
   Round(Step, Option<(u64, u64)>),
-  Need(Step),
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -32,6 +31,22 @@ pub(crate) struct Header {
   pub(crate) state: Label,
   pub(crate) began: Option<u64>,
   pub(crate) kind: Option<(String, String)>,
+  pub(crate) needs: Vec<Need>,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(crate) enum NeedState {
+  Passed,
+  Held,
+  Coming,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Need {
+  pub(crate) name: String,
+  pub(crate) entry: String,
+  pub(crate) state: NeedState,
+  pub(crate) target: Option<Row>,
 }
 
 pub(crate) fn buttons_item(rows: &[ListRow], number: usize) -> Option<usize> {
@@ -141,28 +156,36 @@ impl LazyList {
   }
 }
 
-fn need_rows(chapters: &[ChapterLine], needs: &[String]) -> Vec<Step> {
-  let states: Vec<Label> = needs.iter().map(|need| parse::need_state(chapters, need)).collect();
+fn needs_of(chapters: &[ChapterLine], needs: &[String]) -> Vec<Need> {
   let named = |need: &String| match need.strip_prefix("id:") {
-    Some(id) => String::from(id),
+    Some(id) => (String::from(id), String::from(id)),
     None => {
       let heads = |chapter: &ChapterLine| chapter.group.as_ref().filter(|(number, _, _)| need.parse() == Ok(*number)).map(|(_, label, _)| label.clone());
       let label = chapters.iter().find_map(heads);
-      label.map_or_else(|| format!("chapter {}", need), |label| format!("chapter {}, {}", need, label))
+      (need.clone(), label.map_or_else(|| format!("chapter {}", need), |label| format!("chapter {}, {}", need, label)))
     }
   };
-  let waiting = |(need, state): (&String, Label)| match state {
-    Label::Passed => None,
-    Label::Held => Some(Step {
-      label: StepLabel::Asked,
-      goal: format!("waits on {}, held for you", named(need)),
-    }),
-    _ => Some(Step {
-      label: StepLabel::Round,
-      goal: format!("waits on {}", named(need)),
-    }),
+  let state = |need: &String| match parse::need_state(chapters, need) {
+    Label::Passed => NeedState::Passed,
+    Label::Held => NeedState::Held,
+    _ => NeedState::Coming,
   };
-  needs.iter().zip(states).filter_map(waiting).collect()
+  let target = |need: &String| match need.parse::<usize>() {
+    Ok(number) => chapters.iter().any(|chapter| chapter.group.as_ref().is_some_and(|(at, _, _)| *at == number)).then_some(Row::Chapter(number)),
+    Err(_) => chapters.first().filter(|chapter| chapter.group.is_none()).map(|chapter| Row::Step(chapter.number)),
+  };
+  needs
+    .iter()
+    .map(|need| {
+      let (name, entry) = named(need);
+      Need {
+        name,
+        entry,
+        state: state(need),
+        target: target(need),
+      }
+    })
+    .collect()
 }
 
 pub(crate) fn milestone_done(from: &[ChapterLine]) -> bool {
@@ -181,6 +204,7 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
         state,
         began: chapter.began,
         kind: None,
+        needs: Vec::new(),
       };
       rows.push(ListRow::Milestone(heading));
     }
@@ -191,9 +215,9 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
         state: state.clone(),
         began: None,
         kind: None,
+        needs: needs_of(chapters, &chapter.needs),
       };
       rows.push(ListRow::Header(header));
-      rows.extend(need_rows(chapters, &chapter.needs).into_iter().map(ListRow::Need));
     }
     let Some((number, title)) = buttons.iter().find(|(number, _)| *number == chapter.number) else {
       rows.push(ListRow::Step(chapter.clone()));
@@ -530,6 +554,7 @@ pub(crate) mod tests {
       state: Label::Locked,
       began: None,
       kind: None,
+      needs: Vec::new(),
     };
 
     assert_eq!(rows[..2], [ListRow::Milestone(milestone), header(&first)]);
@@ -549,6 +574,7 @@ pub(crate) mod tests {
       state: Label::Locked,
       began: Some(5),
       kind: None,
+      needs: Vec::new(),
     };
     assert_eq!(rows[0], ListRow::Milestone(milestone));
   }
@@ -587,11 +613,25 @@ pub(crate) mod tests {
       state,
       began: None,
       kind: None,
+      needs: Vec::new(),
     })
   }
 
-  fn need(label: StepLabel, goal: &str) -> ListRow {
-    ListRow::Need(Step { label, goal: String::from(goal) })
+  fn needs_at(rows: &[ListRow], number: usize) -> (usize, Vec<Need>) {
+    let at = rows.iter().position(|row| matches!(row, ListRow::Header(header) if header.number == number)).unwrap_or(usize::MAX);
+    match rows.get(at) {
+      Some(ListRow::Header(header)) => (at, header.needs.clone()),
+      _ => (at, Vec::new()),
+    }
+  }
+
+  fn need(name: &str, entry: &str, state: NeedState, target: Option<Row>) -> Need {
+    Need {
+      name: String::from(name),
+      entry: String::from(entry),
+      state,
+      target,
+    }
   }
 
   #[test]
@@ -619,7 +659,7 @@ pub(crate) mod tests {
   }
 
   #[test]
-  fn a_chapter_lists_each_need_not_yet_met_under_its_header() {
+  fn a_chapter_header_carries_every_need_with_its_state_and_no_row_under_it() {
     let met = grouped(1, "Contract", Label::Passed, &[]);
     let held = grouped(2, "Sign-off", Label::Held, &[]);
     let coming = grouped(3, "Fade", Label::Locked, &[]);
@@ -628,48 +668,70 @@ pub(crate) mod tests {
 
     let rows = list_rows(&chapters, &[(20, None)]);
 
-    let at = rows.iter().position(|row| *row == header(&release)).unwrap_or(0);
-    let expected = [
-      header(&release),
-      need(StepLabel::Asked, "waits on chapter 2, Sign-off, held for you"),
-      need(StepLabel::Round, "waits on chapter 3, Fade"),
-      ListRow::Step(release.clone()),
+    let (at, needs) = needs_at(&rows, 4);
+    let expected = vec![
+      need("1", "chapter 1, Contract", NeedState::Passed, Some(Row::Chapter(1))),
+      need("2", "chapter 2, Sign-off", NeedState::Held, Some(Row::Chapter(2))),
+      need("3", "chapter 3, Fade", NeedState::Coming, Some(Row::Chapter(3))),
     ];
-    assert_eq!(rows[at..], expected[..]);
+    assert_eq!(needs, expected);
+    assert_eq!(rows.get(at + 1), Some(&ListRow::Step(release.clone())));
   }
 
   #[test]
-  fn a_chapter_whose_needs_have_all_passed_lists_none() {
+  fn a_chapter_whose_needs_have_all_passed_keeps_each_as_passed() {
     let first = grouped(1, "Contract", Label::Passed, &[]);
     let second = grouped(2, "Sign-off", Label::Passed, &[]);
     let release = grouped(3, "Release", Label::Active, &["1", "2"]);
 
     let rows = list_rows(&[first, second, release.clone()], &[]);
 
-    let at = rows.iter().position(|row| *row == header(&release)).unwrap_or(0);
-    assert_eq!(rows[at..], [header(&release), ListRow::Step(release.clone())][..]);
+    let (at, needs) = needs_at(&rows, 3);
+    let states: Vec<NeedState> = needs.iter().map(|need| need.state).collect();
+    assert_eq!(states, vec![NeedState::Passed, NeedState::Passed]);
+    assert_eq!(rows.get(at + 1), Some(&ListRow::Step(release.clone())));
   }
 
   #[test]
-  fn a_chapter_with_implicit_needs_lists_none() {
+  fn a_chapter_with_implicit_needs_carries_none() {
     let first = grouped(1, "Contract", Label::Passed, &[]);
     let second = grouped(2, "Release", Label::Active, &[]);
 
     let rows = list_rows(&[first, second.clone()], &[]);
 
-    let at = rows.iter().position(|row| *row == header(&second)).unwrap_or(0);
-    assert_eq!(rows[at..], [header(&second), ListRow::Step(second.clone())][..]);
+    let (at, needs) = needs_at(&rows, 2);
+    assert_eq!(needs, Vec::new());
+    assert_eq!(rows.get(at + 1), Some(&ListRow::Step(second.clone())));
   }
 
   #[test]
-  fn a_need_on_steps_before_any_chapter_reads_as_its_written_id() {
+  fn a_need_on_steps_before_any_chapter_names_its_written_id_and_targets_the_first_step() {
     let setup = chapter(1, Label::Active, 0);
     let release = grouped(2, "Release", Label::Locked, &["id:setup"]);
 
-    let rows = list_rows(&[setup, release.clone()], &[]);
+    let rows = list_rows(&[setup, release], &[]);
 
-    let at = rows.iter().position(|row| *row == header(&release)).unwrap_or(0);
-    assert_eq!(rows[at..], [header(&release), need(StepLabel::Round, "waits on setup"), ListRow::Step(release.clone())][..]);
+    let (_, needs) = needs_at(&rows, 2);
+    assert_eq!(needs, vec![need("setup", "setup", NeedState::Coming, Some(Row::Step(1)))]);
+  }
+
+  #[test]
+  fn a_need_s_target_is_found_after_screens_rows_shift_the_list() {
+    let held = grouped(1, "Sign-off", Label::Held, &[]);
+    let middle = grouped(2, "Fade", Label::Locked, &[]);
+    let release = grouped(3, "Release", Label::Locked, &["2"]);
+    let rows = list_rows(&[held.clone(), middle, release], &[(held.number, None)]);
+    let before = rows.iter().position(|row| matches!(row, ListRow::Header(header) if header.number == 2)).expect("chapter 2");
+    let screen = crate::screens::Screen {
+      path: std::path::PathBuf::from("shot.png"),
+      image: None,
+    };
+    let shifted = crate::screens::with_screens(rows, &[(held.number, vec![screen])]);
+
+    let (_, needs) = needs_at(&shifted, 3);
+    let target = needs.first().and_then(|need| need.target).expect("a target");
+
+    assert_eq!(shown_item(&shifted, target), Ok(before + 1));
   }
 
   #[test]

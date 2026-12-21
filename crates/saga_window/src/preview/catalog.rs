@@ -169,6 +169,7 @@ fn drawn(rows: &[ListRow], columns: Columns) -> Drawn {
     chaptered: rows.iter().any(|row| matches!(row, ListRow::Header(_))),
     selected: None,
     columns,
+    glide: Rc::new(|_: crate::tabs::Row, _: &mut gpui::Window, _: &mut gpui::App| {}),
   }
 }
 
@@ -544,14 +545,14 @@ fn headings() -> Vec<State> {
   let shown = |name, status| {
     let saga = samples::saga(1, status, "");
     state(name, COLUMN, None, move |_, cx| {
-      let rows: Vec<ListRow> = listed(&saga, &[]).into_iter().filter(|row| matches!(row, ListRow::Milestone(_) | ListRow::Header(_) | ListRow::Need(_))).collect();
+      let rows: Vec<ListRow> = listed(&saga, &[]).into_iter().filter(|row| matches!(row, ListRow::Milestone(_) | ListRow::Header(_))).collect();
       column_of(&rows, &drawn(&rows, columns::list_columns(cx, &saga.status.chapters)))
     })
   };
   let kinds = state("Kind colors", COLUMN, None, |_, _| {
     let rows = ["blue", "green", "red", "amber", "muted"].map(|color| {
       let kind = (format!("{} kind", color), String::from(color));
-      section_heading::section_heading("Chapter 4", Some(Aside::Kind(&kind)), Some(1797738023289), rgb(TEXT), rgb(MUTED))
+      section_heading::section_heading("Chapter 4", Some(Aside::Kind(&kind)), None, Some(1797738023289), rgb(TEXT), rgb(MUTED))
     });
     div().p(px(EDGE)).flex().flex_col().gap_3().children(rows).into_any_element()
   });

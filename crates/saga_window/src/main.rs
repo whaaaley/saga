@@ -846,6 +846,17 @@ impl SagaWindow {
     self.place_list(true, window, cx);
   }
 
+  fn need_glide(&self, cx: &mut Context<Self>) -> chapter_row::Glide {
+    let entity = cx.entity().downgrade();
+    std::rc::Rc::new(move |target, window, cx| {
+      let _ = entity.update(cx, |this, cx| {
+        let Ok(item) = list_rows::shown_item(&this.lazy.borrow().rows, target) else { return };
+        this.placing_item = Some(item);
+        this.place_list(true, window, cx);
+      });
+    })
+  }
+
   fn go_to_active(&mut self, cx: &mut Context<Self>) {
     self.select_step(None, cx);
     self.placing_item = None;
@@ -1350,6 +1361,7 @@ impl SagaWindow {
         }
       });
     });
+    let glide = self.need_glide(cx);
     let shown_tab = self.tabs.tabs.get(self.tabs.shown);
     let pulses: HashMap<usize, gpui::Rgba> = self
       .pulses
@@ -1365,6 +1377,7 @@ impl SagaWindow {
       chaptered,
       selected,
       columns,
+      glide,
     };
     let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &drawn, &pick)).pb_2();
     let mut area = scroll_fade::scroll_fade(lazy.scroll.list_area(list), lazy.scroll.scrolled(), rgb(BACKGROUND), scroll_fade::fade_height(f32::from(lazy.scroll.view().size.height))).flex_1();
