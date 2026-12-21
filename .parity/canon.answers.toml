@@ -56,12 +56,6 @@ behavior = "aligning would upload Go binaries saga does not build"
 why = "saga runs on ubuntu alone, where bash is the default shell"
 verdict = "project"
 behavior = "no behavior change; canon needs bash on windows"
-[files.".hooks/commit-msg"]
-
-[[files.".hooks/commit-msg".4645c6829604]]
-why = "motto replaces validate-commit; saga's hook switches once the maintainer approves running it"
-verdict = "reference"
-notes = "until then saga's hook checks messages with the validate-commit clone"
 [files."scripts/loc.sh"]
 
 [[files."scripts/loc.sh".89e4068eb451]]

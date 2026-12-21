@@ -26,12 +26,6 @@ behavior = "aligning would read a go.mod saga does not have"
 why = "saga ships a Linux archive of saga and saga-window; parity ships no binaries"
 verdict = "project"
 behavior = "without it saga's release has no binaries"
-[files.".hooks/commit-msg"]
-
-[[files.".hooks/commit-msg".4645c6829604]]
-why = "motto replaces validate-commit; saga's hook switches once the maintainer approves running it"
-verdict = "reference"
-notes = "until then saga's hook checks messages with the validate-commit clone"
 [files.".hooks/post-commit"]
 
 [[files.".hooks/post-commit".file]]
