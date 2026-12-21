@@ -252,6 +252,12 @@ pub(crate) fn clean_rounds(steps: &[Step]) -> Vec<String> {
     .collect()
 }
 
+pub(crate) fn under_their_rounds(steps: &[Step]) -> impl Iterator<Item = &Step> {
+  let running = steps.iter().take_while(|step| matches!(step.label, StepLabel::Done | StepLabel::Active | StepLabel::Locked)).count();
+  let split = if steps[running..].iter().any(|step| step.label == StepLabel::Round) { running } else { 0 };
+  steps[split..].iter().chain(&steps[..split])
+}
+
 fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   let heading = |round: usize| Step {
     label: StepLabel::Round,
@@ -262,7 +268,7 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   let mut unheaded = chapter.tokens.iter().filter(|(round, _)| !headed.contains(round)).peekable();
   let clean = clean_rounds(&chapter.steps);
   let mut rows = Vec::new();
-  for step in &chapter.steps {
+  for step in under_their_rounds(&chapter.steps) {
     if step.label != StepLabel::Round {
       rows.push(ListRow::Detail(step.clone()));
       continue;
@@ -400,6 +406,60 @@ pub(crate) mod tests {
           label: StepLabel::Fixed,
           goal: String::from("no findings")
         })
+      ]
+    );
+  }
+
+  #[test]
+  fn a_running_round_s_fixes_draw_under_its_label_after_its_findings_never_above_it() {
+    let step = |label: StepLabel, goal: &str| Step { label, goal: String::from(goal) };
+    let mut chapter = parse::chapter_line(Label::Active, "1", String::from("Review the export"), 2).expect("a line");
+    chapter.steps = vec![
+      step(StepLabel::Done, "Reproduce each finding in a test"),
+      step(StepLabel::Active, "Fix each finding"),
+      step(StepLabel::Locked, "Commit it"),
+      step(StepLabel::Round, "round 1 / review"),
+      step(StepLabel::Open, "1. src/export.rs:12: the header row is missing"),
+    ];
+
+    let rows = details(&chapter);
+
+    assert_eq!(
+      rows,
+      vec![
+        ListRow::Round(step(StepLabel::Round, "round 1 / review"), None),
+        ListRow::Detail(step(StepLabel::Open, "1. src/export.rs:12: the header row is missing")),
+        ListRow::Detail(step(StepLabel::Done, "Reproduce each finding in a test")),
+        ListRow::Detail(step(StepLabel::Active, "Fix each finding")),
+        ListRow::Detail(step(StepLabel::Locked, "Commit it")),
+      ]
+    );
+  }
+
+  #[test]
+  fn kept_rounds_keep_their_own_fixes_while_the_running_fixes_go_under_the_last_round() {
+    let step = |label: StepLabel, goal: &str| Step { label, goal: String::from(goal) };
+    let mut chapter = parse::chapter_line(Label::Active, "1", String::from("Review the export"), 3).expect("a line");
+    chapter.steps = vec![
+      step(StepLabel::Active, "Fix again"),
+      step(StepLabel::Round, "round 1 / review"),
+      step(StepLabel::Fixed, "1. first"),
+      step(StepLabel::Done, "Fix it"),
+      step(StepLabel::Round, "round 2 / review"),
+      step(StepLabel::Open, "1. second"),
+    ];
+
+    let rows = details(&chapter);
+
+    assert_eq!(
+      rows,
+      vec![
+        ListRow::Round(step(StepLabel::Round, "round 1 / review"), None),
+        ListRow::Detail(step(StepLabel::Fixed, "1. first")),
+        ListRow::Detail(step(StepLabel::Done, "Fix it")),
+        ListRow::Round(step(StepLabel::Round, "round 2 / review"), None),
+        ListRow::Detail(step(StepLabel::Open, "1. second")),
+        ListRow::Detail(step(StepLabel::Active, "Fix again")),
       ]
     );
   }
