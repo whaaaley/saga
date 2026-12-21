@@ -148,6 +148,7 @@ impl Project {
       String::from("if [ \"$kind\" = approve ]; then set -- approve; else set -- \"$kind\" \"$rest\"; fi"),
       format!("'{}' unlock \"$id\" \"$@\" > .unlocked 2>&1", saga),
       String::from("code=$?"),
+      String::from("if [ -f .before-code ]; then sh .before-code; fi"),
       String::from("echo $code > .unlock-code"),
       String::from("if [ -f .after ]; then sh .after; fi"),
       String::from("cat .unlocked"),
@@ -7527,7 +7528,25 @@ mod fingerprints {
     let run = project.review("approve");
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert_eq!(project.read(".unlock-code").trim(), "2");
+    assert!(run.text.contains("cancelled: the saga config changed while the review ran"), "{}", run.text);
+    assert!(!project.read(".saga/state/reviewed.toml").contains("failures"));
+    let current = project.saga(&["current"]).text;
+    assert!(current.contains("goal: Review it") && !current.contains("running: "), "{}", current);
+  }
+
+  #[test]
+  fn a_tools_config_changed_while_a_slow_reviewer_runs_cancels_it_counting_nothing() {
+    let project = Project::new();
+    project.write("sagas/reviewed.toml", "version = 1\nname = \"Reviewed\"\n\n[[step]]\ngoal = \"Review it\"\ncheck = { gate = \"agent_review\" }\n");
+    project.saga(&["start", "reviewed"]);
+    project.write("scripts/other-review", "true\n");
+    project.write(".during", "printf '[saga]\\nhooks.review = \"sh scripts/other-review\"\\n' > .saga/config.toml");
+    project.write(".before-code", "sleep 1");
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("cancelled: the saga config changed while the review ran"), "{}", run.text);
     assert!(!project.read(".saga/state/reviewed.toml").contains("failures"));
     let current = project.saga(&["current"]).text;
     assert!(current.contains("goal: Review it") && !current.contains("running: "), "{}", current);
