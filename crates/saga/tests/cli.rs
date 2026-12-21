@@ -16859,6 +16859,39 @@ mod screens {
     assert_eq!((run.code, run.text), (0, expected));
   }
 
+  #[test]
+  fn screens_lists_the_designs_written_since_the_step_s_chapter_began_before_its_captures() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+    project.write(".saga/design/old.png", "old");
+    stamp(&project, ".saga/design/old.png", std::time::UNIX_EPOCH);
+    project.write(".saga/design/frame.png", "frame");
+    stamp(&project, ".saga/design/frame.png", later());
+    project.write(".saga/design/frame.md", "not a picture");
+    project.write(".saga/screens/a.png", "a");
+    stamp(&project, ".saga/screens/a.png", later());
+
+    let run = project.saga(&["status", "--saga", "two", "--screens", "1"]);
+
+    let design = project.root.join(".saga/design/frame.png");
+    let capture = project.root.join(".saga/screens/a.png");
+    assert_eq!((run.code, run.text), (0, format!("{}\n{}\n", design.display(), capture.display())));
+  }
+
+  #[test]
+  fn screens_lists_the_designs_when_no_capture_folder_exists() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO);
+    project.saga(&["start", "two"]);
+    project.write(".saga/design/frame.png", "frame");
+    stamp(&project, ".saga/design/frame.png", later());
+
+    let run = project.saga(&["status", "--saga", "two", "--screens", "1"]);
+
+    assert_eq!((run.code, run.text), (0, format!("{}\n", project.root.join(".saga/design/frame.png").display())));
+  }
+
   // A chapter of two steps: the label opens it at step 1 and step 2 belongs to it.
   const CHAPTER: &str =
     "version = 1\nname = \"Chapter\"\n\n[[step]]\nlabel = \"Only\"\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a.txt\" }\n\n[[step]]\ngoal = \"Write b\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n";

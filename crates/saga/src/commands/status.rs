@@ -132,10 +132,12 @@ pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
   let Some(began) = chapter.and_then(|chapter| state.began.iter().find(|began| began.id == chapter.id)) else {
     return Ok(0);
   };
-  let Ok(listing) = fs::read_dir(".saga/screens") else { return Ok(0) };
   let here = std::env::current_dir().and_then(fs::canonicalize).with_context(|| "cannot read the working folder")?;
   let since = std::time::UNIX_EPOCH + std::time::Duration::from_millis(began.at);
-  let mut found: Vec<std::path::PathBuf> = listing
+  let mut found: Vec<std::path::PathBuf> = [".saga/design", ".saga/screens"]
+    .into_iter()
+    .filter_map(|folder| fs::read_dir(folder).ok())
+    .flatten()
     .filter_map(Result::ok)
     .map(|file| file.path())
     .filter(|path| path.extension().is_some_and(|extension| extension == "png"))

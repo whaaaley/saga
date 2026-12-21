@@ -395,7 +395,7 @@ work 2 agent_review
 
 #### `saga status --saga <name> --screens <n>`
 
-Needs `--saga`. Prints the absolute path of each `.png` in `.saga/screens/` written since step `<n>`'s chapter began, one per line in name order, or nothing. Exit 0, or 2 with `<name> holds no step <n>`.
+Needs `--saga`. Prints the absolute path of each `.png` in `.saga/design/` or `.saga/screens/` written since step `<n>`'s chapter began, one per line in path order, or nothing. Exit 0, or 2 with `<name> holds no step <n>`.
 
 ```text
 /home/dustin/work/demo/.saga/screens/search-empty.png
