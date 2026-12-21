@@ -10,8 +10,10 @@ use gpui::{
 };
 use std::rc::Rc;
 
+#[derive(Debug, PartialEq)]
 pub enum TabState {
   Running,
+  Unstarted,
   Complete,
   Bell,
   Problem,
@@ -38,6 +40,7 @@ pub fn state_icon(state: &TabState) -> AnyElement {
     TabState::Complete => glyph(CHECKED_PATH, BLUE).into_any_element(),
     TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),
     TabState::Problem => glyph(WARNING_PATH, RED).into_any_element(),
+    TabState::Unstarted => div().size(px(TAB_ICON)).into_any_element(),
   }
 }
 

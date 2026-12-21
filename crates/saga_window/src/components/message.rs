@@ -9,9 +9,15 @@ pub fn printed_lines(reason: &str) -> Vec<String> {
 }
 
 pub fn refused(reason: &str) -> AnyElement {
-  let lines = printed_lines(reason).into_iter().map(|line| div().whitespace_nowrap().child(line));
+  refused_under(WARNING_PATH, reason, false)
+}
+
+pub fn refused_under(icon: &'static str, reason: &str, wrapped: bool) -> AnyElement {
+  let line = |line: String| if wrapped { div().whitespace_normal().child(line) } else { div().whitespace_nowrap().child(line) };
+  let lines = printed_lines(reason).into_iter().map(line);
   let printed = div()
     .id("refusal")
+    .debug_selector(|| String::from("refusal-card"))
     .max_w_full()
     .overflow_x_scroll()
     .p_4()
@@ -25,13 +31,14 @@ pub fn refused(reason: &str) -> AnyElement {
     .children(lines);
   div()
     .flex_1()
+    .min_w(px(0.))
     .flex()
     .flex_col()
     .items_center()
     .justify_center()
     .gap_4()
     .px(px(EDGE))
-    .child(svg().path(String::from(WARNING_PATH)).size(px(32.)).text_color(rgb(RED)))
+    .child(svg().path(String::from(icon)).size(px(32.)).text_color(rgb(RED)))
     .child(printed)
     .into_any_element()
 }
@@ -80,6 +87,28 @@ mod tests {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
       loading(String::from("reading 1 of 3"), 0.33)
     }
+  }
+
+  struct Refused(bool);
+
+  impl gpui::Render for Refused {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+      let reason = "saga: no chapter probe: looked in chapters, .saga/chapters, /home/u/.config/saga/chapters, each holding no probe.toml at all\n";
+      div().w(px(400.)).h(px(600.)).flex().child(refused_under(WARNING_PATH, reason, self.0))
+    }
+  }
+
+  fn card(wrapped: bool, cx: &mut gpui::TestAppContext) -> (f32, f32) {
+    let (_, cx) = cx.add_window_view(|_, _| Refused(wrapped));
+    cx.run_until_parked();
+    cx.debug_bounds("refusal-card").map(|bounds| (f32::from(bounds.size.width), f32::from(bounds.size.height))).expect("a card")
+  }
+
+  #[gpui::test]
+  fn a_wrapped_refusal_shows_its_whole_line_within_the_pane_while_the_shared_card_keeps_it_on_one(cx: &mut gpui::TestAppContext) {
+    let (wrapped, kept) = (card(true, cx), card(false, cx));
+
+    assert!(wrapped.0 <= 400. && wrapped.1 > kept.1 * 1.5, "{:?} {:?}", wrapped, kept);
   }
 
   #[gpui::test]

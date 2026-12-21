@@ -15,6 +15,42 @@ pub(crate) fn socket_path(runtime: Option<&std::ffi::OsStr>, all: bool, projects
   runtime.map(|folder| Path::new(folder).join(name))
 }
 
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Asked {
+  pub(crate) projects: Vec<PathBuf>,
+  pub(crate) preview: Option<(PathBuf, String)>,
+}
+
+const PREVIEW_MARK: u8 = 1;
+
+pub(crate) fn preview_bytes(project: &Path, saga: &str) -> Vec<u8> {
+  let mut bytes = vec![PREVIEW_MARK];
+  bytes.extend_from_slice(saga.as_bytes());
+  bytes.push(0);
+  bytes.extend_from_slice(project.as_os_str().as_bytes());
+  bytes.push(0);
+  bytes
+}
+
+pub(crate) fn asked(bytes: &[u8]) -> Asked {
+  let Some(rest) = bytes.strip_prefix(&[PREVIEW_MARK]) else {
+    return Asked {
+      projects: projects::listed_projects(bytes),
+      preview: None,
+    };
+  };
+  let mut parts = rest.splitn(2, |byte| *byte == 0);
+  let saga = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
+  let projects = projects::listed_projects(parts.next().unwrap_or_default());
+  let preview = projects.first().cloned().filter(|_| !saga.is_empty()).map(|project| (project, saga));
+  Asked { projects, preview }
+}
+
+pub(crate) fn preview_sockets(runtime: Option<&std::ffi::OsStr>, project: &Path) -> Vec<PathBuf> {
+  let alone = [project.to_path_buf()];
+  [socket_path(runtime, true, &[]), socket_path(runtime, false, &alone)].into_iter().flatten().collect()
+}
+
 pub(crate) fn project_set_hash(projects: &[PathBuf]) -> u64 {
   let mut sorted: Vec<&PathBuf> = projects.iter().collect();
   sorted.sort();
@@ -51,18 +87,25 @@ pub(crate) fn listen(path: &Path) -> std::io::Result<UnixListener> {
 
 pub(crate) const RESEND_FOR: Duration = Duration::from_secs(30);
 
-pub(crate) fn send(path: &Path, projects: &[PathBuf]) -> bool {
+pub(crate) fn launch_bytes(projects: &[PathBuf], previewing: Option<(&Path, &str)>) -> Vec<u8> {
+  if let Some((project, saga)) = previewing {
+    return preview_bytes(project, saga);
+  }
   let mut bytes = Vec::new();
   for project in projects {
     bytes.extend_from_slice(project.as_os_str().as_bytes());
     bytes.push(0);
   }
+  bytes
+}
+
+pub(crate) fn send_bytes(path: &Path, bytes: &[u8]) -> bool {
   let Ok(first) = UnixStream::connect(path) else { return false };
   let started = std::time::Instant::now();
   let mut connected = Ok(first);
   loop {
     if let Ok(stream) = connected
-      && answered(stream, &bytes)
+      && answered(stream, bytes)
     {
       return true;
     }
@@ -359,7 +402,7 @@ pub(crate) fn holds_current_saga(project: &Path) -> bool {
   })
 }
 
-pub(crate) fn receive(listener: UnixListener, requests: mpsc::Sender<(Vec<PathBuf>, UnixStream)>) {
+pub(crate) fn receive(listener: UnixListener, requests: mpsc::Sender<(Asked, UnixStream)>) {
   for connection in listener.incoming() {
     let Ok(mut stream) = connection else { continue };
     if stream.set_read_timeout(Some(Duration::from_secs(5))).is_err() {
@@ -369,7 +412,7 @@ pub(crate) fn receive(listener: UnixListener, requests: mpsc::Sender<(Vec<PathBu
     if stream.read_to_end(&mut bytes).is_err() {
       continue;
     }
-    if requests.send((projects::listed_projects(&bytes), stream)).is_err() {
+    if requests.send((asked(&bytes), stream)).is_err() {
       return;
     }
   }
@@ -391,6 +434,64 @@ mod tests {
   fn refused(stderr: &str) -> crate::parse::Run {
     let (stdout, stderr) = (String::new(), String::from(stderr));
     crate::parse::Run::Exited { code: 2, stdout, stderr }
+  }
+
+  #[test]
+  fn a_preview_request_names_its_project_and_saga_and_a_plain_one_only_projects() {
+    let project = PathBuf::from("/w/demo");
+    let bytes = preview_bytes(&project, "other/plan.toml");
+
+    assert_eq!(
+      asked(&bytes),
+      Asked {
+        projects: vec![project.clone()],
+        preview: Some((project, String::from("other/plan.toml")))
+      }
+    );
+    assert_eq!(
+      asked(b"/a\0/b\0"),
+      Asked {
+        projects: vec![PathBuf::from("/a"), PathBuf::from("/b")],
+        preview: None
+      }
+    );
+  }
+
+  #[test]
+  fn a_window_receives_a_preview_request_as_its_project_and_saga() {
+    let path = fixtures::socket_folder("preview-request").join("window.sock");
+    let listener = listen(&path).unwrap();
+    let (requests, received) = mpsc::channel();
+    std::thread::spawn(move || receive(listener, requests));
+    let project = PathBuf::from("/w/demo");
+    let sending = path.clone();
+    let sent = std::thread::spawn(move || send_bytes(&sending, &preview_bytes(&project, "export")));
+
+    let (asked, stream) = received.recv_timeout(Duration::from_secs(10)).unwrap();
+    answer(vec![stream]);
+
+    assert!(sent.join().unwrap());
+    assert_eq!(asked.preview, Some((PathBuf::from("/w/demo"), String::from("export"))));
+  }
+
+  #[test]
+  fn a_launch_that_finds_a_window_bound_since_its_preview_was_sent_asks_it_for_the_preview() {
+    let project = PathBuf::from("/w/demo");
+
+    assert_eq!(
+      (launch_bytes(std::slice::from_ref(&project), Some((&project, "export"))), launch_bytes(std::slice::from_ref(&project), None)),
+      (preview_bytes(&project, "export"), b"/w/demo\0".to_vec())
+    );
+  }
+
+  #[test]
+  fn a_preview_asks_the_all_window_first_then_the_window_of_its_project_alone() {
+    let runtime = std::ffi::OsStr::new("/run/user/1000");
+    let project = PathBuf::from("/w/demo");
+    let alone = socket_path(Some(runtime), false, std::slice::from_ref(&project)).unwrap();
+
+    assert_eq!(preview_sockets(Some(runtime), &project), vec![PathBuf::from("/run/user/1000/saga-window.sock"), alone]);
+    assert_eq!(preview_sockets(None, &project), Vec::<PathBuf>::new());
   }
 
   #[test]

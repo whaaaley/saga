@@ -230,7 +230,7 @@ fn signing(waiting: &Waiting) -> Option<(String, AnyElement)> {
 fn status_line(event: Option<(&str, u64)>, raw: bool) -> AnyElement {
   let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
   let event = event.map(|(said, ago)| (now.saturating_sub(ago * 1000), String::from(said)));
-  status_bar::status_bar(event.as_ref(), raw, |_, _, _| {}).into_any_element()
+  status_bar::status_bar(event.as_ref(), None, raw, |_, _, _| {}).into_any_element()
 }
 
 fn request_row(tool: &str, title: &str, labels: (&'static str, &'static str), busy: bool) -> RequestRow {

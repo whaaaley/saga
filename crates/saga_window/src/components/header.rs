@@ -134,13 +134,20 @@ pub fn header_state(complete: bool, held: bool, dropping: bool, waiting: bool) -
 }
 
 pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiting: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
-  let (word, color) = header_state(complete, held, dropping, waiting);
+  framed(status, parse::eyebrow(status), header_state(complete, held, dropping, waiting), complete, signing, beside)
+}
+
+pub fn preview_header(status: &Status, eyebrow: String) -> impl IntoElement {
+  framed(status, eyebrow, ("PREVIEW", MUTED), false, None, None)
+}
+
+fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), complete: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
   let state = div().text_color(rgb(color)).child(word);
   let title = div()
     .flex()
     .flex_col()
     .gap_1()
-    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(parse::eyebrow(status)))
+    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(eyebrow))
     .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(status.name.clone()));
   let side = div().flex().items_center().gap_4().child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)).children(beside);
   let mut shown = div()
@@ -249,6 +256,23 @@ mod tests {
   #[test]
   fn a_waiting_saga_with_no_drop_says_waiting() {
     assert_eq!(header_state(false, false, false, true).0, "WAITING");
+  }
+
+  #[gpui::test]
+  fn a_preview_header_stands_as_tall_as_a_waiting_saga_s(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let status = parse::parse_status(RELEASED);
+    let shown = status.clone();
+    cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(720.), px(900.)), move |_, _| {
+      let preview = div()
+        .debug_selector(|| String::from("preview"))
+        .child(preview_header(&shown, String::from("PREVIEW / 4 STEPS / 0 WEAK CHECKS / NOTHING STARTED")));
+      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, false, false, false, true, None, None));
+      div().w(px(720.)).child(preview).child(waiting).into_any_element()
+    });
+
+    let (preview, waiting) = (cx.debug_bounds("preview").unwrap(), cx.debug_bounds("waiting").unwrap());
+    assert_eq!(preview.size, waiting.size);
   }
 
   #[gpui::test]

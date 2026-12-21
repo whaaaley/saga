@@ -6,7 +6,7 @@ use crate::components::section_heading;
 use crate::components::shine;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
-use crate::icons::{CHECKED_PATH, DECLINED_PATH, GATE_PATH, HELD_PATH, LOCK_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, UNCHECKED_PATH, WARNING_PATH};
+use crate::icons::{CHECKED_PATH, DECLINED_PATH, GATE_PATH, HELD_PATH, LOCK_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
 use crate::list_rows::{Header, ListRow, Need, NeedState};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
@@ -34,6 +34,17 @@ pub fn clipped(text: impl Into<SharedString>, background: Rgba) -> Div {
 pub fn spinner(size: f32) -> gpui::Svg {
   let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
   svg().path(String::from(SPINNER_PATH)).flex_none().size(px(size)).text_color(rgb(BLUE)).with_transformation(turn)
+}
+
+fn detail_path(label: &StepLabel) -> Option<&'static str> {
+  match label {
+    _ if let Some(path) = fix_mark(label) => Some(path),
+    StepLabel::Open => Some(UNCHECKED_PATH),
+    StepLabel::Fixed => Some(CHECKED_PATH),
+    StepLabel::Declined => Some(DECLINED_PATH),
+    StepLabel::Warned => Some(TRIANGLE_PATH),
+    _ => None,
+  }
 }
 
 fn icon(chapter: &ChapterLine) -> AnyElement {
@@ -195,7 +206,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
     StepLabel::Fixed => rgb(GREEN).into(),
     StepLabel::Round => rgb(MUTED).into(),
     StepLabel::Declined => rgb(MUTED).into(),
-    StepLabel::Rejected | StepLabel::Asked => rgb(AMBER).into(),
+    StepLabel::Rejected | StepLabel::Asked | StepLabel::Warned => rgb(AMBER).into(),
     StepLabel::Failed => rgb(RED).into(),
   };
   let shown = match step.label {
@@ -212,13 +223,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
     let turning = spinner(MARK_SIZE).mt(px(style::first_line_icon_top(13., MARK_SIZE))).into_any_element();
     return inset.flex().items_start().gap_2().child(turning).child(goal.flex_1().min_w(px(0.))).into_any_element();
   }
-  let path = match step.label {
-    _ if let Some(path) = fix_mark(&step.label) => path,
-    StepLabel::Open => UNCHECKED_PATH,
-    StepLabel::Fixed => CHECKED_PATH,
-    StepLabel::Declined => DECLINED_PATH,
-    _ => return inset.child(goal).into_any_element(),
-  };
+  let Some(path) = detail_path(&step.label) else { return inset.child(goal).into_any_element() };
   let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(style::first_line_icon_top(13., MARK_SIZE))).text_color(color);
   inset.flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
 }
@@ -686,6 +691,24 @@ mod tests {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
       div().size_full().child(header(&self.0, Heading::Chapter, &unglided()))
     }
+  }
+
+  #[gpui::test]
+  fn a_weak_check_s_warning_draws_with_its_icon_as_a_declined_finding_does(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let row = |label: StepLabel| Step {
+      label,
+      goal: String::from("an empty file at .saga/probe.md passes"),
+    };
+    cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(600.), px(200.)), move |_, _| {
+      let warned = div().debug_selector(|| String::from("warned")).child(step_row(&row(StepLabel::Warned), 0.));
+      let declined = div().debug_selector(|| String::from("declined")).child(step_row(&row(StepLabel::Declined), 0.));
+      div().w(px(600.)).child(warned).child(declined).into_any_element()
+    });
+
+    assert_eq!(cx.debug_bounds("warned").unwrap().size, cx.debug_bounds("declined").unwrap().size);
+    assert_eq!(fix_mark(&StepLabel::Warned), None);
+    assert_eq!(detail_path(&StepLabel::Warned), Some(TRIANGLE_PATH));
   }
 
   #[gpui::test]

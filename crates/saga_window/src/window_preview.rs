@@ -31,6 +31,7 @@ mod sound;
 mod style;
 mod tabs;
 mod toasts;
+mod unstarted;
 mod watch;
 
 mod components {

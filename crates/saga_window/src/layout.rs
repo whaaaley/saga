@@ -103,6 +103,7 @@ pub(crate) fn merged_order(saved: &[SagaTab], shown: &[SagaTab]) -> Vec<SagaTab>
       order.push(tab.clone());
     }
   }
+  order.retain(|tab| crate::unstarted::previewed(&tab.saga).is_none());
   order
 }
 
@@ -142,6 +143,21 @@ mod tests {
   use super::*;
   use crate::fixtures;
   use crate::fixtures::LAYOUT_TOML;
+
+  #[test]
+  fn a_preview_tab_is_never_saved_in_the_order() {
+    let work = SagaTab {
+      project: PathBuf::from("/w/demo"),
+      saga: String::from("work"),
+    };
+    let preview = SagaTab {
+      project: PathBuf::from("/w/demo"),
+      saga: crate::unstarted::tab_saga("export"),
+    };
+
+    assert_eq!(merged_order(&[], &[preview.clone(), work.clone()]), vec![work.clone()]);
+    assert_eq!(merged_order(std::slice::from_ref(&work), &[work.clone(), preview]), vec![work]);
+  }
 
   #[test]
   fn a_saved_layout_keeps_the_sound_command_beside_it() {

@@ -25,7 +25,7 @@ use crate::sign_off::{Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Wait
 use crate::sign_off_facts::ChapterFacts;
 use crate::socket::{Filed, StripRow};
 use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MUTED, RED, TEXT};
-use crate::tabs::{Inputs, Lifecycle, Project, SagaTab, SagaTabs};
+use crate::tabs::{Inputs, Lifecycle, Listed, Project, SagaTab, SagaTabs};
 use crate::toasts::{TOAST_TOP, Toasts};
 use crate::watch::Wanted;
 use gpui::{AnyElement, App, Bounds, Context, FocusHandle, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size};
@@ -58,6 +58,7 @@ mod start_shortcuts;
 mod style;
 mod tabs;
 mod toasts;
+mod unstarted;
 use saga_format::version;
 mod watch;
 
@@ -178,6 +179,7 @@ struct SagaWindow {
   sidebar_open: bool,
   raw: bool,
   raw_pane: std::cell::RefCell<raw_view::RawPane>,
+  shown_pane: std::cell::RefCell<raw_view::ShownPane>,
   issues_pane: std::cell::RefCell<issues_sidebar::IssuesPane>,
   issues_open: bool,
   backlogs: HashMap<PathBuf, issues::Backlog>,
@@ -187,6 +189,8 @@ struct SagaWindow {
   others_failure: Option<String>,
   toasts: Toasts,
   toast_wake: Option<std::time::Instant>,
+  previews: Vec<(SagaTab, String)>,
+  preview_reads: HashMap<SagaTab, unstarted::Read>,
 }
 
 type DialogView = (String, Vec<String>, (&'static str, &'static str), bool);
@@ -671,6 +675,10 @@ impl SagaWindow {
   fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
     let was = self.tabs.clone();
     self.tabs = tabs::closed(&self.tabs, index);
+    let previewed: Vec<SagaTab> = self.tabs.closed.iter().filter(|tab| unstarted::previewed(&tab.saga).is_some()).cloned().collect();
+    self.tabs.closed.retain(|tab| !previewed.contains(tab));
+    self.previews.retain(|(tab, _)| !previewed.contains(tab));
+    self.preview_reads.retain(|tab, _| !previewed.contains(tab));
     for tab in self.tabs.closed.iter().filter(|tab| !was.closed.contains(tab)) {
       if let Some(run) = self.runs.get(tab) {
         self.layout.closed.push((tab.clone(), *run));
@@ -947,6 +955,7 @@ impl SagaWindow {
     for tab in self.tabs.tabs.clone() {
       let state = match self.states.get(&tab) {
         _ if notices::rings(&self.notices, &tab) => TabState::Bell,
+        Some(project) if unstarted::previewed(&tab.saga).is_some() => tabs::preview_tab_state(project.view.as_ref()),
         Some(project) => tabs::tab_state(project.view.as_ref()),
         None => TabState::Running,
       };
@@ -1020,7 +1029,38 @@ impl SagaWindow {
   }
 
   fn sidebar_available(&self) -> bool {
-    self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.states.get(tab)).is_some_and(|state| !state.sidebar_off)
+    self.shown_preview().is_none() && self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.states.get(tab)).is_some_and(|state| !state.sidebar_off)
+  }
+
+  fn shown_preview(&self) -> Option<&unstarted::Read> {
+    self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.preview_reads.get(tab))
+  }
+
+  fn open_preview(&mut self, project: PathBuf, argument: String) {
+    let tab = SagaTab {
+      project: project.clone(),
+      saga: unstarted::tab_saga(&unstarted::saga_name(Path::new(&argument))),
+    };
+    if !self.previews.iter().any(|(open, _)| *open == tab) {
+      self.previews.push((tab.clone(), argument));
+    }
+    self.projects = socket::with_requested(&self.projects, vec![project]);
+    self.tabs.closed.retain(|closed| *closed != tab);
+    self.tabs = unstarted::opened(&self.tabs, tab.clone());
+    self.opening = Some(tab);
+    self.place = Some(false);
+  }
+
+  fn take_asked(&mut self, asked: Vec<socket::Asked>) -> Vec<PathBuf> {
+    let mut previewed = Vec::new();
+    for asked in asked {
+      self.projects = socket::with_requested(&self.projects, asked.projects);
+      if let Some((project, argument)) = asked.preview {
+        previewed.push(project.clone());
+        self.open_preview(project, argument);
+      }
+    }
+    previewed
   }
 
   fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1044,7 +1084,8 @@ impl SagaWindow {
       }
       cx.notify();
     });
-    status_bar::status_bar(event, self.raw, toggle)
+    let note = self.shown_preview().map(|read| read.note.as_str());
+    status_bar::status_bar(event, note, self.raw, toggle)
   }
 
   fn sign_off_buttons(&self, unheld_only: bool, cx: &mut Context<Self>) -> Option<SignOffButtons> {
@@ -1314,6 +1355,10 @@ impl SagaWindow {
         }
         return message::centered(SEARCH_PATH, MUTED, String::from("no saga is started"));
       }
+      View::Refused(_) if self.raw && self.shown_preview().is_some() => {
+        return self.shown_preview().map(|read| raw_view::raw_shown(&read.raw, &mut self.shown_pane.borrow_mut())).unwrap_or_else(|| div().into_any_element());
+      }
+      View::Refused(reason) if self.shown_preview().is_some() => return message::refused_under(icons::TRIANGLE_PATH, &reason, true),
       View::Refused(reason) => {
         let Some(buttons) = buttons else { return message::refused(&reason) };
         return message::refused_with_buttons(&reason, &buttons, failure);
@@ -1348,7 +1393,8 @@ impl SagaWindow {
     let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
     let mut lazy = self.lazy.borrow_mut();
     let screens = self.shown_state().map_or(&[][..], |state| state.screens.as_slice());
-    let columns = lazy.sync_saga(&status, &titled, screens, begins, cx);
+    let from_top = unstarted::from_top(begins, self.shown_preview().is_some());
+    let columns = lazy.sync_saga(&status, &titled, screens, from_top, cx);
     let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
     let chaptered = lazy.rows.iter().any(|row| matches!(row, list_rows::ListRow::Header(_)));
     let selected = self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.selected.get(tab).copied());
@@ -1399,6 +1445,11 @@ impl SagaWindow {
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));
     let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);
     let band = band::band_view(band, &self.band, columns, &key);
+    if let Some(read) = self.shown_preview() {
+      let header = header::preview_header(&status, read.header.clone()).into_any_element();
+      let body = if self.raw { raw_view::raw_shown(&read.raw, &mut self.shown_pane.borrow_mut()) } else { area.into_any_element() };
+      return saga_view::saga_view(header, strip.take(), body, div(), toasts.take());
+    }
     if self.raw {
       let run = self.shown_state().and_then(|shown| shown.agent.as_ref()).map(|agent| &agent.run);
       let said = current.as_ref().map_or("complete", |current| current.printed.as_str());
@@ -1796,6 +1847,20 @@ impl SagaWindow {
       }
     }
     self.empty = empty;
+    for (tab, _) in &self.previews {
+      let listed = Listed {
+        name: tab.saga.clone(),
+        lifecycle: Lifecycle::Waiting,
+        run: 0,
+      };
+      match found.iter_mut().find(|(project, _)| *project == tab.project) {
+        Some((_, names)) => names.push(listed),
+        None => found.push((tab.project.clone(), vec![listed])),
+      }
+      if let Some(read) = self.preview_reads.get(tab) {
+        views.push((tab.clone(), read.view.clone(), SignOffs::default()));
+      }
+    }
     for (project, sagas) in &found {
       for saga in sagas {
         let tab = SagaTab {
@@ -1999,6 +2064,12 @@ impl SagaWindow {
   }
 }
 
+fn read_preview(sagas: &[PathBuf], project: &Path, argument: &str) -> unstarted::Read {
+  let [show, inputs, marks] = unstarted::commands(argument).map(|words| parse::run(sagas, project, &words));
+  let global = unstarted::global_folder(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
+  unstarted::read(project, argument, global.as_deref(), unstarted::Printed { show, inputs, marks })
+}
+
 fn opened_tab(sagas: &[PathBuf], projects: &[PathBuf], launching: &tabs::Launching) -> Result<SagaTab, String> {
   let list = |project: &PathBuf| (project.clone(), parse::output(parse::run(sagas, project, &[String::from("list")])).map(|(_, text)| tabs::listed(&text)).unwrap_or_default());
   let tab = tabs::launched_tab(&projects.iter().map(list).collect::<Vec<_>>(), &launching.saga)?;
@@ -2021,6 +2092,13 @@ fn main() {
   let all = launch.all;
   let launching = launch.tab.map(|saga| tabs::Launching::new(saga, launch.show));
   let projects: Vec<PathBuf> = launch.projects.iter().map(|project| fs::canonicalize(project).unwrap_or_else(|_| project.clone())).collect();
+  let previewing = launch.preview.clone().map(|argument| (projects[0].clone(), argument));
+  if let Some((project, argument)) = &previewing {
+    let bytes = socket::preview_bytes(project, argument);
+    if socket::preview_sockets(env::var_os("XDG_RUNTIME_DIR").as_deref(), project).iter().any(|path| socket::send_bytes(path, &bytes)) {
+      exit(0);
+    }
+  }
   let sagas = match env::current_exe() {
     Ok(executable) => parse::candidates(&executable),
     Err(_) => vec![PathBuf::from("saga")],
@@ -2033,11 +2111,12 @@ fn main() {
     }
   };
   let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref(), launch.all, &projects).filter(|_| opening.is_none());
+  let asking = socket::launch_bytes(&projects, previewing.as_ref().map(|(project, argument)| (project.as_path(), argument.as_str())));
   let listener = match &socket {
-    Some(path) if socket::send(path, &projects) => exit(0),
+    Some(path) if socket::send_bytes(path, &asking) => exit(0),
     Some(path) => match socket::listen(path) {
       Ok(listener) => Some(listener),
-      Err(error) if error.kind() == ErrorKind::AddrInUse && socket::send(path, &projects) => exit(0),
+      Err(error) if error.kind() == ErrorKind::AddrInUse && socket::send_bytes(path, &asking) => exit(0),
       Err(error) => {
         eprintln!("cannot share a window through {}: {}", path.display(), error);
         exit(2);
@@ -2112,13 +2191,22 @@ fn main() {
           let mut discovering: HashSet<PathBuf> = HashSet::new();
           let mut first = true;
           loop {
-            let (asked, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
-            let added = |window: &mut SagaWindow, _: &mut Context<SagaWindow>| {
-              window.projects = socket::with_requested(&window.projects, asked.into_iter().flatten().collect());
+            let (asked, senders): (Vec<socket::Asked>, Vec<UnixStream>) = received.try_iter().unzip();
+            let added = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+              let previewed = window.take_asked(asked);
               window.polls_started += 1;
-              (window.projects.clone(), window.polls_started, window.selected.clone())
+              cx.notify();
+              (
+                window.projects.clone(),
+                window.polls_started,
+                window.selected.clone(),
+                window.previews.clone(),
+                window.preview_reads.keys().cloned().collect::<HashSet<SagaTab>>(),
+                previewed,
+              )
             };
-            let Ok((given, started, selected)) = this.update(cx, added) else { break };
+            let Ok((given, started, selected, previews, previews_read, previewed)) = this.update(cx, added) else { break };
+            changed.extend(previewed);
             socket::answer(senders);
             let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
             let registered = registry.filter(|_| all).and_then(|path| fs::read(path).ok()).map(|bytes| projects::listed_projects(&bytes)).unwrap_or_default();
@@ -2208,6 +2296,20 @@ fn main() {
               fresh.extend(polled);
             }
             first = false;
+            let preview_reading: Vec<(SagaTab, String)> = previews.into_iter().filter(|(tab, _)| reading.contains(&tab.project) || !previews_read.contains(tab)).collect();
+            let preview_sagas = sagas.clone();
+            let read_previews: Vec<(SagaTab, unstarted::Read)> = cx
+              .background_executor()
+              .spawn(async move {
+                preview_reading
+                  .into_iter()
+                  .map(|(tab, argument)| {
+                    let read = read_preview(&preview_sagas, &tab.project, &argument);
+                    (tab, read)
+                  })
+                  .collect()
+              })
+              .await;
             let (read_issues, read_features, read_auto) = cx
               .background_executor()
               .spawn(async move {
@@ -2219,15 +2321,27 @@ fn main() {
                 (read_issues, read_features, read_auto)
               })
               .await;
+            let preview_watches: Vec<(PathBuf, Vec<PathBuf>, Vec<PathBuf>)> = read_previews.iter().map(|(tab, read)| (tab.project.clone(), read.files.clone(), read.folders.clone())).collect();
             if let Some(home) = socket::state_home() {
               for ((project, _), _) in &fresh {
                 let listed: Vec<PathBuf> = inputs.iter().filter(|((owner, _), _)| owner == project).flat_map(|(_, paths)| paths.clone()).collect();
-                let _ = watch_sets.send((project.clone(), watch::project_watches(&home, project, &listed)));
+                let previewed = || preview_watches.iter().filter(|(owner, _, _)| owner == project);
+                let files = previewed().flat_map(|(_, files, _)| files.clone());
+                let folders: Vec<PathBuf> = previewed().flat_map(|(_, _, folders)| folders.clone()).collect();
+                let listed: Vec<PathBuf> = listed.into_iter().chain(files).collect();
+                let mut wanted = watch::project_watches(&home, project, &listed);
+                wanted.extend(folders.into_iter().map(|folder| Wanted { folder, name: None }));
+                let _ = watch_sets.send((project.clone(), wanted));
               }
             }
             let results = tabs::replayed(&mut cache, &open);
             let everything = open.clone();
             let settled = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+              for (tab, read) in read_previews {
+                if window.previews.iter().any(|(open, _)| *open == tab) {
+                  window.preview_reads.insert(tab, read);
+                }
+              }
               for (project, run) in read_issues {
                 let backlog = issues::backlog_after(window.backlogs.get(&project), run);
                 window.backlogs.insert(project, backlog);
@@ -2251,14 +2365,14 @@ fn main() {
               window.first_read = window.first_read.settle();
               window.polled(results, open, started, cx);
               window.close_stale_dialog(cx);
-              let (late, senders): (Vec<Vec<PathBuf>>, Vec<UnixStream>) = received.try_iter().unzip();
-              window.projects = socket::with_requested(&window.projects, late.into_iter().flatten().collect());
+              let (late, senders): (Vec<socket::Asked>, Vec<UnixStream>) = received.try_iter().unzip();
+              let previewed = window.take_asked(late);
               socket::answer(senders);
               window.check_build();
+              previewed
             };
-            if this.update(cx, settled).is_err() {
-              break;
-            }
+            let Ok(previewed) = this.update(cx, settled) else { break };
+            changed.extend(previewed);
             let batch = next_batch(&batches, cx).await;
             woken = batch.as_ref().is_none_or(|found| !found.projects.is_empty());
             if let Some(found) = &batch {
@@ -2269,7 +2383,7 @@ fn main() {
           }
         })
         .detach();
-        SagaWindow {
+        let mut shown = SagaWindow {
           launching,
           opening,
           projects,
@@ -2327,6 +2441,7 @@ fn main() {
           sidebar_open: true,
           raw: false,
           raw_pane: std::cell::RefCell::new(raw_view::RawPane::new()),
+          shown_pane: std::cell::RefCell::new(raw_view::ShownPane::new()),
           issues_pane: std::cell::RefCell::new(issues_sidebar::IssuesPane::new()),
           issues_open: true,
           backlogs: HashMap::new(),
@@ -2336,7 +2451,13 @@ fn main() {
           others_failure: None,
           toasts: Toasts::default(),
           toast_wake: None,
+          previews: Vec::new(),
+          preview_reads: HashMap::new(),
+        };
+        if let Some((project, argument)) = previewing.clone() {
+          shown.open_preview(project, argument);
         }
+        shown
       })
     });
     if let Err(error) = opened {

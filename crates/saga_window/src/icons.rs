@@ -9,6 +9,8 @@ pub(crate) const UNCHECKED_PATH: &str = "unchecked.svg";
 
 pub(crate) const WARNING_PATH: &str = "warning.svg";
 
+pub(crate) const TRIANGLE_PATH: &str = "warning-triangle.svg";
+
 pub(crate) const SEARCH_PATH: &str = "search.svg";
 
 pub(crate) const HELD_PATH: &str = "held.svg";
@@ -47,11 +49,12 @@ pub(crate) const ISSUES_PATH: &str = "issues.svg";
 
 pub(crate) const ISSUES_OPEN_PATH: &str = "issues-open.svg";
 
-pub(crate) const ICONS: [(&str, &[u8]); 23] = [
+pub(crate) const ICONS: [(&str, &[u8]); 24] = [
   (SPINNER_PATH, include_bytes!("../../../assets/icons/spinner.svg")),
   (CHECKED_PATH, include_bytes!("../../../assets/icons/check-circle-fill.svg")),
   (UNCHECKED_PATH, include_bytes!("../../../assets/icons/circle.svg")),
   (WARNING_PATH, include_bytes!("../../../assets/icons/warning-circle.svg")),
+  (TRIANGLE_PATH, include_bytes!("../../../assets/icons/warning.svg")),
   (SEARCH_PATH, include_bytes!("../../../assets/icons/magnifying-glass.svg")),
   (HELD_PATH, include_bytes!("../../../assets/icons/x-circle.svg")),
   (LOCK_PATH, include_bytes!("../../../assets/icons/lock.svg")),

@@ -14,12 +14,26 @@ pub fn raw_lines(current: &str, past: &[String], output: &str) -> Vec<RawLine> {
   lines
 }
 
+pub fn shown_lines(show: &str) -> Vec<RawLine> {
+  let mut lines = vec![RawLine::Label("SAGA SHOW")];
+  lines.extend(show.lines().map(|line| RawLine::Printed(String::from(line))));
+  lines
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
 
   fn printed(lines: &[&str]) -> Vec<RawLine> {
     lines.iter().map(|line| RawLine::Printed(String::from(*line))).collect()
+  }
+
+  #[test]
+  fn a_preview_shows_what_saga_show_printed_under_saga_show_with_no_run_output() {
+    let mut expected = vec![RawLine::Label("SAGA SHOW")];
+    expected.extend(printed(&["CSV export", "  locked  1. Write it", "warning: step 1: weak"]));
+
+    assert_eq!(shown_lines("CSV export\n  locked  1. Write it\nwarning: step 1: weak\n"), expected);
   }
 
   #[test]

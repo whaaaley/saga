@@ -9,7 +9,7 @@ use crate::{parse, sign_off, socket, version, watch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub(crate) const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]";
+pub(crate) const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...] | saga-window --preview <saga>";
 
 pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
   if args.is_empty() {
@@ -49,6 +49,7 @@ pub(crate) struct Launch {
   pub(crate) tab: Option<String>,
   pub(crate) show: Option<Row>,
   pub(crate) all: bool,
+  pub(crate) preview: Option<String>,
 }
 
 fn row(written: &str) -> Option<Row> {
@@ -63,10 +64,12 @@ fn row(written: &str) -> Option<Row> {
 
 pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
   let usage = || String::from(USAGE);
-  let (mut tab, mut show, mut all, mut rest) = (None, None, false, Vec::new());
+  let (mut tab, mut show, mut all, mut rest, mut preview) = (None, None, false, Vec::new(), None);
   let mut words = args.iter();
   while let Some(word) = words.next() {
     match word.as_str() {
+      "--preview" if preview.is_none() => preview = Some(words.next().ok_or_else(usage)?.clone()),
+      "--preview" => return Err(usage()),
       "--tab" => tab = Some(words.next().ok_or_else(usage)?.clone()),
       "--all" => all = true,
       "-C" => rest.push(words.next().ok_or_else(usage)?.clone()),
@@ -77,9 +80,12 @@ pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
   if show.is_some() && tab.is_none() {
     return Err(usage());
   }
+  if preview.is_some() && (tab.is_some() || all || !rest.is_empty()) {
+    return Err(usage());
+  }
   let projects = projects(&rest)?;
 
-  Ok(Launch { projects, tab, show, all })
+  Ok(Launch { projects, tab, show, all, preview })
 }
 
 pub(crate) fn launched_tab(projects: &[(PathBuf, Vec<Listed>)], saga: &str) -> Result<SagaTab, String> {
@@ -404,6 +410,13 @@ pub(crate) fn waits_on_user(project: &Project) -> bool {
   project.sign_off.is_some() || !project.rows.is_empty()
 }
 
+pub(crate) fn preview_tab_state(view: Option<&View>) -> TabState {
+  match view {
+    Some(View::Refused(_)) | Some(View::NotFound) => TabState::Problem,
+    _ => TabState::Unstarted,
+  }
+}
+
 pub(crate) fn tab_state(view: Option<&View>) -> TabState {
   match view {
     Some(View::Saga { complete: true, .. }) => TabState::Complete,
@@ -577,6 +590,15 @@ pub(crate) fn forget_agent_reads(read: &mut Result<Vec<(Listed, View, SignOffs)>
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_readable_preview_s_tab_draws_no_icon_and_a_refused_one_its_warning() {
+    let refused = View::Refused(String::from("no saga"));
+    assert_eq!(
+      [preview_tab_state(None), preview_tab_state(Some(&refused)), preview_tab_state(Some(&View::NotFound))],
+      [TabState::Unstarted, TabState::Problem, TabState::Problem]
+    );
+  }
 
   #[test]
   fn the_reader_reports_its_list_and_each_finished_status_before_the_last_status_is_released() {
@@ -1150,6 +1172,35 @@ mod tests {
 
       assert_eq!(show.written(), written);
     }
+  }
+
+  #[test]
+  fn preview_names_the_saga_to_show_before_it_starts() {
+    let launch = launch(&words("--preview export")).unwrap();
+
+    assert_eq!((launch.preview, launch.projects, launch.tab, launch.all), (Some(String::from("export")), vec![PathBuf::from(".")], None, false));
+  }
+
+  #[test]
+  fn preview_with_no_saga_twice_or_beside_another_choice_of_tab_or_project_is_refused_with_the_usage() {
+    for line in [
+      "--preview",
+      "--preview a --preview b",
+      "--preview a --tab w",
+      "--preview a --tab w --show 3",
+      "--preview a --all",
+      "--preview a -C src",
+      "--preview a src",
+    ] {
+      let refused = launch(&words(line)).unwrap_err();
+
+      assert!(refused.contains(USAGE), "{}", line);
+    }
+  }
+
+  #[test]
+  fn the_usage_names_preview() {
+    assert!(USAGE.contains("--preview <saga>"));
   }
 
   #[test]

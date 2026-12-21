@@ -4,7 +4,7 @@ use crate::components::log_pane::LogPane;
 use crate::components::raw_text::{self, RawLine};
 use crate::list_rows::changed_range;
 use crate::style::{EDGE, LINE_RATIO, MONO_FAMILY, MUTED, SANS_FAMILY, TEXT};
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, list, px, rgb};
+use gpui::{AnyElement, IntoElement, ListOffset, ParentElement, Styled, div, list, px, rgb};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -105,10 +105,49 @@ pub(crate) fn raw_view(said: &str, past: &[Arc<AgentRun>], run: Option<&Arc<Agen
   pane.log.scroll.list_area(shown).flex_1().min_h(px(0.)).into_any_element()
 }
 
+pub(crate) struct ShownPane {
+  pub(crate) log: LogPane,
+  show: Option<String>,
+  lines: Rc<Vec<RawLine>>,
+}
+
+impl ShownPane {
+  pub(crate) fn new() -> ShownPane {
+    ShownPane {
+      log: LogPane::new(MONO_SIZE * LINE_RATIO),
+      show: None,
+      lines: Rc::default(),
+    }
+  }
+
+  fn sync(&mut self, show: &str) {
+    if self.show.as_deref() == Some(show) {
+      return self.log.unchanged();
+    }
+    let lines = raw_text::shown_lines(show);
+    let (range, count) = changed_range(&self.lines, &lines);
+    let top = self.show.is_none().then_some(ListOffset { item_ix: 0, offset_in_item: px(0.) });
+    let last = lines.len().saturating_sub(1);
+    match top {
+      Some(top) => self.log.splice_keeping(range, count, Some(top)),
+      None => self.log.splice(range, count, |at| at.min(last)),
+    }
+    self.show = Some(String::from(show));
+    self.lines = Rc::new(lines);
+  }
+}
+
+pub(crate) fn raw_shown(show: &str, pane: &mut ShownPane) -> AnyElement {
+  pane.sync(show);
+  let lines = pane.lines.clone();
+  let shown = list(pane.log.state.clone(), move |at, _, _| raw_row(&lines[at])).pb(px(EDGE));
+  pane.log.scroll.list_area(shown).flex_1().min_h(px(0.)).into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
-  use gpui::{Context, Render, TestAppContext, VisualTestContext, Window, size};
+  use gpui::{Context, InteractiveElement, Render, TestAppContext, VisualTestContext, Window, size};
   use std::cell::RefCell;
 
   fn run(lines: usize) -> Arc<AgentRun> {
@@ -117,6 +156,40 @@ mod tests {
       printed.push_str(&format!("tool+ test case_{} ... ok\n", line));
     }
     Arc::new(crate::components::agent_output::parse(&printed).expect("a run"))
+  }
+
+  struct Previewed(String, Rc<RefCell<ShownPane>>);
+
+  impl Render for Previewed {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+      div().size_full().flex().flex_col().debug_selector(|| String::from("shown")).child(raw_shown(&self.0, &mut self.1.borrow_mut()))
+    }
+  }
+
+  #[gpui::test]
+  fn a_preview_s_raw_text_draws_a_row_per_printed_line_under_its_label(cx: &mut TestAppContext) {
+    let show = String::from("CSV export\n  locked  1. Write it\nwarning: step 1: weak\n");
+    let pane = Rc::new(RefCell::new(ShownPane::new()));
+    let held = pane.clone();
+    let (_, cx) = cx.add_window_view(|_, _| Previewed(show, held));
+    cx.simulate_resize(size(px(600.), px(400.)));
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("shown").is_some_and(|shown| shown.size.height > px(0.)));
+    assert_eq!(pane.borrow().lines.len(), 4);
+  }
+
+  #[gpui::test]
+  fn a_long_preview_s_raw_text_lays_out_only_the_rows_in_view_from_its_top(cx: &mut TestAppContext) {
+    let show: String = (0..10_000).map(|step| format!("  locked  {}. Write it\n", step + 1)).collect();
+    let pane = Rc::new(RefCell::new(ShownPane::new()));
+    let held = pane.clone();
+    let (_, cx) = cx.add_window_view(|_, _| Previewed(show, held));
+    cx.simulate_resize(size(px(600.), px(400.)));
+    cx.run_until_parked();
+
+    let state = pane.borrow().log.state.clone();
+    assert_eq!((state.bounds_for_item(0).is_some(), state.bounds_for_item(9_000).is_some()), (true, false));
   }
 
   type Held = Rc<RefCell<(Arc<AgentRun>, RawPane, &'static str, Vec<Arc<AgentRun>>)>>;

@@ -60,6 +60,7 @@ pub(crate) enum StepLabel {
   Rejected,
   Failed,
   Asked,
+  Warned,
 }
 
 #[derive(Debug, PartialEq, Clone)]
