@@ -6246,6 +6246,30 @@ mod other_tools {
   }
 
   #[test]
+  fn a_window_found_nowhere_names_the_command_that_installs_it() {
+    let project = Project::new();
+    let alone = project.root.join("alone");
+    fs::create_dir_all(&alone).unwrap();
+    let saga = alone.join("saga");
+    if fs::hard_link(env!("CARGO_BIN_EXE_saga"), &saga).is_err() {
+      fs::copy(env!("CARGO_BIN_EXE_saga"), &saga).unwrap();
+    }
+
+    let mut tries = 0;
+    let output = loop {
+      tries += 1;
+      match Command::new(&saga).arg("window").current_dir(&project.root).env("PATH", &alone).output() {
+        Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => std::thread::sleep(std::time::Duration::from_millis(20)),
+        ran => break ran.unwrap(),
+      }
+    };
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "saga: saga-window not found; install it with cargo install --path crates/saga_window\n");
+  }
+
+  #[test]
   fn the_cli_spawns_only_sh_itself_and_its_window() {
     for path in files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
       let text = fs::read_to_string(&path).unwrap();
