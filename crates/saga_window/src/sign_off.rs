@@ -391,6 +391,18 @@ pub(crate) enum DialogTarget {
   Request { project: PathBuf, tool: String, id: String },
 }
 
+pub(crate) fn source(project: &std::path::Path, name: &str) -> String {
+  format!("{} / {}", crate::tabs::tab_name(project), name)
+}
+
+pub(crate) fn dialog_source(target: &DialogTarget, tab: Option<&crate::tabs::SagaTab>, filed: Option<&Filed>) -> Option<String> {
+  match (target, filed) {
+    (DialogTarget::Request { project, .. }, Some(filed)) if filed.tool == "saga" && !filed.saga.is_empty() => Some(source(project, &filed.saga)),
+    (DialogTarget::Request { project, tool, .. }, _) => Some(source(project, tool)),
+    _ => tab.map(|tab| source(&tab.project, &tab.saga)),
+  }
+}
+
 pub(crate) fn dismissal(open: Option<&DialogTarget>) -> Option<DialogTarget> {
   open.cloned()
 }
@@ -528,6 +540,47 @@ pub(crate) fn chapters_named(numbers: &[usize]) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_dialog_names_its_source_by_project_folder_and_saga_or_tool() {
+    assert_eq!(source(std::path::Path::new("/w/tooling/saga"), "work"), "saga / work");
+    assert_eq!(source(std::path::Path::new("/w/tooling/canon"), "canon"), "canon / canon");
+  }
+
+  #[test]
+  fn a_request_dialog_names_its_tool_and_a_saga_dialog_its_tab_s_saga() {
+    let request = DialogTarget::Request {
+      project: PathBuf::from("/w/review-loop"),
+      tool: String::from("canon"),
+      id: String::from("r-1"),
+    };
+    let tab = crate::fixtures::tab("/w/tooling/saga", "work");
+
+    assert_eq!(dialog_source(&request, None, None), Some(String::from("review-loop / canon")));
+    assert_eq!(dialog_source(&DialogTarget::Row(3), Some(&tab), None), Some(String::from("saga / work")));
+    assert_eq!(dialog_source(&DialogTarget::Header, None, None), None);
+  }
+
+  #[test]
+  fn a_saga_drop_or_restore_request_dialog_names_the_saga_it_concerns() {
+    let request = DialogTarget::Request {
+      project: PathBuf::from("/w/tooling/saga"),
+      tool: String::from("saga"),
+      id: String::from("r-2"),
+    };
+    let filed = Filed {
+      id: String::from("r-2"),
+      tool: String::from("saga"),
+      kind: String::from("restore"),
+      title: String::from("restore plan run 3"),
+      detail: String::new(),
+      saga: String::from("plan"),
+    };
+    let unnamed = Filed { saga: String::new(), ..filed.clone() };
+
+    assert_eq!(dialog_source(&request, None, Some(&filed)), Some(String::from("saga / plan")));
+    assert_eq!(dialog_source(&request, None, Some(&unnamed)), Some(String::from("saga / saga")));
+  }
   use crate::fixtures::{CHANGED_PREVIEW, HELD_CURRENT, NOTHING_CHANGED};
   use crate::{fixtures, parse, socket};
 

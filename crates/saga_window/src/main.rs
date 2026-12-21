@@ -1611,8 +1611,10 @@ impl Render for SagaWindow {
         accent: BLUE,
         ringed: None,
       };
+      let source = sign_off::dialog_source(&target, self.dialog_sign_off(&target).map(|(tab, _)| tab).as_ref(), sign_off::requested(&self.others, &target).map(|(_, filed)| filed));
       let dialog = SignOffDialog {
         title,
+        source,
         lines,
         listed,
         note,

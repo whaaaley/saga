@@ -80,6 +80,7 @@ pub struct Fact {
 
 pub struct SignOffDialog {
   pub title: String,
+  pub source: Option<String>,
   pub lines: Vec<String>,
   pub listed: Vec<String>,
   pub note: Option<String>,
@@ -102,6 +103,8 @@ fn ringed(focused: bool, accent: u32, shown: AnyElement) -> AnyElement {
 
 pub fn sign_off_dialog(shown: SignOffDialog, opacity: f32, on_close: Close) -> AnyElement {
   let title = div().pr(px(CLOSE_ROOM)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED)).child(shown.title);
+  let source = shown.source.map(|source| div().id("dialog-source").pr(px(CLOSE_ROOM)).text_size(px(12.)).text_color(rgb(MUTED)).child(source));
+  let title = div().flex().flex_col().gap(px(2.)).child(title).children(source);
   let note = shown.note.map(|note| div().text_color(rgb(MUTED)).child(note));
   let listed = (!shown.listed.is_empty()).then(|| listed_lines(shown.listed));
   let screens = shown.screens.map(|screens| div().id("dialog-screens").max_h(px(LINES_HEIGHT)).overflow_y_scroll().child(screens));

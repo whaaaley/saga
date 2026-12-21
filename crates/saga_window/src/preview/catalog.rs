@@ -962,6 +962,7 @@ fn sign_off_dialog(waiting: Waiting, lines: &[&str], focus: Focus) -> SignOffDia
   let labels = crate::sign_off::button_labels(&waiting);
   SignOffDialog {
     title: crate::sign_off::sign_off_title(&waiting),
+    source: Some(String::from("saga / work")),
     lines: words(lines),
     listed: Vec::new(),
     note: None,
@@ -1108,6 +1109,7 @@ fn sign_off_dialogs() -> Vec<State> {
       460.,
       Box::new(move || SignOffDialog {
         title: String::from("SIGN OFF ON CHAPTER 2"),
+        source: Some(String::from("saga / work")),
         note: Some(String::from("Step 9: Show the user the running window")),
         facts: facts(),
         ..sign_off_dialog(held(), &["Write the rows"], Focus::Accept)
@@ -1130,6 +1132,7 @@ fn sign_off_dialogs() -> Vec<State> {
         let labels = ("Reject all", "Accept all");
         SignOffDialog {
           title: String::from("3 REQUESTS FROM CANON"),
+          source: Some(String::from("saga / canon")),
           listed: words(&["new rule: quote every value", "new rule: header row first", "new rule: one column per file"]),
           hint: crate::sign_off::dialog_hint(labels, Focus::Accept),
           buttons: buttons(labels, BLUE),
