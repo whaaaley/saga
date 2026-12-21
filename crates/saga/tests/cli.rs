@@ -16958,8 +16958,118 @@ mod screens {
     let second = project.saga(&["status", "--saga", "signs", "--screens", "2"]);
 
     let path = |name: &str| project.root.join(".saga/screens").join(name).display().to_string();
-    assert_eq!((first.code, first.text), (0, format!("{}\n", path("first.png"))));
+    let kept: Vec<&str> = first.text.lines().collect();
+    assert_eq!((first.code, kept.len()), (0, 1), "{}", first.text);
+    assert!(kept[0].ends_with("/screens/first.png") && kept[0].contains("/signed/signs/"), "{}", first.text);
     assert_eq!((second.code, second.text), (0, format!("{}\n{}\n", path("first.png"), path("second.png"))));
+  }
+
+  #[test]
+  fn a_signed_off_step_keeps_the_picture_it_showed_when_the_file_is_written_again() {
+    let project = Project::new();
+    project.write("sagas/signs.toml", TWO_SIGN_OFFS);
+    project.saga(&["start", "signs"]);
+    let status = project.saga(&["status", "--saga", "signs"]).text;
+    let began: u64 = status.lines().find_map(|line| line.strip_prefix("    began ")).and_then(|at| at.parse().ok()).unwrap();
+    project.write(".saga/design/frame.png", "approved");
+    stamp(&project, ".saga/design/frame.png", std::time::UNIX_EPOCH + std::time::Duration::from_millis(began));
+    assert_eq!(project.decide(&project.request("sign-off", ""), "accept").code, 0);
+    project.write(".saga/design/frame.png", "exported again");
+
+    let run = project.saga(&["status", "--saga", "signs", "--screens", "1"]);
+
+    let kept = run.text.trim_end();
+    assert!(kept.ends_with("/design/frame.png") && kept.contains("/signed/signs/"), "{}", run.text);
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "approved");
+  }
+
+  #[test]
+  fn a_picture_saga_cannot_keep_warns_and_the_sign_off_still_passes() {
+    let project = Project::new();
+    project.write("sagas/signs.toml", TWO_SIGN_OFFS);
+    project.saga(&["start", "signs"]);
+    let status = project.saga(&["status", "--saga", "signs"]).text;
+    let began: u64 = status.lines().find_map(|line| line.strip_prefix("    began ")).and_then(|at| at.parse().ok()).unwrap();
+    project.write(".saga/screens/first.png", "first");
+    stamp(&project, ".saga/screens/first.png", std::time::UNIX_EPOCH + std::time::Duration::from_millis(began));
+    let root = std::fs::canonicalize(&project.root).unwrap();
+    let folder = project.state_home().join("saga").join(root.strip_prefix("/").unwrap());
+    std::fs::write(folder.join("signed"), "in the way").unwrap();
+
+    let run = project.decide(&project.request("sign-off", ""), "accept");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("warning: cannot keep .saga/screens/first.png for its sign-off: "), "{}", run.text);
+    let listed = project.saga(&["status", "--saga", "signs", "--screens", "1"]);
+    assert_eq!((listed.code, listed.text), (0, String::new()));
+  }
+
+  #[test]
+  fn a_copy_left_unfinished_is_never_listed_as_a_kept_picture() {
+    let project = Project::new();
+    project.write("sagas/signs.toml", TWO_SIGN_OFFS);
+    project.saga(&["start", "signs"]);
+    let status = project.saga(&["status", "--saga", "signs"]).text;
+    let began: u64 = status.lines().find_map(|line| line.strip_prefix("    began ")).and_then(|at| at.parse().ok()).unwrap();
+    project.write(".saga/screens/first.png", "first");
+    stamp(&project, ".saga/screens/first.png", std::time::UNIX_EPOCH + std::time::Duration::from_millis(began));
+    assert_eq!(project.decide(&project.request("sign-off", ""), "accept").code, 0);
+    let kept = std::path::PathBuf::from(project.saga(&["status", "--saga", "signs", "--screens", "1"]).text.trim_end());
+    std::fs::write(kept.with_file_name(".second.png.partial"), "half").unwrap();
+
+    let run = project.saga(&["status", "--saga", "signs", "--screens", "1"]);
+
+    assert_eq!((run.code, run.text), (0, format!("{}\n", kept.display())));
+  }
+
+  #[test]
+  fn a_hidden_picture_a_sign_off_showed_stays_listed_once_it_passes() {
+    let project = Project::new();
+    project.write("sagas/signs.toml", TWO_SIGN_OFFS);
+    project.saga(&["start", "signs"]);
+    let status = project.saga(&["status", "--saga", "signs"]).text;
+    let began: u64 = status.lines().find_map(|line| line.strip_prefix("    began ")).and_then(|at| at.parse().ok()).unwrap();
+    project.write(".saga/screens/.preview.png", "hidden");
+    stamp(&project, ".saga/screens/.preview.png", std::time::UNIX_EPOCH + std::time::Duration::from_millis(began));
+    assert_eq!(project.decide(&project.request("sign-off", ""), "accept").code, 0);
+
+    let run = project.saga(&["status", "--saga", "signs", "--screens", "1"]);
+
+    assert!(run.text.trim_end().ends_with("/screens/.preview.png") && run.text.contains("/signed/signs/"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_sign_off_that_showed_no_picture_lists_none_written_later_with_its_time() {
+    let project = Project::new();
+    project.write("sagas/signs.toml", TWO_SIGN_OFFS);
+    project.saga(&["start", "signs"]);
+    let status = project.saga(&["status", "--saga", "signs"]).text;
+    let began: u64 = status.lines().find_map(|line| line.strip_prefix("    began ")).and_then(|at| at.parse().ok()).unwrap();
+    assert_eq!(project.decide(&project.request("sign-off", ""), "accept").code, 0);
+    project.write(".saga/screens/late.png", "late");
+    stamp(&project, ".saga/screens/late.png", std::time::UNIX_EPOCH + std::time::Duration::from_millis(began));
+
+    let run = project.saga(&["status", "--saga", "signs", "--screens", "1"]);
+
+    assert_eq!((run.code, run.text), (0, String::new()));
+  }
+
+  #[test]
+  fn starting_a_saga_again_forgets_the_pictures_its_sign_offs_kept() {
+    let project = Project::new();
+    project.write("sagas/signs.toml", TWO_SIGN_OFFS);
+    project.saga(&["start", "signs"]);
+    let status = project.saga(&["status", "--saga", "signs"]).text;
+    let began: u64 = status.lines().find_map(|line| line.strip_prefix("    began ")).and_then(|at| at.parse().ok()).unwrap();
+    project.write(".saga/screens/first.png", "first");
+    stamp(&project, ".saga/screens/first.png", std::time::UNIX_EPOCH + std::time::Duration::from_millis(began));
+    assert_eq!(project.decide(&project.request("sign-off", ""), "accept").code, 0);
+    let kept = project.saga(&["status", "--saga", "signs", "--screens", "1"]).text;
+
+    project.saga(&["start", "--force", "signs"]);
+
+    assert!(kept.contains("/signed/signs/"), "{}", kept);
+    assert!(!std::path::Path::new(kept.trim_end()).exists(), "{}", kept);
   }
 
   #[test]

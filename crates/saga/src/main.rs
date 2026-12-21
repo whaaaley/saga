@@ -99,6 +99,7 @@ mod state {
   pub(crate) mod history;
   pub(crate) mod owners;
   pub(crate) mod runners;
+  pub(crate) mod signed;
   pub(crate) mod store;
 }
 

@@ -238,6 +238,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
     }
     Press::Pass => {
       let (passed, outcome, events, code, _, keyless) = machine::pass_held(&saga, state, place);
+      crate::state::signed::keep(name, &saga, &passed, index);
       (passed, outcome, events, code, keyless)
     }
     Press::Reject(reason) => {

@@ -68,6 +68,7 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   }
   let _ = fs::remove_dir_all(Path::new(".saga/build").join(&name));
   crate::state::agents::remove(&name);
+  crate::state::signed::forget(&name);
   keys::retire_restore_key(&name);
   let keyed = keys::refresh_begin_key(&name, &saga, &fresh);
   if replacing {

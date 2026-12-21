@@ -5,7 +5,7 @@ use crate::output::texts::NO_SAGA;
 use crate::progression::machine;
 use crate::progression::types::{Finding, Lifecycle, State};
 use crate::state::agents::Count;
-use crate::state::{agents, history, store};
+use crate::state::{agents, history, signed, store};
 use crate::{Outcome, USAGE};
 use anyhow::Context;
 use std::fs;
@@ -124,31 +124,11 @@ pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
   let (Some(name), Ok(number)) = (chosen, step.parse::<usize>()) else { return Err(anyhow::Error::msg(USAGE)) };
   store::check_started(&name)?;
   let (saga, state) = store::load(&name)?;
-  let holding = number.checked_sub(1).and_then(|index| saga.entries.iter().position(|entry| entry.first <= index && index < entry.first + entry.count));
-  let Some(at) = holding else {
+  let Some(index) = number.checked_sub(1).filter(|index| signed::place(&saga, *index).is_some()) else {
     return Err(anyhow::anyhow!("{} holds no step {}", name, number));
   };
-  let chapter = saga.entries[..=at].iter().rev().find(|entry| entry.group.is_some());
-  let Some(began) = chapter.and_then(|chapter| state.began.iter().find(|began| began.id == chapter.id)) else {
-    return Ok(0);
-  };
   let here = std::env::current_dir().and_then(fs::canonicalize).with_context(|| "cannot read the working folder")?;
-  let since = std::time::UNIX_EPOCH + std::time::Duration::from_millis(began.at);
-  let opens = |id: &str| saga.entries.iter().any(|entry| entry.id == id && entry.group.is_some());
-  let next = state.began.iter().filter(|other| opens(&other.id)).map(|other| other.at).filter(|at| *at > began.at).min();
-  let inner = number - 1 - saga.entries[at].first;
-  let signed = state.signed.iter().find(|signed| signed.id == saga.entries[at].id && signed.inner == inner).map(|signed| signed.at);
-  let until = signed.into_iter().chain(next).min().map(|at| std::time::UNIX_EPOCH + std::time::Duration::from_millis(at));
-  let mut found: Vec<std::path::PathBuf> = [".saga/design", ".saga/screens"]
-    .into_iter()
-    .filter_map(|folder| fs::read_dir(folder).ok())
-    .flatten()
-    .filter_map(Result::ok)
-    .map(|file| file.path())
-    .filter(|path| path.extension().is_some_and(|extension| extension == "png"))
-    .filter(|path| fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.modified().is_ok_and(|written| written >= since && until.is_none_or(|until| written < until))))
-    .collect();
-  found.sort();
+  let found = signed::kept(&name, &saga, &state, index).unwrap_or_else(|| signed::listed(&saga, &state, index));
   for path in found {
     println!("{}", here.join(path).display());
   }
