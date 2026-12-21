@@ -32,6 +32,7 @@ pub(crate) struct ChapterLine {
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum Mark {
   Check,
+  File,
   Review,
   Build,
   User,
@@ -39,7 +40,7 @@ pub(crate) enum Mark {
 
 pub(crate) fn mark_word(mark: Mark) -> &'static str {
   match mark {
-    Mark::Check => "command gate",
+    Mark::Check | Mark::File => "command gate",
     Mark::Review => "agent review gate",
     Mark::Build => "agent builder gate",
     Mark::User => "user gate",
@@ -239,7 +240,8 @@ pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
     let mut words = line.rsplitn(3, ' ');
     let (Some(mark), Some(number)) = (words.next(), words.next()) else { continue };
     let mark = match mark {
-      "command_succeed" | "file_exists" | "file_updated" | "file_sections" => Mark::Check,
+      "command_succeed" => Mark::Check,
+      "file_exists" | "file_updated" | "file_sections" => Mark::File,
       "agent_review" => Mark::Review,
       "agent_build" => Mark::Build,
       "user_review" => Mark::User,
@@ -703,16 +705,17 @@ mod tests {
 
   #[test]
   fn marks_lines_read_each_gate_by_chapter_number() {
-    let marks = parse_marks("my saga 1 file_updated\nmy saga 2 agent_review\nmy saga 3 agent_build\nmy saga 4 user_review\nmy saga 5 other\n");
+    let marks = parse_marks("my saga 1 command_succeed\nmy saga 2 agent_review\nmy saga 3 agent_build\nmy saga 4 user_review\nmy saga 5 other\nmy saga 6 file_updated\n");
 
-    assert_eq!(marks, vec![(1, Mark::Check), (2, Mark::Review), (3, Mark::Build), (4, Mark::User)]);
+    assert_eq!(marks, vec![(1, Mark::Check), (2, Mark::Review), (3, Mark::Build), (4, Mark::User), (6, Mark::File)]);
   }
 
   #[test]
-  fn a_sections_gate_reads_as_a_command_gate() {
+  fn a_sections_gate_reads_as_a_command_gate_that_keeps_no_run() {
     let marks = parse_marks("my saga 1 file_sections\n");
 
-    assert_eq!(marks, vec![(1, Mark::Check)]);
+    assert_eq!(marks, vec![(1, Mark::File)]);
+    assert_eq!(mark_word(Mark::File), "command gate");
   }
 
   #[test]

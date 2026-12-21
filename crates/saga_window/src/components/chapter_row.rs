@@ -125,7 +125,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
 pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
   let Some(mark) = mark else { return div().flex_none().size(px(ICON_SIZE)).into_any_element() };
   let path = match mark {
-    Mark::Check => GATE_PATH,
+    Mark::Check | Mark::File => GATE_PATH,
     Mark::Review | Mark::Build => ROBOT_PATH,
     Mark::User => PERSON_PATH,
   };
@@ -156,7 +156,7 @@ fn mark_column(mark: Option<Mark>, running: bool, width: f32) -> AnyElement {
 
 pub fn mark_meaning(mark: Mark) -> &'static str {
   match mark {
-    Mark::Check => "Command gate: saga runs the command or file check, and only a pass opens it",
+    Mark::Check | Mark::File => "Command gate: saga runs the command or file check, and only a pass opens it",
     Mark::Review => "Agent review gate: only the reviewer agent holds its key",
     Mark::Build => "Agent builder gate: the builder writes the change, then saga runs its check",
     Mark::User => "User gate: only you hold its key, pressed with Accept or Reject",
