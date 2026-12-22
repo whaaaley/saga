@@ -69,6 +69,12 @@ notes = "splitting the README into a short one and docs/reference.md is a chapte
 why = "saga's setup lists the via targets and reviewer scripts a saga config runs"
 verdict = "project"
 behavior = "aligning would drop the reviewer setup saga needs"
+[files."scripts/bench"]
+
+[[files."scripts/bench".file]]
+why = "it runs this tool against rivals its README compares, and saga compares itself with none"
+verdict = "project"
+behavior = "aligning would add a comparison saga's README does not make"
 [files."scripts/check"]
 
 [[files."scripts/check".34072b759e2f]]
@@ -121,6 +127,12 @@ behavior = "aligning would run Go tooling against a Rust workspace"
 why = "saga ships one Linux archive of saga and saga-window, built by this script in the release workflow"
 verdict = "project"
 behavior = "aligning would drop the archive the release uploads"
+[files."scripts/compared"]
+
+[[files."scripts/compared".file]]
+why = "it runs this tool against rivals its README compares, and saga compares itself with none"
+verdict = "project"
+behavior = "aligning would add a comparison saga's README does not make"
 [files."scripts/dev/align-icons.py"]
 
 [[files."scripts/dev/align-icons.py".file]]
@@ -159,7 +171,7 @@ verdict = "project"
 behavior = "aligning would drop a tool the window's work uses"
 [files."scripts/loc.sh"]
 
-[[files."scripts/loc.sh".65da44a2e190]]
+[[files."scripts/loc.sh".3221f2259467]]
 why = "line 3 names each repo's own code and comparisons, the one line meant to differ"
 verdict = "project"
 behavior = "aligning would count Go files in a Rust repo"

@@ -81,6 +81,12 @@ behavior = "aligning would drop the reviewer setup saga needs"
 why = "parity's benchmark script measures parity's matcher, which saga does not have"
 verdict = "project"
 behavior = "aligning would measure code saga does not have"
+[files."scripts/bench-compare"]
+
+[[files."scripts/bench-compare".file]]
+why = "it runs this tool against rivals its README compares, and saga compares itself with none"
+verdict = "project"
+behavior = "aligning would add a comparison saga's README does not make"
 [files."scripts/check"]
 
 [[files."scripts/check".09f49857035d]]
@@ -138,6 +144,12 @@ behavior = "the usage would name checks saga does not have"
 why = "saga ships one Linux archive of saga and saga-window, built by this script in the release workflow"
 verdict = "project"
 behavior = "aligning would drop the archive the release uploads"
+[files."scripts/compared"]
+
+[[files."scripts/compared".file]]
+why = "it runs this tool against rivals its README compares, and saga compares itself with none"
+verdict = "project"
+behavior = "aligning would add a comparison saga's README does not make"
 [files."scripts/dev/align-icons.py"]
 
 [[files."scripts/dev/align-icons.py".file]]
@@ -188,7 +200,17 @@ verdict = "project"
 behavior = "aligning would add a backlog script saga's config already names"
 [files."scripts/loc.sh"]
 
-[[files."scripts/loc.sh".65da44a2e190]]
+[[files."scripts/loc.sh".24fd9328f75e]]
+why = "parity compares itself with a Python project, and saga counts Rust alone"
+verdict = "project"
+behavior = "aligning would add a rule for Python files saga never counts"
+
+[[files."scripts/loc.sh".455dca3e420a]]
+why = "parity compares itself with a Python project, and saga counts Rust alone"
+verdict = "project"
+behavior = "aligning would add a rule for Python files saga never counts"
+
+[[files."scripts/loc.sh".49191dc23f28]]
 why = "line 3 names each repo's own code and comparisons, the one line meant to differ"
 verdict = "project"
 behavior = "aligning would count Go files in a Rust repo"
