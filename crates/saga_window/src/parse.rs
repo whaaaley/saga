@@ -106,6 +106,7 @@ pub(crate) struct Question {
   pub(crate) kind: Kind,
   pub(crate) title: String,
   pub(crate) detail: Vec<String>,
+  pub(crate) rejected: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Default, Clone)]
@@ -499,7 +500,7 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
     round: place_number(place, ", round ").unwrap_or(1),
     ..Current::default()
   };
-  let (mut id, mut detail) = (None, Vec::new());
+  let (mut id, mut detail, mut rejected) = (None, Vec::new(), None);
   for line in lines {
     if let Some(line) = line.strip_prefix("  ") {
       detail.push(String::from(line));
@@ -511,6 +512,7 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
       "running" => current.running = Some(value),
       "stop" => current.stop = Some(value),
       "id" => id = Some(value),
+      "rejected" => rejected = Some(value),
       "goal" => current.goal = value,
       "check" => current.check = value,
       "finding" => current.open.push(value),
@@ -518,7 +520,7 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
       _ => {}
     }
   }
-  current.question = id.zip(current.stop.as_deref()).and_then(|(id, stop)| asked_question(id, stop, detail));
+  current.question = id.zip(current.stop.as_deref()).and_then(|(id, stop)| asked_question(id, stop, detail)).map(|question| Question { rejected, ..question });
   Some(current)
 }
 
@@ -534,7 +536,7 @@ fn heading_state(place: &str, waiting: bool) -> Lifecycle {
 fn asked_question(id: String, stop: &str, detail: Vec<String>) -> Option<Question> {
   let (kind, title) = stop.split_once(": ")?;
   let (kind, title) = (kind_named(kind)?, String::from(title));
-  Some(Question { id, kind, title, detail })
+  Some(Question { id, kind, title, detail, rejected: None })
 }
 
 fn place_number(place: &str, after: &str) -> Option<usize> {
@@ -1315,6 +1317,7 @@ mod tests {
         kind: Kind::Edit,
         title: String::from("plan: changed saga"),
         detail: fixtures::args(&["removes First: passed", "shortens Body: 1 step, was 3"]),
+        rejected: None,
       }),
       goal: String::from("Show it"),
       check: String::from("user sign-off"),
@@ -1322,6 +1325,16 @@ mod tests {
       ..Current::default()
     };
     assert_eq!(parse_current(text), Some(expected));
+  }
+
+  #[test]
+  fn a_question_the_user_rejected_reads_the_reason_beside_it() {
+    let begin = "Plan: waits for the user to begin it\nstop: begin: Plan\nid: 91b7\nrejected: split it first\n\nnext: tell the user what waits on them, then stop\n";
+    let edit = "Plan: stopped at step 2 of 3, for the user\nstop: edit: plan: changed saga\nid: 91b8\n  removes First: passed\nrejected: keep it\ngoal: Show it\n";
+
+    let reasons = [begin, edit].map(|text| parse_current(text).and_then(|current| current.question).and_then(|question| question.rejected));
+
+    assert_eq!(reasons, [Some(String::from("split it first")), Some(String::from("keep it"))]);
   }
 
   #[test]

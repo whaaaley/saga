@@ -244,5 +244,6 @@ pub(crate) fn review_sign_off() -> SignOff {
     },
     accept: args(&["accept", "--id", "91b7"]),
     reject: Some(String::from("91b7")),
+    rejected: false,
   }
 }

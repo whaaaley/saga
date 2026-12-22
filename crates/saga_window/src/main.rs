@@ -22,7 +22,7 @@ use crate::list_rows::{LazyList, Placing};
 use crate::notices::{HeardPoll, Notices, Polled};
 use crate::parse::{ChapterLine, Mark, View};
 use crate::reason::Reason;
-use crate::sign_off::{Answer, Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waited, Waiting};
+use crate::sign_off::{Answer, Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waiting};
 use crate::sign_off_facts::ChapterFacts;
 use crate::socket::{Filed, StripRow};
 use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MUTED, RED, TEXT};
@@ -48,6 +48,7 @@ mod picture;
 #[cfg(test)]
 mod preview;
 use saga_format::projects;
+mod questions;
 mod reason;
 mod screens;
 mod sidebar;
@@ -177,7 +178,8 @@ struct SagaWindow {
   others_pressing: Option<String>,
   others_batch: Option<(socket::Line, bool, Arc<AtomicUsize>, usize)>,
   signing_shown: Vec<String>,
-  waited: Option<HashSet<Waited>>,
+  met: questions::Met,
+  press_home: Option<PathBuf>,
   sidebar_open: bool,
   raw: bool,
   raw_pane: std::cell::RefCell<raw_view::RawPane>,
@@ -187,7 +189,8 @@ struct SagaWindow {
   backlogs: HashMap<PathBuf, issues::Backlog>,
   muted: HashSet<PathBuf>,
   auto_accept: HashMap<PathBuf, HashSet<String>>,
-  auto_tried: HashSet<String>,
+  auto_tried: HashSet<socket::AskedRequest>,
+  auto_pressing: Option<socket::AskedRequest>,
   others_failure: Option<String>,
   toasts: Toasts,
   toast_wake: Option<std::time::Instant>,
@@ -206,6 +209,82 @@ struct Signing {
 type DialogView = (String, Vec<String>, (&'static str, &'static str), bool);
 
 impl SagaWindow {
+  fn blank(focus: FocusHandle) -> SagaWindow {
+    SagaWindow {
+      launching: None,
+      opening: None,
+      projects: Vec::new(),
+      watching: Vec::new(),
+      layout_file: None,
+      layout: Layout::default(),
+      player: Vec::new(),
+      runs: HashMap::new(),
+      tabs: SagaTabs {
+        tabs: Vec::new(),
+        closed: Vec::new(),
+        shown: 0,
+      },
+      states: HashMap::new(),
+      empty: View::NoSaga,
+      first_read: tabs::FirstRead { read: 0, total: 0, settled: false },
+      lazy: std::cell::RefCell::new(LazyList::new(false)),
+      agent_pane: std::cell::RefCell::new(AgentPane::new()),
+      selected: HashMap::new(),
+      past_runs: HashMap::new(),
+      revealing: false,
+      band: Scroll::new(rgb(LINE)),
+      place: None,
+      height: 0.,
+      focus,
+      showing_shortcuts: false,
+      shortcuts_setting: String::new(),
+      dialog_shown: None,
+      listing: Vec::new(),
+      switcher: None,
+      signing: None,
+      viewing: None,
+      signing_request: None,
+      chapter_facts: None,
+      openings: 0,
+      ring: None,
+      ring_bound: None,
+      pill: None,
+      placing_item: None,
+      gliding_waiting: false,
+      busy: Busy::new(),
+      polls_started: 0,
+      notices: Notices::default(),
+      dings: HashMap::new(),
+      pulses: HashMap::new(),
+      sagas: Vec::new(),
+      executable: PathBuf::new(),
+      started_build: None,
+      failed_build: None,
+      others: HashMap::new(),
+      others_pressing: None,
+      others_batch: None,
+      signing_shown: Vec::new(),
+      met: questions::Met::default(),
+      press_home: None,
+      sidebar_open: true,
+      raw: false,
+      raw_pane: std::cell::RefCell::new(raw_view::RawPane::new()),
+      shown_pane: std::cell::RefCell::new(raw_view::ShownPane::new()),
+      issues_pane: std::cell::RefCell::new(issues_sidebar::IssuesPane::new()),
+      issues_open: true,
+      backlogs: HashMap::new(),
+      muted: HashSet::new(),
+      auto_accept: HashMap::new(),
+      auto_tried: HashSet::new(),
+      auto_pressing: None,
+      others_failure: None,
+      toasts: Toasts::default(),
+      toast_wake: None,
+      previews: Vec::new(),
+      preview_reads: HashMap::new(),
+    }
+  }
+
   fn toggle_switcher(&mut self, cx: &mut Context<Self>) {
     let first = tabs::first_selected(&tabs::switcher_rows(&self.listing), self.tabs.tabs.get(self.tabs.shown));
     self.switcher = sign_off::toggled_switcher(self.switcher, self.signing.is_some(), first);
@@ -615,14 +694,18 @@ impl SagaWindow {
     let run_id = self.runs.get(&tab).copied().unwrap_or_default();
     let Some((busy, command)) = sign_off::press(&self.busy, &tab, run_id, &sign_off, &answer) else { return };
     self.busy = busy;
+    if let Some((id, _)) = socket::pressed(&command) {
+      self.met.add(questions::Asker::Run { tab: tab.clone(), run: run_id }, id);
+    }
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
     let waiting = sign_off.waiting.clone();
+    let press_home = self.press_home.clone();
     cx.spawn(async move |this, cx| {
       let run = async move {
         let filed = socket::pressed_request(socket::project_requests(&project), &command);
         let result = parse::run_with_input(&sagas, &project, &command, None);
-        socket::record_press(&project, filed.as_ref(), &command, &result);
+        socket::record_press(press_home.as_deref(), &project, filed.as_ref(), &command, &result);
         result
       };
       let result = cx.background_executor().spawn(run).await;
@@ -1149,40 +1232,44 @@ impl SagaWindow {
     }
     let next = self.others.iter().find_map(|(project, requests)| {
       let always = self.auto_accept.get(project)?;
-      let filed = socket::auto_presses(always, requests, &self.auto_tried).into_iter().next()?;
+      let filed = socket::auto_presses(always, project, requests, &self.auto_tried).into_iter().next()?;
       Some((project.clone(), filed))
     });
     let Some((project, filed)) = next else { return };
-    self.auto_tried.insert(filed.id.clone());
+    let key = socket::request_key(&project, &filed);
+    self.auto_tried.insert(key.clone());
     if !socket::plain_tool(&filed.tool) {
       return;
     }
     let command = sign_off::answer_command(&filed.id, &Answer::Accept);
     self.others_pressing = Some(filed.id.clone());
+    self.auto_pressing = Some(key);
     let tool = vec![PathBuf::from(&filed.tool)];
+    let answered = filed.clone();
     let (tool_name, failed_in, sagas) = (filed.tool.clone(), project.clone(), self.sagas.clone());
+    let press_home = self.press_home.clone();
     cx.spawn(async move |this, cx| {
       let run = async move {
         let approved = socket::auto_accepted(&parse::run(&sagas, &project, &[String::from("status"), String::from("--auto-accept")]));
         if !approved.contains(&format!("{}:{}", filed.tool, filed.kind)) {
-          return parse::Run::Exited {
-            code: 0,
-            stdout: String::new(),
-            stderr: String::new(),
-          };
+          return None;
         }
         let result = parse::run_with_input(&tool, &project, &command, None);
         let recorded = [String::from("auto-accept"), String::from("--id"), filed.id.clone()];
-        socket::record_press(&project, Some(&filed), &recorded, &result);
-        result
+        socket::record_press(press_home.as_deref(), &project, Some(&filed), &recorded, &result);
+        Some(result)
       };
       let result = cx.background_executor().spawn(run).await;
       let _ = this.update(cx, |window: &mut SagaWindow, cx| {
         window.others_pressing = None;
-        if let Some(failure) = sign_off::tool_failure(&result, &tool_name) {
-          window.failed("Accept", &tool_name, &failed_in, &failure);
+        window.auto_pressing = None;
+        match result.as_ref().map(|run| sign_off::tool_failure(run, &tool_name)) {
+          Some(Some(failure)) => window.failed("Accept", &tool_name, &failed_in, &failure),
+          Some(None) => window.meet_requests(&failed_in, &[answered]),
+          None => {}
         }
         window.auto_press(cx);
+        window.open_new_sign_off(cx);
         cx.notify();
       });
     })
@@ -1197,16 +1284,18 @@ impl SagaWindow {
       return;
     }
     let command = sign_off::answer_command(&filed.id, &answer);
+    self.meet_requests(&project, std::slice::from_ref(&filed));
     self.others_pressing = Some(filed.id.clone());
     let tool = vec![PathBuf::from(&filed.tool)];
     let (rejects, accepts) = sign_off::request_labels(&filed.kind);
     let label = if answer.accepts() { accepts } else { rejects };
     let (tool_name, failed_in) = (filed.tool.clone(), project.clone());
+    let press_home = self.press_home.clone();
     cx.spawn(async move |this, cx| {
       let run = async move {
         let filed = socket::pressed_request(socket::project_requests(&project), &command);
         let result = parse::run_with_input(&tool, &project, &command, None);
-        socket::record_press(&project, filed.as_ref(), &command, &result);
+        socket::record_press(press_home.as_deref(), &project, filed.as_ref(), &command, &result);
         result
       };
       let result = cx.background_executor().spawn(run).await;
@@ -1223,6 +1312,23 @@ impl SagaWindow {
     cx.notify();
   }
 
+  fn meet_requests(&mut self, project: &Path, requests: &[Filed]) {
+    for filed in requests {
+      let asker = questions::Asker::Tool {
+        project: project.to_path_buf(),
+        tool: filed.tool.clone(),
+      };
+      self.met.add(asker, &filed.id);
+      let tab = SagaTab {
+        project: project.to_path_buf(),
+        saga: filed.saga.clone(),
+      };
+      if let Some(run) = self.runs.get(&tab).copied().filter(|_| filed.tool == "saga") {
+        self.met.add(questions::Asker::Run { tab, run }, &filed.id);
+      }
+    }
+  }
+
   fn fold_of(&self, target: &DialogTarget) -> Vec<Filed> {
     let DialogTarget::Request { project, tool, id } = target else { return Vec::new() };
     let line = self.shown_strip().into_iter().find(|row| &row.project == project && &row.filed.tool == tool && &row.filed.id == id);
@@ -1234,16 +1340,18 @@ impl SagaWindow {
     let label = if accept { "Accept all" } else { "Reject all" };
     let Some(first) = batch.first() else { return };
     let presses = socket::batch_presses(&batch, &answer);
+    self.meet_requests(&project, &batch);
     let passed = Arc::new(AtomicUsize::new(0));
     self.others_pressing = Some(first.id.clone());
     self.others_batch = Some((socket::Line::of(&project, first), accept, passed.clone(), presses.len()));
     let counted = passed.clone();
+    let press_home = self.press_home.clone();
     let run_in = project.clone();
     let run = async move {
       let mut failure = None;
       socket::run_batch(&presses, |(filed, command)| {
         let result = parse::run_with_input(&[PathBuf::from(&filed.tool)], &run_in, command, None);
-        socket::record_press(&run_in, Some(filed), command, &result);
+        socket::record_press(press_home.as_deref(), &run_in, Some(filed), command, &result);
         failure = sign_off::tool_failure(&result, &filed.tool).map(|failed| (filed.tool.clone(), failed));
         if failure.is_none() {
           counted.fetch_add(1, Ordering::SeqCst);
@@ -1955,51 +2063,53 @@ impl SagaWindow {
     cx.notify();
   }
 
-  fn auto_pending(&self) -> HashSet<String> {
+  fn auto_pending(&self) -> HashSet<socket::AskedRequest> {
     let mut pending = HashSet::new();
     for (project, requests) in &self.others {
       let Some(always) = self.auto_accept.get(project) else { continue };
       for filed in requests {
         let approved = always.contains(&format!("{}:{}", filed.tool, filed.kind));
-        let untried = !self.auto_tried.contains(&filed.id) || self.others_pressing.as_ref() == Some(&filed.id);
+        let key = socket::request_key(project, filed);
+        let untried = !self.auto_tried.contains(&key) || self.auto_pressing.as_ref() == Some(&key);
         if approved && untried {
-          pending.insert(filed.id.clone());
+          pending.insert(key);
         }
       }
     }
     pending
   }
 
-  fn waiting_now(&self) -> Vec<Waited> {
-    let pending = self.auto_pending();
-    let pressed_by_window = |sign_off: &SignOff| socket::pressed(&sign_off.accept).is_some_and(|(id, _)| pending.contains(id));
+  fn asked_now(&self) -> Vec<questions::Asked> {
+    let run_of = |tab: &SagaTab| self.runs.get(tab).copied().unwrap_or_default();
     let mut now = Vec::new();
     for tab in &self.tabs.tabs {
       let sign_off = self.states.get(tab).and_then(|state| state.sign_off.as_ref());
-      now.extend(sign_off.filter(|sign_off| !pressed_by_window(sign_off)).map(|sign_off| sign_off::saga_waited(tab, sign_off)));
+      now.extend(sign_off.and_then(|sign_off| questions::asked_by_run(tab, run_of(tab), sign_off)));
     }
     let others: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(project, filed)| (project.clone(), filed.clone())).collect();
-    now.extend(sign_off::request_waits(&others, &self.tabs, &pending));
-    now
+    now.extend(questions::asked_by_requests(&others, &self.tabs));
+    questions::left_to_the_user(now, &self.auto_pending())
   }
 
   fn open_new_sign_off(&mut self, cx: &mut Context<Self>) {
     if self.first_read.holds_sign_offs() {
       return;
     }
-    let (mut seen, opened) = sign_off::newly_waiting(self.waited.as_ref(), &self.waiting_now());
-    if let Some(opened) = opened
-      && self.signing.is_none()
-    {
-      if let Some(index) = opened.tab.as_ref().and_then(|tab| self.tabs.tabs.iter().position(|shown| shown == tab)) {
-        self.tabs.shown = index;
-      }
-      self.open_dialog(opened.target.clone(), sign_off::OPENING_FOCUS, cx);
-      if self.signing.is_some() {
-        seen.insert(opened);
+    self.met.keep(&self.runs, &tabs::known(&self.tabs), |project| self.others.contains_key(project));
+    let Some(opened) = self.met.next(&self.asked_now()) else { return };
+    if self.signing.is_some() {
+      return;
+    }
+    if let Some(index) = opened.tab().and_then(|tab| self.tabs.tabs.iter().position(|shown| shown == tab)) {
+      self.tabs.shown = index;
+    }
+    self.open_dialog(opened.target.clone(), sign_off::OPENING_FOCUS, cx);
+    if self.signing.is_some() {
+      self.met.add(opened.asker, &opened.id);
+      if let DialogTarget::Request { project, .. } = &opened.target {
+        self.meet_requests(project, &self.fold_of(&opened.target));
       }
     }
-    self.waited = Some(seen);
   }
 }
 
@@ -2330,72 +2440,16 @@ fn main() {
           launching,
           opening,
           projects,
-          watching: Vec::new(),
           layout_file: layout_file.clone(),
           layout: layout.clone(),
           player: player.clone(),
-          runs: HashMap::new(),
-          tabs: SagaTabs {
-            tabs: Vec::new(),
-            closed: Vec::new(),
-            shown: 0,
-          },
-          states: HashMap::new(),
-          empty: View::NoSaga,
-          first_read: tabs::FirstRead { read: 0, total: 0, settled: false },
-          lazy: std::cell::RefCell::new(LazyList::new(false)),
-          agent_pane: std::cell::RefCell::new(AgentPane::new()),
-          selected: HashMap::new(),
-          past_runs: HashMap::new(),
-          revealing: false,
-          band: Scroll::new(rgb(LINE)),
-          place: None,
-          height: 0.,
-          focus,
           showing_shortcuts: shortcuts_on_start,
           shortcuts_setting: shortcuts_setting.clone(),
-          dialog_shown: None,
-          listing: Vec::new(),
-          switcher: None,
-          signing: None,
-          viewing: None,
-          signing_request: None,
-          chapter_facts: None,
-          openings: 0,
-          ring: None,
-          ring_bound: None,
-          pill: None,
-          placing_item: None,
-          gliding_waiting: false,
-          busy: Busy::new(),
-          polls_started: 0,
-          notices: Notices::default(),
-          dings: HashMap::new(),
-          pulses: HashMap::new(),
           sagas: sagas.clone(),
           executable: executable.clone(),
           started_build,
-          failed_build: None,
-          others: HashMap::new(),
-          others_pressing: None,
-          others_batch: None,
-          signing_shown: Vec::new(),
-          waited: None,
-          sidebar_open: true,
-          raw: false,
-          raw_pane: std::cell::RefCell::new(raw_view::RawPane::new()),
-          shown_pane: std::cell::RefCell::new(raw_view::ShownPane::new()),
-          issues_pane: std::cell::RefCell::new(issues_sidebar::IssuesPane::new()),
-          issues_open: true,
-          backlogs: HashMap::new(),
-          muted: HashSet::new(),
-          auto_accept: HashMap::new(),
-          auto_tried: HashSet::new(),
-          others_failure: None,
-          toasts: Toasts::default(),
-          toast_wake: None,
-          previews: Vec::new(),
-          preview_reads: HashMap::new(),
+          press_home: socket::state_home(),
+          ..SagaWindow::blank(focus)
         };
         if let Some((project, argument)) = previewing.clone() {
           shown.open_preview(project, argument);
@@ -2432,5 +2486,226 @@ mod tests {
   #[test]
   fn the_shortcuts_dialog_lists_ctrl_enter() {
     assert!(keybindings::shortcuts().iter().any(|shortcut| shortcut.keys == "Ctrl+Enter"));
+  }
+
+  fn asking(cx: &mut gpui::TestAppContext, sagas: PathBuf) -> gpui::Entity<SagaWindow> {
+    use gpui::AppContext;
+    cx.new(|cx| {
+      let tab = fixtures::tab("/p", "plan");
+      let mut window = SagaWindow {
+        sagas: vec![sagas],
+        first_read: tabs::FirstRead { read: 1, total: 1, settled: true },
+        ..SagaWindow::blank(cx.focus_handle())
+      };
+      window.open_new_sign_off(cx);
+      window.runs.insert(tab.clone(), 7);
+      window.tabs.tabs.push(tab.clone());
+      let state = Project {
+        view: None,
+        event: None,
+        sign_off: Some(fixtures::review_sign_off()),
+        failure: None,
+        agent: None,
+        agent_failure: None,
+        sidebar_off: false,
+        screens: Vec::new(),
+      };
+      window.states.insert(tab, state);
+      window
+    })
+  }
+
+  fn filed(tool: &str) -> Filed {
+    Filed {
+      id: String::from("r1"),
+      tool: String::from(tool),
+      kind: String::from("changed"),
+      title: String::from("a change"),
+      detail: String::new(),
+      saga: String::new(),
+    }
+  }
+
+  fn opens_one_dialog(window: &gpui::Entity<SagaWindow>, cx: &mut gpui::TestAppContext) -> [bool; 2] {
+    window.update(cx, |window, cx| {
+      window.busy = Busy::new();
+      window.open_new_sign_off(cx);
+      let first = window.signing.is_some();
+      window.signing = None;
+      window.open_new_sign_off(cx);
+      [first, window.signing.is_some()]
+    })
+  }
+
+  #[gpui::test]
+  fn a_failed_press_on_a_row_opens_no_dialog_when_an_older_read_still_shows_the_question(cx: &mut gpui::TestAppContext) {
+    let window = asking(cx, PathBuf::from("/no/such/saga"));
+
+    window.update(cx, |window, cx| {
+      let seen = Opened {
+        tab: fixtures::tab("/p", "plan"),
+        run: 7,
+        sign_off: fixtures::review_sign_off(),
+      };
+      window.press_seen(seen, true, cx);
+    });
+    cx.run_until_parked();
+
+    let failed = window.read_with(cx, |window, _| window.states[&fixtures::tab("/p", "plan")].failure.is_some());
+    assert_eq!((failed, opens_one_dialog(&window, cx)), (true, [false, false]));
+  }
+
+  #[gpui::test]
+  fn a_question_no_one_pressed_opens_its_dialog_once(cx: &mut gpui::TestAppContext) {
+    let window = asking(cx, PathBuf::from("/no/such/saga"));
+
+    assert_eq!(opens_one_dialog(&window, cx), [true, false]);
+  }
+
+  #[gpui::test]
+  fn a_failed_press_on_a_strip_row_opens_no_dialog_for_that_request(cx: &mut gpui::TestAppContext) {
+    let window = asking(cx, PathBuf::from("/no/such/saga"));
+
+    window.update(cx, |window, cx| {
+      window.states.clear();
+      window.others.insert(PathBuf::from("/p"), vec![filed("no-such-tool")]);
+      let target = DialogTarget::Request {
+        project: PathBuf::from("/p"),
+        tool: String::from("no-such-tool"),
+        id: String::from("r1"),
+      };
+      window.press_request(&target, true, cx);
+    });
+    cx.run_until_parked();
+
+    let failed = window.read_with(cx, |window, _| window.others_failure.is_some());
+    assert_eq!((failed, opens_one_dialog(&window, cx)), (true, [false, false]));
+  }
+
+  #[gpui::test]
+  fn a_failed_automatic_press_opens_one_dialog_with_no_further_read(cx: &mut gpui::TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = fixtures::socket_folder("auto-fails");
+    let sagas = folder.join("saga");
+    fs::write(&sagas, "#!/bin/sh\necho 'no-such-tool:changed always'\n").unwrap();
+    fs::set_permissions(&sagas, fs::Permissions::from_mode(0o755)).unwrap();
+    let window = asking(cx, sagas);
+
+    let before = window.update(cx, |window, cx| {
+      window.states.clear();
+      window.others.insert(folder.clone(), vec![filed("no-such-tool")]);
+      window.auto_accept.insert(folder.clone(), HashSet::from([String::from("no-such-tool:changed")]));
+      window.auto_press(cx);
+      window.open_new_sign_off(cx);
+      window.signing.is_some()
+    });
+    cx.run_until_parked();
+    let after = window.update(cx, |window, _| window.signing.take().is_some());
+    let _ = fs::remove_dir_all(&folder);
+
+    assert_eq!((before, after, opens_one_dialog(&window, cx)), (false, true, [false, false]));
+  }
+
+  fn auto_accepting(cx: &mut gpui::TestAppContext, folder: &Path, kinds: &str, requests: Vec<Filed>) -> gpui::Entity<SagaWindow> {
+    use std::os::unix::fs::PermissionsExt;
+    let sagas = folder.join("saga");
+    let listed: Vec<String> = kinds.split(' ').map(|kind| format!("echo '{} always'", kind)).collect();
+    fs::write(&sagas, format!("#!/bin/sh\n{}\n", listed.join("\n"))).unwrap();
+    fs::set_permissions(&sagas, fs::Permissions::from_mode(0o755)).unwrap();
+    let window = asking(cx, sagas);
+    window.update(cx, |window, cx| {
+      window.states.clear();
+      window.others.insert(folder.to_path_buf(), requests);
+      window.auto_accept.insert(folder.to_path_buf(), kinds.split(' ').map(String::from).collect());
+      window.auto_press(cx);
+      window.open_new_sign_off(cx);
+    });
+    window
+  }
+
+  fn dialog_tool(window: &gpui::Entity<SagaWindow>, cx: &mut gpui::TestAppContext) -> Option<String> {
+    window.update(cx, |window, _| match window.signing.take()?.target {
+      DialogTarget::Request { tool, .. } => Some(tool),
+      DialogTarget::Saga => Some(String::from("the shown saga")),
+    })
+  }
+
+  #[gpui::test]
+  fn an_automatic_press_that_succeeds_opens_no_dialog_before_the_next_read(cx: &mut gpui::TestAppContext) {
+    let folder = fixtures::socket_folder("auto-succeeds");
+    let window = auto_accepting(cx, &folder, "true:changed", vec![filed("true")]);
+
+    cx.run_until_parked();
+    let _ = fs::remove_dir_all(&folder);
+
+    assert_eq!((dialog_tool(&window, cx), opens_one_dialog(&window, cx)), (None, [false, false]));
+  }
+
+  #[gpui::test]
+  fn an_automatic_press_leaves_another_tool_s_request_with_the_same_id_its_dialog(cx: &mut gpui::TestAppContext) {
+    let folder = fixtures::socket_folder("auto-same-id");
+    let window = auto_accepting(cx, &folder, "true:changed", vec![filed("true"), filed("no-such-tool")]);
+
+    cx.run_until_parked();
+    let _ = fs::remove_dir_all(&folder);
+
+    assert_eq!((dialog_tool(&window, cx).as_deref(), opens_one_dialog(&window, cx)), (Some("no-such-tool"), [false, false]));
+  }
+
+  #[gpui::test]
+  fn two_tools_requests_with_the_same_id_are_each_pressed_automatically(cx: &mut gpui::TestAppContext) {
+    let folder = fixtures::socket_folder("auto-two-tools");
+    let window = auto_accepting(cx, &folder, "true:changed no-such-tool:changed", vec![filed("true"), filed("no-such-tool")]);
+
+    cx.run_until_parked();
+    let _ = fs::remove_dir_all(&folder);
+
+    assert_eq!(dialog_tool(&window, cx).as_deref(), Some("no-such-tool"));
+  }
+
+  #[gpui::test]
+  fn a_request_whose_kind_is_no_longer_always_opens_its_dialog_unpressed(cx: &mut gpui::TestAppContext) {
+    let folder = fixtures::socket_folder("auto-withdrawn");
+    let window = auto_accepting(cx, &folder, "true:changed", vec![filed("true")]);
+    fs::write(folder.join("saga"), "#!/bin/sh\n").unwrap();
+
+    cx.run_until_parked();
+    let _ = fs::remove_dir_all(&folder);
+
+    assert_eq!(dialog_tool(&window, cx).as_deref(), Some("true"));
+  }
+
+  #[gpui::test]
+  fn a_failed_batch_opens_no_dialog_for_any_request_it_held(cx: &mut gpui::TestAppContext) {
+    let window = asking(cx, PathBuf::from("/no/such/saga"));
+    let second = Filed {
+      id: String::from("r2"),
+      ..filed("no-such-tool")
+    };
+
+    window.update(cx, |window, cx| {
+      window.states.clear();
+      window.others.insert(PathBuf::from("/p"), vec![filed("no-such-tool"), second.clone()]);
+      window.press_batch(PathBuf::from("/p"), vec![filed("no-such-tool"), second], Answer::Accept, cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(opens_one_dialog(&window, cx), [false, false]);
+  }
+
+  #[gpui::test]
+  fn a_pressed_request_of_a_saga_with_a_tab_opens_no_dialog_for_that_sagas_question(cx: &mut gpui::TestAppContext) {
+    let window = asking(cx, PathBuf::from("/no/such/saga"));
+
+    window.update(cx, |window, _| {
+      let pressed = Filed {
+        id: String::from("91b7"),
+        saga: String::from("plan"),
+        ..filed("saga")
+      };
+      window.meet_requests(Path::new("/p"), &[pressed]);
+    });
+
+    assert_eq!(opens_one_dialog(&window, cx), [false, false]);
   }
 }

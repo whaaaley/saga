@@ -311,13 +311,13 @@ pub(crate) fn pressed_request(requests: Vec<Filed>, command: &[String]) -> Optio
   requests.into_iter().find(|filed| filed.id == id)
 }
 
-pub(crate) fn record_press(project: &Path, filed: Option<&Filed>, command: &[String], run: &crate::parse::Run) {
+pub(crate) fn record_press(home: Option<&Path>, project: &Path, filed: Option<&Filed>, command: &[String], run: &crate::parse::Run) {
   let Some((id, answer)) = pressed(command) else { return };
-  let Some(home) = state_home() else { return };
+  let Some(home) = home else { return };
   let (tool, kind, title) = filed.map_or(("", "", ""), |filed| (filed.tool.as_str(), filed.kind.as_str(), filed.title.as_str()));
   let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis());
   let line = press_line(millis, [tool, id, kind, title, answer, &press_outcome(run)]);
-  if let Err(error) = append_press(&home, project, &line) {
+  if let Err(error) = append_press(home, project, &line) {
     eprintln!("warning: cannot write the press stream for {}: {}", project.display(), error);
   }
 }
@@ -327,8 +327,13 @@ pub(crate) fn auto_accepted(run: &crate::parse::Run) -> std::collections::HashSe
   stdout.lines().filter_map(|line| line.strip_suffix(" always")).map(String::from).collect()
 }
 
-pub(crate) fn auto_presses(always: &std::collections::HashSet<String>, requests: &[Filed], tried: &std::collections::HashSet<String>) -> Vec<Filed> {
-  requests.iter().filter(|filed| always.contains(&format!("{}:{}", filed.tool, filed.kind)) && !tried.contains(&filed.id)).cloned().collect()
+pub(crate) fn request_key(project: &Path, filed: &Filed) -> AskedRequest {
+  (project.to_path_buf(), filed.tool.clone(), filed.id.clone())
+}
+
+pub(crate) fn auto_presses(always: &std::collections::HashSet<String>, project: &Path, requests: &[Filed], tried: &std::collections::HashSet<AskedRequest>) -> Vec<Filed> {
+  let left = |filed: &&Filed| always.contains(&format!("{}:{}", filed.tool, filed.kind)) && !tried.contains(&request_key(project, filed));
+  requests.iter().filter(left).cloned().collect()
 }
 
 pub(crate) fn pressed(command: &[String]) -> Option<(&str, &str)> {
@@ -747,12 +752,33 @@ mod tests {
   }
 
   #[test]
+  fn a_press_is_recorded_under_the_state_folder_it_is_given() {
+    let home = fixtures::socket_folder("press-home");
+    let command = fixtures::args(&["accept", "--id", "a1"]);
+
+    record_press(Some(&home), Path::new("/p"), Some(&numbered("other", "changed", "a1")), &command, &fixtures::exited(0, ""));
+    let written = std::fs::read_to_string(home.join("saga/p/presses.log")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&home);
+
+    let fields: Vec<&str> = written.trim_end().split('\t').skip(1).collect();
+    assert_eq!((fields[0], fields[1], fields[4], fields[5]), ("other", "a1", "accept", "acted"));
+  }
+
+  #[test]
+  fn an_escalated_review_is_never_accepted_as_a_sign_off() {
+    let always = ["saga:sign-off".to_string(), "saga:capped".to_string()].into_iter().collect();
+    let requests = [numbered("saga", "escalated", "a1")];
+
+    assert_eq!(auto_presses(&always, Path::new("/p"), &requests, &std::collections::HashSet::new()), []);
+  }
+
+  #[test]
   fn auto_presses_picks_marked_kinds_not_yet_tried() {
     let always = ["other:changed".to_string()].into_iter().collect();
     let requests = vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2"), numbered("other", "other", "a3"), numbered("saga", "changed", "a4")];
-    let tried = ["a1".to_string()].into_iter().collect();
+    let tried = [(PathBuf::from("/p"), "other".to_string(), "a1".to_string())].into_iter().collect();
 
-    let pressed = auto_presses(&always, &requests, &tried);
+    let pressed = auto_presses(&always, Path::new("/p"), &requests, &tried);
 
     assert_eq!(pressed, vec![numbered("other", "changed", "a2")]);
   }

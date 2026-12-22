@@ -3,7 +3,7 @@ use crate::parse::{Current, Kind, Mark, Question, Run, View};
 use crate::reason::Reason;
 use crate::socket::Filed;
 use crate::tabs::{Lifecycle, SagaTab};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,6 +11,13 @@ use std::process::Command;
 type BandRow = (String, String);
 
 pub(crate) fn band(current: Option<&Current>, total: usize, mark: Option<Mark>) -> Vec<BandRow> {
+  let reason = current.and_then(|current| current.question.as_ref()?.rejected.clone());
+  let mut rows = stop_rows(current, total, mark);
+  rows.extend(reason.map(|reason| (String::from("rejected"), reason)));
+  rows
+}
+
+fn stop_rows(current: Option<&Current>, total: usize, mark: Option<Mark>) -> Vec<BandRow> {
   let row = |label: &str, value: String| (String::from(label), value);
   let Some(current) = current else {
     return vec![row("state", format!("complete: all {} steps passed", total))];
@@ -89,6 +96,7 @@ pub(crate) struct SignOff {
   pub(crate) waiting: Waiting,
   pub(crate) accept: Vec<String>,
   pub(crate) reject: Option<String>,
+  pub(crate) rejected: bool,
 }
 
 #[derive(Debug, PartialEq, Clone, Default)]
@@ -114,11 +122,12 @@ pub(crate) fn answer_command(id: &str, answer: &Answer) -> Vec<String> {
   }
 }
 
-fn asking(id: &str, waiting: Waiting) -> SignOff {
+fn asking(id: &str, waiting: Waiting, rejected: bool) -> SignOff {
   SignOff {
     waiting,
     accept: answer_command(id, &Answer::Accept),
     reject: Some(String::from(id)),
+    rejected,
   }
 }
 
@@ -126,7 +135,7 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, requests: &[Filed]) ->
   match view {
     View::Saga { current: Some(current), .. } => {
       let question = current.question.as_ref()?;
-      Some(asking(&question.id, asked(question, current)?))
+      Some(asking(&question.id, asked(question, current)?, question.rejected.is_some()))
     }
     View::Saga { state: Lifecycle::Complete, .. } => {
       let close = ["end", "--reason", "complete", "--run", &run.to_string(), name].map(String::from);
@@ -134,11 +143,12 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, requests: &[Filed]) ->
         waiting: Waiting::Complete,
         accept: close.to_vec(),
         reject: None,
+        rejected: false,
       })
     }
     View::Refused(_) => {
       let filed = requests.iter().filter(|filed| filed.tool == "saga" && filed.saga == name);
-      filed.filter_map(|filed| Some(asking(&filed.id, filed_waiting(filed)?))).next()
+      filed.filter_map(|filed| Some(asking(&filed.id, filed_waiting(filed)?, false))).next()
     }
     _ => None,
   }
@@ -425,50 +435,6 @@ pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
   found && !busy
 }
 
-#[derive(Debug, PartialEq, Eq, Hash, Clone)]
-pub(crate) struct Waited {
-  pub(crate) tab: Option<SagaTab>,
-  pub(crate) target: DialogTarget,
-  pub(crate) asked: String,
-}
-
-fn same_ask(one: &Waited, other: &Waited) -> bool {
-  one.tab == other.tab && one.asked == other.asked
-}
-
-pub(crate) fn newly_waiting(seen: Option<&HashSet<Waited>>, now: &[Waited]) -> (HashSet<Waited>, Option<Waited>) {
-  let Some(seen) = seen else { return (now.iter().cloned().collect(), None) };
-  let new = now.iter().find(|waited| !seen.iter().any(|old| same_ask(old, waited)));
-  (seen.clone(), new.cloned())
-}
-
-pub(crate) fn saga_waited(tab: &SagaTab, sign_off: &SignOff) -> Waited {
-  Waited {
-    tab: Some(tab.clone()),
-    target: DialogTarget::Saga,
-    asked: sign_off.accept.join(" "),
-  }
-}
-
-pub(crate) fn request_waits(others: &[(PathBuf, Vec<Filed>)], tabs: &crate::tabs::SagaTabs, pending: &HashSet<String>) -> Vec<Waited> {
-  let shown = crate::socket::asked_requests(others, &crate::tabs::known(tabs));
-  let mut now = Vec::new();
-  for (project, filed) in others {
-    let waits = |request: &&Filed| shown.contains(&(project.clone(), request.tool.clone(), request.id.clone())) && !pending.contains(&request.id);
-    for request in filed.iter().filter(waits) {
-      let target = DialogTarget::Request {
-        project: project.clone(),
-        tool: request.tool.clone(),
-        id: request.id.clone(),
-      };
-      let named = if request.tool == "saga" { &request.id } else { &request.title };
-      let asked = [&project.display().to_string(), &request.tool, &request.kind, named].map(String::as_str).join("\t");
-      now.push(Waited { tab: None, target, asked });
-    }
-  }
-  now
-}
-
 pub(crate) const OPENING_FOCUS: Focus = Focus::Accept;
 
 pub(crate) fn dialog_hint(labels: (&str, &str), focus: Focus) -> String {
@@ -541,6 +507,7 @@ mod tests {
       waiting,
       accept: vec![String::from("accept")],
       reject: Some(String::from("id")),
+      rejected: false,
     }
   }
 
@@ -671,6 +638,7 @@ mod tests {
       waiting: super::Waiting::Complete,
       accept: vec![String::from("end")],
       reject: None,
+      rejected: false,
     };
     let (busy, _) = super::press(&super::Busy::new(), &pressed, 7, &sign_off, &Answer::Accept).unwrap();
     let running = super::replacement(Some(1), fixtures::standing(2), !busy.is_empty(), None);
@@ -953,134 +921,6 @@ mod tests {
     assert_eq!(button_failure(&fixtures::exited(0, "passed step 2\n")), None);
   }
 
-  #[test]
-  fn a_drop_of_a_started_saga_whose_tab_is_closed_waits_on_no_dialog_as_the_strip_hides_it() {
-    let project = fixtures::socket_folder("closed-drop");
-    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
-    std::fs::write(project.join(".saga/state/old.toml"), "").unwrap();
-    let drop = crate::socket::Filed {
-      id: String::from("d1"),
-      tool: String::from("saga"),
-      kind: String::from("end"),
-      title: String::from("old: end"),
-      detail: String::new(),
-      saga: String::from("old"),
-    };
-    let tab = SagaTab {
-      project: project.clone(),
-      saga: String::from("old"),
-    };
-    let closed = crate::tabs::SagaTabs {
-      tabs: Vec::new(),
-      closed: vec![tab],
-      shown: 0,
-    };
-    let none = crate::tabs::SagaTabs {
-      tabs: Vec::new(),
-      closed: Vec::new(),
-      shown: 0,
-    };
-    let others = [(project.clone(), vec![drop])];
-
-    let (with_closed, with_none) = (request_waits(&others, &closed, &HashSet::new()).len(), request_waits(&others, &none, &HashSet::new()).len());
-    let _ = std::fs::remove_dir_all(&project);
-
-    assert_eq!((with_closed, with_none), (0, 1));
-  }
-
-  #[test]
-  fn a_sign_off_new_since_the_last_read_opens_its_dialog() {
-    let before = HashSet::from([asked_on("a", 3)]);
-
-    let (_, opened) = newly_waiting(Some(&before), &[asked_on("a", 3), asked_on("a", 5)]);
-
-    assert_eq!(opened, Some(asked_on("a", 5)));
-  }
-
-  #[test]
-  fn a_sign_off_the_last_read_showed_opens_no_dialog() {
-    let before = HashSet::from([asked_on("a", 3)]);
-
-    let (_, opened) = newly_waiting(Some(&before), &[asked_on("a", 3)]);
-
-    assert_eq!(opened, None);
-  }
-
-  #[test]
-  fn the_first_read_opens_no_dialog_but_remembers_what_waits() {
-    let (seen, opened) = newly_waiting(None, &[asked_on("a", 3)]);
-
-    assert_eq!((seen, opened), (HashSet::from([asked_on("a", 3)]), None));
-  }
-
-  #[test]
-  fn a_sign_off_whose_dialog_opened_opens_no_dialog_on_the_next_read() {
-    let (mut seen, opened) = newly_waiting(Some(&HashSet::new()), &[asked_on("a", 5)]);
-    seen.extend(opened);
-
-    let (_, opened) = newly_waiting(Some(&seen), &[asked_on("a", 5)]);
-
-    assert_eq!(opened, None);
-  }
-
-  #[test]
-  fn a_sign_off_whose_dialog_did_not_open_opens_on_the_next_read() {
-    let (seen, _) = newly_waiting(Some(&HashSet::new()), &[asked_on("a", 5)]);
-
-    let (_, opened) = newly_waiting(Some(&seen), &[asked_on("a", 5)]);
-
-    assert_eq!(opened, Some(asked_on("a", 5)));
-  }
-
-  #[test]
-  fn two_sign_offs_arriving_together_open_one_after_the_other() {
-    let (mut seen, first) = newly_waiting(Some(&HashSet::new()), &[asked_on("a", 3), asked_on("a", 5)]);
-    seen.extend(first);
-
-    let (_, second) = newly_waiting(Some(&seen), &[asked_on("a", 3), asked_on("a", 5)]);
-
-    assert_eq!(second, Some(asked_on("a", 5)));
-  }
-
-  #[test]
-  fn a_new_strip_request_opens_its_dialog() {
-    let before = HashSet::from([asked_on("a", 3)]);
-
-    let (_, opened) = newly_waiting(Some(&before), &[asked_on("a", 3), restore("r1")]);
-
-    assert_eq!(opened, Some(restore("r1")));
-  }
-
-  #[test]
-  fn a_sign_off_whose_dialog_opened_opens_no_second_dialog_after_a_read_without_it() {
-    let (mut seen, opened) = newly_waiting(Some(&HashSet::new()), &[asked_on("a", 5)]);
-    seen.extend(opened);
-    let (seen, _) = newly_waiting(Some(&seen), &[]);
-
-    assert_eq!(newly_waiting(Some(&seen), &[asked_on("a", 5)]).1, None);
-  }
-
-  fn asked_on(tab: &str, question: usize) -> Waited {
-    Waited {
-      tab: Some(fixtures::tab("/p", tab)),
-      target: DialogTarget::Saga,
-      asked: format!("accept --id {}", question),
-    }
-  }
-
-  fn restore(id: &str) -> Waited {
-    let target = DialogTarget::Request {
-      project: PathBuf::from("/p"),
-      tool: String::from("saga"),
-      id: String::from(id),
-    };
-    Waited {
-      tab: None,
-      target,
-      asked: format!("/p\tsaga\trestore\t{}", id),
-    }
-  }
-
   fn step(reason: Option<&str>) -> Waiting {
     Waiting::Step {
       number: 2,
@@ -1154,8 +994,21 @@ mod tests {
       waiting: Waiting::Complete,
       accept: fixtures::args(&["end", "--reason", "complete", "--run", "7", "plan"]),
       reject: None,
+      rejected: false,
     };
     assert_eq!(sign_off("plan", 7, &shown, &[]), Some(expected));
+  }
+
+  #[test]
+  fn a_rejected_question_that_stands_marks_its_sign_off_and_shows_the_reason_in_the_band() {
+    let text = "Saga: stopped at step 1 of 1, for the user\nstop: edit: plan: changed saga\nid: 91b8\nrejected: keep it\ngoal: Write it\n";
+    let shown = fixtures::polled("Saga\n  active  1. Write it\n", text);
+
+    let marked = sign_off("plan", 7, &shown, &[]).map(|sign_off| sign_off.rejected);
+    let rows = band(parse::parse_current(text).as_ref(), 1, None);
+
+    let expected = [("stop", "edit: plan: changed saga"), ("rejected", "keep it")].map(|(key, said)| (String::from(key), String::from(said)));
+    assert_eq!((marked, rows), (Some(true), expected.to_vec()));
   }
 
   #[test]
@@ -1265,39 +1118,6 @@ mod tests {
 
     let expected = [("user gate", "round 1 rejected, 1 findings open"), ("finding", "1. too wide"), ("next", "fix each finding, then run saga go")];
     assert_eq!(rows, expected.map(|(label, value)| (String::from(label), String::from(value))));
-  }
-
-  #[test]
-  fn another_tool_s_request_waits_by_its_title_and_saga_s_own_by_its_id() {
-    let project = PathBuf::from("/p");
-    let request = |tool: &str, kind: &str, id: &str| Filed {
-      id: String::from(id),
-      tool: String::from(tool),
-      kind: String::from(kind),
-      title: String::from("restore old run 3"),
-      detail: String::new(),
-      saga: String::from("old"),
-    };
-    let requests = vec![request("other", "changed", "o1"), request("other", "changed", "o2"), request("saga", "restore", "r1")];
-
-    let waits = request_waits(&[(project, requests)], &fixtures::tabs(&[], 0), &HashSet::from([String::from("o2")]));
-
-    let asked: Vec<&str> = waits.iter().map(|waited| waited.asked.as_str()).collect();
-    assert_eq!(asked, ["/p\tother\tchanged\trestore old run 3", "/p\tsaga\trestore\tr1"]);
-  }
-
-  #[test]
-  fn a_question_asked_again_under_a_new_id_opens_its_dialog_again() {
-    let tab = fixtures::tab("/p", "plan");
-    let first = saga_waited(&tab, &asking_id("a1"));
-
-    let (_, opened) = newly_waiting(Some(&HashSet::from([first])), &[saga_waited(&tab, &asking_id("a2"))]);
-
-    assert_eq!(opened, Some(saga_waited(&tab, &asking_id("a2"))));
-  }
-
-  fn asking_id(id: &str) -> SignOff {
-    super::asking(id, Waiting::Begin)
   }
 
   #[test]
