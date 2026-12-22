@@ -127,15 +127,15 @@ why = "saga runs the installed canon for its decisions and has no benchmark resu
 verdict = "project"
 behavior = "aligning would check a results chart saga does not have"
 
-[[files."scripts/check".197845998f24]]
-why = "saga's chapters run scripts/check cov, which holds every changed src line to a test under cargo llvm-cov, in place of a Go library held at 100%"
-verdict = "project"
-behavior = "aligning would drop the changed-line coverage every saga chapter runs"
-
 [[files."scripts/check".34072b759e2f]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+
+[[files."scripts/check".4174a819ea83]]
+why = "saga's chapters run scripts/check cov, which holds every changed src line to a test under cargo llvm-cov, in place of a Go library held at 100%"
+verdict = "project"
+behavior = "aligning would drop the changed-line coverage every saga chapter runs"
 
 [[files."scripts/check".626ee867c77a]]
 why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace"

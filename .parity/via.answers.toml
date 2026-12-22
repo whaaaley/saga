@@ -77,6 +77,11 @@ verdict = "project"
 behavior = "aligning would add a comparison saga's README does not make"
 [files."scripts/check"]
 
+[[files."scripts/check".190300fdb6ab]]
+why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace"
+verdict = "project"
+behavior = "aligning would run Go tooling against a Rust workspace"
+
 [[files."scripts/check".34072b759e2f]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
@@ -91,11 +96,6 @@ behavior = "the usage would name checks saga does not have"
 why = "each tool's scripts/check names the tool it checks"
 verdict = "project"
 behavior = "the header would name another tool"
-
-[[files."scripts/check".64b4ced8bdd7]]
-why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace"
-verdict = "project"
-behavior = "aligning would run Go tooling against a Rust workspace"
 
 [[files."scripts/check".80d861719ada]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"

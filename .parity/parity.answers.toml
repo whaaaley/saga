@@ -89,11 +89,6 @@ verdict = "project"
 behavior = "aligning would add a comparison saga's README does not make"
 [files."scripts/check"]
 
-[[files."scripts/check".09f49857035d]]
-why = "saga has no konsistent layout or Node setup"
-verdict = "project"
-behavior = "aligning would install Node and konsistent saga does not use"
-
 [[files."scripts/check".34072b759e2f]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
@@ -138,6 +133,11 @@ behavior = "aligning would run Go tooling against a Rust workspace"
 why = "the usage names the checks saga has: cov, decisions and github, with no chart, coverage or structure"
 verdict = "project"
 behavior = "the usage would name checks saga does not have"
+
+[[files."scripts/check".fffa0216fb43]]
+why = "saga has no konsistent layout or Node setup"
+verdict = "project"
+behavior = "aligning would install Node and konsistent saga does not use"
 [files."scripts/ci/build-archive.sh"]
 
 [[files."scripts/ci/build-archive.sh".file]]

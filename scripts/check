@@ -34,7 +34,8 @@ cov() {
   flock 9
   # A saga process a test kills while it writes its profile leaves a corrupt one that stops the merge, so the run
   # drops each profile llvm-profdata cannot read before the report; its lines then count as uncovered, never covered.
-  if ! ran=$(cargo llvm-cov --workspace --no-report 2>&1 && drop_corrupt_profiles && cargo llvm-cov report --lcov --output-path "$report" 2>&1); then
+  # Clearing the workspace first keeps an earlier build's binaries and profiles, whose lines sit elsewhere, out of the report.
+  if ! ran=$(cargo llvm-cov clean --workspace 2>&1 && cargo llvm-cov --workspace --no-report 2>&1 && drop_corrupt_profiles && cargo llvm-cov report --lcov --output-path "$report" 2>&1); then
     if ! command -v cargo >/dev/null || [[ $ran == *"no such command"* ]]; then
     echo "cargo llvm-cov is not installed: cargo install cargo-llvm-cov" >&2
     exit 2
