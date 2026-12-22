@@ -240,7 +240,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
       return Err(anyhow::anyhow!("cwd in {} must name a folder", path));
     }
     check_texts(&entry.texts, path)?;
-    let written = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
+    let written = [&entry.texts.next, &entry.texts.next_dirty];
     let holds_text = written.iter().any(|text| text.is_some());
     match (entry.saga, entry.goal, check) {
       (Some(included), None, None) => {
@@ -252,12 +252,12 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
       }
       (None, Some(goal), Some(check)) => {
         let is_agent = matches!(check, Check::Verdict {}) && !by_user;
-        let review_text = entry.texts.next_review.is_some() || entry.texts.next_dirty.is_some();
+        let review_text = entry.texts.next_dirty.is_some();
         if is_agent && entry.texts.next.is_some() {
-          return Err(anyhow::anyhow!("step {} of {} holds next, which an agent step takes as next_review and next_dirty", number, path));
+          return Err(anyhow::anyhow!("step {} of {} holds next, which an agent step takes as next_dirty", number, path));
         }
         if !is_agent && review_text {
-          return Err(anyhow::anyhow!("step {} of {} holds a next_review or next_dirty, which only an agent step takes", number, path));
+          return Err(anyhow::anyhow!("step {} of {} holds next_dirty, which only an agent step takes", number, path));
         }
         if let Some(brief) = &entry.brief {
           check_brief(brief, is_agent, path)?;
@@ -273,7 +273,6 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
         };
         let texts = Texts {
           next: entry.texts.next.or(file.texts.next.clone()),
-          next_review: entry.texts.next_review.or(file.texts.next_review.clone()),
           next_dirty: entry.texts.next_dirty.or(file.texts.next_dirty.clone()),
         };
         let chapter = Chapter {
@@ -305,7 +304,7 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
       path
     ));
   };
-  let texts = [&entry.texts.next, &entry.texts.next_review, &entry.texts.next_dirty];
+  let texts = [&entry.texts.next, &entry.texts.next_dirty];
   let others = [&entry.id, &entry.label, &entry.kind, &entry.goal, &entry.saga, &entry.on_dirty, &entry.brief, &entry.agent];
   let alone = others.iter().all(|other| other.is_none()) && texts.iter().all(|text| text.is_none()) && entry.check.is_none() && entry.needs.is_none();
   if !alone {
@@ -342,7 +341,7 @@ pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<
 }
 
 pub(crate) fn check_texts(texts: &Texts, path: &str) -> anyhow::Result<()> {
-  let written = [&texts.next, &texts.next_review, &texts.next_dirty];
+  let written = [&texts.next, &texts.next_dirty];
   if written.iter().any(|text| text.as_deref().is_some_and(|line| line.contains('\n'))) {
     return Err(anyhow::anyhow!("{} holds a next text with a newline, which must stay one line", path));
   }

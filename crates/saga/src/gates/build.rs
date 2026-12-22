@@ -37,7 +37,7 @@ pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter, fixed: &[String])
     saga: saga.name.clone(),
     goal: working.goal.clone(),
     chapter: entry.and_then(|entry| entry.group.clone()),
-    check: router::describe(&working.check),
+    check: router::describe(&working.check, false),
     decisions: std::fs::read_to_string(".saga/decisions.md").ok().map(|decisions| decisions.lines().map(String::from).collect()),
     fixes: fixed.to_vec(),
   }))
@@ -64,7 +64,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
     Some(agent) => review::agent_commands(path, &read, agent)?.into_iter().next().unwrap_or_default(),
     None => builder_of(path, &read)?,
   };
-  let numbered = state.findings().iter().enumerate().filter(|(_, finding)| state.fixing().is_some() && !finding.closed());
+  let numbered = state.findings().iter().enumerate().filter(|(_, finding)| state.fixing().is_some() && !finding.answered);
   let fixed: Vec<String> = numbered.map(|(index, finding)| format!("{}. {}", index + 1, finding.text)).collect();
   let brief = brief(saga, state.at(saga), working, &fixed);
   let prepared = Prepared {
@@ -77,7 +77,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
   Ok(Some(prepared))
 }
 
-pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check, verbose: bool) -> anyhow::Result<Answer> {
+pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launched: Launched, check: &Check) -> anyhow::Result<Answer> {
   if let Some(cwd) = folder_of(check).filter(|cwd| !std::path::Path::new(cwd).is_dir()) {
     check::discard(launched);
     return Ok(Answer::Reject(format!("working folder {} does not exist", cwd)));
@@ -98,7 +98,7 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
       };
       store::write_state(name, &checking)?;
       drop(guard);
-      check::run_runner(launched, check, &log, verbose)
+      check::run_runner(launched, check, &log)
     }
     Ok(Built::Moved) => {
       check::discard(launched);

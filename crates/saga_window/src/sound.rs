@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 pub(crate) enum Ding {
   Step,
   Chapter,
-  Held,
+  Waiting,
   Saga,
 }
 
@@ -41,7 +41,7 @@ pub(crate) fn sound(ding: Ding) -> &'static [u8] {
     Ding::Step => include_bytes!("../assets/sounds/step.wav"),
     Ding::Chapter => include_bytes!("../assets/sounds/chapter.wav"),
     Ding::Saga => include_bytes!("../assets/sounds/saga.wav"),
-    Ding::Held => include_bytes!("../assets/sounds/held.wav"),
+    Ding::Waiting => include_bytes!("../assets/sounds/waiting.wav"),
   }
 }
 
@@ -138,8 +138,8 @@ mod tests {
   }
 
   #[test]
-  fn a_held_chapter_plays_the_bundled_held_sound() {
-    assert_eq!(sound(Ding::Held), fixtures::bundled("held.wav").as_slice());
+  fn a_waiting_step_plays_the_bundled_waiting_sound() {
+    assert_eq!(sound(Ding::Waiting), fixtures::bundled("waiting.wav").as_slice());
   }
 
   #[test]
@@ -155,8 +155,8 @@ mod tests {
   }
 
   #[test]
-  fn a_held_chapter_pipes_the_whole_held_sound_to_the_player() {
-    assert_eq!(fixtures::heard(Ding::Held), fixtures::bundled("held.wav"));
+  fn a_waiting_step_pipes_the_whole_waiting_sound_to_the_player() {
+    assert_eq!(fixtures::heard(Ding::Waiting), fixtures::bundled("waiting.wav"));
   }
 
   #[test]

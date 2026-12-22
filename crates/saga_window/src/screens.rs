@@ -88,7 +88,7 @@ pub(crate) struct ShownStep {
   pub(crate) settled: bool,
 }
 
-pub(crate) fn shown_steps(view: &View, held: &[usize]) -> Vec<ShownStep> {
+pub(crate) fn shown_steps(view: &View, signing: &[usize]) -> Vec<ShownStep> {
   let View::Saga { status, .. } = view else { return Vec::new() };
   let mut chapter = Label::Active;
   let mut shown = Vec::new();
@@ -97,7 +97,7 @@ pub(crate) fn shown_steps(view: &View, held: &[usize]) -> Vec<ShownStep> {
       chapter = state.clone();
     }
     let passed_user = line.label == Label::Passed && line.mark == Some(Mark::User);
-    if held.contains(&line.number) || passed_user {
+    if signing.contains(&line.number) || passed_user {
       shown.push(ShownStep {
         number: line.number,
         goal: line.goal.clone(),
@@ -261,24 +261,30 @@ mod tests {
 
   fn finding() -> crate::parse::Step {
     crate::parse::Step {
-      label: crate::parse::StepLabel::Fixed,
+      label: crate::parse::StepLabel::Answered,
       goal: "a finding".into(),
     }
   }
 
   #[test]
-  fn a_held_step_s_screens_sit_right_under_its_buttons() {
+  fn a_waiting_step_s_screens_sit_right_under_its_buttons() {
     let screens = decoded(vec![PathBuf::from("/p/.saga/screens/a.png")]);
-    let rows = vec![ListRow::Step(line(3, Label::Held)), ListRow::Buttons(3), ListRow::Detail(finding()), ListRow::Step(line(5, Label::Held)), ListRow::Buttons(5)];
+    let rows = vec![
+      ListRow::Step(line(3, Label::Waiting)),
+      ListRow::Buttons(3),
+      ListRow::Detail(finding()),
+      ListRow::Step(line(5, Label::Waiting)),
+      ListRow::Buttons(5),
+    ];
 
     let placed = with_screens(rows, &[(3, screens.clone()), (5, Vec::new())]);
 
     let expected = vec![
-      ListRow::Step(line(3, Label::Held)),
+      ListRow::Step(line(3, Label::Waiting)),
       ListRow::Buttons(3),
       ListRow::Screens(3, screens),
       ListRow::Detail(finding()),
-      ListRow::Step(line(5, Label::Held)),
+      ListRow::Step(line(5, Label::Waiting)),
       ListRow::Buttons(5),
     ];
     assert_eq!(placed, expected);
@@ -317,18 +323,18 @@ mod tests {
   }
 
   #[test]
-  fn held_steps_and_passed_user_steps_show_screens_settled_once_their_chapter_passed() {
+  fn waiting_steps_and_passed_user_steps_show_screens_settled_once_their_chapter_passed() {
     let mut command = line(2, Label::Passed);
     command.mark = Some(Mark::Check);
     let chapters = vec![
       user(1, Label::Passed, Some(Label::Passed)),
       command,
       user(3, Label::Passed, Some(Label::Active)),
-      user(4, Label::Held, None),
+      user(4, Label::Waiting, None),
       user(5, Label::Locked, None),
     ];
 
-    let shown = shown_steps(&crate::fixtures::held_view(chapters), &[4]);
+    let shown = shown_steps(&crate::fixtures::asked_view(chapters), &[4]);
 
     assert_eq!(numbers(&shown), vec![(1, true), (3, false), (4, false)]);
   }

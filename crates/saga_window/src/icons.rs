@@ -13,8 +13,6 @@ pub(crate) const TRIANGLE_PATH: &str = "warning-triangle.svg";
 
 pub(crate) const SEARCH_PATH: &str = "search.svg";
 
-pub(crate) const HELD_PATH: &str = "held.svg";
-
 pub(crate) const LOCK_PATH: &str = "lock.svg";
 
 pub(crate) const GATE_PATH: &str = "gate.svg";
@@ -28,8 +26,6 @@ pub(crate) const BELL_PATH: &str = "bell.svg";
 pub(crate) const SIDEBAR_PATH: &str = "sidebar.svg";
 
 pub(crate) const SIDEBAR_OPEN_PATH: &str = "sidebar-open.svg";
-
-pub(crate) const DECLINED_PATH: &str = "declined.svg";
 
 pub(crate) const TOAST_FAILED_PATH: &str = "toast-failed.svg";
 
@@ -49,14 +45,13 @@ pub(crate) const ISSUES_PATH: &str = "issues.svg";
 
 pub(crate) const ISSUES_OPEN_PATH: &str = "issues-open.svg";
 
-pub(crate) const ICONS: [(&str, &[u8]); 24] = [
+pub(crate) const ICONS: [(&str, &[u8]); 22] = [
   (SPINNER_PATH, include_bytes!("../../../assets/icons/spinner.svg")),
   (CHECKED_PATH, include_bytes!("../../../assets/icons/check-circle-fill.svg")),
   (UNCHECKED_PATH, include_bytes!("../../../assets/icons/circle.svg")),
   (WARNING_PATH, include_bytes!("../../../assets/icons/warning-circle.svg")),
   (TRIANGLE_PATH, include_bytes!("../../../assets/icons/warning.svg")),
   (SEARCH_PATH, include_bytes!("../../../assets/icons/magnifying-glass.svg")),
-  (HELD_PATH, include_bytes!("../../../assets/icons/x-circle.svg")),
   (LOCK_PATH, include_bytes!("../../../assets/icons/lock.svg")),
   (GATE_PATH, include_bytes!("../../../assets/icons/terminal-window.svg")),
   (ROBOT_PATH, include_bytes!("../../../assets/icons/robot.svg")),
@@ -64,7 +59,6 @@ pub(crate) const ICONS: [(&str, &[u8]); 24] = [
   (BELL_PATH, include_bytes!("../../../assets/icons/bell.svg")),
   (SIDEBAR_PATH, include_bytes!("../../../assets/icons/sidebar-simple.svg")),
   (SIDEBAR_OPEN_PATH, include_bytes!("../../../assets/icons/sidebar-simple-fill.svg")),
-  (DECLINED_PATH, include_bytes!("../../../assets/icons/prohibit.svg")),
   (TOAST_FAILED_PATH, include_bytes!("../../../assets/icons/x-circle.svg")),
   (TOAST_WAITING_PATH, include_bytes!("../../../assets/icons/hand.svg")),
   (TOAST_CHAPTER_PATH, include_bytes!("../../../assets/icons/check-circle.svg")),

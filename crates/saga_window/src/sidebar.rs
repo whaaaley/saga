@@ -204,8 +204,8 @@ mod tests {
     assert_eq!(unread(&[3, 4], &kept), vec![4]);
   }
 
-  const HELD: &str = "Saga\nchapter 1: First\n  passed  1. Plan\n  passed  2. Build\n  passed  3. Sign\n  held    4. Review\n  locked  5. Commit\n";
-  const HELD_MARKS: &str = "Saga 1 command_succeed\nSaga 2 agent_build\nSaga 3 user_review\nSaga 4 agent_review\nSaga 5 command_succeed\n";
+  const WAITING: &str = "Saga\nchapter 1: First\n  passed  1. Plan\n  passed  2. Build\n  passed  3. Sign\n  active  4. Review\n    stop     capped\n    asks     capped ab12\n  locked  5. Commit\n";
+  const WAITING_MARKS: &str = "Saga 1 command_succeed\nSaga 2 agent_build\nSaga 3 user_review\nSaga 4 agent_review\nSaga 5 command_succeed\n";
 
   #[test]
   fn the_keys_walk_the_steps_above_the_active_one_that_ran() {
@@ -213,8 +213,8 @@ mod tests {
   }
 
   #[test]
-  fn with_no_active_step_the_keys_walk_every_step_that_ran_a_held_one_included() {
-    assert_eq!(walked_steps(&chapters(HELD, HELD_MARKS), None), vec![1, 2, 4]);
+  fn with_no_active_step_the_keys_walk_every_step_that_ran_a_waiting_one_included() {
+    assert_eq!(walked_steps(&chapters(WAITING, WAITING_MARKS), None), vec![1, 2, 4]);
   }
 
   #[test]

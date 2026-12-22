@@ -1,10 +1,6 @@
 use crate::progression::next::{Decision, Ready, Stop};
 use std::collections::VecDeque;
 
-pub(crate) fn nothing_to_retry(step: Option<usize>) -> String {
-  format!("step {} has no failed check to retry", step.map_or(1, |step| step + 1))
-}
-
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct Acted {
   pub(crate) told: Vec<String>,
@@ -15,6 +11,7 @@ pub(crate) struct Acted {
 pub(crate) enum Step {
   Told(String),
   Passed(String),
+  Refused(Stop),
   Stopped(Stop),
 }
 
@@ -22,54 +19,60 @@ pub(crate) trait Driver {
   fn decide(&mut self) -> anyhow::Result<Decision>;
   fn wait(&mut self);
   fn act(&mut self, ready: Ready) -> anyhow::Result<Acted>;
-  fn step(&self) -> Option<usize>;
+  fn answer(&mut self) -> anyhow::Result<Option<Acted>>;
+  fn lift(&mut self) -> anyhow::Result<()>;
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Mode {
+  Named,
+  Alone,
+  Driving,
 }
 
 pub(crate) struct Run<'a, D: Driver> {
   driver: &'a mut D,
-  retrying: Option<usize>,
+  mode: Mode,
+  first: bool,
   queued: VecDeque<Step>,
   done: bool,
 }
 
 impl<'a, D: Driver> Run<'a, D> {
-  pub(crate) fn new(driver: &'a mut D, retrying: Option<usize>) -> Self {
+  pub(crate) fn new(driver: &'a mut D, mode: Mode) -> Self {
     Run {
       driver,
-      retrying,
+      mode,
+      first: true,
       queued: VecDeque::new(),
       done: false,
     }
   }
 
-  fn acted(&mut self, ready: Ready) -> anyhow::Result<()> {
-    let acted = self.driver.act(ready)?;
+  fn queue(&mut self, acted: Acted) {
     self.queued.extend(acted.told.into_iter().map(Step::Told));
     self.queued.extend(acted.passed.into_iter().map(Step::Passed));
-    Ok(())
   }
 
   fn advance(&mut self) -> anyhow::Result<()> {
-    match self.driver.decide()? {
-      Decision::Stop(Stop::Failed(_)) if self.retrying.is_some() && self.retrying == self.driver.step() => {
-        self.retrying = None;
-        self.acted(Ready::Check)
+    let decision = self.driver.decide()?;
+    let first = std::mem::replace(&mut self.first, false);
+    match decision {
+      Decision::Stop(stop) if first && stop.agent() && self.mode != Mode::Driving => {
+        if let Some(acted) = self.driver.answer()? {
+          self.queue(acted);
+        }
       }
-      Decision::Stop(Stop::Waiting) => {
-        self.queued.push_back(Step::Stopped(Stop::Waiting));
-        Ok(())
+      Decision::Stop(Stop::Paused) if first && self.mode == Mode::Named => self.driver.lift()?,
+      Decision::Stop(stop) if first && stop.asks().is_some() && self.mode == Mode::Named => self.queued.push_back(Step::Refused(stop)),
+      Decision::Stop(stop) => self.queued.push_back(Step::Stopped(stop)),
+      Decision::InFlight => self.driver.wait(),
+      Decision::Ready(ready) => {
+        let acted = self.driver.act(ready)?;
+        self.queue(acted);
       }
-      _ if self.retrying.is_some() => Err(anyhow::Error::msg(nothing_to_retry(self.driver.step()))),
-      Decision::Stop(stop) => {
-        self.queued.push_back(Step::Stopped(stop));
-        Ok(())
-      }
-      Decision::InFlight => {
-        self.driver.wait();
-        Ok(())
-      }
-      Decision::Ready(ready) => self.acted(ready),
     }
+    Ok(())
   }
 }
 
@@ -79,7 +82,7 @@ impl<D: Driver> Iterator for Run<'_, D> {
   fn next(&mut self) -> Option<Self::Item> {
     loop {
       if let Some(step) = self.queued.pop_front() {
-        self.done |= matches!(step, Step::Stopped(_));
+        self.done |= matches!(step, Step::Stopped(_) | Step::Refused(_));
         return Some(Ok(step));
       }
       if self.done {
@@ -96,7 +99,7 @@ impl<D: Driver> Iterator for Run<'_, D> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::collections::VecDeque;
+  use crate::progression::types::Kind;
 
   struct Scripted {
     decisions: VecDeque<Decision>,
@@ -126,102 +129,101 @@ mod tests {
         passed: vec![format!("passed {:?}", ready)],
       })
     }
-    fn step(&self) -> Option<usize> {
-      Some(1)
+    fn answer(&mut self) -> anyhow::Result<Option<Acted>> {
+      self.acts.push(String::from("answer"));
+      Ok(None)
+    }
+    fn lift(&mut self) -> anyhow::Result<()> {
+      self.acts.push(String::from("lift"));
+      Ok(())
     }
   }
 
-  fn run(driver: &mut Scripted, retrying: Option<usize>) -> anyhow::Result<(Vec<String>, Stop)> {
-    let steps = Run::new(driver, retrying).collect::<anyhow::Result<Vec<_>>>()?;
-    let passes = steps.iter().filter_map(|step| if let Step::Passed(pass) = step { Some(pass.clone()) } else { None }).collect();
-    let stop = steps.into_iter().find_map(|step| if let Step::Stopped(stop) = step { Some(stop) } else { None });
-    Ok((passes, stop.expect("a run ends on a stop")))
+  fn run(driver: &mut Scripted, mode: Mode) -> Vec<Step> {
+    let steps = Run::new(driver, mode).collect::<anyhow::Result<Vec<_>>>().unwrap();
+    steps.into_iter().filter(|step| matches!(step, Step::Stopped(_) | Step::Refused(_))).collect()
   }
 
   fn failed() -> Decision {
     Decision::Stop(Stop::Failed(String::from("exit 1")))
   }
 
+  fn stopped() -> Vec<Step> {
+    vec![Step::Stopped(Stop::Failed(String::from("exit 1")))]
+  }
+
   #[test]
   fn a_run_goes_on_through_each_ready_gate_until_a_stop() {
-    let mut driver = Scripted::new(vec![
-      Decision::Ready(Ready::Check),
-      Decision::InFlight,
-      Decision::Ready(Ready::Review),
-      Decision::Ready(Ready::Hold),
-      Decision::Stop(Stop::User),
-    ]);
+    let asks = Stop::Asks(Kind::SignOff);
+    let mut driver = Scripted::new(vec![Decision::Ready(Ready::Check), Decision::InFlight, Decision::Ready(Ready::Review), Decision::Stop(asks.clone())]);
 
-    let (passes, stop) = run(&mut driver, None).unwrap();
-
-    assert_eq!(passes, ["passed Check", "passed Review", "passed Hold"]);
-    assert_eq!(stop, Stop::User);
-    assert_eq!(driver.acts, ["Check", "wait", "Review", "Hold"]);
+    assert_eq!(run(&mut driver, Mode::Named), [Step::Stopped(asks)]);
+    assert_eq!(driver.acts, ["Check", "wait", "Review"]);
   }
 
   #[test]
-  fn a_failed_check_stops_a_run_without_running_it_again() {
-    let mut driver = Scripted::new(vec![failed()]);
+  fn a_run_the_agent_starts_answers_only_the_stop_it_finds() {
+    for mode in [Mode::Named, Mode::Alone] {
+      let mut driver = Scripted::new(vec![failed(), failed()]);
 
-    let (passes, stop) = run(&mut driver, None).unwrap();
-
-    assert!(passes.is_empty() && driver.acts.is_empty());
-    assert_eq!(stop, Stop::Failed(String::from("exit 1")));
+      assert_eq!(run(&mut driver, mode), stopped());
+      assert_eq!(driver.acts, ["answer"]);
+    }
   }
 
   #[test]
-  fn a_retry_reruns_the_failed_check_once() {
-    let mut driver = Scripted::new(vec![failed(), failed()]);
+  fn a_stop_that_comes_up_while_a_run_waits_is_shown_rather_than_answered() {
+    let mut driver = Scripted::new(vec![Decision::InFlight, failed()]);
 
-    let (passes, stop) = run(&mut driver, Some(1)).unwrap();
-
-    assert_eq!(passes, ["passed Check"]);
-    assert_eq!(stop, Stop::Failed(String::from("exit 1")));
+    assert_eq!(run(&mut driver, Mode::Named), stopped());
+    assert_eq!(driver.acts, ["wait"]);
   }
 
   #[test]
-  fn a_retry_whose_failure_was_answered_meanwhile_acts_on_nothing() {
-    let mut driver = Scripted::new(vec![Decision::Ready(Ready::Review)]);
+  fn a_session_driver_answers_nothing_and_lifts_nothing() {
+    for stop in [failed(), Decision::Stop(Stop::Paused)] {
+      let mut driver = Scripted::new(vec![stop]);
 
-    assert_eq!(run(&mut driver, Some(1)).unwrap_err().to_string(), "step 2 has no failed check to retry");
-    assert!(driver.acts.is_empty());
+      run(&mut driver, Mode::Driving);
+
+      assert!(driver.acts.is_empty());
+    }
   }
 
   #[test]
-  fn a_retry_of_a_step_no_longer_failing_acts_on_nothing() {
-    let mut driver = Scripted::new(vec![failed()]);
+  fn only_a_named_run_lifts_a_pause_and_it_shows_the_stop_under_it() {
+    let mut named = Scripted::new(vec![Decision::Stop(Stop::Paused), failed()]);
+    let mut bare = Scripted::new(vec![Decision::Stop(Stop::Paused)]);
 
-    assert_eq!(run(&mut driver, Some(2)).unwrap_err().to_string(), "step 2 has no failed check to retry");
-    assert!(driver.acts.is_empty());
+    assert_eq!(run(&mut named, Mode::Named), stopped());
+    assert_eq!(named.acts, ["lift"]);
+    assert_eq!(run(&mut bare, Mode::Alone), [Step::Stopped(Stop::Paused)]);
+    assert!(bare.acts.is_empty());
   }
 
   #[test]
-  fn a_driver_error_ends_the_run() {
-    assert!(run(&mut Scripted::new(vec![]), None).is_err());
-  }
+  fn only_a_named_run_is_refused_at_a_question_already_waiting() {
+    let asks = || Decision::Stop(Stop::Asks(Kind::Begin));
 
-  #[test]
-  fn a_retry_of_a_saga_waiting_for_begin_stops_on_the_wait() {
-    let mut driver = Scripted::new(vec![Decision::Stop(Stop::Waiting)]);
-
-    assert_eq!(run(&mut driver, Some(1)).unwrap().1, Stop::Waiting);
+    assert_eq!(run(&mut Scripted::new(vec![asks()]), Mode::Named), [Step::Refused(Stop::Asks(Kind::Begin))]);
+    assert_eq!(run(&mut Scripted::new(vec![asks()]), Mode::Alone), [Step::Stopped(Stop::Asks(Kind::Begin))]);
   }
 
   #[test]
   fn each_pass_is_yielded_as_its_gate_acts_before_the_next_decision() {
-    let mut driver = Scripted::new(vec![Decision::Ready(Ready::Check), Decision::Stop(Stop::User)]);
-    let mut run = Run::new(&mut driver, None);
+    let mut driver = Scripted::new(vec![Decision::Ready(Ready::Check), Decision::Stop(Stop::Complete)]);
+    let mut run = Run::new(&mut driver, Mode::Alone);
 
     assert_eq!(run.next().unwrap().unwrap(), Step::Told(String::from("told Check")));
     assert_eq!(run.next().unwrap().unwrap(), Step::Passed(String::from("passed Check")));
-    assert_eq!(run.next().unwrap().unwrap(), Step::Stopped(Stop::User));
+    assert_eq!(run.next().unwrap().unwrap(), Step::Stopped(Stop::Complete));
     assert!(run.next().is_none());
   }
 
   #[test]
   fn an_error_ends_the_iteration() {
     let mut driver = Scripted::new(vec![]);
-    let mut run = Run::new(&mut driver, None);
+    let mut run = Run::new(&mut driver, Mode::Alone);
 
     assert!(run.next().unwrap().is_err());
     assert!(run.next().is_none());

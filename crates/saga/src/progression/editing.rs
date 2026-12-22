@@ -1,6 +1,6 @@
 use crate::format::saga::Saga;
 use crate::progression::progress;
-use crate::progression::types::{Active, Began, Mark, State};
+use crate::progression::types::{Active, Began, Mark, State, Stopped};
 use crate::requests::pin;
 
 fn count_of(saga: &Saga, id: &str) -> Option<usize> {
@@ -11,13 +11,11 @@ pub(crate) fn kept(saga: &Saga, stored: State) -> State {
   let stays = |id: &str| count_of(saga, id).is_some();
   let mut state = stored;
   state.passed.retain(|passed| stays(&passed.id));
-  state.held.retain(|held| stays(&held.id));
   state.rounds.retain(|record| stays(&record.id));
   state.kept.retain(|round| stays(&round.id));
-  state.paused.retain(|active| stays(&active.entry));
+  state.shelved.retain(|active| stays(&active.entry));
   state.began.retain(|began| stays(&began.id));
   state.signed.retain(|signed| stays(&signed.id));
-  state.detached.retain(|attempt| stays(&attempt.entry));
   state.active = state.active.filter(|active| stays(&active.entry));
   state
 }
@@ -31,9 +29,10 @@ pub(crate) fn known(stored: &State) -> Vec<String> {
 }
 
 fn worked(stored: &State, id: &str) -> Option<&'static str> {
-  if stored.held.iter().any(|held| held.id == id) {
+  let asks = |active: &Active| matches!(active.stopped, Some(Stopped::SignOff | Stopped::Escalated { .. } | Stopped::Capped { .. }));
+  if stored.active.iter().any(|active| active.entry == id && asks(active)) {
     Some("waiting on you")
-  } else if progress::is_active(stored, id) || progress::is_paused(stored, id) {
+  } else if progress::is_active(stored, id) || progress::is_shelved(stored, id) {
     Some("in progress")
   } else {
     progress::is_worked_past(stored, id).then_some("passed")
@@ -51,11 +50,8 @@ pub(crate) fn losses(saga: &Saga, stored: &State) -> Vec<String> {
 }
 
 fn marks(stored: &State) -> Vec<(&str, usize, Option<usize>, &Mark)> {
-  let holds = |id: &str| stored.held.iter().any(|held| held.id == id);
-  let working = |active: &'_ Active| !holds(&active.entry);
-  let held = stored.held.iter().map(|held| (held.id.as_str(), held.inner, held.resume.as_ref().and_then(|resume| resume.fixing), &held.mark));
-  let active = stored.active.iter().chain(&stored.paused).filter(|active| working(active));
-  held.chain(active.map(|active| (active.entry.as_str(), active.inner, active.fixing, &active.mark))).collect()
+  let working = stored.active.iter().chain(&stored.shelved);
+  working.map(|active| (active.entry.as_str(), active.inner, active.fixing, &active.mark)).collect()
 }
 
 pub(crate) fn disturbed(saga: &Saga, stored: &State) -> Vec<String> {
@@ -78,8 +74,8 @@ pub(crate) fn accepted(saga: &Saga, stored: State, hash: String) -> State {
   for passed in &mut state.passed {
     passed.steps = passed.steps.min(count(&passed.id));
   }
-  let ended: Vec<Active> = state.paused.iter().filter(|active| active.inner >= count(&active.entry)).cloned().collect();
-  state.paused.retain(|active| active.inner < count(&active.entry));
+  let ended: Vec<Active> = state.shelved.iter().filter(|active| active.inner >= count(&active.entry)).cloned().collect();
+  state.shelved.retain(|active| active.inner < count(&active.entry));
   for active in ended {
     let entry = saga.entries.iter().position(|entry| entry.id == active.entry).unwrap_or_default();
     state.passed.push(progress::passed_entry(saga, entry));
@@ -98,15 +94,21 @@ pub(crate) fn recorded(saga: &Saga, state: State) -> State {
     began.title = progress::title(saga, found);
     began.steps = found.count;
   }
-  for active in state.active.iter_mut().chain(&mut state.paused) {
+  for active in state.active.iter_mut().chain(&mut state.shelved) {
     active.mark = progress::mark(saga, &active.entry, active.inner, active.fixing);
-  }
-  for held in &mut state.held {
-    let fixing = held.resume.as_ref().and_then(|resume| resume.fixing);
-    held.mark = progress::mark(saga, &held.id, held.inner, fixing);
-    if let Some(resume) = &mut held.resume {
-      resume.mark = held.mark.clone();
-    }
+    active.stopped = still_stopped(saga, active);
   }
   state
+}
+
+fn still_stopped(saga: &Saga, active: &Active) -> Option<Stopped> {
+  let chapter = progress::index_of(saga, &active.entry, active.inner).and_then(|index| saga.chapter.get(index))?;
+  let reviews = matches!(chapter.check, crate::format::saga::Check::Verdict {}) && !chapter.by_user;
+  match active.stopped.clone() {
+    Some(Stopped::Rejected { by_user }) => Some(Stopped::Rejected { by_user }),
+    _ if chapter.by_user => Some(Stopped::SignOff),
+    Some(Stopped::SignOff) => None,
+    Some(Stopped::Escalated { .. }) if !reviews => None,
+    stopped => stopped,
+  }
 }

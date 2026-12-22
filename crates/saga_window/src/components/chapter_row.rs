@@ -6,7 +6,7 @@ use crate::components::section_heading;
 use crate::components::shine;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
-use crate::icons::{CHECKED_PATH, DECLINED_PATH, GATE_PATH, HELD_PATH, LOCK_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
+use crate::icons::{CHECKED_PATH, GATE_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
 use crate::list_rows::{Header, ListRow, Need, NeedState};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
@@ -40,11 +40,14 @@ fn detail_path(label: &StepLabel) -> Option<&'static str> {
   match label {
     _ if let Some(path) = fix_mark(label) => Some(path),
     StepLabel::Open => Some(UNCHECKED_PATH),
-    StepLabel::Fixed => Some(CHECKED_PATH),
-    StepLabel::Declined => Some(DECLINED_PATH),
+    StepLabel::Answered => Some(CHECKED_PATH),
     StepLabel::Warned => Some(TRIANGLE_PATH),
     _ => None,
   }
+}
+
+fn holds(chapter: &ChapterLine, label: &StepLabel) -> bool {
+  chapter.steps.iter().any(|step| step.label == *label)
 }
 
 fn icon(chapter: &ChapterLine) -> AnyElement {
@@ -52,10 +55,8 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
   let shown = match chapter.label {
     Label::Passed => glyph(CHECKED_PATH, rgb(GREEN).into()).into_any_element(),
     Label::Locked => glyph(UNCHECKED_PATH, rgb(MUTED).into()).into_any_element(),
-    Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Failed) => glyph(WARNING_PATH, rgb(RED).into()).into_any_element(),
-    Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Asked) => glyph(UNCHECKED_PATH, rgb(AMBER).into()).into_any_element(),
-    Label::Held => glyph(HELD_PATH, rgb(AMBER).into()).into_any_element(),
-    Label::Blocked => glyph(LOCK_PATH, rgb(MUTED).into()).into_any_element(),
+    Label::Waiting if holds(chapter, &StepLabel::Failed) => glyph(WARNING_PATH, rgb(RED).into()).into_any_element(),
+    Label::Waiting => glyph(UNCHECKED_PATH, rgb(AMBER).into()).into_any_element(),
     Label::Active => spinner(GLYPH_SIZE).into_any_element(),
   };
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
@@ -78,16 +79,13 @@ pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns) -> AnyEle
 }
 
 fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
-  let failed = chapter.steps.iter().any(|step| step.label == StepLabel::Failed);
-  let explained = chapter.steps.iter().any(|step| matches!(step.label, StepLabel::Rejected | StepLabel::Asked));
   let (number, goal) = match chapter.label {
     Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
     Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
     Label::Locked => (rgb(MUTED).into(), rgb(MUTED).into()),
-    Label::Held if failed => (rgb(RED).into(), rgb(RED).into()),
-    Label::Held if explained => (rgb(TEXT).into(), rgb(TEXT).into()),
-    Label::Held => (rgb(AMBER).into(), rgb(AMBER).into()),
-    Label::Blocked => (rgb(MUTED).into(), rgb(MUTED).into()),
+    Label::Waiting if holds(chapter, &StepLabel::Failed) => (rgb(RED).into(), rgb(RED).into()),
+    Label::Waiting if holds(chapter, &StepLabel::Asked) => (rgb(TEXT).into(), rgb(TEXT).into()),
+    Label::Waiting => (rgb(AMBER).into(), rgb(AMBER).into()),
   };
   if pulsing {
     return (rgb(TEXT).into(), goal);
@@ -171,7 +169,7 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
     Mark::Check | Mark::File => "Command gate: saga runs the command or file check, and only a pass opens it",
     Mark::Review => "Agent review gate: only the reviewer agent holds its key",
     Mark::Build => "Agent builder gate: the builder writes the change, then saga runs its check",
-    Mark::User => "User gate: only you hold its key, pressed with Accept or Reject",
+    Mark::User => "User gate: only you open it, with Accept or Reject",
   }
 }
 
@@ -198,22 +196,17 @@ pub(crate) fn fix_mark(label: &StepLabel) -> Option<&'static str> {
 pub(crate) fn step_color(label: &StepLabel) -> u32 {
   match label {
     StepLabel::Done | StepLabel::Active => BLUE,
-    StepLabel::Locked | StepLabel::Stopped | StepLabel::Round | StepLabel::Declined => MUTED,
+    StepLabel::Locked | StepLabel::Stopped | StepLabel::Round => MUTED,
     StepLabel::Open => TEXT,
-    StepLabel::Fixed => GREEN,
-    StepLabel::Rejected | StepLabel::Asked | StepLabel::Warned => AMBER,
+    StepLabel::Answered => GREEN,
+    StepLabel::Escalated | StepLabel::Asked | StepLabel::Warned => AMBER,
     StepLabel::Failed => RED,
   }
 }
 
 pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   let color: Hsla = rgb(step_color(&step.label)).into();
-  let shown = match step.label {
-    StepLabel::Rejected => format!("rejected: {}", step.goal),
-    StepLabel::Failed => format!("failed {}", step.goal),
-    _ => step.goal.clone(),
-  };
-  let mut goal = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(shown);
+  let mut goal = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(step.goal.clone());
   if step.label == StepLabel::Active {
     goal = goal.font_weight(FontWeight::SEMIBOLD);
   }
@@ -272,15 +265,15 @@ pub(crate) fn needs_shown(needs: &[Need]) -> NeedsShown {
 
 pub(crate) fn chip_text(need: &Need) -> String {
   match need.state {
-    NeedState::Held => format!("{} held for you", need.name),
+    NeedState::Waiting => format!("{} waits on you", need.name),
     _ => need.name.clone(),
   }
 }
 
 pub(crate) fn chip_card(need: &Need) -> Vec<(String, u32)> {
   let mut lines = vec![(need.entry.clone(), TEXT)];
-  if need.state == NeedState::Held {
-    lines.push((String::from("held for your sign-off"), AMBER));
+  if need.state == NeedState::Waiting {
+    lines.push((String::from("waits on you"), AMBER));
   }
   lines
 }
@@ -320,7 +313,7 @@ impl gpui::Render for NeedCard {
 fn need_chip(header: usize, at: usize, need: &Need, glide: &Glide) -> AnyElement {
   let color = match need.state {
     NeedState::Passed => GREEN,
-    NeedState::Held => AMBER,
+    NeedState::Waiting => AMBER,
     NeedState::Coming => MUTED,
   };
   let name = format!("need-chip-{}-{}", header, at);
@@ -417,7 +410,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
     ListRow::Buttons(number) => {
       let inline = div().pl(px(content_inset(row, chaptered, columns))).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
       match buttons.get(number) {
-        Some(held) => inline.child(sign_off::band_buttons(held)).into_any_element(),
+        Some(pair) => inline.child(sign_off::band_buttons(pair)).into_any_element(),
         None => inline.into_any_element(),
       }
     }
@@ -573,7 +566,7 @@ mod tests {
           ListRow::Milestone(heading.clone()),
           ListRow::Header(heading),
           ListRow::Step(labeled(Label::Locked)),
-          ListRow::Step(labeled(Label::Blocked)),
+          ListRow::Step(labeled(Label::Waiting)),
           ListRow::Step(labeled(Label::Active)),
           ListRow::Step(locked),
           ListRow::Round(line(StepLabel::Round), Some((84_000, 1_200_000))),
@@ -599,13 +592,13 @@ mod tests {
   }
 
   #[gpui::test]
-  fn a_fixed_a_round_and_a_declined_line_each_draw_under_their_step(cx: &mut gpui::TestAppContext) {
+  fn an_answered_a_round_and_an_escalated_line_each_draw_under_their_step(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let drawn: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
     struct Shown(Rc<RefCell<usize>>);
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let labels = [StepLabel::Fixed, StepLabel::Round, StepLabel::Declined, StepLabel::Active, StepLabel::Stopped];
+        let labels = [StepLabel::Answered, StepLabel::Round, StepLabel::Escalated, StepLabel::Active, StepLabel::Stopped];
         *self.0.borrow_mut() = labels.len();
         div().flex().flex_col().children(labels.into_iter().map(|label| step_row(&line(label), 40.)))
       }
@@ -617,10 +610,10 @@ mod tests {
   }
 
   #[test]
-  fn a_fix_draws_in_blue_done_or_running_while_a_resolved_finding_stays_green() {
+  fn a_fix_draws_in_blue_done_or_running_while_an_answered_finding_stays_green() {
     assert_eq!(step_color(&StepLabel::Done), BLUE);
     assert_eq!(step_color(&StepLabel::Active), BLUE);
-    assert_eq!(step_color(&StepLabel::Fixed), GREEN);
+    assert_eq!(step_color(&StepLabel::Answered), GREEN);
     assert_eq!(step_color(&StepLabel::Open), TEXT);
     assert_eq!(step_color(&StepLabel::Stopped), MUTED);
   }
@@ -662,7 +655,7 @@ mod tests {
 
   #[test]
   fn a_need_not_yet_passed_keeps_every_chip() {
-    for state in [NeedState::Held, NeedState::Coming] {
+    for state in [NeedState::Waiting, NeedState::Coming] {
       let needs = [needed("150", NeedState::Passed), needed("153", state)];
 
       assert_eq!(needs_shown(&needs), NeedsShown::Chips, "{:?}", state);
@@ -670,16 +663,16 @@ mod tests {
   }
 
   #[test]
-  fn a_held_chip_reads_held_for_you_and_the_others_their_name() {
-    assert_eq!(chip_text(&needed("153", NeedState::Held)), "153 held for you");
+  fn a_waiting_chip_reads_waits_on_you_and_the_others_their_name() {
+    assert_eq!(chip_text(&needed("153", NeedState::Waiting)), "153 waits on you");
     assert_eq!(chip_text(&needed("150", NeedState::Passed)), "150");
     assert_eq!(chip_text(&needed("setup", NeedState::Coming)), "setup");
   }
 
   #[test]
-  fn a_hovered_chip_names_its_entry_and_a_held_one_its_sign_off() {
+  fn a_hovered_chip_names_its_entry_and_a_waiting_one_whom_it_waits_on() {
     assert_eq!(chip_card(&needed("154", NeedState::Coming)), vec![(String::from("chapter 154, Label"), TEXT)]);
-    assert_eq!(chip_card(&needed("153", NeedState::Held)), vec![(String::from("chapter 153, Label"), TEXT), (String::from("held for your sign-off"), AMBER)]);
+    assert_eq!(chip_card(&needed("153", NeedState::Waiting)), vec![(String::from("chapter 153, Label"), TEXT), (String::from("waits on you"), AMBER)]);
   }
 
   fn chips_header(needs: Vec<Need>) -> Header {
@@ -702,7 +695,7 @@ mod tests {
   }
 
   #[gpui::test]
-  fn a_weak_check_s_warning_draws_with_its_icon_as_a_declined_finding_does(cx: &mut gpui::TestAppContext) {
+  fn a_weak_check_s_warning_draws_with_its_icon_as_an_escalated_finding_does(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let row = |label: StepLabel| Step {
       label,
@@ -710,21 +703,21 @@ mod tests {
     };
     cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(600.), px(200.)), move |_, _| {
       let warned = div().debug_selector(|| String::from("warned")).child(step_row(&row(StepLabel::Warned), 0.));
-      let declined = div().debug_selector(|| String::from("declined")).child(step_row(&row(StepLabel::Declined), 0.));
-      div().w(px(600.)).child(warned).child(declined).into_any_element()
+      let escalated = div().debug_selector(|| String::from("escalated")).child(step_row(&row(StepLabel::Escalated), 0.));
+      div().w(px(600.)).child(warned).child(escalated).into_any_element()
     });
 
-    assert_eq!(cx.debug_bounds("warned").unwrap().size, cx.debug_bounds("declined").unwrap().size);
+    assert_eq!(cx.debug_bounds("warned").unwrap().size, cx.debug_bounds("escalated").unwrap().size);
     assert_eq!(fix_mark(&StepLabel::Warned), None);
     assert_eq!(detail_path(&StepLabel::Warned), Some(TRIANGLE_PATH));
   }
 
   #[gpui::test]
   fn hovering_a_need_chip_shows_its_card_under_the_pointer(cx: &mut gpui::TestAppContext) {
-    let needs = vec![needed("150", NeedState::Passed), needed("153", NeedState::Held)];
+    let needs = vec![needed("150", NeedState::Passed), needed("153", NeedState::Waiting)];
     let (_, cx) = cx.add_window_view(|_, _| Heading4(chips_header(needs)));
     cx.run_until_parked();
-    let chip = cx.debug_bounds("need-chip-4-1").expect("the held chip");
+    let chip = cx.debug_bounds("need-chip-4-1").expect("the waiting chip");
 
     cx.simulate_mouse_move(chip.center(), None, gpui::Modifiers::none());
     cx.executor().advance_clock(std::time::Duration::from_secs(1));
@@ -750,7 +743,7 @@ mod tests {
 
   #[gpui::test]
   fn a_long_chapter_label_wraps_inside_the_hover_card(cx: &mut gpui::TestAppContext) {
-    let mut long = needed("153", NeedState::Held);
+    let mut long = needed("153", NeedState::Waiting);
     long.entry = format!("chapter 153, {}", "a label that runs on and on ".repeat(14));
     let (_, cx) = cx.add_window_view(|_, _| Heading4(chips_header(vec![long])));
     cx.run_until_parked();
@@ -792,9 +785,9 @@ mod tests {
   }
 
   #[test]
-  fn a_passed_held_or_locked_row_is_not_highlighted() {
+  fn a_passed_waiting_or_locked_row_is_not_highlighted() {
     assert!(!highlighted(&Label::Passed));
-    assert!(!highlighted(&Label::Held));
+    assert!(!highlighted(&Label::Waiting));
     assert!(!highlighted(&Label::Locked));
   }
 }

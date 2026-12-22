@@ -209,4 +209,35 @@ mod tests {
     assert_eq!(listed("Up or K").as_deref(), Some("Select the step above that ran"));
     assert_eq!(listed("Down or J").as_deref(), Some("Select the step below that ran"));
   }
+
+  struct Typing {
+    focus: gpui::FocusHandle,
+    reason: crate::reason::Reason,
+  }
+
+  impl gpui::Render for Typing {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+      use gpui::{InteractiveElement, Styled};
+      gpui::div().size_full().track_focus(&self.focus).on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, _| {
+        this.reason.typed(&event.keystroke);
+      }))
+    }
+  }
+
+  #[gpui::test]
+  fn a_key_bound_to_an_action_the_open_dialog_leaves_alone_is_typed_into_its_reason(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.bind_keys(bindings()));
+    let (view, cx) = cx.add_window_view(|_, cx| Typing {
+      focus: cx.focus_handle(),
+      reason: crate::reason::Reason::default(),
+    });
+    let focus = view.read_with(cx, |view, _| view.focus.clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+
+    cx.simulate_keystrokes("k space j");
+
+    let written = view.read_with(cx, |view, _| view.reason.sent());
+    assert_eq!(written, Some(String::from("k j")));
+  }
 }

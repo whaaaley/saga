@@ -5,7 +5,6 @@ use crate::output::texts::NO_SAGA;
 use crate::output::warn;
 use crate::progression::machine;
 use crate::progression::types::{CHECKPOINTS, LOCK_FILE, STATE_FOLDER, STATES, State};
-use crate::requests::pin;
 use crate::state::history;
 use anyhow::Context;
 use std::fs;
@@ -50,33 +49,6 @@ pub(crate) fn started() -> anyhow::Result<Vec<String>> {
   Ok(names)
 }
 
-pub(crate) fn running_names() -> anyhow::Result<Vec<String>> {
-  let mut names = Vec::new();
-  for name in started()? {
-    let (_, state) = load(&name)?;
-    if !state.complete() && !state.waiting {
-      names.push(name);
-    }
-  }
-  Ok(names)
-}
-
-pub(crate) fn pick(chosen: Option<String>) -> anyhow::Result<Option<String>> {
-  if let Some(name) = chosen {
-    check_started(&name)?;
-    return Ok(Some(name));
-  }
-  if started()?.is_empty() {
-    return Err(anyhow::Error::msg(NO_SAGA));
-  }
-  let names = running_names()?;
-  match names.as_slice() {
-    [] => Ok(None),
-    [only] => Ok(Some(only.clone())),
-    _ => Err(anyhow::anyhow!("several sagas are running: {}; name one with --saga", names.join(", "))),
-  }
-}
-
 pub(crate) fn state_path(name: &str) -> String {
   format!("{}/{}.toml", STATES, name)
 }
@@ -101,29 +73,14 @@ pub(crate) fn read_state(name: &str) -> anyhow::Result<State> {
 }
 
 pub(crate) fn lock() -> anyhow::Result<fs::File> {
-  lock_settling(true)
-}
-
-pub(crate) fn lock_reading() -> anyhow::Result<fs::File> {
-  lock_settling(false)
-}
-
-fn lock_settling(settle: bool) -> anyhow::Result<fs::File> {
   if !Path::new(STATE_FOLDER).exists() {
     return Err(anyhow::Error::msg(NO_SAGA));
   }
   let opened = fs::OpenOptions::new().create(true).truncate(false).write(true).open(LOCK_FILE);
   let file = opened.with_context(|| format!("cannot open {}", LOCK_FILE))?;
   file.lock().with_context(|| format!("cannot lock {}", LOCK_FILE))?;
-  outcome::maintain(settle);
+  outcome::maintain();
   Ok(file)
-}
-
-pub(crate) fn refresh_waiting(names: &[String]) {
-  let waits = names.iter().any(|name| read_state(name).is_ok_and(|state| state.waiting));
-  if waits && let Err(problem) = lock_reading() {
-    warn::warn(format!("{:#}", problem));
-  }
 }
 
 pub(crate) fn write_state(name: &str, state: &State) -> anyhow::Result<State> {
@@ -175,11 +132,5 @@ pub(crate) fn load(name: &str) -> anyhow::Result<(Saga, State)> {
   let stored = read_state(name)?;
   let saga = include::read_saga(&stored.saga)?;
   let state = machine::settle(&saga, stored)?;
-  Ok((saga, state))
-}
-
-pub(crate) fn load_unchanged(name: &str) -> anyhow::Result<(Saga, State)> {
-  let (saga, state) = load(name)?;
-  pin::refuse_changed(&saga, &state)?;
   Ok((saga, state))
 }

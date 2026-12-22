@@ -2,12 +2,12 @@ use crate::columns;
 use crate::columns::Columns;
 use crate::components::chapter_row;
 use crate::components::scroll::Scroll;
-use crate::icons::{HELD_PATH, UNCHECKED_PATH};
+use crate::icons::UNCHECKED_PATH;
 use crate::parse;
 use crate::parse::{ChapterLine, Current, Mark};
 use crate::sign_off;
 use crate::style;
-use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LINE, MUTED, RED, TEXT};
+use crate::style::{BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LINE, MUTED, RED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, relative, rgb, svg};
 
 const BAND_TEXT: f32 = 14.;
@@ -23,8 +23,7 @@ fn shown_label(label: &str) -> &str {
 
 fn band_icon(label: &str, marked: Option<Mark>) -> AnyElement {
   let shown = match label {
-    "step" | "also active" => chapter_row::spinner(GLYPH_SIZE).into_any_element(),
-    "held" => svg().path(String::from(HELD_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(AMBER)).into_any_element(),
+    "step" => chapter_row::spinner(GLYPH_SIZE).into_any_element(),
     "next" => svg().path(String::from(UNCHECKED_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(MUTED)).into_any_element(),
     _ => return chapter_row::mark_glyph(marked, GLYPH_SIZE),
   };
@@ -38,7 +37,6 @@ pub struct BandInput<'a> {
   pub active: usize,
   pub mark: Option<Mark>,
   pub failure: Option<String>,
-  pub ending: bool,
 }
 
 pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn Fn(&str) -> f32) -> impl IntoElement {
@@ -49,16 +47,9 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     active,
     mark,
     failure,
-    ending,
   } = input;
   let mut listed = sign_off::band(current, total, mark);
-  if ending {
-    listed = vec![
-      (String::from("gate"), String::from("end requested; the saga waits for your press")),
-      (String::from("next"), String::from("press End to finish the run for good, or Keep to carry on")),
-    ];
-  }
-  if let Some(current) = current.filter(|current| !current.waiting && current.held.is_empty()) {
+  if let Some(current) = current.filter(|current| !current.waiting) {
     listed.insert(0, (String::from("step"), current.goal.clone()));
   }
   if let Some(failure) = failure {
@@ -70,13 +61,8 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     ..columns
   };
   let rows = sign_off::band_rows(listed, first).into_iter().map(|(label, shown_number, value)| {
-    let (shown_number, value) = match value.split_once(". ") {
-      Some((number, goal)) if label == "also active" || label == "held" => (String::from(number), String::from(goal)),
-      _ => (shown_number, value),
-    };
-    let marked = mark.filter(|mark| label == parse::mark_word(*mark) && !ending);
-    let is_step = matches!(label.as_str(), "step" | "also active" | "held");
-    let step: Option<usize> = shown_number.parse().ok().filter(|_| is_step);
+    let marked = mark.filter(|mark| label == parse::mark_word(*mark));
+    let step: Option<usize> = shown_number.parse().ok().filter(|_| label == "step");
     let listed_step = step.and_then(|step| chapters.iter().find(|chapter| chapter.number == step));
     if let Some(chapter) = listed_step {
       return chapter_row::band_line(chapter, shown_label(&label), columns);
@@ -85,10 +71,8 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     let (label_color, value_color) = match label.as_str() {
       "dirty" | "finding" => (rgb(RED), rgb(RED)),
       "state" => (rgb(GREEN), rgb(GREEN)),
-      "held" => (rgb(MUTED), rgb(AMBER)),
       _ => (rgb(MUTED), rgb(TEXT)),
     };
-    let number_color = if label == "held" { rgb(AMBER) } else { rgb(BLUE) };
     let behind = style::band_shade();
     div()
       .w_full()
@@ -98,7 +82,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
       .px(px(EDGE))
       .py_1()
       .child(div().flex_none().w(px(columns.key)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)), behind)))
-      .child(div().flex_none().w(px(columns.number)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(number_color).child(shown_number))
+      .child(div().flex_none().w(px(columns.number)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(rgb(BLUE)).child(shown_number))
       .child(band_icon(&label, marked))
       .child(div().flex_1().min_w(px(0.)).text_size(px(BAND_TEXT)).font_weight(weight).text_color(value_color).child(value))
       .into_any_element()
@@ -122,14 +106,14 @@ mod tests {
     struct Shown(Rc<RefCell<usize>>);
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        *self.0.borrow_mut() = 2;
-        div().flex().child(band_icon("step", None)).child(band_icon("also active", None))
+        *self.0.borrow_mut() = 1;
+        div().flex().child(band_icon("step", None))
       }
     }
     let view = drawn.clone();
     cx.draw(point(px(0.), px(0.)), size(px(200.), px(100.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
-    assert_eq!(*drawn.borrow(), 2);
+    assert_eq!(*drawn.borrow(), 1);
   }
 
   struct Reviewed {
@@ -140,9 +124,12 @@ mod tests {
   impl Render for Reviewed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
       let findings: String = (1..=self.findings)
-        .map(|number| format!("finding: {}. src/export.rs:{}: {} (open)\n", number, number, "a long finding ".repeat(self.findings)))
+        .map(|number| format!("finding: {}. src/export.rs:{}: {}\n", number, number, "a long finding ".repeat(self.findings)))
         .collect();
-      let printed = format!("S: step 1 of 1\nround: 2\ngoal: Review it\ncheck: an approving unlock from its opener\n{}next: fix it\n", findings);
+      let printed = format!(
+        "S: stopped at step 1 of 1, for the agent, round 2\nstop: review rejected\ngoal: Review it\ncheck: an approving unlock from its opener\n{}next: fix it\n",
+        findings
+      );
       let current = parse::parse_current(&printed);
       let input = BandInput {
         current: current.as_ref(),
@@ -151,7 +138,6 @@ mod tests {
         active: 1,
         mark: None,
         failure: None,
-        ending: false,
       };
       let band = band_view(input, &self.scroll, columns::list_columns(cx, &[]), &|_| 80.);
       let list = div().debug_selector(|| String::from("list")).flex_1().min_h_0();

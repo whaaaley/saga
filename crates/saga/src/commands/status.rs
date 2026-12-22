@@ -1,21 +1,39 @@
-use crate::format::saga::{Chapter, Check, Saga};
-use crate::format::{include, lint};
+use crate::format::saga::{Chapter, Saga};
+use crate::format::{include, lint, version};
 use crate::gates::router;
-use crate::output::print;
+use crate::output::print::{self, Seen, Shown};
 use crate::output::texts::NO_SAGA;
-use crate::progression::machine;
-use crate::progression::types::{Finding, Lifecycle, State};
+use crate::progression::machine::{self, Decision, Stop};
+use crate::progression::types::{Finding, State};
 use crate::state::agents::Count;
-use crate::state::{agents, history, signed, store};
+use crate::state::{agents, history, owners, signed, store};
 use crate::{Outcome, USAGE};
 use anyhow::Context;
 use std::fs;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum View {
+  Blocks,
   Steps,
   Marks,
   Tokens,
+}
+
+fn word(decision: &Decision) -> &'static str {
+  match decision {
+    Decision::Ready(_) | Decision::InFlight => "running",
+    Decision::Stop(Stop::Asks(_)) => "user",
+    Decision::Stop(Stop::Paused) => "paused",
+    Decision::Stop(Stop::Complete) => "complete",
+    Decision::Stop(_) => "agent",
+  }
+}
+
+fn code(words: &[&str]) -> i32 {
+  if words.iter().any(|word| matches!(*word, "running" | "agent" | "paused")) {
+    return 1;
+  }
+  if words.contains(&"user") { 3 } else { 0 }
 }
 
 pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
@@ -29,36 +47,75 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
   if names.is_empty() {
     return Err(anyhow::Error::msg(NO_SAGA));
   }
-  store::refresh_waiting(&names);
+  view_all(&names, view)
+}
 
-  let mut lifecycles = Vec::new();
+fn view_all(names: &[String], view: View) -> Outcome {
+  let mut words = Vec::new();
   for (index, name) in names.iter().enumerate() {
     let (saga, state) = store::load(name)?;
-    if view == View::Marks {
-      print_marks(&saga, name);
-    } else if view == View::Tokens {
-      let counted = agents::tokens(name);
-      let numbering = |(entry, inner, round, new, cached): Count| Some((machine::index_of(&saga, &entry, inner)? + 1, round, new, cached));
-      let mut numbered: Vec<(usize, usize, u64, u64)> = counted.into_iter().filter_map(numbering).collect();
-      numbered.sort_unstable();
-      for (step, round, new, cached) in numbered {
-        println!("{} {} {} {}", step, round, new, cached);
-      }
-    } else {
-      if index > 0 {
-        println!();
-      }
-      print_status(&saga, &state);
+    let shown = Shown { name, saga: &saga, state: &state };
+    let seen = shown.seen();
+    if index > 0 && matches!(view, View::Blocks | View::Steps) {
+      println!();
     }
-    lifecycles.push(machine::lifecycle(&state));
+    match view {
+      View::Blocks => print::print_block(shown.block(&seen)?),
+      View::Steps => print_steps(&shown, &seen)?,
+      View::Marks => print_marks(&saga, name),
+      View::Tokens => print_tokens(&saga, name),
+    }
+    words.push(word(&seen.decision));
   }
-  if lifecycles.contains(&Lifecycle::InProgress) {
-    return Ok(1);
+  Ok(code(&words))
+}
+
+fn print_tokens(saga: &Saga, name: &str) {
+  let numbering = |(entry, inner, round, new, cached): Count| Some((machine::index_of(saga, &entry, inner)? + 1, round, new, cached));
+  let mut numbered: Vec<(usize, usize, u64, u64)> = agents::tokens(name).into_iter().filter_map(numbering).collect();
+  numbered.sort_unstable();
+  for (step, round, new, cached) in numbered {
+    println!("{} {} {} {}", step, round, new, cached);
   }
-  if lifecycles.contains(&Lifecycle::Held) || lifecycles.contains(&Lifecycle::Waiting) {
-    return Ok(3);
+}
+
+pub(crate) fn session(session: &str) -> Outcome {
+  let names = store::started()?;
+  if names.is_empty() {
+    return Err(anyhow::Error::msg(NO_SAGA));
+  }
+  let (mine, others): (Vec<String>, Vec<String>) = names.into_iter().partition(|name| owners::drives(name, session));
+  let code = view_all(&mine, View::Blocks)?;
+  let owned: Vec<(String, String)> = others.into_iter().filter_map(|name| owners::owner(&name).map(|owner| (name, owner))).collect();
+  if owned.is_empty() {
+    return Ok(code);
+  }
+  if !mine.is_empty() {
+    println!();
+  }
+  for (name, owner) in &owned {
+    println!("owned by {}: {}", owner, name);
+  }
+  let name = if let [(name, _)] = owned.as_slice() { name.as_str() } else { "<name>" };
+  println!("\nnext: saga go --saga {} --session {} to take it", name, session);
+  Ok(code)
+}
+
+pub(crate) fn list() -> Outcome {
+  let project = std::env::current_dir().map_err(anyhow::Error::from)?;
+  for name in store::started()?.into_iter().filter(|name| version::declares_current_version(&project, name)) {
+    let Ok(stored) = store::read_state(&name) else { continue };
+    let word = match store::load(&name) {
+      Ok((saga, state)) => word(&crate::requests::question::decision(&name, &saga, &state)),
+      Err(_) => unread_word(&stored),
+    };
+    println!("{} {} run {}", name, word, stored.run);
   }
   Ok(0)
+}
+
+fn unread_word(stored: &State) -> &'static str {
+  if stored.waiting || include::read_saga(&stored.saga).is_ok() { "user" } else { "agent" }
 }
 
 pub(crate) fn preview(view: Option<&str>, saga: &str) -> Outcome {
@@ -72,7 +129,7 @@ pub(crate) fn preview(view: Option<&str>, saga: &str) -> Outcome {
     return Ok(0);
   }
   println!("{}", read.name);
-  print_listing(&read, &machine::fresh(true));
+  print_listing(&read, &machine::fresh(), &[]);
   let mut lines = lint::warnings(&read, &[]);
   lines.extend(print::hint_lines("saga start <name> begins it, and the user's Begin starts its first step"));
   print::print_lines(lines);
@@ -86,14 +143,11 @@ pub(crate) fn print_marks(saga: &Saga, name: &str) {
 }
 
 pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
-  let held: Vec<usize> = machine::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
-  let list = state.active.iter().cloned().collect::<Vec<_>>();
   let mut passed = Vec::new();
   for entry in &saga.entries {
-    let worked_past = machine::is_worked_past(state, &entry.id);
-    let reached = list.iter().chain(state.paused.iter()).find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
-    let count = if worked_past { entry.count } else { reached };
-    passed.extend((entry.first..entry.first + count).filter(|index| !held.contains(index)));
+    let reached = state.active.iter().chain(&state.shelved).find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
+    let count = if machine::is_worked_past(state, &entry.id) { entry.count } else { reached };
+    passed.extend(entry.first..entry.first + count);
   }
   passed
 }
@@ -171,23 +225,20 @@ pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
   Ok(0)
 }
 
-pub(crate) fn print_status(saga: &Saga, state: &State) {
-  if state.waiting {
-    println!("{}: waits for the user to begin it", saga.name);
-  } else {
-    println!("{}", saga.name);
-  }
-  print_listing(saga, state);
-  if machine::lifecycle(state) == Lifecycle::Complete {
+fn print_steps(shown: &Shown, seen: &Seen) -> anyhow::Result<()> {
+  println!("{}", shown.saga.name);
+  let stop = shown.stop_words(seen)?.map(|stop| format!("    {:<8} {}", "stop", stop));
+  let asks = seen.question.as_ref().map(|question| format!("    {:<8} {} {}", "asks", question.kind.word(), question.id));
+  let lines: Vec<String> = stop.into_iter().chain(asks).collect();
+  print_listing(shown.saga, shown.state, &lines);
+  if seen.decision == Decision::Stop(Stop::Complete) {
     println!("complete");
   }
+  Ok(())
 }
 
-pub(crate) fn print_listing(saga: &Saga, state: &State) {
-  let held: Vec<usize> = machine::held_places(saga, state).into_iter().map(|(index, _)| index).collect();
+pub(crate) fn print_listing(saga: &Saga, state: &State, stop: &[String]) {
   let passed = passed_places(saga, state);
-  let waits = machine::waiting(saga, state);
-  let list = state.active.iter().cloned().collect::<Vec<_>>();
   let mut labeled = 0;
   let mut milestones = 0;
   let chapter_of: Vec<usize> = saga
@@ -198,9 +249,8 @@ pub(crate) fn print_listing(saga: &Saga, state: &State) {
       Some(*seen)
     })
     .collect();
-  for (place, entry) in saga.entries.iter().enumerate() {
-    let active = list.iter().find(|active| active.entry == entry.id);
-    let blocked = machine::is_blocked(state, entry, &waits[place]);
+  for entry in &saga.entries {
+    let active = state.active.as_ref().filter(|active| active.entry == entry.id);
     if let Some(label) = &entry.milestone {
       milestones += 1;
       println!("milestone {}: {}", milestones, label);
@@ -229,30 +279,19 @@ pub(crate) fn print_listing(saga: &Saga, state: &State) {
     for (index, chapter) in saga.chapter.iter().enumerate().skip(entry.first).take(entry.count) {
       let inner = index - entry.first;
       let label = match active {
-        _ if held.contains(&index) => "held",
         _ if passed.contains(&index) => "passed",
         Some(found) if inner == found.inner => "active",
-        None if blocked => "blocked",
         _ => "locked",
       };
-      let needs = if label == "blocked" { machine::needs_suffix(&waits[place]) } else { String::new() };
-      let rounds = round_suffix(saga, state, index, label);
-      println!("  {:<7} {}. {}{}{}", label, index + 1, chapter.goal, rounds, needs);
+      println!("  {:<7} {}. {}{}", label, index + 1, chapter.goal, round_suffix(saga, state, index, label));
       if label == "active" {
-        print_steps(chapter, state);
-      }
-      let reviewed = matches!(chapter.check, Check::Verdict {}) && !chapter.by_user;
-      let why = state.held.iter().find(|held| machine::index_of(saga, &held.id, held.inner) == Some(index) && held.reason != "by user" && !reviewed);
-      if let Some(held) = why.filter(|_| label == "held") {
-        match held.failed {
-          0 => println!("    {:<7} {}", if chapter.by_user { "rejected" } else { "failed" }, held.reason),
-          count => println!("    failed  {} times: {}", count, held.reason),
-        }
+        print_fixes(chapter, state);
+        print::print_lines(stop.to_vec());
       }
       for round in state.kept.iter().filter(|round| machine::index_of(saga, &round.id, round.inner) == Some(index)) {
         print_round(round.round, &round.reviewers, &round.findings);
         for fix in &round.fixes {
-          println!("    {:<7} {}", if fix.done { "done" } else { "stopped" }, fix.goal);
+          println!("      {:<8} {}", if fix.done { "done" } else { "stopped" }, fix.goal);
         }
       }
       if label == "active" && !state.findings().is_empty() {
@@ -266,10 +305,8 @@ pub(crate) fn print_round(round: usize, reviewers: &[String], findings: &[Findin
   let heading: Vec<String> = std::iter::once(round.to_string()).chain((!reviewers.is_empty()).then(|| reviewers.join(", "))).collect();
   println!("    round {}", heading.join(" / "));
   for (number, finding) in findings.iter().enumerate() {
-    match &finding.declined {
-      Some(reason) => println!("    declined {}. {}: {}", number + 1, finding.text, reason),
-      None => println!("    {:<7} {}. {}", if finding.resolved { "fixed" } else { "open" }, number + 1, finding.text),
-    }
+    let label = if finding.answered { "answered" } else { "open" };
+    println!("      {:<8} {}. {}", label, number + 1, finding.text);
   }
 }
 
@@ -297,7 +334,7 @@ pub(crate) fn ends_like_rounds(text: &str) -> bool {
   counted.is_some_and(|count| count.parse::<usize>().is_ok())
 }
 
-pub(crate) fn print_steps(chapter: &Chapter, state: &State) {
+fn print_fixes(chapter: &Chapter, state: &State) {
   let Some(running) = state.fixing() else { return };
   for (index, step) in chapter.steps.iter().enumerate() {
     let label = match index.cmp(&running) {
@@ -305,6 +342,6 @@ pub(crate) fn print_steps(chapter: &Chapter, state: &State) {
       std::cmp::Ordering::Equal => "active",
       std::cmp::Ordering::Greater => "locked",
     };
-    println!("    {:<7} {}", label, step.goal);
+    println!("    {:<8} {}", label, step.goal);
   }
 }

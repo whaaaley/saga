@@ -78,9 +78,9 @@ hits = ["state sits in an SQLite database\n"]
 misses = ["state sits in .saga/state/<name>.toml\n"]
 
 [patterns.pinned-line-formats]
-regex = 'saga current --saga <name>`: [^\n]*lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: `'
-hits = ["  - `saga current --saga <name>`: a first line, then lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: `, one block.\n"]
-misses = ["  - `saga current --saga <name>`: a first line, then lines starting `running: `, `round: `, `goal: `, `check: `, `next: `, one block.\n"]
+regex = 'saga status --saga <name>`: [^\n]*its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `goal: `, `check: `, `finding: ` and `next: ` lines'
+hits = ["  - `saga status --saga <name>`: its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `goal: `, `check: `, `finding: ` and `next: ` lines.\n"]
+misses = ["  - `saga status --saga <name>`: its first line, then its `running: `, `goal: `, `check: ` and `next: ` lines.\n"]
 
 [patterns.no-legacy-handling]
 regex = '(?i)older[ ](saga|version|format)'
@@ -193,8 +193,8 @@ hits = ["fn request_waits(others: &[(PathBuf, Vec<Filed>)]) -> Vec<Waited> {\n  
 misses = ["fn request_waits(mine: &[Filed]) -> Vec<Waited> {\n  for filed in mine {\n    let target = DialogTarget::Request { project, filed };\n    now.push(Waited {\n      target,\n"]
 
 [patterns.requests-open-as-dialogs-too-2]
-regex = 'fn open_new_sign_off[\s\S]*?self\.open_dialog\(opened\.target\.clone\(\), cx\)'
-hits = ["fn open_new_sign_off(&mut self, cx: &mut Context<Self>) {\n  self.open_dialog(opened.target.clone(), cx);\n}\n"]
+regex = 'fn open_new_sign_off[\s\S]*?self\.open_dialog\(opened\.target\.clone\(\), sign_off::OPENING_FOCUS, cx\)'
+hits = ["fn open_new_sign_off(&mut self, cx: &mut Context<Self>) {\n  self.open_dialog(opened.target.clone(), sign_off::OPENING_FOCUS, cx);\n}\n"]
 misses = ["fn open_new_sign_off(&mut self) {\n  self.inline = true;\n}\n"]
 
 [patterns.the-tab-bar-always-shows]
@@ -262,7 +262,7 @@ Decided by Dustin on 2026-12-10.
 title = "A gate, not a list"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "- **The agent sees one step.** `saga current` prints only the active step" },
+  { op = "contains", value = "- **The agent sees one step.** `saga status` prints only the active step" },
 ]
 why = """
 saga shows the agent only the active step and refuses to unlock the next until its check passes, since a to-do list shows everything and lets the agent pick, which skips the loop the work needs.
@@ -426,7 +426,7 @@ Decided by Dustin on 2026-12-03, and revised on 2026-12-21.
 title = "Guidance written in the saga"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "`next_review` and `next_dirty`" },
+  { op = "contains", value = "and `next_dirty` replaces it on a rejected review" },
 ]
 why = """
 A step or its saga file may carry next texts replacing saga's own next: line, so a saga carries its own method; no pin covers them, since guidance says how to work a step, not what passing it means.
@@ -546,13 +546,13 @@ Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
-title = "Held steps, so no loop waits on the user"
+title = "Stops, so no loop waits on the user"
 paths = ["README.md"]
 claims = [
   { op = "contains", value = "DEFAULT_ROUND_CAP" },
 ]
 why = """
-saga holds a step only the user can pass, and a step that failed up to the round cap, for the user, and saga status exits 3 once only held work is left, so the agent stops rather than loops.
+A run stops for the user at a step only they can pass, and at a step that failed up to the round cap, and saga status exits 3 once every saga left waits for the user, so the agent stops rather than loops.
 It rejects an agent instruction or memory telling agents to avoid such steps, since the tool must hold the line, not each agent's prompt.
 Decided by Dustin on 2026-12-03.
 """
@@ -576,7 +576,7 @@ claims = [
   { op = "contains", value = "Findings are kept by round" },
 ]
 why = """
-Every review round's findings stay under the step they came from, open or resolved as the round ended, so the user reads how a step got through review after it passes.
+Every review round's findings stay under the step they came from, open or answered as the round ended, so the user reads how a step got through review after it passes.
 Decided by Dustin on 2026-12-03.
 """
 
@@ -612,17 +612,6 @@ claims = [
 why = """
 The reviewer's answer is its last line, and a reject with no finding left is presented as escalate, so a reject never records a blank finding.
 Decided by Dustin on 2026-12-05.
-"""
-
-[[rule]]
-title = "A hold pauses the rest of its entry"
-paths = ["README.md"]
-claims = [
-  { op = "contains", value = "A held step pauses the rest of its entry" },
-]
-why = """
-A step held for the user sets the rest of its entry aside, so a step after a sign-off never runs before the user decides.
-Decided by Dustin on 2026-12-06.
 """
 
 [[rule]]
@@ -689,7 +678,7 @@ Decided by Dustin on 2026-12-21.
 title = "Exit codes, hint and next"
 paths = ["README.md", "crates/saga/src/output/message.rs"]
 claims = [
-  { op = "contains", value = "Every command exits 0 on success, 1 from `status` while a saga is in progress, 2 for bad usage, a bad saga file, no saga started, a refused command, or a run that stopped on something the agent answers, and 3 from `status` once only held steps are left." },
+  { op = "contains", value = "Every command exits 0 on success, 1 from `status` while a saga is running, paused or stopped for the agent, 2 for bad usage, a bad saga file, no saga started, a refused command, or a run that stopped on something the agent answers, and 3 from `status` once every saga left waits for the user." },
   { op = "matches", pattern = "exit-codes-hint-and-next" },
 ]
 why = """
@@ -832,17 +821,17 @@ title = "Pinned line formats"
 paths = ["README.md", "crates/saga_window/src/parse.rs", "crates/saga/tests/cli.rs"]
 claims = [
   { op = "matches", pattern = "pinned-line-formats" },
-  { op = "contains", value = "strip_prefix(\"goal: \")" },
-  { op = "contains", value = "strip_prefix(\"check: \")" },
-  { op = "contains", value = "strip_prefix(\"finding: \")" },
-  { op = "contains", value = "strip_prefix(\"next: \")" },
-  { op = "contains", value = "strip_prefix(\"round: \")" },
-  { op = "contains", value = "strip_prefix(\"running: \")" },
-  { op = "contains", value = "run.text.starts_with(\"Planning work: step 1 of 2\\ngoal: Write the plan\\n\")" },
+  { op = "contains", value = "\"goal\" => current." },
+  { op = "contains", value = "\"check\" => current." },
+  { op = "contains", value = "\"finding\" => current." },
+  { op = "contains", value = "\"next\" => current." },
+  { op = "contains", value = "place_number(place, \", round \")" },
+  { op = "contains", value = "\"running\" => current." },
+  { op = "contains", value = "run.text.starts_with(\"Planning work: running step 1 of 2\\ngoal: Write the plan\\n\")" },
 ]
 why = """
 The window parses only line formats the README states and CLI tests pin exactly, since parsing what tests check only by substring would break silently on a wording change.
-Since the move to canon it is checked in README.md, crates/saga_window/src/parse.rs, crates/saga/tests/cli.rs: matches `saga current --saga <name>`: [^\\n]*lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: ``; contains `strip_prefix("goal: ")`; contains `strip_prefix("check: ")`; contains `strip_prefix("finding: ")`; contains `strip_prefix("next: ")`; contains `strip_prefix("round: ")`; contains `strip_prefix("running: ")`; contains `run.text.starts_with("Planning work: step 1 of 2\\ngoal: Write the plan\\n")`.
+Since the move to canon it is checked in README.md, crates/saga_window/src/parse.rs, crates/saga/tests/cli.rs: matches the `saga status --saga <name>` line of README.md naming each line read; contains `"goal" => current.`; contains `"check" => current.`; contains `"finding" => current.`; contains `"next" => current.`; contains `place_number(place, ", round ")`; contains `"running" => current.`; contains `run.text.starts_with("Planning work: running step 1 of 2\\ngoal: Write the plan\\n")`.
 Decided by Dustin on 2026-12-02.
 """
 
@@ -1193,7 +1182,7 @@ claims = [
   { op = "contains", value = "`saga go --session <id>`, which the harness's Stop hook runs in the background" },
 ]
 why = """
-A Stop hook holds saga go --session, which wakes the agent with the stop a press or a run leaves it, so the user's answer reaches an idle agent with no polling.
+A Stop hook holds saga go --session, which wakes the agent with the stop a press or a run leaves it, a reject's reason included, so the user's answer reaches an idle agent with no polling.
 Decided by Dustin on 2026-12-06.
 """
 
@@ -1272,10 +1261,10 @@ title = "A window that draws the CLI's output"
 paths = ["crates/saga_window/src/tabs.rs"]
 claims = [
   { op = "contains", value = "command(&[\"status\", \"--saga\", saga])," },
-  { op = "contains", value = "command(&[\"current\", \"--saga\", saga])," },
+  { op = "contains", value = "command(&[\"status\", \"--steps\", \"--saga\", saga])," },
 ]
 why = """
-The window runs `saga list`, then `saga status` and `saga current` for each saga listed, and draws what they print, since a second parser would drift from the CLI's; its one read of saga's files is the version check, which reads the saga's state for the path it was started from and then that saga file's declared version, both through the `saga_format` crate the CLI shares ("A Cargo workspace"), so both read them with one parser.
+The window runs `saga status --list`, then `saga status` for each saga listed, and draws what they print, since a second parser would drift from the CLI's; its one read of saga's files is the version check, which reads the saga's state for the path it was started from and then that saga file's declared version, both through the `saga_format` crate the CLI shares ("A Cargo workspace"), so both read them with one parser.
 Decided by Dustin on 2026-12-02.
 """
 
@@ -1370,7 +1359,7 @@ claims = [
   { op = "contains", value = "The band never holds a button" },
 ]
 why = """
-Every Accept and Reject sits on what it decides, a held step's under its own row, so a press never lands on the wrong request.
+Every Accept and Reject sits on what it decides, a stopped step's under its own row, so a press never lands on the wrong request.
 Decided by Dustin on 2026-12-04.
 """
 
@@ -1414,7 +1403,7 @@ claims = [
   { op = "contains", value = "centered in its view" },
 ]
 why = """
-A held step's Accept and Reject sit under its row, and the list centers that held row over any active agent step, so the sign-off the user owes is in view.
+The Accept and Reject of a step waiting on the user sit under its row, and the list centers that row, so the sign-off the user owes is in view.
 Decided by Dustin on 2026-12-07.
 """
 
@@ -1437,7 +1426,7 @@ claims = [
   { op = "contains", value = "pub(crate) fn press(" },
 ]
 why = """
-A click on a held step row's Accept or Reject runs its command directly, with no dialog and no second click, since one deliberate click on the row's own button is the decision.
+A click on the step row's Accept runs its command directly, a Reject asking for its reason first,, with no dialog and no second click, since one deliberate click on the row's own button is the decision.
 Since the move to canon it is checked in crates/saga_window/src/sign_off.rs: contains `pub(crate) fn press(`.
 Decided by Dustin on 2026-12-06.
 """

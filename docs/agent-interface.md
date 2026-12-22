@@ -2,20 +2,19 @@
 
 This document lists every way an agent meets saga: the commands the working agent runs, the text each one prints, the hooks that drive it, and what the reviewer and builder are given and must answer.
 The README states the rules. This document shows the words, with examples.
-Where the longship progression changed a line, the example shows **Today**, what the last release prints, and **Proposed**, what the working tree prints; the Commands section shows the working tree's commands.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | success, or complete |
-| 1 | a check or saga not yet passed; `status` while a saga is in progress |
-| 2 | bad usage, a bad saga file, no saga started, or a refused command; also `saga go --session`'s wake, after it prints the wake lines, which the harness's rewake hook relies on to resume the agent |
-| 3 | `status` once only held steps are left; an end or restore that waits on the user |
+| 0 | success, or complete; `saga go` when every saga it drove waits for the user, is paused or is complete |
+| 1 | `status` while a saga is running, paused or stopped for the agent; `lint` with warnings |
+| 2 | bad usage, a bad saga file, no saga started, or a refused command; also `saga go` stopping for the agent, which the harness's rewake hook relies on to resume the agent |
+| 3 | `status` once every saga left waits for the user; an end or restore that waits on the user |
 
 ## The hint block
 
-Every command but `window`, `list` and `status` ends its output with a hint block after one blank line. The exception is output that is only `complete`.
+Every command but `window` and `--version`, and `status` with any flag but `--saga` and `--session`, ends its output with a hint block after one blank line. The exception is output that is only `<Name>: complete`.
 
 ```text
 hint: <what to know or read for the step ahead>
@@ -23,224 +22,233 @@ skill: read saga's SKILL.md before acting on this output
 next: <the one action to take>
 ```
 
-When more than one saga is started, every `saga advance`, `saga resolve` and `saga accept` that a `hint:` or `next:` line names carries `--saga <name>`.
+When more than one saga is started, every `saga go` that a `hint:` or `next:` line names carries `--saga <name>`.
 
-The `next:` lines:
-
-| State | `next:` |
-| --- | --- |
-| command, file or fix step | `next: work toward the goal, then run saga advance` |
-| build step | `next: run saga advance, which hands this step to the builder and runs its check` |
-| review awaiting | `next: run saga advance, which hands the work to your reviewer and waits for its unlock` |
-| findings open | `next: fix each open finding, then run saga resolve <k> for it` |
-| user step | `next: run saga advance now, which holds this step and puts Accept and Reject on its row in the window, then show the user the work and stop` |
-| held | `next: tell the user these steps wait on them, then stop` |
-| waiting to begin | `next: tell the user the saga waits for them to begin it, then stop` |
+| State | `hint:` | `next:` |
+| --- | --- | --- |
+| a gate running | `saga wakes you only when it stops for you` | `stop` |
+| no gate started | `saga go runs every gate it can until one does not pass` | `run saga go` |
+| a failed check or build | `saga runs this check again when you go` | `fix what failed, then run saga go` |
+| a reviewer's findings | `going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix` | `fix each finding, then run saga go` |
+| a fix of a rejected review | `going runs this fix's check; the review runs again once every fix passes` | `fix each finding, then run saga go` |
+| the user's reject of a user step | `going asks the user again` | `fix each finding, then run saga go` |
+| a sign-off | `the user answers this in the window` | `show the user the work, then stop` |
+| any other question | `the user answers this in the window` | `tell the user what waits on them, then stop` |
+| paused | `saga go --saga <name> takes it up again where it stopped` | `tell the user the saga is paused, then stop` |
 
 ## Scenarios
 
 ### 1. Session starts or resumes (SessionStart hook)
 
-Runs: `saga status; [ $? -ne 1 ] || saga current`
+The hook prints what `saga status --session <id>` prints while any saga is not complete.
 
-**Today and proposed (unchanged):**
 ```text
-Search: step 4 of 12
+Search: stopped at step 4 of 12, for the agent
+stop: check failed: `! scripts/check test` exited with exit status: 1, expected 0
 goal: Write the failing tests for saga search
 check: command `! scripts/check test` must pass
 
-hint: saga advance runs this check itself, so the step passes only once its check holds: command `! scripts/check test` must pass
+hint: saga runs this check again when you go
 skill: read saga's SKILL.md before acting on this output
-next: work toward the goal, then run saga advance
-```
-Proposed changes only the last two lines:
-```text
-hint: saga runs this check itself when you stop, so the step passes only once it holds: command `! scripts/check test` must pass
-skill: read saga's SKILL.md before acting on this output
-next: work toward the goal, then stop
+next: fix what failed, then run saga go
 ```
 
 ### 2. Agent finishes work, everything passes up to a review
 
-**Today:** the agent runs `saga advance` and gets:
-```text
-passed step 4
-passed step 5
-Search: step 6 of 12
-running: review
-...
-```
-followed by the review's outcome (scenario 4 or 5).
+The agent runs `saga go`. It passes steps 4 and 5, starts the review and waits for it. When the review approves, the run goes on. When it rejects, `go` exits 2 with:
 
-**Proposed:** the agent just stops. The Stop hook runs `saga go`, which passes steps 4 and 5, starts the review and waits for it. If the review approves and the run goes on to a user step, the agent is not woken (scenario 8). If the review rejects, the hook blocks the stop with:
 ```text
-Search: stopped at step 6 of 12
+Search: stopped at step 6 of 12, round 2, for the agent
 since your last answer:
   passed 4. Write the failing tests for saga search
   passed 5. Leave the tree formatted and lint-clean
-stop: review rejected (round 1)
-  1. crates/saga/src/search.rs:41: the empty query returns every step instead of none
-  2. crates/saga/tests/cli.rs:880: the test asserts only the exit code
+stop: review rejected
+goal: Review the tests
+check: the reviewer approves
+finding: 1. crates/saga/src/search.rs:41: the empty query returns every step instead of none
+finding: 2. crates/saga/tests/cli.rs:880: the test asserts only the exit code
 
-hint: each finding is a subtask; fix it, then mark it with saga resolve <k>
+hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix
 skill: read saga's SKILL.md before acting on this output
-next: fix each open finding, then run saga resolve <k> for it
+next: fix each finding, then run saga go
 ```
 
 ### 3. A check fails
 
-**Today** (`saga advance`, exit 1):
 ```text
-not yet: `scripts/check test` exited with exit status: 101, expected 0
-<the check's whole output>
-
-Search: step 7 of 12
-...
-next: work toward the goal, then run saga advance
-```
-
-**Proposed** (Stop hook blocks the stop):
-```text
-Search: stopped at step 7 of 12
+Search: stopped at step 7 of 12, for the agent
 since your last answer:
   reviewed 6. Review the tests (approved, 2 rounds)
-stop: check failed: command `scripts/check test` exited 101
+stop: check failed: `scripts/check test` exited with exit status: 101, expected 0
   <last 40 lines of its output>
   (full output in the agent log and the window's sidebar)
-
-hint: saga runs this check again when you stop: command `scripts/check test` must pass
-skill: read saga's SKILL.md before acting on this output
-next: fix what failed, then run saga retry
-```
-
-### 4. Review approves
-
-**Today:** `saga advance` prints `passed step 6` and the next step.
-**Proposed:** nothing reaches the agent. The run goes on by itself and the passed review shows up in the next stop's list as `reviewed 6. Review the tests (approved, 2 rounds)`.
-
-### 5. Agent resolves or declines a finding
-
-`saga resolve 1`, then `saga decline 2 "a later step adds that test"`
-
-**Today:**
-```text
-resolved finding 1
-...
-next: fix each open finding, then run saga resolve <k> for it
-```
-then, once all are closed, `next: run saga advance, which hands the work to your reviewer…`
-
-**Proposed:** identical for every finding but the last. Closing the last one starts the next review round by itself:
-```text
-declined finding 2
-Search: step 6 of 12, round 2
-running: review
-
-hint: the review runs now; saga wakes you only if it rejects
-skill: read saga's SKILL.md before acting on this output
-next: stop
-```
-
-### 6. Review escalates, or a step hits the round cap
-
-**Today and proposed:**
-```text
-held step 6: the reviewer asks whether search should match labels
-Search: held
-held: 6. Review the tests (the reviewer asks whether search should match labels)
-
-hint: held steps wait on the user's sign-off, given with the window's buttons
-skill: read saga's SKILL.md before acting on this output
-next: tell the user these steps wait on them, then stop
-```
-Proposed: this is a user-only stop, so the Stop hook lets the agent stop and `saga go --session` does not wake it.
-
-### 7. The user presses in the window (wake through `saga go --session`)
-
-**Today and proposed (stderr, exit 2):**
-```text
-the user pressed accept on the sign-off request of saga: search: step 6. Review the tests
-Search: step 7 of 12
 goal: Implement saga search
-...
-hint: saga current shows what to do next
+check: command `scripts/check test` must pass
+
+hint: saga runs this check again when you go
+skill: read saga's SKILL.md before acting on this output
+next: fix what failed, then run saga go
 ```
-Other forms: `the user pressed reject …`, `…, which was stale`, `…, which failed: <reason>`.
 
-### 8. A user step is reached (sign-off)
+### 4. A rejected review with fixes
 
-**Today:** `held step 9: by user` after the outcome, then the held block (scenario 6).
-**Proposed:** the same block. The agent shows the user the work and stops.
-
-### 9. A saga waits for Begin
+A step holding `on_dirty` stops on its first fix, its findings under that fix's goal and check:
 
 ```text
-Search: waits for the user to begin it
+Search: stopped at step 8 of 12, fix 1 of 2, round 2, for the agent
+stop: review rejected
+goal: Reproduce each finding in a test
+check: command `! scripts/check test` must pass
+finding: 1. crates/saga/src/search.rs:71: the limit is off by one
 
-hint: the user begins it with the window's Begin
+hint: going runs this fix's check; the review runs again once every fix passes
 skill: read saga's SKILL.md before acting on this output
-next: tell the user the saga waits for them to begin it, then stop
+next: fix each finding, then run saga go
 ```
 
-### 10. The saga changed
+### 5. A question for the user
 
-Every command that changes the run refuses, exit 2, once an edit changed what the saga runs, until the user accepts it in the window or the edit is put back:
+```text
+Search: stopped at step 9 of 12, for the user
+stop: sign-off: Show the user the results page
+id: 91b7c2d0e8a4f635
+goal: Show the user the results page
+check: the user signs off
+
+hint: the user answers this in the window
+skill: read saga's SKILL.md before acting on this output
+next: show the user the work, then stop
+```
+
+The `stop:` line of the other kinds:
+
+```text
+stop: begin: Search
+stop: escalated: the reviewer asks whether search should match labels
+stop: capped: failed 5 times: `scripts/check test` exited with exit status: 101, expected 0
+stop: edit: Search: changed saga
+stop: end: the search moved to another project
+```
+
+An `edit` lists what it takes away under its id:
+
+```text
+Search: stopped at step 7 of 12, for the user
+stop: edit: Search: changed saga
+id: 4f1c09aa52e7b310
+  removes Search filters: in progress
+  shortens Export: 4 steps, was 6
+```
+
+### 6. The user answers in the window (wake through `saga go --session`)
+
+After an Accept the waiting driver goes on by itself, and the agent wakes only at the next stop it answers, headed by the press:
+
+```text
+the user pressed accept on the sign-off request of saga: search: step 9. Show the user the results page
+Search: stopped at step 10 of 12, for the agent
+stop: check failed: `scripts/check test` exited with exit status: 101, expected 0
+...
+```
+
+After a Reject the agent wakes at once with the reason:
+
+```text
+the user rejected step 9: the empty state needs a message
+Search: stopped at step 9 of 12, round 2, for the agent
+stop: rejected by the user
+goal: Show the user the results page
+check: the user signs off
+finding: 1. the empty state needs a message
+
+hint: going asks the user again
+skill: read saga's SKILL.md before acting on this output
+next: fix each finding, then run saga go
+```
+
+A rejected question that names no step still stands, with its reason:
+
+```text
+the user rejected the begin question: split the export chapter first
+Search: waits for the user to begin it
+stop: begin: Search
+id: 0c77d1e2b9f3a648
+rejected: split the export chapter first
+
+hint: the user answers this in the window
+skill: read saga's SKILL.md before acting on this output
+next: tell the user what waits on them, then stop
+```
+
+### 7. A saga is paused
+
+```text
+Search: paused at step 7 of 12
+goal: Implement saga search
+check: command `scripts/check test` must pass
+
+hint: saga go --saga search takes it up again where it stopped
+skill: read saga's SKILL.md before acting on this output
+next: tell the user the saga is paused, then stop
+```
+
+### 8. The saga changed
+
+`saga go --saga <name>` refuses, exit 2, once an edit changed what the saga runs, until the user accepts it in the window or the edit is put back:
 
 ```text
 saga: the saga changed: the user accepts it in the window
 
-hint: run saga status to see every started saga and its steps
+hint: run saga status to see every started saga
 skill: read saga's SKILL.md before acting on this output
 ```
 
-### 11. Saga complete
+### 9. Saga complete
 
-```text
-complete
-```
-Proposed, when the run itself finishes the saga:
+When the run itself finishes the saga:
+
 ```text
 Search: complete
 since your last answer:
   reviewed 11. Review the change (approved)
   passed 12. Commit the work
 
-hint: the saga is complete; saga list shows every started saga and saga end --reason <text> <name> clears a finished one
+hint: the saga is complete; saga end --reason <text> <name> clears it
 skill: read saga's SKILL.md before acting on this output
 ```
 
-### 12. Editing the plan
+`saga status` prints a complete saga as the one line `Search: complete`.
 
-| Command | Prints |
-| --- | --- |
-| an edit to the saga's TOML, then `saga lint <saga>` | `error: the saga changed: the user accepts it in the window`, or each break the edit makes, exit 2 |
-| `saga accept` | `changed saga` and a line for each entry the edit removes or shortens, exit 1, or `nothing to accept`, and `hint: accept is the user's sign-off…` |
-
-### 13. Refusals (exit 2)
+### 10. Refusals (exit 2)
 
 ```text
 saga: <reason>
 
-hint: run saga status to see every started saga and its steps
+hint: run saga status to see every started saga
 skill: read saga's SKILL.md before acting on this output
 ```
-For example, `no saga is started; run saga start <saga>`, `a check of step 7 is running; wait for it to finish`, `a check cannot change a saga`.
 
----
-
+For example, `no saga is started; run saga start <saga>`, `search waits for the user: sign-off`, `a check of step 7 is running; wait for it to finish`, `a check cannot change a saga`.
 
 ## The stop message
 
-Under longship, the Stop hook runs `saga go`. When the run stops on something the agent answers, `go` exits 2 and prints this on stderr. When the stop is one only the user answers, `go` exits 0 and the agent may stop.
+`saga go` prints the block `saga status` prints for where the saga stopped, with the passes since the last answer under its first line:
 
 ```text
-<Saga>: stopped at step <n> of <total>
+<Name>: stopped at step <n> of <total>[, fix <k> of <m>][, round <k>], for the <agent|user>
 since your last answer:
   passed <n>. <goal>
+  passed fix <k>
   reviewed <n>. <goal> (approved, <k> rounds)
   and <k> more
-stop: <kind>
-  <the last 40 lines of a failing check, or every open finding>
+stop: <what>
+  <the last 40 lines of a failing check>
+id: <id>
+  <each line of the question's detail>
+rejected: <reason>
+goal: <goal>
+check: <check>
+finding: <k>. <text>
 
 hint: <the stop's hint>
 skill: read saga's SKILL.md before acting on this output
@@ -249,7 +257,7 @@ next: <the stop's answer>
 
 - The `since your last answer:` list is capped at 10 gates, with `and <k> more` after that.
 - A failing check shows its last 40 lines. The full output stays in the agent log and the window's sidebar.
-- Stops the agent answers are a failed check, a failed build and a rejected review. Stops only the user answers are a held step, an escalation, a round cap, a user step, an edited saga waiting on Accept, and a saga waiting for Begin.
+- `id:`, the detail and `rejected:` belong to a question for the user, and `finding:` to a stop for the agent.
 
 ## Hooks
 
@@ -257,21 +265,19 @@ The README's Claude Code hooks are the harness points:
 
 | Event | Runs | What the agent gets |
 | --- | --- | --- |
-| SessionStart | `saga status`, then `saga current` while one is in progress | the active step block (scenario 1) |
-| Stop (asyncRewake) | `saga go --session <id>` in the background | the stop message on a stop the agent answers, or the wake lines (scenario 7) after a press |
+| SessionStart | `saga status --session <id>` | each saga's block (scenario 1) while any is not complete |
+| Stop (asyncRewake) | `saga go --session <id>` in the background | the stop message on a new stop the agent answers, or the wake lines (scenario 6) after the user answers |
 
 ## Commands
 
 ### `saga init`
 
-Copies the library into `chapters/`, `sagas/`, `scores/` and `scripts/`. Prints `wrote <path>` or `kept <path>` per file, then asks for the agent review command when none is set. Exit 0, or 2 on any argument or an unwritable path.
+Asks for the agent review command when none is set, and writes it to `.saga/config.toml`. Exit 0, or 2 on any argument or an unwritable path.
 
 ```text
-wrote chapters/commit.toml
-kept scripts/check
 kept the saga config
 
-hint: saga start <name> begins one of the sagas in sagas/
+hint: get chapters and sagas from the saga-library repository into ~/.config/saga/ or the project, then saga start <name>
 skill: read saga's SKILL.md before acting on this output
 ```
 
@@ -295,88 +301,127 @@ chapter 1: Search
   locked  1. Write the contract for saga search
 ```
 
-### `saga start [--force] <saga>`
+### `saga start [--force] [--session <id>] <saga>`
 
-Starts a run that waits for the user's Begin. Exit 0, or 2 when a run of that name is running or held, the file is bad, or the state changed outside saga.
+Starts a run that waits for the user's Begin. Exit 0, or 2 when a run of that name is not complete or the file is bad.
 
 ```text
 Search: waits for the user to begin it
 state: /home/dustin/work/demo/.saga/state/feature.toml
 window: saga window /home/dustin/work/demo
+stop: begin: Search
+id: 0c77d1e2b9f3a648
 
-hint: the user begins it with the window's Begin
+hint: the user answers this in the window
 skill: read saga's SKILL.md before acting on this output
-next: tell the user the saga waits for them to begin it, then stop
+next: tell the user what waits on them, then stop
 ```
 
-### `saga current [--saga <name>]`
+### `saga go [--saga <name>]`
 
-Prints the active step block (scenario 1), the held block (scenario 6), the waiting line (scenario 9) or `complete`. Exit 0, or 2 when no saga is started.
+Answers the agent's stop and drives on, through each gate that passes, to the next stop, printing the stop message. Without `--saga` it drives every started saga, and answers a stop only when one is started. It takes a paused saga up again only when `--saga` names it. Exit 2 on a stop for the agent, 0 otherwise.
+
+### `saga go --session <id>`
+
+Run by the harness's Stop hook in the background. It drives the same way but answers no stop and lifts no pause. While a saga waits for the user it waits too, printing `waiting for the user` each time it sleeps, then prints the wake lines (scenario 6) and exits 2, or exits 0 after `WAIT_TIMEOUT`.
 
 ```text
-Search: step 6 of 12
-round: 2
-goal: Review the tests
-check: an approving unlock from its opener
-finding: 1. src/search.rs:41: the empty query returns every step (open)
+waiting for the user
 ```
 
-### `saga retry [--saga <name>]`
+### `saga stop [--saga <name>]`
 
-Runs the failed check of the active step again, its builder first when the builder is on, and on a pass goes on as `saga go` does, printing the same passes and stop message. Exit 2 on a stop the agent answers, 0 on one the user answers or completion, and 2 with `step <n> has no failed check to retry` when its last check did not fail.
+Pauses a saga and returns at once. Exit 0, or 2 on a complete saga, one waiting for the user, or several started with no `--saga`.
 
 ```text
-passed step 4
-passed step 5
-Search: stopped at step 6 of 12
-...
+Search: paused at step 7 of 12
 ```
 
-### `saga unlock <id> approve | reject <findings> | escalate <reason>`
-
-Run by the reviewer alone, presenting its review key. Exit 0 when the id matches a pending review, and 2 otherwise, or `a held step takes the window's Accept` for a hold's id.
-When other reviewers of a list are still out, the answer is only recorded:
+With a gate running:
 
 ```text
-recorded the verdict
+Search: pauses once the review of step 8 finishes
 ```
 
-When the answer settles the gate, it prints the outcome and then what the step now prints, such as:
+### `saga accept [--id <id>]` and `saga reject [--id <id>] <reason>`
 
-```text
-passed step 6
-Search: step 7 of 12
-goal: Implement saga search
-...
-```
-
-### `saga decide <id> accept|reject|send-back`
-
-Run by the window alone, never by an agent: it answers a request by its id. Prints what the answer led to, such as `passed step 9`, `accepted the saga`, `ended <name>` or `begun <name>`.
+Run by the window alone, never by an agent: they answer the question a saga asks the user. Without `--id` they answer the one question waiting. Exit 0, or 2 with nothing waiting, a stale id, or a missing reason. Each prints what it did, then the saga's block.
 
 ```text
 passed step 9
+Search: running step 10 of 12
+goal: Commit the work
+...
 ```
 
-### `saga status [--saga <name>]`
+```text
+rejected step 9: the empty state needs a message
+Search: stopped at step 9 of 12, round 2, for the agent
+...
+```
 
-Lists every step as passed, held, active, locked or blocked, under its `chapter <k>:` line, with findings by round under a reviewed step. Exit 1 while a saga is in progress, 3 while held or waiting, 0 when complete, and 2 with no saga started. Without `--saga` it prints every started saga, separated by a blank line.
+With several waiting and no `--id`, exit 2:
+
+```text
+saga: several sagas wait for the user: name one with --id
+91b7c2d0e8a4f635 search: sign-off: Show the user the results page
+0c77d1e2b9f3a648 export: begin: Export
+```
+
+### `saga status [--saga <name>] [--session <id>]`
+
+Prints each started saga's block, as the scenarios show. Exit 1 while a saga is running, paused or stopped for the agent, 3 when what is left waits for the user, 0 when complete, and 2 with no saga started. With a gate running:
+
+```text
+Search: running step 6 of 12, round 2
+running: review
+goal: Review the tests
+check: the reviewer approves
+
+hint: saga wakes you only when it stops for you
+skill: read saga's SKILL.md before acting on this output
+next: stop
+```
+
+With `--session`, sagas another session owns are named under the blocks:
+
+```text
+owned by 5f0c: export
+
+next: saga go --saga export --session 91aa to take it
+```
+
+Each flag below replaces the blocks. A flag a form does not take exits 2 with the usage.
+
+#### `saga status --list`
+
+One line per started saga: its name, `running`, `agent`, `user`, `paused` or `complete`, and `run <id>`. Exit 0.
+
+```text
+feature agent run 3
+work user run 1
+```
+
+#### `saga status --steps [--saga <name>]`
+
+Every step as passed, active or locked, under its `chapter <k>:` line, with findings by round under a reviewed step. It exits as the blocks do.
 
 ```text
 Search
 chapter 1: Search
     began 1797539398990
-  passed  1. Write the contract for saga search
-  active  2. Review the contract (round 2)
-    round 1
-    open    1. PLAN.md:12 does not say what an empty query returns
+  passed  1. Write the contract for saga search (2 rounds)
+    round 1 / codex (gpt-6)
+      answered 1. PLAN.md:12 does not say what an empty query returns
+  active  2. Show the user the results page
+    stop     sign-off: Show the user the results page
+    asks     sign-off 91b7c2d0e8a4f635
+  locked  3. Commit the work
 ```
-
-Each flag below replaces the listing. A flag a form does not take exits 2 with the usage.
 
 #### `saga status [--saga <name>] --marks`
 
-One line per step: the saga's name, the step number and its gate. It exits as the listing does.
+One line per step: the saga's name, the step number and its gate. It exits as `saga status` does.
 
 ```text
 work 1 command_succeed
@@ -405,7 +450,6 @@ One line per review round that reported tokens: step, round, new tokens, cached 
 One line per feature and window setting, in name order. Exit 0, or 2 on an unreadable config.
 
 ```text
-auto_advance on
 builder off
 sidebar on
 sound on
@@ -458,31 +502,6 @@ The saga's history events after sequence `<seq>` of run `<run>`, one per line as
 3 Chapter 1 passed: Search
 ```
 
-### `saga resolve [--saga <name>] <k>`
-
-Marks finding `k` resolved. Exit 0, or 2 when there is no such open finding.
-
-```text
-resolved finding 1
-```
-
-### `saga decline [--saga <name>] <k> <reason>`
-
-Marks finding `k` declined with a one-line reason; it is closed like a resolved finding and the reviewer weighs the reason. Exit 0, or 2 as `resolve` does, or on a blank or multi-line reason.
-
-```text
-declined finding 2
-```
-
-### `saga list`
-
-Prints one line per started saga: its name, `waiting`, `in progress`, `held` or `complete`, and `run <id>`. Exit 0.
-
-```text
-feature in progress run 3
-work held run 1
-```
-
 ### `saga end --reason <text> [--run <id>] <name>`
 
 Finishes a saga for good, always a whole one. A complete, unchanged saga ends at once (exit 0, `ended <name>`). Any other becomes a request the user answers (exit 3).
@@ -499,32 +518,9 @@ Asks the user to bring back a kept run. Exit 3 while it waits, and 2 when the sa
 restore of feature run 2 waits for the user
 ```
 
-### `saga accept [--saga <name>]`
-
-Previews an edit to what the saga runs and writes the request the window shows. Exit 1 while there is something to accept, 0 for `nothing to accept`.
-
-```text
-changed saga
-
-hint: accept is the user's sign-off: show the user the change, and the window's Accept records it
-skill: read saga's SKILL.md before acting on this output
-```
-
-### `saga go [--saga <name>]`
-
-Drives every started saga, or the one named, through each gate that passes and prints the stop message. Exit 2 on a stop the agent answers, 0 when every saga stops on the user or is complete.
-
-### `saga go --session <id>`
-
-Drives the same way, run by the harness's Stop hook in the background, and takes no other flag. While every saga stops on the user it waits, printing `waiting for the user` each time it sleeps, then prints the wake lines (scenario 7) and exits 2, or exits 0 after `WAIT_TIMEOUT`.
-
-```text
-waiting for the user
-```
-
 ### `saga issues`
 
-Runs `saga.hooks.issues` and prints one JSON issue per line, or `issues off`. Exit 0, or 2 on a failing, slow or malformed command, or an unaccepted config.
+Runs `saga.hooks.issues` and prints one JSON issue per line, or `issues off`. Exit 0, or 2 on a failing, slow or malformed command.
 
 ```text
 {"id":"#12","title":"Search ignores labels","status":"open"}
@@ -544,8 +540,6 @@ Number each finding and open it with the path:line it concerns.
 <the step's brief template, if any>
 Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:
 <each line of .saga/decisions.md>
-Findings the working agent declined with its reason, which you weigh, raising one again when its reason does not hold:
-2. crates/saga/tests/cli.rs:880: … (declined: a later step adds that test)
 End your reply with one JSON line and nothing after it: {"verdict": "approve", "id": "<id>"} when nothing is wrong, {"verdict": "reject", "id": "<id>", "findings": ["path:line: ..."]} with each finding one string, or {"verdict": "escalate", "id": "<id>", "reason": "..."} with the reason only the user can decide.
 unlock id: <id>
 ```

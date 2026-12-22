@@ -86,7 +86,7 @@ fn raw_mode_shows_saga_current_then_the_run_output_each_line_as_printed() {
   assert_eq!(
     lines,
     vec![
-      raw_text::RawLine::Label("SAGA CURRENT"),
+      raw_text::RawLine::Label("SAGA STATUS"),
       printed("Window: step 5 of 9"),
       printed("goal: Write it"),
       printed(""),

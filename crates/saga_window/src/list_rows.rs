@@ -37,7 +37,7 @@ pub(crate) struct Header {
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum NeedState {
   Passed,
-  Held,
+  Waiting,
   Coming,
 }
 
@@ -167,7 +167,7 @@ fn needs_of(chapters: &[ChapterLine], needs: &[String]) -> Vec<Need> {
   };
   let state = |need: &String| match parse::need_state(chapters, need) {
     Label::Passed => NeedState::Passed,
-    Label::Held => NeedState::Held,
+    Label::Waiting => NeedState::Waiting,
     _ => NeedState::Coming,
   };
   let target = |need: &String| match need.parse::<usize>() {
@@ -230,7 +230,7 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
         goal: title.clone(),
       };
       let mut shown = chapter.clone();
-      shown.label = Label::Held;
+      shown.label = Label::Waiting;
       shown.steps = vec![asked.clone()];
       rows.extend([ListRow::Step(shown), ListRow::Buttons(*number), ListRow::Detail(asked)]);
       continue;
@@ -242,7 +242,7 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
 }
 
 pub(crate) fn clean_rounds(steps: &[Step]) -> Vec<String> {
-  let finding = |step: &Step| matches!(step.label, StepLabel::Open | StepLabel::Fixed | StepLabel::Declined);
+  let finding = |step: &Step| matches!(step.label, StepLabel::Open | StepLabel::Answered);
   steps
     .iter()
     .enumerate()
@@ -281,7 +281,7 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
     rows.push(ListRow::Round(step.clone(), tokens));
     let clean_row = || {
       ListRow::Detail(Step {
-        label: StepLabel::Fixed,
+        label: StepLabel::Answered,
         goal: String::from("no findings"),
       })
     };
@@ -403,7 +403,7 @@ pub(crate) mod tests {
           None
         ),
         ListRow::Detail(Step {
-          label: StepLabel::Fixed,
+          label: StepLabel::Answered,
           goal: String::from("no findings")
         })
       ]
@@ -443,7 +443,7 @@ pub(crate) mod tests {
     chapter.steps = vec![
       step(StepLabel::Active, "Fix again"),
       step(StepLabel::Round, "round 1 / review"),
-      step(StepLabel::Fixed, "1. first"),
+      step(StepLabel::Answered, "1. first"),
       step(StepLabel::Done, "Fix it"),
       step(StepLabel::Round, "round 2 / review"),
       step(StepLabel::Open, "1. second"),
@@ -455,7 +455,7 @@ pub(crate) mod tests {
       rows,
       vec![
         ListRow::Round(step(StepLabel::Round, "round 1 / review"), None),
-        ListRow::Detail(step(StepLabel::Fixed, "1. first")),
+        ListRow::Detail(step(StepLabel::Answered, "1. first")),
         ListRow::Detail(step(StepLabel::Done, "Fix it")),
         ListRow::Round(step(StepLabel::Round, "round 2 / review"), None),
         ListRow::Detail(step(StepLabel::Open, "1. second")),
@@ -469,7 +469,7 @@ pub(crate) mod tests {
     let step = |label: StepLabel, goal: &str| Step { label, goal: String::from(goal) };
     let steps = [
       step(StepLabel::Round, "round 1 / codex"),
-      step(StepLabel::Fixed, "1. one"),
+      step(StepLabel::Answered, "1. one"),
       step(StepLabel::Done, "Fix it"),
       step(StepLabel::Round, "round 2 / codex"),
     ];
@@ -721,7 +721,7 @@ pub(crate) mod tests {
   #[test]
   fn a_chapter_header_carries_every_need_with_its_state_and_no_row_under_it() {
     let met = grouped(1, "Contract", Label::Passed, &[]);
-    let held = grouped(2, "Sign-off", Label::Held, &[]);
+    let held = grouped(2, "Sign-off", Label::Waiting, &[]);
     let coming = grouped(3, "Fade", Label::Locked, &[]);
     let release = grouped(4, "Release", Label::Locked, &["1", "2", "3"]);
     let chapters = [met, held, coming, release.clone()];
@@ -731,7 +731,7 @@ pub(crate) mod tests {
     let (at, needs) = needs_at(&rows, 4);
     let expected = vec![
       need("1", "chapter 1, Contract", NeedState::Passed, Some(Row::Chapter(1))),
-      need("2", "chapter 2, Sign-off", NeedState::Held, Some(Row::Chapter(2))),
+      need("2", "chapter 2, Sign-off", NeedState::Waiting, Some(Row::Chapter(2))),
       need("3", "chapter 3, Fade", NeedState::Coming, Some(Row::Chapter(3))),
     ];
     assert_eq!(needs, expected);
@@ -777,7 +777,7 @@ pub(crate) mod tests {
 
   #[test]
   fn a_need_s_target_is_found_after_screens_rows_shift_the_list() {
-    let held = grouped(1, "Sign-off", Label::Held, &[]);
+    let held = grouped(1, "Sign-off", Label::Waiting, &[]);
     let middle = grouped(2, "Fade", Label::Locked, &[]);
     let release = grouped(3, "Release", Label::Locked, &["2"]);
     let rows = list_rows(&[held.clone(), middle, release], &[(held.number, None)]);
@@ -795,16 +795,16 @@ pub(crate) mod tests {
   }
 
   #[test]
-  fn a_held_step_s_buttons_are_found_as_their_own_item_after_its_row() {
-    let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Held, 1)], &[(2, None)]);
+  fn a_waiting_step_s_buttons_are_found_as_their_own_item_after_its_row() {
+    let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Waiting, 1)], &[(2, None)]);
 
     assert_eq!(buttons_item(&rows, 2), Some(2));
     assert_eq!(buttons_item(&rows, 1), None);
   }
 
   #[test]
-  fn a_held_step_s_buttons_follow_its_row_before_its_findings() {
-    let held = chapter(1, Label::Held, 1);
+  fn a_waiting_step_s_buttons_follow_its_row_before_its_findings() {
+    let held = chapter(1, Label::Waiting, 1);
 
     let rows = list_rows(std::slice::from_ref(&held), &[(1, None)]);
 
@@ -822,7 +822,7 @@ pub(crate) mod tests {
       goal: String::from("end plan asked: stale"),
     };
     let mut shown = held.clone();
-    shown.label = Label::Held;
+    shown.label = Label::Waiting;
     shown.steps = vec![asked.clone()];
     assert_eq!(rows, vec![ListRow::Step(shown), ListRow::Buttons(1), ListRow::Detail(asked)]);
   }
@@ -973,7 +973,7 @@ pub(crate) mod tests {
   #[gpui::test]
   fn a_saga_s_rows_are_made_again_only_when_it_or_its_buttons_change(cx: &mut gpui::TestAppContext) {
     let held = |goal: &str| {
-      let mut line = chapter(1, Label::Held, 0);
+      let mut line = chapter(1, Label::Waiting, 0);
       line.goal = String::from(goal);
       Arc::new(Status {
         name: String::from("Release"),

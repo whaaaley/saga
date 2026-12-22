@@ -57,28 +57,30 @@ pub(crate) fn discard(launched: Launched) {
   }
 }
 
-pub(crate) fn run_runner(launched: Launched, check: &Check, log: &Log, verbose: bool) -> Answer {
-  use std::io::Write;
-  let shown = Held::default();
-  let answer = run_held(launched, check, log, &shown);
-  if verbose || matches!(answer, Answer::Reject(_)) {
-    let _ = std::io::stdout().write_all(&take(&shown.out));
-    let _ = std::io::stderr().write_all(&take(&shown.err));
+const KEPT_LINES: usize = 40;
+
+type Printed = Arc<Mutex<Vec<u8>>>;
+
+fn take(printed: &Printed) -> String {
+  let bytes = printed.lock().map(|mut bytes| std::mem::take(&mut *bytes)).unwrap_or_default();
+  String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn with_output(why: String, printed: &str) -> String {
+  let lines: Vec<&str> = printed.lines().map(str::trim_end).collect();
+  let last = &lines[lines.len().saturating_sub(KEPT_LINES)..];
+  std::iter::once(why.as_str()).chain(last.iter().copied()).collect::<Vec<_>>().join("\n")
+}
+
+pub(crate) fn run_runner(launched: Launched, check: &Check, log: &Log) -> Answer {
+  let shown = Printed::default();
+  match run_held(launched, check, log, &shown) {
+    Answer::Reject(why) => Answer::Reject(with_output(why, &take(&shown))),
+    answer => answer,
   }
-  answer
 }
 
-#[derive(Default)]
-struct Held {
-  out: Arc<Mutex<Vec<u8>>>,
-  err: Arc<Mutex<Vec<u8>>>,
-}
-
-fn take(held: &Arc<Mutex<Vec<u8>>>) -> Vec<u8> {
-  held.lock().map(|mut bytes| std::mem::take(&mut *bytes)).unwrap_or_default()
-}
-
-fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answer {
+fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Printed) -> Answer {
   use std::io::Write;
   if let Some(cwd) = folder_of(check).filter(|cwd| !Path::new(cwd).is_dir()) {
     return Answer::Reject(format!("working folder {} does not exist", cwd));
@@ -98,13 +100,13 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Held) -> Answe
     log.note(&format!("tool+ {}", line));
   }
   let printed = output.is_some().then(|| Arc::new(Mutex::new(Vec::new())));
-  let kept = printed.clone().unwrap_or_else(|| shown.out.clone());
+  let kept = printed.clone().unwrap_or_else(|| Arc::clone(shown));
   let mut readers = Vec::new();
   if let Some(stream) = child.stdout.take() {
     readers.push(log.follow_tool(stream, Some(kept)));
   }
   if let Some(stream) = child.stderr.take() {
-    readers.push(log.follow_tool(stream, Some(shown.err.clone())));
+    readers.push(log.follow_tool(stream, Some(Arc::clone(shown))));
   }
   if let Some(mut released) = child.stdin.take() {
     let _ = released.write_all(RELEASE);
@@ -169,4 +171,20 @@ pub(crate) fn check_run(name: &str, run: Option<&str>) -> anyhow::Result<()> {
     return Ok(());
   }
   Err(anyhow::anyhow!("{} was restarted since run {}; it acts on no other run", name, run))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_failure_keeps_its_reason_first_and_the_last_lines_printed() {
+    let printed: Vec<String> = (1..=45).map(|line| format!("line {}", line)).collect();
+
+    let kept = with_output(String::from("exit 101"), &printed.join("\n"));
+    let lines: Vec<&str> = kept.lines().collect();
+
+    assert_eq!((lines.len(), lines[0], lines[1], lines[40]), (41, "exit 101", "line 6", "line 45"));
+    assert_eq!(with_output(String::from("exit 1"), ""), "exit 1");
+  }
 }

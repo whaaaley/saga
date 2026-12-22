@@ -17,7 +17,6 @@ pub(crate) struct SagaFile {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Texts {
   pub(crate) next: Option<String>,
-  pub(crate) next_review: Option<String>,
   pub(crate) next_dirty: Option<String>,
 }
 

@@ -25,7 +25,6 @@ SIZES = {
   'terminal-window.svg': 14,
   'robot.svg': 14,
   'user.svg': 14,
-  'prohibit.svg': 14,
   'warning.svg': 18,
   'hand.svg': 18,
   'check-circle.svg': 18,

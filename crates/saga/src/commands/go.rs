@@ -1,23 +1,22 @@
 use crate::Outcome;
 use crate::format::saga::{Check, Saga};
-use crate::gates::drive::{Gates, Live};
-use crate::gates::keys::NO_KEY_FOLDER;
-use crate::gates::outcome::{Answer, Target};
-use crate::gates::{attempt, build, check, keys, outcome, process, review};
-use crate::output::message::{self, Message, Reason, StopBlock};
-use crate::output::{print, warn};
-use crate::progression::machine;
-use crate::progression::machine::Stop;
-use crate::progression::run;
-use crate::progression::session;
-use crate::progression::types::{Gate, State};
-use crate::requests::pin;
-use crate::requests::request;
+use crate::gates::drive::{Gates, Live, Manner};
+use crate::gates::outcome::Answer;
+use crate::gates::{attempt, build, check, outcome, process, review};
+use crate::output::message::{self, Block, Message};
+use crate::output::print::{self, Shown};
+use crate::output::{texts, warn};
+use crate::progression::machine::{self, Stop};
+use crate::progression::run::{self, Mode};
+use crate::progression::session::{self, Look, Reported};
+use crate::progression::types::{Gate, Kind, State};
 use crate::requests::request::NO_STATE_FOLDER;
+use crate::requests::{pin, question, request};
 use crate::state::agents::Log;
 use crate::state::{history, owners, runners, store};
 use anyhow::Context;
-use saga_format::stream::EventLog;
+use saga_format::stream::{EventLog, Press};
+use std::collections::HashMap;
 use std::fs;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -25,78 +24,63 @@ use std::time::{Duration, Instant};
 
 const WAIT_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
 
+const PRESS_GRACE: Duration = Duration::from_secs(1);
+
 const WAIT_SETTLE: Duration = Duration::from_millis(50);
 
 const RUNNING_POLL: Duration = Duration::from_millis(200);
 
 const IN_FLIGHT_LIMIT: Duration = Duration::from_secs(5);
 
+struct Ran {
+  name: String,
+  stop: Stop,
+  refused: bool,
+  passes: usize,
+  mark: String,
+  answers: usize,
+  heading: Option<Message>,
+  block: Block,
+}
+
 pub(crate) fn go(chosen: Option<String>) -> Outcome {
-  let mut code = 0;
-  let chose = chosen.is_some();
-  let names = names(chosen)?;
+  if let Some(name) = chosen {
+    store::check_started(&name)?;
+    return report(&drive(&Real(None), &name, Mode::Named)?);
+  }
+  let names = store::started()?;
   if names.is_empty() {
-    return Err(anyhow::Error::msg(crate::output::texts::NO_SAGA));
+    return Err(anyhow::Error::msg(texts::NO_SAGA));
   }
-  let mut waiting = None;
-  let mut reported = 0;
-  for name in &names {
-    let ran = drive(name, None)?;
-    if ran.1 == Stop::Waiting {
-      waiting = waiting.or(Some(name));
-      continue;
+  let mode = if names.len() == 1 { Mode::Alone } else { Mode::Driving };
+  let mut code = 0;
+  for (index, name) in names.iter().enumerate() {
+    if index > 0 {
+      println!();
     }
-    print!("{}", if reported > 0 { "\n" } else { "" });
-    reported += 1;
-    code = code.max(report(name, &ran)?);
-  }
-  if let Some(name) = waiting.filter(|_| chose || reported == 0) {
-    return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
+    code = code.max(report(&drive(&Real(None), name, mode)?)?);
   }
   Ok(code)
 }
 
-pub(crate) fn retry(chosen: Option<String>) -> Outcome {
-  let name = store::pick(chosen)?.ok_or_else(|| anyhow::Error::msg("no saga is in progress"))?;
-  let guard = store::lock()?;
-  let (saga, state) = store::load_unchanged(&name)?;
-  drop(guard);
-  let ran = drive(&name, Some(state.at(&saga)))?;
-  if ran.1 == Stop::Waiting {
-    return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
+fn report(ran: &Ran) -> Outcome {
+  if ran.refused {
+    let kind = ran.stop.asks().map_or("", |kind| kind.word());
+    let changed = ran.stop == Stop::Asks(Kind::Edit);
+    let reason = if changed { String::from(pin::SAGA_CHANGED) } else { format!("{} waits for the user: {}", ran.name, kind) };
+    return Err(anyhow::Error::msg(reason));
   }
-  report(&name, &ran)
-}
-
-pub(crate) fn go_on(name: &str) -> Outcome {
-  report(name, &drive(name, None)?)
-}
-
-fn names(chosen: Option<String>) -> anyhow::Result<Vec<String>> {
-  Ok(match chosen {
-    Some(name) => vec![store::pick(Some(name))?.unwrap_or_default()],
-    None => {
-      let mut names = store::started()?;
-      names.sort();
-      names
-    }
-  })
-}
-
-type Ran = (Vec<String>, Stop, Saga, State);
-
-fn drive(name: &str, retrying: Option<usize>) -> anyhow::Result<Ran> {
-  drive_as(&Real(None), name, retrying)
-}
-
-fn drive_owned(name: &str, session: &str) -> anyhow::Result<Option<Ran>> {
-  owners::unclaimed(drive_as(&Real(Some(String::from(session))), name, None))
+  print::print_block(ran.block.clone());
+  Ok(if ran.stop.agent() { 2 } else { 0 })
 }
 
 fn claim_unowned(session: &str) -> anyhow::Result<Vec<String>> {
+  if store::started()?.is_empty() {
+    return Ok(Vec::new());
+  }
   let _lock = store::lock()?;
   let mut mine = Vec::new();
-  for name in names(None)? {
+  for name in store::started()? {
     if owners::owner(&name).is_none() {
       owners::set(&name, session)?;
     }
@@ -107,20 +91,37 @@ fn claim_unowned(session: &str) -> anyhow::Result<Vec<String>> {
   Ok(mine)
 }
 
-fn drive_as(gates: &Real, name: &str, retrying: Option<usize>) -> anyhow::Result<Ran> {
+fn drive(gates: &Real, name: &str, mode: Mode) -> anyhow::Result<Ran> {
   let mut live = Live::new(gates, name);
   let mut passes = Vec::new();
   let mut stopped = None;
-  for step in run::Run::new(&mut live, retrying) {
+  for step in run::Run::new(&mut live, mode) {
     match step? {
-      run::Step::Told(line) => message::print(&Message::Passed(line)),
+      run::Step::Told(line) => message::print(&Message::Line(line)),
       run::Step::Passed(pass) => passes.push(pass),
-      run::Step::Stopped(stop) => stopped = Some(stop),
+      run::Step::Stopped(stop) => stopped = Some((stop, false)),
+      run::Step::Refused(stop) => stopped = Some((stop, true)),
     }
   }
-  let stop = stopped.ok_or_else(|| anyhow::Error::msg("the run ended without a stop"))?;
-  let (saga, state) = live.settled().ok_or_else(|| anyhow::Error::msg("the run stopped without deciding"))?;
-  Ok((passes, stop, saga, state))
+  let (stop, refused) = stopped.ok_or_else(|| anyhow::Error::msg("the run ended without a stop"))?;
+  let (_lock, saga, state) = live.settled().ok_or_else(|| anyhow::Error::msg("the run stopped without deciding"))?;
+  let shown = Shown { name, saga: &saga, state: &state };
+  let seen = shown.seen();
+  let heading = shown.refused(&seen).map(|refused| Message::Rejected {
+    step: refused.kind.on_step().then(|| state.at(&saga) + 1),
+    kind: String::from(refused.kind.word()),
+    reason: refused.reason.clone(),
+  });
+  Ok(Ran {
+    name: String::from(name),
+    passes: passes.len(),
+    mark: session::mark(&state, &stop),
+    answers: state.answers,
+    block: shown.left(&seen, passes)?,
+    stop,
+    refused,
+    heading,
+  })
 }
 
 struct Real(Option<String>);
@@ -143,131 +144,65 @@ impl Gates for Real {
     wait_in_flight(watch, std::thread::sleep);
   }
 
-  fn check(&self, guard: fs::File, name: &str, saga: &Saga, state: State, chained: bool) -> anyhow::Result<(String, Option<usize>)> {
-    run_check(guard, name, saga, state, chained)
+  fn check(&self, guard: fs::File, name: &str, saga: &Saga, state: State, manner: Manner) -> anyhow::Result<(String, Option<usize>)> {
+    run_check(guard, name, saga, state, manner)
   }
 
   fn review(&self, guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<(String, Option<usize>)> {
     review::review(guard, name, saga, state)
   }
 
-  fn hold(&self, guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<Vec<String>> {
-    let (held, held_steps, published) = keys::hold_user_gates(name, saga, state);
-    history::record(&keys::held_events(&held_steps));
-    store::write_state(name, &held)?;
-    drop(guard);
-    published.then(|| keys::held_lines(&held_steps)).ok_or_else(|| anyhow::Error::msg(NO_KEY_FOLDER))
+  fn write(&self, _guard: fs::File, name: &str, state: State, events: Vec<String>) -> anyhow::Result<()> {
+    history::record(&events);
+    store::write_state(name, &state).map(drop)
+  }
+
+  fn note(&self, events: Vec<String>) {
+    history::record(&events);
   }
 }
 
-fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, chained: bool) -> anyhow::Result<(String, Option<usize>)> {
+fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, manner: Manner) -> anyhow::Result<(String, Option<usize>)> {
   let chapter = &saga.chapter[state.at(saga)];
   let prepared = build::prepare(saga, &state)?;
-  let working = match state.fixing() {
-    Some(index) => &chapter.steps[index],
-    None => chapter,
-  };
-  let target = target_of(saga, &state);
+  let working = state.fixing().map_or(chapter, |index| &chapter.steps[index]);
   let number = state.at(saga) + 1;
   let place = machine::place_of(saga, state.at(saga));
   let round = state.rejected() + 1;
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
-  let (id, launched, _, held) = outcome::issue(name, saga, state, gate, target, &working.check, None)?;
+  let counted = manner.answering || prepared.is_some();
+  let (id, launched) = outcome::issue(name, saga, state, gate, &working.check, counted)?;
   let commanded = matches!(working.check, Check::Command { .. } | Check::Build { .. });
   let log = match prepared {
-    None if commanded => Log::begin(name, crate::state::agents::Head::of("check"), number, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round)), chained),
+    None if commanded => Log::begin(name, crate::state::agents::Head::of("check"), number, &working.goal, None, place.map(|(entry, inner)| (entry, inner, round)), manner.chained),
     _ => Log::none(),
   };
   drop(guard);
   let pid = launched.pid();
   let answer = match prepared {
-    Some(prepared) => build::build_then_check(prepared, name, &id, launched, &working.check, false)?,
+    Some(prepared) => build::build_then_check(prepared, name, &id, launched, &working.check)?,
     None => {
-      let answer = check::run_runner(launched, &working.check, &log, false);
+      let answer = check::run_runner(launched, &working.check, &log);
       if commanded {
         log.end(check_outcome(&answer));
       }
       answer
     }
   };
-  let (told, passed) = settle(store::lock()?, name, &id, pid, answer)?;
-  Ok((review::told_after(&held, told), passed))
+  let guard = store::lock()?;
+  if let Some(pid) = pid {
+    runners::forget_runner(&guard, name, pid);
+  }
+  let receipt = attempt::settle(&guard, name, &id, answer)?;
+  Ok((receipt.outcome, receipt.passed))
 }
 
 pub(crate) fn check_outcome(answer: &Answer) -> &'static str {
   match answer {
     Answer::Approve => "check passed",
-    Answer::Reject(why) if why == "check timed out" => "check timed out",
+    Answer::Reject(why) if why.lines().next() == Some("check timed out") => "check timed out",
     _ => "check failed",
   }
-}
-
-pub(crate) fn target_of(saga: &Saga, state: &State) -> Target {
-  Target {
-    entry: state.entry().clone().unwrap_or_default(),
-    inner: state.inner().unwrap_or_default(),
-    fixing: state.fixing(),
-    work: pin::step_work(saga, &state.entry().unwrap_or_default(), state.inner().unwrap_or_default()).unwrap_or_default(),
-  }
-}
-
-fn settle(guard: fs::File, name: &str, id: &str, pid: Option<u32>, answer: Answer) -> anyhow::Result<(String, Option<usize>)> {
-  if let Some(pid) = pid {
-    runners::forget_runner(&guard, name, pid);
-  }
-  let receipt = attempt::settle(&guard, name, id, answer)?;
-  drop(guard);
-  if receipt.code == 2 {
-    return Err(anyhow::Error::msg(receipt.outcome));
-  }
-  if receipt.keyless {
-    return Err(anyhow::Error::msg(NO_KEY_FOLDER));
-  }
-  Ok((receipt.outcome, receipt.passed))
-}
-
-fn report(name: &str, ran: &Ran) -> Outcome {
-  let (passes, stop, saga, state) = ran;
-  let form = session::Form::of(passes, stop);
-  match (&form, stop) {
-    (session::Form::Refused, Stop::Changed) => {
-      for line in message::render(&Message::Refused {
-        reason: format!("saga: {}", pin::SAGA_CHANGED),
-        guide: print::refusal_guide(),
-      }) {
-        eprintln!("{}", line);
-      }
-      return Ok(form.code());
-    }
-    (session::Form::Complete { named }, _) => {
-      let named = named.then(|| saga.name.clone());
-      let guide = named.as_ref().map(|_| print::complete_guide());
-      message::print(&Message::Complete { saga: named, guide });
-      return Ok(form.code());
-    }
-    (session::Form::Saga, _) => {
-      print::print_saga(saga, state, name)?;
-      return Ok(form.code());
-    }
-    _ => {}
-  }
-  let reason = match stop {
-    Stop::Failed(why) => Reason::Failed(why.clone()),
-    _ => Reason::Rejected {
-      round: state.rejected(),
-      findings: state.findings().iter().enumerate().filter(|(_, finding)| !finding.closed()).map(|(index, finding)| (index + 1, finding.text.clone())).collect(),
-    },
-  };
-  message::print(&Message::Stopped(StopBlock {
-    saga: saga.name.clone(),
-    step: state.at(saga) + 1,
-    total: saga.chapter.len(),
-    fix: state.fixing().map(|index| (index + 1, saga.chapter[state.at(saga)].steps.len())),
-    passes: passes.clone(),
-    reason,
-    guide: print::step_guide(saga, state, name)?,
-  }));
-  Ok(form.code())
 }
 
 pub(crate) fn take(name: &str, session: &str) -> Outcome {
@@ -275,11 +210,96 @@ pub(crate) fn take(name: &str, session: &str) -> Outcome {
   store::check_started(name)?;
   owners::set(name, session)?;
   drop(guard);
-  let Some(ran) = drive_owned(name, session)? else { return Ok(0) };
-  if ran.1 == Stop::Waiting {
-    return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
+  let real = Real(Some(String::from(session)));
+  let ran = owners::unclaimed(drive(&real, name, Mode::Named))?;
+  ran.map_or(Ok(0), |ran| report(&ran))
+}
+
+struct Waiting<'a> {
+  session: &'a str,
+  stream: EventLog<Press>,
+  cursor_path: PathBuf,
+  cursor: u64,
+  presses: session::Presses,
+  answered: HashMap<String, usize>,
+  asked: Vec<String>,
+}
+
+impl Waiting<'_> {
+  fn read_presses(&mut self) {
+    for record in self.stream.read_from(&mut self.cursor) {
+      match record {
+        Ok(press) => self.presses.read_if(press, |saga| owners::drives(saga, self.session)),
+        Err(line) => warn::warn(format!("skipped a press stream line without seven fields: {}", line)),
+      }
+    }
+    save_cursor(&self.cursor_path, self.cursor);
   }
-  report(name, &ran)
+
+  fn expect_press(&mut self, names: &[String], ran: &[Ran]) {
+    let moved = ran.iter().any(|ran| self.answered.get(&ran.name).is_some_and(|before| *before != ran.answers));
+    let gone = self.asked.iter().any(|name| !names.contains(name));
+    let deadline = Instant::now() + PRESS_GRACE;
+    while (moved || gone) && !self.presses.acted() && Instant::now() < deadline {
+      std::thread::sleep(WAIT_SETTLE);
+      self.read_presses();
+    }
+  }
+
+  fn wakes(&self, ran: &Ran, reported: &Reported) -> bool {
+    session::wakes(&Look {
+      agent: ran.stop.agent() || ran.heading.is_some(),
+      complete: ran.stop == Stop::Complete,
+      passed: ran.passes > 0 || self.asked.contains(&ran.name),
+      reported: reported.holds(&ran.name, &ran.mark),
+    })
+  }
+
+  fn drive(&self, names: &[String], reported: &Reported) -> anyhow::Result<Vec<Ran>> {
+    let real = Real(Some(String::from(self.session)));
+    let mut all = Vec::new();
+    for name in names {
+      let Some(ran) = owners::unclaimed(drive(&real, name, Mode::Driving))? else { continue };
+      let wakes = self.wakes(&ran, reported);
+      all.push(ran);
+      if wakes {
+        break;
+      }
+    }
+    Ok(all)
+  }
+
+  fn remember(&mut self, all: &[Ran]) {
+    self.answered = all.iter().map(|ran| (ran.name.clone(), ran.answers)).collect();
+    self.asked = all.iter().filter(|ran| ran.stop.asks().is_some()).map(|ran| ran.name.clone()).collect();
+  }
+
+  fn woken<'r>(&self, all: &'r [Ran], reported: &Reported) -> Option<Vec<&'r Ran>> {
+    if let Some(ran) = all.iter().find(|ran| self.wakes(ran, reported)) {
+      return Some(vec![ran]);
+    }
+    if !self.presses.acted() {
+      return None;
+    }
+    let pressed = self.presses.saga();
+    let about: Vec<&Ran> = all.iter().filter(|ran| pressed.is_none_or(|saga| saga == ran.name)).collect();
+    let still = |ran: &Ran| self.answered.get(&ran.name) == Some(&ran.answers);
+    about.iter().all(|ran| pressed.is_none() || ran.stop.asks().is_none() || still(ran)).then_some(about)
+  }
+
+  fn tell(&mut self, woken: &[&Ran]) {
+    let press = self.presses.take();
+    let heading = woken.iter().find_map(|ran| ran.heading.clone());
+    if let Some(line) = heading.or(press.map(Message::Woke)) {
+      message::print(&line);
+    }
+    for (index, ran) in woken.iter().enumerate() {
+      if index > 0 {
+        println!();
+      }
+      print::print_block(ran.block.clone());
+    }
+  }
 }
 
 pub(crate) fn go_session(session: &str) -> Outcome {
@@ -290,68 +310,57 @@ pub(crate) fn go_session(session: &str) -> Outcome {
   let stream = EventLog::in_folder(&folder);
   let cursor_path = folder.join("waits").join(format!("{}.cursor", session));
   let reported_path = folder.join("waits").join(format!("{}.reported", session));
-  let mut cursor = match fs::read_to_string(&cursor_path) {
-    Ok(text) => text.trim().parse::<u64>().map_err(|_| format!("{} holds no byte offset", cursor_path.display())).map_err(anyhow::Error::msg)?,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-      let end = stream.end();
-      save_cursor(&cursor_path, end);
-      end
-    }
-    Err(error) => return Err(anyhow::anyhow!("cannot read {}: {}", cursor_path.display(), error)),
-  };
+  let cursor = first_cursor(&cursor_path, &stream)?;
   let deadline = Instant::now() + WAIT_TIMEOUT;
-  let mut presses = session::Presses::default();
-  let mut first = true;
+  let mut waiting = Waiting {
+    session,
+    stream,
+    cursor_path,
+    cursor,
+    presses: session::Presses::default(),
+    answered: HashMap::new(),
+    asked: Vec::new(),
+  };
   loop {
     if !owned.still_ours() {
       return Ok(0);
     }
-    for record in stream.read_from(&mut cursor) {
-      match record {
-        Ok(press) => presses.read_if(press, |saga| owners::drives(saga, session)),
-        Err(line) => warn::warn(format!("skipped a press stream line without seven fields: {}", line)),
-      }
-    }
-    save_cursor(&cursor_path, cursor);
+    waiting.read_presses();
     let names = claim_unowned(session)?;
-    let mut blocks = Vec::new();
-    for name in &names {
-      let Some(ran) = drive_owned(name, session)? else { continue };
-      let agent = ran.1.agent();
-      blocks.push((name.clone(), ran));
-      if agent {
-        break;
-      }
-    }
-    let deciding = store::lock()?;
-    presses.forget_unless(|saga| owners::drives(saga, session));
-    blocks.retain(|(name, _)| owners::drives(name, session));
-    let woke = blocks.iter().any(|(_, ran)| session::woke(&ran.0, &ran.1));
-    let ran: Vec<(&[String], &Stop)> = blocks.iter().map(|(_, ran)| (ran.0.as_slice(), &ran.1)).collect();
-    if session::exits_at_first_look(first, &presses, names.len(), !store::started()?.is_empty(), &ran) {
-      return Ok(0);
-    }
-    first = false;
-    let marks: Vec<String> = blocks.iter().map(|(_, ran)| format!("{} {}", ran.3.run, ran.3.seq)).collect();
-    let fingerprint = session::fingerprint(blocks.iter().zip(&marks).map(|((name, ran), mark)| (name.as_str(), mark.as_str(), ran.0.as_slice(), &ran.1)));
-    let last = fs::read_to_string(&reported_path).ok();
-    if session::wakes(woke, &presses) && !session::already_reported(presses.acted(), last.as_deref(), &fingerprint) {
-      save_reported(&reported_path, &fingerprint);
-      if let Some(press) = presses.take() {
-        message::print(&Message::Woke(press));
-      }
-      for (index, (name, ran)) in blocks.iter().enumerate() {
-        print!("{}", if index > 0 { "\n" } else { "" });
-        report(name, ran)?;
-      }
+    let mut reported = Reported::parse(&fs::read_to_string(&reported_path).unwrap_or_default());
+    let mut all = waiting.drive(&names, &reported)?;
+    waiting.expect_press(&names, &all);
+    waiting.presses.forget_unless(|saga| owners::drives(saga, session));
+    all.retain(|ran| owners::drives(&ran.name, session));
+    if let Some(woken) = waiting.woken(&all, &reported) {
+      reported.keep(&names);
+      woken.iter().for_each(|ran| reported.note(&ran.name, &ran.mark));
+      save_reported(&reported_path, &reported.text());
+      waiting.tell(&woken);
       return Ok(2);
     }
-    drop(deciding);
+    if !all.iter().any(|ran| ran.stop.asks().is_some()) {
+      return Ok(0);
+    }
+    waiting.remember(&all);
+    question::file_all_locked();
     let Some(left) = deadline.checked_duration_since(Instant::now()) else { return Ok(0) };
     message::print(&Message::Sleeping);
     use std::io::Write;
     let _ = std::io::stdout().flush();
     watch.next_change(left);
+  }
+}
+
+fn first_cursor(path: &Path, stream: &EventLog<Press>) -> anyhow::Result<u64> {
+  match fs::read_to_string(path) {
+    Ok(text) => text.trim().parse::<u64>().map_err(|_| anyhow::anyhow!("{} holds no byte offset", path.display())),
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+      let end = stream.end();
+      save_cursor(path, end);
+      Ok(end)
+    }
+    Err(error) => Err(anyhow::anyhow!("cannot read {}: {}", path.display(), error)),
   }
 }
 

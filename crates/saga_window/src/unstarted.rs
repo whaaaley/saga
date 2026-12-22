@@ -1,5 +1,5 @@
 use crate::parse::{ChapterLine, Run, Status, Step, StepLabel, View};
-use crate::tabs::{SagaTab, SagaTabs};
+use crate::tabs::{Lifecycle, SagaTab, SagaTabs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -189,8 +189,7 @@ pub(crate) fn read(project: &Path, argument: &str, global: Option<&Path>, printe
   let view = View::Saga {
     status: Arc::new(Status { chapters, ..parsed }),
     current: None,
-    complete: false,
-    held: false,
+    state: Lifecycle::Running,
   };
   Read { view, raw, header, note, files, folders }
 }
@@ -403,13 +402,13 @@ mod tests {
       marks: exited(0, "export 1 file_exists\nexport 2 agent_review\n", ""),
     };
     let read = read(Path::new("/w/demo"), "export", Some(Path::new("/home/u/.config/saga")), printed);
-    let View::Saga { status, current, complete, held } = &read.view else { panic!("{:?}", read.view) };
+    let View::Saga { status, current, state } = &read.view else { panic!("{:?}", read.view) };
 
     assert_eq!(
       (read.header.as_str(), read.note.as_str()),
       ("PREVIEW / 3 STEPS / 2 WEAK CHECKS / NOTHING STARTED", "preview: nothing is started; edit .saga/sagas/export.toml and this tab rereads")
     );
-    assert_eq!((current.is_none(), *complete, *held), (true, false, false));
+    assert_eq!((current.is_none(), *state), (true, Lifecycle::Running));
     assert_eq!(status.chapters.iter().map(|line| line.mark).collect::<Vec<_>>(), vec![Some(crate::parse::Mark::File), Some(crate::parse::Mark::Review), None]);
     assert_eq!(status.chapters[0].steps.len(), 1);
     assert_eq!((read.files, read.folders), (vec![PathBuf::from("/w/demo/.saga/sagas/export.toml"), PathBuf::from("/home/u/.config/saga/config.toml")], vec![]));

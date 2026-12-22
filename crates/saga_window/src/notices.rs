@@ -58,7 +58,7 @@ pub(crate) fn notice(before: &Notices, event: &Event) -> (Notices, Noticed) {
 pub(crate) struct Seen {
   pub(crate) lifecycle: Lifecycle,
   pub(crate) passed: usize,
-  pub(crate) held: usize,
+  pub(crate) waiting: Option<usize>,
   pub(crate) chapters: usize,
   pub(crate) last_done: String,
 }
@@ -124,15 +124,15 @@ pub(crate) fn event_ding(event: &str) -> Option<Ding> {
     return Some(Ding::Saga);
   }
   let step = event.strip_prefix("Step ").and_then(|rest| rest.split_once(' ')).map(|(_, rest)| rest);
-  if step.is_some_and(|rest| rest.starts_with("held: ")) {
-    return Some(Ding::Held);
+  if step.is_some_and(|rest| rest.starts_with("waits for the user: ")) {
+    return Some(Ding::Waiting);
   }
   let finished = event.starts_with("Chapter ") || event.starts_with("Milestone ");
   if finished && event.contains(" passed: ") {
     return Some(Ding::Chapter);
   }
   let stepped = step.is_some_and(|rest| rest.starts_with("passed: "));
-  if stepped || event.starts_with("Review rejected on step ") || event.starts_with("Findings cleared on step ") {
+  if stepped || event.starts_with("Review rejected on step ") || event.starts_with("Findings answered on step ") {
     return Some(Ding::Step);
   }
   None
@@ -194,8 +194,8 @@ pub(crate) fn rings(notices: &Notices, tab: &SagaTab) -> bool {
   notices.bells.iter().any(|key| key.tab == *tab)
 }
 
-pub(crate) fn held_count(status: &Status) -> usize {
-  status.chapters.iter().filter(|chapter| chapter.label == Label::Held).count()
+pub(crate) fn waiting_step(status: &Status) -> Option<usize> {
+  status.chapters.iter().find(|chapter| chapter.label == Label::Waiting).map(|chapter| chapter.number)
 }
 
 pub(crate) type Polled = (PathBuf, Result<Vec<(Listed, View, SignOffs)>, View>);
@@ -207,14 +207,10 @@ pub(crate) fn notice_polls(results: &[Polled]) -> Vec<ProjectPoll> {
       saga: saga.name.clone(),
     };
     let read = match view {
-      View::Saga { status, complete, held, .. } => Some(Seen {
-        lifecycle: match (complete, held) {
-          (true, _) => Lifecycle::Complete,
-          (false, true) => Lifecycle::Held,
-          (false, false) => Lifecycle::InProgress,
-        },
+      View::Saga { status, state, .. } => Some(Seen {
+        lifecycle: *state,
         passed: parse::passed_count(status),
-        held: held_count(status),
+        waiting: waiting_step(status),
         chapters: parse::chapters_done(status),
         last_done: parse::last_done(status),
       }),
@@ -249,7 +245,7 @@ pub(crate) fn activity_toasts(before: &Notices, polls: &[ProjectPoll], shown: Op
       if now.chapters > was.chapters {
         toasts.push(toast(ToastKind::ChapterDone, "Chapter done", format!("{}: chapter {}", named, now.last_done)));
       }
-      if now.held > was.held {
+      if now.waiting.is_some() && now.waiting != was.waiting {
         toasts.push(toast(ToastKind::Waiting, "Step waiting for you", named));
       }
     }
@@ -260,7 +256,6 @@ pub(crate) fn activity_toasts(before: &Notices, polls: &[ProjectPoll], shown: Op
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::parse;
   use crate::tabs::Lifecycle;
   use crate::toasts::ToastKind;
 
@@ -281,11 +276,11 @@ mod tests {
     }
   }
 
-  fn seen(lifecycle: Lifecycle, held: usize, chapters: usize, last_done: &str) -> Seen {
+  fn seen(lifecycle: Lifecycle, waiting: usize, chapters: usize, last_done: &str) -> Seen {
     Seen {
       lifecycle,
       passed: 0,
-      held,
+      waiting: (waiting > 0).then_some(waiting),
       chapters,
       last_done: String::from(last_done),
     }
@@ -308,7 +303,7 @@ mod tests {
   #[test]
   fn a_saga_completing_on_another_tab_raises_its_toast_its_sound_and_its_bell_together() {
     let mut before = Notices::default();
-    before.seen.insert(key(), seen(Lifecycle::InProgress, 0, 1, ""));
+    before.seen.insert(key(), seen(Lifecycle::Running, 0, 1, ""));
     before.cursors.insert(key(), 1);
     let polls = vec![(PathBuf::from("/work/a"), Some(vec![(key(), Some(seen(Lifecycle::Complete, 0, 1, "")))]))];
     let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), Some(vec![(2, String::from("Saga complete"))]))]))];
@@ -432,12 +427,11 @@ mod tests {
   }
 
   #[test]
-  fn a_hold_or_rejection_is_no_step_passed_event() {
-    assert_eq!(passed_step("Step 4 held: Write the tests"), None);
+  fn a_question_or_rejection_is_no_step_passed_event() {
+    assert_eq!(passed_step("Step 4 waits for the user: sign-off"), None);
     assert_eq!(passed_step("Review rejected on step 4: 1. finding"), None);
   }
   use crate::fixtures;
-  use crate::fixtures::HOLDING_STATUS;
 
   #[test]
   fn a_run_first_seen_complete_plays_nothing_and_shows_no_bell() {
@@ -447,7 +441,7 @@ mod tests {
 
   #[test]
   fn a_run_completing_on_its_shown_tab_dings_without_a_bell() {
-    let known = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::InProgress, 0, 0))]), None);
+    let known = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Running, 0, 0))]), None);
 
     let found = noticed(&known, &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Complete, 0, 0))]), Some(&fixtures::pressed_tab()));
     assert!(!rings(&found, &fixtures::pressed_tab()));
@@ -479,7 +473,7 @@ mod tests {
   }
 
   #[test]
-  fn an_events_read_of_a_run_in_progress_or_held_gives_its_events() {
+  fn an_events_read_of_a_run_in_progress_or_waiting_gives_its_events() {
     let read = |code: i32| {
       events_read(Run::Exited {
         code,
@@ -500,15 +494,15 @@ mod tests {
   fn each_event_kind_makes_its_sound() {
     let kinds = [
       "Saga complete",
-      "Step 3 held: Sign it",
+      "Step 3 waits for the user: sign-off",
       "Chapter 2 passed: Build",
       "Step 3 passed: Write",
       "Review rejected on step 3: 1. one",
-      "Findings cleared on step 3",
+      "Findings answered on step 3",
       "Saga restarted: plan",
     ];
     let dings: Vec<Option<Ding>> = kinds.iter().map(|event| event_ding(event)).collect();
-    assert_eq!(dings, vec![Some(Ding::Saga), Some(Ding::Held), Some(Ding::Chapter), Some(Ding::Step), Some(Ding::Step), Some(Ding::Step), None]);
+    assert_eq!(dings, vec![Some(Ding::Saga), Some(Ding::Waiting), Some(Ding::Chapter), Some(Ding::Step), Some(Ding::Step), Some(Ding::Step), None]);
   }
 
   #[test]
@@ -522,9 +516,13 @@ mod tests {
   fn a_known_run_plays_the_strongest_of_its_new_events_and_moves_its_cursor() {
     let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
 
-    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Step 2 passed: Test"), (3, "Step 3 held: Sign")]))]), &HashSet::new());
+    let (found, ding) = listened(
+      &known,
+      &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Step 2 passed: Test"), (3, "Step 3 waits for the user: sign-off")]))]),
+      &HashSet::new(),
+    );
 
-    assert_eq!((found.cursors.get(&fixtures::plan_run(7)).copied(), ding), (Some(3), Some(Ding::Held)));
+    assert_eq!((found.cursors.get(&fixtures::plan_run(7)).copied(), ding), (Some(3), Some(Ding::Waiting)));
   }
 
   #[test]
@@ -618,7 +616,7 @@ mod tests {
 
   #[test]
   fn a_failed_list_keeps_what_its_project_s_runs_remembered() {
-    let known = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Held, 0, 2))]), None);
+    let known = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::User, 0, 2))]), None);
 
     let found = noticed(&known, &[(PathBuf::from("/a"), None)], None);
 
@@ -627,7 +625,7 @@ mod tests {
 
   #[test]
   fn a_failed_read_keeps_what_its_run_remembered() {
-    let known = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Held, 0, 2))]), None);
+    let known = noticed(&Notices::default(), &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::User, 0, 2))]), None);
 
     let found = noticed(&known, &fixtures::listing_of(vec![(fixtures::plan_run(7), None)]), None);
 
@@ -637,7 +635,7 @@ mod tests {
   #[test]
   fn showing_one_tab_leaves_another_tab_s_bell() {
     let other = RunKey { tab: fixtures::tab("/a", "other"), run: 3 };
-    let both = fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::InProgress, 0, 0)), (other.clone(), fixtures::seen(Lifecycle::InProgress, 0, 0))]);
+    let both = fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Running, 0, 0)), (other.clone(), fixtures::seen(Lifecycle::Running, 0, 0))]);
     let known = noticed(&Notices::default(), &both, None);
     let ringing = noticed(
       &known,
@@ -651,15 +649,10 @@ mod tests {
   }
 
   #[test]
-  fn held_chapters_are_counted_from_status() {
-    assert_eq!(held_count(&parse::parse_status(HOLDING_STATUS)), 2);
-  }
-
-  #[test]
   fn a_step_newly_waiting_for_the_user_raises_a_waiting_toast() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
+    let was = before("demo", 1, seen(Lifecycle::Running, 0, 0, ""));
 
-    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::Held, 1, 0, "")), None);
+    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::User, 1, 0, "")), None);
 
     assert_eq!(kinds(&toasts), vec![ToastKind::Waiting]);
     assert_eq!(toasts[0].title, "Step waiting for you");
@@ -668,9 +661,9 @@ mod tests {
 
   #[test]
   fn several_chapters_done_between_polls_raise_one_toast_naming_the_last() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 1, "1 plan"));
+    let was = before("demo", 1, seen(Lifecycle::Running, 0, 1, "1 plan"));
 
-    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::InProgress, 0, 3, "3 build")), None);
+    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::Running, 0, 3, "3 build")), None);
 
     assert_eq!(kinds(&toasts), vec![ToastKind::ChapterDone]);
     assert_eq!(toasts[0].title, "Chapter done");
@@ -679,16 +672,16 @@ mod tests {
 
   #[test]
   fn a_chapter_done_toast_names_the_project_and_a_saga_named_otherwise() {
-    let was = before("plan", 1, seen(Lifecycle::InProgress, 0, 1, "1 plan"));
+    let was = before("plan", 1, seen(Lifecycle::Running, 0, 1, "1 plan"));
 
-    let toasts = activity_toasts(&was, &poll("plan", 1, seen(Lifecycle::InProgress, 0, 3, "3 build")), None);
+    let toasts = activity_toasts(&was, &poll("plan", 1, seen(Lifecycle::Running, 0, 3, "3 build")), None);
 
     assert_eq!(toasts[0].body, "demo: plan: chapter 3 build");
   }
 
   #[test]
   fn a_saga_completing_raises_saga_complete_alone() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 2, "2 build"));
+    let was = before("demo", 1, seen(Lifecycle::Running, 0, 2, "2 build"));
 
     let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::Complete, 0, 3, "3 commit")), None);
 
@@ -698,32 +691,32 @@ mod tests {
 
   #[test]
   fn the_first_poll_of_a_run_raises_nothing() {
-    let toasts = activity_toasts(&Notices::default(), &poll("demo", 1, seen(Lifecycle::Held, 1, 2, "2 build")), None);
+    let toasts = activity_toasts(&Notices::default(), &poll("demo", 1, seen(Lifecycle::User, 1, 2, "2 build")), None);
 
     assert!(toasts.is_empty(), "{:?}", toasts);
   }
 
   #[test]
   fn a_new_run_under_the_same_name_raises_nothing_on_its_first_poll() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
+    let was = before("demo", 1, seen(Lifecycle::Running, 0, 0, ""));
 
-    let toasts = activity_toasts(&was, &poll("demo", 2, seen(Lifecycle::Held, 1, 0, "")), None);
+    let toasts = activity_toasts(&was, &poll("demo", 2, seen(Lifecycle::User, 1, 0, "")), None);
 
     assert!(toasts.is_empty(), "{:?}", toasts);
   }
 
   #[test]
   fn the_shown_tab_raises_no_activity_toast() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
+    let was = before("demo", 1, seen(Lifecycle::Running, 0, 0, ""));
 
-    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::Held, 1, 0, "")), Some(&tab("demo")));
+    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::User, 1, 0, "")), Some(&tab("demo")));
 
     assert!(toasts.is_empty(), "{:?}", toasts);
   }
 
   #[test]
   fn a_failed_poll_raises_nothing() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
+    let was = before("demo", 1, seen(Lifecycle::Running, 0, 0, ""));
     let failed = vec![(PathBuf::from("/work/demo"), None)];
 
     let toasts = activity_toasts(&was, &failed, None);
@@ -733,9 +726,9 @@ mod tests {
 
   #[test]
   fn a_step_passing_raises_no_toast() {
-    let mut now = seen(Lifecycle::InProgress, 0, 0, "");
+    let mut now = seen(Lifecycle::Running, 0, 0, "");
     now.passed = 1;
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
+    let was = before("demo", 1, seen(Lifecycle::Running, 0, 0, ""));
 
     let toasts = activity_toasts(&was, &poll("demo", 1, now), None);
 
@@ -743,20 +736,20 @@ mod tests {
   }
 
   #[test]
-  fn a_held_step_raises_a_waiting_toast_while_other_work_keeps_the_saga_in_progress() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
+  fn a_second_step_waiting_in_place_of_the_first_raises_its_own_toast() {
+    let was = before("demo", 1, seen(Lifecycle::User, 1, 0, ""));
 
-    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::InProgress, 1, 0, "")), None);
+    let toasts = activity_toasts(&was, &poll("demo", 1, seen(Lifecycle::User, 2, 0, "")), None);
 
     assert_eq!(kinds(&toasts), vec![ToastKind::Waiting]);
   }
 
   #[test]
   fn a_change_after_a_failed_poll_is_judged_against_the_last_successful_poll() {
-    let was = before("demo", 1, seen(Lifecycle::InProgress, 0, 0, ""));
+    let was = before("demo", 1, seen(Lifecycle::Running, 0, 0, ""));
     let kept = noticed(&was, &[(PathBuf::from("/work/demo"), None)], None);
 
-    let toasts = activity_toasts(&kept, &poll("demo", 1, seen(Lifecycle::Held, 1, 0, "")), None);
+    let toasts = activity_toasts(&kept, &poll("demo", 1, seen(Lifecycle::User, 1, 0, "")), None);
 
     assert_eq!(kinds(&toasts), vec![ToastKind::Waiting]);
   }

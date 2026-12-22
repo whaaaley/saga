@@ -1,18 +1,15 @@
 use crate::features;
 use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::{outcome, router};
-use crate::output::message::{self, Guide, HeldBlock, Message, StepBlock};
-use crate::output::texts::HAND_OFF;
-use crate::progression::machine;
-use crate::progression::types::{Gate, Lifecycle, State};
+use crate::output::message::{self, Block, Guide, Message};
+use crate::output::texts::{ASKED_HINT, COMPLETE_HINT};
+use crate::progression::machine::{Decision, Stop};
+use crate::progression::types::{Kind, Refused, State};
+use crate::requests::question::{self, Question};
 use crate::state::store;
 use std::fmt::Arguments;
 use std::io;
 use std::io::ErrorKind;
-
-pub(crate) const HELD_NEXT: &str = "tell the user these steps wait on them, then stop";
-
-pub(crate) const COMPLETE_HINT: &str = "the saga is complete; saga list shows every started saga and saga end --reason <text> <name> clears a finished one";
 
 pub(crate) fn write(text: Arguments) {
   use std::io::Write;
@@ -23,86 +20,184 @@ pub(crate) fn write(text: Arguments) {
   }
 }
 
-pub(crate) fn print_saga(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
-  let message = match machine::lifecycle(state) {
-    Lifecycle::InProgress => return print_chapter(saga, state, name),
-    Lifecycle::Waiting => Message::Waiting {
-      saga: saga.name.clone(),
-      guide: waiting_guide(name)?,
-    },
-    Lifecycle::Held => Message::Held(held_block(saga, state, name)?),
-    Lifecycle::Complete => Message::Complete { saga: None, guide: None },
-  };
-  message::print(&message);
-  Ok(())
+pub(crate) struct Shown<'a> {
+  pub(crate) name: &'a str,
+  pub(crate) saga: &'a Saga,
+  pub(crate) state: &'a State,
 }
 
-pub(crate) fn held_block(saga: &Saga, state: &State, name: &str) -> anyhow::Result<HeldBlock> {
-  let held = machine::held_places(saga, state).into_iter().map(|(index, held)| (index + 1, saga.chapter[index].goal.clone(), held.reason.clone())).collect();
-  let waits = machine::waiting(saga, state);
-  let blocked = saga
-    .entries
-    .iter()
-    .enumerate()
-    .filter(|(place, entry)| machine::is_blocked(state, entry, &waits[*place]))
-    .map(|(place, entry)| (entry.first + 1, saga.chapter[entry.first].goal.clone(), machine::needs_suffix(&waits[place])))
-    .collect();
-  Ok(HeldBlock {
-    saga: saga.name.clone(),
-    held,
-    blocked,
-    guide: held_guide(name)?,
-  })
+pub(crate) struct Seen {
+  pub(crate) decision: Decision,
+  pub(crate) question: Option<Question>,
 }
 
-pub(crate) fn print_waiting_guide(name: &str) -> anyhow::Result<()> {
-  message::print(&Message::Hint(waiting_guide(name)?));
-  Ok(())
-}
-
-fn guide(hint: &str, next: Option<String>, name: &str) -> anyhow::Result<Guide> {
-  let named = (store::started()?.len() > 1).then(|| String::from(name));
-  Ok(Guide { hint: String::from(hint), next, named })
-}
-
-fn waiting_guide(name: &str) -> anyhow::Result<Guide> {
-  guide("the user begins it with the window's Begin", Some(String::from("tell the user the saga waits for them to begin it, then stop")), name)
-}
-
-fn held_guide(name: &str) -> anyhow::Result<Guide> {
-  guide("held steps wait on the user's sign-off, given with the window's buttons", Some(String::from(HELD_NEXT)), name)
-}
-
-pub(crate) fn refusal_guide() -> Guide {
-  Guide {
-    hint: String::from("run saga status to see every started saga and its steps"),
-    next: None,
-    named: None,
-  }
-}
-
-pub(crate) fn complete_guide() -> Guide {
-  Guide {
-    hint: String::from(COMPLETE_HINT),
-    next: None,
-    named: None,
-  }
-}
-
-pub(crate) fn print_after(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
-  match machine::lifecycle(state) {
-    Lifecycle::Waiting => print_waiting_guide(name),
-    Lifecycle::InProgress => print_guide(saga, state, name),
-    Lifecycle::Held => print_held_guide(name),
-    Lifecycle::Complete => {
-      message::print(&Message::Hint(complete_guide()));
-      Ok(())
+impl Shown<'_> {
+  pub(crate) fn seen(&self) -> Seen {
+    Seen {
+      decision: question::decision(self.name, self.saga, self.state),
+      question: question::of(self.name, self.saga, self.state),
     }
   }
+
+  fn chapter(&self) -> Option<&Chapter> {
+    self.state.active.as_ref().and_then(|_| self.saga.chapter.get(self.state.at(self.saga)))
+  }
+
+  fn working(&self) -> Option<&Chapter> {
+    let chapter = self.chapter()?;
+    self.state.fixing().map_or(Some(chapter), |index| chapter.steps.get(index))
+  }
+
+  pub(crate) fn place(&self) -> String {
+    let total = self.saga.chapter.len();
+    let step = self.state.active.as_ref().map_or(total, |_| self.state.at(self.saga) + 1);
+    let fixes = self.chapter().map_or(0, |chapter| chapter.steps.len());
+    let fix = self.state.fixing().map_or_else(String::new, |index| format!(", fix {} of {}", index + 1, fixes));
+    let round = if self.state.rejected() > 0 { format!(", round {}", self.state.rejected() + 1) } else { String::new() };
+    format!("step {} of {}{}{}", step, total, fix, round)
+  }
+
+  fn first(&self, decision: &Decision) -> String {
+    let words = match decision {
+      _ if self.state.waiting => String::from("waits for the user to begin it"),
+      Decision::Stop(Stop::Complete) => String::from("complete"),
+      Decision::Stop(Stop::Paused) => format!("paused at {}", self.place()),
+      Decision::Stop(Stop::Asks(_)) => format!("stopped at {}, for the user", self.place()),
+      Decision::Stop(_) => format!("stopped at {}, for the agent", self.place()),
+      Decision::Ready(_) | Decision::InFlight => format!("running {}", self.place()),
+    };
+    format!("{}: {}", self.saga.name, words)
+  }
+
+  fn builds(&self) -> anyhow::Result<bool> {
+    Ok(matches!(self.working().map(|working| &working.check), Some(Check::Build { .. })) && features::enabled(features::BUILDER)?)
+  }
+
+  pub(crate) fn stop_words(&self, seen: &Seen) -> anyhow::Result<Option<String>> {
+    let Decision::Stop(stop) = &seen.decision else { return Ok(None) };
+    Ok(match stop {
+      Stop::Failed(why) => {
+        let gate = if self.builds()? { "build" } else { "check" };
+        Some(format!("{} failed: {}", gate, why.lines().next().unwrap_or_default()))
+      }
+      Stop::Rejected { by_user: true } => Some(String::from("rejected by the user")),
+      Stop::Rejected { by_user: false } => Some(String::from("review rejected")),
+      Stop::Asks(kind) => seen.question.as_ref().map(|question| format!("{}: {}", kind.word(), question.title)),
+      Stop::Paused | Stop::Complete => None,
+    })
+  }
+
+  pub(crate) fn refused(&self, seen: &Seen) -> Option<&Refused> {
+    let refused = self.state.refused.as_ref()?;
+    let stands = match refused.kind {
+      Kind::SignOff | Kind::Escalated | Kind::Capped => seen.decision == Decision::Stop(Stop::Rejected { by_user: true }),
+      Kind::Begin | Kind::Edit => seen.question.as_ref().is_some_and(|question| question.rejected.is_some()),
+      Kind::End | Kind::Restore => true,
+    };
+    stands.then_some(refused)
+  }
+
+  fn hint(&self, decision: &Decision) -> String {
+    let fixing = self.state.fixing().is_some();
+    let gate = self.chapter().map(|chapter| (&chapter.check, chapter.by_user));
+    String::from(match decision {
+      Decision::InFlight => "saga wakes you only when it stops for you",
+      Decision::Ready(_) => "saga go runs every gate it can until one does not pass",
+      Decision::Stop(Stop::Complete) => COMPLETE_HINT,
+      Decision::Stop(Stop::Paused) => return format!("saga go --saga {} takes it up again where it stopped", shell_quoted(self.name)),
+      Decision::Stop(Stop::Asks(_)) => ASKED_HINT,
+      Decision::Stop(_) if fixing => "going runs this fix's check; the review runs again once every fix passes",
+      Decision::Stop(_) => match gate {
+        Some((_, true)) => "going asks the user again",
+        Some((Check::Verdict {}, false)) => "going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix",
+        _ => "saga runs this check again when you go",
+      },
+    })
+  }
+
+  fn next(&self, decision: &Decision) -> Option<String> {
+    let built_in = match decision {
+      Decision::InFlight => "stop",
+      Decision::Ready(_) => "run saga go",
+      Decision::Stop(Stop::Complete) => return None,
+      Decision::Stop(Stop::Paused) => "tell the user the saga is paused, then stop",
+      Decision::Stop(Stop::Asks(Kind::SignOff)) => "show the user the work, then stop",
+      Decision::Stop(Stop::Asks(_)) => "tell the user what waits on them, then stop",
+      Decision::Stop(Stop::Failed(_)) => return Some(self.written(false).unwrap_or_else(|| String::from("fix what failed, then run saga go"))),
+      Decision::Stop(Stop::Rejected { .. }) => return Some(self.written(true).unwrap_or_else(|| String::from("fix each finding, then run saga go"))),
+    };
+    Some(String::from(built_in))
+  }
+
+  fn written(&self, rejected: bool) -> Option<String> {
+    let chapter = self.chapter()?;
+    let own = self.working()?.texts.next.clone();
+    let dirty = chapter.texts.next_dirty.clone();
+    let reviews = matches!(chapter.check, Check::Verdict {}) && !chapter.by_user;
+    match (reviews, self.state.fixing()) {
+      (true, None) => dirty,
+      (true, Some(_)) => own.or(dirty.filter(|_| rejected)),
+      _ => own,
+    }
+  }
+
+  pub(crate) fn block(&self, seen: &Seen) -> anyhow::Result<Block> {
+    let running = self.state.running().as_ref().map(|attempt| {
+      let after = if self.state.paused { " (pauses after it)" } else { "" };
+      format!("{}{}", outcome::gate_word(attempt.gate), after)
+    });
+    let working = self.working();
+    let findings = self.state.findings().iter().enumerate().filter(|(_, finding)| !finding.answered);
+    let complete = seen.decision == Decision::Stop(Stop::Complete);
+    let guide = (!complete).then(|| self.guide(&seen.decision)).transpose()?;
+    Ok(Block {
+      first: self.first(&seen.decision),
+      running,
+      stop: self.stop_words(seen)?,
+      id: seen.question.as_ref().map(|question| question.id.clone()),
+      detail: seen.question.as_ref().map(|question| question.detail.clone()).unwrap_or_default(),
+      rejected: self.refused(seen).filter(|refused| !refused.kind.on_step()).map(|refused| refused.reason.clone()),
+      goal: working.map(|chapter| chapter.goal.clone()),
+      check: working.map(|chapter| router::describe(&chapter.check, chapter.by_user)),
+      findings: findings.map(|(index, finding)| (index + 1, finding.text.clone())).collect(),
+      guide,
+      ..Block::default()
+    })
+  }
+
+  fn guide(&self, decision: &Decision) -> anyhow::Result<Guide> {
+    let named = (store::started()?.len() > 1).then(|| String::from(self.name));
+    Ok(Guide {
+      hint: self.hint(decision),
+      next: self.next(decision),
+      named,
+    })
+  }
+
+  pub(crate) fn left(&self, seen: &Seen, passes: Vec<String>) -> anyhow::Result<Block> {
+    let output = match &seen.decision {
+      Decision::Stop(Stop::Failed(why)) => why.lines().skip(1).map(String::from).collect(),
+      _ => Vec::new(),
+    };
+    let block = self.block(seen)?;
+    let guide = match block.guide {
+      None if !passes.is_empty() => Some(self.guide(&seen.decision)?),
+      guide => guide,
+    };
+    Ok(Block { passes, output, guide, ..block })
+  }
 }
 
-pub(crate) fn print_held_guide(name: &str) -> anyhow::Result<()> {
-  message::print(&Message::Hint(held_guide(name)?));
+pub(crate) fn print_block(block: Block) {
+  message::print(&Message::Block(Box::new(block)));
+}
+
+pub(crate) fn print_answered(name: &str, saga: &Saga, state: &State) -> anyhow::Result<()> {
+  let shown = Shown { name, saga, state };
+  let seen = shown.seen();
+  let block = shown.block(&seen)?;
+  let guide = Some(shown.guide(&seen.decision)?);
+  print_block(Block { guide, ..block });
   Ok(())
 }
 
@@ -120,95 +215,10 @@ pub(crate) fn print_lines(lines: Vec<String>) {
   }
 }
 
-pub(crate) fn print_chapter(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
-  let mut block = step_block(saga, state, name)?;
-  block.guide = None;
-  message::print(&Message::Step(block));
-  print_guide(saga, state, name)
-}
-
-fn working<'a>(saga: &'a Saga, state: &State) -> &'a Chapter {
-  let chapter = &saga.chapter[state.at(saga)];
-  state.fixing().map_or(chapter, |index| &chapter.steps[index])
-}
-
-pub(crate) fn step_block(saga: &Saga, state: &State, name: &str) -> anyhow::Result<StepBlock> {
-  let guide = step_guide(saga, state, name).ok();
-  let chapter = &saga.chapter[state.at(saga)];
-  let working = working(saga, state);
-  let findings = state
-    .findings()
-    .iter()
-    .enumerate()
-    .map(|(index, finding)| {
-      let label = match &finding.declined {
-        Some(reason) => format!("declined: {}", reason),
-        None if finding.resolved => String::from("resolved"),
-        None => String::from("open"),
-      };
-      format!("{}. {} ({})", index + 1, finding.text, label)
-    })
-    .collect();
-  Ok(StepBlock {
-    saga: saga.name.clone(),
-    step: state.at(saga) + 1,
-    total: saga.chapter.len(),
-    fix: state.fixing().map(|index| (index + 1, chapter.steps.len())),
-    running: state.running().as_ref().filter(|attempt| attempt.gate != Gate::Retry).map(|attempt| String::from(outcome::gate_word(attempt.gate))),
-    round: (state.rejected() > 0).then(|| state.rejected() + 1),
-    goal: working.goal.clone(),
-    check: describe_check(&working.check),
-    findings,
-    guide,
-  })
-}
-
-pub(crate) fn print_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Result<()> {
-  message::print(&Message::Hint(step_guide(saga, state, name)?));
-  Ok(())
-}
-
-pub(crate) fn step_guide(saga: &Saga, state: &State, name: &str) -> anyhow::Result<Guide> {
-  let working = working(saga, state);
-  let open = state.findings().iter().any(|finding| !finding.closed());
-  let hint = match (&working.check, state.fixing(), open) {
-    (Check::Verdict {}, None, true) => String::from("each finding is a subtask; fix it, then mark it with saga resolve <k>, and closing the last one starts the next review"),
-    (Check::Verdict {}, _, _) if working.by_user => String::from("this step waits on the user's own sign-off, given with the window's buttons"),
-    (Check::Verdict {}, _, _) => String::from(HAND_OFF),
-    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. } | Check::Build { .. }, _, _) => {
-      format!("saga runs this check itself when you stop, so the step passes only once its check holds: {}", describe_check(&working.check))
-    }
-  };
-  features::enabled(features::BUILDER)?;
-  let running = state.running().as_ref().map(|attempt| attempt.gate);
-  let next = match (&working.check, running) {
-    (Check::Build { .. }, Some(Gate::Build)) => String::from("wait for the builder, saga runs the check once it finishes"),
-    (Check::Build { .. }, Some(Gate::Check)) => String::from("wait for the check, saga passes the step once it holds"),
-    _ if state.failed().is_some() => working.texts.next.clone().unwrap_or_else(|| String::from("fix what failed, then run saga retry")),
-    _ => next_action(working, open && state.fixing().is_none()),
-  };
-  guide(&hint, Some(next), name)
-}
-
-pub(crate) fn next_action(chapter: &Chapter, open: bool) -> String {
-  let texts = &chapter.texts;
-  let (written, built_in) = match (&chapter.check, open) {
-    (Check::Verdict {}, true) => (&texts.next_dirty, "fix each open finding, then run saga resolve <k> for it"),
-    (Check::Verdict {}, false) if chapter.by_user => (&texts.next, "show the user the work, then stop"),
-    (Check::Verdict {}, false) => (&texts.next_review, "stop, and the run hands the work to your reviewer"),
-    (Check::Command { .. } | Check::Exists { .. } | Check::Updated { .. } | Check::Sections { .. } | Check::Build { .. }, _) => (&texts.next, "work toward the goal, then stop"),
-  };
-  written.clone().unwrap_or_else(|| String::from(built_in))
-}
-
 pub(crate) fn shell_quoted(name: &str) -> String {
   let safe = name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '-' || letter == '_' || letter == '.');
   if safe {
     return String::from(name);
   }
   format!("'{}'", name.replace('\'', "'\\''"))
-}
-
-pub(crate) fn describe_check(check: &Check) -> String {
-  router::describe(check)
 }

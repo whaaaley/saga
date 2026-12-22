@@ -2,13 +2,12 @@ use crate::features;
 use crate::format::saga::Saga;
 use crate::gates;
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, REVIEW_TIMEOUT};
-use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::outcome::{Answer, Unlocked};
 use crate::gates::{keys, placeholders};
 use crate::output::message::{self, Message, ReviewBrief};
 use crate::progression::machine;
 use crate::progression::types::{Attempt, Ballot, Gate, Receipt, State};
-use crate::requests::{pin, request};
+use crate::requests::request;
 use crate::state::agents::Log;
 use crate::state::{runners, store};
 use anyhow::Context;
@@ -24,7 +23,7 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   let name = String::from(name);
   let chapter = &saga.chapter[state.at(saga)];
   let number = state.at(saga) + 1;
-  let settled = settled(&state)?;
+  let settled = settled()?;
 
   let (config_path, config_read) = crate::config::load();
   let config_path = config_path.as_path();
@@ -73,23 +72,14 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     runners::record_runner(&name, &runner)?;
   }
   let attempt = Attempt {
-    number: attempt_number,
-    gate: Gate::Review,
-    hash: attempt_hash.clone(),
-    entry: state.entry().clone().unwrap_or_default(),
-    inner: state.inner().unwrap_or_default(),
-    fixing: None,
-    work: pin::step_work(saga, &state.entry().unwrap_or_default(), state.inner().unwrap_or_default()).unwrap_or_default(),
     reviewer: setting.map(ToString::to_string).unwrap_or_default(),
-    started: gates::process::now_millis(),
-    supervisor: gates::process::own_identity()?,
     runner: if listed { None } else { gates::process::identity(launches[0].0.id()) },
-    consumed: None,
     ballots,
-    auto: false,
+    counted: true,
+    ..gates::outcome::attempt(saga, &state, Gate::Review, &id)?
   };
   let run = state.run;
-  let (_, published, held) = gates::attempt::open(&name, saga, state, attempt.clone())?;
+  store::write_state(&name, &machine::started(state, attempt))?;
   drop(guard);
 
   let job = |k: usize| Reviewing {
@@ -126,15 +116,8 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   };
   let receipt = gates::attempt::acknowledged(&name, settled)?;
   drop(guard);
-  if receipt.keyless || !published {
-    return Err(anyhow::Error::msg(NO_KEY_FOLDER));
-  }
   drop(lease);
-  Ok((told_after(&held, receipt.outcome), receipt.passed))
-}
-
-pub(crate) fn told_after(held: &[String], told: String) -> String {
-  held.iter().cloned().chain(std::iter::once(told)).collect::<Vec<_>>().join("\n")
+  Ok((receipt.outcome, receipt.passed))
 }
 
 struct Reviewing<'a> {
@@ -312,14 +295,14 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
 fn present_answer(id: &str, answer: Answer) -> anyhow::Result<Option<Ended>> {
   let guard = store::lock()?;
   Ok(match keys::unlock_key(&guard, id, answer) {
-    Ok(Unlocked::Applied { receipt, .. }) => Some(Ended::Settled(receipt)),
+    Ok(Unlocked::Applied(receipt)) => Some(Ended::Settled(receipt)),
     Ok(Unlocked::Recorded) => Some(Ended::Voted),
     _ => None,
   })
 }
 
 fn vote_of(state: &State, hash: &str, k: usize) -> Option<String> {
-  let attempt = machine::all_attempts(state).into_iter().find(|attempt| attempt.hash == hash)?;
+  let attempt = state.running().as_ref().filter(|attempt| attempt.hash == hash)?;
   attempt.ballots.get(k)?.answer.clone()
 }
 
@@ -331,7 +314,7 @@ fn settle_ballots(guard: &fs::File, name: &str, run: u64, number: usize, hash: &
   if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == number) {
     return Ok(found.clone());
   }
-  let Some(attempt) = machine::all_attempts(&now).into_iter().find(|attempt| attempt.hash == hash) else {
+  let Some(attempt) = now.running().as_ref().filter(|attempt| attempt.hash == hash) else {
     return Err(anyhow::Error::msg("the result was lost to a restart"));
   };
   let answers: Vec<Answer> = attempt.ballots.iter().map(|ballot| ballot.answer.as_deref().map_or_else(|| Answer::Escalate(String::from(NO_ANSWER)), decode_answer)).collect();
@@ -365,7 +348,6 @@ pub(crate) fn encode_answer(answer: &Answer) -> String {
     Answer::Approve => String::from("approve"),
     Answer::Reject(text) => format!("reject\n{}", text),
     Answer::Escalate(reason) => format!("escalate\n{}", reason),
-    Answer::SendBack => String::from("send-back"),
   }
 }
 
@@ -607,24 +589,12 @@ pub(crate) fn round_cap() -> anyhow::Result<usize> {
 
 const DECISIONS: &str = ".saga/decisions.md";
 
-fn settled(state: &State) -> anyhow::Result<Vec<String>> {
+fn settled() -> anyhow::Result<Vec<String>> {
   let mut lines = Vec::new();
   if Path::new(DECISIONS).exists() {
     let decisions = fs::read_to_string(DECISIONS).with_context(|| format!("cannot read {}", DECISIONS))?;
     lines.push(String::from("Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:"));
     lines.extend(decisions.lines().map(String::from));
-  }
-  let entry = state.entry().clone().unwrap_or_default();
-  let inner = state.inner().unwrap_or_default();
-  let rounds = state.kept.iter().filter(|kept| kept.id == entry && kept.inner == inner).map(|kept| &kept.findings);
-  let declined: Vec<String> = rounds
-    .chain(std::iter::once(state.findings()))
-    .flat_map(|findings| findings.iter().enumerate())
-    .filter_map(|(index, finding)| finding.declined.as_ref().map(|reason| format!("{}. {} (declined: {})", index + 1, finding.text, reason)))
-    .collect();
-  if !declined.is_empty() {
-    lines.push(String::from("Findings the working agent declined with its reason, which you weigh, raising one again when its reason does not hold:"));
-    lines.extend(declined);
   }
   Ok(lines)
 }
@@ -910,7 +880,6 @@ mod tests {
       Answer::Approve => String::from("approve"),
       Answer::Reject(text) => format!("reject {}", text),
       Answer::Escalate(text) => format!("escalate {}", text),
-      Answer::SendBack => String::from("send-back"),
     }
   }
 

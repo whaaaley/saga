@@ -1,8 +1,8 @@
 use crate::format::saga::Saga;
 use crate::gates::outcome::Answer;
-use crate::progression::machine::{Event, Progression};
-use crate::progression::types::Lifecycle;
-use crate::progression::types::State;
+use crate::progression::machine::{self, Applied, Decision, Event, Progression, Ready, Stop};
+use crate::progression::types::{Attempt, Gate, Identity, Kind, State, Stopped};
+use crate::requests::pin;
 
 const SAGA: &str = r#"
 name = "Machine"
@@ -53,294 +53,299 @@ fn saga() -> Saga {
   saga_of("machine.toml", SAGA)
 }
 
+fn fixed() -> Saga {
+  let fix = |goal: &str| format!("[[step]]\ngoal = \"{goal}\"\ncheck = {{ gate = \"command_succeed\", run = \"true\" }}\n");
+  let fixes = written("fixes.toml", &format!("version = 1\nname = \"Fixes\"\n\n{}\n{}", fix("Prove it"), fix("Fix it")));
+  let text = SAGA.replace("{ gate = \"agent_review\" }", &format!("{{ gate = \"agent_review\" }}\non_dirty = \"{}\"", fixes.0.display()));
+  saga_of("fixed.toml", &text)
+}
+
+fn apply(saga: &Saga, state: State, event: Event) -> Applied {
+  Progression::new(saga, state).apply(event).unwrap()
+}
+
 fn begun(saga: &Saga) -> State {
-  let waiting = State { waiting: true, run: 7, ..State::default() };
-  Progression::new(saga, waiting).apply(Event::Begin).unwrap().state
+  let waiting = State {
+    waiting: true,
+    run: 7,
+    hash: pin::saga_hash(saga),
+    ..State::default()
+  };
+  apply(saga, waiting, Event::Begin).state
+}
+
+fn working(state: State, counted: bool) -> State {
+  let (entry, inner) = (state.entry().unwrap(), state.inner().unwrap());
+  let attempt = Attempt {
+    number: 1,
+    gate: Gate::Check,
+    hash: String::new(),
+    entry,
+    inner,
+    fixing: state.fixing(),
+    work: String::new(),
+    reviewer: String::new(),
+    started: 0,
+    supervisor: Identity { pid: 1, start: 1, boot: String::new() },
+    runner: None,
+    ballots: Vec::new(),
+    counted,
+  };
+  machine::started(state, attempt)
+}
+
+fn check(saga: &Saga, state: State, counted: bool, answer: Answer, cap: usize) -> Applied {
+  let applied = apply(saga, working(state, counted), Event::Checked { answer, cap });
+  Applied {
+    state: machine::without_attempt(applied.state, ""),
+    ..applied
+  }
+}
+
+fn fail(why: &str) -> Answer {
+  Answer::Reject(String::from(why))
+}
+
+fn review(saga: &Saga, state: State, answer: Answer, cap: usize) -> Applied {
+  apply(saga, state, Event::Reviewed { answer, cap })
+}
+
+fn reviewing(saga: &Saga) -> State {
+  check(saga, begun(saga), false, Answer::Approve, 3).state
+}
+
+fn signing(saga: &Saga) -> State {
+  review(saga, reviewing(saga), Answer::Approve, 3).state
+}
+
+fn reject(saga: &Saga, state: State, kind: Kind) -> Applied {
+  apply(
+    saga,
+    state,
+    Event::Rejected {
+      kind,
+      about: String::from("it"),
+      reason: String::from("not yet"),
+    },
+  )
+}
+
+fn decided(saga: &Saga, state: &State) -> Decision {
+  Progression::new(saga, state.clone()).decide(false)
+}
+
+fn findings(state: &State) -> Vec<(&str, bool)> {
+  state.findings().iter().map(|finding| (finding.text.as_str(), finding.answered)).collect()
 }
 
 #[test]
-fn begin_makes_the_first_step_active() {
+fn begin_makes_the_first_step_ready() {
   let saga = saga();
   let state = begun(&saga);
-  assert!(!state.waiting);
-  assert_eq!(state.entry().as_deref(), Some("a"));
-  assert!(crate::progression::machine::lifecycle(&state) == Lifecycle::InProgress);
+
+  assert_eq!((state.waiting, state.at(&saga)), (false, 0));
+  assert_eq!(decided(&saga, &state), Decision::Ready(Ready::Check));
+}
+
+#[test]
+fn a_rejected_begin_still_waits_to_begin() {
+  let saga = saga();
+  let waiting = State { waiting: true, ..State::default() };
+
+  let state = reject(&saga, waiting, Kind::Begin).state;
+
+  assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Asks(Kind::Begin)));
+  assert_eq!(state.refused.unwrap().reason, "not yet");
 }
 
 #[test]
 fn a_passing_check_moves_to_the_next_step_and_says_so() {
   let saga = saga();
-  let applied = Progression::new(&saga, begun(&saga)).apply(Event::Checked { answer: Answer::Approve, cap: 3 }).unwrap();
+  let applied = check(&saga, begun(&saga), false, Answer::Approve, 3);
+
   assert_eq!(applied.line, "passed step 1");
-  assert_eq!((applied.code, applied.failed), (0, 0));
-  assert_eq!(applied.state.entry().as_deref(), Some("b"));
+  assert_eq!(decided(&saga, &applied.state), Decision::Ready(Ready::Review));
 }
 
 #[test]
-fn a_failing_check_below_the_cap_counts_a_failure() {
+fn a_first_failing_check_stops_for_the_agent_counting_nothing() {
   let saga = saga();
-  let applied = Progression::new(&saga, begun(&saga))
-    .apply(Event::Checked {
-      answer: Answer::Reject(String::from("boom")),
-      cap: 3,
-    })
-    .unwrap();
-  assert_eq!(applied.line, "not yet: boom");
-  assert_eq!(applied.failed, 1);
-  assert_eq!(applied.state.failures(), 1);
+  let applied = check(&saga, begun(&saga), false, fail("boom"), 1);
+
+  assert_eq!(decided(&saga, &applied.state), Decision::Stop(Stop::Failed(String::from("boom"))));
+  assert_eq!(applied.state.failures(), 0);
   assert_eq!(applied.events, ["Check failed on step 1: boom"]);
 }
 
 #[test]
-fn a_failing_check_at_the_cap_holds_the_step_for_a_request() {
+fn a_counted_failure_at_the_cap_asks_the_user() {
   let saga = saga();
-  let applied = Progression::new(&saga, begun(&saga))
-    .apply(Event::Checked {
-      answer: Answer::Reject(String::from("boom")),
-      cap: 1,
-    })
-    .unwrap();
-  assert_eq!(applied.line, "held step 1: boom");
-  assert_eq!(applied.holds_from, 0);
-  assert_eq!(applied.state.held.len(), 1);
-  assert_eq!(applied.state.held[0].failed, 1);
-  assert_eq!(applied.state.held[0].id, "a");
-  assert!(applied.events.contains(&String::from("Step 1 held: Write a")));
+  let once = check(&saga, begun(&saga), true, fail("boom"), 2).state;
+  assert_eq!(decided(&saga, &once), Decision::Stop(Stop::Failed(String::from("boom"))));
+
+  let capped = check(&saga, once, true, fail("boom"), 2);
+
+  assert_eq!(decided(&saga, &capped.state), Decision::Stop(Stop::Asks(Kind::Capped)));
+  assert_eq!(capped.events, ["Check failed on step 1: boom", "Step 1 waits for the user: capped: failed 2 times: boom"]);
 }
 
 #[test]
-fn a_hold_with_no_other_entry_to_open_leaves_the_saga_held() {
-  let saga = saga_of("one.toml", "name = \"One\"\nversion = 1\n\n[[step]]\nid = \"a\"\ngoal = \"Write a\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n");
-  let applied = Progression::new(&saga, begun(&saga))
-    .apply(Event::Checked {
-      answer: Answer::Reject(String::from("boom")),
-      cap: 1,
-    })
-    .unwrap();
-  assert!(crate::progression::machine::lifecycle(&applied.state) == Lifecycle::Held);
-}
-
-fn reviewing(saga: &Saga) -> State {
-  Progression::new(saga, begun(saga)).apply(Event::Checked { answer: Answer::Approve, cap: 3 }).unwrap().state
-}
-
-#[test]
-fn a_rejected_review_opens_its_findings() {
+fn accepting_a_capped_question_runs_the_gate_again_and_passes_nothing() {
   let saga = saga();
-  let applied = Progression::new(&saga, reviewing(&saga))
-    .apply(Event::Reviewed {
-      answer: Answer::Reject(String::from("1. a.rs:1: x\n2. b.rs:2: y")),
-      cap: 3,
-    })
-    .unwrap();
-  assert_eq!(applied.failed, 1);
-  assert_eq!(applied.state.findings().len(), 2);
-  assert_eq!(applied.state.rejected(), 1);
+  let capped = check(&saga, begun(&saga), true, fail("boom"), 1).state;
+
+  let applied = apply(&saga, capped, Event::Accepted(Kind::Capped));
+
+  assert_eq!(applied.line, "step 1 runs again");
+  assert_eq!((applied.state.at(&saga), applied.state.failures(), applied.state.answers), (0, 0, 2));
+  assert_eq!(decided(&saga, &applied.state), Decision::Ready(Ready::Check));
 }
 
 #[test]
-fn an_approved_review_reaching_a_user_step_holds_it_at_once() {
+fn rejecting_a_capped_question_stops_for_the_agent_with_the_reason() {
   let saga = saga();
-  let applied = Progression::new(&saga, reviewing(&saga)).apply(Event::Reviewed { answer: Answer::Approve, cap: 3 }).unwrap();
-  assert_eq!(applied.line, "passed step 2\nheld step 3: by user");
-  assert_eq!(applied.holds_from, 0);
-  assert_eq!(applied.state.held.len(), 1);
-  assert!(applied.events.contains(&String::from("Step 3 held: Sign a off")));
+  let capped = check(&saga, begun(&saga), true, fail("boom"), 1).state;
+
+  let state = reject(&saga, capped, Kind::Capped).state;
+
+  assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Rejected { by_user: true }));
+  assert_eq!(state.failures(), 0);
+  assert_eq!(findings(&state), [("not yet", false)]);
 }
 
 #[test]
-fn an_escalated_review_holds_with_its_reason() {
+fn a_rejected_review_opens_its_findings_and_the_next_round() {
   let saga = saga();
-  let applied = Progression::new(&saga, reviewing(&saga))
-    .apply(Event::Reviewed {
-      answer: Answer::Escalate(String::from("ask")),
-      cap: 3,
-    })
-    .unwrap();
-  assert_eq!(applied.line, "held step 2: ask");
-  assert_eq!(applied.state.held[0].reason, "ask");
-}
+  let state = review(&saga, reviewing(&saga), fail("1. one\n2. two"), 5).state;
 
-fn fixed() -> Saga {
-  let fixes = written(
-    "fixes.toml",
-    "name = \"Fixes\"\nversion = 1\n\n[[step]]\ngoal = \"Reproduce\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n\n[[step]]\ngoal = \"Fix\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n",
-  );
-  let text = format!(
-    "name = \"Fixed\"\nversion = 1\n\n[[step]]\nid = \"r\"\ngoal = \"Review r\"\ncheck = {{ gate = \"agent_review\" }}\non_dirty = {:?}\n",
-    fixes.0.display().to_string()
-  );
-  saga_of("fixed.toml", &text)
-}
-
-fn rejected(saga: &Saga) -> State {
-  Progression::new(saga, begun(saga))
-    .apply(Event::Reviewed {
-      answer: Answer::Reject(String::from("1. a.rs:1: x")),
-      cap: 5,
-    })
-    .unwrap()
-    .state
+  assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Rejected { by_user: false }));
+  assert_eq!(state.rejected(), 1);
+  assert_eq!(findings(&state), [("one", false), ("two", false)]);
 }
 
 #[test]
-fn a_rejected_review_with_fixes_enters_its_first_fix() {
+fn issuing_the_next_review_answers_the_open_findings() {
+  let saga = saga();
+  let rejected = review(&saga, reviewing(&saga), fail("1. one"), 5).state;
+
+  let state = machine::with_issued(rejected, vec![String::from("review")]);
+
+  assert_eq!(findings(&state), [("one", true)]);
+  assert_eq!(state.stopped(), None);
+}
+
+#[test]
+fn a_review_rejected_at_the_cap_asks_the_user_and_starts_no_fix() {
   let saga = fixed();
-  let state = rejected(&saga);
-  assert_eq!(state.fixing(), Some(0));
-  assert_eq!(state.findings().len(), 1);
+  let state = review(&saga, reviewing(&saga), fail("1. one"), 1).state;
+
+  assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Asks(Kind::Capped)));
+  assert_eq!(state.fixing(), None);
+
+  assert_eq!(reject(&saga, state, Kind::Capped).state.fixing(), Some(0));
 }
 
 #[test]
-fn a_passing_fix_moves_to_the_next_fix_then_back_to_review() {
+fn an_escalated_review_asks_the_user_and_passes_on_accept() {
+  let saga = saga();
+  let asked = review(&saga, reviewing(&saga), Answer::Escalate(String::from("which one")), 5).state;
+  assert_eq!(asked.stopped(), Some(&Stopped::Escalated { reason: String::from("which one") }));
+  assert_eq!(decided(&saga, &asked), Decision::Stop(Stop::Asks(Kind::Escalated)));
+
+  let applied = apply(&saga, asked, Event::Accepted(Kind::Escalated));
+
+  assert_eq!(applied.line, "passed step 2");
+}
+
+#[test]
+fn a_passing_fix_moves_to_the_next_fix_then_back_to_the_review() {
   let saga = fixed();
-  let first = Progression::new(&saga, rejected(&saga)).apply(Event::Checked { answer: Answer::Approve, cap: 5 }).unwrap();
-  assert_eq!(first.line, "passed fix 1");
-  assert_eq!(first.state.fixing(), Some(1));
-  let last = Progression::new(&saga, first.state).apply(Event::Checked { answer: Answer::Approve, cap: 5 }).unwrap();
-  assert_eq!(last.line, "passed fix 2");
-  assert_eq!(last.state.fixing(), None);
-  assert_eq!(last.state.entry().as_deref(), Some("r"));
+  let rejected = review(&saga, reviewing(&saga), fail("1. one"), 5).state;
+  assert_eq!(rejected.fixing(), Some(0));
+
+  let first = check(&saga, rejected, true, Answer::Approve, 5);
+  assert_eq!((first.line.as_str(), first.state.fixing()), ("passed fix 1", Some(1)));
+  assert_eq!(findings(&first.state), [("one", false)]);
+
+  let second = check(&saga, first.state, true, Answer::Approve, 5);
+  assert_eq!((second.line.as_str(), second.state.fixing()), ("passed fix 2", None));
+  assert_eq!(decided(&saga, &second.state), Decision::Ready(Ready::Review));
 }
 
 #[test]
-fn a_failing_fix_counts_a_failure_and_stays_on_its_fix() {
+fn a_failing_fix_stays_on_its_fix() {
   let saga = fixed();
-  let applied = Progression::new(&saga, rejected(&saga))
-    .apply(Event::Checked {
-      answer: Answer::Reject(String::from("still")),
-      cap: 5,
-    })
-    .unwrap();
-  assert_eq!(applied.failed, 1);
-  assert_eq!(applied.state.fixing(), Some(0));
-  assert_eq!(applied.state.failures(), 2);
-}
+  let rejected = review(&saga, reviewing(&saga), fail("1. one"), 5).state;
 
-fn held_at(id: &str) -> crate::progression::types::Held {
-  crate::progression::types::Held {
-    id: String::from(id),
-    ..crate::progression::types::Held::default()
-  }
+  let state = check(&saga, rejected, true, fail("boom"), 5).state;
+
+  assert_eq!((state.fixing(), state.failures()), (Some(0), 2));
+  assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Failed(String::from("boom"))));
 }
 
 #[test]
-fn a_press_on_a_held_command_check_retries_on_accept_and_sends_back_on_reject() {
-  use crate::progression::machine::{Press, route_press};
+fn an_approved_review_reaching_a_user_step_asks_at_once() {
   let saga = saga();
-  assert_eq!(route_press(&saga, &held_at("a"), Answer::Approve), Ok(Press::Retry));
-  assert_eq!(route_press(&saga, &held_at("a"), Answer::Reject(String::from("no"))), Ok(Press::SendBack));
-  assert_eq!(route_press(&saga, &held_at("a"), Answer::SendBack), Ok(Press::SendBack));
-}
+  let applied = review(&saga, reviewing(&saga), Answer::Approve, 5);
 
-#[test]
-fn a_press_on_a_held_review_passes_on_accept_keeps_it_on_reject_and_reopens_on_send_back() {
-  use crate::progression::machine::{Press, route_press};
-  let saga = saga();
-  assert_eq!(route_press(&saga, &held_at("b"), Answer::Approve), Ok(Press::Pass));
-  assert_eq!(route_press(&saga, &held_at("b"), Answer::Reject(String::from("no"))), Ok(Press::Reject(String::from("no"))));
-  assert_eq!(route_press(&saga, &held_at("b"), Answer::SendBack), Ok(Press::SendBack));
-}
-
-#[test]
-fn a_press_on_a_held_user_step_passes_or_keeps_it_and_refuses_send_back() {
-  use crate::progression::machine::{Press, route_press};
-  let saga = saga();
-  assert_eq!(route_press(&saga, &held_at("c"), Answer::Approve), Ok(Press::Pass));
-  assert_eq!(route_press(&saga, &held_at("c"), Answer::Reject(String::from("no"))), Ok(Press::Reject(String::from("no"))));
-  assert_eq!(route_press(&saga, &held_at("c"), Answer::SendBack), Err("a held user step takes approve or reject"));
-  assert_eq!(route_press(&saga, &held_at("c"), Answer::Escalate(String::from("x"))), Err("a held step takes approve or reject"));
-}
-
-fn retrying(saga: &Saga) -> State {
-  Progression::new(saga, begun(saga))
-    .apply(Event::Checked {
-      answer: Answer::Reject(String::from("boom")),
-      cap: 1,
-    })
-    .unwrap()
-    .state
-}
-
-#[test]
-fn a_passing_retry_passes_the_held_step() {
-  let saga = saga();
-  let applied = Progression::new(&saga, retrying(&saga))
-    .apply(Event::Retried {
-      entry: String::from("a"),
-      inner: 0,
-      answer: Answer::Approve,
-    })
-    .unwrap();
-  assert_eq!(applied.line, "passed step 1");
-  assert!(applied.state.held.is_empty());
-  assert_eq!(applied.rekey, None);
-}
-
-#[test]
-fn a_failing_retry_keeps_the_hold_with_its_reason_and_asks_for_a_fresh_key() {
-  let saga = saga();
-  let applied = Progression::new(&saga, retrying(&saga))
-    .apply(Event::Retried {
-      entry: String::from("a"),
-      inner: 0,
-      answer: Answer::Reject(String::from("again")),
-    })
-    .unwrap();
-  assert_eq!(applied.line, "not yet: again");
-  assert_eq!((applied.code, applied.failed), (1, 1));
-  assert_eq!(applied.state.held[0].reason, "again");
-  assert_eq!(applied.rekey, Some(0));
-}
-
-#[test]
-fn a_retry_of_a_step_no_longer_held_or_sent_back_is_refused() {
-  let saga = saga();
-  let gone = Progression::new(&saga, retrying(&saga)).apply(Event::Retried {
-    entry: String::from("b"),
-    inner: 0,
-    answer: Answer::Approve,
-  });
-  assert_eq!(gone.err().map(|error| error.to_string()).as_deref(), Some("the held step this retry checks is no longer held"));
-  let sent = Progression::new(&saga, retrying(&saga)).apply(Event::Retried {
-    entry: String::from("a"),
-    inner: 0,
-    answer: Answer::SendBack,
-  });
-  assert_eq!(sent.err().map(|error| error.to_string()).as_deref(), Some("a check gate takes approve or reject"));
-}
-
-#[test]
-fn a_step_counts_as_passed_only_when_the_run_moves_past_it_unheld() {
-  let saga = saga();
-  let start = begun(&saga);
-  let passed = Progression::new(&saga, start.clone()).apply(Event::Checked { answer: Answer::Approve, cap: 3 }).unwrap().state;
-  let failed = Progression::new(&saga, start.clone())
-    .apply(Event::Checked {
-      answer: Answer::Reject(String::from("boom")),
-      cap: 3,
-    })
-    .unwrap()
-    .state;
-  let held = Progression::new(&saga, start.clone())
-    .apply(Event::Checked {
-      answer: Answer::Reject(String::from("boom")),
-      cap: 1,
-    })
-    .unwrap()
-    .state;
-  assert_eq!(crate::progression::machine::passed_by(&saga, &start, &passed), Some(0));
-  assert_eq!(crate::progression::machine::passed_by(&saga, &start, &failed), None);
-  assert_eq!(crate::progression::machine::passed_by(&saga, &start, &held), None);
+  assert_eq!(decided(&saga, &applied.state), Decision::Stop(Stop::Asks(Kind::SignOff)));
+  assert_eq!(applied.events.last().unwrap(), "Step 3 waits for the user: sign-off: Sign a off");
 }
 
 #[test]
 fn an_accepted_sign_off_makes_the_next_check_ready_and_starts_none() {
   let saga = saga();
-  let held = Progression::new(&saga, reviewing(&saga)).apply(Event::Reviewed { answer: Answer::Approve, cap: 3 }).unwrap().state;
-  let pressed = crate::progression::machine::pass_held(&saga, held, 0).0;
+  let applied = apply(&saga, signing(&saga), Event::Accepted(Kind::SignOff));
 
-  assert_eq!(pressed.entry().as_deref(), Some("d"));
-  assert!(pressed.running().is_none());
-  assert!(matches!(Progression::new(&saga, pressed).decide(), crate::progression::machine::Decision::Ready(crate::progression::machine::Ready::Check)));
+  assert_eq!(applied.line, "passed step 3");
+  assert!(applied.state.running().is_none());
+  assert_eq!(decided(&saga, &applied.state), Decision::Ready(Ready::Check));
+}
+
+#[test]
+fn a_rejected_sign_off_stops_for_the_agent_then_asks_again() {
+  let saga = saga();
+  let applied = reject(&saga, signing(&saga), Kind::SignOff);
+  assert_eq!(applied.line, "rejected step 3: not yet");
+  assert_eq!(decided(&saga, &applied.state), Decision::Stop(Stop::Rejected { by_user: true }));
+  assert_eq!(applied.state.rejected(), 1);
+
+  let again = machine::asking_again(&saga, applied.state);
+
+  assert_eq!(decided(&saga, &again), Decision::Stop(Stop::Asks(Kind::SignOff)));
+  assert_eq!(findings(&again), [("not yet", true)]);
+}
+
+#[test]
+fn a_pause_sits_over_the_stop_beneath_it() {
+  let saga = saga();
+  let asking = signing(&saga);
+
+  let paused = machine::paused(asking.clone(), true);
+
+  assert_eq!(decided(&saga, &paused), Decision::Stop(Stop::Paused));
+  assert_eq!(decided(&saga, &machine::paused(paused, false)), decided(&saga, &asking));
+}
+
+#[test]
+fn an_edit_is_asked_ahead_of_the_step_s_question_and_an_end_ahead_of_both() {
+  let saga = saga();
+  let edited = State {
+    hash: String::from("other"),
+    ..signing(&saga)
+  };
+
+  assert_eq!(decided(&saga, &edited), Decision::Stop(Stop::Asks(Kind::Edit)));
+  assert_eq!(Progression::new(&saga, edited).decide(true), Decision::Stop(Stop::Asks(Kind::End)));
+}
+
+#[test]
+fn passing_the_last_step_completes_the_saga() {
+  let saga = saga();
+  let last = apply(&saga, signing(&saga), Event::Accepted(Kind::SignOff)).state;
+
+  let state = check(&saga, last, false, Answer::Approve, 5).state;
+
+  assert!(state.complete());
+  assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Complete));
 }

@@ -1,3 +1,4 @@
+use crate::sign_off::{Answer, answer_command};
 use crate::tabs::SagaTab;
 use crate::{projects, version};
 use saga_format::stream::{EventLog, Press};
@@ -184,29 +185,18 @@ fn requests_in(folder: &Path, tool: &str) -> Vec<Filed> {
     if field("tool") != tool || id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
       continue;
     }
+    let press = Press::new(0, [tool, &id, &field("kind"), &field("title"), "", ""]);
+    let saga = press.saga().unwrap_or_default().to_string();
     found.push(Filed {
       id,
       tool: field("tool"),
       kind: field("kind"),
       title: field("title"),
       detail: field("detail"),
-      saga: field("saga"),
+      saga,
     });
   }
   found
-}
-
-pub(crate) fn saga_request(requests: &[Filed], name: &str, kinds: &[&str]) -> Option<String> {
-  let fits = |filed: &&Filed, kind: &str| filed.tool == "saga" && filed.saga == name && filed.kind == kind;
-  kinds.iter().find_map(|kind| requests.iter().find(|filed| fits(filed, kind)).map(|filed| filed.id.clone()))
-}
-
-pub(crate) fn held_request(requests: &[Filed], name: &str, number: usize) -> Option<String> {
-  let named = format!("{}: step {}. ", name, number);
-  requests
-    .iter()
-    .find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "sign-off" && filed.title.starts_with(&named))
-    .map(|filed| filed.id.clone())
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -242,17 +232,12 @@ pub(crate) fn seen_only(batch: &[Filed], shown: &[String]) -> Vec<Filed> {
   batch.iter().filter(|filed| shown.contains(&filed.id)).cloned().collect()
 }
 
-pub(crate) fn decide_command(filed: &Filed, accept: bool) -> Vec<String> {
-  let answer = if accept { "accept" } else { "reject" };
-  vec![String::from("decide"), filed.id.clone(), String::from(answer)]
-}
-
 pub(crate) fn run_batch<T>(batch: &[T], mut press: impl FnMut(&T) -> bool) -> usize {
   batch.iter().take_while(|item| press(item)).count()
 }
 
-pub(crate) fn batch_presses(home: &Path, project: &Path, batch: &[Filed], accept: bool) -> Option<Vec<(Filed, Vec<String>)>> {
-  batch.iter().map(|filed| Some((filed.clone(), with_key_under(home, project, &filed.tool, decide_command(filed, accept))?))).collect()
+pub(crate) fn batch_presses(batch: &[Filed], answer: &Answer) -> Vec<(Filed, Vec<String>)> {
+  batch.iter().map(|filed| (filed.clone(), answer_command(&filed.id, answer))).collect()
 }
 
 pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) -> Vec<StripRow> {
@@ -299,11 +284,6 @@ fn started(project: &Path, saga: &str) -> bool {
   project.join(".saga/state").join(format!("{}.toml", saga)).exists()
 }
 
-pub(crate) fn request_folder(home: &Path, project: &Path, tool: &str) -> PathBuf {
-  let relative = project.strip_prefix("/").unwrap_or(project);
-  home.join("saga/unlock").join(relative).join(tool)
-}
-
 pub(crate) fn press_line(millis: u128, fields: [&str; 6]) -> Press {
   Press::new(millis, fields)
 }
@@ -326,9 +306,9 @@ pub(crate) fn append_press(home: &Path, project: &Path, press: &Press) -> std::i
   EventLog::in_folder(&home.join("saga").join(project.strip_prefix("/").unwrap_or(project))).append(press)
 }
 
-pub(crate) fn pressed_request(project: &Path, command: &[String]) -> Option<Filed> {
-  let id = command.get(1)?;
-  project_requests(project).into_iter().find(|filed| filed.id == *id)
+pub(crate) fn pressed_request(requests: Vec<Filed>, command: &[String]) -> Option<Filed> {
+  let (id, _) = pressed(command)?;
+  requests.into_iter().find(|filed| filed.id == id)
 }
 
 pub(crate) fn record_press(project: &Path, filed: Option<&Filed>, command: &[String], run: &crate::parse::Run) {
@@ -353,7 +333,7 @@ pub(crate) fn auto_presses(always: &std::collections::HashSet<String>, requests:
 
 pub(crate) fn pressed(command: &[String]) -> Option<(&str, &str)> {
   match command {
-    [verb, id, answer, ..] if verb == "decide" => Some((id, answer)),
+    [answer, flag, id, ..] if flag == "--id" => Some((id, answer)),
     _ => None,
   }
 }
@@ -364,22 +344,6 @@ pub(crate) fn record_dismissal(project: &Path, filed: &Filed) {
   if let Err(error) = append_press(&home, project, &dismissal_line(millis, filed)) {
     eprintln!("warning: cannot write the press stream for {}: {}", project.display(), error);
   }
-}
-
-pub(crate) fn with_key(project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
-  with_key_under(&state_home()?, project, tool, command)
-}
-
-pub(crate) fn with_key_under(home: &Path, project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
-  let ["decide", id, ..] = command.iter().map(String::as_str).collect::<Vec<_>>()[..] else { return Some(command) };
-  if tool == "saga" {
-    return Some(command);
-  }
-  let folder = request_folder(home, project, tool);
-  let Ok(key) = fs::read_to_string(folder.join(format!("{}.key", id))) else { return Some(command) };
-  let mut keyed = command.clone();
-  keyed.extend([String::from("--key"), key.trim().to_string()]);
-  Some(keyed)
 }
 
 pub(crate) fn watched(given: &[PathBuf], registered: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -510,10 +474,10 @@ mod tests {
   }
 
   #[test]
-  fn a_decide_command_presses_its_request_with_its_answer() {
-    let command: Vec<String> = ["decide", "ab12", "accept", "--key", "k"].map(String::from).to_vec();
+  fn a_press_s_command_names_its_request_and_its_answer() {
+    let commands = [Answer::Accept, Answer::Reject(String::from("too wide"))].map(|answer| answer_command("ab12", &answer));
 
-    assert_eq!(pressed(&command), Some(("ab12", "accept")));
+    assert_eq!(commands.each_ref().map(|command| pressed(command)), [Some(("ab12", "accept")), Some(("ab12", "reject"))]);
   }
 
   #[test]
@@ -535,7 +499,7 @@ mod tests {
 
   #[test]
   fn any_other_refusal_failed_with_its_first_line() {
-    assert_eq!(press_outcome(&refused("saga: that key is not request ab12's\nhint: x\n")), "failed: saga: that key is not request ab12's");
+    assert_eq!(press_outcome(&refused("saga: a reject needs its reason\nhint: x\n")), "failed: saga: a reject needs its reason");
   }
 
   #[test]
@@ -554,7 +518,6 @@ mod tests {
     let home = fixtures::socket_folder("other-requests");
     let folder = home.join("saga/unlock/work/demo/other");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
     std::fs::write(folder.join("ab12.toml"), "tool = \"other\"\nkind = \"answer-changed\"\ntitle = \"a.ts changed\"\ndetail = \"was x\"\n").unwrap();
 
     let found = requests_under(&home, Path::new("/work/demo"));
@@ -565,25 +528,10 @@ mod tests {
   }
 
   #[test]
-  fn an_other_key_is_read_from_sagas_unlock_folder_as_any_tools_is() {
-    let folder = request_folder(Path::new("/state"), Path::new("/work/demo"), "other");
-
-    assert_eq!(folder, PathBuf::from("/state/saga/unlock/work/demo/other"));
-  }
-
-  #[test]
-  fn another_tools_key_is_read_from_sagas_unlock_folder() {
-    let folder = request_folder(Path::new("/state"), Path::new("/work/demo"), "saga");
-
-    assert_eq!(folder, PathBuf::from("/state/saga/unlock/work/demo/saga"));
-  }
-
-  #[test]
   fn a_request_in_others_folder_naming_another_tool_is_left_out() {
     let home = fixtures::socket_folder("other-other-tool");
     let folder = home.join("saga/unlock/work/demo/other");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
     std::fs::write(folder.join("ab12.toml"), "tool = \"saga\"\nkind = \"drop\"\n").unwrap();
 
     let found = requests_under(&home, Path::new("/work/demo"));
@@ -705,6 +653,16 @@ mod tests {
       id: String::from(id),
       ..filed(tool, kind, "")
     }
+  }
+
+  #[test]
+  fn a_press_names_the_request_its_id_was_filed_under_and_an_end_with_no_request_names_none() {
+    let requests = || vec![numbered("saga", "sign-off", "a1"), numbered("saga", "end", "a2")];
+
+    let answered = pressed_request(requests(), &answer_command("a2", &Answer::Accept));
+    let unfiled = pressed_request(requests(), &["end", "plan"].map(String::from));
+
+    assert_eq!((answered.map(|filed| filed.id), unfiled.is_none()), (Some(String::from("a2")), true));
   }
 
   #[test]
@@ -848,36 +806,31 @@ mod tests {
   }
 
   #[test]
-  fn a_saga_press_carries_no_key_even_beside_a_key_file() {
-    let home = fixtures::socket_folder("saga-no-key");
-    let folder = home.join("saga/unlock/work/demo/saga");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
-    let command = ["decide", "ab12", "accept"].map(String::from).to_vec();
+  fn each_press_of_a_batch_answers_its_own_request_with_the_one_reason() {
+    let batch = vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2")];
 
-    let press = with_key_under(&home, Path::new("/work/demo"), "saga", command.clone());
-    let _ = std::fs::remove_dir_all(&home);
+    let commands: Vec<Vec<String>> = batch_presses(&batch, &Answer::Reject(String::from("too wide"))).into_iter().map(|(_, command)| command).collect();
 
-    assert_eq!(press, Some(command));
+    assert_eq!(commands, ["a1", "a2"].map(|id| ["reject", "--id", id, "too wide"].map(String::from).to_vec()));
   }
 
   #[test]
-  fn each_press_of_a_batch_carries_its_own_requests_key() {
-    let home = fixtures::socket_folder("batch-keys");
-    let folder = home.join("saga/unlock/work/demo/other");
-    std::fs::create_dir_all(&folder).unwrap();
-    for (id, key) in [("a1", "11"), ("a2", "22")] {
-      std::fs::write(folder.join(format!("{}.key", id)), format!("{}\n", key)).unwrap();
-    }
-    let batch = vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2")];
+  fn a_request_names_its_saga_by_its_title_and_another_tool_s_names_none() {
+    let home = fixtures::socket_folder("named-sagas");
+    let filed = |tool: &str, id: &str, kind: &str, title: &str| {
+      let folder = home.join("saga/unlock/work/demo").join(tool);
+      std::fs::create_dir_all(&folder).unwrap();
+      std::fs::write(folder.join(id), format!("tool = \"{}\"\nproject = \"/work/demo\"\nkind = \"{}\"\ntitle = \"{}\"\ndetail = \"\"\n", tool, kind, title)).unwrap();
+    };
+    filed("saga", "a.toml", "end", "plan: end");
+    filed("saga", "b.toml", "restore", "restore old run 3");
+    filed("other", "c.toml", "changed", "plan: end");
 
-    let presses = batch_presses(&home, Path::new("/work/demo"), &batch, true);
+    let mut found: Vec<(String, String)> = requests_under(&home, Path::new("/work/demo")).into_iter().map(|filed| (filed.id, filed.saga)).collect();
     let _ = std::fs::remove_dir_all(&home);
 
-    let presses = presses.expect("every key is readable");
-    let commands: Vec<Vec<String>> = presses.iter().map(|(_, command)| command.clone()).collect();
-    let keyed = |id: &str, key: &str| ["decide", id, "accept", "--key", key].map(String::from).to_vec();
-    assert_eq!(commands, vec![keyed("a1", "11"), keyed("a2", "22")]);
+    found.sort();
+    assert_eq!(found, [("a", "plan"), ("b", "old"), ("c", "")].map(|(id, saga)| (String::from(id), String::from(saga))));
   }
 
   #[test]

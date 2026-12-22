@@ -1,6 +1,5 @@
 use crate::format::saga::{self, Saga};
-use crate::progression::machine;
-use crate::progression::types::{Event, Lifecycle, STATE_FOLDER, State};
+use crate::progression::types::{Event, STATE_FOLDER, State};
 use anyhow::Context;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,6 +13,9 @@ pub(crate) static STAGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(
 static RECORDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn record(events: &[String]) {
+  if events.is_empty() {
+    return;
+  }
   RECORDED.store(true, std::sync::atomic::Ordering::Relaxed);
   if let Ok(mut staged) = STAGED.lock() {
     staged.extend(events.iter().map(|event| event.replace('\n', " ")));
@@ -100,19 +102,17 @@ pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<Str
     && let Some(label) = &saga.entries[place].group
   {
     let entry = &saga.entries[place];
-    let held = after.held.iter().any(|held| held.id == entry.id);
-    if !held && after.passed.iter().any(|passed| passed.id == entry.id) {
+    if after.passed.iter().any(|passed| passed.id == entry.id) {
       let number = saga.entries[..=place].iter().filter(|found| found.group.is_some()).count();
       events.push(format!("Chapter {} passed: {}", number, label));
     }
   }
   if let Some(place) = place
     && after.passed.iter().any(|passed| passed.id == saga.entries[place].id)
-    && !after.held.iter().any(|held| held.id == saga.entries[place].id)
   {
     events.extend(milestone_passed(saga, place));
   }
-  if machine::lifecycle(after) == Lifecycle::Complete {
+  if after.complete() {
     events.push(String::from("Saga complete"));
   }
   events

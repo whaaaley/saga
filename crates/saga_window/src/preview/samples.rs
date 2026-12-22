@@ -1,12 +1,12 @@
 use crate::parse;
 use crate::parse::{Current, Run, Status, View};
+use crate::tabs::Lifecycle;
 use std::sync::Arc;
 
 pub(super) struct Saga {
   pub(super) status: Arc<Status>,
   pub(super) current: Option<Current>,
-  pub(super) complete: bool,
-  pub(super) held: bool,
+  pub(super) state: Lifecycle,
 }
 
 fn printed(code: i32, stdout: &str) -> Run {
@@ -31,12 +31,11 @@ pub(super) fn saga(code: i32, status: &str, current: &str) -> Saga {
 
 pub(super) fn saga_marked(code: i32, status: &str, current: &str, marks: &str) -> Saga {
   let view = parse::with_tokens(parse::view(printed(code, status), printed(0, current), printed(0, marks)), printed(0, &spent(status)));
-  let View::Saga { status, current, complete, held } = view else { panic!("the sample status is no saga's") };
+  let View::Saga { status, current, state } = view else { panic!("the sample status is no saga's") };
   Saga {
     status,
     current: current.map(|current| *current),
-    complete,
-    held,
+    state,
   }
 }
 
@@ -64,7 +63,7 @@ chapter 1 / design blue: Settle the export's contract
   passed  2. Write the export command into README.md as the contract
   passed  3. Review README.md with the reviewer agent (2 rounds)
     round 1
-    fixed   1. README.md:214: (1) The contract never says which column order the file uses.
+      answered 1. README.md:214: (1) The contract never says which column order the file uses.
     round 2
 chapter 2 / feature green: Write the rows
     began 1797741740736
@@ -72,11 +71,11 @@ chapter 2 / feature green: Write the rows
   passed  5. Make every test compile
   active  6. Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean (round 3)
     round 1
-    fixed   1. tests/export.rs:41: (1) The test passes when the header row is missing.
-    declined 2. tests/export.rs:58: (2) The fixture could use a builder.
+      answered 1. tests/export.rs:41: (1) The test passes when the header row is missing.
+      answered 2. tests/export.rs:58: (2) The fixture could use a builder.
     round 2
-    open    1. tests/export.rs:77: (1) No test covers a value holding a comma and a quote.
-    open    2. tests/export.rs:96: (2) The empty table case asserts nothing.
+      open     1. tests/export.rs:77: (1) No test covers a value holding a comma and a quote.
+      open     2. tests/export.rs:96: (2) The empty table case asserts nothing.
   locked  7. Implement the export until every test passes
 milestone 2: Export from the window
 chapter 3 / feature green: Add the export button
@@ -87,75 +86,92 @@ chapter 3 / feature green: Add the export button
 ";
 
 pub(super) const RUNNING_CURRENT: &str = "\
-CSV export: step 6 of 10
-round: 3
+CSV export: stopped at step 6 of 10, for the agent, round 3
+stop: review rejected
 goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
-check: an approving unlock from its opener
-finding: 1. tests/export.rs:77: (1) No test covers a value holding a comma and a quote. (open)
-finding: 2. tests/export.rs:96: (2) The empty table case asserts nothing. (open)
-next: fix each open finding, mark it with saga resolve, then stop
+check: agent review
+finding: 1. tests/export.rs:77: (1) No test covers a value holding a comma and a quote.
+finding: 2. tests/export.rs:96: (2) The empty table case asserts nothing.
+next: fix each finding, then run saga go
 ";
 
 pub(super) const LONG_REVIEW_CURRENT: &str = "\
-CSV export: step 6 of 10
-round: 3
+CSV export: stopped at step 6 of 10, for the agent, round 3
+stop: review rejected
 goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
-check: an approving unlock from its opener
-finding: 1. src/export.rs:41: (1) A value holding a comma, a quote and a line break at once is quoted only for the comma, so the quote inside it ends the field early and every later column of that row moves one place to the right when a spreadsheet opens the file. (open)
-finding: 2. src/export.rs:58: (2) The header row is written before the filter runs, so a table with no matching row still exports a header alone, while the contract says an empty result writes no file. (open)
-finding: 3. tests/export.rs:77: (3) No test covers a value holding a comma and a quote. (open)
-finding: 4. tests/export.rs:96: (4) The empty table case asserts nothing: it calls the export and drops the result, so it passes whether the file is empty, missing or holds the rows of the case before it. (open)
-finding: 5. src/export/writers/spreadsheet/quoting/line_breaks_inside_quoted_values.rs:1204: (5) The path above is long on purpose, and so is /home/you/projects/csv-export/target/release/build/export-5f2c9d1e7a3b4860/out/generated_quoting_table.rs, which has no space to wrap at. (open)
-finding: 6. src/cli.rs:112: (6) --output accepts a folder and then fails with a bare operating system error instead of naming the argument. (open)
-finding: 7. src/cli.rs:130: (7) The exit status is 0 when the disk fills part way through, so a script cannot tell a cut-off export from a whole one. (open)
-finding: 8. docs/export.md:18: (8) The example shows a semicolon between values, but the export writes commas. (open)
-next: fix each open finding, mark it with saga resolve, then stop
+check: agent review
+finding: 1. src/export.rs:41: (1) A value holding a comma, a quote and a line break at once is quoted only for the comma, so the quote inside it ends the field early and every later column of that row moves one place to the right when a spreadsheet opens the file.
+finding: 2. src/export.rs:58: (2) The header row is written before the filter runs, so a table with no matching row still exports a header alone, while the contract says an empty result writes no file.
+finding: 3. tests/export.rs:77: (3) No test covers a value holding a comma and a quote.
+finding: 4. tests/export.rs:96: (4) The empty table case asserts nothing: it calls the export and drops the result, so it passes whether the file is empty, missing or holds the rows of the case before it.
+finding: 5. src/export/writers/spreadsheet/quoting/line_breaks_inside_quoted_values.rs:1204: (5) The path above is long on purpose, and so is /home/you/projects/csv-export/target/release/build/export-5f2c9d1e7a3b4860/out/generated_quoting_table.rs, which has no space to wrap at.
+finding: 6. src/cli.rs:112: (6) --output accepts a folder and then fails with a bare operating system error instead of naming the argument.
+finding: 7. src/cli.rs:130: (7) The exit status is 0 when the disk fills part way through, so a script cannot tell a cut-off export from a whole one.
+finding: 8. docs/export.md:18: (8) The example shows a semicolon between values, but the export writes commas.
+next: fix each finding, then run saga go
 ";
 
 pub(super) const REVIEWING_CURRENT: &str = "\
-CSV export: step 6 of 10
-round: 3
-goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
-check: an approving unlock from its opener
+CSV export: running step 6 of 10, round 3
 running: review
-next: wait for the reviewer
+goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+check: agent review
+next: stop
 ";
 
-pub(super) const HELD: &str = "\
+pub(super) const PAUSED_CURRENT: &str = "\
+CSV export: paused at step 6 of 10, round 3
+goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+check: agent review
+next: tell the user the saga is paused, then stop
+";
+
+pub(super) const ENDING_CURRENT: &str = "\
+CSV export: stopped at step 6 of 10, for the user, round 3
+stop: end: the export ships with the next release
+id: 4e1c
+goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+check: agent review
+next: tell the user what waits on them, then stop
+";
+
+pub(super) const ASKED: &str = "\
 CSV export
 chapter 1 / design blue: Settle the export's contract
     began 1797738023289
-  held    1. Show the user the design
+  active  1. Show the user the design
+    stop     sign-off: Show the user the design
+    asks     sign-off 91b7
   locked  2. Write the export command into README.md as the contract
   locked  3. Review README.md with the reviewer agent
 chapter 2 / feature green: Write the rows
     needs 1
-  blocked 4. Write tests for the export as README.md states it (needs 1)
+  locked  4. Write tests for the export as README.md states it
 ";
 
-pub(super) const HELD_CURRENT: &str = "\
-CSV export: held
-held: 1. Show the user the design (by user)
-blocked: 4. Write tests for the export as README.md states it (needs 1)
-next: tell the user these chapters wait on them, then stop
+pub(super) const ASKED_CURRENT: &str = "\
+CSV export: stopped at step 1 of 10, for the user
+stop: sign-off: Show the user the design
+id: 91b7
+goal: Show the user the design
+check: user sign-off
+next: show the user the work, then stop
 ";
 
 pub(super) const CHECKING: &str = "\
 CSV export
   passed  4. Write tests for the export as README.md states it
   active  5. Make every test pass
-  active  8. Draw the button beside the table's title
+  locked  8. Draw the button beside the table's title
   locked  9. Show the user the running window
 ";
 
 pub(super) const CHECKING_CURRENT: &str = "\
-CSV export: step 5 of 10
+CSV export: running step 5 of 10
+running: check
 goal: Make every test pass
 check: command scripts/check test
-running: check
-next: wait for the check
-CSV export: step 8 of 10
-goal: Draw the button beside the table's title
+next: stop
 ";
 
 pub(super) const COMPLETE: &str = "\
@@ -182,40 +198,40 @@ chapter 2: Write the rows
 
 pub(super) const WAITING_CURRENT: &str = "\
 CSV export: waits for the user to begin it
-next: settle the plan with the user
-hint: press Begin in the window
+stop: begin: CSV export
+id: 27aa
+next: tell the user what waits on them, then stop
 ";
 
 pub(super) const ROW_PASSED: &str = "S\n  passed  5. Make every test compile\n";
 pub(super) const ROW_ACTIVE: &str = "S\n  active  5. Make every test pass\n";
-pub(super) const ROW_RUNNING_CURRENT: &str = "S: step 5 of 10\ngoal: Make every test pass\ncheck: command scripts/check test\nrunning: check\nnext: wait for the check\n";
+pub(super) const ROW_RUNNING_CURRENT: &str = "S: running step 5 of 10\nrunning: check\ngoal: Make every test pass\ncheck: command scripts/check test\nnext: stop\n";
 pub(super) const ROW_LOCKED: &str = "S\n  locked  7. Implement the export until every test passes\n";
-pub(super) const ROW_BLOCKED: &str = "S\n  blocked 8. Draw the button beside the table's title (needs 2)\n";
-pub(super) const ROW_LONG: &str =
-  "S\n  active  6. Review the implementation with the reviewer agent against the project's style guide too, fixing each finding it returns and marking it with saga resolve, until it comes back clean (2 rounds)\n";
-pub(super) const ROW_HELD: &str = "S\n  held    9. Show the user the running window\n";
-pub(super) const ROW_FAILED: &str = "S\n  held    5. Make every test pass\n    failed  5 times: scripts/check test exited 101\n";
-pub(super) const ROW_REJECTED: &str = "S\n  held    9. Show the user the running window\n    rejected the button overlaps the table's title at 720 wide\n";
+pub(super) const ROW_LONG: &str = "S\n  active  6. Review the implementation with the reviewer agent against the project's style guide too, fixing each finding it returns until it comes back clean (2 rounds)\n";
+pub(super) const ROW_SIGN_OFF: &str = "S\n  active  9. Show the user the running window\n    stop     sign-off: Show the user the running window\n    asks     sign-off 91b7\n";
+pub(super) const ROW_CAPPED: &str = "S\n  active  5. Make every test pass\n    stop     capped: failed 5 times: scripts/check test exited 101\n    asks     capped 91b7\n";
+pub(super) const ROW_ESCALATED: &str = "S\n  active  6. Review the tests with the reviewer agent\n    stop     escalated: the contract names two column orders, and only the user can choose\n    asks     escalated 91b7\n";
+pub(super) const ROW_REJECTED: &str = "S\n  active  9. Show the user the running window (round 2)\n    round 1 / user\n      open     1. the button overlaps the table's title at 720 wide\n";
 pub(super) const ROW_MARKS: &str = "S\n  locked  5. A command gate\n  locked  6. An agent review gate\n  locked  4. An agent builder gate\n  locked  9. A user gate\n  locked  11. No gate read yet\n";
 
 pub(super) const FIXES: &str = "\
 S
   active  6. Review the implementation with the reviewer agent (round 2)
-    done    Reproduce each finding in a test
-    active  Fix each finding until format, lint and tests pass
-    locked  Review the fixes
-    stopped Ship the fix
+    done     Reproduce each finding in a test
+    active   Fix each finding until format, lint and tests pass
+    locked   Review the fixes
+    stopped  Ship the fix
 ";
 
 pub(super) const FINDINGS: &str = "\
 S
   active  6. Review the tests with the reviewer agent (round 4)
     round 1
-    fixed   1. tests/export.rs:41: (1) The test passes when the header row is missing.
-    declined 2. tests/export.rs:58: (2) The fixture could use a builder.
+      answered 1. tests/export.rs:41: (1) The test passes when the header row is missing.
+      answered 2. tests/export.rs:58: (2) The fixture could use a builder.
     round 2
     round 3
-    open    1. tests/export.rs:77: (1) No test covers a value holding a comma and a quote.
+      open     1. tests/export.rs:77: (1) No test covers a value holding a comma and a quote.
 ";
 
 pub(super) const NEEDS_OPEN: &str = "\
@@ -223,7 +239,9 @@ S
 chapter 1: Settle the export's contract
   passed  1. Show the user the design
 chapter 2: Write the rows
-  held    4. Write tests for the export
+  active  4. Write tests for the export
+    stop     sign-off: Write tests for the export
+    asks     sign-off 91b7
 chapter 3: Add the export button
   locked  5. Make every test pass
 chapter 4: Announce the export

@@ -58,7 +58,7 @@ pub(crate) fn reviews(chapters: &[ChapterLine], group: usize) -> Option<String> 
   if passed.is_empty() {
     return None;
   }
-  let resolved = passed.iter().flat_map(|line| &line.steps).filter(|step| step.label == StepLabel::Fixed).count();
+  let resolved = passed.iter().flat_map(|line| &line.steps).filter(|step| step.label == StepLabel::Answered).count();
   Some(format!("{} passed, {} findings resolved", passed.len(), resolved))
 }
 
@@ -79,7 +79,7 @@ mod tests {
 
   fn step(number: usize, label: Label, mark: Mark, group: Option<usize>, fixed: usize) -> ChapterLine {
     let finding = |index: usize| Step {
-      label: StepLabel::Fixed,
+      label: StepLabel::Answered,
       goal: format!("{}. finding", index),
     };
     ChapterLine {
@@ -103,14 +103,14 @@ mod tests {
       step(1, Label::Passed, Mark::Review, Some(1), 2),
       step(2, Label::Passed, Mark::Review, None, 1),
       step(3, Label::Passed, Mark::Check, None, 0),
-      step(4, Label::Held, Mark::User, None, 0),
+      step(4, Label::Waiting, Mark::User, None, 0),
       step(5, Label::Locked, Mark::Review, Some(2), 0),
       step(6, Label::Locked, Mark::User, None, 0),
     ]
   }
 
   #[test]
-  fn a_held_step_belongs_to_the_last_chapter_starting_at_or_before_it() {
+  fn a_waiting_step_belongs_to_the_last_chapter_starting_at_or_before_it() {
     assert_eq!(chapter_of(&chapters(), 4), Some((1, String::from("chapter 1"))));
   }
 

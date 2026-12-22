@@ -5,7 +5,7 @@ pub enum RawLine {
 }
 
 pub fn raw_lines(current: &str, past: &[String], output: &str) -> Vec<RawLine> {
-  let mut lines = vec![RawLine::Label("SAGA CURRENT")];
+  let mut lines = vec![RawLine::Label("SAGA STATUS")];
   lines.extend(current.lines().map(|line| RawLine::Printed(String::from(line))));
   lines.push(RawLine::Label("RUN OUTPUT"));
   for printed in past.iter().map(String::as_str).chain([output]) {
@@ -42,7 +42,7 @@ mod tests {
 
     let lines = raw_lines("Work: step 8 of 9", &past, "builder step 8: Build\nrun: started 5 builder");
 
-    let mut expected = vec![RawLine::Label("SAGA CURRENT")];
+    let mut expected = vec![RawLine::Label("SAGA STATUS")];
     expected.extend(printed(&["Work: step 8 of 9"]));
     expected.push(RawLine::Label("RUN OUTPUT"));
     expected.extend(printed(&[
@@ -63,7 +63,7 @@ mod tests {
     assert_eq!(
       lines,
       vec![
-        RawLine::Label("SAGA CURRENT"),
+        RawLine::Label("SAGA STATUS"),
         RawLine::Printed(String::from("complete")),
         RawLine::Label("RUN OUTPUT"),
         RawLine::Printed(String::from("check step 2: Test"))

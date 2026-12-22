@@ -12,43 +12,21 @@ pub(crate) struct Guide {
   pub(crate) named: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StepBlock {
-  pub(crate) saga: String,
-  pub(crate) step: usize,
-  pub(crate) total: usize,
-  pub(crate) fix: Option<(usize, usize)>,
-  pub(crate) running: Option<String>,
-  pub(crate) round: Option<usize>,
-  pub(crate) goal: String,
-  pub(crate) check: String,
-  pub(crate) findings: Vec<String>,
-  pub(crate) guide: Option<Guide>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HeldBlock {
-  pub(crate) saga: String,
-  pub(crate) held: Vec<(usize, String, String)>,
-  pub(crate) blocked: Vec<(usize, String, String)>,
-  pub(crate) guide: Guide,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Reason {
-  Failed(String),
-  Rejected { round: usize, findings: Vec<(usize, String)> },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StopBlock {
-  pub(crate) saga: String,
-  pub(crate) step: usize,
-  pub(crate) total: usize,
-  pub(crate) fix: Option<(usize, usize)>,
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Block {
+  pub(crate) first: String,
+  pub(crate) started: Vec<String>,
   pub(crate) passes: Vec<String>,
-  pub(crate) reason: Reason,
-  pub(crate) guide: Guide,
+  pub(crate) running: Option<String>,
+  pub(crate) stop: Option<String>,
+  pub(crate) output: Vec<String>,
+  pub(crate) id: Option<String>,
+  pub(crate) detail: Vec<String>,
+  pub(crate) rejected: Option<String>,
+  pub(crate) goal: Option<String>,
+  pub(crate) check: Option<String>,
+  pub(crate) findings: Vec<(usize, String)>,
+  pub(crate) guide: Option<Guide>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,96 +53,55 @@ pub(crate) struct ReviewBrief {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Message {
-  Step(StepBlock),
-  Held(HeldBlock),
-  Waiting { saga: String, guide: Guide },
-  Complete { saga: Option<String>, guide: Option<Guide> },
-  Stopped(StopBlock),
-  Passed(String),
-  Refused { reason: String, guide: Guide },
+  Block(Box<Block>),
+  Line(String),
   BuildBrief(BuildBrief),
   ReviewBrief(ReviewBrief),
   FollowUp { id: String },
   Hint(Guide),
   Woke(Press),
+  Rejected { step: Option<usize>, kind: String, reason: String },
   Sleeping,
   Said(Said),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Said {
-  Resolved(usize),
-  Declined(usize),
-  Held(String),
-  EndAfterRun(String),
   Begun(String),
   NotBegun(String),
   KeptRefusal,
-  Started {
-    saga: String,
-    state: String,
-    window: String,
-    configs: Vec<String>,
-    found: Vec<String>,
-  },
+  AcceptedSaga,
   KeptConfig,
   ReviewPrompt,
   ReviewUnset(String),
   Wrote(String),
-  EndRequested(String),
-  NothingToAccept,
-  Broken(String),
-  ChangedSaga(Vec<String>),
-  AcceptedSaga,
 }
 
-fn acknowledged(said: &Said) -> Vec<String> {
+fn acknowledged(said: &Said) -> String {
   match said {
-    Said::Resolved(k) => vec![format!("resolved finding {}", k)],
-    Said::Declined(k) => vec![format!("declined finding {}", k)],
-    Said::Held(line) => vec![line.clone()],
-    Said::EndAfterRun(saga) => vec![format!("the end of {} takes effect once the running check or review finishes", saga)],
-    Said::Begun(saga) => vec![format!("begun {}", saga)],
-    Said::NotBegun(saga) => vec![format!("not begun {}", saga)],
-    Said::KeptRefusal => vec![String::from("kept the refusal")],
-    Said::Started { saga, state, window, configs, found } => {
-      let head = [format!("{}: waits for the user to begin it", saga), format!("state: {}", state), format!("window: saga window {}", window)];
-      head
-        .into_iter()
-        .chain(configs.iter().map(|path| format!("config: {}", path)))
-        .chain(found.iter().map(|path| format!("found: {}", path)))
-        .collect()
-    }
-    Said::KeptConfig => vec![String::from("kept the saga config")],
-    Said::ReviewPrompt => vec![String::from(
-      "agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review): ",
-    )],
-    Said::ReviewUnset(config) => vec![format!("hint: set saga.hooks.review in {} or the global config before a run reaches a review", config)],
-    Said::Wrote(path) => vec![format!("wrote {}", path)],
-    Said::EndRequested(reason) => vec![format!("end requested: {}", reason)],
-    Said::NothingToAccept => vec![String::from("nothing to accept")],
-    Said::Broken(saga) => vec![format!("broken {}: end and start again", saga)],
-    Said::ChangedSaga(losses) => std::iter::once(String::from("changed saga")).chain(losses.iter().map(|loss| format!("  {}", loss))).collect(),
-    Said::AcceptedSaga => vec![String::from("accepted the saga")],
+    Said::Begun(saga) => format!("begun {}", saga),
+    Said::NotBegun(saga) => format!("not begun {}", saga),
+    Said::KeptRefusal => String::from("kept the refusal"),
+    Said::AcceptedSaga => String::from("accepted the saga"),
+    Said::KeptConfig => String::from("kept the saga config"),
+    Said::ReviewPrompt => String::from("agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review): "),
+    Said::ReviewUnset(config) => format!("hint: set saga.hooks.review in {} or the global config before a run reaches a review", config),
+    Said::Wrote(path) => format!("wrote {}", path),
   }
 }
 
 pub(crate) fn render(message: &Message) -> Vec<String> {
   match message {
-    Message::Step(block) => step(block),
-    Message::Held(block) => held(block),
-    Message::Waiting { saga, guide } => [vec![format!("{}: waits for the user to begin it", saga)], guided(guide)].concat(),
-    Message::Complete { saga: None, .. } => vec![String::from("complete")],
-    Message::Complete { saga: Some(saga), guide } => [vec![format!("{}: complete", saga)], guide.as_ref().map(guided).unwrap_or_default()].concat(),
-    Message::Stopped(block) => stopped(block),
-    Message::Passed(line) => vec![line.clone()],
-    Message::Refused { reason, guide } => [vec![reason.clone()], guided(guide)].concat(),
+    Message::Block(shown) => block(shown),
+    Message::Line(line) => vec![line.clone()],
     Message::BuildBrief(brief) => build_brief(brief),
     Message::ReviewBrief(brief) => review_brief(brief),
     Message::Hint(guide) => guided(guide),
     Message::Woke(press) => vec![said(press)],
+    Message::Rejected { step: Some(number), reason, .. } => vec![format!("the user rejected step {}: {}", number, reason)],
+    Message::Rejected { step: None, kind, reason } => vec![format!("the user rejected the {} question: {}", kind, reason)],
     Message::Sleeping => vec![String::from("waiting for the user")],
-    Message::Said(line) => acknowledged(line),
+    Message::Said(line) => vec![acknowledged(line)],
     Message::FollowUp { id } => vec![
       String::from("Your reply did not end with a JSON line saga could read, so resend your review."),
       verdict_instruction(id),
@@ -206,52 +143,29 @@ fn guided(guide: &Guide) -> Vec<String> {
   }
 }
 
-fn place(saga: &str, step: usize, total: usize, fix: Option<(usize, usize)>) -> String {
-  let fixing = fix.map_or_else(String::new, |(index, count)| format!(", fix {} of {}", index, count));
-  format!("{}: step {} of {}{}", saga, step, total, fixing)
-}
-
-fn step(block: &StepBlock) -> Vec<String> {
-  let mut lines = vec![place(&block.saga, block.step, block.total, block.fix)];
-  lines.extend(block.running.iter().map(|gate| format!("running: {}", gate)));
-  lines.extend(block.round.iter().map(|round| format!("round: {}", round)));
-  lines.push(format!("goal: {}", block.goal));
-  lines.push(format!("check: {}", block.check));
-  lines.extend(block.findings.iter().map(|finding| format!("finding: {}", finding)));
-  lines.extend(block.guide.iter().flat_map(guided));
-  lines
-}
-
-fn held(block: &HeldBlock) -> Vec<String> {
-  let mut lines = vec![format!("{}: held", block.saga)];
-  lines.extend(block.held.iter().map(|(step, goal, reason)| format!("held: {}. {} ({})", step, goal, reason)));
-  lines.extend(block.blocked.iter().map(|(step, goal, needs)| format!("blocked: {}. {}{}", step, goal, needs)));
-  lines.extend(guided(&block.guide));
-  lines
-}
-
-fn stopped(block: &StopBlock) -> Vec<String> {
-  let mut lines = vec![place(&block.saga, block.step, block.total, block.fix).replacen(": step ", ": stopped at step ", 1)];
-  if !block.passes.is_empty() {
+fn block(shown: &Block) -> Vec<String> {
+  let mut lines = vec![shown.first.clone()];
+  lines.extend(shown.started.iter().cloned());
+  if !shown.passes.is_empty() {
     lines.push(String::from("since your last answer:"));
-    lines.extend(block.passes.iter().take(SHOWN_PASSES).map(|pass| format!("  {}", pass)));
-    if block.passes.len() > SHOWN_PASSES {
-      lines.push(format!("  and {} more", block.passes.len() - SHOWN_PASSES));
+    lines.extend(shown.passes.iter().take(SHOWN_PASSES).map(|pass| format!("  {}", pass)));
+    if shown.passes.len() > SHOWN_PASSES {
+      lines.push(format!("  and {} more", shown.passes.len() - SHOWN_PASSES));
     }
   }
-  match &block.reason {
-    Reason::Failed(why) => {
-      let failure: Vec<&str> = why.lines().collect();
-      lines.push(format!("stop: check failed: {}", failure.first().copied().unwrap_or_default()));
-      let rest = &failure[failure.len().min(1)..];
-      lines.extend(rest[rest.len().saturating_sub(SHOWN_LINES)..].iter().map(|line| String::from(*line)));
-    }
-    Reason::Rejected { round, findings } => {
-      lines.push(format!("stop: review rejected (round {})", round));
-      lines.extend(findings.iter().map(|(number, finding)| format!("  {}. {}", number, finding)));
-    }
+  lines.extend(shown.running.iter().map(|gate| format!("running: {}", gate)));
+  lines.extend(shown.stop.iter().map(|stop| format!("stop: {}", stop)));
+  if !shown.output.is_empty() {
+    lines.extend(shown.output[shown.output.len().saturating_sub(SHOWN_LINES)..].iter().map(|line| format!("  {}", line)));
+    lines.push(String::from("  (full output in the agent log and the window's sidebar)"));
   }
-  lines.extend(guided(&block.guide));
+  lines.extend(shown.id.iter().map(|id| format!("id: {}", id)));
+  lines.extend(shown.detail.iter().map(|line| format!("  {}", line)));
+  lines.extend(shown.rejected.iter().map(|reason| format!("rejected: {}", reason)));
+  lines.extend(shown.goal.iter().map(|goal| format!("goal: {}", goal)));
+  lines.extend(shown.check.iter().map(|check| format!("check: {}", check)));
+  lines.extend(shown.findings.iter().map(|(number, finding)| format!("finding: {}. {}", number, finding)));
+  lines.extend(shown.guide.iter().flat_map(guided));
   lines
 }
 
@@ -331,185 +245,94 @@ mod tests {
   }
 
   #[test]
-  fn a_step_block_renders_its_place_goal_check_findings_and_guide() {
-    let message = Message::Step(StepBlock {
-      saga: String::from("Search"),
-      step: 6,
-      total: 12,
-      fix: None,
-      running: None,
-      round: Some(2),
-      goal: String::from("Review the tests"),
-      check: String::from("an approving unlock from its opener"),
-      findings: vec![String::from("1. src/search.rs:41: the empty query returns every step (open)")],
-      guide: Some(guide(
-        "each finding is a subtask; fix it, then mark it with saga resolve <k>, and closing the last one starts the next review",
-        Some("fix each open finding, then run saga resolve <k> for it"),
-      )),
-    });
+  fn a_block_renders_each_part_it_holds_in_order() {
+    let shown = Block {
+      first: String::from("Search: stopped at step 7 of 12, for the agent"),
+      passes: vec![String::from("passed 6. Write it")],
+      stop: Some(String::from("check failed: exit 101")),
+      output: vec![String::from("test failed")],
+      goal: Some(String::from("Implement search")),
+      check: Some(String::from("command `scripts/check test` must pass")),
+      findings: vec![(2, String::from("src/a.rs:1: wrong"))],
+      guide: Some(guide("saga runs this check again when you go", Some("fix what failed, then run saga go"))),
+      ..Block::default()
+    };
 
     assert_eq!(
-      render(&message),
+      render(&Message::Block(Box::new(shown))),
       lines(&[
-        "Search: step 6 of 12",
-        "round: 2",
-        "goal: Review the tests",
-        "check: an approving unlock from its opener",
-        "finding: 1. src/search.rs:41: the empty query returns every step (open)",
+        "Search: stopped at step 7 of 12, for the agent",
+        "since your last answer:",
+        "  passed 6. Write it",
+        "stop: check failed: exit 101",
+        "  test failed",
+        "  (full output in the agent log and the window's sidebar)",
+        "goal: Implement search",
+        "check: command `scripts/check test` must pass",
+        "finding: 2. src/a.rs:1: wrong",
         "",
-        "hint: each finding is a subtask; fix it, then mark it with saga resolve <k>, and closing the last one starts the next review",
+        "hint: saga runs this check again when you go",
         SKILL,
-        "next: fix each open finding, then run saga resolve <k> for it",
+        "next: fix what failed, then run saga go",
       ])
     );
   }
 
   #[test]
-  fn a_step_block_names_its_fix_and_running_gate() {
-    let message = Message::Step(StepBlock {
-      saga: String::from("Search"),
-      step: 7,
-      total: 12,
-      fix: Some((1, 2)),
-      running: Some(String::from("check")),
-      round: None,
-      goal: String::from("Prove each finding"),
-      check: String::from("command `scripts/check test` must pass"),
-      findings: Vec::new(),
-      guide: Some(guide(
-        "saga runs this check itself when you stop, so the step passes only once its check holds: command `scripts/check test` must pass",
-        Some("work toward the goal, then stop"),
-      )),
-    });
+  fn a_question_shows_its_id_then_its_detail_then_its_refusal() {
+    let shown = Block {
+      first: String::from("Search: stopped at step 7 of 12, for the user"),
+      stop: Some(String::from("edit: search: changed saga")),
+      id: Some(String::from("4f1c")),
+      detail: vec![String::from("removes Filters: in progress")],
+      rejected: Some(String::from("keep it")),
+      ..Block::default()
+    };
 
-    assert_eq!(render(&message)[..3], lines(&["Search: step 7 of 12, fix 1 of 2", "running: check", "goal: Prove each finding"])[..]);
+    assert_eq!(
+      render(&Message::Block(Box::new(shown)))[1..],
+      lines(&["stop: edit: search: changed saga", "id: 4f1c", "  removes Filters: in progress", "rejected: keep it"])[..]
+    );
+  }
+
+  #[test]
+  fn a_long_run_lists_ten_passes_and_a_long_failure_its_last_forty_lines() {
+    let shown = Block {
+      passes: (1..=12).map(|step| format!("passed {}. Step", step)).collect(),
+      output: (1..=45).map(|line| format!("line {}", line)).collect(),
+      ..Block::default()
+    };
+
+    let rendered = render(&Message::Block(Box::new(shown)));
+
+    assert_eq!(rendered[11..14], lines(&["  passed 10. Step", "  and 2 more", "  line 6"])[..]);
+    assert_eq!(rendered[52], "  line 45");
   }
 
   #[test]
   fn a_guide_names_the_saga_in_its_commands_when_several_are_started() {
-    let mut named = guide("fix it, then mark it with saga resolve <k>", Some("fix what failed, then run saga retry"));
+    let mut named = guide("saga go runs every gate; saga goes on", Some("fix what failed, then run saga go"));
     named.named = Some(String::from("work"));
-    let message = Message::Waiting { saga: String::from("Work"), guide: named };
 
     assert_eq!(
-      render(&message),
-      lines(&[
-        "Work: waits for the user to begin it",
-        "",
-        "hint: fix it, then mark it with saga resolve --saga work <k>",
-        SKILL,
-        "next: fix what failed, then run saga retry --saga work",
-      ])
+      render(&Message::Hint(named)),
+      lines(&["", "hint: saga go --saga work runs every gate; saga goes on", SKILL, "next: fix what failed, then run saga go --saga work"])
     );
+    let mut given = guide("saga go --saga work takes it up again", None);
+    given.named = Some(String::from("work"));
+    assert_eq!(render(&Message::Hint(given))[1], "hint: saga go --saga work takes it up again");
   }
 
   #[test]
-  fn a_waiting_saga_renders_the_begin_line_and_its_guide() {
-    let message = Message::Waiting {
-      saga: String::from("Search"),
-      guide: guide("the user begins it with the window's Begin", Some("tell the user the saga waits for them to begin it, then stop")),
+  fn a_refusal_that_wakes_the_agent_names_the_step_or_the_question() {
+    let rejected = |step| Message::Rejected {
+      step,
+      kind: String::from("begin"),
+      reason: String::from("split it"),
     };
 
-    assert_eq!(
-      render(&message),
-      lines(&[
-        "Search: waits for the user to begin it",
-        "",
-        "hint: the user begins it with the window's Begin",
-        SKILL,
-        "next: tell the user the saga waits for them to begin it, then stop",
-      ])
-    );
-  }
-
-  #[test]
-  fn a_held_block_lists_each_held_and_blocked_step() {
-    let message = Message::Held(HeldBlock {
-      saga: String::from("Search"),
-      held: vec![(6, String::from("Review the tests"), String::from("by user"))],
-      blocked: vec![(9, String::from("Write the docs"), String::from(" (needs 6)"))],
-      guide: guide("held steps wait on the user's sign-off, given with the window's buttons", Some("tell the user these steps wait on them, then stop")),
-    });
-
-    assert_eq!(
-      render(&message),
-      lines(&[
-        "Search: held",
-        "held: 6. Review the tests (by user)",
-        "blocked: 9. Write the docs (needs 6)",
-        "",
-        "hint: held steps wait on the user's sign-off, given with the window's buttons",
-        SKILL,
-        "next: tell the user these steps wait on them, then stop",
-      ])
-    );
-  }
-
-  #[test]
-  fn complete_alone_is_one_line_and_after_passes_carries_its_hint() {
-    assert_eq!(render(&Message::Complete { saga: None, guide: None }), lines(&["complete"]));
-    let hint = "the saga is complete; saga list shows every started saga and saga end --reason <text> <name> clears a finished one";
-    assert_eq!(
-      render(&Message::Complete {
-        saga: Some(String::from("Search")),
-        guide: Some(guide(hint, None))
-      }),
-      lines(&["Search: complete", "", &format!("hint: {}", hint), SKILL])
-    );
-  }
-
-  #[test]
-  fn a_failed_stop_shows_its_passes_and_the_first_and_last_lines_of_the_failure() {
-    let mut why = vec![String::from("exit 101")];
-    why.extend((1..=45).map(|line| format!("line {}", line)));
-    let message = Message::Stopped(StopBlock {
-      saga: String::from("Search"),
-      step: 7,
-      total: 12,
-      fix: None,
-      passes: (1..=12).map(|step| format!("passed step {}", step)).collect(),
-      reason: Reason::Failed(why.join("\n")),
-      guide: guide("saga runs this check itself when you stop", Some("fix what failed, then run saga retry")),
-    });
-
-    let rendered = render(&message);
-
-    assert_eq!(rendered[..3], lines(&["Search: stopped at step 7 of 12", "since your last answer:", "  passed step 1"])[..]);
-    assert_eq!(rendered[11..14], lines(&["  passed step 10", "  and 2 more", "stop: check failed: exit 101"])[..]);
-    assert_eq!(rendered[14], "line 6");
-    assert_eq!(rendered[53], "line 45");
-    assert_eq!(rendered[54..], lines(&["", "hint: saga runs this check itself when you stop", SKILL, "next: fix what failed, then run saga retry"])[..]);
-  }
-
-  #[test]
-  fn a_rejected_stop_lists_its_round_and_open_findings() {
-    let message = Message::Stopped(StopBlock {
-      saga: String::from("Search"),
-      step: 6,
-      total: 12,
-      fix: Some((2, 3)),
-      passes: Vec::new(),
-      reason: Reason::Rejected {
-        round: 1,
-        findings: vec![(2, String::from("src/search.rs:41: the empty query returns every step"))],
-      },
-      guide: guide("each finding is a subtask", Some("fix each open finding, then run saga resolve <k> for it")),
-    });
-
-    assert_eq!(
-      render(&message)[..3],
-      lines(&["Search: stopped at step 6 of 12, fix 2 of 3", "stop: review rejected (round 1)", "  2. src/search.rs:41: the empty query returns every step"])[..]
-    );
-  }
-
-  #[test]
-  fn a_pass_and_a_refusal_render_as_their_lines() {
-    assert_eq!(render(&Message::Passed(String::from("passed step 4"))), lines(&["passed step 4"]));
-    let refused = Message::Refused {
-      reason: String::from("saga: the saga config changed"),
-      guide: guide("run saga status to see every started saga and its steps", None),
-    };
-    assert_eq!(render(&refused), lines(&["saga: the saga config changed", "", "hint: run saga status to see every started saga and its steps", SKILL]));
+    assert_eq!(render(&rejected(Some(9))), lines(&["the user rejected step 9: split it"]));
+    assert_eq!(render(&rejected(None)), lines(&["the user rejected the begin question: split it"]));
   }
 
   #[test]
@@ -613,10 +436,6 @@ mod tests {
   #[test]
   fn each_command_acknowledgement_renders_its_line() {
     let cases = [
-      (Said::Resolved(2), vec!["resolved finding 2"]),
-      (Said::Declined(3), vec!["declined finding 3"]),
-      (Said::Held(String::from("held step 4: by user")), vec!["held step 4: by user"]),
-      (Said::EndAfterRun(String::from("work")), vec!["the end of work takes effect once the running check or review finishes"]),
       (Said::Begun(String::from("work")), vec!["begun work"]),
       (Said::NotBegun(String::from("work")), vec!["not begun work"]),
       (Said::KeptRefusal, vec!["kept the refusal"]),
@@ -626,10 +445,6 @@ mod tests {
         vec!["hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review"],
       ),
       (Said::Wrote(String::from(".saga/config.toml")), vec!["wrote .saga/config.toml"]),
-      (Said::EndRequested(String::from("done")), vec!["end requested: done"]),
-      (Said::NothingToAccept, vec!["nothing to accept"]),
-      (Said::Broken(String::from("work")), vec!["broken work: end and start again"]),
-      (Said::ChangedSaga(vec![String::from("removes First: passed")]), vec!["changed saga", "  removes First: passed"]),
       (Said::AcceptedSaga, vec!["accepted the saga"]),
     ];
     for (said, expected) in cases {
@@ -642,28 +457,6 @@ mod tests {
     assert_eq!(
       prompt(&Message::Said(Said::ReviewPrompt)),
       "agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review): "
-    );
-  }
-
-  #[test]
-  fn a_start_names_its_state_window_configs_and_found_files() {
-    let started = Said::Started {
-      saga: String::from("Work"),
-      state: String::from("/p/.saga/state/work.toml"),
-      window: String::from("/p"),
-      configs: vec![String::from("/home/u/.config/saga/config.toml")],
-      found: vec![String::from("/home/u/.config/saga/chapters/check.toml")],
-    };
-
-    assert_eq!(
-      render(&Message::Said(started)),
-      lines(&[
-        "Work: waits for the user to begin it",
-        "state: /p/.saga/state/work.toml",
-        "window: saga window /p",
-        "config: /home/u/.config/saga/config.toml",
-        "found: /home/u/.config/saga/chapters/check.toml",
-      ])
     );
   }
 }

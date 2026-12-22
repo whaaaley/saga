@@ -3,7 +3,7 @@ use crate::components::dialog::SIGN_OFF_WIDTH;
 use crate::components::dialog::{CLOSE_ROOM, Close};
 use crate::components::file_name;
 use crate::style::{BACKGROUND, LINE, LINE_RATIO, MUTED, PANEL, RED, TEXT};
-use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, transparent_black};
+use gpui::{AnyElement, App, FontWeight, HighlightStyle, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledText, Window, div, px, rgb, transparent_black};
 use std::rc::Rc;
 
 pub type Pressed = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -27,7 +27,7 @@ pub(crate) fn button_colors(accept: bool, busy: bool, accent: u32) -> (u32, u32)
   }
 }
 
-fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
+fn button(accept: bool, large: bool, dimmed: bool, buttons: &SignOffButtons) -> AnyElement {
   let label = if accept { buttons.labels.1 } else { buttons.labels.0 };
   let id = match (large, buttons.row) {
     (true, _) => ("dialog-button", usize::from(accept)),
@@ -35,7 +35,7 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
     (false, None) => ("band-button", usize::from(accept)),
   };
   let mut shown = div().id(id).flex().items_center().justify_center().rounded(px(if large { DIALOG_RADIUS } else { 6. })).child(label);
-  let (fill, ink) = button_colors(accept, buttons.busy, buttons.accent);
+  let (fill, ink) = button_colors(accept, buttons.busy || dimmed, buttons.accent);
   shown = shown.bg(rgb(fill)).text_color(rgb(ink));
   shown = shown.font_weight(FontWeight::SEMIBOLD);
   shown = if large {
@@ -65,8 +65,8 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
 }
 
 pub fn band_buttons(buttons: &SignOffButtons) -> AnyElement {
-  let row = div().flex_none().flex().items_start().gap_2().child(button(true, false, buttons));
-  row.children(buttons.rejectable.then(|| button(false, false, buttons))).into_any_element()
+  let row = div().flex_none().flex().items_start().gap_2().child(button(true, false, false, buttons));
+  row.children(buttons.rejectable.then(|| button(false, false, false, buttons))).into_any_element()
 }
 
 pub type Open = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -78,6 +78,14 @@ pub struct Fact {
   pub open: Option<Open>,
 }
 
+pub struct ReasonField {
+  pub before: String,
+  pub after: String,
+  pub focused: bool,
+  pub blank: bool,
+  pub on_focus: Open,
+}
+
 pub struct SignOffDialog {
   pub title: String,
   pub source: Option<String>,
@@ -87,6 +95,7 @@ pub struct SignOffDialog {
   pub facts: Vec<Fact>,
   pub screens: Option<AnyElement>,
   pub focus: Option<bool>,
+  pub reason: Option<ReasonField>,
   pub buttons: SignOffButtons,
   pub hint: String,
 }
@@ -110,15 +119,44 @@ pub fn sign_off_dialog(shown: SignOffDialog, opacity: f32, on_close: Close) -> A
   let screens = shown.screens.map(|screens| div().id("dialog-screens").max_h(px(LINES_HEIGHT)).overflow_y_scroll().child(screens));
   let waiting = div().flex().flex_col().gap_2().child(title).child(dialog_lines(shown.lines)).children(listed).children(note).children(screens);
   let facts = (!shown.facts.is_empty()).then(|| facts_table(shown.facts));
-  let mut row = div().flex().gap_2().child(ringed(shown.focus == Some(true), shown.buttons.accent, button(true, true, &shown.buttons)));
+  let blank = shown.reason.as_ref().is_some_and(|reason| reason.blank);
+  let field = shown.reason.map(|reason| reason_field(reason, shown.buttons.accent));
+  let mut row = div().flex().gap_2().child(ringed(shown.focus == Some(true), shown.buttons.accent, button(true, true, false, &shown.buttons)));
   if shown.buttons.rejectable {
-    row = row.child(ringed(shown.focus == Some(false), shown.buttons.accent, button(false, true, &shown.buttons)));
+    row = row.child(ringed(shown.focus == Some(false), shown.buttons.accent, button(false, true, blank, &shown.buttons)));
   }
   let hint = div().flex().justify_center().text_size(px(12.)).text_color(rgb(MUTED)).child(shown.hint);
   let mut content = vec![waiting.into_any_element()];
   content.extend(facts);
+  content.extend(field);
   content.extend([row.into_any_element(), hint.into_any_element()]);
   dialog::dialog("sign-off", SIGN_OFF_WIDTH, opacity, on_close, content)
+}
+
+const PLACEHOLDER: &str = "Tell the agent what to change";
+
+fn caret(before: &str, after: &str) -> (String, std::ops::Range<usize>) {
+  let under = after.chars().next().map_or(1, char::len_utf8);
+  let text = if after.is_empty() { format!("{} ", before) } else { format!("{}{}", before, after) };
+  (text, before.len()..before.len() + under)
+}
+
+fn reason_field(field: ReasonField, accent: u32) -> AnyElement {
+  let (text, at) = caret(&field.before, &field.after);
+  let block = HighlightStyle {
+    color: Some(rgb(PANEL).into()),
+    background_color: Some(rgb(TEXT).into()),
+    ..HighlightStyle::default()
+  };
+  let written = match (field.focused, field.before.is_empty() && field.after.is_empty()) {
+    (false, true) => div().text_color(rgb(MUTED)).child(PLACEHOLDER),
+    (true, true) => div().flex().child(StyledText::new(text).with_highlights([(at, block)])).child(div().text_color(rgb(MUTED)).child(PLACEHOLDER)),
+    (true, false) => div().child(StyledText::new(text).with_highlights([(at, block)])),
+    (false, false) => div().child(text),
+  };
+  let shown = div().id("dialog-reason").px_3().py_2().rounded(px(DIALOG_RADIUS)).bg(rgb(PANEL));
+  let shown = shown.border_1().border_color(rgb(if field.focused { accent } else { LINE })).cursor_text().child(written);
+  shown.on_click(move |_, window, cx| (field.on_focus)(window, cx)).into_any_element()
 }
 
 const LINES_HEIGHT: f32 = 320.;
@@ -153,6 +191,12 @@ fn facts_table(facts: Vec<Fact>) -> AnyElement {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_caret_covers_the_letter_after_it_or_a_space_past_the_end() {
+    assert_eq!(caret("too ", "é b"), (String::from("too é b"), 4..6));
+    assert_eq!(caret("too", ""), (String::from("too "), 3..4));
+  }
 
   #[test]
   fn a_busy_button_sits_on_the_quiet_fill_with_a_muted_label() {

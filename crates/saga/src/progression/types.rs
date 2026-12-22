@@ -29,21 +29,23 @@ pub(crate) struct State {
   #[serde(default)]
   pub(crate) passed: Vec<Passed>,
   #[serde(default)]
-  pub(crate) held: Vec<Held>,
-  #[serde(default)]
   pub(crate) rounds: Vec<Rounds>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) kept: Vec<Kept>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) receipts: Vec<Receipt>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) detached: Vec<Attempt>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) began: Vec<Began>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) signed: Vec<Signed>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) paused: Vec<Active>,
+  pub(crate) shelved: Vec<Active>,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) paused: bool,
+  #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
+  pub(crate) answers: usize,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) refused: Option<Refused>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) events: Vec<Event>,
 }
@@ -69,8 +71,8 @@ impl State {
     self.active.as_ref().map_or(0, |active| active.failures)
   }
 
-  pub(crate) fn failed(&self) -> Option<&String> {
-    self.active.as_ref().and_then(|active| active.failed.as_ref())
+  pub(crate) fn stopped(&self) -> Option<&Stopped> {
+    self.active.as_ref().and_then(|active| active.stopped.as_ref())
   }
 
   pub(crate) fn rejected(&self) -> usize {
@@ -107,7 +109,7 @@ pub(crate) struct Active {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) fixing: Option<usize>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) failed: Option<String>,
+  pub(crate) stopped: Option<Stopped>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) findings: Vec<Finding>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -133,18 +135,52 @@ pub(crate) struct Passed {
   pub(crate) steps: usize,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Clone, Default)]
-pub(crate) struct Held {
-  pub(crate) id: String,
-  pub(crate) inner: usize,
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+pub(crate) enum Stopped {
+  Failed { why: String },
+  Rejected { by_user: bool },
+  SignOff,
+  Escalated { reason: String },
+  Capped { why: String },
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Kind {
+  Begin,
+  SignOff,
+  Escalated,
+  Capped,
+  Edit,
+  End,
+  Restore,
+}
+
+impl Kind {
+  pub(crate) fn word(&self) -> &'static str {
+    match self {
+      Kind::Begin => "begin",
+      Kind::SignOff => "sign-off",
+      Kind::Escalated => "escalated",
+      Kind::Capped => "capped",
+      Kind::Edit => "edit",
+      Kind::End => "end",
+      Kind::Restore => "restore",
+    }
+  }
+
+  pub(crate) fn on_step(&self) -> bool {
+    matches!(self, Kind::SignOff | Kind::Escalated | Kind::Capped)
+  }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
+pub(crate) struct Refused {
+  pub(crate) kind: Kind,
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub(crate) about: String,
   pub(crate) reason: String,
-  pub(crate) mark: Mark,
-  #[serde(default)]
-  pub(crate) key: String,
-  #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
-  pub(crate) failed: usize,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) resume: Option<Active>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -170,12 +206,10 @@ pub(crate) struct Attempt {
   pub(crate) supervisor: Identity,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) runner: Option<Identity>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) consumed: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) ballots: Vec<Ballot>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-  pub(crate) auto: bool,
+  pub(crate) counted: bool,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -193,20 +227,17 @@ pub(crate) enum Gate {
   Check,
   Build,
   Review,
-  Retry,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(crate) struct Receipt {
   pub(crate) number: usize,
-  pub(crate) hashes: Vec<String>,
+  pub(crate) hash: String,
   pub(crate) outcome: String,
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub(crate) answer: String,
-  pub(crate) code: i32,
-  pub(crate) waiter: i32,
-  #[serde(default)]
-  pub(crate) keyless: bool,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) cancelled: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) passed: Option<usize>,
 }
@@ -220,15 +251,8 @@ pub(crate) struct Event {
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(crate) struct Finding {
   pub(crate) text: String,
-  pub(crate) resolved: bool,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) declined: Option<String>,
-}
-
-impl Finding {
-  pub(crate) fn closed(&self) -> bool {
-    self.resolved || self.declined.is_some()
-  }
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) answered: bool,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -254,14 +278,6 @@ pub(crate) struct Rounds {
   pub(crate) id: String,
   pub(crate) inner: usize,
   pub(crate) rounds: usize,
-}
-
-#[derive(PartialEq)]
-pub(crate) enum Lifecycle {
-  Waiting,
-  InProgress,
-  Held,
-  Complete,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]

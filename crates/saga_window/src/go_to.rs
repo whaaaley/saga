@@ -10,10 +10,9 @@ pub(crate) enum Toward {
 }
 
 pub(crate) fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
-  let active = chapters.iter().position(|chapter| chapter.label == Label::Active);
-  let held = chapters.iter().position(|chapter| chapter.label == Label::Held);
+  let active = chapters.iter().position(|chapter| matches!(chapter.label, Label::Active | Label::Waiting));
   let unreached = chapters.iter().position(|chapter| chapter.label == Label::Locked);
-  held.or(active).or(unreached).or(chapters.len().checked_sub(1))
+  active.or(unreached).or(chapters.len().checked_sub(1))
 }
 
 pub(crate) fn centered_line(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> usize {
@@ -31,9 +30,9 @@ pub(crate) fn placement(before: Option<&View>, after: &View) -> Option<bool> {
   if parse::restarted(before, after) {
     return Some(false);
   }
-  let View::Saga { status, complete, .. } = after else { return None };
-  let View::Saga { status: was, complete: was_complete, .. } = before else { return Some(false) };
-  if parse::active_number(status, *complete) != parse::active_number(was, *was_complete) {
+  let View::Saga { status, state, .. } = after else { return None };
+  let View::Saga { status: was, state: was_state, .. } = before else { return Some(false) };
+  if parse::active_number(status, state.complete()) != parse::active_number(was, was_state.complete()) {
     return Some(true);
   }
   if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters, &[]) != centered_line(&was.chapters, &[]) {
@@ -46,15 +45,14 @@ pub(crate) fn pill_label(chapters: &[ChapterLine]) -> Option<String> {
   let index = centered_index(chapters)?;
   let chapter = &chapters[index];
   let named = match chapter.label {
-    Label::Active => "Active step",
-    Label::Held => "Held step",
+    Label::Active | Label::Waiting => "Active step",
     _ => "Step",
   };
   Some(format!("{} {}", named, chapter.number))
 }
 
-pub(crate) fn first_held(chapters: &[ChapterLine]) -> Option<usize> {
-  chapters.iter().position(|chapter| chapter.label == Label::Held)
+pub(crate) fn first_waiting(chapters: &[ChapterLine]) -> Option<usize> {
+  chapters.iter().position(|chapter| chapter.label == Label::Waiting)
 }
 
 pub(crate) fn list_pill(lazy: &list_rows::LazyList, chapters: &[ChapterLine]) -> Option<Toward> {
@@ -98,17 +96,11 @@ mod tests {
     let chapters = [numbered(10, Label::Passed), numbered(11, Label::Active), numbered(12, Label::Locked)];
 
     assert_eq!(pill_label(&chapters), Some(String::from("Active step 11")));
+    assert_eq!(pill_label(&[numbered(4, Label::Waiting)]), Some(String::from("Active step 4")));
   }
 
   #[test]
-  fn with_no_active_step_the_pill_names_the_first_held_step() {
-    let chapters = [numbered(3, Label::Passed), numbered(4, Label::Held), numbered(5, Label::Held)];
-
-    assert_eq!(pill_label(&chapters), Some(String::from("Held step 4")));
-  }
-
-  #[test]
-  fn with_no_active_or_held_step_the_pill_names_the_last_step() {
+  fn with_no_active_step_the_pill_names_the_last_step() {
     let chapters = [numbered(1, Label::Passed), numbered(2, Label::Passed)];
 
     assert_eq!(pill_label(&chapters), Some(String::from("Step 2")));
@@ -143,16 +135,16 @@ mod tests {
   }
 
   #[test]
-  fn a_waiting_toast_glides_to_the_first_held_step_even_with_a_step_active() {
-    let chapters = [numbered(1, Label::Passed), numbered(2, Label::Held), numbered(3, Label::Active), numbered(4, Label::Held)];
+  fn a_waiting_toast_glides_to_the_step_waiting_on_the_user() {
+    let chapters = [numbered(1, Label::Passed), numbered(2, Label::Waiting), numbered(3, Label::Locked)];
 
-    assert_eq!(first_held(&chapters), Some(1));
+    assert_eq!(first_waiting(&chapters), Some(1));
   }
 
   #[test]
-  fn a_saga_with_no_held_step_has_nothing_to_glide_to() {
+  fn a_saga_with_no_step_waiting_has_nothing_to_glide_to() {
     let chapters = [numbered(1, Label::Passed), numbered(2, Label::Active)];
 
-    assert_eq!(first_held(&chapters), None);
+    assert_eq!(first_waiting(&chapters), None);
   }
 }

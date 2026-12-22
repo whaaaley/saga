@@ -2,37 +2,31 @@ use crate::output::print;
 
 pub(crate) const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 
-pub(crate) const ACCEPT_HINT: &str = "accept is the user's sign-off: show the user the change, and the window's Accept records it";
-
 pub(crate) const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting on this output";
 
-pub(crate) const HAND_OFF: &str = "the run hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the step waits until it does";
+pub(crate) const REFUSED_HINT: &str = "run saga status to see every started saga";
+
+pub(crate) const COMPLETE_HINT: &str = "the saga is complete; saga end --reason <text> <name> clears it";
+
+pub(crate) const ENDED_HINT: &str = "saga status shows what else is started";
+
+pub(crate) const ASKED_HINT: &str = "the user answers this in the window";
 
 pub(crate) const IN_CHECK: &str = "a check cannot change a saga";
 
-pub(crate) fn with_saga(text: &str, name: &str) -> String {
-  with_flag(text, &["saga retry", "saga resolve", "saga accept"], " --saga ", &print::shell_quoted(name))
-}
+const GO: &str = "saga go";
 
-fn with_flag(text: &str, commands: &[&str], flag: &str, value: &str) -> String {
-  let mut named = String::from(text);
-  for command in commands {
-    let pieces: Vec<&str> = named.split(command).collect();
-    let mut joined = String::from(pieces[0]);
-    for piece in &pieces[1..] {
-      joined.push_str(command);
-      let (named_saga, rest) = match piece.strip_prefix(" --saga ") {
-        Some(after) if flag != " --saga " => piece.split_at(" --saga ".len() + after.find(' ').unwrap_or(after.len())),
-        _ => ("", *piece),
-      };
-      joined.push_str(named_saga);
-      if !rest.starts_with(flag) {
-        joined.push_str(flag);
-        joined.push_str(value);
-      }
-      joined.push_str(rest);
+pub(crate) fn with_saga(text: &str, name: &str) -> String {
+  let flag = format!(" --saga {}", print::shell_quoted(name));
+  let mut pieces = text.split(GO);
+  let mut named = String::from(pieces.next().unwrap_or_default());
+  for piece in pieces {
+    let word = piece.starts_with(|next: char| next.is_ascii_alphanumeric());
+    named.push_str(GO);
+    if !word && !piece.starts_with(" --saga ") {
+      named.push_str(&flag);
     }
-    named = joined;
+    named.push_str(piece);
   }
   named
 }

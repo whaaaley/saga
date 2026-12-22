@@ -27,11 +27,11 @@ sox "$work/chapter-1.wav" "$work/chapter-2.wav" "$work/chapter-3.wav" crates/sag
 note step "$G5" 0.2 0.2
 cp "$work/step.wav" crates/saga_window/assets/sounds/step.wav
 
-note held-1 "$E6" 0.08 0.03
-note held-2 "$C6" 0.12 0.03
-note held-3 "$E6" 0.08 0.03
-note held-4 "$C6" 0.12 0.12
-sox "$work/held-1.wav" "$work/held-2.wav" "$work/held-3.wav" "$work/held-4.wav" crates/saga_window/assets/sounds/held.wav
+note waiting-1 "$E6" 0.08 0.03
+note waiting-2 "$C6" 0.12 0.03
+note waiting-3 "$E6" 0.08 0.03
+note waiting-4 "$C6" 0.12 0.12
+sox "$work/waiting-1.wav" "$work/waiting-2.wav" "$work/waiting-3.wav" "$work/waiting-4.wav" crates/saga_window/assets/sounds/waiting.wav
 
 note saga-1 "$G5" 0.08 0.03
 note saga-2 "$C6" 0.2 0.03

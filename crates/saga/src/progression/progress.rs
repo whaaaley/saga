@@ -1,6 +1,6 @@
 use crate::format::saga::{Chapter, Entry, Saga};
 use crate::progression::editing;
-use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, KeptFix, Lifecycle, Mark, Passed, Rounds, State};
+use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Identity, Kept, KeptFix, Mark, Passed, Rounds, State, Stopped};
 use crate::requests::pin;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
@@ -12,11 +12,7 @@ pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
     }
   }
   if starts.is_empty() {
-    return vec![Finding {
-      text: lines.join(" "),
-      resolved: false,
-      declined: None,
-    }];
+    return vec![Finding { text: lines.join(" "), answered: false }];
   }
   let ends = starts.iter().skip(1).copied().chain(std::iter::once(lines.len()));
   starts
@@ -28,8 +24,7 @@ pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
       let prefix = format!("{}. ", number + 1);
       Finding {
         text: joined.strip_prefix(&prefix).unwrap_or(&joined).to_string(),
-        resolved: false,
-        declined: None,
+        answered: false,
       }
     })
     .collect()
@@ -56,7 +51,7 @@ pub(crate) fn keep_findings(state: State) -> State {
   let round = Kept {
     id: active.entry.clone(),
     inner: active.inner,
-    round: active.rejected,
+    round: active.rejected.max(1),
     findings: active.findings.clone(),
     reviewers: active.round_reviewers.clone(),
     fixes: active.fixes.iter().enumerate().map(|(index, goal)| KeptFix { goal: goal.clone(), done: index < ran }).collect(),
@@ -92,11 +87,6 @@ pub(crate) fn keep_last_round(state: State) -> State {
   State { kept, ..state }
 }
 
-pub(crate) fn all_attempts(state: &State) -> Vec<Attempt> {
-  let carried = state.running().clone();
-  carried.into_iter().chain(state.detached.iter().cloned()).collect()
-}
-
 pub(crate) fn with_phase(mut state: State, hash: &str, gate: Gate, runner: Option<Identity>) -> Option<State> {
   let found = state.active.as_mut().and_then(|active| active.running.as_mut()).filter(|attempt| attempt.hash == hash)?;
   found.gate = gate;
@@ -105,8 +95,7 @@ pub(crate) fn with_phase(mut state: State, hash: &str, gate: Gate, runner: Optio
 }
 
 pub(crate) fn with_attempt(mut state: State, hash: &str, change: impl FnOnce(&mut Attempt)) -> Option<State> {
-  let carried = state.active.as_mut().and_then(|active| active.running.as_mut());
-  change(carried.into_iter().chain(state.detached.iter_mut()).find(|attempt| attempt.hash == hash)?);
+  change(state.active.as_mut().and_then(|active| active.running.as_mut()).filter(|attempt| attempt.hash == hash)?);
   Some(state)
 }
 
@@ -114,34 +103,7 @@ pub(crate) fn without_attempt(mut state: State, hash: &str) -> State {
   if let Some(active) = state.active.as_mut().filter(|active| active.running.as_ref().is_some_and(|attempt| attempt.hash == hash)) {
     active.running = None;
   }
-  state.detached.retain(|attempt| attempt.hash != hash);
   state
-}
-
-pub(crate) fn without(held: &[Held], target: usize) -> Vec<Held> {
-  held.iter().enumerate().filter(|(index, _)| *index != target).map(|(_, each)| each.clone()).collect()
-}
-
-pub(crate) fn held_places(saga: &Saga, state: &State) -> Vec<(usize, Held)> {
-  let mut places: Vec<(usize, Held)> = state.held.iter().map(|held| (held_index(saga, held), held.clone())).collect();
-  places.sort_by_key(|(index, _)| *index);
-  places
-}
-
-pub(crate) fn held_index(saga: &Saga, held: &Held) -> usize {
-  index_of(saga, &held.id, held.inner).unwrap_or(held.inner)
-}
-
-pub(crate) fn lifecycle(state: &State) -> Lifecycle {
-  if state.waiting {
-    Lifecycle::Waiting
-  } else if !state.complete() {
-    Lifecycle::InProgress
-  } else if !state.held.is_empty() {
-    Lifecycle::Held
-  } else {
-    Lifecycle::Complete
-  }
 }
 
 pub(crate) fn place_of(saga: &Saga, index: usize) -> Option<(String, usize)> {
@@ -158,11 +120,7 @@ pub(crate) fn settle(saga: &Saga, stored: State) -> anyhow::Result<State> {
 }
 
 pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> anyhow::Result<State> {
-  let list: Vec<Active> = stored.active.iter().cloned().collect();
-  if let Some(problem) = list.iter().find_map(|active| missing_active(saga, &stored, active)) {
-    return Err(anyhow::Error::msg(problem));
-  }
-  if let Some(problem) = stored.held.iter().find_map(|held| held_break(saga, &stored, held)) {
+  if let Some(problem) = stored.active.iter().find_map(|active| missing_active(saga, &stored, active)) {
     return Err(anyhow::Error::msg(problem));
   }
 
@@ -171,7 +129,8 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
       Passing::Kept => continue,
       Passing::Gone(_) if deciding.is_some_and(|id| id != passed.id) => continue,
       Passing::Gone(problem) => return Err(anyhow::Error::msg(problem)),
-      Passing::Appended(entry) => return reopen(saga, &stored, position, entry, deciding),
+      Passing::Appended(_) if deciding.is_some() => continue,
+      Passing::Appended(entry) => return reopen(saga, &stored, position, entry),
     }
   }
 
@@ -179,34 +138,29 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return Err(anyhow::Error::msg(problem));
   }
   let deciding_on = |active: &&Active| deciding.is_none_or(|id| id == active.entry);
-  if let Some(problem) = list.iter().filter(deciding_on).find_map(|active| active_break(saga, &stored, active)) {
+  if let Some(problem) = stored.active.iter().filter(deciding_on).find_map(|active| active_break(saga, &stored, active)) {
     return Err(anyhow::Error::msg(problem));
   }
 
-  if stored.waiting {
+  if stored.waiting || stored.active.is_some() {
     return Ok(stored);
   }
-  let Some(first) = list.into_iter().next() else {
-    return Ok(open_earliest(saga, &stored).unwrap_or_else(|| finish(stored)));
-  };
-  Ok(State { active: Some(first), ..stored })
+  Ok(open_earliest(saga, stored))
 }
 
 pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
   let kept = editing::kept(saga, stored.clone());
   let stored = &kept;
-  let list: Vec<Active> = stored.active.iter().cloned().collect();
-  let mut found: Vec<String> = list.iter().filter_map(|active| missing_active(saga, stored, active)).collect();
-  found.extend(stored.held.iter().filter_map(|held| held_break(saga, stored, held)));
+  let mut found: Vec<String> = stored.active.iter().filter_map(|active| missing_active(saga, stored, active)).collect();
   for (position, passed) in stored.passed.iter().enumerate() {
     match passed_break(saga, stored, passed) {
       Passing::Kept => {}
       Passing::Gone(problem) => found.push(problem),
-      Passing::Appended(entry) => found.extend(reopen(saga, stored, position, entry, None).err().map(|error| format!("{:#}", error))),
+      Passing::Appended(entry) => found.extend(reopen(saga, stored, position, entry).err().map(|error| format!("{:#}", error))),
     }
   }
   found.extend((0..saga.entries.len()).filter_map(|place| open_break(saga, stored, place)));
-  found.extend(list.iter().filter_map(|active| active_break(saga, stored, active)));
+  found.extend(stored.active.iter().filter_map(|active| active_break(saga, stored, active)));
   found.extend(editing::disturbed(saga, stored));
   found
 }
@@ -222,15 +176,6 @@ fn missing_active(saga: &Saga, stored: &State, active: &Active) -> Option<String
   gone.then(|| format!("{} no longer holds the active entry {}; restore it", stored.saga, active.entry))
 }
 
-fn held_break(saga: &Saga, stored: &State, held: &Held) -> Option<String> {
-  let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
-    return Some(format!("{} no longer holds the held entry {}; restore it", stored.saga, held.id));
-  };
-  let before_active = stored.active.iter().chain(stored.paused.iter()).any(|active| active.entry == held.id && held.inner < active.inner);
-  let stands = (is_worked_past(stored, &held.id) || before_active) && held.inner < saga.entries[entry].count;
-  (!stands).then(|| format!("the held step {} of entry {} no longer stands in worked-past work in {}; restore it", held.inner + 1, held.id, stored.saga))
-}
-
 fn passed_break(saga: &Saga, stored: &State, passed: &Passed) -> Passing {
   let Some(entry) = saga.entries.iter().position(|found| found.id == passed.id) else {
     return Passing::Gone(format!("{} no longer holds the passed entry {}; restore it in {}", stored.saga, passed.id, stored.saga));
@@ -244,7 +189,7 @@ fn open_break(saga: &Saga, stored: &State, place: usize) -> Option<String> {
   if open && entry.written && !entry.needs.is_empty() {
     let untouched = |id: &str| {
       let started = is_worked_past(stored, id) || is_active(stored, id);
-      !started && !is_paused(stored, id)
+      !started && !is_shelved(stored, id)
     };
     let skipped: Vec<&str> = saga.entries[..place].iter().map(|earlier| earlier.id.as_str()).filter(|id| untouched(id)).collect();
     if !skipped.is_empty() {
@@ -277,7 +222,7 @@ fn active_break(saga: &Saga, stored: &State, active: &Active) -> Option<String> 
   Some(format!("step {} of {} now ends before fix {}", number, stored.saga, gone + 1))
 }
 
-pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize, deciding: Option<&str>) -> anyhow::Result<State> {
+pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize) -> anyhow::Result<State> {
   let passed = &stored.passed[position];
   let id = &passed.id;
   for other in saga.entries.iter().filter(|other| other.needs.contains(id)) {
@@ -286,38 +231,19 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
       return Err(anyhow::anyhow!("entry {} needs {}, so {} cannot reopen for steps appended to it", other.id, id, id));
     }
   }
-  let displaced: Vec<String> = saga.entries.iter().filter(|other| other.needs.contains(id) && is_active(stored, &other.id)).map(|other| other.id.clone()).collect();
-  let is_displaced = |found: &String| displaced.contains(found);
-  let mut detached = stored.detached.clone();
-  let mut list = Vec::new();
-  if let Some(active) = stored.active.clone() {
-    if is_displaced(&active.entry) {
-      detached.extend(active.running);
-    } else {
-      list.push(active);
-    }
-  }
-  let reopened = fresh_active(saga, entry, passed.steps);
-  let held_elsewhere = stored.held.iter().any(|held| !is_displaced(&held.id));
-  let primary_gone = (stored.entry().as_ref().is_some_and(is_displaced) || stored.entry().is_none()) && !held_elsewhere;
-  let mut paused: Vec<Active> = stored.paused.iter().filter(|active| !is_displaced(&active.entry)).cloned().collect();
-  if primary_gone {
-    list.insert(0, reopened);
-  } else {
-    paused.push(reopened);
-  }
+  let displaced = |found: &String| saga.entries.iter().any(|other| &other.id == found && other.needs.contains(id));
+  let mut shelved: Vec<Active> = stored.shelved.iter().chain(&stored.active).filter(|active| !displaced(&active.entry)).cloned().collect();
+  let dropped = |found: &String| displaced(found) && (is_active(stored, found) || is_shelved(stored, found));
+  shelved.push(fresh_active(saga, entry, passed.steps));
   let shrunk = State {
     passed: stored.passed.iter().enumerate().filter(|(index, _)| *index != position).map(|(_, kept)| kept.clone()).collect(),
-    held: stored.held.iter().filter(|held| !is_displaced(&held.id)).cloned().collect(),
-    rounds: stored.rounds.iter().filter(|record| !is_displaced(&record.id)).cloned().collect(),
-    kept: stored.kept.iter().filter(|round| !is_displaced(&round.id)).cloned().collect(),
-    paused,
-    detached,
+    rounds: stored.rounds.iter().filter(|record| !dropped(&record.id)).cloned().collect(),
+    kept: stored.kept.iter().filter(|round| !dropped(&round.id)).cloned().collect(),
+    shelved,
     active: None,
     ..stored.clone()
   };
-  let reopened_state = State { active: list.into_iter().next(), ..shrunk };
-  settle_for(saga, reopened_state, deciding)
+  settle_for(saga, shrunk, None)
 }
 
 pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> State {
@@ -356,7 +282,7 @@ pub(crate) fn cleared(mut state: State) -> State {
     active.failures = 0;
     active.rejected = 0;
     active.fixing = None;
-    active.failed = None;
+    active.stopped = None;
     active.findings = Vec::new();
   }
   state
@@ -376,33 +302,15 @@ pub(crate) fn step(saga: &Saga, state: State) -> State {
 pub(crate) fn passed_by(saga: &Saga, before: &State, after: &State) -> Option<usize> {
   let at = before.at(saga);
   let moved = before.entry() != after.entry() || before.inner() != after.inner();
-  let held = after.held.iter().any(|held| held_index(saga, held) == at);
-  (before.entry().is_some() && moved && !held).then_some(at)
+  (before.entry().is_some() && moved).then_some(at)
 }
 
 pub(crate) fn is_worked_past(state: &State, id: &str) -> bool {
   state.passed.iter().any(|passed| passed.id == id)
 }
 
-pub(crate) fn is_paused(state: &State, id: &str) -> bool {
-  state.paused.iter().any(|paused| paused.entry == id)
-}
-
-pub(crate) fn pause(saga: &Saga, mut state: State, active: Active) -> State {
-  state.paused.push(active);
-  open_next(saga, State { active: None, ..state })
-}
-
-pub(crate) fn resume(state: State, id: &str, inner: usize) -> State {
-  let Some(place) = state.paused.iter().position(|paused| paused.entry == id && paused.inner == inner + 1) else {
-    return state;
-  };
-  if state.active.is_some() {
-    return state;
-  }
-  let mut paused = state.paused.clone();
-  let opened = paused.remove(place);
-  State { paused, active: Some(opened), ..state }
+pub(crate) fn is_shelved(state: &State, id: &str) -> bool {
+  state.shelved.iter().any(|shelved| shelved.entry == id)
 }
 
 pub(crate) fn is_active(state: &State, id: &str) -> bool {
@@ -411,79 +319,29 @@ pub(crate) fn is_active(state: &State, id: &str) -> bool {
 
 pub(crate) fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> {
   let found = &saga.entries[entry];
-  for need in &found.needs {
-    let why = if !is_worked_past(state, need) {
-      "is not done yet"
-    } else if found.written && state.held.iter().any(|held| &held.id == need) {
-      "holds a step waiting on the user"
-    } else {
-      continue;
-    };
-    return Some(format!("entry {} needs {}, which {}", found.id, need, why));
-  }
-  None
-}
-
-pub(crate) fn waiting(saga: &Saga, state: &State) -> Vec<Vec<usize>> {
-  let held = held_places(saga, state);
-  let mut waits: Vec<Vec<usize>> = Vec::new();
-  for entry in &saga.entries {
-    let mut found = Vec::new();
-    for need in &entry.needs {
-      let Some(place) = saga.entries.iter().position(|other| &other.id == need) else { continue };
-      if entry.written {
-        found.extend(held.iter().filter(|(_, record)| &record.id == need).map(|(index, _)| *index));
-      }
-      if !is_worked_past(state, need) {
-        found.extend(waits[place].iter().copied());
-      }
-    }
-    found.sort();
-    found.dedup();
-    waits.push(found);
-  }
-  waits
-}
-
-pub(crate) fn next_met(saga: &Saga, state: &State) -> Option<usize> {
-  (0..saga.entries.len()).find(|&entry| {
-    let id = &saga.entries[entry].id;
-    !is_worked_past(state, id) && !is_active(state, id) && !is_paused(state, id) && unmet(saga, state, entry).is_none()
-  })
+  let need = found.needs.iter().find(|need| !is_worked_past(state, need))?;
+  Some(format!("entry {} needs {}, which is not done yet", found.id, need))
 }
 
 pub(crate) fn open_next(saga: &Saga, state: State) -> State {
-  let mut cleared = cleared(state);
-  cleared.active.iter_mut().for_each(|active| active.running = None);
-  open_earliest(saga, &cleared).unwrap_or_else(|| finish(cleared))
+  open_earliest(saga, State { active: None, ..state })
 }
 
-fn open_earliest(saga: &Saga, state: &State) -> Option<State> {
-  if !state.held.is_empty() {
-    return None;
+fn open_earliest(saga: &Saga, state: State) -> State {
+  let Some(entry) = saga.entries.iter().position(|entry| !is_worked_past(&state, &entry.id)) else {
+    return finish(state);
+  };
+  let id = &saga.entries[entry].id;
+  let Some(at) = state.shelved.iter().position(|shelved| &shelved.entry == id) else {
+    return place(saga, state, entry, 0);
+  };
+  let mut opened = state;
+  let active = opened.shelved.remove(at);
+  State {
+    active: Some(active),
+    checkpoint: None,
+    ..opened
   }
-  let place_of = |id: &str| saga.entries.iter().position(|entry| entry.id == id).unwrap_or(usize::MAX);
-  let ready = in_file_order(saga, state.paused.clone()).into_iter().next();
-  let met = next_met(saga, state);
-  match (ready, met) {
-    (Some(ready), met) if met.is_none_or(|entry| place_of(&ready.entry) < entry) => {
-      let paused = state.paused.iter().filter(|active| active.entry != ready.entry).cloned().collect();
-      Some(State {
-        paused,
-        active: Some(ready),
-        ..state.clone()
-      })
-    }
-    (_, Some(entry)) => Some(place(saga, state.clone(), entry, 0)),
-    (_, None) => None,
-  }
-}
-
-pub(crate) fn wake(saga: &Saga, state: State) -> State {
-  if state.active.is_some() {
-    return state;
-  }
-  open_earliest(saga, &state).unwrap_or(state)
 }
 
 pub(crate) fn title(saga: &Saga, entry: &Entry) -> String {
@@ -504,33 +362,24 @@ pub(crate) fn on_fix(saga: &Saga, active: &mut Active, fixing: Option<usize>) {
   active.mark = mark(saga, &active.entry, active.inner, fixing);
 }
 
+pub(crate) fn asks_sign_off(saga: &Saga, id: &str, inner: usize) -> bool {
+  index_of(saga, id, inner).and_then(|index| saga.chapter.get(index)).is_some_and(|chapter| chapter.by_user)
+}
+
 pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
+  let id = &saga.entries[entry].id;
   Active {
-    entry: saga.entries[entry].id.clone(),
+    entry: id.clone(),
     inner,
-    mark: mark(saga, &saga.entries[entry].id, inner, None),
+    mark: mark(saga, id, inner, None),
     failures: 0,
     rejected: 0,
     fixing: None,
-    failed: None,
+    stopped: asks_sign_off(saga, id, inner).then_some(Stopped::SignOff),
     findings: Vec::new(),
     issued: Vec::new(),
     round_reviewers: Vec::new(),
     fixes: Vec::new(),
     running: None,
   }
-}
-
-pub(crate) fn in_file_order(saga: &Saga, mut list: Vec<Active>) -> Vec<Active> {
-  list.sort_by_key(|active| index_of(saga, &active.entry, active.inner).unwrap_or_default());
-  list
-}
-
-pub(crate) fn is_blocked(state: &State, entry: &Entry, waits: &[usize]) -> bool {
-  !waits.is_empty() && !is_worked_past(state, &entry.id) && !is_active(state, &entry.id)
-}
-
-pub(crate) fn needs_suffix(waits: &[usize]) -> String {
-  let listed: Vec<String> = waits.iter().map(|index| (index + 1).to_string()).collect();
-  format!(" (needs {})", listed.join(", "))
 }

@@ -208,7 +208,7 @@ mod tests {
     };
     let listed = |name: &str| Listed {
       name: String::from(name),
-      lifecycle: crate::tabs::Lifecycle::InProgress,
+      lifecycle: crate::tabs::Lifecycle::Running,
       run: 1,
     };
     let order = vec![tab("/a", "gone"), tab("/a", "kept"), tab("/b", "other")];

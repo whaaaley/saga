@@ -1,5 +1,6 @@
-use crate::parse::{Label, Status};
-use crate::style::{AMBER, BLUE, DING, EDGE, GREEN, LINE, MUTED, RED, RULE, SEGMENT_GAP};
+use crate::parse::{Current, Kind, Label, Status};
+use crate::style::{AMBER, BLUE, DING, EDGE, GREEN, LINE, MUTED, RULE, SEGMENT_GAP};
+use crate::tabs::Lifecycle;
 use crate::{animation, parse, style};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, relative, rgb};
 
@@ -27,7 +28,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       .overflow_hidden()
       .bg(rgb(LINE))
       .child(div().h_full().w(filled).bg(fill))
-      .child(div().h_full().w(if complete { relative(0.) } else { share(track.held) }).bg(rgb(AMBER)))
+      .child(div().h_full().w(if complete { relative(0.) } else { share(track.waiting) }).bg(rgb(AMBER)))
       .into_any_element()
   };
   let tick = |color: u32| div().flex_none().w(px(2.)).h(px(16.)).rounded_full().bg(rgb(color));
@@ -86,7 +87,7 @@ pub fn folded_blocks(status: &Status) -> Vec<usize> {
 #[derive(Default)]
 pub struct Track {
   pub passed: usize,
-  pub held: usize,
+  pub waiting: usize,
   pub total: usize,
   pub active: bool,
   pub first: usize,
@@ -102,7 +103,7 @@ pub fn tracks(status: &Status) -> Vec<Track> {
       track.total += 1;
       match step.label {
         Label::Passed => track.passed += 1,
-        Label::Held => track.held += 1,
+        Label::Waiting => track.waiting += 1,
         Label::Active => track.active = true,
         _ => {}
       }
@@ -117,22 +118,20 @@ pub const FOLD_SHARE: f32 = 0.4;
 
 const FOLDED_BLOCK: f32 = 40.;
 
-pub fn header_state(complete: bool, held: bool, ending: bool, waiting: bool) -> (&'static str, u32) {
-  if ending {
-    ("END REQUESTED", AMBER)
-  } else if waiting {
-    ("WAITING", MUTED)
-  } else if complete {
-    ("COMPLETE", GREEN)
-  } else if held {
-    ("HELD", RED)
-  } else {
-    ("IN PROGRESS", MUTED)
+pub fn header_state(state: Lifecycle, current: Option<&Current>) -> (&'static str, u32) {
+  let kind = current.and_then(|current| current.question.as_ref()).map(|question| question.kind);
+  match state {
+    _ if kind == Some(Kind::End) => ("END REQUESTED", AMBER),
+    _ if current.is_some_and(|current| current.waiting) => ("WAITING", MUTED),
+    Lifecycle::Running | Lifecycle::Agent => ("IN PROGRESS", MUTED),
+    Lifecycle::User => ("WAITING ON YOU", AMBER),
+    Lifecycle::Paused => ("PAUSED", MUTED),
+    Lifecycle::Complete => ("COMPLETE", GREEN),
   }
 }
 
-pub fn header(status: &Status, complete: bool, held: bool, ending: bool, waiting: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
-  framed(status, parse::eyebrow(status), header_state(complete, held, ending, waiting), complete, signing, beside)
+pub fn header(status: &Status, state: Lifecycle, current: Option<&Current>, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
+  framed(status, parse::eyebrow(status), header_state(state, current), state.complete(), signing, beside)
 }
 
 pub fn preview_header(status: &Status, eyebrow: String) -> impl IntoElement {
@@ -182,7 +181,7 @@ mod tests {
   fn each_chapter_is_one_track_filled_by_its_passed_steps() {
     let status = parse::parse_status("Plan\nchapter 1: Build\n  passed  1. A\n  active  2. B\nchapter 2: Ship\n  locked  3. C\n");
 
-    let fills: Vec<(usize, usize, usize, bool, usize)> = tracks(&status).iter().map(|track| (track.passed, track.held, track.total, track.active, track.first)).collect();
+    let fills: Vec<(usize, usize, usize, bool, usize)> = tracks(&status).iter().map(|track| (track.passed, track.waiting, track.total, track.active, track.first)).collect();
 
     assert_eq!(fills, [(1, 0, 2, true, 0), (0, 0, 1, false, 2)]);
   }
@@ -195,10 +194,10 @@ mod tests {
   }
 
   #[test]
-  fn a_held_step_counts_toward_its_chapter_held_fill() {
-    let status = parse::parse_status("Plan\nchapter 1: Build\n  passed  1. A\n  held    2. B\n  locked  3. C\n");
+  fn a_waiting_step_counts_toward_its_chapter_s_waiting_fill() {
+    let status = parse::parse_status("Plan\nchapter 1: Build\n  passed  1. A\n  active  2. B\n    stop     sign-off\n    asks     sign-off ab12\n  locked  3. C\n");
 
-    let fills: Vec<(usize, usize, usize, bool)> = tracks(&status).iter().map(|track| (track.passed, track.held, track.total, track.active)).collect();
+    let fills: Vec<(usize, usize, usize, bool)> = tracks(&status).iter().map(|track| (track.passed, track.waiting, track.total, track.active)).collect();
 
     assert_eq!(fills, [(1, 1, 3, false)]);
   }
@@ -210,7 +209,7 @@ mod tests {
 
   #[test]
   fn an_unfinished_step_before_a_passed_milestone_keeps_the_bar_unfolded() {
-    assert_eq!(folded(&parse::parse_status(&RELEASED.replace("passed  1. Build it", "held    1. Build it"))), 0);
+    assert_eq!(folded(&parse::parse_status(&RELEASED.replace("passed  1. Build it", "active  1. Build it"))), 0);
   }
 
   #[test]
@@ -229,7 +228,9 @@ mod tests {
 
   #[test]
   fn unfinished_work_between_two_passed_milestones_folds_only_through_the_earlier() {
-    let both = RELEASED.replace("active  3. Grow it", "held    3. Grow it").replace("locked  4. Ship again", "passed  4. Ship again");
+    let both = RELEASED
+      .replace("active  3. Grow it", "active  3. Grow it\n    stop     sign-off\n    asks     sign-off ab12")
+      .replace("locked  4. Ship again", "passed  4. Ship again");
 
     assert_eq!(folded(&parse::parse_status(&both)), 2);
   }
@@ -240,13 +241,20 @@ mod tests {
   }
 
   #[test]
-  fn an_end_requested_of_a_waiting_saga_names_the_end() {
-    assert_eq!(header_state(false, false, true, true).0, "END REQUESTED");
+  fn a_saga_asked_to_end_names_the_end_whatever_its_state() {
+    let asked = parse::parse_current("Plan: stopped at step 2 of 4, for the user\nstop: end: moved elsewhere\nid: ab12\n");
+
+    assert_eq!(header_state(Lifecycle::User, asked.as_ref()).0, "END REQUESTED");
+    assert_eq!(header_state(Lifecycle::Complete, asked.as_ref()).0, "END REQUESTED");
   }
 
   #[test]
-  fn a_waiting_saga_with_no_end_asked_says_waiting() {
-    assert_eq!(header_state(false, false, false, true).0, "WAITING");
+  fn each_state_of_a_saga_has_its_own_word_and_one_not_yet_begun_says_waiting() {
+    let unbegun = parse::parse_current("Plan: waits for the user to begin it\nid: ab12\n");
+    let states = [Lifecycle::Running, Lifecycle::Agent, Lifecycle::User, Lifecycle::Paused, Lifecycle::Complete];
+
+    assert_eq!(states.map(|state| header_state(state, None).0), ["IN PROGRESS", "IN PROGRESS", "WAITING ON YOU", "PAUSED", "COMPLETE"]);
+    assert_eq!(header_state(Lifecycle::User, unbegun.as_ref()).0, "WAITING");
   }
 
   #[gpui::test]
@@ -258,7 +266,7 @@ mod tests {
       let preview = div()
         .debug_selector(|| String::from("preview"))
         .child(preview_header(&shown, String::from("PREVIEW / 4 STEPS / 0 WEAK CHECKS / NOTHING STARTED")));
-      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, false, false, false, true, None, None));
+      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, Lifecycle::User, None, None, None));
       div().w(px(720.)).child(preview).child(waiting).into_any_element()
     });
 
@@ -274,7 +282,7 @@ mod tests {
     let buttons = div().w(px(150.)).h(px(28.)).debug_selector(|| String::from("buttons")).into_any_element();
 
     cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(720.), px(900.)), move |_, _| {
-      div().w(px(720.)).child(header(&status, false, false, false, false, Some((line, buttons)), None)).into_any_element()
+      div().w(px(720.)).child(header(&status, Lifecycle::User, None, Some((line, buttons)), None)).into_any_element()
     });
 
     let shown = cx.debug_bounds("buttons").unwrap();

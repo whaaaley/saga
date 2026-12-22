@@ -1,29 +1,39 @@
 use crate::format::saga::Saga;
-use crate::gates::outcome::Applied;
 use crate::progression::progress;
 use crate::progression::types::{Signed, State};
 use crate::state::history;
 
-pub(crate) fn pass_active(saga: &Saga, state: State) -> Applied {
-  let number = state.at(saga) + 1;
-  let worked = progress::record_rounds(progress::keep_last_round(progress::keep_findings(state)));
-  let index = worked.at(saga);
-  let passed = progress::wake(saga, progress::step(saga, worked));
-  let events = history::passed_events(saga, index, &passed);
-  (passed, format!("passed step {}", number), events, 0, 0, false)
+pub(crate) struct Passing {
+  pub(crate) state: State,
+  pub(crate) line: String,
+  pub(crate) events: Vec<String>,
 }
 
-pub(crate) fn pass_held(saga: &Saga, state: State, place: usize) -> Applied {
-  let index = progress::held_index(saga, &state.held[place]);
-  let record = state.held[place].clone();
-  let held = progress::without(&state.held, place);
-  let mut signed: Vec<Signed> = state.signed.iter().filter(|kept| kept.id != record.id || kept.inner != record.inner).cloned().collect();
-  signed.push(Signed {
-    id: record.id.clone(),
-    inner: record.inner,
+pub(crate) fn pass_active(saga: &Saga, state: State) -> Passing {
+  let index = state.at(saga);
+  let worked = progress::record_rounds(progress::keep_last_round(progress::keep_findings(state)));
+  passed(saga, worked, index)
+}
+
+pub(crate) fn pass_answered(saga: &Saga, state: State) -> Passing {
+  let index = state.at(saga);
+  let (id, inner) = (state.entry().unwrap_or_default(), state.inner().unwrap_or_default());
+  let mut worked = progress::record_rounds(progress::keep_findings(state));
+  worked.signed.retain(|signed| signed.id != id || signed.inner != inner);
+  worked.signed.push(Signed {
+    id,
+    inner,
     at: crate::gates::process::now_millis(),
   });
-  let passed = progress::wake(saga, progress::resume(State { held, signed, ..state }, &record.id, record.inner));
-  let events = history::passed_events(saga, index, &passed);
-  (passed, format!("passed step {}", index + 1), events, 0, 0, false)
+  passed(saga, worked, index)
+}
+
+fn passed(saga: &Saga, worked: State, index: usize) -> Passing {
+  let state = progress::step(saga, worked);
+  let events = history::passed_events(saga, index, &state);
+  Passing {
+    state,
+    line: format!("passed step {}", index + 1),
+    events,
+  }
 }

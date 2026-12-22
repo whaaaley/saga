@@ -39,7 +39,7 @@ pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -
     folder(project.join(".saga/history")),
     folder(project.join(".saga/agents")),
     folder(unlock.clone()),
-    folder(socket::request_folder(home, project, "saga")),
+    folder(unlock.join("saga")),
   ];
   for tool in tools {
     found.push(folder(unlock.join(tool)));

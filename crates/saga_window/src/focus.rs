@@ -2,9 +2,8 @@ use crate::sign_off::DialogTarget;
 
 pub(crate) type Ringed = (DialogTarget, bool);
 
-pub(crate) fn drawn_pairs(strip: &[DialogTarget], header: Option<bool>, rows: &[(usize, bool)]) -> Vec<(DialogTarget, bool)> {
-  let mut pairs: Vec<(DialogTarget, bool)> = header.map(|rejectable| (DialogTarget::Header, rejectable)).into_iter().collect();
-  pairs.extend(rows.iter().map(|(number, rejectable)| (DialogTarget::Row(*number), *rejectable)));
+pub(crate) fn drawn_pairs(strip: &[DialogTarget], saga: Option<bool>) -> Vec<(DialogTarget, bool)> {
+  let mut pairs: Vec<(DialogTarget, bool)> = saga.map(|rejectable| (DialogTarget::Saga, rejectable)).into_iter().collect();
   pairs.extend(strip.iter().map(|target| (target.clone(), true)));
   pairs
 }
@@ -44,70 +43,56 @@ mod tests {
   use super::*;
   use std::path::PathBuf;
 
-  fn pairs() -> Vec<(DialogTarget, bool)> {
-    vec![(DialogTarget::Header, false), (DialogTarget::Row(4), true), (DialogTarget::Row(9), true)]
-  }
-
-  #[test]
-  fn the_ring_visits_each_pair_top_to_bottom_accept_before_reject_and_skips_a_missing_reject() {
-    let expected = vec![
-      (DialogTarget::Header, true),
-      (DialogTarget::Row(4), true),
-      (DialogTarget::Row(4), false),
-      (DialogTarget::Row(9), true),
-      (DialogTarget::Row(9), false),
-    ];
-
-    assert_eq!(focus_order(&pairs()), expected);
-  }
-
-  #[test]
-  fn the_pairs_run_from_the_header_through_the_held_rows_to_the_requests_strip() {
-    let request = DialogTarget::Request {
+  fn request(id: &str) -> DialogTarget {
+    DialogTarget::Request {
       project: PathBuf::from("/p"),
       tool: String::from("other"),
-      id: String::from("a1"),
-    };
-    let expected = vec![(DialogTarget::Header, false), (DialogTarget::Row(4), true), (DialogTarget::Row(9), false), (request.clone(), true)];
+      id: String::from(id),
+    }
+  }
 
-    assert_eq!(drawn_pairs(&[request], Some(false), &[(4, true), (9, false)]), expected);
+  fn order() -> Vec<Ringed> {
+    focus_order(&drawn_pairs(&[request("a1")], Some(true)))
   }
 
   #[test]
-  fn a_header_with_no_sign_off_leaves_only_the_strip_and_rows() {
-    assert_eq!(drawn_pairs(&[], None, &[(4, true)]), vec![(DialogTarget::Row(4), true)]);
+  fn the_ring_visits_the_saga_s_pair_then_the_strip_s_accept_before_reject() {
+    let expected = vec![(DialogTarget::Saga, true), (DialogTarget::Saga, false), (request("a1"), true), (request("a1"), false)];
+
+    assert_eq!(order(), expected);
+  }
+
+  #[test]
+  fn the_ring_skips_a_missing_reject_and_a_saga_that_asks_nothing() {
+    assert_eq!(focus_order(&drawn_pairs(&[], Some(false))), vec![(DialogTarget::Saga, true)]);
+    assert_eq!(drawn_pairs(&[request("a1")], None), vec![(request("a1"), true)]);
   }
 
   #[test]
   fn tab_with_no_ring_lands_on_the_first_button_and_shift_tab_on_the_last() {
-    let order = focus_order(&pairs());
-
-    assert_eq!(ring_moved(&order, None, false), Some((DialogTarget::Header, true)));
-    assert_eq!(ring_moved(&order, None, true), Some((DialogTarget::Row(9), false)));
+    assert_eq!(ring_moved(&order(), None, false), Some((DialogTarget::Saga, true)));
+    assert_eq!(ring_moved(&order(), None, true), Some((request("a1"), false)));
   }
 
   #[test]
   fn tab_moves_on_one_button_and_shift_tab_back_one() {
-    let order = focus_order(&pairs());
-    let ringed = (DialogTarget::Row(4), true);
+    let ringed = (DialogTarget::Saga, false);
 
-    assert_eq!(ring_moved(&order, Some(&ringed), false), Some((DialogTarget::Row(4), false)));
-    assert_eq!(ring_moved(&order, Some(&ringed), true), Some((DialogTarget::Header, true)));
+    assert_eq!(ring_moved(&order(), Some(&ringed), false), Some((request("a1"), true)));
+    assert_eq!(ring_moved(&order(), Some(&ringed), true), Some((DialogTarget::Saga, true)));
   }
 
   #[test]
   fn tab_wraps_from_the_last_button_to_the_first_and_shift_tab_from_the_first_to_the_last() {
-    let order = focus_order(&pairs());
+    let (first, last) = ((DialogTarget::Saga, true), (request("a1"), false));
 
-    assert_eq!(ring_moved(&order, Some(&(DialogTarget::Row(9), false)), false), Some((DialogTarget::Header, true)));
-    assert_eq!(ring_moved(&order, Some(&(DialogTarget::Header, true)), true), Some((DialogTarget::Row(9), false)));
+    assert_eq!(ring_moved(&order(), Some(&last), false), Some(first.clone()));
+    assert_eq!(ring_moved(&order(), Some(&first), true), Some(last));
   }
 
   #[test]
   fn tab_from_a_ringed_button_now_gone_lands_on_the_first_button() {
-    let order = focus_order(&pairs());
-
-    assert_eq!(ring_moved(&order, Some(&(DialogTarget::Row(2), true)), false), Some((DialogTarget::Header, true)));
+    assert_eq!(ring_moved(&order(), Some(&(request("b2"), true)), false), Some((DialogTarget::Saga, true)));
   }
 
   #[test]
@@ -117,11 +102,9 @@ mod tests {
 
   #[test]
   fn a_read_keeps_a_ringed_button_still_drawn_and_clears_one_gone() {
-    let order = focus_order(&pairs());
-    let drawn = (DialogTarget::Row(4), true);
-    let gone = (DialogTarget::Row(2), true);
+    let drawn = (request("a1"), true);
 
-    assert_eq!(ring_kept(&order, Some(&drawn)), Some(drawn));
-    assert_eq!(ring_kept(&order, Some(&gone)), None);
+    assert_eq!(ring_kept(&order(), Some(&drawn)), Some(drawn));
+    assert_eq!(ring_kept(&order(), Some(&(request("b2"), true))), None);
   }
 }

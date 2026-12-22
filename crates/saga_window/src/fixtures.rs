@@ -26,7 +26,7 @@ pub(crate) fn standing(inode: u64) -> Option<Standing> {
 pub(crate) fn listed_saga(name: &str, complete: bool) -> Listed {
   Listed {
     name: String::from(name),
-    lifecycle: if complete { Lifecycle::Complete } else { Lifecycle::InProgress },
+    lifecycle: if complete { Lifecycle::Complete } else { Lifecycle::Running },
     run: 1,
   }
 }
@@ -51,10 +51,22 @@ pub(crate) const STATUS: &str = "GPUI window\n  passed  1. Fold the plan\n  acti
 
 pub(crate) const GROUPED: &str = "Epic\n  passed  1. Fold the plan\nchapter 1: tests\n  active  2. Write the tests\n  locked  3. Review the tests\n";
 
-pub(crate) const HELD_CURRENT: &str = "Shown: held\nheld: 2. Show the user (by user)\nnext: tell the user these chapters wait on them, then stop\n";
+pub(crate) fn asks(stop: &str, detail: &[&str]) -> String {
+  let detail: String = detail.iter().map(|line| format!("  {}\n", line)).collect();
+  format!(
+    "Saga: stopped at step 2 of 3, for the user\nstop: {}\nid: 91b7\n{}goal: Show it\ncheck: the user signs off\n\nhint: the user answers this in the window\nnext: show the user the work, then stop\n",
+    stop, detail
+  )
+}
+
+pub(crate) fn asking(stop: &str) -> View {
+  let kind = stop.split(':').next().unwrap_or_default();
+  let steps = format!("Saga\n  passed  1. Write it\n  active  2. Show it\n    stop     {}\n    asks     {} 91b7\n  locked  3. Ship it\n", stop, kind);
+  parse::view(exited(3, &steps), exited(3, &asks(stop, &[])), exited(3, "Saga 1 command_succeed\nSaga 2 user_review\nSaga 3 command_succeed\n"))
+}
 
 pub(crate) const ROUNDS_STATUS: &str =
-  "Saga\n  passed  1. Write it (2 rounds)\n  active  2. Review it (round 3)\n    done    Reproduce it\n    active  Fix it\n    locked  Ship the fix\n  locked  3. Ship it\n  held    4. Show it (3 rounds)\n";
+  "Saga\n  passed  1. Write it (2 rounds)\n  active  2. Review it (round 3)\n    done     Reproduce it\n    active   Fix it\n    locked   Ship the fix\n  locked  3. Ship it\n  locked  4. Show it (3 rounds)\n";
 
 pub(crate) fn exited(code: i32, stdout: &str) -> Run {
   Run::Exited {
@@ -64,7 +76,7 @@ pub(crate) fn exited(code: i32, stdout: &str) -> Run {
   }
 }
 
-pub(crate) const CURRENT: &str = "Saga: step 1 of 1\ngoal: Only\ncheck: file a.txt\nnext: work\n";
+pub(crate) const CURRENT: &str = "Saga: running step 1 of 1\ngoal: Only\ncheck: file a.txt\nnext: work\n";
 
 pub(crate) fn polled(status: &str, current: &str) -> View {
   let code = if status.ends_with("complete\n") { 0 } else { 1 };
@@ -73,8 +85,8 @@ pub(crate) fn polled(status: &str, current: &str) -> View {
 
 pub(crate) const AT_2: &str = "Saga\n  passed  1. Write it\n  active  2. Review it\n  locked  3. Ship it\n";
 pub(crate) const AT_3: &str = "Saga\n  passed  1. Write it\n  passed  2. Review it\n  active  3. Ship it\n";
-pub(crate) const ON_2: &str = "Saga: step 2 of 3\ngoal: Review it\ncheck: an approving unlock from its opener\nnext: ask\n";
-pub(crate) const ON_3: &str = "Saga: step 3 of 3\ngoal: Ship it\ncheck: file a.txt\nnext: work\n";
+pub(crate) const ON_2: &str = "Saga: running step 2 of 3\ngoal: Review it\ncheck: an approving unlock from its opener\nnext: ask\n";
+pub(crate) const ON_3: &str = "Saga: running step 3 of 3\ngoal: Ship it\ncheck: file a.txt\nnext: work\n";
 
 pub(crate) const LAYOUT_TOML: &str = r#"
 [[order]]
@@ -125,40 +137,8 @@ pub(crate) fn names(list: &[&str], shown: usize) -> (Vec<String>, usize) {
   (found, shown)
 }
 
-pub(crate) const HOLDING_STATUS: &str = "Saga\n  passed  1. Write it\n  held    2. Show it\n  active  3. Ship it\n  held    4. Demo it\n";
-
-pub(crate) const NOTHING_CHANGED: &str = "nothing to accept\n";
-
 pub(crate) fn args(words: &[&str]) -> Vec<String> {
   words.iter().map(|word| String::from(*word)).collect()
-}
-
-pub(crate) fn holding(marks: &str) -> View {
-  parse::view(exited(1, HOLDING_STATUS), exited(0, ON_3), exited(1, marks))
-}
-
-pub(crate) fn key(number: usize) -> Option<String> {
-  Some(format!("key{}", number))
-}
-
-pub(crate) fn no_key(_: usize) -> Option<String> {
-  None
-}
-
-pub(crate) const HELD_ONLY_STATUS: &str = "Saga\n  passed  1. Write it\n  held    2. Show it\n  passed  3. Ship it\n";
-
-pub(crate) fn held_only(marks: &str) -> View {
-  parse::view(exited(3, HELD_ONLY_STATUS), exited(0, HELD_CURRENT), exited(3, marks))
-}
-
-pub(crate) const CHANGED_PREVIEW: &str = "changed saga\n\nhint: accept is the user's command\n";
-
-pub(crate) fn accepting_changes() -> SignOff {
-  SignOff {
-    waiting: Waiting::Changed(Vec::new()),
-    accept: args(&["decide", "k", "accept"]),
-    reject: Some(args(&["decide", "k", "reject"])),
-  }
 }
 
 pub(crate) fn pressed_tab() -> SagaTab {
@@ -169,11 +149,11 @@ pub(crate) fn plan_run(run: u64) -> RunKey {
   RunKey { tab: pressed_tab(), run }
 }
 
-pub(crate) fn seen(lifecycle: Lifecycle, passed: usize, held: usize) -> Option<Seen> {
+pub(crate) fn seen(lifecycle: Lifecycle, passed: usize, waiting: usize) -> Option<Seen> {
   Some(Seen {
     lifecycle,
     passed,
-    held,
+    waiting: (waiting > 0).then_some(waiting),
     chapters: 0,
     last_done: String::new(),
   })
@@ -217,7 +197,7 @@ pub(crate) fn chapter(label: Label, steps: usize) -> ChapterLine {
   }
 }
 
-pub(crate) fn held_view(chapters: Vec<ChapterLine>) -> View {
+pub(crate) fn asked_view(chapters: Vec<ChapterLine>) -> View {
   let status = std::sync::Arc::new(Status {
     name: "release".into(),
     chapters,
@@ -227,8 +207,7 @@ pub(crate) fn held_view(chapters: Vec<ChapterLine>) -> View {
   View::Saga {
     status,
     current: None,
-    complete: false,
-    held: true,
+    state: Lifecycle::User,
   }
 }
 
@@ -258,8 +237,12 @@ pub(crate) fn failed_run() -> Run {
 
 pub(crate) fn review_sign_off() -> SignOff {
   SignOff {
-    waiting: Waiting::Held { number: 2, goal: String::from("Show it") },
-    accept: args(&["decide", "key2", "accept"]),
-    reject: Some(args(&["decide", "key2", "reject"])),
+    waiting: Waiting::Step {
+      number: 2,
+      goal: String::from("Show it"),
+      reason: None,
+    },
+    accept: args(&["accept", "--id", "91b7"]),
+    reject: Some(String::from("91b7")),
   }
 }

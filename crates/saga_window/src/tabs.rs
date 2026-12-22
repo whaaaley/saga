@@ -99,7 +99,7 @@ pub(crate) fn launched_tab(projects: &[(PathBuf, Vec<Listed>)], saga: &str) -> R
   Ok(SagaTab { project, saga })
 }
 
-pub(crate) fn held_row(status: &str, row: Row) -> Result<(), String> {
+pub(crate) fn listed_row(status: &str, row: Row) -> Result<(), String> {
   let status = parse::parse_status(status);
   crate::list_rows::shown_item(&crate::list_rows::list_rows(&status.chapters, &[]), row).map(|_| ())
 }
@@ -138,12 +138,20 @@ impl Launching {
   }
 }
 
-#[derive(Debug, PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
 pub(crate) enum Lifecycle {
-  Waiting,
-  InProgress,
-  Held,
+  #[default]
+  Running,
+  Agent,
+  User,
+  Paused,
   Complete,
+}
+
+impl Lifecycle {
+  pub(crate) fn complete(self) -> bool {
+    self == Lifecycle::Complete
+  }
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -158,13 +166,16 @@ pub(crate) fn listed(text: &str) -> Vec<Listed> {
   for line in text.lines() {
     let Some((head, run)) = line.rsplit_once(" run ") else { continue };
     let Ok(run) = run.parse() else { continue };
-    let states = [(" waiting", Lifecycle::Waiting), (" in progress", Lifecycle::InProgress), (" complete", Lifecycle::Complete), (" held", Lifecycle::Held)];
-    for (suffix, lifecycle) in states {
-      if let Some(name) = head.strip_suffix(suffix) {
-        found.push(Listed { name: String::from(name), lifecycle, run });
-        break;
-      }
-    }
+    let Some((name, state)) = head.rsplit_once(' ') else { continue };
+    let lifecycle = match state {
+      "running" => Lifecycle::Running,
+      "agent" => Lifecycle::Agent,
+      "user" => Lifecycle::User,
+      "paused" => Lifecycle::Paused,
+      "complete" => Lifecycle::Complete,
+      _ => continue,
+    };
+    found.push(Listed { name: String::from(name), lifecycle, run });
   }
   found
 }
@@ -328,10 +339,9 @@ pub(crate) fn failed_views(tabs: &SagaTabs, project: &Path, problem: &View) -> V
 pub(crate) fn poll_commands(saga: &str) -> Vec<Vec<String>> {
   let command = |words: &[&str]| words.iter().map(|word| String::from(*word)).collect();
   vec![
+    command(&["status", "--steps", "--saga", saga]),
     command(&["status", "--saga", saga]),
-    command(&["current", "--saga", saga]),
     command(&["status", "--saga", saga, "--marks"]),
-    command(&["accept", "--saga", saga]),
     command(&["status", "--saga", saga, "--tokens"]),
   ]
 }
@@ -371,7 +381,7 @@ pub(crate) fn ended(tabs: &SagaTabs, last: bool) -> SagaTabs {
 }
 
 pub(crate) fn switcher_rows(listing: &[(SagaTab, Lifecycle)]) -> Vec<SagaTab> {
-  let mut rows: Vec<SagaTab> = listing.iter().filter(|(_, lifecycle)| matches!(lifecycle, Lifecycle::Waiting | Lifecycle::InProgress)).map(|(tab, _)| tab.clone()).collect();
+  let mut rows: Vec<SagaTab> = listing.iter().filter(|(_, lifecycle)| !lifecycle.complete()).map(|(tab, _)| tab.clone()).collect();
   rows.sort_by_cached_key(|row| (tab_name(&row.project), row.saga.clone(), row.project.clone()));
   rows
 }
@@ -414,7 +424,7 @@ pub(crate) fn closed(tabs: &SagaTabs, index: usize) -> SagaTabs {
 }
 
 pub(crate) fn waits_on_user(project: &Project) -> bool {
-  project.sign_off.is_some() || !project.rows.is_empty()
+  project.sign_off.is_some()
 }
 
 pub(crate) fn preview_tab_state(view: Option<&View>) -> TabState {
@@ -426,7 +436,7 @@ pub(crate) fn preview_tab_state(view: Option<&View>) -> TabState {
 
 pub(crate) fn tab_state(view: Option<&View>) -> TabState {
   match view {
-    Some(View::Saga { complete: true, .. }) => TabState::Complete,
+    Some(View::Saga { state: Lifecycle::Complete, .. }) => TabState::Complete,
     Some(View::Refused(_)) | Some(View::NotFound) => TabState::Problem,
     _ => TabState::Running,
   }
@@ -437,7 +447,6 @@ pub(crate) struct Project {
   pub(crate) view: Option<View>,
   pub(crate) event: Option<(u64, String)>,
   pub(crate) sign_off: Option<SignOff>,
-  pub(crate) rows: Vec<(usize, SignOff)>,
   pub(crate) screens: Vec<(usize, Vec<crate::screens::Screen>)>,
   pub(crate) failure: Option<String>,
   pub(crate) agent: Option<Prepared>,
@@ -478,7 +487,7 @@ pub(crate) fn poll(sagas: &[PathBuf], projects: &[PathBuf], selected: &HashMap<S
 fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, usize>, report: &(dyn Fn(ReadLanded) + Sync)) -> (Polled, HeardPoll) {
   let project = &project.to_path_buf();
   {
-    let polled_list = socket::holds_current_saga(project).then(|| parse::output(parse::run(sagas, project, &[String::from("list")])));
+    let polled_list = socket::holds_current_saga(project).then(|| parse::output(parse::run(sagas, project, &crate::parse::list_command())));
     let listing_read = !matches!(polled_list, Some(Err(_)));
     let listing = match polled_list {
       Some(Ok((_, text))) => text,
@@ -490,11 +499,10 @@ fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, u
     let status_read = |saga: Listed| {
       let commands = poll_commands(&saga.name);
       let saga_view = parse::view(parse::run(sagas, project, &commands[0]), parse::run(sagas, project, &commands[1]), parse::run(sagas, project, &commands[2]));
-      let saga_view = parse::with_tokens(saga_view, parse::run(sagas, project, &commands[4]));
-      let preview = parse::run(sagas, project, &commands[3]);
-      (saga, saga_view, preview)
+      let saga_view = parse::with_tokens(saga_view, parse::run(sagas, project, &commands[3]));
+      (saga, saga_view)
     };
-    for (saga, saga_view, preview) in reported_reads(current, status_read, &mut |landed| report(landed)) {
+    for (saga, saga_view) in reported_reads(current, status_read, &mut |landed| report(landed)) {
       let cursor = format!("{}:0", saga.run);
       let read = || notices::events_read(parse::run(sagas, project, &[String::from("status"), String::from("--saga"), saga.name.clone(), String::from("--events-after"), cursor]));
       let events = matches!(saga_view, View::Saga { .. }).then(read).flatten();
@@ -505,26 +513,23 @@ fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, u
       let chosen = selected.get(&tab).copied();
       heard_runs.push((RunKey { tab, run: saga.run }, events));
       let requests = socket::project_requests(project);
-      if !sign_off::shown(&saga_view, &preview, sign_off::waiting(&requests, &saga.name)) {
+      let asked = sign_off::sign_off(&saga.name, saga.run, &saga_view, &requests);
+      if asked.is_none() && matches!(saga_view, View::Refused(_)) {
         continue;
       }
-      let key = |number: usize| socket::held_request(&requests, &saga.name, number);
-      let accept_key = socket::saga_request(&requests, &saga.name, sign_off::request_kinds(&preview, &saga_view));
       let agent_command = crate::sidebar::agent_command(&saga.name, chosen);
       let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command), false, std::path::Path::new(project)));
-      let rows = sign_off::row_sign_offs(&saga_view, &preview, &key);
-      let held: Vec<usize> = rows.iter().filter(|(_, sign_off)| matches!(sign_off.waiting, Waiting::Held { .. })).map(|(number, _)| *number).collect();
+      let signing = asked.as_ref().map(|asked| &asked.waiting).filter(|waiting| matches!(waiting, Waiting::Step { .. })).and_then(Waiting::step);
       let list = |number: usize| crate::screens::listed(parse::run(sagas, project, &crate::screens::screens_command(&saga.name, number)));
       let run = format!("{}\0{}\0{}", project.display(), saga.name, saga.run);
-      let screens = crate::screens::step_screens(&run, crate::screens::shown_steps(&saga_view, &held), list);
+      let screens = crate::screens::step_screens(&run, crate::screens::shown_steps(&saga_view, signing.as_slice()), list);
       let waiting = SignOffs {
-        target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()).or_else(|| sign_off::refused_end(&requests, &saga.name)),
-        rows,
+        sign_off: asked,
         agent,
         agent_step: chosen,
         screens,
       };
-      views.push((saga, sign_off::previewed(saga_view, &preview), waiting));
+      views.push((saga, saga_view, waiting));
     }
     ((project.clone(), Ok(views)), (project.clone(), listing_read.then_some(heard_runs)))
   }
@@ -726,7 +731,7 @@ mod tests {
     };
     let listed = Listed {
       name: String::from("plan"),
-      lifecycle: Lifecycle::InProgress,
+      lifecycle: Lifecycle::Running,
       run: 1,
     };
     let mut read: Result<Vec<(Listed, View, SignOffs)>, View> = Ok(vec![(listed, View::NoSaga, sign_offs)]);
@@ -747,7 +752,7 @@ mod tests {
     };
     let listed = Listed {
       name: String::from("plan"),
-      lifecycle: Lifecycle::InProgress,
+      lifecycle: Lifecycle::Running,
       run: 1,
     };
     let project = PathBuf::from("/p");
@@ -791,7 +796,6 @@ mod tests {
   fn a_backlog_read_the_interval_ago_or_never_is_read() {
     assert!(issues_due(Some(100_000), 100_000 + ISSUES_INTERVAL) && issues_due(None, 0));
   }
-  use crate::fixtures::HOLDING_STATUS;
   use crate::notices::{Notices, Seen};
   use crate::{fixtures, projects};
   use std::env;
@@ -818,7 +822,7 @@ mod tests {
     std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
     std::fs::write(project.join("run.toml"), "version = 1\nname = \"Run\"\n").unwrap();
     let saga = project.join("saga");
-    std::fs::write(&saga, "#!/bin/sh\n[ \"$1\" = list ] && echo 'run in progress run 1' && exit 0\nexit 2\n").unwrap();
+    std::fs::write(&saga, "#!/bin/sh\n[ \"$2\" = --list ] && echo 'run running run 1' && exit 0\nexit 2\n").unwrap();
     std::fs::set_permissions(&saga, std::fs::Permissions::from_mode(0o755)).unwrap();
     let landed = std::sync::Mutex::new(Vec::new());
 
@@ -839,12 +843,11 @@ mod tests {
     let script = [
       "#!/bin/sh",
       "case \"$*\" in",
-      "  list) echo 'run complete run 1' ;;",
-      "  'status --saga run') printf 'Run\\nchapter 1: Only\\n  passed  1. Show it\\n'; exit 0 ;;",
+      "  'status --list') echo 'run complete run 1' ;;",
+      "  'status --steps --saga run') printf 'Run\\nchapter 1: Only\\n  passed  1. Show it\\n'; exit 0 ;;",
       "  'status --saga run --marks') echo 'run 1 user_review' ;;",
       "  'status --saga run --screens 1') echo /p/.saga/screens/shown.png ;;",
-      "  'current --saga run') echo complete ;;",
-      "  'accept --saga run') echo 'nothing to accept' ;;",
+      "  'status --saga run') echo 'Run: complete' ;;",
       "  *) exit 0 ;;",
       "esac",
     ];
@@ -895,23 +898,23 @@ mod tests {
   }
 
   #[test]
-  fn the_switcher_lists_only_in_progress_sagas_by_folder_then_name() {
+  fn the_switcher_lists_every_saga_not_complete_by_folder_then_name() {
     let listing = vec![
-      (fixtures::tab("/a/zeta", "a"), super::Lifecycle::InProgress),
-      (fixtures::tab("/b/alpha", "y"), super::Lifecycle::InProgress),
-      (fixtures::tab("/b/alpha", "x"), super::Lifecycle::InProgress),
-      (fixtures::tab("/b/alpha", "held"), super::Lifecycle::Held),
+      (fixtures::tab("/a/zeta", "a"), super::Lifecycle::Running),
+      (fixtures::tab("/b/alpha", "y"), super::Lifecycle::Running),
+      (fixtures::tab("/b/alpha", "x"), super::Lifecycle::Running),
+      (fixtures::tab("/b/alpha", "asks"), super::Lifecycle::User),
       (fixtures::tab("/b/alpha", "done"), super::Lifecycle::Complete),
     ];
 
     let rows = super::switcher_rows(&listing);
 
-    assert_eq!(rows, vec![fixtures::tab("/b/alpha", "x"), fixtures::tab("/b/alpha", "y"), fixtures::tab("/a/zeta", "a")]);
+    assert_eq!(rows, vec![fixtures::tab("/b/alpha", "asks"), fixtures::tab("/b/alpha", "x"), fixtures::tab("/b/alpha", "y"), fixtures::tab("/a/zeta", "a")]);
   }
 
   #[test]
   fn a_run_seen_in_progress_then_complete_rings() {
-    let found = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
+    let found = fixtures::two_polls(fixtures::seen(Lifecycle::Running, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
     assert!(notices::rings(&found, &fixtures::pressed_tab()));
   }
@@ -953,7 +956,7 @@ mod tests {
 
   #[test]
   fn the_switcher_sorts_by_folder_name_then_saga_name_across_parents() {
-    let listing = vec![(fixtures::tab("/parent-a/shared", "z"), super::Lifecycle::InProgress), (fixtures::tab("/parent-b/shared", "a"), super::Lifecycle::InProgress)];
+    let listing = vec![(fixtures::tab("/parent-a/shared", "z"), super::Lifecycle::Running), (fixtures::tab("/parent-b/shared", "a"), super::Lifecycle::Running)];
 
     assert_eq!(super::switcher_rows(&listing), vec![fixtures::tab("/parent-b/shared", "a"), fixtures::tab("/parent-a/shared", "z")]);
   }
@@ -1041,15 +1044,43 @@ mod tests {
   }
 
   #[test]
-  fn a_poll_runs_status_current_marks_the_accept_preview_and_tokens_for_each_listed_saga() {
-    let status = vec![String::from("status"), String::from("--saga"), String::from("plan")];
-    let current = vec![String::from("current"), String::from("--saga"), String::from("plan")];
-    let marks = vec![String::from("status"), String::from("--saga"), String::from("plan"), String::from("--marks")];
-    let accept = vec![String::from("accept"), String::from("--saga"), String::from("plan")];
-    let tokens = vec![String::from("status"), String::from("--saga"), String::from("plan"), String::from("--tokens")];
-    let expected = vec![status, current, marks, accept, tokens];
+  fn a_poll_reads_the_steps_the_block_the_marks_and_the_tokens_of_each_listed_saga() {
+    let expected = ["status --steps --saga plan", "status --saga plan", "status --saga plan --marks", "status --saga plan --tokens"];
 
-    assert_eq!(super::poll_commands("plan"), expected);
+    let commands: Vec<String> = super::poll_commands("plan").iter().map(|command| command.join(" ")).collect();
+
+    assert_eq!(commands, expected);
+  }
+
+  #[test]
+  fn a_list_line_naming_no_known_state_is_skipped() {
+    assert_eq!(super::listed("plan held run 1\n"), Vec::new());
+  }
+
+  #[test]
+  fn a_tab_waits_on_the_user_only_while_it_holds_a_question() {
+    let project = |sign_off| super::Project {
+      view: None,
+      event: None,
+      sign_off,
+      screens: Vec::new(),
+      failure: None,
+      agent: None,
+      agent_failure: None,
+      sidebar_off: false,
+    };
+
+    assert!(super::waits_on_user(&project(Some(fixtures::review_sign_off()))));
+    assert!(!super::waits_on_user(&project(None)));
+  }
+
+  #[test]
+  fn a_tab_s_dot_reads_complete_only_once_its_saga_is() {
+    let complete = fixtures::polled("Saga\n  passed  1. Ship it\n", "Saga: complete\n");
+
+    let states = [Some(&complete), Some(&super::View::NotFound), None].map(super::tab_state);
+
+    assert!(matches!(states, [super::TabState::Complete, super::TabState::Problem, super::TabState::Running]));
   }
 
   #[test]
@@ -1223,7 +1254,7 @@ mod tests {
 
   #[test]
   fn a_launched_tab_is_in_the_first_project_listing_its_saga_and_an_unlisted_one_is_refused() {
-    let (lifecycle, run) = (Lifecycle::InProgress, 1);
+    let (lifecycle, run) = (Lifecycle::Running, 1);
     let listing = |name: &str| vec![Listed { name: String::from(name), lifecycle, run }];
     let projects = vec![(PathBuf::from("/first"), listing("other")), (PathBuf::from("/second"), listing("plan")), (PathBuf::from("/third"), listing("plan"))];
 
@@ -1236,13 +1267,13 @@ mod tests {
   #[test]
   fn a_row_the_saga_holds_is_accepted_before_the_window_opens() {
     for row in [Row::Step(2), Row::Chapter(3), Row::Milestone(2)] {
-      assert_eq!(held_row(SHOWN_STATUS, row), Ok(()), "{:?}", row);
+      assert_eq!(listed_row(SHOWN_STATUS, row), Ok(()), "{:?}", row);
     }
   }
 
   #[test]
   fn a_row_the_saga_does_not_hold_is_refused_before_the_window_opens() {
-    assert_eq!(held_row(SHOWN_STATUS, Row::Step(9)), Err(String::from("holds no step 9")));
+    assert_eq!(listed_row(SHOWN_STATUS, Row::Step(9)), Err(String::from("holds no step 9")));
   }
 
   #[test]
@@ -1391,14 +1422,14 @@ mod tests {
 
   #[test]
   fn showing_a_ringing_tab_clears_its_bell() {
-    let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
+    let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::Running, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
     assert!(!notices::rings(&notices::acknowledged(&ringing, &fixtures::pressed_tab()), &fixtures::pressed_tab()));
   }
 
   #[test]
   fn a_run_gone_from_the_list_is_forgotten_with_its_bell() {
-    let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
+    let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::Running, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
     let found = notices::noticed(&ringing, &fixtures::listing_of(Vec::new()), None);
 
@@ -1407,7 +1438,7 @@ mod tests {
 
   #[test]
   fn a_bell_stays_through_later_polls_until_its_tab_is_shown() {
-    let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::InProgress, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
+    let ringing = fixtures::two_polls(fixtures::seen(Lifecycle::Running, 0, 0), fixtures::seen(Lifecycle::Complete, 0, 0));
 
     let found = notices::noticed(&ringing, &fixtures::listing_of(vec![(fixtures::plan_run(7), fixtures::seen(Lifecycle::Complete, 0, 0))]), None);
 
@@ -1415,23 +1446,22 @@ mod tests {
   }
 
   #[test]
-  fn a_saga_listed_complete_but_read_in_progress_is_seen_in_progress() {
+  fn a_saga_listed_complete_but_read_waiting_is_seen_waiting() {
     let listed = Listed {
       name: String::from("plan"),
       lifecycle: Lifecycle::Complete,
       run: 7,
     };
     let reopened = View::Saga {
-      status: parse::parse_status(HOLDING_STATUS).into(),
+      status: parse::parse_status(fixtures::AT_2).into(),
       current: None,
-      complete: false,
-      held: false,
+      state: Lifecycle::User,
     };
 
     let found = notices::notice_polls(&[(PathBuf::from("/a"), Ok(vec![(listed, reopened, SignOffs::default())]))]);
 
     let expected = Seen {
-      ..fixtures::seen(Lifecycle::InProgress, 1, 2).unwrap_or_else(|| unreachable!())
+      ..fixtures::seen(Lifecycle::User, 1, 0).unwrap_or_else(|| unreachable!())
     };
     assert_eq!(found, fixtures::listing_of(vec![(fixtures::plan_run(7), Some(expected))]));
   }

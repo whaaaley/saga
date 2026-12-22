@@ -13,7 +13,7 @@ pub(crate) fn gate_name(chapter: &Chapter) -> &'static str {
   }
 }
 
-pub(crate) fn describe(check: &Check) -> String {
+pub(crate) fn describe(check: &Check, by_user: bool) -> String {
   let what = match check {
     Check::Command { run, output: None, .. } | Check::Build { run, output: None, .. } => format!("command `{}` must pass", run),
     Check::Command { run, output: Some(output), .. } | Check::Build { run, output: Some(output), .. } => format!("command `{}` must pass and print {}", run, output),
@@ -21,7 +21,8 @@ pub(crate) fn describe(check: &Check) -> String {
     Check::Updated { path, .. } if path.ends_with('/') => format!("a file in {} must be written this step and not be empty", path),
     Check::Updated { path, .. } => format!("file {} must be written this step and not be empty", path),
     Check::Sections { path, sections, .. } => format!("`{}` must hold {} sections", path, sections.len()),
-    Check::Verdict {} => String::from("an approving unlock from its opener"),
+    Check::Verdict {} if by_user => String::from("the user signs off"),
+    Check::Verdict {} => String::from("the reviewer approves"),
   };
   match folder_of(check) {
     Some(cwd) => format!("{} in {}", what, cwd),
