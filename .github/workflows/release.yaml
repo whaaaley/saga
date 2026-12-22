@@ -6,10 +6,13 @@ on:
       - main
   workflow_dispatch:
 
-# A release runs to its end, since one cut short could leave a tag with no release; the next push waits for it.
+# A release runs to its end, since one cut short could leave a tag with no release.
+# Every later push waits its turn, since a run replaced while it waits would leave its commit messages unchecked.
+# https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency documents queue.
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read

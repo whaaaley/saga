@@ -89,7 +89,7 @@ github() {
   [ "$rust" = true ] || { echo "github: the topics leave out rust"; found=1; }
   # The badges stand in the HTML block every README opens with, as these lines, spaces around each aside: an HTML block renders its lines whatever their indent.
   # It counts only in the README's header, the text before its first section or code fence, outside comments.
-  header=$(awk '/<!--/ { hidden = 1 } hidden { if (/-->/) hidden = 0; next } /^## |^ ? ? ?(```|~~~)/ { exit } { sub(/[ \t]+$/, "") } /^ ? ? ?<p align="center">$/ { html = 1 } html { sub(/^[ \t]+/, ""); print; html = $0 != "</p>"; next } { print }' README.md)
+  header=$(awk '{ comment = hidden || /<!--/; rest = $0; if (sub(/.*-->/, "", rest)) hidden = 0; if (rest ~ /<!--/) hidden = 1 } comment { next } /^## |^ ? ? ?(```|~~~)/ { exit } { sub(/[ \t]+$/, "") } /^ ? ? ?<p align="center">$/ { html = 1 } html { sub(/^[ \t]+/, ""); print; html = $0 != "</p>"; next } { print }' README.md)
   block="<p align=\"center\">
 <a href=\"https://github.com/$repo/actions/workflows/release.yaml\"><img src=\"https://github.com/$repo/actions/workflows/release.yaml/badge.svg\" alt=\"Release\"></a>
 <a href=\"LICENSE\"><img src=\"https://img.shields.io/badge/license-MIT-blue\" alt=\"License: MIT\"></a>

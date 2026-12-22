@@ -1,8 +1,10 @@
 name: Check
 
-# The checks run on their own for a pull request and as the gate release.yaml calls before it tags.
+# The checks run on their own for a pull request and a push to any branch but main, and as the gate release.yaml calls before it tags main.
 on:
   pull_request:
+  push:
+    branches-ignore: [main]
   workflow_call:
   workflow_dispatch:
 
@@ -33,15 +35,16 @@ jobs:
           go-version: stable
 
       # Each commit a pull request or push brings must be one Conventional Commits line, as the commit-msg hook asks of each commit made here.
-      # A push that opens a branch has no earlier commit, so it brings the commits no other branch on GitHub holds; a manual run brings none.
+      # A branch is read from main on every push, since a newer push cancels the run of the one before it; a manual run brings none.
+      # When main is rewritten its earlier commit is gone, so it brings the commits no other branch on GitHub holds.
       - name: Commit messages
         if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' }}
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || (github.ref != 'refs/heads/main' && 'origin/main') || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           GOBIN="$RUNNER_TEMP" go install github.com/whaaaley/motto@v0.2.10
-          if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ]; then
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             commits=$(git rev-list "$BASE..$HEAD_SHA")
           else
             commits=$(git rev-list "$HEAD_SHA" --not --exclude="origin/$GITHUB_REF_NAME" --exclude=origin/HEAD --remotes=origin)
