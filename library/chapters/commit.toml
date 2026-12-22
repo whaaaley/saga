@@ -1,0 +1,17 @@
+version = 1
+name = "Commit"
+
+[[step]]
+goal = "Commit the work, its docs, tests and code together, leaving nothing in the tree uncommitted"
+# Why: with nothing left to commit, the work the reviews approved is in a commit, whenever that commit was made.
+# Its limits: unfinished files of other work in the same tree keep it shut, so give each piece of work a git worktree of its
+# own, and work stashed or undone leaves a clean tree too.
+next = "commit the docs, tests and code of this work together, then run saga go"
+[step.check]
+gate = "command_succeed"
+run = '''
+left=$(git status --porcelain --untracked-files=normal) || exit
+test -z "$left" && exit
+printf 'not committed yet:\n%s\n' "$left" >&2
+exit 1
+'''

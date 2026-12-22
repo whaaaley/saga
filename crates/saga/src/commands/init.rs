@@ -40,6 +40,6 @@ fn ask_agent_review() -> anyhow::Result<()> {
 
 pub(crate) fn init() -> Outcome {
   ask_agent_review()?;
-  print::print_lines(print::hint_lines("get chapters and sagas from the saga-library repository into ~/.config/saga/ or the project, then saga start <name>"));
+  print::print_lines(print::hint_lines("copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>"));
   Ok(0)
 }

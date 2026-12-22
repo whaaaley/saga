@@ -404,9 +404,9 @@ claims = [
   { op = "contains", value = "`saga init` writes no chapters, sagas, scores or scripts" },
 ]
 why = """
-saga init writes only the reviewer into .saga/config.toml, and chapters, sagas and scripts come from the saga-library repository.
-It rejects an embedded copy of the library, which drifted from saga-library.
-Decided by Dustin on 2026-12-17.
+saga init writes only the reviewer into .saga/config.toml, and the chapters and scripts to start from sit in library/, which a user copies.
+It rejects a copy of the library embedded in the binary, which drifted from the files.
+Decided by Dustin on 2026-12-17, and moved here from saga-library on 2026-12-21.
 """
 
 [[rule]]

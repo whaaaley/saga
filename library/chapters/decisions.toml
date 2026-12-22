@@ -1,0 +1,7 @@
+version = 1
+name = "Decisions"
+
+[[step]]
+goal = "Read the decisions the project has settled, wherever it records them, such as PLAN.md or a decisions folder, and write into .saga/decisions.md each one this work must follow, or none when it has recorded none the work touches"
+# Why: a settled decision is followed rather than reopened, so the work reads them before it starts.
+check = { gate = "command_succeed", run = "test .saga/decisions.md -nt \"$SAGA_STATE\" && grep -q . .saga/decisions.md" }

@@ -1,0 +1,30 @@
+#!/bin/sh
+# The checks the starter chapters run, a template to copy into your project as scripts/check.
+# Put your own command in place of each line reading unfilled, one that fails when the check does.
+# A project with no linter or no coverage tool puts true there; the test phase needs a real command, since the chapters wait for a test that fails,
+# and it must exit 0 when it finds no test to run, as pytest does not.
+# usage: scripts/check lint|test|cov
+set -eu
+
+check_lint() {
+  unfilled
+}
+
+check_test() {
+  unfilled
+}
+
+check_cov() {
+  unfilled
+}
+
+if [ "${1:-}" != lint ] && [ "${1:-}" != test ] && [ "${1:-}" != cov ]; then
+  echo "usage: scripts/check lint|test|cov" >&2
+  exit 2
+fi
+# One phase left unfilled shuts them all, so a chapter waiting for a failing test never takes the refusal for one.
+if grep -qE '^[[:space:]]*unfilled[[:space:]]*$' "$0"; then
+  echo "scripts/check: replace each unfilled line in scripts/check with this project's own command" >&2
+  exit 2
+fi
+"check_$1"

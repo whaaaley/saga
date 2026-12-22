@@ -10,7 +10,7 @@ The line is yours to build from reusable, composable sagas, so a team shapes how
 saga is a hub for agent work: the builders, reviewers and tracker a project already uses plug in through its saga config, its checks through the steps of its sagas, and saga runs them together as one line.
 
 A saga is a series of chapters. Each chapter is a labeled set of steps. Each step is a goal and a gate. The agent moves to the next step only once the gate opens. A gate opens when its check passes: a command succeeds, a reviewer approves, or the user signs off. A step waiting on the user stops the saga until the user answers it. Starting one saga sets up a whole plan, not a single to-do.
-Sagas compose: a project writes its own, or builds one from others by including them, and the chapters and sagas to build from, with the scripts they run, come from the saga-library repository, copied into the project or into `~/.config/saga/`.
+Sagas compose: a project writes its own, or builds one from others by including them, and the chapters and sagas to build from, with the scripts they run, come from this repository's `library/`, copied into the project or into `~/.config/saga/`, as [The starter set](#the-starter-set) states.
 saga then holds the agent to the active step alone and unlocks the next only once its check passes. When a check does not pass, the run stops, and the stop names who answers it: the agent, for work it can fix, or the user, for a sign-off or a step that failed too often. Nothing after it runs until then.
 
 It runs from the root of the project it works on, which holds that project's reusable sagas in `sagas/`, the chapters they include in `chapters/`, and its running saga's state in `.saga/`; `saga` carries no library of its own, and `start` reads the project's files, then `~/.config/saga/`, as [Where saga finds its config](config.md#where-saga-finds-its-config) states.
@@ -36,9 +36,9 @@ A to-do list still has its place: ideas not yet shaped into a saga belong in one
 
 A saga is composed rather than written out step by step.
 Project-local sagas and chapters kept out of the repository belong in `.saga/sagas/` and `.saga/chapters/`, which a bare name finds as it finds `sagas/` and `chapters/`.
-To add a piece of work, write one labelled step that starts its chapter and names it, such as the contract for a search command, and an agent step reviewing it, then include the library chapter that carries its method, such as `{ saga = "tdd" }`, which lays down the failing tests, their review, the implementation and its review.
+To add a piece of work, write one labelled step that starts its chapter and names it, such as the contract for a search command, and an agent step reviewing it, then include the chapter that carries its method, such as `{ saga = "tdd" }`, which lays down the failing tests, their review, the implementation and its review.
 The chapters' goals are generic on purpose: the labelled step says what is being built, and the include says how every piece of that kind is built and checked.
-Pick the include by the kind of work: `feature` for a whole feature with its contract and commit, `tdd` after a contract you wrote, `bugfix` for a reported bug, `tweak` for a small change, `feature-ui` and `tweak-ui` for work the user sees, and `plan` for a design decision.
+Pick the include by the kind of work: `feature` for a whole feature with its contract and commit, `tdd` after a contract you wrote, `bugfix` for a reported bug, `tweak` for a small change, `feature-ui` and `tweak-ui` for work the user sees, and `plan` for a design decision; [the starter set](#the-starter-set) holds the first three, and the rest are chapters you write.
 Writing the same work as a list of hand-made steps drops the reviews, so add an agent step after any step its chapters do not cover.
 
 saga's own work runs from the user's global chapters in `~/.config/saga/chapters/`, as [Where saga finds its config](config.md#where-saga-finds-its-config) states, so this repository holds no `sagas/` or `chapters/` of its own; every kind of work runs one reusable chapter, `check`, so a check added there reaches every kind at once:
@@ -47,9 +47,39 @@ saga's own work runs from the user's global chapters in `~/.config/saga/chapters
 - `scripts/check cov` runs the workspace tests under `cargo llvm-cov` and fails, naming each `<path>:<line>`, when a line the working tree adds or changes against `HEAD` under a crate's `src/` runs in no test; a line in a file it reads as glue a test cannot mount, listed in `scripts/check`, counts for nothing, so a choice made there belongs in a tested function beside it.
 - `scripts/check cov` exits 2 with `cargo llvm-cov is not installed: cargo install cargo-llvm-cov` when the tool is missing, and passes when no such line changed.
 - The kinds are `feature`, `bugfix`, `tweak`, `feature-ui` and `tweak-ui`, each including `check` after its implementation step, their work steps written as `agent_build` so the `builder` feature alone decides who writes them.
-- `tdd`'s implementation review carries `on_dirty = "prove"`, so a rejected implementation runs `prove` as its fixes: first reproduce each finding in a test, whose check passes once the suite fails after a file whose path holds `test` was written since the fix began, or at once when the fix wrote no test, as a style finding needs none; then fix each finding until format, lint and tests pass.
+- `tdd`'s implementation review carries `on_dirty = "prove"`, so a rejected implementation runs `prove` as its fixes: first reproduce each finding in a test and name each test in `.saga/prove.md`, whose check passes once the suite fails, or at once when that file says `none: <why>`, as a style finding needs none; then fix each finding until format, lint and tests pass.
 - The tests review carries no `on_dirty`, since its tests are meant to fail until the implementation exists, so a failing test proves nothing there.
 - `tweak-ui` and `feature-ui` also hold, after `check`, a step whose goal is to drive each key binding or control the work changed in the running release build, built at low priority, never a debug build, sign-off waiting on the user as before.
+
+### The starter set
+
+`library/` holds a small set of chapters and two scripts to start from, laid out as `~/.config/saga/` is, so these commands put it in place from a clone's root, `-n` keeping every file already there:
+
+```sh
+config="${XDG_CONFIG_HOME:-$HOME/.config}/saga"
+mkdir -p "$config"
+cp -rn library/. "$config/"
+```
+
+saga never reads `library/` itself and `saga init` copies none of it, so a copy is the user's to change.
+
+| Chapter | Holds |
+| --- | --- |
+| `feature` | `decisions`, `contract`, `tdd` and `commit` |
+| `bugfix` | `decisions`, a failing test for the bug, its review, the fix, `check`, the fix's review, a rejection running `prove`, and `commit` |
+| `tdd` | failing tests, their review, the code, `check`, and the code's review, a rejection running `prove` |
+| `prove` | a failing test for each finding, or a line saying why none can show it, then the fix, passing every check |
+| `check` | `scripts/check lint`, `scripts/check test` and `scripts/check cov`, one step each |
+| `contract` | the change stated in `README.md`, then its review |
+| `decisions` | the settled decisions the work must follow, written into `.saga/decisions.md` |
+| `commit` | the work committed, with nothing in the tree left uncommitted |
+
+- A gate waiting for a failing test stays shut when the test command itself cannot run, its exit status 126 or 127.
+- `commit` opens once nothing in the tree is left uncommitted, new files included, and stays shut while unfinished files of other work sit in the same tree, so work one saga in a tree at a time, or give each its own git worktree.
+- No chapter in it holds a `user_review` step: a command or a reviewer opens each gate, and a user adds a sign-off of their own where they want one.
+- `library/scripts/check` is a template a project copies to its own `scripts/check`, holding `lint`, `test` and `cov`, each one line reading `unfilled` until the project puts its own command there, or `true` in `lint` or `cov` for a project without a linter or a coverage tool; `test` needs a real command, since `tdd`, `bugfix` and `prove` wait for a test that fails, and must exit 0 when it finds no test to run, which some runners do not, pytest exiting 5.
+- While any phase reads `unfilled`, every phase runs nothing, prints `scripts/check: replace each unfilled line in scripts/check with this project's own command` on standard error and exits 2, so a chapter's first `scripts/check lint` stays shut until the template is filled in, and a step waiting for a failing test never takes the refusal for one.
+- `library/scripts/review` is the reviewer script [Gates](gates.md) describes.
 
 ## What it does
 

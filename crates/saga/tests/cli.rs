@@ -5592,7 +5592,7 @@ mod other_tools {
 mod init {
   use super::*;
 
-  const PROMPT: &str = "agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review): ";
+  const PROMPT: &str = "agent review command (the reviewer a run hands each review step to, such as sh ~/.config/saga/scripts/review <agent>): ";
   const UNSET_HINT: &str = "hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review";
 
   fn init_answering(project: &Project, answer: &str) -> Run {
@@ -7316,7 +7316,7 @@ mod hints {
 
     assert_eq!(
       block(&run.text),
-      format!("hint: get chapters and sagas from the saga-library repository into ~/.config/saga/ or the project, then saga start <name>\n{}", SKILL),
+      format!("hint: copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>\n{}", SKILL),
       "{}",
       run.text
     );

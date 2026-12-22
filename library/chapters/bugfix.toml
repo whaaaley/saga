@@ -1,0 +1,34 @@
+version = 1
+name = "Bug fix"
+
+[[step]]
+saga = "decisions"
+
+[[step]]
+goal = "Reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed"
+# Why: a test that fails first proves the bug is real and the fix is what makes it pass.
+# A status of 126 or 127 means the test command itself could not run, which proves nothing.
+check = { gate = "command_succeed", run = "scripts/check lint && { scripts/check test; case $? in 0 | 126 | 127) false ;; esac; }" }
+
+[[step]]
+goal = "Review the reproducing tests with the reviewer agent, fixing every finding it returns and running saga go, until it comes back clean"
+# Why: a second reader catches a test that would pass with the bug still in place.
+check = { gate = "agent_review" }
+
+[[step]]
+goal = "Fix each bug until format and lint pass, the check chapter after it running the tests and coverage"
+# Why: the fix lands only once every check holds, the reproducing tests included.
+check = { gate = "command_succeed", run = "scripts/check lint" }
+
+[[step]]
+saga = "check"
+
+[[step]]
+goal = "Review the fix with the reviewer agent against the project's style guide too, fixing every finding it returns and running saga go, until it comes back clean"
+# Why: a second reader catches a fix that hides the symptom rather than the cause.
+check = { gate = "agent_review" }
+# Why: a change made to answer a finding passes every check again before the next review.
+on_dirty = "prove"
+
+[[step]]
+saga = "commit"

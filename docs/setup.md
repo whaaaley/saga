@@ -6,7 +6,7 @@ Copy what fits.
 
 ## Agents through scripts/review and scripts/build
 
-We name the reviewer and builder in the global `~/.config/saga/config.toml`, Codex reviewing through the saga-library repository's `scripts/review`, copied into `~/.config/saga/scripts/`:
+We name the reviewer and builder in the global `~/.config/saga/config.toml`, Codex reviewing through a script of our own, `~/.config/saga/scripts/review`, which prints each command as it starts and counts its tokens:
 
 ```toml
 [saga]
@@ -17,7 +17,21 @@ hooks.build = "sh scripts/build --conversation <id>"
 A command set in the global config, top-level or under `[project."<path>"]`, runs its script from `~/.config/saga/`; the same table in a project's `.saga/config.toml` runs it from the project folder instead, as [Where saga finds its config](config.md#where-saga-finds-its-config) states.
 
 saga ships no builder script: one who turns the `builder` feature on writes their own `scripts/build` in the folder of the config naming it, as ours hands the brief to `agy -p` with the arguments the saga config gives it, so `--conversation <id>` resumes one conversation.
-`scripts/review` hands the brief to codex through `via`, keeping one codex session per saga run in `SAGA_REVIEW_DIR`, as [Gates](gates.md) states.
+`scripts/review` hands the brief to `codex exec` through `via`, read-only, and prints each command as it starts, its token line and then the reply.
+It keeps one codex session per saga run: when `$SAGA_REVIEW_DIR/session` is missing it starts a new session and writes the id codex prints there, and otherwise it resumes that session.
+It passes every argument it is given on to `via` after its own, so `--model` or `--effort` overrides its default.
+codex reports a session's running token sums, so it keeps the sums its last launch printed in `$SAGA_REVIEW_DIR/tokens` and prints each launch's own cost as its token line, the new sums less the kept ones; a launch starting a session prints its sums whole, and one whose kept sums are missing or exceed the new ones prints no token line, so a round is never charged for another launch's work.
+
+### The starter set's reviewer
+
+`library/scripts/review` is the short script to start from, which needs neither `via` nor `jq`:
+
+It keeps one conversation per saga run, as [Gates](gates.md) states, its id in `$SAGA_REVIEW_DIR/<agent>`: Claude Code starts one with `--session-id` and goes on with `--resume`, and Codex with `codex exec resume`.
+
+- `review claude` runs `claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash`: `--restricted` ignores the settings files that could allow more, and a command that is not read-only asks for an approval nobody is there to give, so it is refused.
+- `review codex` runs `codex exec --sandbox read-only`, whose sandbox mounts the disk read-only for every command.
+
+Checked by running it with Claude Code 2.1.355 and Codex 0.178.0: each read the tree, ran `git status` and `git diff`, was refused `touch` on a new file and `git diff --output`, and answered a second review from the first one's conversation.
 
 ### via for scripts/review
 

@@ -84,7 +84,7 @@ fn acknowledged(said: &Said) -> String {
     Said::KeptRefusal => String::from("kept the refusal"),
     Said::AcceptedSaga => String::from("accepted the saga"),
     Said::KeptConfig => String::from("kept the saga config"),
-    Said::ReviewPrompt => String::from("agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review): "),
+    Said::ReviewPrompt => String::from("agent review command (the reviewer a run hands each review step to, such as sh ~/.config/saga/scripts/review <agent>): "),
     Said::ReviewUnset(config) => format!("hint: set saga.hooks.review in {} or the global config before a run reaches a review", config),
     Said::Wrote(path) => format!("wrote {}", path),
   }
@@ -456,7 +456,7 @@ mod tests {
   fn the_review_prompt_ends_without_a_newline_for_the_answer() {
     assert_eq!(
       prompt(&Message::Said(Said::ReviewPrompt)),
-      "agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review): "
+      "agent review command (the reviewer a run hands each review step to, such as sh ~/.config/saga/scripts/review <agent>): "
     );
   }
 }

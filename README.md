@@ -108,11 +108,23 @@ Add these two rules to your agent's deny list, so only you can answer a question
 ### Add a reviewer
 
 A review step hands the work to a reviewer you choose, never to the agent that wrote it.
-Name its command once in `~/.config/saga/config.toml`, for every project:
+saga's starter set has a script that starts Claude Code or Codex read-only, and [docs/setup.md](docs/setup.md#the-starter-sets-reviewer) says what holds each one to that.
+saga confines no reviewer itself, so a script of your own sets its own limits.
+
+From a clone of this repository, copy the set; a file you already have, such as your own `scripts/review`, stays as it is:
+
+```sh
+config="${XDG_CONFIG_HOME:-$HOME/.config}/saga"
+mkdir -p "$config"
+cp -rn library/. "$config/"
+```
+
+That folder is `~/.config/saga/` unless `XDG_CONFIG_HOME` names another place.
+Name the reviewer once in the `config.toml` in it, for every project:
 
 ```toml
 [saga]
-hooks.review = "claude -p"
+hooks.review = "sh scripts/review claude"
 ```
 
 Then any saga can hold a review step:
@@ -121,6 +133,27 @@ Then any saga can hold a review step:
 [[step]]
 goal = "Review greet.sh with the reviewer agent until it comes back clean"
 check = { gate = "agent_review" }
+```
+
+### Build a whole feature
+
+The set's chapters carry a way of working, so one step is enough for a feature: its contract, failing tests, the code and a commit, each reviewed or checked.
+They run your project's own checks through `scripts/check`, so copy that template in and put your lint, test and coverage commands in it:
+
+```sh
+mkdir -p scripts
+cp -n "${XDG_CONFIG_HOME:-$HOME/.config}/saga/scripts/check" scripts/check
+```
+
+Then a saga names the work and includes the chapter:
+
+```toml
+version = 1
+name = "Search"
+
+[[step]]
+label = "Search command"
+saga = "feature"
 ```
 
 ## What it does
@@ -167,9 +200,9 @@ check = { gate = "file_updated", path = "README.md" }
 saga = "tdd"
 ```
 
-Here `tdd` is a chapter of yours that lays down the failing tests, their review, the implementation and its review.
-A bare name is looked for in the project's `sagas/` and `chapters/`, then in `~/.config/saga/`, and `saga` carries no library of its own.
-The saga-library repository holds chapters and sagas to copy and start from.
+Here `tdd` is a chapter that lays down the failing tests, their review, the implementation and its review.
+A bare name is looked for in the project's `sagas/` and `chapters/`, then in your config folder, `~/.config/saga/`, and `saga` carries no library of its own.
+The [starter set](docs/sagas.md#the-starter-set) in `library/` holds `feature`, `tdd`, `bugfix` and the chapters they include.
 
 A saga can change while it runs: the agent edits the file, `saga lint` names anything the edit breaks, and the change waits for your Accept.
 
@@ -224,6 +257,7 @@ Agents working on this repository start at [AGENTS.md](AGENTS.md).
 
 - `crates/saga/` is the CLI, and `crates/saga_window/` the window.
 - `crates/saga_format/` holds what both read about files on disk.
+- `library/` is the starter set to copy.
 - `docs/` states every rule the code keeps, and `scripts/` the checks and CI scripts.
 
 ## Testing instructions

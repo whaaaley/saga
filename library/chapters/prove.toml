@@ -1,0 +1,12 @@
+version = 1
+name = "Prove"
+
+[[step]]
+goal = "Reproduce each finding in a test, formatted and lint-clean, which fails until it is fixed, and write .saga/prove.md naming each reproducing test, or the one line none: <why> when no test can show the findings, as for a wording or style finding"
+# Why: a test that fails first proves the finding is real and the fix addresses it, and a finding no test can show says so in words the next review reads.
+check = { gate = "command_succeed", run = "scripts/check lint && test -s .saga/prove.md && test .saga/prove.md -nt \"$SAGA_STATE\" && { grep -qE '^none: .*[[:alnum:]]' .saga/prove.md || { scripts/check test; case $? in 0 | 126 | 127) false ;; esac; }; }" }
+
+[[step]]
+goal = "Fix each finding until every check passes"
+# Why: the finding is fixed only once every check holds, its reproducing test included.
+check = { gate = "command_succeed", run = "scripts/check lint && scripts/check test && scripts/check cov" }

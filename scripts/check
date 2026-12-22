@@ -14,6 +14,7 @@ test() {
   # The CLI builds and passes on its own, so the window is never needed to compile or test it.
   cargo test -p saga
   cargo test --workspace
+  scripts/dev/starter
 }
 
 drop_corrupt_profiles() {

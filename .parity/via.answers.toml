@@ -131,11 +131,6 @@ verdict = "project"
 behavior = "aligning would add a comparison saga's README does not make"
 [files."scripts/check"]
 
-[[files."scripts/check".190300fdb6ab]]
-why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace"
-verdict = "project"
-behavior = "aligning would run Go tooling against a Rust workspace"
-
 [[files."scripts/check".34072b759e2f]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
@@ -160,6 +155,11 @@ behavior = "aligning would require a go topic and a Go Reference badge for a pro
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+
+[[files."scripts/check".99cf86a5488f]]
+why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace, then the starter set is checked"
+verdict = "project"
+behavior = "aligning would run Go tooling against a Rust workspace"
 
 [[files."scripts/check".a63b68b23eaa]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
@@ -229,6 +229,12 @@ behavior = "aligning would drop a tool the window's work uses"
 why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
 verdict = "project"
 behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/dev/starter"]
+
+[[files."scripts/dev/starter".file]]
+why = "saga keeps a starter set of chapters and scripts in library/, and this checks the installed program can read each one"
+verdict = "project"
+behavior = "aligning would let a chapter saga cannot read reach the people who copy it"
 [files."scripts/loc.sh"]
 
 [[files."scripts/loc.sh".3221f2259467]]

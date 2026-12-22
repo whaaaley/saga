@@ -33,6 +33,7 @@ It holds no code for any one agent harness: it keeps its own state, runs each ch
 - `crates/saga_window/src/preview/`: The window preview, built as `saga-window-preview` from `window_preview.rs`: its component list, each component's states, and the made-up sagas they draw.
 - `crates/saga_format/src/`: The facts both binaries read about files on disk: the project registry's path and the saga format version.
 - `assets/`: The window's bundled files: the Inter and JetBrains Mono fonts in `fonts/` and the icons in `icons/`, the sounds living in the window crate's own `crates/saga_window/assets/sounds/`, Phosphor's own files copied unchanged beside the spinner.
+- `library/`: The starter set of chapters and scripts a user copies, as [The starter set](sagas.md#the-starter-set) states, which saga itself never reads.
 - `scripts/`: `check`, the project's format, lint and test gate, whose test phase runs the CLI's crate alone, so the CLI never needs the window to build or pass, and then the whole workspace, and `sounds`, which writes the window's sounds into `crates/saga_window/assets/sounds/` with sox.
 - `crates/saga/tests/cli.rs`: The CLI tests, each running the built binary in its own temporary project.
 - `crates/saga_window/tests/window.rs`: The window tests that need no display, and `saga window`'s.
@@ -44,6 +45,7 @@ It holds no code for any one agent harness: it keeps its own state, runs each ch
 - `cargo fmt --all --check` at the root lists any file that needs formatting.
 - `cargo clippy --workspace --all-targets -- -D warnings` at the root checks the code, the window included.
 - `cargo test --workspace` at the root runs the tests.
+- `scripts/dev/starter`, which `scripts/check test` ends with, copies `library/` as a user does, has `saga lint` read each chapter and runs its two scripts.
 
 ## Code style
 

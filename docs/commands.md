@@ -44,7 +44,7 @@ Every command exits 0 on success, 1 from `status` while a saga is running, pause
   - paused: `hint: saga go --saga <name> takes it up again where it stopped`;
   - a saga a command leaves complete: `hint: the saga is complete; saga end --reason <text> <name> clears it`;
   - a refusal, exit 2: after the reason, `hint: run saga status to see every started saga`;
-  - `init`: `hint: get chapters and sagas from the saga-library repository into ~/.config/saga/ or the project, then saga start <name>`; `end`: `hint: saga status shows what else is started`.
+  - `init`: `hint: copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>`; `end`: `hint: saga status shows what else is started`.
 
 ### `saga --version`
 
@@ -55,9 +55,9 @@ Every command exits 0 on success, 1 from `status` while a saga is running, pause
 
 ### `saga init`
 
-- `saga init` writes no chapters, sagas, scores or scripts, and `saga` embeds none: the chapters, sagas and scripts come from the saga-library repository.
+- `saga init` writes no chapters, sagas, scores or scripts, and `saga` embeds none: the chapters and scripts to start from are in this repository's `library/`, as [The starter set](sagas.md#the-starter-set) states.
 - `scripts/check` goes into each project and is filled in there, since chapters run `scripts/check lint`, `test` and `cov` from the project folder; `scripts/review` goes beside the config that names it, in the project for a `hooks.review` set in `.saga/config.toml`, or in `~/.config/saga/scripts/` for one set in the global config.
-- `saga init` asks for the agent review command when the merged config names none: it prints `agent review command (the reviewer a run hands each review step to, a project or global script such as the saga-library repository's scripts/review):` and reads one line from standard input.
+- `saga init` asks for the agent review command when the merged config names none: it prints `agent review command (the reviewer a run hands each review step to, such as sh ~/.config/saga/scripts/review <agent>):` and reads one line from standard input.
   - A non-empty answer is written as `hooks.review` in the `[saga]` table of the project's `.saga/config.toml`, created when missing, keeping every other key the file holds, and `saga init` prints `wrote .saga/config.toml`.
   - An empty answer, or standard input at its end, as when an agent runs `saga init` with nothing piped in, writes nothing and prints `hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review`.
   - When the merged config's `hooks.review` holds a command with anything but whitespace, or a list a run accepts, `saga init` asks nothing and prints `kept the saga config`; one holding only whitespace counts as unset, is asked for, and is replaced by a non-empty answer.

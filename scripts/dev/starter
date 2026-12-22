@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Checks the starter set in library/, which is only ever copied, so nothing else would notice a chapter saga cannot read:
+# it copies the set as a user does, has saga lint every chapter, and runs its two scripts.
+# usage: scripts/dev/starter
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+root=$PWD
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# A saga step runs this too, and saga refuses commands inside a check; the project here is a private one of its own.
+unset SAGA_CHECK
+export XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state
+mkdir -p "$work/config/saga" "$work/project/sagas" "$work/project/scripts"
+cp -r library/. "$work/config/saga/"
+cd "$work/project"
+fail() {
+  echo "library: $1" >&2
+  exit 1
+}
+refused() {
+  status=0
+  "$@" > /dev/null 2>&1 || status=$?
+  [ "$status" -eq 2 ]
+}
+
+for file in "$root"/library/chapters/*.toml; do
+  name=$(basename "$file" .toml)
+  printf 'version = 1\nname = "Try"\n\n[[step]]\nlabel = "Try"\nsaga = "%s"\n' "$name" > sagas/try.toml
+  said=$(cargo run --quiet --manifest-path "$root/Cargo.toml" -p saga -- lint try 2>&1) || fail "saga refuses $name: $said"
+  ! grep -q '^warning: ' <<< "$said" || fail "saga warns of $name: $said"
+done
+! grep -r user_review "$root/library" || fail "a chapter asks for the user"
+# The chapters write saga before a lowercase word only to name a command, so each such word must be one its usage prints.
+usage=$(cargo run --quiet --manifest-path "$root/Cargo.toml" -p saga -- no-such-command 2>&1 | head -n 1 || true)
+while read -r command; do
+  grep -qE "[:|] $command( |\$)" <<< "$usage" || fail "a chapter names saga $command, which saga does not have"
+done < <(grep -rohE 'saga [a-z]+' "$root/library/chapters" | cut -d' ' -f2 | sort -u)
+
+unfilled="scripts/check: replace each unfilled line in scripts/check with this project's own command"
+# What each phase holds, one word per phase, then the phases that must refuse: a filled in one refuses too while another is not.
+template() {
+  cp "$work/config/saga/scripts/check" scripts/check
+  for body in "$@"; do
+    sed -i "0,/^  unfilled\$/s//  $body/" scripts/check
+  done
+}
+shut() {
+  for phase in lint test cov; do
+    refused sh scripts/check "$phase" || fail "scripts/check $phase does not refuse while $1"
+    [ "$(sh scripts/check "$phase" 2>&1 > /dev/null || true)" = "$unfilled" ] || fail "scripts/check $phase does not say what to fill in while $1"
+  done
+  ! sh -c 'sh scripts/check lint && ! sh scripts/check test' 2> /dev/null || fail "a failing-test gate opens while $1"
+  [ ! -e ran ] || fail "scripts/check runs a phase while $1"
+}
+template
+shut "nothing is filled in"
+template 'touch ran'
+shut "only lint is filled in"
+template 'touch ran' 'touch ran'
+shut "cov is not filled in"
+template 'touch ran' 'touch ran'
+sed -i 's/^  unfilled$/\tunfilled/' scripts/check
+shut "the last phase is indented with a tab"
+template true false true
+sh scripts/check lint && sh scripts/check cov || fail "a filled in scripts/check fails a phase that passes"
+! sh scripts/check test || fail "a filled in scripts/check passes a phase that fails"
+refused sh scripts/check other || fail "scripts/check takes a phase it does not hold"
+
+# Stand-ins for the two agents, each writing what it was given and exiting as told, so no real one is called.
+mkdir "$work/bin" "$work/kept"
+for agent in claude codex; do
+  printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" > "$agent_args"' 'cat > "$agent_brief"' 'echo "session id: 11111111-2222-4333-8444-555555555555" >&2' 'echo reply' 'exit "${agent_exit:-0}"' > "$work/bin/$agent"
+done
+chmod +x "$work/bin/claude" "$work/bin/codex"
+export agent_args=$work/args agent_brief=$work/brief SAGA_REVIEW_DIR=$work/kept
+review() { PATH="$work/bin:$PATH" sh "$work/config/saga/scripts/review" "$@" <<< "the brief" 2> "$work/said"; }
+given() { grep -qF -- "$1" "$work/args" || fail "scripts/review $agent is not given $1: $(cat "$work/args")"; }
+for wrong in "" other; do
+  refused review ${wrong:+"$wrong"} || fail "scripts/review runs an agent it does not know"
+  review ${wrong:+"$wrong"} || [ "$(cat "$work/said")" = "usage: review claude|codex [<flag>...]" ] || fail "scripts/review does not print its usage"
+done
+for agent in claude codex; do
+  kept=$work/kept/$agent
+  [ "$(review "$agent" --model other)" = reply ] || fail "scripts/review $agent does not print the reply"
+  [ "$(cat "$work/brief")" = "the brief" ] || fail "scripts/review $agent does not hand on the brief"
+  id=$(cat "$kept")
+  [ ${#id} -eq 36 ] || fail "scripts/review $agent keeps no conversation"
+  given "--model other"
+  if [ "$agent" = claude ]; then
+    given "-p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash"
+    given "--session-id $id"
+    again="--resume $id"
+  else
+    given "exec --sandbox read-only"
+    [ "$id" = 11111111-2222-4333-8444-555555555555 ] || fail "scripts/review codex keeps another id than codex printed"
+    again="resume $id -"
+  fi
+  review "$agent" --model other > /dev/null || fail "a second scripts/review $agent fails"
+  given "$again"
+  given "--model other"
+  [ "$(cat "$kept")" = "$id" ] || fail "a second scripts/review $agent changes the conversation"
+  status=0
+  agent_exit=7 review "$agent" > /dev/null || status=$?
+  [ "$status" -eq 7 ] || fail "scripts/review $agent hides that its agent failed"
+  [ ! -e "$kept" ] || fail "scripts/review $agent keeps a conversation that failed"
+done
+
+# The failing-test gates, read out of their chapters and run against a test phase that ends with each status.
+mkdir -p "$work/gates/scripts" "$work/gates/.saga"
+cd "$work/gates"
+printf '%s\n' '#!/bin/sh' '[ "$1" != test ] || exit "$(cat status)"' > scripts/check
+chmod +x scripts/check
+touch -d @1000 "$work/began"
+export SAGA_STATE=$work/began
+for name in tdd bugfix prove; do
+  grep -m 1 '126 | 127' "$work/config/saga/chapters/$name.toml" | sed -E 's/.*run = "(.*)" \}$/\1/; s/\\"/"/g' > gate
+  [ -s gate ] || fail "$name holds no failing-test gate"
+  echo "a_test" > .saga/prove.md
+  for status in 1 101 134 255; do
+    echo "$status" > status
+    sh gate || fail "$name stays shut on a test that fails with $status"
+  done
+  for status in 0 126 127; do
+    echo "$status" > status
+    ! sh gate 2> /dev/null || fail "$name opens on a test phase that ends with $status"
+  done
+done
+echo 0 > status
+printf 'none: \t\r\n' > .saga/prove.md
+! sh gate || fail "prove opens on a none with no reason"
+echo "none: a wording finding" > .saga/prove.md
+sh gate || fail "prove stays shut on a finding no test can show"
+
+# The commit chapter's own check, read out of its file and run on a tree with work left to commit and one without.
+mkdir "$work/repo"
+cd "$work/repo"
+sed -n "/^run = '''/,/^'''/p" "$work/config/saga/chapters/commit.toml" | sed '1d;$d' > "$work/commit-check"
+[ -s "$work/commit-check" ] || fail "the commit chapter holds no check to run"
+committed() { sh "$work/commit-check" 2> "$work/said"; }
+! committed || fail "the commit chapter opens outside a git repository"
+git init --quiet
+git config user.name starter
+git config user.email starter@example.com
+git config commit.gpgsign false
+git config status.showUntrackedFiles no
+echo first > file
+! committed || fail "the commit chapter opens on a new file, which this repository's settings hide"
+git add file
+! committed || fail "the commit chapter opens on work only staged"
+git commit --quiet --no-verify -m "feat: first"
+committed || fail "the commit chapter stays shut with nothing left to commit"
+echo second > file
+! committed || fail "the commit chapter opens on work not committed yet"
+grep -q '^ M file$' "$work/said" || fail "the commit chapter does not name what is left to commit"

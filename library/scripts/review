@@ -1,0 +1,33 @@
+#!/bin/sh
+# Runs the reviewer named first, read-only, on the brief saga hands it on standard input.
+# It keeps one conversation per saga run, its id in the folder saga names in SAGA_REVIEW_DIR, which saga clears when the saga starts over.
+# usage: review claude|codex [<flag>...], each flag passed on to the agent
+agent=${1:-}
+if [ "$agent" != claude ] && [ "$agent" != codex ]; then
+  echo "usage: review claude|codex [<flag>...]" >&2
+  exit 2
+fi
+shift
+kept="${SAGA_REVIEW_DIR:?names the folder saga keeps the conversation in}/$agent"
+id=$(cat "$kept" 2> /dev/null)
+if [ "$agent" = claude ]; then
+  if [ -n "$id" ]; then
+    set -- --resume "$id" "$@"
+  else
+    id=$(cat /proc/sys/kernel/random/uuid)
+    set -- --session-id "$id" "$@"
+  fi
+  # --restricted ignores every settings file, so no rule in one lets the reviewer write.
+  claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash "$@"
+  status=$?
+else
+  if [ -n "$id" ]; then set -- "$@" resume "$id"; fi
+  codex exec --sandbox read-only "$@" - 2> "$kept.log"
+  status=$?
+  [ "$status" -eq 0 ] || tail -n 5 "$kept.log" >&2
+  # codex prints the id of the conversation it started or resumed before anything else.
+  id=$(sed -n 's/^session id: //p' "$kept.log" | head -n 1)
+fi
+# A conversation that failed is forgotten, so the next review starts a new one.
+if [ "$status" -eq 0 ]; then printf '%s\n' "$id" > "$kept"; else rm -f "$kept"; fi
+exit "$status"

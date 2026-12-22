@@ -277,7 +277,7 @@ Asks for the agent review command when none is set, and writes it to `.saga/conf
 ```text
 kept the saga config
 
-hint: get chapters and sagas from the saga-library repository into ~/.config/saga/ or the project, then saga start <name>
+hint: copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>
 skill: read saga's SKILL.md before acting on this output
 ```
 

@@ -186,11 +186,6 @@ why = "saga's chapters run scripts/check cov, which holds every changed src line
 verdict = "project"
 behavior = "aligning would drop the changed-line coverage every saga chapter runs"
 
-[[files."scripts/check".626ee867c77a]]
-why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace"
-verdict = "project"
-behavior = "aligning would run Go tooling against a Rust workspace"
-
 [[files."scripts/check".80d861719ada]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
@@ -225,6 +220,11 @@ behavior = "aligning would require a go topic and a Go Reference badge for a pro
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+
+[[files."scripts/check".e8ca2fc96ec6]]
+why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace, then the starter set is checked"
+verdict = "project"
+behavior = "aligning would run Go tooling against a Rust workspace"
 [files."scripts/ci/archive.sh"]
 
 [[files."scripts/ci/archive.sh".file]]
@@ -279,6 +279,12 @@ behavior = "aligning would drop a tool the window's work uses"
 why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
 verdict = "project"
 behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/dev/starter"]
+
+[[files."scripts/dev/starter".file]]
+why = "saga keeps a starter set of chapters and scripts in library/, and this checks the installed program can read each one"
+verdict = "project"
+behavior = "aligning would let a chapter saga cannot read reach the people who copy it"
 [files."scripts/loc.sh"]
 
 [[files."scripts/loc.sh".89e4068eb451]]

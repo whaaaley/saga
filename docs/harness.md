@@ -41,7 +41,7 @@ The Claude Code hooks below wire these three points into Claude Code, as one exa
 
 To have an agent see a saga through:
 
-1. Copy the chapters and sagas you want from the saga-library repository into the project or `~/.config/saga/`, `scripts/check` into the project, filled in for it, and `scripts/review` into `~/.config/saga/scripts/`, setting `hooks.review = "sh scripts/review"` in the global config, so every project runs the same reviewer; a project that needs its own copies `scripts/review` into its tree and sets `hooks.review = "sh scripts/review"` in its `.saga/config.toml`, which overrides the global one.
+1. Copy [the starter set](sagas.md#the-starter-set) into `~/.config/saga/`, then `~/.config/saga/scripts/check` into the project as `scripts/check`, filled in for it, and set `hooks.review = "sh scripts/review <agent>"` in the global config, so every project runs the same reviewer; a project that needs its own copies `scripts/review` into its tree and sets `hooks.review` to it in its `.saga/config.toml`, which overrides the global one.
 2. Run `saga start <saga>`, and once the plan is settled press Begin in the window.
 3. Set the harness to run `saga go --session <id>` in the background each time the agent stops, waking the agent when it exits 2; in Claude Code the hooks below do this.
 4. The agent works the step `saga status` prints and runs `saga go`; the run checks it, goes on through every gate that passes, and stops when the agent or the user has something to answer. The Stop hook carries on from the user's answers while the agent sleeps, and wakes it only with a stop it answers.
