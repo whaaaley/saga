@@ -40,7 +40,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          GOBIN="$RUNNER_TEMP" go install github.com/whaaaley/motto@v0.2.6
+          GOBIN="$RUNNER_TEMP" go install github.com/whaaaley/motto@v0.2.8
           if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ]; then
             commits=$(git rev-list "$BASE..$HEAD_SHA")
           else
