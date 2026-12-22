@@ -629,7 +629,8 @@ fn lost_work() -> Vec<String> {
 
 fn sample_screens() -> Vec<screens::Screen> {
   let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-  screens::opened(screens::decoded(vec![assets.join("window.png"), assets.join("missing.png")]))
+  let paths = vec![assets.join("window.png"), assets.join("missing.png")];
+  paths.into_iter().map(|path| screens::Screen { image: screens::decode(&path), path }).collect()
 }
 
 fn screen_strips() -> Vec<State> {
@@ -637,10 +638,10 @@ fn screen_strips() -> Vec<State> {
   let shown = strip.clone();
   vec![
     state("Thumbnails under a held step, one unreadable", COLUMN, None, move |_, _| {
-      div().p(px(EDGE)).child(screens::screens_strip(&strip, Rc::new(|_, _, _| {}))).into_any_element()
+      div().p(px(EDGE)).child(screens::screens_strip(1, &strip, Rc::new(|_, _, _| {}))).into_any_element()
     }),
     state("Inside the sign-off dialog", dialog::SIGN_OFF_WIDTH, None, move |_, _| {
-      div().p_6().child(screens::screens_strip(&shown, Rc::new(|_, _, _| {}))).into_any_element()
+      div().p_6().child(screens::screens_strip(1, &shown, Rc::new(|_, _, _| {}))).into_any_element()
     }),
   ]
 }
@@ -1097,7 +1098,7 @@ fn sign_off_dialogs() -> Vec<State> {
       "With screenshots",
       680.,
       Box::new(move || SignOffDialog {
-        screens: Some(screens::screens_strip(&pictures, Rc::new(|_, _, _| {}))),
+        screens: Some(screens::screens_strip(1, &pictures, Rc::new(|_, _, _| {}))),
         ..sign_off_dialog(held(), &["Show the user the running window"], Focus::Accept)
       }),
     ),

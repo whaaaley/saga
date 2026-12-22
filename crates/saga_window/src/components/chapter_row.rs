@@ -424,7 +424,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
     ListRow::Screens(number, paths) => {
       let inline = div().pl(px(content_inset(row, chaptered, columns))).pr(px(EDGE)).pb(px(10.));
       match drawing.opens.get(number) {
-        Some(open) => inline.child(crate::screens::screens_strip(paths, open.clone())).into_any_element(),
+        Some(open) => inline.child(crate::screens::screens_strip(*number, paths, open.clone())).into_any_element(),
         None => inline.into_any_element(),
       }
     }

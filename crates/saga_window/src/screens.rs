@@ -82,16 +82,6 @@ pub(crate) fn decoded(paths: Vec<PathBuf>) -> Vec<Screen> {
   paths.into_iter().map(|path| Screen { image: thumbnail_of(&path), path }).collect()
 }
 
-pub(crate) fn opened(screens: Vec<Screen>) -> Vec<Screen> {
-  screens
-    .into_iter()
-    .map(|screen| Screen {
-      image: decode(&screen.path).or(screen.image),
-      path: screen.path,
-    })
-    .collect()
-}
-
 pub(crate) struct ShownStep {
   pub(crate) number: usize,
   pub(crate) goal: String,
@@ -188,7 +178,7 @@ fn thumbnail(screen: &Screen) -> AnyElement {
   }
 }
 
-pub(crate) fn screens_strip(screens: &[Screen], on_open: Open) -> AnyElement {
+pub(crate) fn screens_strip(step: usize, screens: &[Screen], on_open: Open) -> AnyElement {
   let thumbs = screens.iter().enumerate().map(|(place, screen)| {
     let open = on_open.clone();
     div()
@@ -203,7 +193,14 @@ pub(crate) fn screens_strip(screens: &[Screen], on_open: Open) -> AnyElement {
       .on_click(move |_, window, cx| open(place, window, cx))
   });
   let label = div().text_sm().text_color(rgb(MUTED)).child("screens");
-  div().flex().flex_col().gap(px(6.)).child(label).child(div().flex().flex_row().flex_wrap().gap(px(10.)).children(thumbs)).into_any_element()
+  div()
+    .id(("screens", step))
+    .flex()
+    .flex_col()
+    .gap(px(6.))
+    .child(label)
+    .child(div().flex().flex_row().flex_wrap().gap(px(10.)).children(thumbs))
+    .into_any_element()
 }
 
 #[cfg(test)]
@@ -377,11 +374,11 @@ mod tests {
     pixels.save(&path).unwrap();
 
     let thumbs = decoded(vec![path.clone()]);
-    let whole = opened(thumbs.clone());
+    let whole = decode(&path);
 
     let width = |screens: &[Screen]| screens[0].image.as_ref().map(|image| image.size().width);
     assert_eq!(width(&thumbs), Some(px(THUMB_PIXELS as f32)));
-    assert_eq!(width(&whole), Some(px(1000.)));
+    assert_eq!(whole.map(|image| image.size().width), Some(px(1000.)));
   }
 
   fn written(name: &str, bytes: &[u8]) -> PathBuf {
@@ -409,6 +406,31 @@ mod tests {
   }
 
   #[gpui::test]
+  fn a_picture_opens_on_a_click_while_another_step_s_pictures_show_beside_it(cx: &mut gpui::TestAppContext) {
+    let screens = decoded(vec![written("one.png", DOT)]);
+    let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let counted = opened.clone();
+    let cx = draw(
+      cx,
+      Rc::new(move || {
+        let strip = |step: usize| {
+          let counted = counted.clone();
+          let strip = screens_strip(step, &screens, Rc::new(move |_, _, _| counted.borrow_mut().push(step)));
+          div().debug_selector(move || format!("strip-{}", step)).child(strip)
+        };
+        div().flex().flex_col().children([strip(3), strip(7), strip(9)]).into_any_element()
+      }),
+    );
+
+    for step in ["strip-3", "strip-7", "strip-9"] {
+      let bounds = cx.debug_bounds(step).unwrap();
+      cx.simulate_click(gpui::point(bounds.left() + px(20.), bounds.bottom() - px(40.)), Modifiers::none());
+    }
+
+    assert_eq!(*opened.borrow(), vec![3, 7, 9]);
+  }
+
+  #[gpui::test]
   fn a_held_row_draws_a_thumbnail_per_screen_and_a_click_opens_the_one_clicked(cx: &mut gpui::TestAppContext) {
     let screens = decoded(vec![written("one.png", DOT), written("two.png", DOT)]);
     let opened = Rc::new(Cell::new(None));
@@ -417,7 +439,7 @@ mod tests {
       cx,
       Rc::new(move || {
         let counted = counted.clone();
-        screens_strip(&screens, Rc::new(move |place, _, _| counted.set(Some(place))))
+        screens_strip(1, &screens, Rc::new(move |place, _, _| counted.set(Some(place))))
       }),
     );
     let first = cx.debug_bounds("screen-thumb-0");

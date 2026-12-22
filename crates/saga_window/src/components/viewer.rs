@@ -10,6 +10,8 @@ use gpui::{
   Transformation, Window, canvas, div, percentage, point, px, rgb, size, svg,
 };
 use std::cell::Cell;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -35,6 +37,8 @@ pub type OnAct = Rc<dyn Fn(Act, &mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct Viewer {
   screens: Vec<Screen>,
+  asked: HashSet<PathBuf>,
+  whole: Option<Size<Pixels>>,
   pub(crate) at: usize,
   pub(crate) zoom: f32,
   pub(crate) offset: Point<Pixels>,
@@ -61,8 +65,11 @@ fn kept(offset: Pixels, shown: Pixels, area: Pixels) -> Pixels {
 
 impl Viewer {
   pub fn new(screens: Vec<Screen>, at: usize) -> Viewer {
+    let whole = screens.get(at).and_then(|screen| image::image_dimensions(&screen.path).ok());
     Viewer {
       screens,
+      asked: HashSet::new(),
+      whole: whole.map(|(width, height)| size(px(width as f32), px(height as f32))),
       at,
       zoom: 1.,
       offset: point(px(0.), px(0.)),
@@ -75,9 +82,26 @@ impl Viewer {
     self.screens.get(self.at)?.image.as_ref()
   }
 
+  fn size(&self) -> Option<Size<Pixels>> {
+    let picture = self.picture()?;
+    Some(self.whole.unwrap_or_else(|| picture.size()))
+  }
+
+  pub fn wanted(&mut self) -> Option<PathBuf> {
+    let path = self.screens.get(self.at)?.path.clone();
+    self.asked.insert(path.clone()).then_some(path)
+  }
+
+  pub fn load(&mut self, path: &Path, image: Option<Arc<Picture>>) {
+    let Some(image) = image else { return };
+    for screen in self.screens.iter_mut().filter(|screen| screen.path == path) {
+      screen.image = Some(image.clone());
+    }
+  }
+
   fn cursor(&self) -> CursorStyle {
     let area = self.area.get().size;
-    let shown = self.picture().map(|picture| placed(picture.size(), self.area.get(), self.zoom, self.offset).size);
+    let shown = self.size().map(|picture| placed(picture, self.area.get(), self.zoom, self.offset).size);
     match shown {
       Some(shown) if shown.width > area.width || shown.height > area.height => match self.held {
         Some(_) => CursorStyle::ClosedHand,
@@ -94,22 +118,23 @@ impl Viewer {
       *self = Viewer {
         at,
         area: self.area.clone(),
+        asked: std::mem::take(&mut self.asked),
         ..Viewer::new(std::mem::take(&mut self.screens), at)
       };
     }
   }
 
   fn move_to(&mut self, offset: Point<Pixels>) {
-    let Some(picture) = self.picture() else { return };
+    let Some(picture) = self.size() else { return };
     let area = self.area.get();
-    let shown = placed(picture.size(), area, self.zoom, offset).size;
+    let shown = placed(picture, area, self.zoom, offset).size;
     self.offset = point(kept(offset.x, shown.width, area.size.width), kept(offset.y, shown.height, area.size.height));
   }
 
   fn zoom_at(&mut self, notches: f32, at: Point<Pixels>) {
-    let Some(picture) = self.picture() else { return };
+    let Some(picture) = self.size() else { return };
     let area = self.area.get();
-    let furthest = FURTHEST_ZOOM / rest(picture.size(), area.size);
+    let furthest = FURTHEST_ZOOM / rest(picture, area.size);
     let zoom = (self.zoom * NOTCH_ZOOM.powf(notches)).clamp(1., furthest);
     let from = at - area.center();
     let grown = zoom / self.zoom;
@@ -120,7 +145,7 @@ impl Viewer {
 
   fn release(&mut self, at: Point<Pixels>) -> bool {
     let clicked = self.held.take().is_some_and(|(_, dragged)| !dragged);
-    let on_picture = self.picture().is_some_and(|picture| placed(picture.size(), self.area.get(), self.zoom, self.offset).contains(&at));
+    let on_picture = self.size().is_some_and(|picture| placed(picture, self.area.get(), self.zoom, self.offset).contains(&at));
     clicked && !on_picture
   }
 
@@ -156,9 +181,10 @@ fn drawn(viewer: &Viewer) -> AnyElement {
     let said = viewer.screens.get(viewer.at).map(|screen| undecodable(&screen.path));
     return div().size_full().flex().items_center().justify_center().text_color(rgb(MUTED)).children(said).into_any_element();
   };
+  let whole = viewer.size().unwrap_or_else(|| picture.size());
   let (measured, zoom, offset) = (viewer.area.clone(), viewer.zoom, viewer.offset);
   let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
-    let placed = placed(picture.size(), area, zoom, offset);
+    let placed = placed(whole, area, zoom, offset);
     let width = picture::device_width(placed.size.width, window);
     let image = if zoom == 1. { picture.fitted(width) } else { picture.level(width) };
     let _ = window.paint_image(area, placed, Corners::default(), image, 0, false);
@@ -232,7 +258,6 @@ mod tests {
   use gpui::{Context, Modifiers, Render, TestAppContext, VisualTestContext};
   use image::{Frame, RgbaImage};
   use std::cell::RefCell;
-  use std::path::PathBuf;
 
   fn screen(name: &str, width: u32, height: u32) -> Screen {
     let pixels = RgbaImage::new(width, height);
@@ -249,7 +274,7 @@ mod tests {
   }
 
   fn shown(viewer: &Viewer) -> Bounds<Pixels> {
-    placed(viewer.picture().unwrap().size(), viewer.area.get(), viewer.zoom, viewer.offset)
+    placed(viewer.size().unwrap(), viewer.area.get(), viewer.zoom, viewer.offset)
   }
 
   fn near(left: f32, right: f32) -> bool {
@@ -263,6 +288,28 @@ mod tests {
 
     assert_eq!((large.size, large.center()), (size(px(1_000.), px(500.)), point(px(524.), px(424.))));
     assert_eq!(small.size, size(px(200.), px(100.)));
+  }
+
+  #[test]
+  fn a_viewer_opens_on_the_thumbnail_at_the_full_picture_s_place_and_asks_for_each_picture_once() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let path = folder.join("window.png");
+    let mut thumb = screen("thumb.png", 320, 200);
+    thumb.path = path.clone();
+    let mut viewer = opened(vec![thumb, screen("next.png", 10, 10)], 0);
+    let before = shown(&viewer);
+
+    assert_eq!(viewer.wanted(), Some(path.clone()));
+    assert_eq!(viewer.wanted(), None);
+    viewer.act(Act::Step(1));
+    assert_eq!(viewer.wanted(), Some(PathBuf::from("next.png")));
+    viewer.load(&path, crate::screens::decode(&path));
+    viewer.load(Path::new("next.png"), None);
+    viewer.act(Act::Step(-1));
+
+    assert_eq!(viewer.wanted(), None);
+    assert!(viewer.picture().unwrap().size().width > px(320.));
+    assert_eq!(shown(&viewer), before);
   }
 
   #[test]

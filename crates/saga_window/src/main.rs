@@ -237,14 +237,31 @@ impl SagaWindow {
 
   fn open_screen(&mut self, number: usize, place: usize, cx: &mut Context<Self>) {
     let listed = self.shown_state().map(|state| state.screens.clone()).unwrap_or_default();
-    self.viewing = listed.into_iter().find(|(held, _)| *held == number).map(|(_, screens)| Viewer::new(screens::opened(screens), place));
+    self.viewing = listed.into_iter().find(|(held, _)| *held == number).map(|(_, screens)| Viewer::new(screens, place));
+    self.load_screen(cx);
     cx.notify();
+  }
+
+  fn load_screen(&mut self, cx: &mut Context<Self>) {
+    let Some(path) = self.viewing.as_mut().and_then(Viewer::wanted) else { return };
+    cx.spawn(async move |this, cx| {
+      let read = path.clone();
+      let image = cx.background_executor().spawn(async move { screens::decode(&read) }).await;
+      let _ = this.update(cx, |this, cx| {
+        if let Some(viewing) = this.viewing.as_mut() {
+          viewing.load(&path, image);
+          cx.notify();
+        }
+      });
+    })
+    .detach();
   }
 
   fn act_on_screen(&mut self, act: viewer::Act, cx: &mut Context<Self>) {
     if self.viewing.as_mut().is_some_and(|viewing| viewing.act(act)) {
       self.viewing = None;
     }
+    self.load_screen(cx);
     cx.notify();
   }
 
@@ -384,7 +401,7 @@ impl SagaWindow {
     let DialogTarget::Row(number) = target else { return None };
     let state = self.shown_state()?;
     let (_, paths) = state.screens.iter().find(|(held, paths)| held == number && !paths.is_empty())?;
-    Some(screens::screens_strip(paths, screen_opener(*number, cx)))
+    Some(screens::screens_strip(*number, paths, screen_opener(*number, cx)))
   }
 
   fn dialog_sign_off(&self, target: &DialogTarget) -> Option<(SagaTab, SignOff)> {
