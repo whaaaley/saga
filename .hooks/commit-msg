@@ -1,3 +1,3 @@
 #!/bin/bash
 set -euo pipefail
-exec go run github.com/whaaaley/motto@v0.2.8 --file "$1"
+exec go run github.com/whaaaley/motto@v0.2.10 --file "$1"
