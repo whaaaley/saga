@@ -22,30 +22,25 @@ verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
 [files.".github/workflows/release.yaml"]
 
+[[files.".github/workflows/release.yaml".23304a31631f]]
+why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
+verdict = "project"
+behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
+
 [[files.".github/workflows/release.yaml".3e4fd9f6810d]]
 why = "saga-window builds on Linux only, so there is no platform matrix"
 verdict = "project"
 behavior = "aligning would run builds on platforms saga cannot build"
 
+[[files.".github/workflows/release.yaml".5bde3e50d2e0]]
+why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
+verdict = "project"
+behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
+
 [[files.".github/workflows/release.yaml".63f916f26c3c]]
 why = "saga has no go.mod; the only Go it runs is cadence, by its pinned version"
 verdict = "project"
 behavior = "aligning would read a go.mod saga does not have"
-
-[[files.".github/workflows/release.yaml".7984270a145e]]
-why = "saga is Rust, built with rustup, not Go"
-verdict = "project"
-behavior = "aligning would set up a toolchain saga does not use"
-
-[[files.".github/workflows/release.yaml".86f6fac8ea16]]
-why = "saga builds one Linux archive holding saga and saga-window, which needs the window libraries"
-verdict = "project"
-behavior = "aligning would build Go binaries saga does not have"
-
-[[files.".github/workflows/release.yaml".97e35b4dc860]]
-why = "saga's archive script builds both binaries with SAGA_VERSION set to the release tag, so each prints it for --version; Go reads its version from the module"
-verdict = "project"
-behavior = "aligning would build Go binaries saga does not have, and saga --version would print no release"
 
 [[files.".github/workflows/release.yaml".a00ebf43e39d]]
 why = "saga ships one Linux archive, not a per-platform Go binary matrix"
@@ -176,6 +171,12 @@ behavior = "aligning would require a go topic and a Go Reference badge for a pro
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+[files."scripts/ci/archive.sh"]
+
+[[files."scripts/ci/archive.sh".file]]
+why = "it builds saga's archive in a Debian 12 container and starts both binaries on a clean Debian 12 and stable, since they link the system's C library"
+verdict = "project"
+behavior = "aligning would release an archive that may not start on the systems the README names"
 [files."scripts/ci/build-archive.sh"]
 
 [[files."scripts/ci/build-archive.sh".file]]
