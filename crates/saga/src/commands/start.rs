@@ -1,8 +1,9 @@
 use crate::Outcome;
 use crate::Pressed;
-use crate::format::include;
+use crate::format::saga::Saga;
+use crate::format::{ids, include};
 use crate::gates::keys::NO_KEY_FOLDER;
-use crate::gates::{check, drop, keys, outcome, review};
+use crate::gates::{check, end, keys, outcome, review};
 use crate::output::message::{self, Message, Said};
 use crate::output::print;
 use crate::progression::machine;
@@ -33,7 +34,7 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
     outcome::refuse_any(&old)?;
   }
   if replacing && store::read_state(&name).is_err() {
-    drop::request_drop(&name, "its state cannot be read")?;
+    end::request_end(&name, "its state cannot be read")?;
     return Err(store::unreadable(&name));
   }
   if !force
@@ -41,7 +42,7 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
     && let Ok(old) = store::read_state(&name)
   {
     if old.saga != path {
-      return Err(anyhow::anyhow!("{} was started from {}; drop it or start with --force", name, old.saga));
+      return Err(anyhow::anyhow!("{} was started from {}; end it or start with --force", name, old.saga));
     }
     let unfinished = store::load(&name).map_or_else(|_| machine::lifecycle(&old), |(_, loaded)| machine::lifecycle(&loaded)) != Lifecycle::Complete;
     if unfinished {
@@ -50,11 +51,13 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   }
 
   let run = SystemTime::now().duration_since(UNIX_EPOCH).map_err(anyhow::Error::from)?.as_nanos() as u64;
+  let saga = stamped(&path)?.unwrap_or(saga);
   let waiting = machine::fresh(true);
   let fresh = State {
+    shared: ids::shared_text(&path)?,
     saga: path,
     run,
-    hash: pin::saga_hash(&saga, &waiting),
+    hash: pin::saga_hash(&saga),
     ..waiting
   };
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(anyhow::Error::from)?;
@@ -62,7 +65,7 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
     runners::stop_runners(&name);
     keys::retire_keys(&name);
     keys::retire_accept_request(&name);
-    keys::retire_drop_key(&name);
+    keys::retire_end_key(&name);
     keys::retire_begin_request(&name);
   }
   if let Some(session) = review::session_folder(&name) {
@@ -109,8 +112,10 @@ pub(crate) fn begin(name: &str, shown: &str, run: &str) -> Pressed {
   }
   let saga = include::read_saga(&stored.saga)?;
   keys::refuse_stale_begin(name, shown, &keys::begin_binding(name, &saga, &stored))?;
+  let saga = stamped(&stored.saga)?.unwrap_or(saga);
   let begun = State {
-    hash: pin::saga_hash(&saga, &stored),
+    hash: pin::saga_hash(&saga),
+    shared: ids::shared_text(&stored.saga)?,
     ..stored
   };
   let applied = Progression::new(&saga, begun).apply(Event::Begin)?;
@@ -131,6 +136,13 @@ pub(crate) fn begin(name: &str, shown: &str, run: &str) -> Pressed {
     return Err(anyhow::Error::msg(NO_KEY_FOLDER).into());
   }
   Ok(0)
+}
+
+fn stamped(path: &str) -> anyhow::Result<Option<Saga>> {
+  let Some(text) = ids::stamp(path, &[])? else { return Ok(None) };
+  let saga = include::saga_from(path, &text)?;
+  store::write_file(path, &text)?;
+  Ok(Some(saga))
 }
 
 fn shell_word(text: &str) -> String {

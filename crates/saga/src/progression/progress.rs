@@ -1,5 +1,7 @@
-use crate::format::saga::{Entry, Saga};
-use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, KeptFix, Lifecycle, Passed, Rounds, State};
+use crate::format::saga::{Chapter, Entry, Saga};
+use crate::progression::editing;
+use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, KeptFix, Lifecycle, Mark, Passed, Rounds, State};
+use crate::trust::pin;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
   let lines: Vec<String> = reason.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect();
@@ -152,7 +154,7 @@ pub(crate) fn index_of(saga: &Saga, id: &str, inner: usize) -> Option<usize> {
 }
 
 pub(crate) fn settle(saga: &Saga, stored: State) -> anyhow::Result<State> {
-  settle_for(saga, stored, None)
+  settle_for(saga, editing::kept(saga, stored), None)
 }
 
 pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> anyhow::Result<State> {
@@ -173,10 +175,6 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     }
   }
 
-  if let Some(problem) = (0..saga.entries.len()).find_map(|place| dropped_need(saga, &stored, place)) {
-    return Err(anyhow::Error::msg(problem));
-  }
-
   if let Some(problem) = (0..saga.entries.len()).find_map(|place| open_break(saga, &stored, place)) {
     return Err(anyhow::Error::msg(problem));
   }
@@ -189,16 +187,14 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return Ok(stored);
   }
   let Some(first) = list.into_iter().next() else {
-    let state = match next_met(saga, &stored).filter(|_| stored.held.is_empty()) {
-      Some(entry) => place(saga, stored, entry, 0),
-      None => finish(stored),
-    };
-    return Ok(state);
+    return Ok(open_earliest(saga, &stored).unwrap_or_else(|| finish(stored)));
   };
   Ok(State { active: Some(first), ..stored })
 }
 
 pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
+  let kept = editing::kept(saga, stored.clone());
+  let stored = &kept;
   let list: Vec<Active> = stored.active.iter().cloned().collect();
   let mut found: Vec<String> = list.iter().filter_map(|active| missing_active(saga, stored, active)).collect();
   found.extend(stored.held.iter().filter_map(|held| held_break(saga, stored, held)));
@@ -209,9 +205,9 @@ pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
       Passing::Appended(entry) => found.extend(reopen(saga, stored, position, entry, None).err().map(|error| format!("{:#}", error))),
     }
   }
-  found.extend((0..saga.entries.len()).filter_map(|place| dropped_need(saga, stored, place)));
   found.extend((0..saga.entries.len()).filter_map(|place| open_break(saga, stored, place)));
   found.extend(list.iter().filter_map(|active| active_break(saga, stored, active)));
+  found.extend(editing::disturbed(saga, stored));
   found
 }
 
@@ -242,20 +238,13 @@ fn passed_break(saga: &Saga, stored: &State, passed: &Passed) -> Passing {
   if saga.entries[entry].count > passed.steps { Passing::Appended(entry) } else { Passing::Kept }
 }
 
-fn dropped_need(saga: &Saga, stored: &State, place: usize) -> Option<String> {
-  let entry = &saga.entries[place];
-  let refused = entry.written && !is_dropped(stored, &entry.id) && entry.needs.iter().any(|need| is_dropped(stored, need));
-  unmet(saga, stored, place).filter(|_| refused)
-}
-
 fn open_break(saga: &Saga, stored: &State, place: usize) -> Option<String> {
   let entry = &saga.entries[place];
   let open = is_worked_past(stored, &entry.id) || is_active(stored, &entry.id);
   if open && entry.written && !entry.needs.is_empty() {
     let untouched = |id: &str| {
       let started = is_worked_past(stored, id) || is_active(stored, id);
-      let set_aside = || is_paused(stored, id) || is_dropped(stored, id);
-      !started && !set_aside()
+      !started && !is_paused(stored, id)
     };
     let skipped: Vec<&str> = saga.entries[..place].iter().map(|earlier| earlier.id.as_str()).filter(|id| untouched(id)).collect();
     if !skipped.is_empty() {
@@ -269,7 +258,7 @@ fn open_break(saga: &Saga, stored: &State, place: usize) -> Option<String> {
   }
   let problem = unmet(saga, stored, place).filter(|_| open)?;
   let reordered = !entry.written && is_worked_past(stored, &entry.id);
-  let unfinished = entry.needs.iter().filter_map(|need| kept_need(saga, stored, need)).find(|need| !is_worked_past(stored, need));
+  let unfinished = entry.needs.iter().find(|need| !is_worked_past(stored, need));
   if let Some(after) = unfinished.filter(|_| reordered) {
     let moved = &entry.id;
     return Some(format!("entry {moved} passed but {} now puts it after {after}, which is not done; put {moved} back before {after} in the file", stored.saga));
@@ -279,8 +268,13 @@ fn open_break(saga: &Saga, stored: &State, place: usize) -> Option<String> {
 
 fn active_break(saga: &Saga, stored: &State, active: &Active) -> Option<String> {
   let entry = saga.entries.iter().position(|found| found.id == active.entry)?;
-  let ends = active.inner >= saga.entries[entry].count;
-  ends.then(|| format!("{} now ends before step {}", stored.saga, saga.entries[entry].first + active.inner + 1))
+  let number = saga.entries[entry].first + active.inner + 1;
+  if active.inner >= saga.entries[entry].count {
+    return Some(format!("{} now ends before step {}", stored.saga, number));
+  }
+  let fixes = saga.chapter[number - 1].steps.len();
+  let gone = active.fixing.filter(|fix| *fix >= fixes)?;
+  Some(format!("step {} of {} now ends before fix {}", number, stored.saga, gone + 1))
 }
 
 pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize, deciding: Option<&str>) -> anyhow::Result<State> {
@@ -331,7 +325,12 @@ pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> St
   let mut began = state.began.clone();
   if inner == 0 && !began.iter().any(|found| &found.id == id) {
     let at = crate::gates::process::now_millis();
-    began.push(Began { id: id.clone(), at });
+    began.push(Began {
+      id: id.clone(),
+      at,
+      title: title(saga, &saga.entries[entry]),
+      steps: saga.entries[entry].count,
+    });
   }
   State {
     began,
@@ -374,10 +373,6 @@ pub(crate) fn step(saga: &Saga, state: State) -> State {
   open_next(saga, State { passed, ..cleared })
 }
 
-pub(crate) fn with_active(state: State, list: Vec<Active>) -> State {
-  State { active: list.into_iter().next(), ..state }
-}
-
 pub(crate) fn passed_by(saga: &Saga, before: &State, after: &State) -> Option<usize> {
   let at = before.at(saga);
   let moved = before.entry() != after.entry() || before.inner() != after.inner();
@@ -410,31 +405,16 @@ pub(crate) fn resume(state: State, id: &str, inner: usize) -> State {
   State { paused, active: Some(opened), ..state }
 }
 
-pub(crate) fn is_dropped(state: &State, id: &str) -> bool {
-  state.dropped.iter().any(|dropped| dropped.id == id)
-}
-
-fn kept_need(saga: &Saga, state: &State, need: &str) -> Option<String> {
-  let place = saga.entries.iter().position(|found| found.id == need)?;
-  saga.entries[..=place].iter().rev().map(|found| found.id.clone()).find(|id| !is_dropped(state, id))
-}
-
 pub(crate) fn is_active(state: &State, id: &str) -> bool {
   state.active.as_ref().is_some_and(|active| active.entry == id)
 }
 
 pub(crate) fn unmet(saga: &Saga, state: &State, entry: usize) -> Option<String> {
   let found = &saga.entries[entry];
-  for written in &found.needs {
-    if found.written && is_dropped(state, written) {
-      return Some(format!("entry {} needs {}, which was dropped", found.id, written));
-    }
-    let Some(need) = (if found.written { Some(written.clone()) } else { kept_need(saga, state, written) }) else {
-      continue;
-    };
-    let why = if !is_worked_past(state, &need) {
+  for need in &found.needs {
+    let why = if !is_worked_past(state, need) {
       "is not done yet"
-    } else if found.written && state.held.iter().any(|held| held.id == need) {
+    } else if found.written && state.held.iter().any(|held| &held.id == need) {
       "holds a step waiting on the user"
     } else {
       continue;
@@ -468,7 +448,7 @@ pub(crate) fn waiting(saga: &Saga, state: &State) -> Vec<Vec<usize>> {
 pub(crate) fn next_met(saga: &Saga, state: &State) -> Option<usize> {
   (0..saga.entries.len()).find(|&entry| {
     let id = &saga.entries[entry].id;
-    !is_worked_past(state, id) && !is_active(state, id) && !is_dropped(state, id) && !is_paused(state, id) && unmet(saga, state, entry).is_none()
+    !is_worked_past(state, id) && !is_active(state, id) && !is_paused(state, id) && unmet(saga, state, entry).is_none()
   })
 }
 
@@ -506,10 +486,29 @@ pub(crate) fn wake(saga: &Saga, state: State) -> State {
   open_earliest(saga, &state).unwrap_or(state)
 }
 
+pub(crate) fn title(saga: &Saga, entry: &Entry) -> String {
+  entry.group.clone().unwrap_or_else(|| saga.chapter[entry.first].goal.clone())
+}
+
+pub(crate) fn steps<'a>(saga: &'a Saga, entry: &Entry) -> &'a [Chapter] {
+  &saga.chapter[entry.first..entry.first + entry.count]
+}
+
+pub(crate) fn mark(saga: &Saga, id: &str, inner: usize, fixing: Option<usize>) -> Mark {
+  let entry = saga.entries.iter().find(|entry| entry.id == id);
+  entry.map(|entry| pin::mark(steps(saga, entry), inner, fixing)).unwrap_or_default()
+}
+
+pub(crate) fn on_fix(saga: &Saga, active: &mut Active, fixing: Option<usize>) {
+  active.fixing = fixing;
+  active.mark = mark(saga, &active.entry, active.inner, fixing);
+}
+
 pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
   Active {
     entry: saga.entries[entry].id.clone(),
     inner,
+    mark: mark(saga, &saga.entries[entry].id, inner, None),
     failures: 0,
     rejected: 0,
     fixing: None,

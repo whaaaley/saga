@@ -338,7 +338,7 @@ claims = [
 ]
 why = """
 A project runs any number of sagas at once, each known by its file stem and kept in its own state file, so a planning saga starts beside an unfinished build without touching it.
-Every next: line names --saga whenever more than one saga is started, so the command it gives never refuses, and a complete saga stays listed until dropped.
+Every next: line names --saga whenever more than one saga is started, so the command it gives never refuses, and a complete saga stays listed until ended.
 Decided by Dustin on 2026-12-02.
 """
 
@@ -410,16 +410,16 @@ Decided by Dustin on 2026-12-17.
 """
 
 [[rule]]
-title = "Stable entry ids and reorganizing a running saga"
+title = "Stable entry ids and editing a running saga"
 paths = ["README.md", "Cargo.toml"]
 claims = [
-  { op = "contains", value = "one of the form `c<n>`" },
+  { op = "contains", value = "writes `id = \"c<n>\"`" },
   { op = "contains", value = "toml_edit" },
 ]
 why = """
-A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. add, move and label stamp an id on each top-level entry lacking one and rewrite only the started saga file through toml_edit, which keeps its comments, spacing and order; included files are never written.
-It rejects ids hashed from goals, which a typo fix would change, and ids stamped into shared included files.
-Decided by Dustin on 2026-12-03.
+A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. The agent edits the TOML freely and the user accepts the edit in the window; start, Begin and Accept stamp an id on each top-level entry lacking one through toml_edit, which keeps the file's comments, spacing and order; included and shared files are never written.
+It rejects ids hashed from goals, which a typo fix would change, ids stamped into shared included files, and editing commands, which left saga for the trial/saga-editing branch.
+Decided by Dustin on 2026-12-03, and revised on 2026-12-21.
 """
 
 [[rule]]
@@ -459,7 +459,7 @@ Decided by Dustin on 2026-12-04.
 title = "A milestone is a collection of chapters"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "'{ milestone = \"<label>\" }'" },
+  { op = "contains", value = "An entry holding only `milestone = \"<label>\"`" },
 ]
 why = """
 A saga file declares a milestone with an entry holding only its label, placed in the step list, and the window marks it in the progress bar and heads its chapters in the list.
@@ -482,11 +482,10 @@ Decided by Dustin on 2026-12-10.
 title = "New work queues at the end"
 paths = ["SKILL.md"]
 claims = [
-  { op = "contains", value = "saga add` after its last entry, or before a closing release chapter" },
+  { op = "contains", value = "saga's TOML after its last entry, or before a closing release chapter" },
 ]
 why = """
 An agent adds work the user asks for mid-saga after the saga's last entry, or before a closing release chapter, so work runs in the order it was asked.
-Since the move to canon it is checked in SKILL.md: contains `saga add` after its last entry, or before a closing release chapter`.
 Decided by Dustin on 2026-12-11.
 """
 
@@ -494,11 +493,11 @@ Decided by Dustin on 2026-12-11.
 title = "Preview before start"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "`saga show <saga>`" },
+  { op = "contains", value = "`saga status --preview <saga>`" },
 ]
 why = """
-saga show prints the listing a start would lay down, every step locked, with lint's warnings after it, writing nothing.
-Decided by Dustin on 2026-12-11.
+saga status --preview prints the listing a start would lay down, every step locked, with lint's warnings after it, writing nothing.
+Decided by Dustin on 2026-12-11, and moved from saga show on 2026-12-21.
 """
 
 [[rule]]
@@ -674,14 +673,14 @@ Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
-title = "Adding after a running entry goes on"
+title = "An edit leaves the worked steps alone"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "while `add --after` it goes on" },
+  { op = "contains", value = "is being worked: put back the steps before it" },
 ]
 why = """
-saga add --after a running entry goes on, since an entry added after another changes none of its steps, while every edit naming the running entry still waits.
-Decided by Dustin on 2026-12-05.
+An accepted edit may change anything after the step being worked, or remove whole entries, but never the steps before it in its entry, since steps have no ids and saga knows the step by its place.
+Decided by Dustin on 2026-12-21.
 """
 
 # Commands and output
@@ -839,12 +838,11 @@ claims = [
   { op = "contains", value = "strip_prefix(\"next: \")" },
   { op = "contains", value = "strip_prefix(\"round: \")" },
   { op = "contains", value = "strip_prefix(\"running: \")" },
-  { op = "contains", value = "let current = project.saga(&[\"current\", \"--saga\", \"plan\"]);" },
-  { op = "contains", value = "current.text.starts_with(\"Plan: step 4 of 4\\ngoal: Write last\\n\")" },
+  { op = "contains", value = "run.text.starts_with(\"Planning work: step 1 of 2\\ngoal: Write the plan\\n\")" },
 ]
 why = """
 The window parses only line formats the README states and CLI tests pin exactly, since parsing what tests check only by substring would break silently on a wording change.
-Since the move to canon it is checked in README.md, crates/saga_window/src/parse.rs, crates/saga/tests/cli.rs: matches `saga current --saga <name>`: [^\\n]*lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: ``; contains `strip_prefix("goal: ")`; contains `strip_prefix("check: ")`; contains `strip_prefix("finding: ")`; contains `strip_prefix("next: ")`; contains `strip_prefix("round: ")`; contains `strip_prefix("running: ")`; contains `let current = project.saga(&["current", "--saga", "plan"]);`; contains `current.text.starts_with("Plan: step 4 of 4\\ngoal: Write last\\n")`.
+Since the move to canon it is checked in README.md, crates/saga_window/src/parse.rs, crates/saga/tests/cli.rs: matches `saga current --saga <name>`: [^\\n]*lines starting `running: `, `round: `, `goal: `, `check: `, `finding: ` and `next: ``; contains `strip_prefix("goal: ")`; contains `strip_prefix("check: ")`; contains `strip_prefix("finding: ")`; contains `strip_prefix("next: ")`; contains `strip_prefix("round: ")`; contains `strip_prefix("running: ")`; contains `run.text.starts_with("Planning work: step 1 of 2\\ngoal: Write the plan\\n")`.
 Decided by Dustin on 2026-12-02.
 """
 
@@ -885,7 +883,7 @@ claims = [
 ]
 why = """
 saga reads only the files and state the current version writes, with no code that detects, converts or explains what an earlier version left behind, since breaking changes are fine and every such path is a branch no current input reaches.
-Old input fails as unknown or unreadable, and the fix is a new saga with the old one dropped.
+Old input fails as unknown or unreadable, and the fix is a new saga with the old one ended.
 It rejects keeping a refusal that names the old format until nobody uses it, which no one ever checks.
 Decided by Dustin on 2026-12-10.
 """
@@ -898,7 +896,7 @@ claims = [
   { op = "not matches", pattern = "no-upgrade-paths-2" },
 ]
 why = """
-saga keeps no migration code: an old file, key or state shape exits 2, and the fix is a new saga with the old one dropped.
+saga keeps no migration code: an old file, key or state shape exits 2, and the fix is a new saga with the old one ended.
 "No legacy handling"'s claims enforce it, so it carries none of its own.
 Decided by Dustin on 2026-12-04.
 """
@@ -1236,13 +1234,13 @@ Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
-title = "Unfinished work drops only with the user's key"
+title = "Unfinished work ends only with the user's press"
 paths = ["README.md"]
 claims = [
-  { op = "not contains", value = "saga drop --force" },
+  { op = "not contains", value = "saga end --force" },
 ]
 why = """
-A complete saga whose pins match drops at once; any other drop is a request the user answers with Drop or Keep in the window.
+A complete saga whose hash matches ends at once; any other end is a request the user answers with End or Keep in the window.
 It replaces --force, which any agent could type.
 Decided by Dustin on 2026-12-04.
 """
@@ -1265,7 +1263,7 @@ claims = [
   { op = "contains", value = ".saga/completed/<name>-<run>/" },
 ]
 why = """
-Accept on a complete saga and Drop on any saga move the run's state, history, saga file and chapters into a read-only kept folder, so ended work stays readable and restorable.
+Accept on a complete saga and End on any saga move the run's state, history, saga file and chapters into a read-only kept folder, so ended work stays readable and restorable.
 Decided by Dustin on 2026-12-05.
 """
 
@@ -1383,7 +1381,7 @@ claims = [
   { op = "contains", value = "whose state cannot be read is left out" },
 ]
 why = """
-A saga whose state saga cannot read gets no tab and is left out of saga list, so no one saga stops the rest, and its drop request still shows.
+A saga whose state saga cannot read gets no tab and is left out of saga list, so no one saga stops the rest, and its end request still shows.
 Decided by Dustin on 2026-12-05.
 """
 

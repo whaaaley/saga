@@ -1,6 +1,7 @@
-use crate::format::include;
 use crate::format::saga::{Chapter, Check, Saga};
+use crate::format::{include, lint};
 use crate::gates::router;
+use crate::output::print;
 use crate::output::texts::NO_SAGA;
 use crate::progression::machine;
 use crate::progression::types::{Finding, Lifecycle, State};
@@ -57,6 +58,24 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
   if lifecycles.contains(&Lifecycle::Held) || lifecycles.contains(&Lifecycle::Waiting) {
     return Ok(3);
   }
+  Ok(0)
+}
+
+pub(crate) fn preview(view: Option<&str>, saga: &str) -> Outcome {
+  let path = include::resolve_saga(saga)?;
+  if view == Some("--inputs") {
+    return print_inputs(&path);
+  }
+  let read = include::read_saga(&path)?;
+  if view == Some("--marks") {
+    print_marks(&read, &include::stem(&path));
+    return Ok(0);
+  }
+  println!("{}", read.name);
+  print_listing(&read, &machine::fresh(true));
+  let mut lines = lint::warnings(&read, &[]);
+  lines.extend(print::hint_lines("saga start <name> begins it, and the user's Begin starts its first step"));
+  print::print_lines(lines);
   Ok(0)
 }
 
@@ -208,10 +227,6 @@ pub(crate) fn print_listing(saga: &Saga, state: &State) {
       }
     }
     for (index, chapter) in saga.chapter.iter().enumerate().skip(entry.first).take(entry.count) {
-      if let Some(dropped) = state.dropped.iter().find(|dropped| dropped.id == entry.id) {
-        println!("  dropped {}. {} ({})", index + 1, chapter.goal, dropped.reason);
-        continue;
-      }
       let inner = index - entry.first;
       let label = match active {
         _ if held.contains(&index) => "held",

@@ -72,38 +72,6 @@ pub(crate) fn resolve_chapter(name: &str) -> anyhow::Result<String> {
   })
 }
 
-fn inside_includes(path: &str) -> bool {
-  let mut parts = Path::new(path).components();
-  parts.next() == Some(std::path::Component::Normal("includes".as_ref())) && parts.all(|part| matches!(part, std::path::Component::Normal(_)))
-}
-
-fn kept_source(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
-  if name.contains('/') || name.ends_with(".toml") {
-    return archived(root, root.join(crate::gates::drop::kept_path(name)), name);
-  }
-  let folder = root.parent().unwrap_or(root);
-  let record: toml::Table = fs::read_to_string(folder.join("kept.toml")).ok().and_then(|text| text.parse().ok()).unwrap_or_default();
-  record
-    .get("chapters")
-    .and_then(|map| map.get(name))
-    .and_then(|path| path.as_str())
-    .filter(|path| inside_includes(path))
-    .map(|path| folder.join(path))
-    .map_or_else(|| Err(no_copy(name, folder)), |path| archived(root, path, name))
-}
-
-fn no_copy(name: &str, folder: &Path) -> anyhow::Error {
-  anyhow::anyhow!("{} has no kept copy in {}", name, std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf()).display())
-}
-
-fn archived(root: &Path, path: PathBuf, name: &str) -> anyhow::Result<PathBuf> {
-  let folder = root.parent().unwrap_or(root);
-  match (fs::canonicalize(folder), fs::canonicalize(&path)) {
-    (Ok(kept), Ok(real)) if !real.starts_with(kept.join("includes")) => Err(no_copy(name, folder)),
-    _ => Ok(path),
-  }
-}
-
 pub(crate) fn stem(path: &str) -> String {
   Path::new(path).file_stem().map_or_else(|| String::from(path), |found| found.to_string_lossy().into_owned())
 }
@@ -116,16 +84,6 @@ fn tried(path: &str) {
   {
     paths.push(String::from(path));
   }
-}
-
-static KEPT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-
-pub(crate) fn read_kept_saga(path: &str, includes: PathBuf) -> anyhow::Result<Saga> {
-  let set = |root: Option<PathBuf>| KEPT.lock().map(|mut kept| *kept = root);
-  let _ = set(Some(includes));
-  let read = read_saga(path);
-  let _ = set(None);
-  read
 }
 
 pub(crate) fn tried_inputs() -> Vec<String> {
@@ -365,15 +323,9 @@ pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::
 }
 
 fn read_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::Result<(PathBuf, Vec<Chapter>)> {
-  let kept = KEPT.lock().ok().and_then(|kept| kept.clone());
-  let source = match kept {
-    Some(root) => kept_source(&root, included)?,
-    None => {
-      let resolved = resolve_chapter(included);
-      tried(resolved.as_deref().unwrap_or(&resolve("chapters", included)));
-      PathBuf::from(resolved?)
-    }
-  };
+  let resolved = resolve_chapter(included);
+  tried(resolved.as_deref().unwrap_or(&resolve("chapters", included)));
+  let source = PathBuf::from(resolved?);
   let included_text = fs::read_to_string(&source).with_context(|| format!("cannot read {}", source.display()))?;
   let (_, included_entries) = splice(&source.to_string_lossy(), &included_text, inside)?;
   Ok((source, included_entries.into_iter().flat_map(|(_, _, _, _, _, chapters)| chapters).collect()))

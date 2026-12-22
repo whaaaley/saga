@@ -141,18 +141,3 @@ pub(crate) fn mark_answered(id: &str, answer: &str) -> anyhow::Result<()> {
 pub(crate) fn unfinished() -> Vec<(String, String)> {
   filed_requests().into_iter().filter(|(_, file)| !file.answered.is_empty()).map(|(id, file)| (id, file.answered)).collect()
 }
-
-pub(crate) fn move_slot(name: &str, from: &str, to: &str) {
-  if from == to {
-    return;
-  }
-  let Some(folder) = request_folder() else { return };
-  for (id, mut file) in filed_requests() {
-    if file.saga == name && file.slot == from {
-      file.slot = String::from(to);
-      if let Ok(text) = toml::to_string(&file) {
-        let _ = write_private(&folder, &format!("{}.toml", id), &text);
-      }
-    }
-  }
-}

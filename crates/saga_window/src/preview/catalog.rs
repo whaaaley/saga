@@ -134,9 +134,9 @@ fn accepting(accent: u32) -> SignOffButtons {
   buttons(("Reject", "Accept"), accent)
 }
 
-fn saga_header(saga: &Saga, dropping: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> AnyElement {
+fn saga_header(saga: &Saga, ending: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> AnyElement {
   let waiting = saga.current.as_ref().is_some_and(|current| current.waiting);
-  header::header(&saga.status, saga.complete, saga.held, dropping, waiting, signing, beside).into_any_element()
+  header::header(&saga.status, saga.complete, saga.held, ending, waiting, signing, beside).into_any_element()
 }
 
 fn saga_band(saga: &Saga, scroll: &Scroll, input: BandInput, cx: &App) -> AnyElement {
@@ -152,8 +152,7 @@ fn band_input(saga: &Saga) -> BandInput<'_> {
     active: parse::active_number(&saga.status, saga.complete),
     mark: parse::active_mark(&saga.status, saga.complete),
     failure: None,
-    dropping: false,
-    dropping_chapter: None,
+    ending: false,
   }
 }
 
@@ -383,9 +382,9 @@ fn raw_saga_view() -> State {
 }
 
 fn headers() -> Vec<State> {
-  let plain = |name, code, status, current, dropping| {
+  let plain = |name, code, status, current, ending| {
     let saga = samples::saga(code, status, current);
-    state(name, COLUMN, None, move |_, _| saga_header(&saga, dropping, None, None))
+    state(name, COLUMN, None, move |_, _| saga_header(&saga, ending, None, None))
   };
   let signed = |name, waiting: Waiting, code, status, current| {
     let saga = samples::saga(code, status, current);
@@ -395,10 +394,11 @@ fn headers() -> Vec<State> {
   vec![
     plain("In progress", 1, samples::RUNNING, samples::RUNNING_CURRENT, false),
     plain("Held", 3, samples::HELD, samples::HELD_CURRENT, false),
-    plain("Drop requested", 1, samples::RUNNING, samples::RUNNING_CURRENT, true),
+    plain("End requested", 1, samples::RUNNING, samples::RUNNING_CURRENT, true),
     state("Waiting to begin", COLUMN, None, move |_, _| saga_header(&waiting, false, None, Some(begin_buttons()))),
     signed("Complete, waiting on your sign-off", Waiting::Complete, 0, samples::COMPLETE, "complete\n"),
-    signed("The saga changed", Waiting::Changed, 1, samples::RUNNING, samples::RUNNING_CURRENT),
+    signed("The saga changed", Waiting::Changed(Vec::new()), 1, samples::RUNNING, samples::RUNNING_CURRENT),
+    signed("The saga lost work", Waiting::Changed(lost_work()), 1, samples::RUNNING, samples::RUNNING_CURRENT),
   ]
 }
 
@@ -407,7 +407,7 @@ fn requests_strips() -> Vec<State> {
   let rules = |title: String, busy| request_row("canon", &title, ("Reject all", "Accept all"), busy);
   let others = |busy| {
     [
-      request_row("saga, crush", "crush-0-2: drop", ("Keep", "Drop"), busy),
+      request_row("saga, crush", "crush-0-2: end", ("Keep", "End"), busy),
       request_row("saga, csv", "restore csv-export run 1797738737025468215", ("Leave", "Restore"), busy),
     ]
   };
@@ -417,7 +417,7 @@ fn requests_strips() -> Vec<State> {
     state("A title too long for the strip", COLUMN, None, move |_, _| {
       requests::requests_strip(one("new rule: quote every value holding a comma, a quote or a line break, and leave every other value bare as it was"), None)
     }),
-    state("Three rules as one line, a saga to drop and one to restore", COLUMN, None, move |_, _| {
+    state("Three rules as one line, a saga to end and one to restore", COLUMN, None, move |_, _| {
       requests::requests_strip([rules(format!("3 {}", RULE), false)].into_iter().chain(others(false)).collect(), None)
     }),
     state("Accepting all three rules, the second under way", COLUMN, None, move |_, _| {
@@ -446,8 +446,7 @@ fn bands() -> Vec<State> {
     shown("Check running beside another active step", 1, samples::CHECKING, samples::CHECKING_CURRENT, |_| {}),
     shown("Held for you, one step blocked", 3, samples::HELD, samples::HELD_CURRENT, |_| {}),
     shown("Waiting to begin", 3, samples::WAITING, samples::WAITING_CURRENT, |_| {}),
-    shown("Drop requested", 1, samples::RUNNING, samples::RUNNING_CURRENT, |input| input.dropping = true),
-    shown("Chapter drop requested", 1, samples::RUNNING, samples::RUNNING_CURRENT, |input| input.dropping_chapter = Some(String::from("chapter 3"))),
+    shown("End requested", 1, samples::RUNNING, samples::RUNNING_CURRENT, |input| input.ending = true),
     shown("A press that failed", 1, samples::CHECKING, samples::CHECKING_CURRENT, |input| {
       input.failure = Some(String::from("saga: step 5 is being checked; wait for it to finish"))
     }),
@@ -492,7 +491,7 @@ fn messages() -> Vec<State> {
     state("No saga started", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("no saga is started"))),
     state("Refused", COLUMN, Some(300.), |_, _| message::refused(REFUSAL)),
     state("Refused, with a change to accept", COLUMN, Some(340.), |_, _| message::refused_with_buttons(REFUSAL, &accepting(BLUE), None)),
-    state("Refused, with a drop asked for", COLUMN, Some(340.), |_, _| message::refused_with_buttons(REFUSAL, &buttons(("Keep", "Drop"), AMBER), None)),
+    state("Refused, with an end asked for", COLUMN, Some(340.), |_, _| message::refused_with_buttons(REFUSAL, &buttons(("Keep", "End"), AMBER), None)),
     state("Refused, after a press that failed", COLUMN, Some(360.), |_, _| {
       message::refused_with_buttons(REFUSAL, &accepting(BLUE), Some(String::from("saga: request 7 is stale: the window shows the current one")))
     }),
@@ -567,7 +566,6 @@ fn step_rows() -> Vec<State> {
     rows_state("Active, a goal of several lines", samples::ROW_LONG, "", |_| {}),
     rows_state("Locked", samples::ROW_LOCKED, "", |_| {}),
     rows_state("Blocked", samples::ROW_BLOCKED, "", |_| {}),
-    rows_state("Dropped", samples::ROW_DROPPED, "", |_| {}),
     rows_state("Selected", samples::ROW_PASSED, "", |drawing| drawing.selected = Some(5)),
     rows_state("Just passed, its pulse at full", samples::ROW_PASSED, "", |drawing| {
       drawing.pulses.extend(animation::pass_pulse(Duration::ZERO).map(|fill| (5, fill)));
@@ -614,24 +612,19 @@ fn held_steps() -> Vec<State> {
     shown("Rejected", 9, samples::ROW_REJECTED, held(), AMBER, None, |_| {}),
     shown("Failed too often", 5, samples::ROW_FAILED, failed, RED, None, |_| {}),
     shown(
-      "A drop asked for",
+      "An end asked for",
       5,
       samples::ROW_ACTIVE,
-      Waiting::Drop(String::new()),
+      Waiting::End(String::new()),
       AMBER,
-      Some("drop CSV export asked: the export ships with the next release"),
-      |_| {},
-    ),
-    shown(
-      "Two chapters' drop asked for",
-      5,
-      samples::ROW_ACTIVE,
-      Waiting::DropChapter { numbers: vec![2, 3], reason: String::new() },
-      AMBER,
-      Some("drop chapters 2, 3 asked: the window ships without them"),
+      Some("end CSV export asked: the export ships with the next release"),
       |_| {},
     ),
   ]
+}
+
+fn lost_work() -> Vec<String> {
+  vec![String::from("removes Import the CSV: passed"), String::from("shortens Build the export: 3 steps, was 4")]
 }
 
 fn sample_screens() -> Vec<screens::Screen> {
@@ -1124,19 +1117,9 @@ fn sign_off_dialogs() -> Vec<State> {
         }
       }),
     ),
-    shown("Drop the saga", 320., asking(|| Waiting::Drop(String::from("the export ships with the next release")), Focus::Reject)),
-    shown(
-      "Drop two chapters",
-      320.,
-      asking(
-        || Waiting::DropChapter {
-          numbers: vec![2, 3],
-          reason: String::from("the window ships without them"),
-        },
-        Focus::Reject,
-      ),
-    ),
-    shown("The saga changed", 360., asking(|| Waiting::Changed, Focus::Accept)),
+    shown("End the saga", 320., asking(|| Waiting::End(String::from("the export ships with the next release")), Focus::Reject)),
+    shown("The saga changed", 360., asking(|| Waiting::Changed(Vec::new()), Focus::Accept)),
+    shown("The saga lost work", 420., asking(|| Waiting::Changed(lost_work()), Focus::Accept)),
     shown(
       "A step that failed too often",
       320.,
@@ -1233,7 +1216,7 @@ fn button_rows() -> Vec<State> {
     shown("On a failed step", || buttons(("Retry", "Send back"), RED)),
     shown("Begin or reject", || buttons(("Reject", "Begin"), AMBER)),
     shown("A complete saga, with nothing to reject", || SignOffButtons { rejectable: false, ..accepting(BLUE) }),
-    shown("Drop or keep", || buttons(("Keep", "Drop"), AMBER)),
+    shown("End or keep", || buttons(("Keep", "End"), AMBER)),
     shown("Restore or leave", || buttons(("Leave", "Restore"), BLUE)),
     shown("Accept ringed", || SignOffButtons { ringed: Some(true), ..accepting(AMBER) }),
     shown("Reject ringed", || SignOffButtons { ringed: Some(false), ..accepting(AMBER) }),

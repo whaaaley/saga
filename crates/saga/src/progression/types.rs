@@ -16,6 +16,8 @@ pub(crate) struct State {
   pub(crate) waiting: bool,
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub(crate) hash: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) shared: Option<String>,
   #[serde(flatten)]
   pub(crate) active: Option<Active>,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
@@ -36,8 +38,6 @@ pub(crate) struct State {
   pub(crate) receipts: Vec<Receipt>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) detached: Vec<Attempt>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) dropped: Vec<Dropped>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) began: Vec<Began>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -96,15 +96,10 @@ impl State {
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
-pub(crate) struct Dropped {
-  pub(crate) id: String,
-  pub(crate) reason: String,
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(crate) struct Active {
   pub(crate) entry: String,
   pub(crate) inner: usize,
+  pub(crate) mark: Mark,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) failures: usize,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
@@ -125,6 +120,13 @@ pub(crate) struct Active {
   pub(crate) running: Option<Attempt>,
 }
 
+#[derive(Serialize, Deserialize, PartialEq, Clone, Default, Debug)]
+pub(crate) struct Mark {
+  pub(crate) before: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) repeating: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(crate) struct Passed {
   pub(crate) id: String,
@@ -136,6 +138,7 @@ pub(crate) struct Held {
   pub(crate) id: String,
   pub(crate) inner: usize,
   pub(crate) reason: String,
+  pub(crate) mark: Mark,
   #[serde(default)]
   pub(crate) key: String,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
@@ -265,6 +268,8 @@ pub(crate) enum Lifecycle {
 pub(crate) struct Began {
   pub(crate) id: String,
   pub(crate) at: u64,
+  pub(crate) title: String,
+  pub(crate) steps: usize,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]

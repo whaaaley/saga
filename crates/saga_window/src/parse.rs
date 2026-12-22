@@ -9,7 +9,6 @@ pub(crate) enum Label {
   Active,
   Locked,
   Held,
-  Dropped,
   Blocked,
 }
 
@@ -315,9 +314,6 @@ pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Labe
   if labels.clone().any(|label| label == Label::Held) {
     return Label::Held;
   }
-  if labels.clone().all(|label| label == Label::Dropped) {
-    return Label::Dropped;
-  }
   if labels.clone().all(|label| label == Label::Passed) {
     return Label::Passed;
   }
@@ -348,11 +344,6 @@ pub(crate) fn chapter_heading(line: &str) -> Option<(usize, String)> {
 
 pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
   let rest = line.strip_prefix("  ")?;
-  if let Some(rest) = rest.strip_prefix("dropped ") {
-    let (number, written) = rest.split_once(". ")?;
-    let (goal, _) = written.rsplit_once(" (")?;
-    return chapter_line(Label::Dropped, number, String::from(goal), 1);
-  }
   let (label, rest) = rest.split_at_checked(8)?;
   let label = match label.trim_end() {
     "passed" => Label::Passed,
@@ -581,7 +572,7 @@ pub(crate) fn passed_count(status: &Status) -> usize {
 }
 
 pub(crate) fn eyebrow(status: &Status) -> String {
-  let counted = status.chapters.iter().filter(|chapter| chapter.label != Label::Dropped).count();
+  let counted = status.chapters.len();
   format!("{} OF {} PASSED", passed_count(status), counted)
 }
 
@@ -990,11 +981,6 @@ mod tests {
   }
 
   #[test]
-  fn a_chapter_whose_steps_all_dropped_is_dropped() {
-    assert_eq!(chapter_state([Label::Dropped, Label::Dropped].into_iter()), Label::Dropped);
-  }
-
-  #[test]
   fn a_chapter_with_a_held_step_is_held() {
     assert_eq!(chapter_state([Label::Passed, Label::Held, Label::Locked].into_iter()), Label::Held);
   }
@@ -1264,16 +1250,6 @@ mod tests {
     assert_eq!(eyebrow(&parse_status(AT_3)), "2 OF 3 PASSED");
   }
   #[test]
-  fn a_dropped_step_reads_as_its_goal_alone_and_leaves_the_total() {
-    let status = parse_status("Plan\n  passed  1. Write one\n  dropped 2. Write two (no longer wanted)\n  active  3. Write last\n");
-
-    assert_eq!(status.chapters[1].label, Label::Dropped);
-    assert_eq!(status.chapters[1].goal, "Write two");
-    assert!(status.chapters[1].steps.is_empty());
-    assert_eq!(eyebrow(&status), "1 OF 2 PASSED");
-  }
-
-  #[test]
   fn the_band_keys_a_review_gate_by_its_kind_and_waits_before_any_review() {
     let current = parse_current(ON_2);
 
@@ -1400,14 +1376,14 @@ mod tests {
   }
 
   #[test]
-  fn a_drop_request_s_title_replacing_earlier_findings_counts_as_one_row() {
+  fn an_end_request_s_title_replacing_earlier_findings_counts_as_one_row() {
     let mut asked = fixtures::chapter(Label::Passed, 3);
     asked.number = 1;
     let mut active = fixtures::chapter(Label::Active, 0);
     active.number = 2;
     let chapters = [asked, active];
 
-    assert_eq!(centered_line(&chapters, &[(1, Some(String::from("drop chapter 1 asked: stale")))]), 3);
+    assert_eq!(centered_line(&chapters, &[(1, Some(String::from("end plan asked: stale")))]), 3);
   }
 
   #[test]

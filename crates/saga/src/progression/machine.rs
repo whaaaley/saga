@@ -1,22 +1,21 @@
 use crate::format::saga::Saga;
 use crate::gates::outcome::Answer;
+pub(crate) use crate::progression::editing::{accepted, disturbed, known, losses, recorded, removed};
 pub(crate) use crate::progression::holding::set_aside_user_steps;
 use crate::progression::next::{self, Settled, Verdict};
 pub(crate) use crate::progression::next::{Decision, Ready, Stop};
 pub(crate) use crate::progression::passing::pass_held;
 pub(crate) use crate::progression::progress::{
-  all_attempts, breaks, held_index, held_places, index_of, is_active, is_blocked, is_dropped, is_worked_past, lifecycle, needs_suffix, passed_by, place_of, settle, settle_for, split_findings, waiting, with_attempt, with_phase,
-  without_attempt,
+  all_attempts, breaks, held_index, held_places, index_of, is_active, is_blocked, is_worked_past, lifecycle, needs_suffix, passed_by, place_of, settle, settle_for, split_findings, waiting, with_attempt, with_phase, without_attempt,
 };
 
-use crate::progression::types::{Active, Attempt, Began, Dropped, Gate, Held, Kept, Passed, Rounds, Signed, State};
-use crate::progression::{dropping, holding, passing, progress};
+use crate::progression::types::{Active, Attempt, Gate, Held, Kept, State};
+use crate::progression::{holding, passing, progress};
 
 pub(crate) enum Event {
   Begin,
   Checked { answer: Answer, cap: usize },
   Reviewed { answer: Answer, cap: usize },
-  DropChapters { ids: Vec<String>, reason: String },
   Retried { entry: String, inner: usize, answer: Answer },
 }
 
@@ -46,10 +45,7 @@ impl<'a> Progression<'a> {
 
   pub(crate) fn apply(self, event: Event) -> anyhow::Result<Applied> {
     let saga = self.saga;
-    let holds_from = match &event {
-      Event::DropChapters { ids, .. } => self.state.held.iter().filter(|held| !ids.contains(&held.id)).count(),
-      _ => self.state.held.len(),
-    };
+    let holds_from = self.state.held.len();
     let (state, line, events, code, failed) = match event {
       Event::Begin => (progress::open_next(saga, State { waiting: false, ..self.state }), String::new(), Vec::new(), 0, 0),
       Event::Checked { answer, cap: _ } if !matches!(answer, Answer::Approve) && self.state.running().as_ref().is_some_and(|attempt| attempt.auto) => (withdraw(self.state), String::new(), Vec::new(), 0, 0),
@@ -62,10 +58,6 @@ impl<'a> Progression<'a> {
           rekey,
           ..with_holds(state, moved.1, moved.2, (moved.3, moved.4), holds_from, &held_steps)
         });
-      }
-      Event::DropChapters { ids, reason } => {
-        let (state, held_steps) = dropping::drop_entries(saga, self.state, &ids, &reason);
-        return Ok(with_holds(state, String::new(), Vec::new(), (0, 0), holds_from, &held_steps));
       }
     };
     let (state, held_steps) = holding::set_aside_user_steps(saga, state);
@@ -118,7 +110,7 @@ fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Res
       let line = format!("passed fix {}", state.fixing().unwrap_or_default() + 1);
       let mut moved = state;
       moved.active.iter_mut().for_each(|active| {
-        active.fixing = fixing;
+        progress::on_fix(saga, active, fixing);
         active.failed = None;
       });
       (moved, line, Vec::new(), 0, 0)
@@ -175,7 +167,7 @@ fn reviewed(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Re
         active.findings = progress::split_findings(&text);
         active.failures += 1;
         active.rejected += 1;
-        active.fixing = if entering { Some(0) } else { None };
+        progress::on_fix(saga, active, entering.then_some(0));
         active.round_reviewers = active.issued.clone();
         active.fixes = if entering { chapter.steps.iter().map(|fix| fix.goal.clone()).collect() } else { Vec::new() };
       }
@@ -235,82 +227,8 @@ pub(crate) fn closed_finding(state: State, place: usize, declined: Option<&str>)
   next
 }
 
-pub(crate) fn within(saga: &Saga, state: State) -> State {
-  let count = |id: &str| saga.entries.iter().find(|entry| entry.id == id).map_or(0, |entry| entry.count);
-  let passed = state
-    .passed
-    .iter()
-    .map(|record| Passed {
-      steps: record.steps.min(count(&record.id)),
-      ..record.clone()
-    })
-    .collect();
-  State { passed, ..state }
-}
-
 pub(crate) fn with_attempts(state: State, attempts: usize) -> State {
   State { attempts, ..state }
-}
-
-pub(crate) fn renamed(state: &State, renamed: &dyn Fn(String) -> String, restamp_attempt: &dyn Fn(Attempt) -> Attempt) -> State {
-  State {
-    passed: state.passed.iter().map(|entry| Passed { id: renamed(entry.id.clone()), ..*entry }).collect(),
-    held: state
-      .held
-      .iter()
-      .cloned()
-      .map(|chapter| Held {
-        id: renamed(chapter.id.clone()),
-        resume: chapter.resume.clone().map(|active| Active {
-          entry: renamed(active.entry.clone()),
-          ..active
-        }),
-        ..chapter
-      })
-      .collect(),
-    rounds: state
-      .rounds
-      .iter()
-      .map(|record| Rounds {
-        id: renamed(record.id.clone()),
-        ..record.clone()
-      })
-      .collect(),
-    kept: state
-      .kept
-      .iter()
-      .map(|round| Kept {
-        id: renamed(round.id.clone()),
-        ..round.clone()
-      })
-      .collect(),
-    paused: state
-      .paused
-      .iter()
-      .cloned()
-      .map(|active| Active {
-        entry: renamed(active.entry.clone()),
-        ..active
-      })
-      .collect(),
-    dropped: state.dropped.iter().cloned().map(|dropped| Dropped { id: renamed(dropped.id.clone()), ..dropped }).collect(),
-    began: state.began.iter().map(|began| Began { id: renamed(began.id.clone()), at: began.at }).collect(),
-    signed: state
-      .signed
-      .iter()
-      .map(|signed| Signed {
-        id: renamed(signed.id.clone()),
-        ..signed.clone()
-      })
-      .collect(),
-    active: state.active.clone().map(|active| Active {
-      entry: renamed(active.entry.clone()),
-      running: active.running.clone().map(restamp_attempt),
-      ..active
-    }),
-    detached: state.detached.iter().cloned().map(restamp_attempt).collect(),
-    ..state.clone()
-  }
 }
 
 #[derive(PartialEq, Debug)]
@@ -357,7 +275,8 @@ fn resumed(saga: &Saga, state: State, place: usize, resume: Active) -> Moved {
   let rounds = state.rounds.iter().filter(|rounds| !(rounds.id == held.id && rounds.inner == held.inner)).cloned().collect();
   let passed = state.passed.iter().filter(|record| record.id != held.id).cloned().collect();
   let event = format!("Step {} fix {} passed on the user's Accept", progress::held_index(saga, &held) + 1, fix + 1);
-  let active = Active { fixing: next, ..resume };
+  let mut active = resume;
+  progress::on_fix(saga, &mut active, next);
   let paused = state.paused.iter().filter(|paused| paused.entry != held.id).cloned().collect();
   let reopened = State {
     held: progress::without(&state.held, place),

@@ -121,7 +121,7 @@ mod tests {
 
   #[test]
   fn a_saga_press_names_its_saga_by_its_title() {
-    for kind in ["sign-off", "accept", "drop", "drop-chapter", "begin"] {
+    for kind in ["sign-off", "accept", "end", "begin"] {
       assert_eq!(titled(kind, "work: step 250. Run it").saga(), Some("work"), "{}", kind);
     }
   }

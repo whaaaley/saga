@@ -42,9 +42,8 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) enum Waiting {
-  Changed,
-  Drop(String),
-  DropChapter { numbers: Vec<usize>, reason: String },
+  Changed(Vec<String>),
+  End(String),
   Held { number: usize, goal: String },
   Failed { number: usize, goal: String },
   Complete,
@@ -83,17 +82,9 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   let saga = |words: &[&str]| -> Vec<String> { words.iter().map(|word| String::from(*word)).collect() };
   match preview {
     Run::Exited { code: 1, stdout, .. } => {
-      let asked = |prefix: &str| stdout.lines().find_map(|line| line.strip_prefix(prefix));
-      let waiting = if let Some(asked) = asked("chapter drop requested: ") {
-        let (number, reason) = asked.split_once(": ")?;
-        Waiting::DropChapter {
-          numbers: number.split(", ").map(str::parse).collect::<Result<_, _>>().ok()?,
-          reason: String::from(reason),
-        }
-      } else if let Some(reason) = asked("drop requested: ") {
-        Waiting::Drop(String::from(reason))
-      } else {
-        Waiting::Changed
+      let waiting = match stdout.lines().find_map(|line| line.strip_prefix(END_REQUESTED)) {
+        Some(reason) => Waiting::End(String::from(reason)),
+        None => Waiting::Changed(stdout.lines().filter_map(|line| line.strip_prefix("  ")).map(String::from).collect()),
       };
       let (accept, reject) = decide(request?, "accept", "reject");
       return Some(SignOff { waiting, accept, reject });
@@ -114,7 +105,7 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   }
   Some(SignOff {
     waiting: Waiting::Complete,
-    accept: saga(&["drop", "--reason", "complete", "--run", &run, name]),
+    accept: saga(&["end", "--reason", "complete", "--run", &run, name]),
     reject: None,
   })
 }
@@ -122,7 +113,7 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
 pub(crate) fn row_sign_offs(view: &View, preview: &Run, key: &dyn Fn(usize) -> Option<String>) -> Vec<(usize, SignOff)> {
   let signable = match preview {
     Run::Exited { code: 0, .. } => true,
-    Run::Exited { code: 1, stdout, .. } => stdout.lines().next().is_some_and(|line| line.starts_with("drop requested: ") || line.starts_with("chapter drop requested: ")),
+    Run::Exited { code: 1, stdout, .. } => stdout.lines().next().is_some_and(|line| line.starts_with(END_REQUESTED)),
     _ => false,
   };
   if !signable {
@@ -282,14 +273,14 @@ pub(crate) fn previewed(view: View, preview: &Run) -> View {
 pub(crate) const RUNNING_REFUSAL: &str = "is running; wait for it to finish";
 
 pub(crate) fn waiting(requests: &[Filed], name: &str) -> bool {
-  refused_drop(requests, name).is_some()
+  refused_end(requests, name).is_some()
 }
 
-pub(crate) fn refused_drop(requests: &[Filed], name: &str) -> Option<SignOff> {
-  let filed = requests.iter().find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "drop")?;
+pub(crate) fn refused_end(requests: &[Filed], name: &str) -> Option<SignOff> {
+  let filed = requests.iter().find(|filed| filed.tool == "saga" && filed.saga == name && filed.kind == "end")?;
   let (accept, reject) = decide(&filed.id, "accept", "reject");
   Some(SignOff {
-    waiting: Waiting::Drop(filed.detail.clone()),
+    waiting: Waiting::End(filed.detail.clone()),
     accept,
     reject,
   })
@@ -298,12 +289,17 @@ pub(crate) fn refused_drop(requests: &[Filed], name: &str) -> Option<SignOff> {
 pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
   match waiting {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
-    Waiting::Changed => Some(String::from("the saga changed: Accept takes the change")),
+    Waiting::Changed(losses) => {
+      let opening = "the saga changed: Accept takes the change";
+      Some(std::iter::once(opening).chain(losses.iter().map(String::as_str)).collect::<Vec<_>>().join("\n"))
+    }
     _ => None,
   }
 }
 
 pub(crate) const CHANGED_SAGA: &str = "changed saga";
+
+const END_REQUESTED: &str = "end requested: ";
 
 pub(crate) fn shown(view: &View, preview: &Run, waiting: bool) -> bool {
   let changed = matches!(preview, Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line == CHANGED_SAGA));
@@ -312,7 +308,7 @@ pub(crate) fn shown(view: &View, preview: &Run, waiting: bool) -> bool {
 
 pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
   match waiting {
-    Waiting::Drop(_) | Waiting::DropChapter { .. } => ("Keep", "Drop"),
+    Waiting::End(_) => ("Keep", "End"),
     Waiting::Begin => ("Reject", "Begin"),
     Waiting::Failed { .. } => ("Retry", "Send back"),
     _ => ("Reject", "Accept"),
@@ -334,9 +330,10 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) ->
 
 pub(crate) fn waiting_lines(waiting: &Waiting, saga: &str) -> Vec<String> {
   match waiting {
-    Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
+    Waiting::End(reason) => vec![reason.clone()],
     Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
-    Waiting::Changed | Waiting::Complete | Waiting::Begin => vec![String::from(saga)],
+    Waiting::Changed(losses) => std::iter::once(String::from(saga)).chain(losses.iter().cloned()).collect(),
+    Waiting::Complete | Waiting::Begin => vec![String::from(saga)],
   }
 }
 
@@ -352,9 +349,8 @@ pub(crate) fn dialog_lines(sign_off: &SignOff, saga: &str, view: Option<&View>) 
 
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
-    Waiting::Changed => String::from("CHANGED SAGA"),
-    Waiting::Drop(_) => String::from("DROP SAGA"),
-    Waiting::DropChapter { numbers, .. } => format!("DROP {}", chapters_named(numbers).to_uppercase()),
+    Waiting::Changed(_) => String::from("CHANGED SAGA"),
+    Waiting::End(_) => String::from("END SAGA"),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
     Waiting::Failed { number, .. } => format!("FAILED STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
@@ -398,11 +394,8 @@ pub(crate) fn first_ask(asked: &mut std::collections::HashSet<Vec<String>>, acce
 
 pub(crate) fn request_kinds(preview: &Run, view: &View) -> &'static [&'static str] {
   let Run::Exited { stdout, .. } = preview else { return &[] };
-  if stdout.lines().any(|line| line.starts_with("chapter drop requested: ")) {
-    return &["drop-chapter"];
-  }
-  if stdout.lines().any(|line| line.starts_with("drop requested: ")) {
-    return &["drop"];
+  if stdout.lines().any(|line| line.starts_with(END_REQUESTED)) {
+    return &["end"];
   }
   if matches!(view, View::Saga { current: Some(current), .. } if current.waiting) {
     return &["begin"];
@@ -431,7 +424,7 @@ pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
 
 pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
   let header = sign_offs.target.as_ref();
-  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
+  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::End(_))) {
     return Some(DialogTarget::Header);
   }
   if let Some((number, _)) = sign_offs.rows.first() {
@@ -536,14 +529,6 @@ pub(crate) fn request_title(tool: &str) -> String {
   format!("REQUEST FROM {}", tool.to_uppercase())
 }
 
-pub(crate) fn chapters_named(numbers: &[usize]) -> String {
-  let listed: Vec<String> = numbers.iter().map(usize::to_string).collect();
-  match numbers {
-    [_] => format!("chapter {}", listed.join("")),
-    _ => format!("chapters {}", listed.join(", ")),
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -569,7 +554,7 @@ mod tests {
   }
 
   #[test]
-  fn a_saga_drop_or_restore_request_dialog_names_the_saga_it_concerns() {
+  fn a_saga_end_or_restore_request_dialog_names_the_saga_it_concerns() {
     let request = DialogTarget::Request {
       project: PathBuf::from("/w/tooling/saga"),
       tool: String::from("saga"),
@@ -617,7 +602,7 @@ mod tests {
   #[test]
   fn ctrl_enter_takes_changed_work_before_any_held_row() {
     let changed = SignOffs {
-      target: Some(pair(Waiting::Changed)),
+      target: Some(pair(Waiting::Changed(Vec::new()))),
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
       agent: None,
       agent_step: None,
@@ -628,9 +613,19 @@ mod tests {
   }
 
   #[test]
-  fn ctrl_enter_takes_a_drop_before_any_held_row() {
+  fn a_changed_saga_names_what_the_edit_loses_in_its_header_and_its_dialog() {
+    let preview = fixtures::exited(1, "changed saga\n  removes Import: passed\n  shortens Export: 1 step, was 3\n");
+
+    let found = sign_off("plan", 7, &fixtures::holding("Saga 2 user_review\n"), &preview, &fixtures::key, Some("k")).unwrap().waiting;
+
+    assert_eq!(header_line(&found).unwrap(), "the saga changed: Accept takes the change\nremoves Import: passed\nshortens Export: 1 step, was 3");
+    assert_eq!(waiting_lines(&found, "plan"), ["plan", "removes Import: passed", "shortens Export: 1 step, was 3"]);
+  }
+
+  #[test]
+  fn ctrl_enter_takes_an_end_before_any_held_row() {
     let drop = SignOffs {
-      target: Some(pair(Waiting::DropChapter { numbers: vec![3], reason: String::from("r") })),
+      target: Some(pair(Waiting::End(String::from("r")))),
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
       agent: None,
       agent_step: None,
@@ -744,8 +739,8 @@ mod tests {
   }
 
   #[test]
-  fn a_saga_drop_is_titled_drop_saga_and_a_request_by_its_tool() {
-    assert_eq!(sign_off_title(&Waiting::Drop(String::from("why"))), "DROP SAGA");
+  fn a_saga_end_is_titled_end_saga_and_a_request_by_its_tool() {
+    assert_eq!(sign_off_title(&Waiting::End(String::from("why"))), "END SAGA");
     assert_eq!(request_title("other"), "REQUEST FROM OTHER");
   }
 
@@ -794,7 +789,7 @@ mod tests {
     let pressed = fixtures::tab("/a", "plan");
     let sign_off = super::SignOff {
       waiting: super::Waiting::Complete,
-      accept: vec![String::from("drop")],
+      accept: vec![String::from("end")],
       reject: None,
     };
     let (busy, _) = super::press(&super::Busy::new(), &pressed, 7, &sign_off, true).unwrap();
@@ -868,10 +863,17 @@ mod tests {
   }
 
   #[test]
-  fn a_drop_request_reads_keep_and_drop() {
-    let waiting = Waiting::Drop(String::from("done with it"));
+  fn an_end_the_preview_names_presses_the_end_request() {
+    let preview = fixtures::exited(1, "end requested: stale\n");
 
-    assert_eq!(button_labels(&waiting), ("Keep", "Drop"));
+    assert_eq!(request_kinds(&preview, &fixtures::holding("Saga 2 user_review\n")), &["end"]);
+  }
+
+  #[test]
+  fn an_end_request_reads_keep_and_end() {
+    let waiting = Waiting::End(String::from("done with it"));
+
+    assert_eq!(button_labels(&waiting), ("Keep", "End"));
   }
 
   #[test]
@@ -881,7 +883,7 @@ mod tests {
 
   #[test]
   fn changed_work_names_what_its_header_accept_takes() {
-    let line = header_line(&Waiting::Changed);
+    let line = header_line(&Waiting::Changed(Vec::new()));
 
     assert_eq!(line, Some(String::from("the saga changed: Accept takes the change")));
   }
@@ -901,12 +903,12 @@ mod tests {
   }
 
   #[test]
-  fn a_refused_saga_waiting_on_a_drop_is_shown() {
+  fn a_refused_saga_waiting_on_an_end_is_shown() {
     let drop = Filed {
       id: String::from("d1"),
       tool: String::from("saga"),
-      kind: String::from("drop"),
-      title: String::from("demo: drop"),
+      kind: String::from("end"),
+      title: String::from("demo: end"),
       detail: String::from("superseded"),
       saga: String::from("demo"),
     };
@@ -931,19 +933,19 @@ mod tests {
   }
 
   #[test]
-  fn a_refused_saga_takes_its_waiting_drop_from_the_request() {
+  fn a_refused_saga_takes_its_waiting_end_from_the_request() {
     let filed = Filed {
       id: String::from("d1"),
       tool: String::from("saga"),
-      kind: String::from("drop"),
-      title: String::from("exp: drop"),
+      kind: String::from("end"),
+      title: String::from("exp: end"),
       detail: String::from("superseded"),
       saga: String::from("exp"),
     };
 
-    let found = refused_drop(&[filed], "exp").map(|sign_off| sign_off.waiting);
+    let found = refused_end(&[filed], "exp").map(|sign_off| sign_off.waiting);
 
-    assert_eq!(found, Some(Waiting::Drop(String::from("superseded"))));
+    assert_eq!(found, Some(Waiting::End(String::from("superseded"))));
   }
 
   #[test]
@@ -1003,8 +1005,8 @@ mod tests {
   }
 
   #[test]
-  fn a_pressed_drop_is_named_drop() {
-    assert_eq!(pressed_label(&Waiting::Drop(String::from("old")), true), "Drop");
+  fn a_pressed_end_is_named_end() {
+    assert_eq!(pressed_label(&Waiting::End(String::from("old")), true), "End");
   }
 
   #[test]
@@ -1130,19 +1132,10 @@ mod tests {
   }
 
   #[test]
-  fn a_waiting_chapter_drop_keeps_every_held_steps_own_row_buttons() {
+  fn a_waiting_saga_end_keeps_every_held_steps_own_row_buttons() {
     let shown = fixtures::holding("Saga 2 user_review\nSaga 4 user_review\n");
 
-    let rows = row_sign_offs(&shown, &fixtures::exited(1, "chapter drop requested: 52: tests running\n"), &fixtures::key);
-
-    assert_eq!(rows, vec![(2, held_sign_off(2, "Show it")), (4, held_sign_off(4, "Demo it"))]);
-  }
-
-  #[test]
-  fn a_waiting_saga_drop_keeps_every_held_steps_own_row_buttons() {
-    let shown = fixtures::holding("Saga 2 user_review\nSaga 4 user_review\n");
-
-    let rows = row_sign_offs(&shown, &fixtures::exited(1, "drop requested: done with it\n"), &fixtures::key);
+    let rows = row_sign_offs(&shown, &fixtures::exited(1, "end requested: done with it\n"), &fixtures::key);
 
     assert_eq!(rows, vec![(2, held_sign_off(2, "Show it")), (4, held_sign_off(4, "Demo it"))]);
   }
@@ -1165,7 +1158,7 @@ mod tests {
     assert!(unheld(&fixtures::accepting_changes()));
     let complete = SignOff {
       waiting: Waiting::Complete,
-      accept: fixtures::args(&["drop", "--reason", "complete", "--run", "7", "plan"]),
+      accept: fixtures::args(&["end", "--reason", "complete", "--run", "7", "plan"]),
       reject: None,
     };
     assert!(unheld(&complete));
@@ -1185,30 +1178,35 @@ mod tests {
     assert_eq!(sign_off("plan", 7, &shown, &fixtures::exited(1, CHANGED_PREVIEW), &fixtures::key, None), None);
   }
 
+  const LOSING_PREVIEW: &str = "changed saga\n  removes First: passed\n  shortens Body: 1 step, was 3\n\nhint: accept is the user's sign-off\n";
+
+  #[test]
+  fn an_edit_losing_begun_work_names_each_loss_under_the_saga_in_its_dialog() {
+    let shown = fixtures::holding("Saga 2 user_review\n");
+
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, LOSING_PREVIEW), &fixtures::key, Some("k")).unwrap();
+
+    assert_eq!(sign_off_title(&found.waiting), "CHANGED SAGA");
+    assert_eq!(dialog_lines(&found, "Plan", Some(&shown)), ["Plan", "removes First: passed", "shortens Body: 1 step, was 3"]);
+  }
+
+  #[test]
+  fn an_edit_losing_begun_work_names_each_loss_under_the_headers_line() {
+    let shown = fixtures::holding("Saga 2 user_review\n");
+
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, LOSING_PREVIEW), &fixtures::key, Some("k")).unwrap();
+
+    let expected = "the saga changed: Accept takes the change\nremoves First: passed\nshortens Body: 1 step, was 3";
+    assert_eq!(header_line(&found.waiting), Some(String::from(expected)));
+  }
+
   #[test]
   fn a_drop_request_drops_with_its_key_and_reason_or_keeps_the_saga() {
     let shown = fixtures::holding("Saga 2 user_review\n");
 
-    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, "drop requested: done with it\n"), &fixtures::key, Some("k"));
+    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, "end requested: done with it\n"), &fixtures::key, Some("k"));
 
-    let expected = (Waiting::Drop(String::from("done with it")), fixtures::args(&["decide", "k", "accept"]), Some(fixtures::args(&["decide", "k", "reject"])));
-    assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
-  }
-
-  #[test]
-  fn a_chapter_drop_request_drops_that_chapter_with_its_key_or_keeps_it() {
-    let shown = fixtures::holding("Saga 2 user_review\n");
-
-    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, "chapter drop requested: 3: no longer wanted\n"), &fixtures::key, Some("k"));
-
-    let expected = (
-      Waiting::DropChapter {
-        numbers: vec![3],
-        reason: String::from("no longer wanted"),
-      },
-      fixtures::args(&["decide", "k", "accept"]),
-      Some(fixtures::args(&["decide", "k", "reject"])),
-    );
+    let expected = (Waiting::End(String::from("done with it")), fixtures::args(&["decide", "k", "accept"]), Some(fixtures::args(&["decide", "k", "reject"])));
     assert_eq!(found.map(|sign_off| (sign_off.waiting, sign_off.accept, sign_off.reject)), Some(expected));
   }
 
@@ -1336,13 +1334,6 @@ mod tests {
   }
 
   #[test]
-  fn a_chapter_drop_the_preview_names_presses_the_chapter_drop_request() {
-    let preview = fixtures::exited(1, "chapter drop requested: 11: stale\n");
-
-    assert_eq!(request_kinds(&preview, &fixtures::holding("Saga 2 user_review\n")), &["drop-chapter"]);
-  }
-
-  #[test]
   fn an_accept_preview_refused_while_a_review_runs_keeps_the_view() {
     let shown = fixtures::holding("Saga 2 user_review\n");
     let refusal = Run::Exited {
@@ -1381,7 +1372,7 @@ mod tests {
 
     let expected = SignOff {
       waiting: Waiting::Complete,
-      accept: fixtures::args(&["drop", "--reason", "complete", "--run", "7", "plan"]),
+      accept: fixtures::args(&["end", "--reason", "complete", "--run", "7", "plan"]),
       reject: None,
     };
     assert_eq!(found, Some(expected));
@@ -1390,7 +1381,7 @@ mod tests {
   #[test]
   fn a_dialog_s_lines_name_what_each_sign_off_waits_on() {
     let held = Waiting::Held { number: 2, goal: String::from("Show it") };
-    let waits = [Waiting::Changed, Waiting::Drop(String::from("replaced")), held, Waiting::Begin];
+    let waits = [Waiting::Changed(Vec::new()), Waiting::End(String::from("replaced")), held, Waiting::Begin];
 
     let lines = waits.map(|waiting| waiting_lines(&waiting, "plan").join("; "));
 
@@ -1454,7 +1445,7 @@ mod tests {
   #[test]
   fn the_sign_off_dialog_names_what_waits() {
     assert_eq!(sign_off_title(&Waiting::Held { number: 17, goal: String::from("Push") }), "HELD STEP 17");
-    assert_eq!(sign_off_title(&Waiting::Changed), "CHANGED SAGA");
+    assert_eq!(sign_off_title(&Waiting::Changed(Vec::new())), "CHANGED SAGA");
     assert_eq!(sign_off_title(&Waiting::Complete), "COMPLETE");
   }
 
@@ -1597,8 +1588,8 @@ mod tests {
     let drop = crate::socket::Filed {
       id: String::from("d1"),
       tool: String::from("saga"),
-      kind: String::from("drop"),
-      title: String::from("old: drop"),
+      kind: String::from("end"),
+      title: String::from("old: end"),
       detail: String::new(),
       saga: String::from("old"),
     };
@@ -1797,7 +1788,7 @@ mod tests {
 
     let waited = header_waited(&tab, 3, &fixtures::accepting_changes());
 
-    assert_eq!((waited.tab, waited.run, waited.target, waited.waiting), (Some(tab), 3, DialogTarget::Header, Some(Waiting::Changed)));
+    assert_eq!((waited.tab, waited.run, waited.target, waited.waiting), (Some(tab), 3, DialogTarget::Header, Some(Waiting::Changed(Vec::new()))));
   }
 
   #[test]

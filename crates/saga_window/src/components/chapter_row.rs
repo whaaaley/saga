@@ -55,7 +55,6 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
     Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Failed) => glyph(WARNING_PATH, rgb(RED).into()).into_any_element(),
     Label::Held if chapter.steps.iter().any(|step| step.label == StepLabel::Asked) => glyph(UNCHECKED_PATH, rgb(AMBER).into()).into_any_element(),
     Label::Held => glyph(HELD_PATH, rgb(AMBER).into()).into_any_element(),
-    Label::Dropped => glyph(HELD_PATH, rgb(MUTED).into()).into_any_element(),
     Label::Blocked => glyph(LOCK_PATH, rgb(MUTED).into()).into_any_element(),
     Label::Active => spinner(GLYPH_SIZE).into_any_element(),
   };
@@ -89,7 +88,6 @@ fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
     Label::Held if explained => (rgb(TEXT).into(), rgb(TEXT).into()),
     Label::Held => (rgb(AMBER).into(), rgb(AMBER).into()),
     Label::Blocked => (rgb(MUTED).into(), rgb(MUTED).into()),
-    Label::Dropped => (rgb(MUTED).into(), rgb(MUTED).into()),
   };
   if pulsing {
     return (rgb(TEXT).into(), goal);
@@ -511,7 +509,7 @@ mod tests {
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let mut column = div().flex().flex_col();
-        for (number, heading, state) in [(1, Heading::Milestone, Label::Passed), (2, Heading::Chapter, Label::Dropped)] {
+        for (number, heading, state) in [(1, Heading::Milestone, Label::Passed), (2, Heading::Chapter, Label::Locked)] {
           let named = Header {
             number,
             label: String::from("Release"),
@@ -542,7 +540,7 @@ mod tests {
   }
 
   #[gpui::test]
-  fn a_dropped_step_a_round_with_tokens_and_both_headings_draw_as_list_rows(cx: &mut gpui::TestAppContext) {
+  fn a_locked_step_a_round_with_tokens_and_both_headings_draw_as_list_rows(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let drawn: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
     struct Shown(Rc<RefCell<usize>>);
@@ -556,8 +554,8 @@ mod tests {
           kind: None,
           needs: Vec::new(),
         };
-        let dropped = parse::ChapterLine {
-          label: Label::Dropped,
+        let locked = parse::ChapterLine {
+          label: Label::Locked,
           number: 3,
           goal: String::from("Ship"),
           group: None,
@@ -570,14 +568,14 @@ mod tests {
           tokens: Vec::new(),
           milestone: None,
         };
-        let labeled = |label: Label| parse::ChapterLine { label, ..dropped.clone() };
+        let labeled = |label: Label| parse::ChapterLine { label, ..locked.clone() };
         let rows = [
           ListRow::Milestone(heading.clone()),
           ListRow::Header(heading),
           ListRow::Step(labeled(Label::Locked)),
           ListRow::Step(labeled(Label::Blocked)),
           ListRow::Step(labeled(Label::Active)),
-          ListRow::Step(dropped),
+          ListRow::Step(locked),
           ListRow::Round(line(StepLabel::Round), Some((84_000, 1_200_000))),
         ];
         let drawing = Drawn {

@@ -11,7 +11,7 @@ Where the longship progression changed a line, the example shows **Today**, what
 | 0 | success, or complete |
 | 1 | a check or saga not yet passed; `status` while a saga is in progress |
 | 2 | bad usage, a bad saga file, no saga started, or a refused command; also `saga go --session`'s wake, after it prints the wake lines, which the harness's rewake hook relies on to resume the agent |
-| 3 | `status` once only held steps are left; a drop or restore that waits on the user |
+| 3 | `status` once only held steps are left; an end or restore that waits on the user |
 
 ## The hint block
 
@@ -205,7 +205,7 @@ since your last answer:
   reviewed 11. Review the change (approved)
   passed 12. Commit the work
 
-hint: the saga is complete; saga list shows every started saga and saga drop <name> clears a finished one
+hint: the saga is complete; saga list shows every started saga and saga end --reason <text> <name> clears a finished one
 skill: read saga's SKILL.md before acting on this output
 ```
 
@@ -213,11 +213,8 @@ skill: read saga's SKILL.md before acting on this output
 
 | Command | Prints |
 | --- | --- |
-| `saga add --after 7 '{ saga = "tdd", label = "x" }'` | the hint `saga status shows the new order and numbers` |
-| `saga move 9 --before 8` | the same hint |
-| `saga label 7 'text'` | the same hint |
-| `saga drop --chapter 3 --reason "…"` | `drop of chapter 3 of feature waits for the user`, exit 3 |
-| `saga accept` | `changed 4. <goal>` lines or `nothing to accept`, and `hint: accept is the user's sign-off…` |
+| an edit to the saga's TOML, then `saga lint <saga>` | `error: the saga changed: the user accepts it in the window`, or each break the edit makes, exit 2 |
+| `saga accept` | `changed saga` and a line for each entry the edit removes or shortens, exit 1, or `nothing to accept`, and `hint: accept is the user's sign-off…` |
 
 ### 13. Refusals (exit 2)
 
@@ -289,7 +286,7 @@ hint: saga lint names checks an empty or untouched file would pass; strengthen e
 skill: read saga's SKILL.md before acting on this output
 ```
 
-### `saga show [--marks | --inputs] <saga>`
+### `saga status --preview [--marks | --inputs] <saga>`
 
 Prints the listing a start would lay down, every step `locked`, then `saga lint`'s warnings. `--marks` prints each step's gate, and `--inputs` the files read. Exit 0, or 2 on a bad file.
 
@@ -355,7 +352,7 @@ goal: Implement saga search
 
 ### `saga decide <id> accept|reject|send-back`
 
-Run by the window alone, never by an agent: it answers a request by its id. Prints what the answer led to, such as `passed step 9`, `accepted the saga`, `dropped <name>` or `begun <name>`.
+Run by the window alone, never by an agent: it answers a request by its id. Prints what the answer led to, such as `passed step 9`, `accepted the saga`, `ended <name>` or `begun <name>`.
 
 ```text
 passed step 9
@@ -363,7 +360,7 @@ passed step 9
 
 ### `saga status [--saga <name>]`
 
-Lists every step as passed, held, active, locked, blocked or dropped, under its `chapter <k>:` line, with findings by round under a reviewed step. Exit 1 while a saga is in progress, 3 while held or waiting, 0 when complete, and 2 with no saga started. Without `--saga` it prints every started saga, separated by a blank line.
+Lists every step as passed, held, active, locked or blocked, under its `chapter <k>:` line, with findings by round under a reviewed step. Exit 1 while a saga is in progress, 3 while held or waiting, 0 when complete, and 2 with no saga started. Without `--saga` it prints every started saga, separated by a blank line.
 
 ```text
 Search
@@ -486,20 +483,12 @@ feature in progress run 3
 work held run 1
 ```
 
-### `saga stats --saga <name> [--run <id>]`
+### `saga end --reason <text> [--run <id>] <name>`
 
-Scores a run into `.saga/scores/<name>-<run>.toml`. Exit 0, or 2 on a missing saga or run.
-
-```text
-wrote .saga/scores/feature-3.toml
-```
-
-### `saga drop [--chapter <list>] --reason <text> [--run <id>] <name>`
-
-Drops a complete, unchanged saga at once (exit 0, `dropped <name>`). Anything else becomes a request the user answers (exit 3). A chapter drop is always a request.
+Finishes a saga for good, always a whole one. A complete, unchanged saga ends at once (exit 0, `ended <name>`). Any other becomes a request the user answers (exit 3).
 
 ```text
-drop of chapter 3 of feature waits for the user
+end of feature waits for the user
 ```
 
 ### `saga restore [--run <id>] <name>`
@@ -508,33 +497,6 @@ Asks the user to bring back a kept run. Exit 3 while it waits, and 2 when the sa
 
 ```text
 restore of feature run 2 waits for the user
-```
-
-### `saga add [--saga <name>] (--before | --after) <n> '<table>'`
-
-Inserts one top-level entry. Exit 0, or 2 when a need would break.
-
-```text
-hint: saga status shows the new order and numbers
-skill: read saga's SKILL.md before acting on this output
-```
-
-### `saga move [--saga <name>] <n> (--before | --after) <m>`
-
-Moves the whole entry holding step `n`. Exit 0, or 2 when it would move worked-past work or break a need.
-
-```text
-hint: saga status shows the new order and numbers
-skill: read saga's SKILL.md before acting on this output
-```
-
-### `saga label [--saga <name>] <n> '<text>'`
-
-Sets or clears the label of the entry holding step `n`. Exit 0.
-
-```text
-hint: saga status shows the new order and numbers
-skill: read saga's SKILL.md before acting on this output
 ```
 
 ### `saga accept [--saga <name>]`

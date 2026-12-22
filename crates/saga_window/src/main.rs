@@ -330,7 +330,7 @@ impl SagaWindow {
           return Some((format!("{} REQUESTS FROM {}", fold.len(), filed.tool.to_uppercase()), lines, ("Reject all", "Accept all"), true));
         }
         let labels = match filed.kind.as_str() {
-          "drop" => ("Keep", "Drop"),
+          "end" => ("Keep", "End"),
           "restore" => ("Leave", "Restore"),
           _ => ("Reject", "Accept"),
         };
@@ -1104,7 +1104,7 @@ impl SagaWindow {
       labels: sign_off::button_labels(&sign_off.waiting),
       row: None,
       ringed: self.ring_on(&DialogTarget::Header),
-      accent: if matches!(sign_off.waiting, Waiting::Begin | Waiting::Drop(_) | Waiting::DropChapter { .. }) { AMBER } else { BLUE },
+      accent: if matches!(sign_off.waiting, Waiting::Begin | Waiting::End(_)) { AMBER } else { BLUE },
     })
   }
 
@@ -1166,8 +1166,8 @@ impl SagaWindow {
     self.others_pressing = Some(filed.id.clone());
     let tool = vec![PathBuf::from(&filed.tool)];
     let label = match (filed.kind.as_str(), accept) {
-      ("drop", true) => "Drop",
-      ("drop", false) => "Keep",
+      ("end", true) => "End",
+      ("end", false) => "Keep",
       (_, true) => "Accept",
       (_, false) => "Reject",
     };
@@ -1343,7 +1343,7 @@ impl SagaWindow {
     let mut buttons = self.sign_off_buttons(true, cx);
     let waiting = self.shown_sign_off().map(|(_, sign_off)| sign_off.waiting);
     let reason = match &waiting {
-      Some(Waiting::Drop(reason)) => Some(reason.clone()),
+      Some(Waiting::End(reason)) => Some(reason.clone()),
       _ => None,
     };
     let (status, current, complete, held) = match view {
@@ -1372,21 +1372,9 @@ impl SagaWindow {
     };
     let mut rows = self.row_buttons(cx);
     if let (Some(reason), Some(mut taken)) = (&reason, buttons.take_if(|_| reason.is_some())) {
-      taken.title = Some(format!("drop {} asked: {}", status.name, reason));
+      taken.title = Some(format!("end {} asked: {}", status.name, reason));
       taken.row = Some(parse::active_number(&status, complete));
       rows.push((parse::active_number(&status, complete), taken));
-    }
-    let chapter_drop = match &waiting {
-      Some(Waiting::DropChapter { numbers, reason }) => status.chapters.iter().find_map(|line| {
-        line.group.as_ref().filter(|group| numbers.first() == Some(&group.0))?;
-        Some((crate::sign_off::chapters_named(numbers), line.number, reason.clone()))
-      }),
-      _ => None,
-    };
-    if let (Some((number, row, reason)), Some(mut taken)) = (&chapter_drop, buttons.take_if(|_| chapter_drop.is_some())) {
-      taken.title = Some(format!("drop {} asked: {}", number, reason));
-      taken.row = Some(*row);
-      rows.push((*row, taken));
     }
     let begins = current.as_ref().is_some_and(|current| current.waiting);
     let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
@@ -1438,8 +1426,7 @@ impl SagaWindow {
       active: parse::active_number(&status, complete),
       mark: parse::active_mark(&status, complete),
       failure,
-      dropping: reason.is_some(),
-      dropping_chapter: chapter_drop.as_ref().map(|found| found.0.clone()),
+      ending: reason.is_some(),
     };
     let beside = buttons.take_if(|_| begins && reason.is_none()).map(|taken| components::sign_off::band_buttons(&taken));
     let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);

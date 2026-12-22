@@ -190,7 +190,7 @@ fn needs_of(chapters: &[ChapterLine], needs: &[String]) -> Vec<Need> {
 
 pub(crate) fn milestone_done(from: &[ChapterLine]) -> bool {
   let end = from.iter().skip(1).position(|line| line.milestone.is_some()).map_or(from.len(), |at| at + 1);
-  from[..end].iter().all(|line| matches!(line.label, Label::Passed | Label::Dropped))
+  from[..end].iter().all(|line| line.label == Label::Passed)
 }
 
 pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> Vec<ListRow> {
@@ -640,14 +640,14 @@ pub(crate) mod tests {
   }
 
   #[test]
-  fn a_milestone_is_done_once_every_step_up_to_the_next_milestone_passed_or_was_dropped() {
+  fn a_milestone_is_done_once_every_step_up_to_the_next_milestone_passed() {
     let mut first = chapter(1, Label::Passed, 0);
     first.milestone = Some((1, String::from("Release")));
-    let dropped = chapter(2, Label::Dropped, 0);
+    let second = chapter(2, Label::Passed, 0);
     let mut next = chapter(3, Label::Locked, 0);
     next.milestone = Some((2, String::from("Next")));
 
-    assert!(milestone_done(&[first, dropped, next]));
+    assert!(milestone_done(&[first, second, next]));
   }
 
   #[test]
@@ -815,11 +815,11 @@ pub(crate) mod tests {
   fn a_titled_request_keeps_its_step_s_own_row_then_its_buttons_then_its_title() {
     let held = chapter(1, Label::Active, 1);
 
-    let rows = list_rows(std::slice::from_ref(&held), &[(1, Some(String::from("drop plan asked: stale")))]);
+    let rows = list_rows(std::slice::from_ref(&held), &[(1, Some(String::from("end plan asked: stale")))]);
 
     let asked = Step {
       label: StepLabel::Asked,
-      goal: String::from("drop plan asked: stale"),
+      goal: String::from("end plan asked: stale"),
     };
     let mut shown = held.clone();
     shown.label = Label::Held;

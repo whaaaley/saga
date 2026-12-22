@@ -65,14 +65,14 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
 }
 
 pub fn milestone_ends(status: &Status) -> std::collections::HashMap<usize, bool> {
-  let finished = |index: usize| matches!(status.chapters[index].label, Label::Passed | Label::Dropped);
+  let finished = |index: usize| status.chapters[index].label == Label::Passed;
   status.milestones.iter().map(|&last| (last, finished(last))).collect()
 }
 
 pub fn folded(status: &Status) -> usize {
   let mut ends: Vec<(usize, bool)> = milestone_ends(status).into_iter().collect();
   ends.sort_unstable();
-  let settled = |end: usize| status.chapters[..=end].iter().all(|chapter| matches!(chapter.label, Label::Passed | Label::Dropped));
+  let settled = |end: usize| status.chapters[..=end].iter().all(|chapter| chapter.label == Label::Passed);
   ends.iter().rev().find(|(end, passed)| *passed && settled(*end)).map_or(0, |(end, _)| end + 1)
 }
 
@@ -108,8 +108,6 @@ pub fn tracks(status: &Status) -> Vec<Track> {
       }
     }
   }
-  let dropped = |track: &Track| status.chapters[track.first..track.first + track.total].iter().all(|step| step.label == Label::Dropped);
-  found.retain(|track| !dropped(track));
   found
 }
 
@@ -119,9 +117,9 @@ pub const FOLD_SHARE: f32 = 0.4;
 
 const FOLDED_BLOCK: f32 = 40.;
 
-pub fn header_state(complete: bool, held: bool, dropping: bool, waiting: bool) -> (&'static str, u32) {
-  if dropping {
-    ("DROP REQUESTED", AMBER)
+pub fn header_state(complete: bool, held: bool, ending: bool, waiting: bool) -> (&'static str, u32) {
+  if ending {
+    ("END REQUESTED", AMBER)
   } else if waiting {
     ("WAITING", MUTED)
   } else if complete {
@@ -133,8 +131,8 @@ pub fn header_state(complete: bool, held: bool, dropping: bool, waiting: bool) -
   }
 }
 
-pub fn header(status: &Status, complete: bool, held: bool, dropping: bool, waiting: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
-  framed(status, parse::eyebrow(status), header_state(complete, held, dropping, waiting), complete, signing, beside)
+pub fn header(status: &Status, complete: bool, held: bool, ending: bool, waiting: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
+  framed(status, parse::eyebrow(status), header_state(complete, held, ending, waiting), complete, signing, beside)
 }
 
 pub fn preview_header(status: &Status, eyebrow: String) -> impl IntoElement {
@@ -206,13 +204,6 @@ mod tests {
   }
 
   #[test]
-  fn a_dropped_chapter_draws_no_track() {
-    let status = parse::parse_status("Plan\nchapter 1: Build\n  dropped 1. A (gone)\nchapter 2: Ship\n  active  2. B\n");
-
-    assert_eq!(tracks(&status).iter().map(|track| track.first).collect::<Vec<_>>(), [1]);
-  }
-
-  #[test]
   fn the_segments_through_a_passed_milestone_fold() {
     assert_eq!(folded(&parse::parse_status(RELEASED)), 2);
   }
@@ -249,12 +240,12 @@ mod tests {
   }
 
   #[test]
-  fn a_drop_requested_of_a_waiting_saga_names_the_drop() {
-    assert_eq!(header_state(false, false, true, true).0, "DROP REQUESTED");
+  fn an_end_requested_of_a_waiting_saga_names_the_end() {
+    assert_eq!(header_state(false, false, true, true).0, "END REQUESTED");
   }
 
   #[test]
-  fn a_waiting_saga_with_no_drop_says_waiting() {
+  fn a_waiting_saga_with_no_end_asked_says_waiting() {
     assert_eq!(header_state(false, false, false, true).0, "WAITING");
   }
 

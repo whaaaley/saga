@@ -518,7 +518,7 @@ fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, u
       let run = format!("{}\0{}\0{}", project.display(), saga.name, saga.run);
       let screens = crate::screens::step_screens(&run, crate::screens::shown_steps(&saga_view, &held), list);
       let waiting = SignOffs {
-        target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()).or_else(|| sign_off::refused_drop(&requests, &saga.name)),
+        target: sign_off::sign_off(&saga.name, saga.run, &saga_view, &preview, &key, accept_key.as_deref()).or_else(|| sign_off::refused_end(&requests, &saga.name)),
         rows,
         agent,
         agent_step: chosen,

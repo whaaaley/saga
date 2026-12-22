@@ -155,7 +155,7 @@ pub(crate) const CHANGED_PREVIEW: &str = "changed saga\n\nhint: accept is the us
 
 pub(crate) fn accepting_changes() -> SignOff {
   SignOff {
-    waiting: Waiting::Changed,
+    waiting: Waiting::Changed(Vec::new()),
     accept: args(&["decide", "k", "accept"]),
     reject: Some(args(&["decide", "k", "reject"])),
   }

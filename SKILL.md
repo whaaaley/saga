@@ -15,13 +15,13 @@ Copy chapters and sagas from the saga-library repository into the project or `~/
 Set `hooks.review` in the `[saga]` table of the global `~/.config/saga/config.toml`, or of the project's `.saga/config.toml`, to `sh scripts/review`, copying `scripts/review` from the saga-library repository to `~/.config/saga/scripts/review` for the global file or to the project's own `scripts/review` for `.saga/config.toml`, and copying it again whenever saga-library's changes, before `saga start`
 The script keeps one session per saga and prints the reviewer's messages, which saga streams into the window's sidebar, so a reviewer command that prints nothing leaves the sidebar empty
 
-Add work as one labelled chapter naming it, then the library chapter carrying its method, as `saga add --after 4 '{ label = "Search", goal = "Write search into README.md as the contract", check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" } }'`, its review with `saga add --after 5 '{ goal = "Review the search contract with one reviewer, back and forth, until it comes back clean", check = { kind = "agent" } }'`, then `saga add --after 6 '{ saga = "tdd" }'`
+Add work by editing the saga's TOML: one labelled chapter naming it, then the library chapter carrying its method, as `[[step]]` tables `label = "Search"`, `goal = "Write search into README.md as the contract"`, `check = { gate = "command_succeed", run = "test README.md -nt \"$SAGA_STATE\"" }`, then `goal = "Review the search contract with one reviewer, back and forth, until it comes back clean"`, `check = { gate = "agent_review" }`, then `saga = "tdd"`
 A library chapter's goals are generic, so a bare list of to-dos names the work but drops the failing tests and reviewer loops the include brings
 
 Pick the included chapter by the kind of work, from the names in the project's `chapters/` or the global `~/.config/saga/chapters/`: `feature` or `tdd` after a contract for new behavior, `bugfix` for a reported bug, `tweak` for a small change, `feature-ui` or `tweak-ui` for work the user sees, `plan` for a design decision
 Each one encodes the order and reviews its kind of work needs, so a hand-written sequence skips the step that kind most often gets wrong
 
-Add an agent review step, `check = { kind = "agent" }`, after any hand-written step the library does not cover, and a `check = { kind = "user" }` step where the user must sign off
+Add an agent review step, `check = { gate = "agent_review" }`, after any hand-written step the library does not cover, and a `check = { gate = "user_review" }` step where the user must sign off
 Only a reviewer's verdict catches what a check cannot run, so work with no review passes on the agent's word alone
 
 Gate a step on a command that proves its goal, adding `output` where what it prints is the proof, as `check = { kind = "command", run = "grep -c TODO src/main.rs", expect = "fail", output = "0" }`
@@ -63,23 +63,23 @@ Without the `saga go --session` hook nothing checks a step when you stop or wake
 End the turn once only the user's press is left, letting the `saga go --session` Stop hook wake the session, never running `saga go --session` or a polling loop yourself
 The hook watches the window in the background, so a wait run by the agent blocks the user's messages until the press
 
-Run a project as one long-lived backbone saga grown with `saga add` as work comes up, pulling in fixed reusable sagas and chapters, such as a daily saga, as its entries
+Run a project as one long-lived backbone saga grown by editing its TOML as work comes up, pulling in fixed reusable sagas and chapters, such as a daily saga, as its entries
 One backbone keeps every piece of work in one ordered, checked history, where a saga started per task scatters it across runs nobody sees together
 
 Refine a reusable chapter between runs, never while a running saga has already passed it
 saga keeps one hash of what a run holds, so any edit to a step, in the saga file or a chapter it includes, refuses that saga until the user accepts the change
 
-Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after its last entry, or before a closing release chapter, or where the user names, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to one chapter's own work stays in that chapter, in its fix loop while it is active
+Add each new piece of work the user asks for while a saga runs to that saga's TOML after its last entry, or before a closing release chapter, or where the user names, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to one chapter's own work stays in that chapter, in its fix loop while it is active
 Work done outside a step passes no check and no review, so the saga reads complete over changes nobody verified
 
-Change a running saga's file only through `saga add`, `saga move` and `saga label`, never by hand
+Edit a started saga's TOML by hand, run `saga lint <saga>` after each edit, put back every break it names, and tell the user in chat what the edit changes, since the run waits until the window's Accept takes it
 A hand edit that removes or moves an active, passed or held entry leaves the state naming work the file lacks, so every command refuses the saga and its tab leaves the window
 
 Run `saga lint <saga>` after any hand edit of a started saga's file, before any other command, putting back each `error:` line it names or stopping for the user's Accept on the changed saga
 Lint names every break at once with the refusal every command would give, where the next command stops at the first and the window shows only that refusal
 
-Stop and tell the user when `add` or `move` refuses a change at the active entry, asking for a chapter drop with `saga drop --chapter <n> --reason <text> <name>` where the active chapter should go, which the user settles with the window's Drop or Keep
-Only the user moves past an active entry, since the window has a Drop for a chapter but no way to move one, and a refusal routed around ends work nobody checked
+Stop and tell the user when the Accept of an edit refuses, naming the steps before the active one to put back, and ask before removing a chapter that has begun, since its passed steps, rounds and findings go with it
+An accepted removal is final for that work, so the loss belongs in the chat before the window shows it
 
 Leave docs, tests and code uncommitted through a piece of work's chapters, committing them together as one commit at its commit chapter
 One commit per feature or fix reads and reverts as a unit, where a docs, test or feat commit alone records a step nobody can use apart from the others

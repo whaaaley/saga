@@ -38,8 +38,7 @@ pub struct BandInput<'a> {
   pub active: usize,
   pub mark: Option<Mark>,
   pub failure: Option<String>,
-  pub dropping: bool,
-  pub dropping_chapter: Option<String>,
+  pub ending: bool,
 }
 
 pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn Fn(&str) -> f32) -> impl IntoElement {
@@ -50,23 +49,15 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     active,
     mark,
     failure,
-    dropping,
-    dropping_chapter,
+    ending,
   } = input;
   let mut listed = sign_off::band(current, total, mark);
-  if dropping {
+  if ending {
     listed = vec![
-      (String::from("gate"), String::from("drop requested; the drop key waits for your press")),
-      (String::from("next"), String::from("press Drop to discard the run, or Keep to carry on")),
+      (String::from("gate"), String::from("end requested; the saga waits for your press")),
+      (String::from("next"), String::from("press End to finish the run for good, or Keep to carry on")),
     ];
   }
-  if let Some(named) = &dropping_chapter {
-    listed = vec![
-      (String::from("gate"), format!("drop of {}; the drop key waits for your press", named)),
-      (String::from("next"), format!("press Drop to drop {}, or Keep to carry on", named)),
-    ];
-  }
-  let dropping = dropping || dropping_chapter.is_some();
   if let Some(current) = current.filter(|current| !current.waiting && current.held.is_empty()) {
     listed.insert(0, (String::from("step"), current.goal.clone()));
   }
@@ -83,7 +74,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
       Some((number, goal)) if label == "also active" || label == "held" => (String::from(number), String::from(goal)),
       _ => (shown_number, value),
     };
-    let marked = mark.filter(|mark| label == parse::mark_word(*mark) && !dropping);
+    let marked = mark.filter(|mark| label == parse::mark_word(*mark) && !ending);
     let is_step = matches!(label.as_str(), "step" | "also active" | "held");
     let step: Option<usize> = shown_number.parse().ok().filter(|_| is_step);
     let listed_step = step.and_then(|step| chapters.iter().find(|chapter| chapter.number == step));
@@ -160,8 +151,7 @@ mod tests {
         active: 1,
         mark: None,
         failure: None,
-        dropping: false,
-        dropping_chapter: None,
+        ending: false,
       };
       let band = band_view(input, &self.scroll, columns::list_columns(cx, &[]), &|_| 80.);
       let list = div().debug_selector(|| String::from("list")).flex_1().min_h_0();

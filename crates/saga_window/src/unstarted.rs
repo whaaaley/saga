@@ -145,7 +145,7 @@ pub(crate) struct Printed {
 }
 
 pub(crate) fn commands(argument: &str) -> [Vec<String>; 3] {
-  let words = |flag: Option<&str>| [Some("show"), flag, Some(argument)].into_iter().flatten().map(String::from).collect();
+  let words = |flag: Option<&str>| [Some("status"), Some("--preview"), flag, Some(argument)].into_iter().flatten().map(String::from).collect();
   [words(None), words(Some("--inputs")), words(Some("--marks"))]
 }
 
@@ -396,13 +396,6 @@ mod tests {
   }
 
   #[test]
-  fn a_preview_runs_show_its_inputs_and_its_marks() {
-    let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<String>>();
-
-    assert_eq!(commands("export"), [words("show export"), words("show --inputs export"), words("show --marks export")]);
-  }
-
-  #[test]
   fn a_readable_preview_draws_its_steps_marked_and_warned_under_its_header() {
     let printed = Printed {
       show: exited(0, SHOWN, ""),
@@ -472,5 +465,11 @@ mod tests {
     assert_eq!(found.last(), Some(&PathBuf::from("/w/demo/other")));
     assert!(found.contains(&PathBuf::from("/w/demo/sagas")));
     assert!(!found.iter().any(|path| path.ends_with("config/saga/sagas")));
+  }
+
+  #[test]
+  fn the_preview_reads_the_listing_the_inputs_and_the_marks_from_status() {
+    let words = |flag: &[&str]| [&["status", "--preview"][..], flag, &["plan"]].concat().into_iter().map(String::from).collect::<Vec<String>>();
+    assert_eq!(commands("plan"), [words(&[]), words(&["--inputs"]), words(&["--marks"])]);
   }
 }

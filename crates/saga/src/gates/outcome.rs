@@ -1,7 +1,7 @@
 use crate::format::include;
 use crate::format::saga::{Check, Saga};
 use crate::gates::check::Launched;
-use crate::gates::{check, drop, keys, process, review};
+use crate::gates::{check, end, keys, process, review};
 use crate::output::message::{self, Message, Said};
 use crate::output::warn;
 use crate::progression::machine::{self, Press};
@@ -335,25 +335,22 @@ fn keep_asked(name: &str, state: &State) {
   {
     warn::warn(format!("{:#}", problem));
   }
-  let answered = keys::pending_drop_chapters(name).is_some_and(|ids| ids.iter().all(|id| machine::is_dropped(state, id)));
-  if answered {
-    keys::retire_drop_key(name);
-  }
 }
 
 pub(crate) fn maintain(settle: bool) {
-  drop::finish_drops();
+  end::finish_ends();
   let Ok(names) = store::started() else { return };
   for name in names {
     let read = store::read_state(&name);
+    let gone = read.as_ref().is_ok_and(|stored| !std::path::Path::new(&stored.saga).exists());
     if let Ok(stored) = &read
       && stored.complete()
-      && !std::path::Path::new(&stored.saga).exists()
+      && gone
     {
       let _ = history::append_events(&name, stored);
       continue;
     }
-    if let Err(problem) = keys::refresh_accept_request(&name) {
+    if !gone && let Err(problem) = keys::refresh_accept_request(&name) {
       warn::warn(format!("{:#}", problem));
     }
     let Ok(stored) = read else { continue };
@@ -362,9 +359,7 @@ pub(crate) fn maintain(settle: bool) {
     match recovered {
       Ok(recovered) => {
         keep_asked(&name, &recovered);
-        if let Err(problem) = keys::repair_keys(&name, recovered) {
-          warn::warn(format!("{:#}", problem));
-        }
+        keys::repair_or_warn(&name, recovered);
       }
       Err(problem) => warn::warn(format!("{:#}", problem)),
     }

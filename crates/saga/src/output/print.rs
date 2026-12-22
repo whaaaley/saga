@@ -12,7 +12,7 @@ use std::io::ErrorKind;
 
 pub(crate) const HELD_NEXT: &str = "tell the user these steps wait on them, then stop";
 
-pub(crate) const COMPLETE_HINT: &str = "the saga is complete; saga list shows every started saga and saga drop <name> clears a finished one";
+pub(crate) const COMPLETE_HINT: &str = "the saga is complete; saga list shows every started saga and saga end --reason <text> <name> clears a finished one";
 
 pub(crate) fn write(text: Arguments) {
   use std::io::Write;

@@ -5,6 +5,7 @@ use crate::format::saga::Saga;
 use crate::gates::outcome::{Answer, Unlocked};
 use crate::gates::{check, outcome, review};
 use crate::output::print;
+use crate::output::warn;
 use crate::progression::machine;
 use crate::progression::types::{Attempt, Gate, Held, STATES, State};
 use crate::state::agents::Log;
@@ -12,7 +13,6 @@ use crate::state::{runners, store};
 use crate::trust::request::{Asking, NO_REQUEST_FOLDER};
 use crate::trust::stale::{self, Failure, Stale};
 use crate::trust::{pin, request};
-use anyhow::Context;
 use std::fs;
 
 pub(crate) const NO_KEY_FOLDER: &str = NO_REQUEST_FOLDER;
@@ -184,7 +184,13 @@ fn retire_held_slots(name: &str, kept: &[String]) {
   }
 }
 
-pub(crate) fn repair_keys(name: &str, stored: State) -> anyhow::Result<()> {
+pub(crate) fn repair_or_warn(name: &str, stored: State) {
+  if let Err(problem) = repair_keys(name, stored) {
+    warn::warn(format!("{:#}", problem));
+  }
+}
+
+fn repair_keys(name: &str, stored: State) -> anyhow::Result<()> {
   let retrying: Vec<(String, usize)> = stored.detached.iter().filter(|attempt| attempt.gate == Gate::Retry).map(|attempt| (attempt.entry.clone(), attempt.inner)).collect();
   if request::key_folder().is_none() {
     let unpublished = stored.held.iter().any(|held| held.key.is_empty() && !retrying.contains(&(held.id.clone(), held.inner)));
@@ -194,7 +200,7 @@ pub(crate) fn repair_keys(name: &str, stored: State) -> anyhow::Result<()> {
   let mut held = stored.held.clone();
   let mut changed = false;
   let mut failed = false;
-  for record in held.iter_mut() {
+  for record in held.iter_mut().filter(|record| saga.entries.iter().any(|entry| entry.id == record.id)) {
     if retrying.contains(&(record.id.clone(), record.inner)) || (key_matches(name, record) && titled(name, &saga, record)) {
       continue;
     }
@@ -227,7 +233,7 @@ pub(crate) fn hash_key(id: &str) -> String {
 
 pub(crate) enum Proposal {
   Clean,
-  Changed { binding: String },
+  Changed { binding: String, losses: Vec<String> },
   Broken { binding: String },
 }
 
@@ -246,7 +252,10 @@ pub(crate) fn proposal(name: &str) -> anyhow::Result<Proposal> {
   };
   let saga = include::read_saga(&stored.saga)?;
   Ok(match pin::saga_changed(&saga, &stored) {
-    true => Proposal::Changed { binding: pin::saga_hash(&saga, &stored) },
+    true => Proposal::Changed {
+      binding: pin::saga_hash(&saga),
+      losses: machine::losses(&saga, &stored),
+    },
     false => Proposal::Clean,
   })
 }
@@ -257,13 +266,13 @@ pub(crate) fn refresh_accept_request(name: &str) -> anyhow::Result<()> {
       retire_accept_request(name);
       return Ok(());
     }
-    Proposal::Changed { binding } => (binding, "the saga file or a chapter it includes changed what runs"),
-    Proposal::Broken { binding } => (binding, "the saga's state cannot be read"),
+    Proposal::Changed { binding, losses } => (binding, losses.join("\n")),
+    Proposal::Broken { binding } => (binding, String::from("the saga's state cannot be read")),
   };
   let asking = Asking {
     kind: "accept",
     title: format!("{}: changed saga", name),
-    detail: String::from(detail),
+    detail,
     binding: &binding,
   };
   request::file_once(name, "accept", asking)
@@ -273,26 +282,23 @@ pub(crate) fn retire_accept_request(name: &str) {
   request::retire_slot(name, "accept");
 }
 
-fn drop_record_path(name: &str) -> String {
-  format!("{}/{}.drop", STATES, name)
+fn end_record_path(name: &str) -> String {
+  format!("{}/{}.end", STATES, name)
 }
 
-pub(crate) fn publish_drop_key(name: &str, binding: &str, reason: &str, run: &str, chapters: Option<(&str, &[String])>) -> anyhow::Result<()> {
-  let (bound, kind, title) = match chapters {
-    Some((named, ids)) => (format!("{}\n{}\n{}\n{}", binding, reason, run, ids.join(" ")), "drop-chapter", format!("{}: drop {}", name, named)),
-    None => (format!("{}\n{}\n{}", binding, reason, run), "drop", format!("{}: drop", name)),
-  };
+pub(crate) fn publish_end_key(name: &str, binding: &str, reason: &str, run: &str) -> anyhow::Result<()> {
+  let bound = format!("{}\n{}\n{}", binding, reason, run);
   let asking = Asking {
-    kind,
-    title,
+    kind: "end",
+    title: format!("{}: end", name),
     detail: String::from(reason),
     binding,
   };
-  publish_binding_key(name, "drop", asking, &drop_record_path(name), &bound)
+  publish_binding_key(name, "end", asking, &end_record_path(name), &bound)
 }
 
-fn pending_drop_line(name: &str, line: usize) -> Option<String> {
-  let body = fs::read_to_string(drop_record_path(name)).ok()?;
+fn pending_end_line(name: &str, line: usize) -> Option<String> {
+  let body = fs::read_to_string(end_record_path(name)).ok()?;
   body.lines().nth(line).map(String::from)
 }
 
@@ -335,53 +341,35 @@ pub(crate) fn retire_restore_key(name: &str) {
   request::retire_slot(name, "restore");
 }
 
-pub(crate) fn restamp_drop_chapter(name: &str, stamped: &[(String, String)]) -> anyhow::Result<()> {
-  let Some(ids) = pending_drop_chapters(name) else { return Ok(()) };
-  let stamp = |id: &String| stamped.iter().find(|(position, _)| position == id).map_or_else(|| id.clone(), |(_, stamp)| stamp.clone());
-  let restamped: Vec<String> = ids.iter().map(stamp).collect();
-  if restamped == ids {
-    return Ok(());
-  }
-  let path = drop_record_path(name);
-  let body = fs::read_to_string(&path).with_context(|| format!("cannot read {}", path))?;
-  let mut lines: Vec<String> = body.lines().map(String::from).collect();
-  lines[4] = restamped.join(" ");
-  store::write_file(&path, &format!("{}\n", lines.join("\n")))
+pub(crate) fn pending_end_reason(name: &str) -> Option<String> {
+  pending_end_line(name, 2)
 }
 
-pub(crate) fn pending_drop_chapters(name: &str) -> Option<Vec<String>> {
-  pending_drop_line(name, 4).map(|line| line.split(' ').map(String::from).collect())
+pub(crate) fn pending_end_run(name: &str) -> Option<String> {
+  pending_end_line(name, 3)
 }
 
-pub(crate) fn pending_drop_reason(name: &str) -> Option<String> {
-  pending_drop_line(name, 2)
-}
-
-pub(crate) fn pending_drop_run(name: &str) -> Option<String> {
-  pending_drop_line(name, 3)
-}
-
-pub(crate) fn take_drop_key(name: &str, given: &str, binding: Option<&str>) -> Result<(), Failure> {
-  let opens_nothing = stale::stale(Stale::Replaced, format!("that drop key is not {}'s current drop request: ask again", name));
-  let Ok(record) = fs::read_to_string(drop_record_path(name)) else { return Err(opens_nothing) };
+pub(crate) fn take_end_key(name: &str, given: &str, binding: Option<&str>) -> Result<(), Failure> {
+  let opens_nothing = stale::stale(Stale::Replaced, format!("that end key is not {}'s current end request: ask again", name));
+  let Ok(record) = fs::read_to_string(end_record_path(name)) else { return Err(opens_nothing) };
   let mut lines = record.lines();
   let (Some(hash), Some(bound)) = (lines.next(), lines.next()) else { return Err(opens_nothing) };
   if given != hash {
     return Err(opens_nothing);
   }
   if binding.is_some_and(|binding| binding != bound) {
-    return Err(stale::stale(Stale::Replaced, format!("that drop key is stale: {} was restarted since the drop was asked", name)));
+    return Err(stale::stale(Stale::Replaced, format!("that end key is stale: {} was restarted since the end was asked", name)));
   }
   Ok(())
 }
 
-pub(crate) fn drop_key_matches(name: &str, given: &str) -> bool {
-  fs::read_to_string(drop_record_path(name)).is_ok_and(|record| record.lines().next() == Some(given))
+pub(crate) fn end_key_matches(name: &str, given: &str) -> bool {
+  fs::read_to_string(end_record_path(name)).is_ok_and(|record| record.lines().next() == Some(given))
 }
 
-pub(crate) fn retire_drop_key(name: &str) {
-  let _ = fs::remove_file(drop_record_path(name));
-  request::retire_slot(name, "drop");
+pub(crate) fn retire_end_key(name: &str) {
+  let _ = fs::remove_file(end_record_path(name));
+  request::retire_slot(name, "end");
 }
 
 fn publish_binding_key(name: &str, slot: &str, asking: Asking, record_path: &str, binding: &str) -> anyhow::Result<()> {
@@ -390,7 +378,7 @@ fn publish_binding_key(name: &str, slot: &str, asking: Asking, record_path: &str
 }
 
 pub(crate) fn begin_binding(name: &str, saga: &Saga, state: &State) -> String {
-  pin::hash_fields(&[String::from("begin"), String::from(name), state.run.to_string(), state.saga.clone(), pin::saga_hash(saga, state)])
+  pin::hash_fields(&[String::from("begin"), String::from(name), state.run.to_string(), state.saga.clone(), pin::saga_hash(saga)])
 }
 
 pub(crate) fn refresh_begin_request(name: &str, saga: &Saga, state: &State) -> anyhow::Result<()> {

@@ -59,55 +59,42 @@ pub(crate) fn tokens(name: &str) -> Vec<Count> {
   text.lines().filter_map(read).collect()
 }
 
-fn stamps_path(name: &str) -> PathBuf {
-  PathBuf::from(FOLDER).join(format!("{}.stamps", name))
-}
-
 fn counts_lock(name: &str) -> std::io::Result<fs::File> {
   let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)))?;
   file.lock()?;
   Ok(file)
 }
 
-pub(crate) fn restamp_tokens(name: &str, stamped: &[(String, String)]) {
-  if stamped.is_empty() || !Path::new(FOLDER).exists() {
+pub(crate) fn forget(name: &str, entries: &[String]) {
+  if entries.is_empty() || !Path::new(FOLDER).exists() {
     return;
   }
-  let Ok(_held) = counts_lock(name) else { return };
-  let renames: Vec<String> = stamped.iter().map(|(old, new)| format!("{} {}\n", old, new)).collect();
-  let recorded = fs::OpenOptions::new().create(true).append(true).open(stamps_path(name)).and_then(|mut file| file.write_all(renames.concat().as_bytes()));
-  if let Err(error) = recorded {
-    warn::warn(format!("cannot write {}: {}", stamps_path(name).display(), error));
-  }
-  for (old, new) in stamped {
-    let Ok(listed) = fs::read_dir(PathBuf::from(FOLDER).join(name)) else { break };
-    for found in listed.flatten() {
-      let file = found.file_name().to_string_lossy().into_owned();
-      if let Some(rest) = file.strip_prefix(&format!("{}-", old)) {
-        let _ = fs::rename(found.path(), found.path().with_file_name(format!("{}-{}", new, rest)));
-      }
+  let of = |file: &str, entry: &String| {
+    let inner = file.strip_prefix(entry.as_str()).and_then(|rest| rest.strip_prefix('-')).and_then(|rest| rest.split_once('.'));
+    inner.is_some_and(|(inner, _)| inner.parse::<usize>().is_ok())
+  };
+  for found in fs::read_dir(PathBuf::from(FOLDER).join(name)).into_iter().flatten().flatten() {
+    let file = found.file_name().to_string_lossy().into_owned();
+    if entries.iter().any(|entry| of(&file, entry)) {
+      let _ = fs::remove_file(found.path());
     }
   }
+  let Ok(_held) = counts_lock(name) else { return };
   let counts = tokens(name);
-  let renamed = |entry: &String| stamped.iter().find(|(old, _)| old == entry).map_or_else(|| entry.clone(), |(_, new)| new.clone());
-  let lines: Vec<String> = counts.iter().map(|(entry, inner, round, new, cached)| format!("{} {} {} {} {}\n", renamed(entry), inner, round, new, cached)).collect();
-  if lines.is_empty() {
-    return;
-  }
-  if let Err(error) = fs::write(tokens_path(name), lines.concat()) {
+  let kept: Vec<String> = counts
+    .iter()
+    .filter(|count| !entries.contains(&count.0))
+    .map(|(entry, inner, round, new, cached)| format!("{} {} {} {} {}\n", entry, inner, round, new, cached))
+    .collect();
+  if kept.len() < counts.len()
+    && let Err(error) = fs::write(tokens_path(name), kept.concat())
+  {
     warn::warn(format!("cannot write {}: {}", tokens_path(name).display(), error));
   }
 }
 
-fn restamped(name: &str, entry: &str) -> String {
-  let stamps = fs::read_to_string(stamps_path(name)).unwrap_or_default();
-  let renames = stamps.lines().filter_map(|line| line.split_once(' '));
-  renames.fold(String::from(entry), |id, (old, new)| if id == old { String::from(new) } else { id })
-}
-
 fn add_tokens(name: &str, (entry, inner): &(String, usize), round: usize, new: u64, cached: u64) -> std::io::Result<()> {
   let _held = counts_lock(name)?;
-  let entry = &restamped(name, entry);
   let mut counts = tokens(name);
   match counts.iter_mut().find(|count| &count.0 == entry && count.1 == *inner && count.2 == round) {
     Some(count) => {
@@ -173,13 +160,13 @@ fn part_path(name: &str, k: usize) -> PathBuf {
 impl Log {
   pub(crate) fn begin(name: &str, head: Head, step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>, chained: bool) -> Log {
     let agent = head.agent.split(' ').next().unwrap_or(head.agent);
-    let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
+    let place = counted.as_ref().map(|(entry, inner, _)| (entry.clone(), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
     let written = place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner));
     let _ = fs::create_dir_all(FOLDER);
     let _held = record_lock(&run_path(name));
     let record = fs::read_to_string(run_path(name)).unwrap_or_default();
-    let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(name, entry), inner)));
+    let last = field(&record, "place").map(|place| format!("place {}", place));
     let placed_same = written.is_some() && last == written;
     let same_step = placed_same || chained;
     let started = now_millis();
@@ -197,7 +184,6 @@ impl Log {
       let placed = written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
       let heading = format!("head {} step {}: {}\n", agent, step, goal);
       fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}from {}\n", std::process::id(), started, placed, heading, from))?;
-      let _ = fs::remove_file(stamps_path(name));
       Ok(file)
     });
     let file = match opened {
@@ -217,7 +203,7 @@ impl Log {
 
   pub(crate) fn begin_part(name: &str, (k, who, model): (usize, &str, Option<&str>), step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
     let agent = format!("reviewer {}", k);
-    let place = counted.as_ref().map(|(entry, inner, _)| (restamped(name, entry), *inner));
+    let place = counted.as_ref().map(|(entry, inner, _)| (entry.clone(), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
     let started = now_millis();
     let opened = fs::create_dir_all(FOLDER).and_then(|()| {
@@ -253,7 +239,7 @@ impl Log {
     let _record = record_lock(&run_path(&part.name));
     let text = fs::read_to_string(&self.path)?;
     let record = fs::read_to_string(run_path(&part.name)).unwrap_or_default();
-    let last = field(&record, "place").map(|place| String::from(place).split_once(' ').map_or_else(String::new, |(entry, inner)| format!("place {} {}", restamped(&part.name, entry), inner)));
+    let last = field(&record, "place").map(|place| format!("place {}", place));
     let same_step = part.written.is_some() && last == part.written;
     let from = if same_step {
       fs::OpenOptions::new().append(true).open(log_path(&part.name))?.write_all(format!("\n{}", text).as_bytes())?;
@@ -436,7 +422,6 @@ pub(crate) fn remove(name: &str) {
   let _ = fs::remove_file(log_path(name));
   let _ = fs::remove_file(run_path(name));
   let _ = fs::remove_file(tokens_path(name));
-  let _ = fs::remove_file(stamps_path(name));
   let _ = fs::remove_file(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)));
   let parts = fs::read_dir(FOLDER).into_iter().flatten().flatten();
   for found in parts.filter(|found| found.file_name().to_string_lossy().strip_prefix(&format!("{}.", name)).is_some_and(|rest| rest.ends_with(".part"))) {

@@ -1,7 +1,7 @@
 use crate::Outcome;
 use crate::Pressed;
 use crate::gates::keys;
-use crate::output::{print, warn};
+use crate::output::print;
 use crate::progression::types::State;
 use crate::state::{history, store};
 use crate::trust::pin;
@@ -52,7 +52,7 @@ fn restore_binding(name: &str, folder: &Path, run: &str) -> anyhow::Result<Strin
 
 fn refuse_started(name: &str) -> anyhow::Result<()> {
   if Path::new(&store::state_path(name)).exists() {
-    return Err(anyhow::anyhow!("{} is started; drop or finish it before restoring a run", name));
+    return Err(anyhow::anyhow!("{} is started; end it before restoring a run", name));
   }
   Ok(())
 }
@@ -92,9 +92,7 @@ pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Pressed {
   let state: State = toml::from_str(body).with_context(|| format!("{} is not valid", kept.display()))?;
   store::write_state(name, &state)?;
   keys::retire_restore_key(name);
-  if let Err(problem) = keys::repair_keys(name, store::read_state(name)?) {
-    warn::warn(format!("{:#}", problem));
-  }
+  keys::repair_or_warn(name, store::read_state(name)?);
   println!("restored {} run {}", name, run);
   print::print_lines(print::hint_lines("saga current prints the active step's goal and next step"));
   Ok(0)

@@ -96,7 +96,7 @@ pub(crate) enum Said {
   Resolved(usize),
   Declined(usize),
   Held(String),
-  DropAfterRun(String),
+  EndAfterRun(String),
   Begun(String),
   NotBegun(String),
   KeptRefusal,
@@ -111,14 +111,10 @@ pub(crate) enum Said {
   ReviewPrompt,
   ReviewUnset(String),
   Wrote(String),
-  DropRequested(String),
-  ChapterDropRequested {
-    chapters: Vec<usize>,
-    reason: String,
-  },
+  EndRequested(String),
   NothingToAccept,
   Broken(String),
-  ChangedSaga,
+  ChangedSaga(Vec<String>),
   AcceptedSaga,
 }
 
@@ -127,7 +123,7 @@ fn acknowledged(said: &Said) -> Vec<String> {
     Said::Resolved(k) => vec![format!("resolved finding {}", k)],
     Said::Declined(k) => vec![format!("declined finding {}", k)],
     Said::Held(line) => vec![line.clone()],
-    Said::DropAfterRun(saga) => vec![format!("the drop of {} takes effect once the running check or review finishes", saga)],
+    Said::EndAfterRun(saga) => vec![format!("the end of {} takes effect once the running check or review finishes", saga)],
     Said::Begun(saga) => vec![format!("begun {}", saga)],
     Said::NotBegun(saga) => vec![format!("not begun {}", saga)],
     Said::KeptRefusal => vec![String::from("kept the refusal")],
@@ -145,13 +141,10 @@ fn acknowledged(said: &Said) -> Vec<String> {
     )],
     Said::ReviewUnset(config) => vec![format!("hint: set saga.hooks.review in {} or the global config before a run reaches a review", config)],
     Said::Wrote(path) => vec![format!("wrote {}", path)],
-    Said::DropRequested(reason) => vec![format!("drop requested: {}", reason)],
-    Said::ChapterDropRequested { chapters, reason } => {
-      vec![format!("chapter drop requested: {}: {}", chapters.iter().map(usize::to_string).collect::<Vec<_>>().join(", "), reason)]
-    }
+    Said::EndRequested(reason) => vec![format!("end requested: {}", reason)],
     Said::NothingToAccept => vec![String::from("nothing to accept")],
-    Said::Broken(saga) => vec![format!("broken {}: drop and start again", saga)],
-    Said::ChangedSaga => vec![String::from("changed saga")],
+    Said::Broken(saga) => vec![format!("broken {}: end and start again", saga)],
+    Said::ChangedSaga(losses) => std::iter::once(String::from("changed saga")).chain(losses.iter().map(|loss| format!("  {}", loss))).collect(),
     Said::AcceptedSaga => vec![String::from("accepted the saga")],
   }
 }
@@ -458,7 +451,7 @@ mod tests {
   #[test]
   fn complete_alone_is_one_line_and_after_passes_carries_its_hint() {
     assert_eq!(render(&Message::Complete { saga: None, guide: None }), lines(&["complete"]));
-    let hint = "the saga is complete; saga list shows every started saga and saga drop <name> clears a finished one";
+    let hint = "the saga is complete; saga list shows every started saga and saga end --reason <text> <name> clears a finished one";
     assert_eq!(
       render(&Message::Complete {
         saga: Some(String::from("Search")),
@@ -626,7 +619,7 @@ mod tests {
       (Said::Resolved(2), vec!["resolved finding 2"]),
       (Said::Declined(3), vec!["declined finding 3"]),
       (Said::Held(String::from("held step 4: by user")), vec!["held step 4: by user"]),
-      (Said::DropAfterRun(String::from("work")), vec!["the drop of work takes effect once the running check or review finishes"]),
+      (Said::EndAfterRun(String::from("work")), vec!["the end of work takes effect once the running check or review finishes"]),
       (Said::Begun(String::from("work")), vec!["begun work"]),
       (Said::NotBegun(String::from("work")), vec!["not begun work"]),
       (Said::KeptRefusal, vec!["kept the refusal"]),
@@ -636,17 +629,10 @@ mod tests {
         vec!["hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review"],
       ),
       (Said::Wrote(String::from(".saga/config.toml")), vec!["wrote .saga/config.toml"]),
-      (Said::DropRequested(String::from("done")), vec!["drop requested: done"]),
-      (
-        Said::ChapterDropRequested {
-          chapters: vec![2, 5],
-          reason: String::from("moot"),
-        },
-        vec!["chapter drop requested: 2, 5: moot"],
-      ),
+      (Said::EndRequested(String::from("done")), vec!["end requested: done"]),
       (Said::NothingToAccept, vec!["nothing to accept"]),
-      (Said::Broken(String::from("work")), vec!["broken work: drop and start again"]),
-      (Said::ChangedSaga, vec!["changed saga"]),
+      (Said::Broken(String::from("work")), vec!["broken work: end and start again"]),
+      (Said::ChangedSaga(vec![String::from("removes First: passed")]), vec!["changed saga", "  removes First: passed"]),
       (Said::AcceptedSaga, vec!["accepted the saga"]),
     ];
     for (said, expected) in cases {

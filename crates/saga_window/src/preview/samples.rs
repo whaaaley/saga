@@ -191,7 +191,6 @@ pub(super) const ROW_ACTIVE: &str = "S\n  active  5. Make every test pass\n";
 pub(super) const ROW_RUNNING_CURRENT: &str = "S: step 5 of 10\ngoal: Make every test pass\ncheck: command scripts/check test\nrunning: check\nnext: wait for the check\n";
 pub(super) const ROW_LOCKED: &str = "S\n  locked  7. Implement the export until every test passes\n";
 pub(super) const ROW_BLOCKED: &str = "S\n  blocked 8. Draw the button beside the table's title (needs 2)\n";
-pub(super) const ROW_DROPPED: &str = "S\n  dropped 10. Commit the work (the export ships with the next release)\n";
 pub(super) const ROW_LONG: &str =
   "S\n  active  6. Review the implementation with the reviewer agent against the project's style guide too, fixing each finding it returns and marking it with saga resolve, until it comes back clean (2 rounds)\n";
 pub(super) const ROW_HELD: &str = "S\n  held    9. Show the user the running window\n";

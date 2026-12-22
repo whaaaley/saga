@@ -24,7 +24,7 @@ fn no_module_outside_progression_reaches_past_the_progression_interface() {
   let mut reaching = Vec::new();
   for path in found.iter().filter(|path| !path.starts_with(&inside)) {
     let text = fs::read_to_string(path).unwrap();
-    for module in ["progress::", "holding::", "passing::", "dropping::", "next::facts", "next::decide", "next::settle"] {
+    for module in ["progress::", "holding::", "passing::", "editing::", "next::facts", "next::decide", "next::settle"] {
       if text.contains(module) {
         reaching.push(format!("{} uses {}", path.strip_prefix(src()).unwrap().display(), module));
       }
@@ -44,14 +44,14 @@ fn the_inner_progression_modules_are_private_to_progression() {
   let main = fs::read_to_string(src().join("main.rs")).unwrap();
   let start = main.find("mod progression {").unwrap();
   let block = &main[start..start + main[start..].find("\n}").unwrap()];
-  for module in ["progress", "holding", "passing", "dropping", "next"] {
+  for module in ["progress", "holding", "passing", "editing", "next"] {
     assert!(block.contains(&format!("\n  mod {};", module)), "progression::{} is not private:\n{}", module, block);
   }
 }
 
 #[test]
 fn no_module_outside_progression_changes_a_step_s_progress_itself() {
-  let fields = "active|held|passed|paused|dropped|kept|rounds|running|failures|rejected|fixing|findings|attempts|waiting";
+  let fields = "active|held|passed|paused|kept|rounds|running|failures|rejected|fixing|findings|attempts|waiting";
   let bound = regex::Regex::new(r"\b(active|held|running|attempt)\.(running|auto|reason|failures|rejected|fixing|findings|declined|inner|entry)\s*(=[^=]|\+=|-=)").unwrap();
   let rebuilt = regex::Regex::new(&format!(r"State \{{[^}}]*\b({})\b", fields)).unwrap();
   let field = regex::Regex::new(&format!(r"^({})\b", fields)).unwrap();

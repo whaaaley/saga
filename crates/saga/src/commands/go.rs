@@ -1,5 +1,4 @@
 use crate::Outcome;
-use crate::commands::shape;
 use crate::format::saga::{Check, Saga};
 use crate::gates::drive::{Gates, Live};
 use crate::gates::keys::NO_KEY_FOLDER;
@@ -58,7 +57,7 @@ pub(crate) fn go(chosen: Option<String>) -> Outcome {
 }
 
 pub(crate) fn retry(chosen: Option<String>) -> Outcome {
-  let name = shape::pick(chosen)?.ok_or_else(|| anyhow::Error::msg("no saga is in progress"))?;
+  let name = store::pick(chosen)?.ok_or_else(|| anyhow::Error::msg("no saga is in progress"))?;
   let guard = store::lock()?;
   let (saga, state) = store::load_unchanged(&name)?;
   drop(guard);
@@ -75,7 +74,7 @@ pub(crate) fn go_on(name: &str) -> Outcome {
 
 fn names(chosen: Option<String>) -> anyhow::Result<Vec<String>> {
   Ok(match chosen {
-    Some(name) => vec![shape::pick(Some(name))?.unwrap_or_default()],
+    Some(name) => vec![store::pick(Some(name))?.unwrap_or_default()],
     None => {
       let mut names = store::started()?;
       names.sort();
@@ -269,6 +268,18 @@ fn report(name: &str, ran: &Ran) -> Outcome {
     guide: print::step_guide(saga, state, name)?,
   }));
   Ok(form.code())
+}
+
+pub(crate) fn take(name: &str, session: &str) -> Outcome {
+  let guard = store::lock()?;
+  store::check_started(name)?;
+  owners::set(name, session)?;
+  drop(guard);
+  let Some(ran) = drive_owned(name, session)? else { return Ok(0) };
+  if ran.1 == Stop::Waiting {
+    return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
+  }
+  report(name, &ran)
 }
 
 pub(crate) fn go_session(session: &str) -> Outcome {

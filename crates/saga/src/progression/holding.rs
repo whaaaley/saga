@@ -5,7 +5,8 @@ use crate::progression::types::{Held, State};
 pub(crate) fn set_aside(state: State, reason: String) -> State {
   let id = state.entry().clone().unwrap_or_default();
   let inner = state.inner().unwrap_or_default();
-  let held = Held { id, inner, reason, ..Held::default() };
+  let mark = state.active.as_ref().map(|active| active.mark.clone()).unwrap_or_default();
+  let held = Held { id, inner, mark, reason, ..Held::default() };
   let all = state.held.iter().cloned().chain(std::iter::once(held)).collect();
   State { held: all, ..state }
 }

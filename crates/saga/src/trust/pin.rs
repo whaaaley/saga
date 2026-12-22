@@ -1,13 +1,12 @@
 use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::router;
-use crate::progression::machine;
-use crate::progression::types::State;
+use crate::progression::types::{Mark, State};
 
 pub(crate) const SAGA_CHANGED: &str = "the saga changed: the user accepts it in the window";
 
-pub(crate) fn saga_hash(saga: &Saga, state: &State) -> String {
+pub(crate) fn saga_hash(saga: &Saga) -> String {
   let mut fields = Vec::new();
-  for entry in saga.entries.iter().filter(|entry| !machine::is_dropped(state, &entry.id)) {
+  for entry in &saga.entries {
     fields.push(format!("entry {}", entry.id));
     fields.push(format!("label {}", entry.group.as_deref().unwrap_or_default()));
     fields.push(format!("kind {}", entry.kind.as_ref().map(|(kind, _)| kind.as_str()).unwrap_or_default()));
@@ -25,7 +24,7 @@ pub(crate) fn saga_hash(saga: &Saga, state: &State) -> String {
 }
 
 pub(crate) fn saga_changed(saga: &Saga, state: &State) -> bool {
-  !state.waiting && !state.hash.is_empty() && state.hash != saga_hash(saga, state)
+  !state.waiting && !state.hash.is_empty() && state.hash != saga_hash(saga)
 }
 
 pub(crate) fn refuse_changed(saga: &Saga, state: &State) -> anyhow::Result<()> {
@@ -43,6 +42,33 @@ pub(crate) fn step_work(saga: &Saga, id: &str, inner: usize) -> Option<String> {
     fields.extend(entry.needs.iter().map(|need| format!("needs {}", need)));
   }
   Some(hash_fields(&fields))
+}
+
+fn steps_hash(steps: &[Chapter]) -> String {
+  let mut fields = Vec::new();
+  steps.iter().for_each(|step| chapter_fields(step, &mut fields));
+  hash_fields(&fields)
+}
+
+fn repeats(steps: &[Chapter], at: usize) -> bool {
+  let hashes: Vec<String> = steps.iter().map(|step| steps_hash(std::slice::from_ref(step))).collect();
+  let (before, rest) = hashes.split_at(at.min(hashes.len()));
+  rest.iter().any(|step| before.contains(step))
+}
+
+pub(crate) fn whole(steps: &[Chapter]) -> String {
+  steps_hash(steps)
+}
+
+pub(crate) fn mark(steps: &[Chapter], inner: usize, fixing: Option<usize>) -> Mark {
+  let fixes = steps.get(inner).map_or(&[][..], |step| &step.steps);
+  let fix = fixing.unwrap_or(0).min(fixes.len());
+  let before = [steps_hash(&steps[..inner.min(steps.len())]), steps_hash(&fixes[..fix])];
+  let repeating = repeats(steps, inner) || repeats(fixes, fix);
+  Mark {
+    before: hash_fields(&before),
+    repeating: repeating.then(|| whole(steps)),
+  }
 }
 
 fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>) {

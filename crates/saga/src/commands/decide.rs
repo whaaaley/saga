@@ -1,9 +1,9 @@
 use crate::Pressed;
 use crate::commands::{accept, start};
 use crate::format::include;
-use crate::gates::drop::DropFlags;
+use crate::gates::end::EndFlags;
 use crate::gates::outcome::Answer;
-use crate::gates::{drop, keys, process, restore};
+use crate::gates::{end, keys, process, restore};
 use crate::output::message::{self, Message, Said};
 use crate::output::texts::NO_SAGA;
 use crate::output::warn;
@@ -88,7 +88,7 @@ pub(crate) fn decide(id: &str, answer: &str) -> Outcome {
   stop_auto_check(&request.saga)?;
   if waits_for_run(&request, answer) {
     if !recovering {
-      message::print(&Message::Said(Said::DropAfterRun(request.saga.clone())));
+      message::print(&Message::Said(Said::EndAfterRun(request.saga.clone())));
     }
     return Ok(0);
   }
@@ -110,8 +110,8 @@ pub(crate) fn decide(id: &str, answer: &str) -> Outcome {
 }
 
 fn waits_for_run(request: &RequestFile, answer: &str) -> bool {
-  let drops = matches!(request.kind.as_str(), "drop" | "drop-chapter") && answer == "accept";
-  drops && (store::read_state(&request.saga).is_ok_and(|state| state.running().is_some()) || runners::has_live_runners(&request.saga))
+  let ends = request.kind == "end" && answer == "accept";
+  ends && (store::read_state(&request.saga).is_ok_and(|state| state.running().is_some()) || runners::has_live_runners(&request.saga))
 }
 
 fn act(id: &str, request: &RequestFile, answer: &str) -> Pressed {
@@ -136,17 +136,14 @@ fn act(id: &str, request: &RequestFile, answer: &str) -> Pressed {
     ("accept", answer) => accept::decide_accept(name, &request.binding, answer == "accept"),
     ("restore", answer) => restore::decide_restore(name, &hash, answer == "accept"),
     (_, answer) => {
-      let numbers = drop::pending_drop_numbers(name).transpose()?;
-      let chapter = numbers.map(|numbers| numbers.iter().map(usize::to_string).collect::<Vec<_>>().join(","));
-      let flags = DropFlags {
+      let flags = EndFlags {
         name: String::from(name),
-        reason: keys::pending_drop_reason(name),
+        reason: keys::pending_end_reason(name),
         run: None,
         hash: Some(hash),
         keep: answer != "accept",
-        chapter,
       };
-      drop::drop_saga(flags)
+      end::end_saga(flags)
     }
   }
 }

@@ -40,17 +40,9 @@ pub(crate) fn current_for(session: &str) -> Outcome {
   }
   match owned.as_slice() {
     [] => {}
-    [(name, _)] => println!("next: saga claim --session {} {} to take it", session, name),
-    _ => println!("next: saga claim --session {} <name> to take it", session),
+    [(name, _)] => println!("next: saga go --saga {} --session {} to take it", name, session),
+    _ => println!("next: saga go --saga <name> --session {} to take it", session),
   }
-  Ok(0)
-}
-
-pub(crate) fn claim(session: &str, name: &str) -> Outcome {
-  let _lock = store::lock()?;
-  store::check_started(name)?;
-  owners::set(name, session)?;
-  println!("claimed {} for {}", name, session);
   Ok(0)
 }
 

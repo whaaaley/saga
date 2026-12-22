@@ -258,7 +258,7 @@ pub(crate) fn batch_presses(home: &Path, project: &Path, batch: &[Filed], accept
 pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) -> Vec<StripRow> {
   let has_tab = |project: &Path, saga: &str| known.iter().any(|tab| tab.project == project && tab.saga == saga);
   let mut others = Vec::new();
-  let mut drops = Vec::new();
+  let mut ends = Vec::new();
   for (project, filed) in requests {
     for request in filed {
       let row = |labels| StripRow {
@@ -277,14 +277,14 @@ pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) 
           }
           None => others.push(row(("Reject", "Accept"))),
         }
-      } else if request.tool == "saga" && request.kind == "drop" && !has_tab(project, &request.saga) && started(project, &request.saga) {
-        drops.push(row(("Keep", "Drop")));
+      } else if request.tool == "saga" && request.kind == "end" && !has_tab(project, &request.saga) && started(project, &request.saga) {
+        ends.push(row(("Keep", "End")));
       } else if request.tool == "saga" && request.kind == "restore" && !started(project, &request.saga) {
-        drops.push(row(("Leave", "Restore")));
+        ends.push(row(("Leave", "Restore")));
       }
     }
   }
-  others.extend(drops);
+  others.extend(ends);
   others
 }
 
@@ -518,7 +518,7 @@ mod tests {
 
   #[test]
   fn the_drop_closing_a_complete_saga_is_no_press() {
-    let command: Vec<String> = ["drop", "--reason", "complete", "--run", "4", "demo"].map(String::from).to_vec();
+    let command: Vec<String> = ["end", "--reason", "complete", "--run", "4", "demo"].map(String::from).to_vec();
 
     assert_eq!(pressed(&command), None);
   }
@@ -622,20 +622,20 @@ mod tests {
   }
 
   #[test]
-  fn the_strip_lists_a_tabless_sagas_drop_from_any_watched_project_with_keep_and_drop() {
+  fn the_strip_lists_a_tabless_sagas_end_from_any_watched_project_with_keep_and_end() {
     let project = fixtures::socket_folder("tabless-drop");
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/old.toml"), "").unwrap();
-    let requests = vec![(project.clone(), vec![filed("saga", "drop", "old")])];
+    let requests = vec![(project.clone(), vec![filed("saga", "end", "old")])];
 
     let rows = strip_rows(&requests, &[tab("/a", "old")]);
     let _ = std::fs::remove_dir_all(&project);
 
     let expected = StripRow {
       project,
-      filed: filed("saga", "drop", "old"),
-      requests: vec![filed("saga", "drop", "old")],
-      labels: ("Keep", "Drop"),
+      filed: filed("saga", "end", "old"),
+      requests: vec![filed("saga", "end", "old")],
+      labels: ("Keep", "End"),
     };
     assert_eq!(rows, vec![expected]);
   }
@@ -683,7 +683,7 @@ mod tests {
   #[test]
   fn the_strip_leaves_out_the_drop_of_a_saga_whose_state_is_gone() {
     let project = fixtures::socket_folder("gone-drop");
-    let requests = vec![(project.clone(), vec![filed("saga", "drop", "old")])];
+    let requests = vec![(project.clone(), vec![filed("saga", "end", "old")])];
 
     let rows = strip_rows(&requests, &[]);
     let _ = std::fs::remove_dir_all(&project);
@@ -693,7 +693,7 @@ mod tests {
 
   #[test]
   fn the_strip_leaves_out_the_drop_of_a_saga_with_a_tab_open_or_closed() {
-    let requests = vec![(PathBuf::from("/a"), vec![filed("saga", "drop", "open"), filed("saga", "drop", "shut")])];
+    let requests = vec![(PathBuf::from("/a"), vec![filed("saga", "end", "open"), filed("saga", "end", "shut")])];
 
     let rows = strip_rows(&requests, &[tab("/a", "open"), tab("/a", "shut")]);
 
@@ -715,7 +715,7 @@ mod tests {
     };
     let requests = vec![(
       PathBuf::from("/a"),
-      vec![of("saga", "sign-off", "s1"), of("saga", "begin", "b1"), of("saga", "accept", "a1"), of("saga", "drop", "d1"), of("other", "changed", "o1")],
+      vec![of("saga", "sign-off", "s1"), of("saga", "begin", "b1"), of("saga", "accept", "a1"), of("saga", "end", "d1"), of("other", "changed", "o1")],
     )];
 
     let asked = asked_requests(&requests, &[tab("/a", "plan")]);
@@ -891,7 +891,7 @@ mod tests {
 
   #[test]
   fn the_strip_leaves_out_a_tabless_sagas_other_requests() {
-    let kinds = ["sign-off", "accept", "begin", "drop-chapter"];
+    let kinds = ["sign-off", "accept", "begin"];
     let requests = vec![(PathBuf::from("/a"), kinds.iter().map(|kind| filed("saga", kind, "old")).collect())];
 
     let rows = strip_rows(&requests, &[]);

@@ -161,19 +161,6 @@ fn an_escalated_review_holds_with_its_reason() {
   assert_eq!(applied.state.held[0].reason, "ask");
 }
 
-#[test]
-fn dropping_the_active_chapter_opens_the_next_met_entry() {
-  let saga = saga();
-  let applied = Progression::new(&saga, begun(&saga))
-    .apply(Event::DropChapters {
-      ids: vec![String::from("a")],
-      reason: String::from("gone"),
-    })
-    .unwrap();
-  assert_eq!(applied.state.entry().as_deref(), Some("b"));
-  assert!(applied.state.dropped.iter().any(|dropped| dropped.id == "a" && dropped.reason == "gone"));
-}
-
 fn fixed() -> Saga {
   let fixes = written(
     "fixes.toml",

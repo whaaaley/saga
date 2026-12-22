@@ -1,7 +1,7 @@
-use crate::commands::{accept, current, decide, decline, go, init, issues, list, registry, resolve, shape, show, start, stats, status, window};
+use crate::commands::{accept, current, decide, decline, go, init, issues, list, registry, resolve, start, status, window};
 use crate::format::lint;
 use crate::gates::outcome::Answer;
-use crate::gates::{drop, keys, restore};
+use crate::gates::{end, keys, restore};
 use crate::output::texts::IN_CHECK;
 use crate::output::warn::WARNINGS;
 use crate::output::{print, warn};
@@ -37,16 +37,14 @@ mod commands {
   pub(crate) mod list;
   pub(crate) mod registry;
   pub(crate) mod resolve;
-  pub(crate) mod shape;
-  pub(crate) mod show;
   pub(crate) mod start;
-  pub(crate) mod stats;
   pub(crate) mod status;
   pub(crate) mod window;
 }
 mod config;
 mod features;
 mod format {
+  pub(crate) mod ids;
   pub(crate) mod include;
   pub(crate) mod lint;
   pub(crate) use saga_format::projects;
@@ -63,7 +61,7 @@ mod gates {
   pub(crate) mod build;
   pub(crate) mod check;
   pub(crate) mod drive;
-  pub(crate) mod drop;
+  pub(crate) mod end;
   pub(crate) mod keys;
   pub(crate) mod outcome;
   pub(crate) mod placeholders;
@@ -82,7 +80,7 @@ mod output {
 #[cfg(test)]
 mod machine_cases;
 mod progression {
-  mod dropping;
+  mod editing;
   mod holding;
   pub(crate) mod machine;
   mod next;
@@ -101,7 +99,7 @@ mod state {
   pub(crate) mod store;
 }
 
-const USAGE: &str = "usage: saga --version | init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] [--session <id>] <saga> | current [--saga <name>] | current --session <id> | claim --session <id> <name> | go [--saga <name>] | go --session <id> | retry [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | issues | window [<project>...]";
+const USAGE: &str = "usage: saga --version | init | lint <saga> | start [--force] [--session <id>] <saga> | current [--saga <name>] | current --session <id> | go [--saga <name>] | go [--saga <name>] --session <id> | retry [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | status --preview [--marks | --inputs] <saga> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | end [--run <id>] --reason <text> <name> | restore [--run <id>] <name> | accept [--saga <name>] | issues | window [<project>...]";
 
 type Outcome = anyhow::Result<i32>;
 
@@ -116,7 +114,7 @@ fn main() {
   }
 
   let is_window = matches!(words.as_slice(), ["window", ..]);
-  let is_lint = matches!(words.as_slice(), ["lint", ..] | ["show", ..]);
+  let is_lint = matches!(words.as_slice(), ["lint", ..] | ["status", "--preview", ..]);
   let is_read = matches!(words.as_slice(), ["window", ..] | ["list", ..] | ["status", ..]);
   let outcome = match words.as_slice() {
     ["window", ..] => window::window(args[1..].to_vec()),
@@ -126,10 +124,9 @@ fn main() {
     ["init", ..] => Err(anyhow::Error::msg(USAGE)),
     ["lint", saga] => lint::lint(saga),
     ["lint", ..] => Err(anyhow::Error::msg(USAGE)),
-    ["show", "--marks", saga] => show::marks(saga),
-    ["show", "--inputs", saga] => show::inputs(saga),
-    ["show", saga] if !saga.starts_with('-') => show::show(saga),
-    ["show", ..] => Err(anyhow::Error::msg(USAGE)),
+    ["status", "--preview", view @ ("--marks" | "--inputs"), saga] if !saga.starts_with('-') => status::preview(Some(view), saga),
+    ["status", "--preview", saga] if !saga.starts_with('-') => status::preview(None, saga),
+    ["status", "--preview", ..] => Err(anyhow::Error::msg(USAGE)),
     _ => run(words),
   };
 
@@ -186,11 +183,13 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["start", "--force", "--session", session, saga] if bare => start::start(saga, true, Some(state::owners::checked(session)?)),
     ["start", "--session", session, saga] if bare => start::start(saga, false, Some(state::owners::checked(session)?)),
     ["current", "--session", session] if bare => current::current_for(state::owners::checked(session)?),
-    ["claim", "--session", session, name] if bare => current::claim(state::owners::checked(session)?, name),
     ["decide", id, answer] if bare => decide::decide(id, answer),
     ["current"] => current::current(chosen),
     ["go"] => go::go(chosen),
-    ["go", "--session", session] if bare => go::go_session(session),
+    ["go", "--session", session] => match chosen {
+      Some(name) => go::take(&name, state::owners::checked(session)?),
+      None => go::go_session(session),
+    },
     ["retry"] => go::retry(chosen),
     ["unlock", id, "approve"] if bare => keys::unlock(id, Answer::Approve),
     ["unlock", id, "reject", text] if bare => keys::unlock(id, Answer::Reject(text.to_string())),
@@ -206,16 +205,11 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["status", "--agent-output"] => status::agent_output(chosen, None),
     ["status", "--agent-output", "--step", step] => status::agent_output(chosen, Some(step)),
     ["status", "--screens", step] => status::screens(chosen, step),
-    ["stats"] => stats::stats(chosen, None),
-    ["stats", "--run", run] => stats::stats(chosen, Some(run)),
     ["list"] if bare => list::list(),
     ["issues"] if bare => issues::issues(),
     ["restore", name] => restore::request_restore(name, None),
     ["restore", "--run", run, name] => restore::request_restore(name, Some(run)),
-    ["drop", flags @ ..] => drop::drop_flags(chosen, flags).map_or_else(|| Err(anyhow::Error::msg(USAGE)), |flags| drop::drop_saga(flags).map_err(String::from).map_err(anyhow::Error::msg)),
-    ["add", side, number, table] => shape::add(chosen, side, number, table),
-    ["move", number, side, target] => shape::move_entry(chosen, number, side, target),
-    ["label", number, text] => shape::label(chosen, number, text),
+    ["end", flags @ ..] => end::end_flags(chosen, flags).map_or_else(|| Err(anyhow::Error::msg(USAGE)), |flags| end::end_saga(flags).map_err(String::from).map_err(anyhow::Error::msg)),
     ["resolve", number] => resolve::resolve_finding(chosen, number),
     ["decline", number, reason] => decline::decline_finding(chosen, number, reason),
     ["accept"] => accept::accept(chosen),

@@ -1,5 +1,4 @@
 use crate::Outcome;
-use crate::commands::shape;
 use crate::format::saga::Saga;
 use crate::gates::outcome;
 use crate::output::message::{self, Message, Said};
@@ -11,7 +10,7 @@ use std::fs;
 
 pub(crate) fn open_finding(chosen: Option<String>, number: &str) -> anyhow::Result<(fs::File, String, Saga, State, usize)> {
   let guard = store::lock()?;
-  let Some(name) = shape::pick(chosen)? else {
+  let Some(name) = store::pick(chosen)? else {
     return Err(anyhow::Error::msg("no saga is in progress"));
   };
   let (saga, loaded) = store::load_unchanged(&name)?;

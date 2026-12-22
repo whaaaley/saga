@@ -1,63 +1,52 @@
 use crate::Pressed;
+use crate::USAGE;
 use crate::format::include;
-use crate::format::saga::Saga;
-use crate::gates::keys::{NO_KEY_FOLDER, Proposal};
+use crate::gates::keys::Proposal;
 use crate::gates::{check, keys, outcome};
 use crate::output::{print, warn};
 use crate::progression::machine;
-use crate::progression::machine::{Event, Progression};
-use crate::progression::types::{Lifecycle, STATES, State};
+use crate::progression::types::{Lifecycle, STATES};
 use crate::state::{history, runners, store};
 use crate::trust::stale::{self, Failure, Stale};
 use crate::trust::{pin, request};
-use crate::{Outcome, USAGE};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DROPPED: &str = ".saga/dropped";
+const ENDED: &str = ".saga/ended";
 const KEPT: &str = ".saga/completed";
 
-pub(crate) struct DropFlags {
+pub(crate) struct EndFlags {
   pub(crate) name: String,
   pub(crate) reason: Option<String>,
   pub(crate) run: Option<String>,
   pub(crate) hash: Option<String>,
   pub(crate) keep: bool,
-  pub(crate) chapter: Option<String>,
 }
 
-pub(crate) fn drop_flags(chosen: Option<String>, words: &[&str]) -> Option<DropFlags> {
+pub(crate) fn end_flags(chosen: Option<String>, words: &[&str]) -> Option<EndFlags> {
   let (name, flags) = match chosen {
     Some(chosen) => (chosen, words),
-    None => {
-      let (name, flags) = words.split_last()?;
-      (name.to_string(), flags)
-    }
+    None => words.split_last().map(|(name, flags)| (name.to_string(), flags))?,
   };
-  let mut found = DropFlags {
-    name: name.clone(),
+  let mut found = EndFlags {
+    name,
     reason: None,
     run: None,
     hash: None,
     keep: false,
-    chapter: None,
   };
   let mut rest = flags.iter();
   while let Some(flag) = rest.next() {
     match *flag {
       "--reason" => found.reason = Some(rest.next()?.to_string()),
       "--run" => found.run = Some(rest.next()?.to_string()),
-      "--chapter" => found.chapter = Some(rest.next()?.to_string()),
       _ => return None,
     }
   }
-  if name.starts_with("--") {
-    return None;
-  }
-  Some(found)
+  (!found.name.starts_with("--") && found.reason.is_some()).then_some(found)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -86,7 +75,7 @@ struct Discard {
 fn discard(name: &str, reason: &str) -> anyhow::Result<Discard> {
   let Ok(stored) = store::read_state(name) else {
     let digest = keys::broken_binding(name)?;
-    let binding = pin::hash_fields(&[String::from("drop"), String::from(name), String::from("unknown"), String::from(reason), digest.clone()]);
+    let binding = pin::hash_fields(&[String::from("end"), String::from(name), String::from("unknown"), String::from(reason), digest.clone()]);
     return Ok(Discard {
       run: String::from("unknown"),
       digest,
@@ -100,40 +89,35 @@ fn discard(name: &str, reason: &str) -> anyhow::Result<Discard> {
   let run = stored.run.to_string();
   Ok(Discard {
     digest: String::new(),
-    binding: pin::hash_fields(&[String::from("drop"), String::from(name), run.clone(), String::from(reason)]),
+    binding: pin::hash_fields(&[String::from("end"), String::from(name), run.clone(), String::from(reason)]),
     run,
     free,
   })
 }
 
-pub(crate) fn request_drop(name: &str, reason: &str) -> anyhow::Result<()> {
+pub(crate) fn request_end(name: &str, reason: &str) -> anyhow::Result<()> {
   let found = discard(name, reason)?;
-  keys::publish_drop_key(name, &found.binding, reason, &found.run, None)
+  keys::publish_end_key(name, &found.binding, reason, &found.run)
 }
 
-pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
+pub(crate) fn end_saga(flags: EndFlags) -> Pressed {
   let _lock = store::lock()?;
   let name = flags.name.as_str();
   store::check_started(name)?;
   if flags.keep {
     let Some(key) = flags.hash else { return Err(Failure::from(USAGE)) };
-    keys::take_drop_key(name, &key, None)?;
-    if store::read_state(name).is_ok_and(|stored| keys::pending_drop_run(name).is_some_and(|run| run != stored.run.to_string())) {
-      return Err(stale::stale(Stale::Replaced, format!("that drop key is not {}'s current drop request: ask again", name)));
+    keys::take_end_key(name, &key, None)?;
+    if store::read_state(name).is_ok_and(|stored| keys::pending_end_run(name).is_some_and(|run| run != stored.run.to_string())) {
+      return Err(stale::stale(Stale::Replaced, format!("that end key is not {}'s current end request: ask again", name)));
     }
-    keys::retire_drop_key(name);
-    match flags.chapter {
-      Some(list) => println!("kept {} of {}", chapters_named(&chapter_list(&list, name)?), name),
-      None => println!("kept {}", name),
-    }
+    keys::retire_end_key(name);
+    println!("kept {}", name);
     print::print_lines(print::hint_lines("saga current prints the active step's goal and next step"));
     return Ok(0);
   }
-  let Some(reason) = flags.reason else {
-    return Err(anyhow::Error::msg("saga drop takes --reason <text>: say why the saga is dropped").into());
-  };
+  let Some(reason) = flags.reason else { return Err(Failure::from(USAGE)) };
   if reason.chars().any(char::is_control) {
-    return Err(anyhow::Error::msg("a drop reason is one line: it holds no newline or other control character").into());
+    return Err(anyhow::Error::msg("an end reason is one line: it holds no newline or other control character").into());
   }
   crate::commands::decide::stop_auto_check_locked(&_lock, name)?;
   if runners::has_live_runners(name) {
@@ -142,21 +126,18 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
   if store::read_state(name).is_ok() {
     check::check_run(name, flags.run.as_deref())?;
   }
-  if let Some(list) = flags.chapter {
-    return Ok(drop_chapters(name, &chapter_list(&list, name)?, &reason, flags.hash.as_deref())?);
-  }
   let found = discard(name, &reason)?;
   if let Some(key) = &flags.hash {
-    if let Err(failure) = keys::take_drop_key(name, key, Some(&found.binding)) {
-      if keys::drop_key_matches(name, key) && !found.free {
-        keys::publish_drop_key(name, &found.binding, &reason, &found.run, None)?;
+    if let Err(failure) = keys::take_end_key(name, key, Some(&found.binding)) {
+      if keys::end_key_matches(name, key) && !found.free {
+        keys::publish_end_key(name, &found.binding, &reason, &found.run)?;
       }
       return Err(failure);
     }
   } else if !found.free {
-    keys::publish_drop_key(name, &found.binding, &reason, &found.run, None)?;
-    println!("drop of {} waits for the user", name);
-    print::print_lines(print::hint_lines("the user drops it with the window's Drop or keeps it with Keep"));
+    keys::publish_end_key(name, &found.binding, &reason, &found.run)?;
+    println!("end of {} waits for the user", name);
+    print::print_lines(print::hint_lines("the user ends it with the window's End or keeps it with Keep"));
     return Ok(3);
   }
   let time = SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs()).unwrap_or(0);
@@ -166,29 +147,29 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
     reason,
     time,
     digest: found.digest,
-    ended: String::from(if found.free { "completed" } else { "dropped" }),
+    ended: String::from(if found.free { "completed" } else { "stopped" }),
     kept: pin::hash_fields(&[String::from("kept"), format!("{:?}", SystemTime::now()), std::process::id().to_string()]).chars().take(16).collect(),
     folder: String::new(),
     done: false,
   };
   record.folder = free_folder(&kept_name(&record));
-  let op = pin::hash_fields(&[String::from("drop-op"), found.binding]);
+  let op = pin::hash_fields(&[String::from("end-op"), found.binding]);
   write_record(&op, &record)?;
   keep_run(&record)?;
   remove_saga(name)?;
   record.done = true;
   write_record(&op, &record)?;
-  println!("dropped {}", name);
+  println!("ended {}", name);
   print::print_lines(print::hint_lines("saga current prints the active step's goal and next step"));
   Ok(0)
 }
 
 fn record_path(op: &str) -> String {
-  format!("{}/{}.toml", DROPPED, op)
+  format!("{}/{}.toml", ENDED, op)
 }
 
 fn write_record(op: &str, record: &Record) -> anyhow::Result<()> {
-  fs::create_dir_all(DROPPED).with_context(|| format!("cannot create {}", DROPPED))?;
+  fs::create_dir_all(ENDED).with_context(|| format!("cannot create {}", ENDED))?;
   let text = toml::to_string(record).map_err(anyhow::Error::from)?;
   store::write_file(&record_path(op), &text)
 }
@@ -202,10 +183,10 @@ fn remove_saga(name: &str) -> anyhow::Result<()> {
   crate::state::owners::clear(name);
   keys::retire_keys(name);
   keys::retire_accept_request(name);
-  keys::retire_drop_key(name);
+  keys::retire_end_key(name);
   keys::retire_restore_key(name);
   keys::retire_begin_request(name);
-  let records = [runners::runners_path(name), format!("{}/{}.drop", STATES, name)];
+  let records = [runners::runners_path(name), format!("{}/{}.end", STATES, name)];
   if let Some(path) = records.into_iter().map(PathBuf::from).find(|path| path.exists()) {
     return Err(anyhow::anyhow!("cannot remove {}", path.display()));
   }
@@ -215,17 +196,17 @@ fn remove_saga(name: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-fn drop_records() -> impl Iterator<Item = (String, Record)> {
+fn end_records() -> impl Iterator<Item = (String, Record)> {
   let read = |path: PathBuf| {
     let op = path.file_stem()?.to_str()?.to_string();
     let body = fs::read_to_string(&path).ok()?;
     Some((op, toml::from_str::<Record>(&body).ok()?))
   };
-  fs::read_dir(DROPPED).into_iter().flatten().flatten().filter_map(move |entry| read(entry.path()))
+  fs::read_dir(ENDED).into_iter().flatten().flatten().filter_map(move |entry| read(entry.path()))
 }
 
-pub(crate) fn finish_drops() {
-  for (op, mut record) in drop_records() {
+pub(crate) fn finish_ends() {
+  for (op, mut record) in end_records() {
     if record.done {
       continue;
     }
@@ -346,7 +327,7 @@ fn keep_sources(folder: &Path, source: Option<String>) -> std::io::Result<Kept> 
   Ok((missing, chapters))
 }
 
-pub(crate) fn kept_path(path: &str) -> PathBuf {
+fn kept_path(path: &str) -> PathBuf {
   let part = |component: std::path::Component| match component {
     std::path::Component::Normal(name) => {
       let name = name.to_string_lossy();
@@ -380,129 +361,4 @@ fn read_only_tree(folder: &Path) -> std::io::Result<()> {
     fs::set_permissions(&path, permissions)?;
   }
   Ok(())
-}
-
-pub(crate) fn chapter_list(text: &str, name: &str) -> anyhow::Result<Vec<usize>> {
-  let held = store::load(name).map_or(0, |(saga, _)| saga.entries.iter().filter(|entry| entry.group.is_some()).count());
-  let refused = || String::from("--chapter takes chapter numbers and ranges such as 3,5-7");
-  let number = |word: &str| word.bytes().all(|byte| byte.is_ascii_digit()).then(|| word.parse::<usize>().ok()).flatten().filter(|&found| found > 0);
-  let mut chapters = Vec::new();
-  for item in text.split(',') {
-    match item.split_once('-') {
-      Some((low, high)) => {
-        let (Some(low), Some(high)) = (number(low), number(high)) else { return Err(anyhow::Error::msg(refused())) };
-        if low >= high {
-          return Err(anyhow::Error::msg(refused()));
-        }
-        if high > held {
-          return Err(anyhow::anyhow!("{} holds no chapter {}", name, low.max(held + 1)));
-        }
-        chapters.extend(low..=high);
-      }
-      None => chapters.push(number(item).ok_or_else(refused).map_err(anyhow::Error::msg)?),
-    }
-  }
-  chapters.sort_unstable();
-  chapters.dedup();
-  Ok(chapters)
-}
-
-pub(crate) fn chapters_named(numbers: &[usize]) -> String {
-  let listed: Vec<String> = numbers.iter().map(usize::to_string).collect();
-  match numbers {
-    [_] => format!("chapter {}", listed[0]),
-    _ => format!("chapters {}", listed.join(", ")),
-  }
-}
-
-fn chapter_entries(saga: &Saga, number: usize) -> Option<Vec<usize>> {
-  let starts: Vec<usize> = saga.entries.iter().enumerate().filter(|(_, entry)| entry.group.is_some()).map(|(place, _)| place).collect();
-  let first = *starts.get(number.checked_sub(1)?)?;
-  let end = starts.get(number).copied().unwrap_or(saga.entries.len());
-  Some((first..end).collect())
-}
-
-pub(crate) fn chapter_number(saga: &Saga, id: &str) -> Option<usize> {
-  let place = saga.entries.iter().position(|entry| entry.id == id)?;
-  Some(saga.entries[..=place].iter().filter(|entry| entry.group.is_some()).count())
-}
-
-pub(crate) fn pending_drop_numbers(name: &str) -> Option<Result<Vec<usize>, Failure>> {
-  let ids = keys::pending_drop_chapters(name)?;
-  let stale = || stale::stale(Stale::Replaced, format!("the chapter drop request of {} is stale: its chapter is gone from the saga", name));
-  let Ok((saga, _)) = store::load(name) else { return Some(Err(stale())) };
-  Some(ids.iter().map(|id| chapter_number(&saga, id).ok_or_else(stale)).collect())
-}
-
-fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>) -> Outcome {
-  let (saga, state) = store::load_unchanged(name)?;
-  outcome::refuse_any(&state)?;
-  let mut chapters = Vec::new();
-  let asked = match key {
-    Some(_) => pending_drop_numbers(name).transpose()?.unwrap_or_else(|| numbers.to_vec()),
-    None => numbers.to_vec(),
-  };
-  for &number in &asked {
-    let Some(places) = chapter_entries(&saga, number) else {
-      return Err(anyhow::anyhow!("{} holds no chapter {}", name, number));
-    };
-    let ids: Vec<String> = places.iter().map(|&place| saga.entries[place].id.clone()).collect();
-    let done = ids.iter().all(|id| machine::is_worked_past(&state, id) && !state.held.iter().any(|held| &held.id == id));
-    if done {
-      return Err(anyhow::anyhow!("chapter {} of {} is already done", number, name));
-    }
-    chapters.push((number, places, ids));
-  }
-  let places: Vec<usize> = chapters.iter().flat_map(|(_, places, _)| places.iter().copied()).collect();
-  let ids: Vec<String> = chapters.iter().flat_map(|(_, _, ids)| ids.iter().cloned()).collect();
-  for (place, entry) in saga.entries.iter().enumerate() {
-    if places.contains(&place) || !entry.written || machine::is_dropped(&state, &entry.id) {
-      continue;
-    }
-    for need in &entry.needs {
-      if let Some((number, ..)) = chapters.iter().find(|(_, _, held)| held.contains(need)) {
-        return Err(anyhow::anyhow!("entry {} needs {}, which chapter {} holds", entry.id, need, number));
-      }
-    }
-  }
-  let firsts: Vec<String> = chapters.iter().map(|(_, _, ids)| ids[0].clone()).collect();
-  let named = chapters_named(numbers);
-  let binding = pin::hash_fields(&[String::from("drop-chapter"), String::from(name), state.run.to_string(), String::from(reason)]);
-  let Some(key) = key else {
-    keys::publish_drop_key(name, &binding, reason, &state.run.to_string(), Some((&named, &firsts)))?;
-    println!("drop of {} of {} waits for the user", named, name);
-    print::print_lines(print::hint_lines("the user drops it with the window's Drop or keeps it with Keep"));
-    return Ok(3);
-  };
-  if let Err(failure) = keys::take_drop_key(name, key, Some(&binding)) {
-    if keys::drop_key_matches(name, key) {
-      keys::publish_drop_key(name, &binding, reason, &state.run.to_string(), Some((&named, &firsts)))?;
-    }
-    return Err(failure.into());
-  }
-  for held in state.held.iter().filter(|held| ids.contains(&held.id)) {
-    request::retire_slot(name, &keys::held_slot(held));
-  }
-  let finished = |id: &str| machine::is_worked_past(&state, id) && !state.held.iter().any(|held| held.id == id) || machine::is_dropped(&state, id);
-  let finishing: Vec<usize> = places.iter().copied().filter(|&place| !finished(&saga.entries[place].id)).collect();
-  let applied = Progression::new(&saga, state).apply(Event::DropChapters { ids, reason: String::from(reason) })?;
-  let (next, published) = keys::publish_new_holds(name, &saga, applied.state, applied.holds_from);
-  let next = State { hash: pin::saga_hash(&saga, &next), ..next };
-  let mut events: Vec<String> = numbers.iter().map(|number| format!("Chapter {} dropped: {}", number, reason)).collect();
-  events.extend(finishing.iter().filter_map(|&place| history::milestone_passed(&saga, place)));
-  events.extend(applied.events);
-  history::record(&events);
-  store::write_state(name, &next)?;
-  if next.waiting {
-    keys::refresh_begin_request(name, &saga, &next)?;
-  }
-  keys::retire_drop_key(name);
-  for number in numbers {
-    println!("dropped chapter {} of {}", number, name);
-  }
-  print::print_lines(print::hint_lines("saga current prints the active step's goal and next step"));
-  if !published {
-    return Err(anyhow::Error::msg(NO_KEY_FOLDER));
-  }
-  Ok(0)
 }

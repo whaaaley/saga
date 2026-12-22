@@ -9,13 +9,15 @@ use crate::state::history;
 use crate::trust::pin;
 use anyhow::Context;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn write_file(path: &str, text: &str) -> anyhow::Result<()> {
-  let temporary = format!("{}.{}.tmp", path, std::process::id());
-  fs::write(&temporary, text).with_context(|| format!("cannot write {}", temporary))?;
-  fs::rename(&temporary, path).with_context(|| format!("cannot write {}", path))
+  let target = fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+  let mut temporary = target.clone().into_os_string();
+  temporary.push(format!(".{}.tmp", std::process::id()));
+  fs::write(&temporary, text).with_context(|| format!("cannot write {}", Path::new(&temporary).display()))?;
+  fs::rename(&temporary, &target).with_context(|| format!("cannot write {}", path))
 }
 
 pub(crate) fn check_started(name: &str) -> anyhow::Result<()> {
@@ -59,6 +61,22 @@ pub(crate) fn running_names() -> anyhow::Result<Vec<String>> {
   Ok(names)
 }
 
+pub(crate) fn pick(chosen: Option<String>) -> anyhow::Result<Option<String>> {
+  if let Some(name) = chosen {
+    check_started(&name)?;
+    return Ok(Some(name));
+  }
+  if started()?.is_empty() {
+    return Err(anyhow::Error::msg(NO_SAGA));
+  }
+  let names = running_names()?;
+  match names.as_slice() {
+    [] => Ok(None),
+    [only] => Ok(Some(only.clone())),
+    _ => Err(anyhow::anyhow!("several sagas are running: {}; name one with --saga", names.join(", "))),
+  }
+}
+
 pub(crate) fn state_path(name: &str) -> String {
   format!("{}/{}.toml", STATES, name)
 }
@@ -72,7 +90,7 @@ pub(crate) fn state_bytes(name: &str) -> anyhow::Result<Vec<u8>> {
 }
 
 pub(crate) fn unreadable(name: &str) -> anyhow::Error {
-  anyhow::anyhow!("{} cannot be read: the user drops it in the window first", name)
+  anyhow::anyhow!("{} cannot be read: the user ends it in the window first", name)
 }
 
 pub(crate) fn read_state(name: &str) -> anyhow::Result<State> {
@@ -123,10 +141,10 @@ pub(crate) fn with_checkpoint(name: &str, state: State) -> anyhow::Result<State>
   let modified = fs::metadata(state_path(name)).and_then(|found| found.modified()).ok();
   let same = match (&state.active, stored.as_ref()) {
     (None, Some(old)) => old.complete() == state.complete() && old.active.is_none(),
-    (Some(active), Some(old)) => old.active.as_ref().is_some_and(|before| {
-      let renamed = before.entry == active.entry || (old.checkpoint.is_some() && old.checkpoint == state.checkpoint);
-      renamed && before.inner == active.inner && before.fixing == active.fixing && before.rejected == active.rejected
-    }),
+    (Some(active), Some(old)) => old
+      .active
+      .as_ref()
+      .is_some_and(|before| before.entry == active.entry && before.inner == active.inner && before.fixing == active.fixing && before.rejected == active.rejected),
     (_, None) => false,
   };
   let kept = stored.as_ref().and_then(|old| old.checkpoint.clone()).filter(|_| same);
