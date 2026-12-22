@@ -3110,7 +3110,7 @@ by = "user"
       let run = project.advance(&[]);
 
       assert_eq!(run.code, 0);
-      let expected = "passed step 1\nheld step 2: by user\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key\nskill: read saga's SKILL.md before acting on this output\nnext: tell the user these steps wait on them, then stop\n";
+      let expected = "passed step 1\nheld step 2: by user\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held steps wait on the user's sign-off, given with the window's buttons\nskill: read saga's SKILL.md before acting on this output\nnext: tell the user these steps wait on them, then stop\n";
       assert_eq!(run.text, expected);
     }
 
@@ -3449,7 +3449,7 @@ by = "user"
       let run = project.saga(&["current", "--saga", "shown"]);
 
       assert_eq!(run.code, 0);
-      let expected = "Shown: held\nheld: 2. Show the user (by user)\n\nhint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key\nskill: read saga's SKILL.md before acting on this output\nnext: tell the user these steps wait on them, then stop\n";
+      let expected = "Shown: held\nheld: 2. Show the user (by user)\n\nhint: held steps wait on the user's sign-off, given with the window's buttons\nskill: read saga's SKILL.md before acting on this output\nnext: tell the user these steps wait on them, then stop\n";
       assert_eq!(run.text, expected);
     }
 
@@ -3502,7 +3502,7 @@ by = "user"
       let run = project.saga(&["current"]);
 
       assert!(run.text.starts_with("Reviews: step 1 of 2\n"), "{}", run.text);
-      let held_block = "\n\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key\nskill: read saga's SKILL.md before acting on this output\nnext: tell the user these steps wait on them, then stop\n";
+      let held_block = "\n\nShown: held\nheld: 2. Show the user (by user)\n\nhint: held steps wait on the user's sign-off, given with the window's buttons\nskill: read saga's SKILL.md before acting on this output\nnext: tell the user these steps wait on them, then stop\n";
       assert!(run.text.ends_with(held_block), "{}", run.text);
     }
 
@@ -7655,7 +7655,7 @@ mod hints {
     let run = project.advance(&[]);
 
     let expected = format!(
-      "hint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key\n{}next: tell the user these steps wait on them, then stop\n",
+      "hint: held steps wait on the user's sign-off, given with the window's buttons\n{}next: tell the user these steps wait on them, then stop\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
@@ -7759,7 +7759,7 @@ mod hints {
     let run = project.saga(&["current"]);
 
     let expected = format!(
-      "hint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key\n{}next: tell the user these steps wait on them, then stop\n",
+      "hint: held steps wait on the user's sign-off, given with the window's buttons\n{}next: tell the user these steps wait on them, then stop\n",
       SKILL
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
@@ -11056,7 +11056,7 @@ mod kept {
   }
 }
 
-mod trust {
+mod requests {
   use super::*;
   use std::os::unix::fs::PermissionsExt;
 

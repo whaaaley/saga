@@ -73,7 +73,7 @@ pub(crate) fn facts(saga: &crate::format::saga::Saga, state: &crate::progression
     open: state.findings().iter().filter(|finding| !finding.closed()).count(),
     fixing: state.fixing().is_some(),
     failed: state.failed().cloned(),
-    changed: crate::trust::pin::saga_changed(saga, state),
+    changed: crate::requests::pin::saga_changed(saga, state),
     kind,
   }
 }

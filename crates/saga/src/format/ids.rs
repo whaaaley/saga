@@ -38,7 +38,7 @@ pub(crate) fn shared_text(path: &str) -> anyhow::Result<Option<String>> {
   }
   let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path))?;
   let table: toml::Table = text.parse().with_context(|| format!("{} is not valid TOML", path))?;
-  Ok(Some(crate::trust::pin::hash_fields(&[table.to_string()])))
+  Ok(Some(crate::requests::pin::hash_fields(&[table.to_string()])))
 }
 
 pub(crate) fn stamp(path: &str, known: &[String]) -> anyhow::Result<Option<String>> {

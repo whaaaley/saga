@@ -471,7 +471,7 @@ Every command exits 0 on success, 1 from `status` while a saga is in progress, 2
   - an agent review gate awaiting review: `hint: the run hands the work to your reviewer, asking it to number each finding and open it with the path:line it concerns; the reviewer answers with its own key, and the step waits until it does`;
   - an agent review gate with open findings: `hint: each finding is a subtask; fix it, then mark it with saga resolve <k>, and closing the last one starts the next review`;
   - an agent review gate whose findings are all resolved and fixes done: the awaiting-review hint;
-  - a held saga: `hint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key`;
+  - a held saga: `hint: held steps wait on the user's sign-off, given with the window's buttons`;
   - a saga a command leaves complete, in output that is not only `complete`: `hint: the saga is complete; saga list shows every started saga and saga end --reason <text> <name> clears a finished one`;
   - a refusal, exit 2: after the reason, `hint: run saga status to see every started saga and its steps`;
   - `init`: `hint: get chapters and sagas from the saga-library repository into ~/.config/saga/ or the project, then saga start <name>`; `end`: `hint: saga current prints the active step's goal and next step`; `resolve`: the hint block of the step it leaves; `accept`: `hint: accept is the user's sign-off: show the user the change, and the window's Accept records it`.
@@ -497,7 +497,7 @@ Every command exits 0 on success, 1 from `status` while a saga is in progress, 2
 
 ### `saga start`
 
-- `saga start [--force] <saga>` begins a saga, an argument holding no `/` and not ending in `.toml` resolving to `sagas/<name>.toml` under the current directory, or to `.saga/sagas/<name>.toml` when only that exists, and anything else read as a path, and leaves the new run waiting to begin: no step is active, and it prints `<Name>: waits for the user to begin it` with the hint `the user begins it with the window's Begin, which holds the only key`.
+- `saga start [--force] <saga>` begins a saga, an argument holding no `/` and not ending in `.toml` resolving to `sagas/<name>.toml` under the current directory, or to `.saga/sagas/<name>.toml` when only that exists, and anything else read as a path, and leaves the new run waiting to begin: no step is active, and it prints `<Name>: waits for the user to begin it` with the hint `the user begins it with the window's Begin`.
 - After the waiting line, `saga start` prints `state: <path>`, the absolute path of the run's state file `.saga/state/<name>.toml`, and `window: saga window <project>`, the project's absolute path single-quoted whenever it holds anything but letters, digits, `/`, `.`, `_` and `-`, so the line runs as printed; the unlock folder stays unnamed.
 - While a run waits to begin, `saga current` prints the same line and hint and exits 0, `retry`, `resolve`, `decline` and `go` exit 2 or, for `go --session`, wait with `<name> waits for the user to begin it`, and edits to its saga file need no `saga accept`, since nothing has been worked.
 - A waiting run writes a begin request, which every command rewrites only when what it asks changes.

@@ -8,11 +8,11 @@ use crate::output::print;
 use crate::output::warn;
 use crate::progression::machine;
 use crate::progression::types::{Attempt, Gate, Held, STATES, State};
+use crate::requests::request::{Asking, NO_REQUEST_FOLDER};
+use crate::requests::stale::{self, Failure, Stale};
+use crate::requests::{pin, request};
 use crate::state::agents::Log;
 use crate::state::{runners, store};
-use crate::trust::request::{Asking, NO_REQUEST_FOLDER};
-use crate::trust::stale::{self, Failure, Stale};
-use crate::trust::{pin, request};
 use std::fs;
 
 pub(crate) const NO_KEY_FOLDER: &str = NO_REQUEST_FOLDER;

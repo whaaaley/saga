@@ -4,8 +4,8 @@ use crate::format::include;
 use crate::format::saga::{Check, Saga};
 use crate::output::print;
 use crate::progression::machine;
+use crate::requests::pin;
 use crate::state::store;
-use crate::trust::pin;
 
 pub(crate) fn lint(name: &str) -> Outcome {
   let path = include::resolve_saga(name)?;

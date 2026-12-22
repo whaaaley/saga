@@ -9,9 +9,9 @@ use crate::output::print;
 use crate::output::texts::{ACCEPT_HINT, NO_SAGA};
 use crate::progression::machine;
 use crate::progression::types::State;
+use crate::requests::pin;
+use crate::requests::stale::{self, Stale};
 use crate::state::{agents, history, store};
-use crate::trust::pin;
-use crate::trust::stale::{self, Stale};
 
 struct Accepted {
   saga: Saga,

@@ -957,7 +957,7 @@ mod tests {
 
   fn waiting_view() -> View {
     let status = "Plan: waits for the user to begin it\n  locked  1. Only\n";
-    let current = "Plan: waits for the user to begin it\n\nhint: the user begins it with the window's Begin, which holds the only key\nnext: tell the user\n";
+    let current = "Plan: waits for the user to begin it\n\nhint: the user begins it with the window's Begin\nnext: tell the user\n";
     parse::view(fixtures::exited(3, status), fixtures::exited(0, current), fixtures::exited(3, "plan 1 command_succeed\n"))
   }
 

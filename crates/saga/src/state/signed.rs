@@ -42,7 +42,7 @@ pub(crate) fn listed(saga: &Saga, state: &State, index: usize) -> Vec<PathBuf> {
 }
 
 fn saga_folder(name: &str) -> Option<PathBuf> {
-  Some(crate::trust::request::project_state_folder()?.join("signed").join(name))
+  Some(crate::requests::request::project_state_folder()?.join("signed").join(name))
 }
 
 fn folder(name: &str, run: u64, at: u64) -> Option<PathBuf> {

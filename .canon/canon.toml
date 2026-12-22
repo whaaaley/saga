@@ -133,9 +133,9 @@ hits = ["mod config;\nmod commands {\n"]
 misses = ["mod config;\n  mod commands {\n"]
 
 [patterns.code-split-by-area-2]
-regex = '^mod trust \{'
-hits = ["mod trust {\n  pub mod sign;\n}\n"]
-misses = ["use trust::sign;\n"]
+regex = '^mod requests \{'
+hits = ["mod requests {\n  pub mod sign;\n}\n"]
+misses = ["use requests::sign;\n"]
 
 [patterns.composable-domains-each-a-pure-core]
 regex = 'std::fs::|std::process::'
@@ -909,7 +909,7 @@ claims = [
   { op = "matches", pattern = "code-split-by-area-2" },
 ]
 why = """
-Each binary splits into folders by area, commands, gates, trust, state and output for the CLI, so a change to one concern never means reading past every other.
+Each binary splits into folders by area, commands, gates, requests, state and output for the CLI, so a change to one concern never means reading past every other.
 It replaces one file per binary.
 Decided by Dustin on 2026-12-04.
 """

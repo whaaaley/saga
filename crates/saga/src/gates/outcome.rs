@@ -7,9 +7,9 @@ use crate::output::warn;
 use crate::progression::machine::{self, Press};
 use crate::progression::machine::{Event, Progression};
 use crate::progression::types::{Attempt, Gate, Receipt, State};
+use crate::requests::stale::{self, Failure, Stale};
+use crate::requests::{pin, request};
 use crate::state::{history, runners, store};
-use crate::trust::stale::{self, Failure, Stale};
-use crate::trust::{pin, request};
 
 pub(crate) enum Answer {
   Approve,

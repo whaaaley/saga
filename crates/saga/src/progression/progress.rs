@@ -1,7 +1,7 @@
 use crate::format::saga::{Chapter, Entry, Saga};
 use crate::progression::editing;
 use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, KeptFix, Lifecycle, Mark, Passed, Rounds, State};
-use crate::trust::pin;
+use crate::requests::pin;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
   let lines: Vec<String> = reason.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect();

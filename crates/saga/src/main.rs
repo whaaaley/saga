@@ -6,8 +6,8 @@ use crate::output::texts::IN_CHECK;
 use crate::output::warn::WARNINGS;
 use crate::output::{print, warn};
 use crate::progression::types::STATE_FOLDER;
+use crate::requests::stale::Failure;
 use crate::state::store;
-use crate::trust::stale::Failure;
 use std::path::Path;
 use std::process::exit;
 
@@ -51,7 +51,7 @@ mod format {
   pub(crate) mod saga;
   pub(crate) use saga_format::version;
 }
-mod trust {
+mod requests {
   pub(crate) mod pin;
   pub(crate) mod request;
   pub(crate) mod stale;

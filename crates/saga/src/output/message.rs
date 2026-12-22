@@ -407,7 +407,7 @@ mod tests {
   fn a_waiting_saga_renders_the_begin_line_and_its_guide() {
     let message = Message::Waiting {
       saga: String::from("Search"),
-      guide: guide("the user begins it with the window's Begin, which holds the only key", Some("tell the user the saga waits for them to begin it, then stop")),
+      guide: guide("the user begins it with the window's Begin", Some("tell the user the saga waits for them to begin it, then stop")),
     };
 
     assert_eq!(
@@ -415,7 +415,7 @@ mod tests {
       lines(&[
         "Search: waits for the user to begin it",
         "",
-        "hint: the user begins it with the window's Begin, which holds the only key",
+        "hint: the user begins it with the window's Begin",
         SKILL,
         "next: tell the user the saga waits for them to begin it, then stop",
       ])
@@ -428,10 +428,7 @@ mod tests {
       saga: String::from("Search"),
       held: vec![(6, String::from("Review the tests"), String::from("by user"))],
       blocked: vec![(9, String::from("Write the docs"), String::from(" (needs 6)"))],
-      guide: guide(
-        "held steps wait on the user's sign-off, given with the window's buttons, which hold the only key",
-        Some("tell the user these steps wait on them, then stop"),
-      ),
+      guide: guide("held steps wait on the user's sign-off, given with the window's buttons", Some("tell the user these steps wait on them, then stop")),
     });
 
     assert_eq!(
@@ -441,7 +438,7 @@ mod tests {
         "held: 6. Review the tests (by user)",
         "blocked: 9. Write the docs (needs 6)",
         "",
-        "hint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key",
+        "hint: held steps wait on the user's sign-off, given with the window's buttons",
         SKILL,
         "next: tell the user these steps wait on them, then stop",
       ])

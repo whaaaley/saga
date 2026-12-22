@@ -1,7 +1,7 @@
 use crate::format::saga::Saga;
 use crate::progression::progress;
 use crate::progression::types::{Active, Began, Mark, State};
-use crate::trust::pin;
+use crate::requests::pin;
 
 fn count_of(saga: &Saga, id: &str) -> Option<usize> {
   saga.entries.iter().find(|entry| entry.id == id).map(|entry| entry.count)

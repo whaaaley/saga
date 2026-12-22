@@ -149,7 +149,7 @@ held step 6: the reviewer asks whether search should match labels
 Search: held
 held: 6. Review the tests (the reviewer asks whether search should match labels)
 
-hint: held steps wait on the user's sign-off, given with the window's buttons, which hold the only key
+hint: held steps wait on the user's sign-off, given with the window's buttons
 skill: read saga's SKILL.md before acting on this output
 next: tell the user these steps wait on them, then stop
 ```
@@ -177,7 +177,7 @@ Other forms: `the user pressed reject …`, `…, which was stale`, `…, which 
 ```text
 Search: waits for the user to begin it
 
-hint: the user begins it with the window's Begin, which holds the only key
+hint: the user begins it with the window's Begin
 skill: read saga's SKILL.md before acting on this output
 next: tell the user the saga waits for them to begin it, then stop
 ```
@@ -304,7 +304,7 @@ Search: waits for the user to begin it
 state: /home/dustin/work/demo/.saga/state/feature.toml
 window: saga window /home/dustin/work/demo
 
-hint: the user begins it with the window's Begin, which holds the only key
+hint: the user begins it with the window's Begin
 skill: read saga's SKILL.md before acting on this output
 next: tell the user the saga waits for them to begin it, then stop
 ```

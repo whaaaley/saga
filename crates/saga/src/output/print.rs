@@ -66,15 +66,11 @@ fn guide(hint: &str, next: Option<String>, name: &str) -> anyhow::Result<Guide> 
 }
 
 fn waiting_guide(name: &str) -> anyhow::Result<Guide> {
-  guide(
-    "the user begins it with the window's Begin, which holds the only key",
-    Some(String::from("tell the user the saga waits for them to begin it, then stop")),
-    name,
-  )
+  guide("the user begins it with the window's Begin", Some(String::from("tell the user the saga waits for them to begin it, then stop")), name)
 }
 
 fn held_guide(name: &str) -> anyhow::Result<Guide> {
-  guide("held steps wait on the user's sign-off, given with the window's buttons, which hold the only key", Some(String::from(HELD_NEXT)), name)
+  guide("held steps wait on the user's sign-off, given with the window's buttons", Some(String::from(HELD_NEXT)), name)
 }
 
 pub(crate) fn refusal_guide() -> Guide {
