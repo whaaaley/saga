@@ -6,13 +6,8 @@ why = "saga-window builds on Linux only, so there is no per-platform vet and tes
 verdict = "project"
 behavior = "aligning would run builds on platforms saga cannot build"
 
-[[files.".github/workflows/check.yaml".63f916f26c3c]]
-why = "saga has no go.mod; the only Go it runs is motto and cadence, each by its pinned version"
-verdict = "project"
-behavior = "aligning would read a go.mod saga does not have"
-
-[[files.".github/workflows/check.yaml".e14cec8ed582]]
-why = "saga is Rust, set up with rustup, rustfmt and clippy, and its window crate builds gpui against Wayland, X11 and fontconfig headers"
+[[files.".github/workflows/check.yaml".9fdb9c194e20]]
+why = "saga has no go.mod, and is Rust: rustup sets it up, and its window crate builds gpui against Wayland, X11 and fontconfig headers"
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
 [files.".github/workflows/release.yaml"]

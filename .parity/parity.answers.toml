@@ -1,20 +1,25 @@
 [files]
 [files.".github/workflows/check.yaml"]
 
-[[files.".github/workflows/check.yaml".2673fd040687]]
-why = "saga has no go.mod and no konsistent or Node setup; its Go runs only motto by its pinned version"
+[[files.".github/workflows/check.yaml".29370137f8db]]
+why = "saga has no konsistent; its window crate builds gpui against Wayland, X11 and fontconfig headers"
 verdict = "project"
-behavior = "aligning would install Node and konsistent saga does not use"
+behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
+
+[[files.".github/workflows/check.yaml".3aa1ffc93966]]
+why = "saga is Rust, set up with rustup, rustfmt and clippy, and has no konsistent check that needs Node"
+verdict = "project"
+behavior = "aligning would drop the Rust toolchain and install Node saga does not use"
+
+[[files.".github/workflows/check.yaml".63f916f26c3c]]
+why = "saga has no go.mod; its Go runs only motto by its pinned version"
+verdict = "project"
+behavior = "aligning would read a go.mod saga does not have"
 
 [[files.".github/workflows/check.yaml".86ef50d44108]]
 why = "saga has no konsistent structure check"
 verdict = "project"
 behavior = "aligning would run a check saga does not have"
-
-[[files.".github/workflows/check.yaml".e14cec8ed582]]
-why = "saga is Rust, set up with rustup, rustfmt and clippy, and its window crate builds gpui against Wayland, X11 and fontconfig headers"
-verdict = "project"
-behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
 [files.".github/workflows/release.yaml"]
 
 [[files.".github/workflows/release.yaml".63f916f26c3c]]

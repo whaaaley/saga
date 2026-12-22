@@ -34,6 +34,13 @@ jobs:
         with:
           go-version: stable
 
+      - name: Set up Rust
+        run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
+
+      # The window crate builds gpui against Wayland, X11 and fontconfig, so a workspace build needs their headers.
+      - name: Install window libraries
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev
+
       # Each commit a pull request or push brings must be one Conventional Commits line, as the commit-msg hook asks of each commit made here.
       # A branch is read from main on every push, since a newer push cancels the run of the one before it; a manual run brings none.
       # When main is rewritten its earlier commit is gone, so it brings the commits no other branch on GitHub holds.
@@ -60,13 +67,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/check github
-
-      - name: Set up Rust
-        run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
-
-      # The window crate builds gpui against Wayland, X11 and fontconfig, so a workspace build needs their headers.
-      - name: Install window libraries
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev
 
       - name: Lint
         if: ${{ !cancelled() }}
