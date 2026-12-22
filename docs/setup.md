@@ -14,10 +14,10 @@ hooks.review = "sh scripts/review"
 hooks.build = "sh scripts/build --conversation <id>"
 ```
 
-A command set in the global config, top-level or under `[project."<path>"]`, runs its script from `~/.config/saga/`; the same table in a project's `.saga/config.toml` runs it from the project folder instead, as the README's "Where saga finds its config" states.
+A command set in the global config, top-level or under `[project."<path>"]`, runs its script from `~/.config/saga/`; the same table in a project's `.saga/config.toml` runs it from the project folder instead, as [Where saga finds its config](config.md#where-saga-finds-its-config) states.
 
 saga ships no builder script: one who turns the `builder` feature on writes their own `scripts/build` in the folder of the config naming it, as ours hands the brief to `agy -p` with the arguments the saga config gives it, so `--conversation <id>` resumes one conversation.
-`scripts/review` hands the brief to codex through `via`, keeping one codex session per saga run in `SAGA_REVIEW_DIR`, as the README states.
+`scripts/review` hands the brief to codex through `via`, keeping one codex session per saga run in `SAGA_REVIEW_DIR`, as [Gates](gates.md) states.
 
 ### via for scripts/review
 
@@ -128,7 +128,7 @@ Unverified: whether Codex's shell commands and its patch tool stay inside the wr
 
 ## Claude Code
 
-The working agent runs in Claude Code with the hooks the README's Claude Code hooks section lists, which keep it on its step and wake it when the user presses.
+The working agent runs in Claude Code with the hooks [Harnesses](harness.md#claude-code-hooks) lists, which keep it on its step and wake it when the user presses.
 
 We also add these to `permissions.deny` in its settings, so it cannot answer a request itself:
 

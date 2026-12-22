@@ -60,7 +60,7 @@ The user answers in the window, so a question in chat makes them answer twice ou
 Tell the user what a check is waiting on when only they can decide it, and leave a review that needs them to the reviewer, which escalates it
 A question for the user comes from saga, so running a check you know will fail only spends the round cap
 
-Install the hooks README.md's Claude Code hooks section gives into the settings the session loads before working a saga, the workspace form where the session starts above the project, and check `saga go --session` is in that file's `Stop` hooks
+Install the hooks the Claude Code hooks section of docs/harness.md gives into the settings the session loads before working a saga, the workspace form where the session starts above the project, and check `saga go --session` is in that file's `Stop` hooks
 Without the `saga go --session` hook nothing checks a step when you stop or wakes the session when the user presses, so the saga stalls until the user writes in chat
 
 End the turn once a saga waits for the user, letting the `saga go --session` Stop hook wake the session, never running `saga go --session` or a polling loop yourself

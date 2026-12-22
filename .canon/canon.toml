@@ -260,7 +260,7 @@ Decided by Dustin on 2026-12-10.
 
 [[rule]]
 title = "A gate, not a list"
-paths = ["README.md"]
+paths = ["docs/sagas.md"]
 claims = [
   { op = "contains", value = "- **The agent sees one step.** `saga status` prints only the active step" },
 ]
@@ -271,7 +271,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Built with saga"
-paths = ["README.md"]
+paths = ["docs/sagas.md"]
 claims = [
   { op = "contains", value = "every kind of work runs one reusable chapter, `check`" },
 ]
@@ -306,7 +306,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "No knowledge of external tools"
-paths = ["crates/saga/src/**", "crates/saga_format/src/**", "README.md"]
+paths = ["crates/saga/src/**", "crates/saga_format/src/**", "README.md", "docs/*.md"]
 claims = [
   { op = "not matches", pattern = "no-knowledge-of-external-tools-2" },
   { op = "not matches", pattern = "no-knowledge-of-external-tools-3" },
@@ -332,7 +332,7 @@ Decided by Dustin on 2026-12-09.
 
 [[rule]]
 title = "Many sagas per project"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = ".saga/state/<name>.toml" },
 ]
@@ -387,7 +387,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "A library of mini and composed sagas"
-paths = ["README.md"]
+paths = ["docs/sagas.md"]
 claims = [
   { op = "contains", value = "`feature-ui` and `tweak-ui` for work the user sees" },
 ]
@@ -399,7 +399,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "saga init only sets the reviewer"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "`saga init` writes no chapters, sagas, scores or scripts" },
 ]
@@ -411,7 +411,7 @@ Decided by Dustin on 2026-12-17.
 
 [[rule]]
 title = "Stable entry ids and editing a running saga"
-paths = ["README.md", "Cargo.toml"]
+paths = ["Cargo.toml", "docs/sagas.md"]
 claims = [
   { op = "contains", value = "writes `id = \"c<n>\"`" },
   { op = "contains", value = "toml_edit" },
@@ -424,7 +424,7 @@ Decided by Dustin on 2026-12-03, and revised on 2026-12-21.
 
 [[rule]]
 title = "Guidance written in the saga"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "and `next_dirty` replaces it on a rejected review" },
 ]
@@ -435,7 +435,7 @@ Decided by Dustin on 2026-12-03.
 
 [[rule]]
 title = "Entries declare what they need"
-paths = ["README.md"]
+paths = ["docs/sagas.md"]
 claims = [
   { op = "contains", value = "needs = [\"<id>\", ...]" },
 ]
@@ -446,7 +446,7 @@ Decided by Dustin on 2026-12-03 and simplified on 2026-12-21.
 
 [[rule]]
 title = "Sagas of another version are ignored"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "SAGA_VERSION" },
 ]
@@ -457,7 +457,7 @@ Decided by Dustin on 2026-12-04.
 
 [[rule]]
 title = "A milestone is a collection of chapters"
-paths = ["README.md"]
+paths = ["docs/sagas.md"]
 claims = [
   { op = "contains", value = "An entry holding only `milestone = \"<label>\"`" },
 ]
@@ -468,7 +468,7 @@ Decided by Dustin on 2026-12-06.
 
 [[rule]]
 title = "A hand edit is checked by lint"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "`error: <refusal>`" },
 ]
@@ -491,7 +491,7 @@ Decided by Dustin on 2026-12-11.
 
 [[rule]]
 title = "Preview before start"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "`saga status --preview <saga>`" },
 ]
@@ -547,7 +547,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Stops, so no loop waits on the user"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "DEFAULT_ROUND_CAP" },
 ]
@@ -559,7 +559,7 @@ Decided by Dustin on 2026-12-03.
 
 [[rule]]
 title = "A rejected review gates its fix"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "on_dirty = \"<saga>\"" },
 ]
@@ -571,7 +571,7 @@ Decided by Dustin on 2026-12-03.
 
 [[rule]]
 title = "Findings kept under their step"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "Findings are kept by round" },
 ]
@@ -582,7 +582,7 @@ Decided by Dustin on 2026-12-03.
 
 [[rule]]
 title = "Every gate shares one lock interface"
-paths = ["README.md"]
+paths = ["docs/gates.md"]
 claims = [
   { op = "contains", value = "one gate router" },
 ]
@@ -605,7 +605,7 @@ Decided by Dustin on 2026-12-04.
 
 [[rule]]
 title = "A bare reject escalates"
-paths = ["README.md"]
+paths = ["docs/gates.md"]
 claims = [
   { op = "contains", value = "a `reject` left with no finding is presented as `escalate`" },
 ]
@@ -616,7 +616,7 @@ Decided by Dustin on 2026-12-05.
 
 [[rule]]
 title = "Positive gates named for who opens them"
-paths = ["README.md"]
+paths = ["docs/gates.md"]
 claims = [
   { op = "contains", value = "`command_succeed`, `file_exists`, `file_updated` or `file_sections` step" },
 ]
@@ -627,7 +627,7 @@ Decided by Dustin on 2026-12-07.
 
 [[rule]]
 title = "One entry at a time on main"
-paths = ["README.md"]
+paths = ["docs/sagas.md"]
 claims = [
   { op = "contains", value = "A saga has at most one active entry" },
 ]
@@ -663,7 +663,7 @@ Decided by Dustin on 2026-12-03.
 
 [[rule]]
 title = "An edit leaves the worked steps alone"
-paths = ["README.md"]
+paths = ["docs/sagas.md"]
 claims = [
   { op = "contains", value = "is being worked: put back the steps before it" },
 ]
@@ -676,7 +676,7 @@ Decided by Dustin on 2026-12-21.
 
 [[rule]]
 title = "Exit codes, hint and next"
-paths = ["README.md", "crates/saga/src/output/message.rs"]
+paths = ["crates/saga/src/output/message.rs", "docs/commands.md"]
 claims = [
   { op = "contains", value = "Every command exits 0 on success, 1 from `status` while a saga is running, paused or stopped for the agent, 2 for bad usage, a bad saga file, no saga started, a refused command, or a run that stopped on something the agent answers, and 3 from `status` once every saga left waits for the user." },
   { op = "matches", pattern = "exit-codes-hint-and-next" },
@@ -700,7 +700,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Feature flags, the builder first"
-paths = ["README.md"]
+paths = ["docs/config.md"]
 claims = [
   { op = "contains", value = "unknown feature <name> in <path>" },
 ]
@@ -711,7 +711,7 @@ Decided by Dustin on 2026-12-08.
 
 [[rule]]
 title = "Auto-accept by request kind"
-paths = ["README.md"]
+paths = ["docs/agent-interface.md"]
 claims = [
   { op = "contains", value = "saga-window.auto_accept" },
 ]
@@ -722,7 +722,7 @@ Decided by Dustin on 2026-12-11.
 
 [[rule]]
 title = "A saga-window table in the saga config"
-paths = ["README.md"]
+paths = ["docs/config.md"]
 claims = [
   { op = "contains", value = "saga-window.<key> is not a saga-window setting" },
 ]
@@ -733,7 +733,7 @@ Decided by Dustin on 2026-12-11.
 
 [[rule]]
 title = "Presses as an event stream"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "presses.log" },
 ]
@@ -744,7 +744,7 @@ Decided by Dustin on 2026-12-10.
 
 [[rule]]
 title = "The sound player is a per-user setting"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "`sound_command` of the global `config.toml`" },
 ]
@@ -805,7 +805,7 @@ Decided by Dustin on 2026-12-07.
 
 [[rule]]
 title = "The README first"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "## Usage" },
 ]
@@ -818,7 +818,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Pinned line formats"
-paths = ["README.md", "crates/saga_window/src/parse.rs", "crates/saga/tests/cli.rs"]
+paths = ["crates/saga_window/src/parse.rs", "crates/saga/tests/cli.rs", "docs/window.md"]
 claims = [
   { op = "matches", pattern = "pinned-line-formats" },
   { op = "contains", value = "\"goal\" => current." },
@@ -837,7 +837,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Five merged questions answered without code"
-paths = ["README.md"]
+paths = ["README.md", "docs/*.md"]
 claims = [
   { op = "not contains", value = "min_gap" },
 ]
@@ -972,7 +972,7 @@ Modeled on canon's rule that the root holds only its allowed files.
 
 [[rule]]
 title = "scripts holds only saga's own scripts"
-paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/build-archive.sh", "!scripts/screens", "!scripts/loc.sh"]
+paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/archive.sh", "!scripts/ci/build-archive.sh", "!scripts/screens", "!scripts/loc.sh"]
 kind = "file"
 forbidden = true
 why = """
@@ -1026,7 +1026,7 @@ They lock in wording instead of behaviour, and every review finding on a documen
 
 [[rule]]
 title = "Parking a step lives on its trial branch"
-paths = ["README.md"]
+paths = ["README.md", "docs/*.md"]
 claims = [
   { op = "not contains", value = "saga park" },
 ]
@@ -1037,7 +1037,7 @@ Decided by Dustin on 2026-12-06.
 
 [[rule]]
 title = "Implementation reviews prove their findings"
-paths = ["README.md"]
+paths = ["docs/sagas.md"]
 claims = [
   { op = "contains", value = "on_dirty = \"prove\"" },
 ]
@@ -1107,7 +1107,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "One reviewer session per saga run"
-paths = ["README.md"]
+paths = ["docs/agent-interface.md"]
 claims = [
   { op = "contains", value = "SAGA_REVIEW_DIR" },
 ]
@@ -1119,7 +1119,7 @@ Decided by Dustin on 2026-12-03.
 
 [[rule]]
 title = "The reviewer session lives outside the project"
-paths = ["README.md"]
+paths = ["docs/gates.md"]
 claims = [
   { op = "contains", value = "`SAGA_REVIEW_DIR` sits outside the project" },
 ]
@@ -1130,7 +1130,7 @@ Decided by Dustin on 2026-12-06.
 
 [[rule]]
 title = "A token line is one launch's cost"
-paths = ["README.md"]
+paths = ["docs/gates.md"]
 claims = [
   { op = "contains", value = "A token line is one launch's cost" },
 ]
@@ -1141,7 +1141,7 @@ Decided by Dustin on 2026-12-17.
 
 [[rule]]
 title = "The reviewer answers with one JSON line"
-paths = ["README.md"]
+paths = ["docs/agent-interface.md"]
 claims = [
   { op = "contains", value = "{\"verdict\": \"reject\", \"id\": \"<id>\"" },
 ]
@@ -1152,7 +1152,7 @@ Decided by Dustin on 2026-12-08.
 
 [[rule]]
 title = "Several reviewers judge a step together"
-paths = ["README.md"]
+paths = ["docs/gates.md"]
 claims = [
   { op = "contains", value = "`hooks.review` may instead be a list" },
 ]
@@ -1163,7 +1163,7 @@ Decided by Dustin on 2026-12-10.
 
 [[rule]]
 title = "Waits wake on a step the agent acts on or an acted press"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "replaces the first" },
   { op = "contains", value = "on an acted press that leaves no new stop" },
@@ -1177,7 +1177,7 @@ Decided by Dustin on 2026-12-11.
 
 [[rule]]
 title = "A press wakes the agent"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "`saga go --session <id>`, which the harness's Stop hook runs in the background" },
 ]
@@ -1188,7 +1188,7 @@ Decided by Dustin on 2026-12-06.
 
 [[rule]]
 title = "Per-session waits instead of a daemon"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "so each session holds one driver" },
 ]
@@ -1199,7 +1199,7 @@ Decided by Dustin on 2026-12-07.
 
 [[rule]]
 title = "The wake hook finds its project from the session"
-paths = ["README.md"]
+paths = ["docs/harness.md"]
 claims = [
   { op = "contains", value = "walks up to the nearest folder holding" },
 ]
@@ -1213,7 +1213,7 @@ Decided by Dustin on 2026-12-08.
 
 [[rule]]
 title = "A window button acts only on the run it was shown"
-paths = ["README.md"]
+paths = ["docs/agent-interface.md"]
 claims = [
   { op = "contains", value = "acts on no other run" },
 ]
@@ -1224,7 +1224,7 @@ Decided by Dustin on 2026-12-04.
 
 [[rule]]
 title = "Unfinished work ends only with the user's press"
-paths = ["README.md"]
+paths = ["README.md", "docs/*.md"]
 claims = [
   { op = "not contains", value = "saga end --force" },
 ]
@@ -1236,7 +1236,7 @@ Decided by Dustin on 2026-12-04.
 
 [[rule]]
 title = "A new saga waits for the user to begin it"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "<Name>: waits for the user to begin it" },
 ]
@@ -1247,7 +1247,7 @@ Decided by Dustin on 2026-12-05.
 
 [[rule]]
 title = "Ended sagas are kept, not deleted"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = ".saga/completed/<name>-<run>/" },
 ]
@@ -1294,7 +1294,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "History survives the window"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "`.saga/history/`" },
 ]
@@ -1319,7 +1319,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Every started saga in the one window"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "$XDG_STATE_HOME/saga/projects" },
 ]
@@ -1343,7 +1343,7 @@ Decided by Dustin on 2026-12-04.
 
 [[rule]]
 title = "One transition drives a step's color and its sound"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "one `notice`" },
 ]
@@ -1354,7 +1354,7 @@ Decided by Dustin on 2026-12-04.
 
 [[rule]]
 title = "Inline sign-off only"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "The band never holds a button" },
 ]
@@ -1365,7 +1365,7 @@ Decided by Dustin on 2026-12-04.
 
 [[rule]]
 title = "No tab for an unreadable saga"
-paths = ["README.md"]
+paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = "whose state cannot be read is left out" },
 ]
@@ -1376,7 +1376,7 @@ Decided by Dustin on 2026-12-05.
 
 [[rule]]
 title = "Only the rows near the view are laid out"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "content-visibility: auto" },
 ]
@@ -1387,7 +1387,7 @@ Decided by Dustin on 2026-12-06.
 
 [[rule]]
 title = "The window watches files instead of polling"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "with nothing changing it runs no command at all" },
 ]
@@ -1398,7 +1398,7 @@ Decided by Dustin on 2026-12-06.
 
 [[rule]]
 title = "A waiting sign-off shows under its own step"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "centered in its view" },
 ]
@@ -1537,7 +1537,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "Bundled fonts"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "both bundled inside `saga-window`" },
 ]
@@ -1549,7 +1549,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "JetBrains Mono, bundled, with no ligatures"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "JetBrains Mono with its ligatures off" },
 ]
@@ -1560,7 +1560,7 @@ Decided by Dustin on 2026-12-08.
 
 [[rule]]
 title = "One padding everywhere"
-paths = ["README.md"]
+paths = ["docs/window.md"]
 claims = [
   { op = "contains", value = "`EDGE` in `crates/saga_window/src/style.rs`" },
 ]
@@ -1656,7 +1656,7 @@ Decided by Dustin on 2026-12-08.
 
 [[rule]]
 title = "Agent text draws as printed, while a Markdown file's diff colors as code"
-paths = ["crates/saga_window/**", "Cargo.toml", "README.md"]
+paths = ["crates/saga_window/**", "Cargo.toml", "README.md", "docs/*.md"]
 claims = [
   { op = "not matches", pattern = "agent-text-draws-as-printed-while-a-mark" },
   { op = "not matches", pattern = "agent-text-draws-as-printed-while-a-mark-2" },
@@ -1723,7 +1723,7 @@ Modeled on canon's rule that Go code holds no comments but upstream URLs.
 
 [[rule]]
 title = "Hooks are named points saga runs a project command at"
-paths = ["README.md"]
+paths = ["docs/config.md"]
 claims = [
   { op = "contains", value = "A hook is a named point at which saga runs one project command from the saga config" },
 ]

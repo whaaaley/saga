@@ -32,6 +32,18 @@ behavior = "aligning would stop shipping the archive"
 why = "saga is Rust and builds into /target, with no go.work, proposals, prototypes, poc or node_modules"
 verdict = "project"
 behavior = "aligning would ignore Go workspace files saga never has and stop ignoring its build output"
+[files."AGENTS.md"]
+
+[[files."AGENTS.md".acf9b2e3b2fe]]
+why = "agents need an index of which docs file states each rule, which the introduction in saga's README is not"
+verdict = "project"
+behavior = "aligning would send agents to the README, which no longer holds the contract"
+[files."CLAUDE.md"]
+
+[[files."CLAUDE.md".37149b9e5c3f]]
+why = "CLAUDE.md links to AGENTS.md, saga's index for agents, as the README no longer holds the contract"
+verdict = "project"
+behavior = "aligning would load the introduction for Claude in place of the index of the contract"
 [files."docs/agent-interface.md"]
 
 [[files."docs/agent-interface.md".file]]
@@ -50,6 +62,36 @@ behavior = "aligning would drop the map of saga's crates"
 why = "saga has no benchmark suite to report"
 verdict = "project"
 behavior = "aligning would publish benchmarks saga has not measured"
+[files."docs/commands.md"]
+
+[[files."docs/commands.md".file]]
+why = "saga's contract is too long for a README someone new reads, so docs/commands.md states this part of it"
+verdict = "project"
+behavior = "aligning would put the full contract back into the README, past what a new reader or an agent can take in"
+[files."docs/config.md"]
+
+[[files."docs/config.md".file]]
+why = "saga's contract is too long for a README someone new reads, so docs/config.md states this part of it"
+verdict = "project"
+behavior = "aligning would put the full contract back into the README, past what a new reader or an agent can take in"
+[files."docs/development.md"]
+
+[[files."docs/development.md".file]]
+why = "saga's contract is too long for a README someone new reads, so docs/development.md states this part of it"
+verdict = "project"
+behavior = "aligning would put the full contract back into the README, past what a new reader or an agent can take in"
+[files."docs/gates.md"]
+
+[[files."docs/gates.md".file]]
+why = "saga's contract is too long for a README someone new reads, so docs/gates.md states this part of it"
+verdict = "project"
+behavior = "aligning would put the full contract back into the README, past what a new reader or an agent can take in"
+[files."docs/harness.md"]
+
+[[files."docs/harness.md".file]]
+why = "saga's contract is too long for a README someone new reads, so docs/harness.md states this part of it"
+verdict = "project"
+behavior = "aligning would put the full contract back into the README, past what a new reader or an agent can take in"
 [files."docs/performance.md"]
 
 [[files."docs/performance.md".file]]
@@ -63,12 +105,24 @@ why = "saga's README is its whole contract, which agents read through CLAUDE.md,
 verdict = "project"
 behavior = "aligning would move saga's contract out of the README agents read"
 notes = "splitting the README into a short one and docs/reference.md is a chapter of the work saga for the user to decide"
+[files."docs/sagas.md"]
+
+[[files."docs/sagas.md".file]]
+why = "saga's contract is too long for a README someone new reads, so docs/sagas.md states this part of it"
+verdict = "project"
+behavior = "aligning would put the full contract back into the README, past what a new reader or an agent can take in"
 [files."docs/setup.md"]
 
 [[files."docs/setup.md".file]]
 why = "saga's setup lists the via targets and reviewer scripts a saga config runs"
 verdict = "project"
 behavior = "aligning would drop the reviewer setup saga needs"
+[files."docs/window.md"]
+
+[[files."docs/window.md".file]]
+why = "saga's contract is too long for a README someone new reads, so docs/window.md states this part of it"
+verdict = "project"
+behavior = "aligning would put the full contract back into the README, past what a new reader or an agent can take in"
 [files."scripts/bench"]
 
 [[files."scripts/bench".file]]

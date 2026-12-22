@@ -1,7 +1,7 @@
 # Agent interface
 
 This document lists every way an agent meets saga: the commands the working agent runs, the text each one prints, the hooks that drive it, and what the reviewer and builder are given and must answer.
-The README states the rules. This document shows the words, with examples.
+The other files in `docs/` state the rules. This document shows the words, with examples.
 
 ## Exit codes
 
@@ -261,7 +261,7 @@ next: <the stop's answer>
 
 ## Hooks
 
-The README's Claude Code hooks are the harness points:
+The [Claude Code hooks](harness.md#claude-code-hooks) are the harness points:
 
 | Event | Runs | What the agent gets |
 | --- | --- | --- |
