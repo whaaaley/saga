@@ -61,15 +61,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
   let (path, read) = crate::config::load();
   let path = path.as_path();
   let builder = match &working.agent {
-    Some(agent) => {
-      let mut pinned = review::pin_config(path, &read, Some(&review::copy_folder()?));
-      if pinned.fingerprint != state.config {
-        return Err(anyhow::Error::msg(review::CONFIG_CHANGED));
-      }
-      let runs = pinned.agents.remove(agent).flatten().unwrap_or_default();
-      let copied = runs.into_iter().next();
-      copied.ok_or_else(|| anyhow::Error::msg("cannot copy the builder's scripts into saga's state"))?
-    }
+    Some(agent) => review::agent_commands(path, &read, agent)?.into_iter().next().unwrap_or_default(),
     None => builder_of(path, &read)?,
   };
   let numbered = state.findings().iter().enumerate().filter(|(_, finding)| state.fixing().is_some() && !finding.closed());
@@ -135,24 +127,15 @@ pub(crate) enum Built {
 fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) -> anyhow::Result<Built> {
   let folder = std::env::current_dir().map_err(anyhow::Error::from)?.join(".saga/build").join(name);
   std::fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
-  let token = keys::fresh_id()?;
   let build_dir = format!("{}/", folder.display());
   let expanded = crate::gates::placeholders::expand(builder, "build_dir", std::path::Path::new(&build_dir));
-  let mut command = crate::gates::spawn::command(
-    &expanded,
-    crate::gates::spawn::Start::Released,
-    &[("SAGA_BUILD_DIR", std::ffi::OsStr::new(&build_dir)), ("SAGA_RUN_TOKEN", std::ffi::OsStr::new(&token))],
-    None,
-  );
+  let mut command = crate::gates::spawn::command(&expanded, crate::gates::spawn::Start::Released, &[("SAGA_BUILD_DIR", std::ffi::OsStr::new(&build_dir))], None);
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
   let mut child = command.spawn().with_context(|| format!("could not start the builder `{}`", builder))?;
   let readers: Vec<_> = [child.stdout.take().map(|out| log.follow(out, None)), child.stderr.take().map(|err| log.follow(err, None))].into_iter().flatten().collect();
   let identity = process::identity(child.id());
   let guard = store::lock()?;
-  let start = |attempt: &mut Attempt| {
-    attempt.runner = identity.clone();
-    attempt.token = Some(keys::hash_key(&token));
-  };
+  let start = |attempt: &mut Attempt| attempt.runner = identity.clone();
   let named = store::read_state(name).ok().and_then(|state| machine::with_attempt(state, hash, start));
   let Some(named) = named else {
     process::stop_group(child.id());

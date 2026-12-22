@@ -168,9 +168,9 @@ hits = ["args([\"--context\", brief])\n"]
 misses = ["args([\"--saga\", name])\n"]
 
 [patterns.the-agent-gate-is-a-command]
-regex = 'None => \(pinned\.review, tools\.as_ref\(\)\.and_then\(\|tools\| tools\.get\(crate::config::REVIEW\)\)\)'
-hits = ["    None => (pinned.review, tools.as_ref().and_then(|tools| tools.get(crate::config::REVIEW))),\n"]
-misses = ["    None => (pinned.review, None),\n"]
+regex = 'None => tools\.get\(crate::config::REVIEW\)'
+hits = ["    None => tools.get(crate::config::REVIEW),\n"]
+misses = ["    None => None,\n"]
 
 [patterns.the-agent-gate-is-a-command-2]
 regex = 'Command::new\("(claude|codex|agy|gemini|opencode)"'
@@ -728,7 +728,7 @@ claims = [
   { op = "contains", value = "saga-window.auto_accept" },
 ]
 why = """
-saga-window.auto_accept maps request kinds to always or ask, pinned with the reviewer, and the window presses an always kind for the user, recording each such press as auto-accept.
+saga-window.auto_accept maps request kinds to always or ask, and the window presses an always kind for the user, recording each such press as auto-accept.
 Decided by Dustin on 2026-12-11.
 """
 
@@ -1131,25 +1131,14 @@ Decided by Dustin on 2026-12-03.
 """
 
 [[rule]]
-title = "The reviewer session lives outside the pin"
+title = "The reviewer session lives outside the project"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "`SAGA_REVIEW_DIR` is outside every pin" },
+  { op = "contains", value = "`SAGA_REVIEW_DIR` sits outside the project" },
 ]
 why = """
-The reviewer keeps its session in SAGA_REVIEW_DIR rather than in the pinned command, so pointing review at a fresh session needs no Accept, and a config Accept says what changed.
+The reviewer keeps its session in SAGA_REVIEW_DIR rather than in the project, so the agent under review never writes it.
 Decided by Dustin on 2026-12-06.
-"""
-
-[[rule]]
-title = "Only saga starts an agent run"
-paths = ["README.md"]
-claims = [
-  { op = "contains", value = "saga verify-run" },
-]
-why = """
-Each builder or reviewer run saga starts gets a one-time SAGA_RUN_TOKEN, and saga verify-run refuses a run saga did not start, so every agent run is one saga logged.
-Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
@@ -1247,17 +1236,6 @@ Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
-title = "Pins: one tamper-evidence pattern"
-paths = ["README.md"]
-claims = [
-  { op = "contains", value = "is SHA-256 over length-prefixed fields" },
-]
-why = """
-Every input that decides whether a step passes is pinned when the user approved it, every command compares, and a mismatch exits 2 and asks the user's Accept.
-Decided by Dustin on 2026-12-04.
-"""
-
-[[rule]]
 title = "Unfinished work drops only with the user's key"
 paths = ["README.md"]
 claims = [
@@ -1290,53 +1268,6 @@ why = """
 Accept on a complete saga and Drop on any saga move the run's state, history, saga file and chapters into a read-only kept folder, so ended work stays readable and restorable.
 Decided by Dustin on 2026-12-05.
 """
-
-[[rule]]
-title = "Trust as one domain: sign, pin, request"
-paths = ["README.md"]
-claims = [
-  { op = "contains", value = "crates/saga/src/trust/" },
-]
-why = """
-Everything that keeps passed work honest lives in one trust module of three parts, signing records, pinning what decided each pass, and asking the user through requests.
-Decided by Dustin on 2026-12-05.
-"""
-
-[[rule]]
-title = "Trust hardening"
-paths = ["README.md"]
-claims = [
-  { op = "contains", value = "a new run waits for the user's Begin" },
-]
-why = """
-After a security review of the trust domain: saga never pins on trust at first use, since a new run waits for the user's Begin, and every request is replaced when its binding changes.
-Its parts are pinned by the claims of the trust decisions around it, so it carries none of its own.
-Decided by Dustin on 2026-12-05.
-"""
-
-[[rule]]
-title = "A held pin covers its entry's prefix"
-paths = ["README.md"]
-claims = [
-  { op = "contains", value = "as they stood when it became active or was held" },
-]
-why = """
-A held or active step's pin hashes its entry's steps up to and including it, since those earlier steps passed while their entry has not, so no other record pins them.
-Decided by Dustin on 2026-12-05.
-"""
-
-[[rule]]
-title = "Pinned commands run project scripts only"
-paths = ["README.md"]
-claims = [
-  { op = "contains", value = "uses <construct>" },
-]
-why = """
-Every part of agent_review and issues runs a project script, which saga pins by its bytes, and saga refuses any other part, since an installed tool reads files its own way, which no pin sees.
-Decided by Dustin on 2026-12-10.
-"""
-
-# The window
 
 [[rule]]
 title = "A window that draws the CLI's output"
@@ -1449,7 +1380,7 @@ Decided by Dustin on 2026-12-04.
 title = "No tab for an unreadable saga"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "whose state cannot be read, such as a broken seal, is left out" },
+  { op = "contains", value = "whose state cannot be read is left out" },
 ]
 why = """
 A saga whose state saga cannot read gets no tab and is left out of saga list, so no one saga stops the rest, and its drop request still shows.

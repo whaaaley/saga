@@ -54,12 +54,7 @@ fn saga() -> Saga {
 }
 
 fn begun(saga: &Saga) -> State {
-  let waiting = State {
-    waiting: true,
-    run: 7,
-    config: crate::gates::review::config_fingerprint(),
-    ..State::default()
-  };
+  let waiting = State { waiting: true, run: 7, ..State::default() };
   Progression::new(saga, waiting).apply(Event::Begin).unwrap().state
 }
 
@@ -233,21 +228,6 @@ fn a_failing_fix_counts_a_failure_and_stays_on_its_fix() {
   assert_eq!(applied.failed, 1);
   assert_eq!(applied.state.fixing(), Some(0));
   assert_eq!(applied.state.failures(), 2);
-}
-
-#[test]
-fn a_hold_whose_step_changed_since_its_key_reads_stale() {
-  let saga = saga();
-  let applied = Progression::new(&saga, begun(&saga))
-    .apply(Event::Checked {
-      answer: Answer::Reject(String::from("boom")),
-      cap: 1,
-    })
-    .unwrap();
-  let held = applied.state.held[0].clone();
-  assert_eq!(crate::progression::machine::stale_hold(&saga, &held, 0), None);
-  let changed = crate::progression::types::Held { work: String::from("other"), ..held };
-  assert_eq!(crate::progression::machine::stale_hold(&saga, &changed, 0).as_deref(), Some("step 1 changed since its key was issued; run saga accept"));
 }
 
 fn held_at(id: &str) -> crate::progression::types::Held {

@@ -41,13 +41,6 @@ pub(crate) fn search_folders() -> Vec<PathBuf> {
   folders
 }
 
-pub(crate) fn script_file(text: &str) -> Option<PathBuf> {
-  let named = Path::new(text);
-  let global = global_dir().filter(|folder| named.is_absolute() && (named.starts_with(folder) || fs::canonicalize(folder).is_ok_and(|real| named.starts_with(real))));
-  let root = fs::canonicalize(global.unwrap_or_else(project)).ok()?;
-  fs::canonicalize(text).ok().filter(|resolved| resolved.starts_with(&root) && resolved.is_file())
-}
-
 pub(crate) fn inputs() -> Vec<PathBuf> {
   let mut files: Vec<PathBuf> = global_file().into_iter().collect();
   files.push(local_file());
@@ -87,29 +80,6 @@ struct Layer {
   window: Option<Table>,
 }
 
-fn commands_in(value: &serde_json::Value) -> Vec<String> {
-  match value.as_array() {
-    Some(items) => items.iter().flat_map(commands_in).collect(),
-    None => value.as_str().map(String::from).into_iter().collect(),
-  }
-}
-
-fn absolute_in(shown: &Path, saga: &Table, root: &Path) -> Result<(), Failure> {
-  let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-  let outside = |script: &String| !fs::canonicalize(script).unwrap_or_else(|_| PathBuf::from(script)).starts_with(&root);
-  let mut named: Vec<(String, String)> = Vec::new();
-  for key in [REVIEW, ISSUES] {
-    named.extend(saga.get(key).map(commands_in).unwrap_or_default().into_iter().map(|command| (String::from(key), command)));
-  }
-  for (name, value) in saga.get("agents").and_then(serde_json::Value::as_object).into_iter().flatten() {
-    named.extend(commands_in(value).into_iter().map(|command| (format!("agents.{}", name), command)));
-  }
-  match named.iter().find_map(|(key, command)| review::absolute_scripts(command).into_iter().find(outside).map(|script| (key, script))) {
-    Some((key, script)) => Err(refused(shown, format!("saga.{} uses {}, outside the folder of this file, which saga cannot read for the script it runs", key, script))),
-    None => Ok(()),
-  }
-}
-
 fn flatten_hooks(shown: &Path, saga: &mut Table) -> Result<(), Failure> {
   if let Some(key) = saga.keys().find(|key| key.contains('.')) {
     return Err(refused(shown, format!("saga.{} is not a saga setting", key)));
@@ -134,7 +104,6 @@ fn layer_of(shown: &Path, tables: &Table, folder: Option<&Path>) -> Result<Layer
   if let (Some(saga), Some(folder)) = (saga.as_mut(), folder) {
     rebase_commands(saga, folder);
   }
-  absolute_in(shown, saga.as_ref().unwrap_or(&Table::new()), &folder.map_or_else(project, Path::to_path_buf))?;
   Ok(Layer { saga, window: table("saga-window") })
 }
 

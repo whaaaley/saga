@@ -121,7 +121,6 @@ mod tests {
   fn waiting() -> State {
     State {
       run: 1,
-      config: crate::gates::review::config_fingerprint(),
       ..crate::progression::machine::fresh(true)
     }
   }

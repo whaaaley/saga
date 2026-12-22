@@ -14,22 +14,14 @@ pub(crate) struct State {
   pub(crate) run: u64,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) waiting: bool,
-  #[serde(default)]
-  pub(crate) config: String,
-  #[serde(default)]
-  pub(crate) reviewer: String,
   #[serde(default, skip_serializing_if = "String::is_empty")]
-  pub(crate) auto_accept: String,
-  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-  pub(crate) config_approval: bool,
+  pub(crate) hash: String,
   #[serde(flatten)]
   pub(crate) active: Option<Active>,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) attempts: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) checkpoint: Option<String>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) decided: Vec<String>,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) seq: usize,
   #[serde(default)]
@@ -73,10 +65,6 @@ impl State {
     self.active.as_ref().map(|active| active.inner)
   }
 
-  pub(crate) fn worked(&self) -> Option<String> {
-    self.active.as_ref().map(|active| active.worked.clone())
-  }
-
   pub(crate) fn failures(&self) -> usize {
     self.active.as_ref().map_or(0, |active| active.failures)
   }
@@ -117,7 +105,6 @@ pub(crate) struct Dropped {
 pub(crate) struct Active {
   pub(crate) entry: String,
   pub(crate) inner: usize,
-  pub(crate) worked: String,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) failures: usize,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
@@ -141,7 +128,7 @@ pub(crate) struct Active {
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(crate) struct Passed {
   pub(crate) id: String,
-  pub(crate) pins: Vec<String>,
+  pub(crate) steps: usize,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Default)]
@@ -151,8 +138,6 @@ pub(crate) struct Held {
   pub(crate) reason: String,
   #[serde(default)]
   pub(crate) key: String,
-  #[serde(default)]
-  pub(crate) work: String,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) failed: usize,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,15 +161,12 @@ pub(crate) struct Attempt {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) fixing: Option<usize>,
   pub(crate) work: String,
-  pub(crate) whole: String,
-  #[serde(default)]
-  pub(crate) config: String,
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub(crate) reviewer: String,
   pub(crate) started: u64,
   pub(crate) supervisor: Identity,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) runner: Option<Identity>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) token: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) consumed: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -200,8 +182,6 @@ pub(crate) struct Ballot {
   pub(crate) answer: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) runner: Option<Identity>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Copy)]

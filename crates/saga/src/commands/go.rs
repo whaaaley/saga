@@ -16,7 +16,7 @@ use crate::state::agents::Log;
 use crate::state::{history, owners, runners, store};
 use crate::trust::pin;
 use crate::trust::request;
-use crate::trust::sign::NO_STATE_FOLDER;
+use crate::trust::request::NO_STATE_FOLDER;
 use anyhow::Context;
 use saga_format::stream::EventLog;
 use std::fs;
@@ -59,7 +59,9 @@ pub(crate) fn go(chosen: Option<String>) -> Outcome {
 
 pub(crate) fn retry(chosen: Option<String>) -> Outcome {
   let name = shape::pick(chosen)?.ok_or_else(|| anyhow::Error::msg("no saga is in progress"))?;
-  let (saga, state) = store::load(&name)?;
+  let guard = store::lock()?;
+  let (saga, state) = store::load_unchanged(&name)?;
+  drop(guard);
   let ran = drive(&name, Some(state.at(&saga)))?;
   if ran.1 == Stop::Waiting {
     return Err(anyhow::anyhow!("{} waits for the user to begin it", name));
@@ -206,8 +208,7 @@ pub(crate) fn target_of(saga: &Saga, state: &State) -> Target {
     entry: state.entry().clone().unwrap_or_default(),
     inner: state.inner().unwrap_or_default(),
     fixing: state.fixing(),
-    work: state.worked().clone().unwrap_or_default(),
-    whole: pin::entry_whole(saga, &state.entry().clone().unwrap_or_default()),
+    work: pin::step_work(saga, &state.entry().unwrap_or_default(), state.inner().unwrap_or_default()).unwrap_or_default(),
   }
 }
 
@@ -230,9 +231,9 @@ fn report(name: &str, ran: &Ran) -> Outcome {
   let (passes, stop, saga, state) = ran;
   let form = session::Form::of(passes, stop);
   match (&form, stop) {
-    (session::Form::Refused, Stop::ConfigChanged(why)) => {
+    (session::Form::Refused, Stop::Changed) => {
       for line in message::render(&Message::Refused {
-        reason: format!("saga: {}", why),
+        reason: format!("saga: {}", pin::SAGA_CHANGED),
         guide: print::refusal_guide(),
       }) {
         eprintln!("{}", line);

@@ -4,9 +4,8 @@ use crate::gates::keys;
 use crate::output::{print, warn};
 use crate::progression::types::State;
 use crate::state::{history, store};
-use crate::trust::sign::Sealed;
+use crate::trust::pin;
 use crate::trust::stale::{self, Stale};
-use crate::trust::{pin, sign};
 use anyhow::Context;
 use serde::Deserialize;
 use std::fs;
@@ -89,8 +88,8 @@ pub(crate) fn decide_restore(name: &str, hash: &str, restore: bool) -> Pressed {
   }
   let kept = folder.join("state.toml");
   let bytes = fs::read(&kept).with_context(|| format!("cannot read {}", kept.display()))?;
-  let body = sign::unseal(Sealed::State, name, &bytes)?;
-  let state: State = toml::from_str(&body).with_context(|| format!("{} is not valid", kept.display()))?;
+  let body = std::str::from_utf8(&bytes).with_context(|| format!("{} is not valid", kept.display()))?;
+  let state: State = toml::from_str(body).with_context(|| format!("{} is not valid", kept.display()))?;
   store::write_state(name, &state)?;
   keys::retire_restore_key(name);
   if let Err(problem) = keys::repair_keys(name, store::read_state(name)?) {

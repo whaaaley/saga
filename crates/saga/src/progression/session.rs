@@ -70,7 +70,7 @@ pub(crate) enum Form {
 impl Form {
   pub(crate) fn of(passes: &[String], stop: &Stop) -> Form {
     match stop {
-      Stop::ConfigChanged(_) => Form::Refused,
+      Stop::Changed => Form::Refused,
       Stop::Complete => Form::Complete { named: !passes.is_empty() },
       stop if stop.agent() => Form::Stopped,
       _ => Form::Saga,
@@ -227,8 +227,8 @@ mod tests {
   }
 
   #[test]
-  fn a_config_change_is_refused_with_exit_2() {
-    let form = Form::of(&[], &Stop::ConfigChanged(String::from("changed")));
+  fn a_changed_saga_is_refused_with_exit_2() {
+    let form = Form::of(&[], &Stop::Changed);
 
     assert_eq!((form.code(), form), (2, Form::Refused));
   }

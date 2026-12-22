@@ -13,7 +13,7 @@ Copy chapters and sagas from the saga-library repository into the project or `~/
 `init` writes only the reviewer into `.saga/config.toml`, copying no chapter, saga or script
 
 Set `hooks.review` in the `[saga]` table of the global `~/.config/saga/config.toml`, or of the project's `.saga/config.toml`, to `sh scripts/review`, copying `scripts/review` from the saga-library repository to `~/.config/saga/scripts/review` for the global file or to the project's own `scripts/review` for `.saga/config.toml`, and copying it again whenever saga-library's changes, before `saga start`
-The script keeps one session per saga and prints the reviewer's messages, which saga streams into the window's sidebar, so a reviewer command that prints nothing leaves the sidebar empty, and with `config_approval` on a later change to the config stops `saga go` and `saga issues` until the user accepts it
+The script keeps one session per saga and prints the reviewer's messages, which saga streams into the window's sidebar, so a reviewer command that prints nothing leaves the sidebar empty
 
 Add work as one labelled chapter naming it, then the library chapter carrying its method, as `saga add --after 4 '{ label = "Search", goal = "Write search into README.md as the contract", check = { kind = "command", run = "test README.md -nt \"$SAGA_STATE\"" } }'`, its review with `saga add --after 5 '{ goal = "Review the search contract with one reviewer, back and forth, until it comes back clean", check = { kind = "agent" } }'`, then `saga add --after 6 '{ saga = "tdd" }'`
 A library chapter's goals are generic, so a bare list of to-dos names the work but drops the failing tests and reviewer loops the include brings
@@ -67,7 +67,7 @@ Run a project as one long-lived backbone saga grown with `saga add` as work come
 One backbone keeps every piece of work in one ordered, checked history, where a saga started per task scatters it across runs nobody sees together
 
 Refine a reusable chapter between runs, never while a running saga has already passed it
-Passed work is fingerprinted, so editing a chapter a run passed refuses that saga until the user accepts the change
+saga keeps one hash of what a run holds, so any edit to a step, in the saga file or a chapter it includes, refuses that saga until the user accepts the change
 
 Add each new piece of work the user asks for while a saga runs to that saga with `saga add` after its last entry, or before a closing release chapter, or where the user names, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to one chapter's own work stays in that chapter, in its fix loop while it is active
 Work done outside a step passes no check and no review, so the saga reads complete over changes nobody verified
@@ -75,7 +75,7 @@ Work done outside a step passes no check and no review, so the saga reads comple
 Change a running saga's file only through `saga add`, `saga move` and `saga label`, never by hand
 A hand edit that removes or moves an active, passed or held entry leaves the state naming work the file lacks, so every command refuses the saga and its tab leaves the window
 
-Run `saga lint <saga>` after any hand edit of a started saga's file, before any other command, putting back each `error:` line it names or stopping for the user's Accept on a changed step
+Run `saga lint <saga>` after any hand edit of a started saga's file, before any other command, putting back each `error:` line it names or stopping for the user's Accept on the changed saga
 Lint names every break at once with the refusal every command would give, where the next command stops at the first and the window shows only that refusal
 
 Stop and tell the user when `add` or `move` refuses a change at the active entry, asking for a chapter drop with `saga drop --chapter <n> --reason <text> <name>` where the active chapter should go, which the user settles with the window's Drop or Keep
@@ -85,9 +85,9 @@ Leave docs, tests and code uncommitted through a piece of work's chapters, commi
 One commit per feature or fix reads and reverts as a unit, where a docs, test or feat commit alone records a step nobody can use apart from the others
 
 Leave a step's check, its saga file and any saga it includes unchanged to make it pass
-Passed work is fingerprinted, so an edit refuses the whole saga, and a loosened check passes work nobody did
+An edit refuses the whole saga, and a loosened check passes work nobody did
 
-Tell the user which edit to passed work needs their Accept, and leave the change to the Accept the window shows
+Tell the user which edit needs their Accept, and leave the change to the Accept the window shows
 Only the user's press records the change, since accepting your own edit to passed work undoes the check that it was done
 
 Stop once `saga status` exits 3, telling the user which held steps wait on them

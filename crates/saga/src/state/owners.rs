@@ -51,7 +51,7 @@ pub(crate) fn unclaimed<T>(ran: anyhow::Result<T>) -> anyhow::Result<Option<T>> 
 }
 
 pub(crate) fn set(name: &str, session: &str) -> anyhow::Result<()> {
-  let path = path(name).ok_or_else(|| anyhow::Error::msg(crate::trust::sign::NO_STATE_FOLDER))?;
+  let path = path(name).ok_or_else(|| anyhow::Error::msg(crate::trust::request::NO_STATE_FOLDER))?;
   let folder = path.parent().unwrap_or(&path);
   fs::create_dir_all(folder).map_err(|error| anyhow::anyhow!("cannot create {}: {}", folder.display(), error))?;
   let partial = path.with_extension(format!("{}.partial", std::process::id()));

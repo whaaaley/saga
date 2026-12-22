@@ -16,7 +16,7 @@ pub(crate) struct Facts {
   pub(crate) open: usize,
   pub(crate) fixing: bool,
   pub(crate) failed: Option<String>,
-  pub(crate) config_changed: Option<String>,
+  pub(crate) changed: bool,
   pub(crate) kind: Option<Kind>,
 }
 
@@ -34,7 +34,7 @@ pub(crate) enum Stop {
   Escalated(String),
   Held,
   User,
-  ConfigChanged(String),
+  Changed,
   Waiting,
   Complete,
 }
@@ -73,7 +73,7 @@ pub(crate) fn facts(saga: &crate::format::saga::Saga, state: &crate::progression
     open: state.findings().iter().filter(|finding| !finding.closed()).count(),
     fixing: state.fixing().is_some(),
     failed: state.failed().cloned(),
-    config_changed: crate::gates::review::refuse_changed_config(state).err().map(|problem| format!("{:#}", problem)),
+    changed: crate::trust::pin::saga_changed(saga, state),
     kind,
   }
 }
@@ -81,6 +81,9 @@ pub(crate) fn facts(saga: &crate::format::saga::Saga, state: &crate::progression
 pub(crate) fn decide(facts: Facts) -> Decision {
   if facts.waiting {
     return Decision::Stop(Stop::Waiting);
+  }
+  if facts.changed && !facts.running {
+    return Decision::Stop(Stop::Changed);
   }
   if facts.complete {
     return Decision::Stop(match facts.held {
@@ -99,9 +102,6 @@ pub(crate) fn decide(facts: Facts) -> Decision {
   }
   if !facts.fixing && kind == Kind::Review {
     return Decision::Ready(Ready::Review);
-  }
-  if let Some(why) = facts.config_changed {
-    return Decision::Stop(Stop::ConfigChanged(why));
   }
   if !facts.fixing && kind == Kind::User {
     return Decision::Ready(Ready::Hold);
@@ -216,39 +216,31 @@ mod tests {
   fn each_stop_wins_in_the_order_the_readme_states() {
     let all = Facts {
       waiting: true,
+      changed: true,
       complete: true,
-      running: true,
       open: 2,
-      config_changed: Some(String::from("changed")),
       ..at(Kind::Command)
     };
-    assert_eq!(decide(all.clone()), Decision::Stop(Stop::Waiting));
-    assert_eq!(decide(Facts { waiting: false, ..all.clone() }), Decision::Stop(Stop::Complete));
-    assert_eq!(
-      decide(Facts {
-        waiting: false,
-        complete: false,
-        ..all.clone()
-      }),
-      Decision::InFlight
-    );
-    assert_eq!(
-      decide(Facts {
-        waiting: false,
-        complete: false,
-        running: false,
-        ..all.clone()
-      }),
-      Decision::Stop(Stop::Rejected)
-    );
-    let settled = Facts {
-      waiting: false,
-      complete: false,
-      running: false,
-      open: 0,
-      ..all
+    let begun = Facts { waiting: false, ..all.clone() };
+    let accepted = Facts { changed: false, ..begun.clone() };
+    let working = Facts { complete: false, ..accepted.clone() };
+
+    assert_eq!(decide(all), Decision::Stop(Stop::Waiting));
+    assert_eq!(decide(begun), Decision::Stop(Stop::Changed));
+    assert_eq!(decide(accepted), Decision::Stop(Stop::Complete));
+    assert_eq!(decide(Facts { running: true, ..working.clone() }), Decision::InFlight);
+    assert_eq!(decide(working), Decision::Stop(Stop::Rejected));
+  }
+
+  #[test]
+  fn a_changed_saga_waits_for_its_running_check_before_it_refuses() {
+    let running = Facts {
+      changed: true,
+      running: true,
+      ..at(Kind::Command)
     };
-    assert_eq!(decide(settled), Decision::Stop(Stop::ConfigChanged(String::from("changed"))));
+
+    assert_eq!(decide(running), Decision::InFlight);
   }
 
   #[test]
@@ -263,17 +255,6 @@ mod tests {
     assert_eq!(held("by user", 0), Decision::Stop(Stop::User));
     assert_eq!(held("exit 1", 3), Decision::Stop(Stop::Held));
     assert_eq!(held("ask the user", 0), Decision::Stop(Stop::Escalated(String::from("ask the user"))));
-  }
-
-  #[test]
-  fn a_review_starts_before_the_config_refusal_which_the_review_makes_itself() {
-    assert_eq!(
-      decide(Facts {
-        config_changed: Some(String::new()),
-        ..at(Kind::Review)
-      }),
-      Decision::Ready(Ready::Review)
-    );
   }
 
   #[test]

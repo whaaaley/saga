@@ -41,34 +41,8 @@ pub(crate) fn band<'a>(current: Option<&'a Current>, total: usize, mark: Option<
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
-pub(crate) struct ConfigChange {
-  pub(crate) key: String,
-  pub(crate) was: String,
-  pub(crate) now: String,
-}
-
-fn config_changes(stdout: &str) -> Vec<ConfigChange> {
-  let mut changes: Vec<ConfigChange> = Vec::new();
-  for line in stdout.lines() {
-    if let Some(key) = line.strip_prefix("changed config: ") {
-      changes.push(ConfigChange {
-        key: String::from(key),
-        was: String::new(),
-        now: String::new(),
-      });
-    } else if let (Some(change), Some(was)) = (changes.last_mut(), line.strip_prefix("was: ")) {
-      change.was = String::from(was);
-    } else if let (Some(change), Some(now)) = (changes.last_mut(), line.strip_prefix("now: ")) {
-      change.now = String::from(now);
-    }
-  }
-  changes
-}
-
-#[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) enum Waiting {
-  Changed(Vec<String>),
-  ChangedConfig(Vec<ConfigChange>),
+  Changed,
   Drop(String),
   DropChapter { numbers: Vec<usize>, reason: String },
   Held { number: usize, goal: String },
@@ -110,7 +84,6 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
   match preview {
     Run::Exited { code: 1, stdout, .. } => {
       let asked = |prefix: &str| stdout.lines().find_map(|line| line.strip_prefix(prefix));
-      let changed_steps = stdout.lines().any(|line| line.starts_with("changed ") && !line.starts_with("changed config"));
       let waiting = if let Some(asked) = asked("chapter drop requested: ") {
         let (number, reason) = asked.split_once(": ")?;
         Waiting::DropChapter {
@@ -119,11 +92,8 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, preview: &Run, key: &d
         }
       } else if let Some(reason) = asked("drop requested: ") {
         Waiting::Drop(String::from(reason))
-      } else if !changed_steps && asked("changed config: ").is_some() {
-        Waiting::ChangedConfig(config_changes(stdout))
       } else {
-        let changed = stdout.lines().filter_map(|line| line.strip_prefix("changed "));
-        Waiting::Changed(changed.map(|line| line.split_once(". ").map_or(line, |(_, goal)| goal).to_string()).collect())
+        Waiting::Changed
       };
       let (accept, reject) = decide(request?, "accept", "reject");
       return Some(SignOff { waiting, accept, reject });
@@ -328,14 +298,15 @@ pub(crate) fn refused_drop(requests: &[Filed], name: &str) -> Option<SignOff> {
 pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
   match waiting {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
-    Waiting::Changed(changed) => Some(format!("{} changed outside saga: Accept takes the change", changed.join(", "))),
-    Waiting::ChangedConfig(_) => Some(String::from("the saga config changed outside saga: Accept takes the change")),
+    Waiting::Changed => Some(String::from("the saga changed: Accept takes the change")),
     _ => None,
   }
 }
 
+pub(crate) const CHANGED_SAGA: &str = "changed saga";
+
 pub(crate) fn shown(view: &View, preview: &Run, waiting: bool) -> bool {
-  let changed = matches!(preview, Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line.starts_with("changed ")));
+  let changed = matches!(preview, Run::Exited { code: 1, stdout, .. } if stdout.lines().any(|line| line == CHANGED_SAGA));
   changed || waiting || !matches!(view, View::Refused(_))
 }
 
@@ -363,11 +334,9 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) ->
 
 pub(crate) fn waiting_lines(waiting: &Waiting, saga: &str) -> Vec<String> {
   match waiting {
-    Waiting::Changed(goals) => goals.clone(),
-    Waiting::ChangedConfig(changes) => changes.iter().flat_map(|change| [format!("{} was: {}", change.key, change.was), format!("{} now: {}", change.key, change.now)]).collect(),
     Waiting::Drop(reason) | Waiting::DropChapter { reason, .. } => vec![reason.clone()],
     Waiting::Held { goal, .. } | Waiting::Failed { goal, .. } => vec![goal.clone()],
-    Waiting::Complete | Waiting::Begin => vec![String::from(saga)],
+    Waiting::Changed | Waiting::Complete | Waiting::Begin => vec![String::from(saga)],
   }
 }
 
@@ -383,8 +352,7 @@ pub(crate) fn dialog_lines(sign_off: &SignOff, saga: &str, view: Option<&View>) 
 
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
-    Waiting::Changed(_) => String::from("CHANGED STEPS"),
-    Waiting::ChangedConfig(_) => String::from("CHANGED CONFIG"),
+    Waiting::Changed => String::from("CHANGED SAGA"),
     Waiting::Drop(_) => String::from("DROP SAGA"),
     Waiting::DropChapter { numbers, .. } => format!("DROP {}", chapters_named(numbers).to_uppercase()),
     Waiting::Held { number, .. } => format!("HELD STEP {}", number),
@@ -428,12 +396,6 @@ pub(crate) fn first_ask(asked: &mut std::collections::HashSet<Vec<String>>, acce
   asked.insert(accept.to_vec())
 }
 
-fn config_only(preview: &Run) -> bool {
-  let Run::Exited { code: 1, stdout, .. } = preview else { return false };
-  let changed: Vec<&str> = stdout.lines().filter(|line| line.starts_with("changed ")).collect();
-  !changed.is_empty() && changed.iter().all(|line| line.starts_with("changed config"))
-}
-
 pub(crate) fn request_kinds(preview: &Run, view: &View) -> &'static [&'static str] {
   let Run::Exited { stdout, .. } = preview else { return &[] };
   if stdout.lines().any(|line| line.starts_with("chapter drop requested: ")) {
@@ -445,10 +407,7 @@ pub(crate) fn request_kinds(preview: &Run, view: &View) -> &'static [&'static st
   if matches!(view, View::Saga { current: Some(current), .. } if current.waiting) {
     return &["begin"];
   }
-  match config_only(preview) {
-    true => &["accept", crate::socket::SHARED_ACCEPT],
-    false => &["accept"],
-  }
+  &["accept"]
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -472,7 +431,7 @@ pub(crate) fn dialog_opens(found: bool, busy: bool) -> bool {
 
 pub(crate) fn keyboard_target(sign_offs: &SignOffs) -> Option<DialogTarget> {
   let header = sign_offs.target.as_ref();
-  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed(_) | Waiting::ChangedConfig(_) | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
+  if header.is_some_and(|sign_off| matches!(sign_off.waiting, Waiting::Changed | Waiting::Drop(_) | Waiting::DropChapter { .. })) {
     return Some(DialogTarget::Header);
   }
   if let Some((number, _)) = sign_offs.rows.first() {
@@ -539,27 +498,24 @@ pub(crate) fn request_waits(others: &[(PathBuf, Vec<Filed>)], tabs: &crate::tabs
 type Place<'a> = (Option<&'a SagaTab>, u64, Option<&'a DialogTarget>, &'a str);
 
 pub(crate) fn header_waited(tab: &SagaTab, run: u64, sign_off: &SignOff) -> Waited {
-  let shared = matches!(sign_off.waiting, Waiting::ChangedConfig(_)).then(|| crate::socket::pressed(&sign_off.accept).map(|(id, _)| id.to_string())).flatten();
   Waited {
     tab: Some(tab.clone()),
     run,
     target: DialogTarget::Header,
     waiting: Some(sign_off.waiting.clone()),
-    request: shared.unwrap_or_default(),
+    request: String::new(),
   }
 }
 
 fn place(waited: &Waited) -> Place<'_> {
   match &waited.target {
     DialogTarget::Request { .. } => (waited.tab.as_ref(), waited.run, None, &waited.request),
-    DialogTarget::Header if !waited.request.is_empty() => (None, 0, Some(&waited.target), &waited.request),
     target => (waited.tab.as_ref(), waited.run, Some(target), ""),
   }
 }
 
 fn identity(waited: &Waited) -> (Place<'_>, Option<&Waiting>) {
-  let shared = matches!(waited.target, DialogTarget::Header) && !waited.request.is_empty();
-  (place(waited), waited.waiting.as_ref().filter(|_| !shared))
+  (place(waited), waited.waiting.as_ref())
 }
 
 pub(crate) fn header_own(waiting: &Waiting) -> bool {
@@ -661,7 +617,7 @@ mod tests {
   #[test]
   fn ctrl_enter_takes_changed_work_before_any_held_row() {
     let changed = SignOffs {
-      target: Some(pair(Waiting::Changed(vec![String::from("Plan")]))),
+      target: Some(pair(Waiting::Changed)),
       rows: vec![(4, pair(Waiting::Held { number: 4, goal: String::from("g") }))],
       agent: None,
       agent_step: None,
@@ -925,23 +881,16 @@ mod tests {
 
   #[test]
   fn changed_work_names_what_its_header_accept_takes() {
-    let line = header_line(&Waiting::Changed(vec![String::from("config")]));
+    let line = header_line(&Waiting::Changed);
 
-    assert_eq!(line, Some(String::from("config changed outside saga: Accept takes the change")));
-  }
-
-  #[test]
-  fn a_changed_config_names_the_saga_config_in_its_header() {
-    let line = header_line(&Waiting::ChangedConfig(Vec::new()));
-
-    assert_eq!(line, Some(String::from("the saga config changed outside saga: Accept takes the change")));
+    assert_eq!(line, Some(String::from("the saga changed: Accept takes the change")));
   }
 
   #[test]
   fn a_refused_saga_with_changes_to_accept_is_shown() {
-    let refused = View::Refused(String::from("the saga config changed since saga start"));
+    let refused = View::Refused(String::from("the saga changed: the user accepts it in the window"));
 
-    assert!(shown(&refused, &fixtures::exited(1, "changed config\n"), false));
+    assert!(shown(&refused, &fixtures::exited(1, "changed saga\n"), false));
   }
 
   #[test]
@@ -1237,46 +1186,6 @@ mod tests {
   }
 
   #[test]
-  fn a_changed_reviewer_beside_changed_steps_lists_both() {
-    let shown = fixtures::holding("Saga 2 user_review\n");
-    let preview = "changed 1. Plan\nchanged config: saga.agent_review\nwas: a\nnow: b\n";
-
-    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
-
-    let expected = Waiting::Changed(vec![String::from("Plan"), String::from("config: saga.agent_review")]);
-    assert_eq!(found.map(|sign_off| sign_off.waiting), Some(expected));
-  }
-
-  #[test]
-  fn a_changed_reviewer_shows_its_old_and_new_command() {
-    let shown = fixtures::holding("Saga 2 user_review\n");
-    let preview = "changed config: saga.agent_review\nwas: codex exec resume 4f1c -\nnow: scripts/review\n";
-
-    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
-
-    let expected = Waiting::ChangedConfig(vec![ConfigChange {
-      key: String::from("saga.agent_review"),
-      was: String::from("codex exec resume 4f1c -"),
-      now: String::from("scripts/review"),
-    }]);
-    assert_eq!(found.map(|sign_off| sign_off.waiting), Some(expected));
-  }
-
-  #[test]
-  fn a_changed_config_names_each_changed_key_with_its_values() {
-    let shown = fixtures::holding("Saga 2 user_review\n");
-    let preview = "changed config: saga-window.auto_accept\nwas: none\nnow: saga:accept always\nchanged config: saga.agent_review\nwas: sh a\nnow: sh b\n";
-
-    let found = sign_off("plan", 7, &shown, &fixtures::exited(1, preview), &fixtures::key, Some("k"));
-
-    let keys: Vec<String> = match found.map(|sign_off| sign_off.waiting) {
-      Some(Waiting::ChangedConfig(changes)) => changes.into_iter().map(|change| format!("{} {} {}", change.key, change.was, change.now)).collect(),
-      _ => Vec::new(),
-    };
-    assert_eq!(keys, vec!["saga-window.auto_accept none saga:accept always", "saga.agent_review sh a sh b"]);
-  }
-
-  #[test]
   fn a_drop_request_drops_with_its_key_and_reason_or_keeps_the_saga() {
     let shown = fixtures::holding("Saga 2 user_review\n");
 
@@ -1420,10 +1329,10 @@ mod tests {
   }
 
   #[test]
-  fn a_changed_config_beside_a_stale_drop_request_presses_the_accept_request() {
-    let preview = fixtures::exited(1, "changed config: saga-window.auto_accept\nwas: none\nnow: saga:accept always\n");
+  fn a_changed_saga_beside_a_stale_drop_request_presses_the_accept_request() {
+    let preview = fixtures::exited(1, "changed saga\n");
 
-    assert_eq!(request_kinds(&preview, &fixtures::holding("Saga 2 user_review\n")), &["accept", crate::socket::SHARED_ACCEPT]);
+    assert_eq!(request_kinds(&preview, &fixtures::holding("Saga 2 user_review\n")), &["accept"]);
   }
 
   #[test]
@@ -1480,23 +1389,12 @@ mod tests {
 
   #[test]
   fn a_dialog_s_lines_name_what_each_sign_off_waits_on() {
-    let change = ConfigChange {
-      key: String::from("hooks.review"),
-      was: String::from("sh old"),
-      now: String::from("sh new"),
-    };
     let held = Waiting::Held { number: 2, goal: String::from("Show it") };
-    let waits = [
-      Waiting::Changed(vec![String::from("Build it")]),
-      Waiting::ChangedConfig(vec![change]),
-      Waiting::Drop(String::from("replaced")),
-      held,
-      Waiting::Begin,
-    ];
+    let waits = [Waiting::Changed, Waiting::Drop(String::from("replaced")), held, Waiting::Begin];
 
     let lines = waits.map(|waiting| waiting_lines(&waiting, "plan").join("; "));
 
-    assert_eq!(lines, ["Build it", "hooks.review was: sh old; hooks.review now: sh new", "replaced", "Show it", "plan"]);
+    assert_eq!(lines, ["plan", "replaced", "Show it", "plan"]);
   }
 
   #[test]
@@ -1556,9 +1454,7 @@ mod tests {
   #[test]
   fn the_sign_off_dialog_names_what_waits() {
     assert_eq!(sign_off_title(&Waiting::Held { number: 17, goal: String::from("Push") }), "HELD STEP 17");
-    assert_eq!(sign_off_title(&Waiting::Changed(vec![String::from("Push")])), "CHANGED STEPS");
-    let config = Waiting::ChangedConfig(Vec::new());
-    assert_eq!(sign_off_title(&config), "CHANGED CONFIG");
+    assert_eq!(sign_off_title(&Waiting::Changed), "CHANGED SAGA");
     assert_eq!(sign_off_title(&Waiting::Complete), "COMPLETE");
   }
 
@@ -1875,24 +1771,14 @@ mod tests {
       tool: String::from("saga"),
       kind: String::from("accept"),
       title: format!("{}: accept changes", saga),
-      detail: String::from("work already done changed outside saga; covers work"),
+      detail: String::from("work already done changed outside saga"),
       saga: String::from(saga),
     }
   }
 
   #[test]
-  fn a_saga_moved_by_a_shared_config_change_presses_the_request_another_saga_filed() {
-    let preview = fixtures::exited(1, "changed config: saga.agent_review\nwas: a\nnow: b\n");
-    let requests = [accept_filed("r-1", "alpha")];
-
-    let shared = crate::socket::saga_request(&requests, "work", request_kinds(&preview, &View::NoSaga));
-
-    assert_eq!(shared, Some(String::from("r-1")));
-  }
-
-  #[test]
   fn a_saga_whose_own_steps_changed_presses_only_its_own_request() {
-    let preview = fixtures::exited(1, "changed 1. Plan\n");
+    let preview = fixtures::exited(1, "changed saga\n");
     let requests = [accept_filed("r-1", "alpha")];
 
     assert_eq!(crate::socket::saga_request(&requests, "work", request_kinds(&preview, &View::NoSaga)), None);
@@ -1903,6 +1789,18 @@ mod tests {
   }
 
   #[test]
+  fn a_header_sign_off_waits_as_its_tabs_header() {
+    let tab = SagaTab {
+      project: PathBuf::from("/p"),
+      saga: String::from("work"),
+    };
+
+    let waited = header_waited(&tab, 3, &fixtures::accepting_changes());
+
+    assert_eq!((waited.tab, waited.run, waited.target, waited.waiting), (Some(tab), 3, DialogTarget::Header, Some(Waiting::Changed)));
+  }
+
+  #[test]
   fn one_request_shown_on_several_tabs_asks_once() {
     let mut asked = std::collections::HashSet::new();
     let press = [String::from("decide"), String::from("r-1"), String::from("accept")];
@@ -1910,40 +1808,5 @@ mod tests {
     let asks = [first_ask(&mut asked, &press), first_ask(&mut asked, &press)];
 
     assert_eq!(asks, [true, false]);
-  }
-
-  #[test]
-  fn a_shared_config_accept_beside_an_unrelated_accept_presses_only_the_one_covering_the_saga() {
-    let preview = fixtures::exited(1, "changed config: saga.agent_review\nwas: a\nnow: b\n");
-    let mut unrelated = accept_filed("r-0", "aaa");
-    unrelated.detail = String::from("work already done changed outside saga");
-    let requests = [unrelated, accept_filed("r-1", "alpha")];
-
-    assert_eq!(crate::socket::saga_request(&requests, "work", request_kinds(&preview, &View::NoSaga)), Some(String::from("r-1")));
-    assert_eq!(crate::socket::saga_request(&requests, "other", request_kinds(&preview, &View::NoSaga)), None);
-  }
-
-  #[test]
-  fn a_shared_config_dialog_dismissed_on_one_tab_stays_closed_when_another_tab_comes_first() {
-    let sign_off = SignOff {
-      waiting: Waiting::ChangedConfig(Vec::new()),
-      accept: vec![String::from("decide"), String::from("r-1"), String::from("accept")],
-      reject: Some(vec![String::from("decide"), String::from("r-1"), String::from("reject")]),
-    };
-    let tab = |saga: &str| SagaTab {
-      project: PathBuf::from("/p"),
-      saga: String::from(saga),
-    };
-    let (mut seen, first) = newly_waiting(Some(&HashSet::new()), &[header_waited(&tab("alpha"), 1, &sign_off)]);
-    seen.extend(first.clone());
-
-    let other = SignOff {
-      waiting: Waiting::ChangedConfig(config_changes("changed config: saga.agent_review\nwas: older\nnow: b\n")),
-      ..sign_off.clone()
-    };
-    let (_, again) = newly_waiting(Some(&seen), &[header_waited(&tab("work"), 2, &other), header_waited(&tab("alpha"), 1, &sign_off)]);
-
-    assert!(first.is_some());
-    assert_eq!(again, None);
   }
 }

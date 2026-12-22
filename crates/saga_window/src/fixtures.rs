@@ -151,11 +151,11 @@ pub(crate) fn held_only(marks: &str) -> View {
   parse::view(exited(3, HELD_ONLY_STATUS), exited(0, HELD_CURRENT), exited(3, marks))
 }
 
-pub(crate) const CHANGED_PREVIEW: &str = "changed 2. Show it\nchanged 4. Demo it\n\nhint: accept is the user's command\n";
+pub(crate) const CHANGED_PREVIEW: &str = "changed saga\n\nhint: accept is the user's command\n";
 
 pub(crate) fn accepting_changes() -> SignOff {
   SignOff {
-    waiting: Waiting::Changed(vec![String::from("Show it"), String::from("Demo it")]),
+    waiting: Waiting::Changed,
     accept: args(&["decide", "k", "accept"]),
     reject: Some(args(&["decide", "k", "reject"])),
   }

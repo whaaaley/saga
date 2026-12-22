@@ -118,17 +118,8 @@ pub(crate) enum Said {
   },
   NothingToAccept,
   Broken(String),
-  Entry {
-    word: String,
-    number: usize,
-    goal: String,
-  },
-  AcceptedConfig,
-  ChangedConfig {
-    key: String,
-    was: String,
-    now: String,
-  },
+  ChangedSaga,
+  AcceptedSaga,
 }
 
 fn acknowledged(said: &Said) -> Vec<String> {
@@ -160,9 +151,8 @@ fn acknowledged(said: &Said) -> Vec<String> {
     }
     Said::NothingToAccept => vec![String::from("nothing to accept")],
     Said::Broken(saga) => vec![format!("broken {}: drop and start again", saga)],
-    Said::Entry { word, number, goal } => vec![format!("{} {}. {}", word, number, goal)],
-    Said::AcceptedConfig => vec![String::from("accepted config")],
-    Said::ChangedConfig { key, was, now } => vec![format!("changed config: {}", key), format!("was: {}", was), format!("now: {}", now)],
+    Said::ChangedSaga => vec![String::from("changed saga")],
+    Said::AcceptedSaga => vec![String::from("accepted the saga")],
   }
 }
 
@@ -656,23 +646,8 @@ mod tests {
       ),
       (Said::NothingToAccept, vec!["nothing to accept"]),
       (Said::Broken(String::from("work")), vec!["broken work: drop and start again"]),
-      (
-        Said::Entry {
-          word: String::from("accepted"),
-          number: 7,
-          goal: String::from("Write it"),
-        },
-        vec!["accepted 7. Write it"],
-      ),
-      (Said::AcceptedConfig, vec!["accepted config"]),
-      (
-        Said::ChangedConfig {
-          key: String::from("saga.hooks.review"),
-          was: String::from("sh a"),
-          now: String::from("sh b"),
-        },
-        vec!["changed config: saga.hooks.review", "was: sh a", "now: sh b"],
-      ),
+      (Said::ChangedSaga, vec!["changed saga"]),
+      (Said::AcceptedSaga, vec!["accepted the saga"]),
     ];
     for (said, expected) in cases {
       assert_eq!(render(&Message::Said(said)), lines(&expected));

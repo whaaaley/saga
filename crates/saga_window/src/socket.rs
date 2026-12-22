@@ -174,11 +174,7 @@ pub(crate) fn requests_under(home: &Path, project: &Path) -> Vec<Filed> {
 
 fn requests_in(folder: &Path, tool: &str) -> Vec<Filed> {
   let Ok(files) = fs::read_dir(folder) else { return Vec::new() };
-  let mut paths: Vec<PathBuf> = files
-    .flatten()
-    .map(|file| file.path())
-    .filter(|path| path.extension().is_some_and(|extension| extension == "toml") && path.with_extension("key").exists())
-    .collect();
+  let mut paths: Vec<PathBuf> = files.flatten().map(|file| file.path()).filter(|path| path.extension().is_some_and(|extension| extension == "toml")).collect();
   paths.sort();
   let mut found = Vec::new();
   for path in paths {
@@ -200,21 +196,8 @@ fn requests_in(folder: &Path, tool: &str) -> Vec<Filed> {
   found
 }
 
-pub(crate) const SHARED_ACCEPT: &str = "accept of another saga";
-
-fn covers(detail: &str, name: &str) -> bool {
-  detail.split_once("; covers ").is_some_and(|(_, peers)| peers.split(", ").any(|peer| peer == name))
-}
-
 pub(crate) fn saga_request(requests: &[Filed], name: &str, kinds: &[&str]) -> Option<String> {
-  let fits = |filed: &&Filed, kind: &str| {
-    filed.tool == "saga"
-      && if kind == SHARED_ACCEPT {
-        filed.kind == "accept" && covers(&filed.detail, name)
-      } else {
-        filed.saga == name && filed.kind == kind
-      }
-  };
+  let fits = |filed: &&Filed, kind: &str| filed.tool == "saga" && filed.saga == name && filed.kind == kind;
   kinds.iter().find_map(|kind| requests.iter().find(|filed| fits(filed, kind)).map(|filed| filed.id.clone()))
 }
 
@@ -389,8 +372,11 @@ pub(crate) fn with_key(project: &Path, tool: &str, command: Vec<String>) -> Opti
 
 pub(crate) fn with_key_under(home: &Path, project: &Path, tool: &str, command: Vec<String>) -> Option<Vec<String>> {
   let ["decide", id, ..] = command.iter().map(String::as_str).collect::<Vec<_>>()[..] else { return Some(command) };
+  if tool == "saga" {
+    return Some(command);
+  }
   let folder = request_folder(home, project, tool);
-  let key = fs::read_to_string(folder.join(format!("{}.key", id))).ok()?;
+  let Ok(key) = fs::read_to_string(folder.join(format!("{}.key", id))) else { return Some(command) };
   let mut keyed = command.clone();
   keyed.extend([String::from("--key"), key.trim().to_string()]);
   Some(keyed)
@@ -859,6 +845,20 @@ mod tests {
     let pressed: Vec<String> = seen_only(&now, &shown).iter().map(|filed| filed.id.clone()).collect();
 
     assert_eq!(pressed, vec!["a2", "a1"]);
+  }
+
+  #[test]
+  fn a_saga_press_carries_no_key_even_beside_a_key_file() {
+    let home = fixtures::socket_folder("saga-no-key");
+    let folder = home.join("saga/unlock/work/demo/saga");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("ab12.key"), "00\n").unwrap();
+    let command = ["decide", "ab12", "accept"].map(String::from).to_vec();
+
+    let press = with_key_under(&home, Path::new("/work/demo"), "saga", command.clone());
+    let _ = std::fs::remove_dir_all(&home);
+
+    assert_eq!(press, Some(command));
   }
 
   #[test]

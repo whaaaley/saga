@@ -1,6 +1,5 @@
 use crate::format::saga::{Entry, Saga};
 use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Held, Identity, Kept, KeptFix, Lifecycle, Passed, Rounds, State};
-use crate::trust::pin;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
   let lines: Vec<String> = reason.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect();
@@ -100,7 +99,6 @@ pub(crate) fn with_phase(mut state: State, hash: &str, gate: Gate, runner: Optio
   let found = state.active.as_mut().and_then(|active| active.running.as_mut()).filter(|attempt| attempt.hash == hash)?;
   found.gate = gate;
   found.runner = runner;
-  found.token = None;
   Some(state)
 }
 
@@ -169,8 +167,8 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
   for (position, passed) in stored.passed.iter().enumerate() {
     match passed_break(saga, &stored, passed) {
       Passing::Kept => continue,
-      Passing::Changed(_) if deciding.is_some_and(|id| id != passed.id) => continue,
-      Passing::Changed(problem) => return Err(anyhow::Error::msg(problem)),
+      Passing::Gone(_) if deciding.is_some_and(|id| id != passed.id) => continue,
+      Passing::Gone(problem) => return Err(anyhow::Error::msg(problem)),
       Passing::Appended(entry) => return reopen(saga, &stored, position, entry, deciding),
     }
   }
@@ -207,7 +205,7 @@ pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
   for (position, passed) in stored.passed.iter().enumerate() {
     match passed_break(saga, stored, passed) {
       Passing::Kept => {}
-      Passing::Changed(problem) => found.push(problem),
+      Passing::Gone(problem) => found.push(problem),
       Passing::Appended(entry) => found.extend(reopen(saga, stored, position, entry, None).err().map(|error| format!("{:#}", error))),
     }
   }
@@ -219,7 +217,7 @@ pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
 
 enum Passing {
   Kept,
-  Changed(String),
+  Gone(String),
   Appended(usize),
 }
 
@@ -239,19 +237,9 @@ fn held_break(saga: &Saga, stored: &State, held: &Held) -> Option<String> {
 
 fn passed_break(saga: &Saga, stored: &State, passed: &Passed) -> Passing {
   let Some(entry) = saga.entries.iter().position(|found| found.id == passed.id) else {
-    return Passing::Changed(format!("{} no longer holds the passed entry {}; restore it in {}", stored.saga, passed.id, stored.saga));
+    return Passing::Gone(format!("{} no longer holds the passed entry {}; restore it in {}", stored.saga, passed.id, stored.saga));
   };
-  let count = saga.entries[entry].count;
-  let now = pin::step_pins(saga, entry, count.min(passed.pins.len()));
-  if now == passed.pins && count == passed.pins.len() {
-    return Passing::Kept;
-  }
-  if count > passed.pins.len() && now == passed.pins {
-    return Passing::Appended(entry);
-  }
-  let changed = (0..passed.pins.len()).find(|&inner| now.get(inner) != passed.pins.get(inner)).unwrap_or(now.len());
-  let number = saga.entries[entry].first + changed + 1;
-  Passing::Changed(format!("step {} of the passed entry {} changed in {}; restore it", number, passed.id, stored.saga))
+  if saga.entries[entry].count > passed.steps { Passing::Appended(entry) } else { Passing::Kept }
 }
 
 fn dropped_need(saga: &Saga, stored: &State, place: usize) -> Option<String> {
@@ -291,11 +279,8 @@ fn open_break(saga: &Saga, stored: &State, place: usize) -> Option<String> {
 
 fn active_break(saga: &Saga, stored: &State, active: &Active) -> Option<String> {
   let entry = saga.entries.iter().position(|found| found.id == active.entry)?;
-  if active.inner >= saga.entries[entry].count {
-    return Some(format!("{} now ends before step {}", stored.saga, saga.entries[entry].first + active.inner + 1));
-  }
-  let changed = active.worked != pin::fingerprint(saga, entry, active.inner + 1);
-  changed.then(|| format!("the active entry {} changed at or before its active step in {}; restore it", active.entry, stored.saga))
+  let ends = active.inner >= saga.entries[entry].count;
+  ends.then(|| format!("{} now ends before step {}", stored.saga, saga.entries[entry].first + active.inner + 1))
 }
 
 pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize, deciding: Option<&str>) -> anyhow::Result<State> {
@@ -318,7 +303,7 @@ pub(crate) fn reopen(saga: &Saga, stored: &State, position: usize, entry: usize,
       list.push(active);
     }
   }
-  let reopened = fresh_active(saga, entry, passed.pins.len());
+  let reopened = fresh_active(saga, entry, passed.steps);
   let held_elsewhere = stored.held.iter().any(|held| !is_displaced(&held.id));
   let primary_gone = (stored.entry().as_ref().is_some_and(is_displaced) || stored.entry().is_none()) && !held_elsewhere;
   let mut paused: Vec<Active> = stored.paused.iter().filter(|active| !is_displaced(&active.entry)).cloned().collect();
@@ -363,7 +348,7 @@ pub(crate) fn finish(state: State) -> State {
 pub(crate) fn passed_entry(saga: &Saga, entry: usize) -> Passed {
   Passed {
     id: saga.entries[entry].id.clone(),
-    pins: pin::step_pins(saga, entry, saga.entries[entry].count),
+    steps: saga.entries[entry].count,
   }
 }
 
@@ -525,7 +510,6 @@ pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
   Active {
     entry: saga.entries[entry].id.clone(),
     inner,
-    worked: pin::fingerprint(saga, entry, inner + 1),
     failures: 0,
     rejected: 0,
     fixing: None,

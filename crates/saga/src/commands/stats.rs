@@ -6,7 +6,6 @@ use crate::progression::machine;
 use crate::progression::types::{STATE_FOLDER, State};
 use crate::state::history::history_path;
 use crate::state::{agents, store};
-use crate::trust::sign::{self, Sealed};
 use anyhow::Context;
 use std::fmt::Write;
 use std::fs;
@@ -45,7 +44,7 @@ pub(crate) fn stats(chosen: Option<String>, run: Option<&str>) -> Outcome {
         return Err(anyhow::anyhow!("{} has no kept run {}", name, id));
       }
       let bytes = fs::read(format!("{}/state.toml", folder)).with_context(|| format!("cannot read {}/state.toml", folder))?;
-      let state: State = toml::from_str(&sign::unseal(Sealed::State, &name, &bytes)?).with_context(|| format!("{}/state.toml is not valid", folder))?;
+      let state: State = toml::from_str(&String::from_utf8_lossy(&bytes)).with_context(|| format!("{}/state.toml is not valid", folder))?;
       let file = format!("{}/saga.toml", folder);
       let saga = include::read_kept_saga(&file, std::path::Path::new(&folder).join("includes"))?;
       let history = fs::read_to_string(format!("{}/history.log", folder)).unwrap_or_default();

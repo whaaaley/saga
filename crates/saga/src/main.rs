@@ -1,4 +1,4 @@
-use crate::commands::{accept, current, decide, decline, go, init, issues, list, registry, resolve, shape, show, start, stats, status, verify, window};
+use crate::commands::{accept, current, decide, decline, go, init, issues, list, registry, resolve, shape, show, start, stats, status, window};
 use crate::format::lint;
 use crate::gates::outcome::Answer;
 use crate::gates::{drop, keys, restore};
@@ -42,7 +42,6 @@ mod commands {
   pub(crate) mod start;
   pub(crate) mod stats;
   pub(crate) mod status;
-  pub(crate) mod verify;
   pub(crate) mod window;
 }
 mod config;
@@ -57,7 +56,6 @@ mod format {
 mod trust {
   pub(crate) mod pin;
   pub(crate) mod request;
-  pub(crate) mod sign;
   pub(crate) mod stale;
 }
 mod gates {
@@ -103,7 +101,7 @@ mod state {
   pub(crate) mod store;
 }
 
-const USAGE: &str = "usage: saga --version | init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] [--session <id>] <saga> | current [--saga <name>] | current --session <id> | claim --session <id> <name> | go [--saga <name>] | go --session <id> | retry [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back --key <k> | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | verify-run | issues | window [<project>...]";
+const USAGE: &str = "usage: saga --version | init | lint <saga> | show [--marks | --inputs] <saga> | start [--force] [--session <id>] <saga> | current [--saga <name>] | current --session <id> | claim --session <id> <name> | go [--saga <name>] | go --session <id> | retry [--saga <name>] | unlock <id> approve | unlock <id> reject <findings> | unlock <id> escalate <reason> | decide <id> accept|reject|send-back | status [--saga <name>] [--marks] | status --saga <name> --screens <n> | resolve [--saga <name>] <k> | decline [--saga <name>] <k> <reason> | list | stats --saga <name> [--run <id>] | drop [--saga <name>] [--chapter <n>] --reason <text> [--run <id>] [<name>] | restore [--run <id>] <name> | add [--saga <name>] (--before | --after) <n> '<table>' | move [--saga <name>] <n> (--before | --after) <m> | label [--saga <name>] <n> '<text>' | accept [--saga <name>] | issues | window [<project>...]";
 
 type Outcome = anyhow::Result<i32>;
 
@@ -189,7 +187,7 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["start", "--session", session, saga] if bare => start::start(saga, false, Some(state::owners::checked(session)?)),
     ["current", "--session", session] if bare => current::current_for(state::owners::checked(session)?),
     ["claim", "--session", session, name] if bare => current::claim(state::owners::checked(session)?, name),
-    ["decide", id, answer, "--key", key] if bare => decide::decide(id, answer, key),
+    ["decide", id, answer] if bare => decide::decide(id, answer),
     ["current"] => current::current(chosen),
     ["go"] => go::go(chosen),
     ["go", "--session", session] if bare => go::go_session(session),
@@ -211,7 +209,6 @@ fn route(words: &[&str], chosen: Option<String>, bare: bool) -> Outcome {
     ["stats"] => stats::stats(chosen, None),
     ["stats", "--run", run] => stats::stats(chosen, Some(run)),
     ["list"] if bare => list::list(),
-    ["verify-run"] if bare => verify::verify_run(),
     ["issues"] if bare => issues::issues(),
     ["restore", name] => restore::request_restore(name, None),
     ["restore", "--run", run, name] => restore::request_restore(name, Some(run)),

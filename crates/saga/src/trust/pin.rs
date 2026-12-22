@@ -1,26 +1,51 @@
 use crate::format::saga::{Chapter, Check, Saga};
-use crate::gates::{keys, router};
+use crate::gates::router;
+use crate::progression::machine;
+use crate::progression::types::State;
 
-pub(crate) fn fingerprint(saga: &Saga, entry: usize, count: usize) -> String {
+pub(crate) const SAGA_CHANGED: &str = "the saga changed: the user accepts it in the window";
+
+pub(crate) fn saga_hash(saga: &Saga, state: &State) -> String {
   let mut fields = Vec::new();
-  for chapter in saga.chapter.iter().skip(saga.entries[entry].first).take(count) {
-    chapter_fields(chapter, &mut fields, !chapter.steps.is_empty());
+  for entry in saga.entries.iter().filter(|entry| !machine::is_dropped(state, &entry.id)) {
+    fields.push(format!("entry {}", entry.id));
+    fields.push(format!("label {}", entry.group.as_deref().unwrap_or_default()));
+    fields.push(format!("kind {}", entry.kind.as_ref().map(|(kind, _)| kind.as_str()).unwrap_or_default()));
+    fields.push(format!("milestone {}", entry.milestone.as_deref().unwrap_or_default()));
+    if entry.written {
+      fields.push(format!("needs {}", entry.needs.len()));
+      fields.extend(entry.needs.iter().cloned());
+    }
+    fields.push(format!("steps {}", entry.count));
+    for chapter in saga.chapter.iter().skip(entry.first).take(entry.count) {
+      chapter_fields(chapter, &mut fields);
+    }
   }
   hash_fields(&fields)
 }
 
-pub(crate) fn step_pins(saga: &Saga, entry: usize, count: usize) -> Vec<String> {
-  let first = saga.entries[entry].first;
-  (0..count)
-    .map(|inner| {
-      let mut fields = Vec::new();
-      chapter_fields(&saga.chapter[first + inner], &mut fields, true);
-      hash_fields(&fields)
-    })
-    .collect()
+pub(crate) fn saga_changed(saga: &Saga, state: &State) -> bool {
+  !state.waiting && !state.hash.is_empty() && state.hash != saga_hash(saga, state)
 }
 
-fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>, counted: bool) {
+pub(crate) fn refuse_changed(saga: &Saga, state: &State) -> anyhow::Result<()> {
+  if saga_changed(saga, state) {
+    return Err(anyhow::Error::msg(SAGA_CHANGED));
+  }
+  Ok(())
+}
+
+pub(crate) fn step_work(saga: &Saga, id: &str, inner: usize) -> Option<String> {
+  let entry = saga.entries.iter().find(|entry| entry.id == id).filter(|entry| inner < entry.count)?;
+  let mut fields = Vec::new();
+  chapter_fields(&saga.chapter[entry.first + inner], &mut fields);
+  if entry.written {
+    fields.extend(entry.needs.iter().map(|need| format!("needs {}", need)));
+  }
+  Some(hash_fields(&fields))
+}
+
+fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>) {
   fields.push(chapter.goal.clone());
   fields.extend(check_fields(&chapter.check));
   if chapter.by_user {
@@ -32,9 +57,7 @@ fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>, counted: bool) {
   if let Some(agent) = &chapter.agent {
     fields.push(format!("agent {}", agent));
   }
-  if counted {
-    fields.push(format!("fix steps {}", chapter.steps.len()));
-  }
+  fields.push(format!("fix steps {}", chapter.steps.len()));
   for step in &chapter.steps {
     fields.push(step.goal.clone());
     fields.extend(check_fields(&step.check));
@@ -54,11 +77,6 @@ pub(crate) fn hash_fields(fields: &[String]) -> String {
   hasher.finalize().iter().map(|byte| format!("{:02x}", byte)).collect()
 }
 
-pub(crate) fn entry_whole(saga: &Saga, id: &str) -> String {
-  let Some(entry) = saga.entries.iter().position(|found| found.id == id) else { return String::new() };
-  keys::hash_key(&format!("{} {}", id, fingerprint(saga, entry, saga.entries[entry].count)))
-}
-
-pub(crate) fn check_fields(check: &Check) -> Vec<String> {
+fn check_fields(check: &Check) -> Vec<String> {
   router::fingerprint_fields(check)
 }

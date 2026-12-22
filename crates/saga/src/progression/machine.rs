@@ -5,8 +5,8 @@ use crate::progression::next::{self, Settled, Verdict};
 pub(crate) use crate::progression::next::{Decision, Ready, Stop};
 pub(crate) use crate::progression::passing::pass_held;
 pub(crate) use crate::progression::progress::{
-  all_attempts, breaks, held_index, held_places, index_of, is_active, is_blocked, is_dropped, is_worked_past, lifecycle, needs_suffix, passed_by, passed_entry, place_of, settle, settle_for, split_findings, waiting, with_active,
-  with_attempt, with_phase, without_attempt,
+  all_attempts, breaks, held_index, held_places, index_of, is_active, is_blocked, is_dropped, is_worked_past, lifecycle, needs_suffix, passed_by, place_of, settle, settle_for, split_findings, waiting, with_attempt, with_phase,
+  without_attempt,
 };
 
 use crate::progression::types::{Active, Attempt, Began, Dropped, Gate, Held, Kept, Passed, Rounds, Signed, State};
@@ -98,7 +98,7 @@ fn passed(saga: &Saga, state: State) -> Moved {
 fn held(saga: &Saga, state: State, reason: &str, failed: usize) -> State {
   let place = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
   let inner = state.inner().unwrap_or_default();
-  let mut aside = holding::set_aside(saga, progress::record_rounds(state), String::from(reason));
+  let mut aside = holding::set_aside(progress::record_rounds(state), String::from(reason));
   aside.held.iter_mut().last().into_iter().for_each(|newest| newest.failed = failed);
   holding::past_hold(saga, aside, place, inner)
 }
@@ -235,7 +235,16 @@ pub(crate) fn closed_finding(state: State, place: usize, declined: Option<&str>)
   next
 }
 
-pub(crate) fn with_passed(state: State, passed: Vec<Passed>) -> State {
+pub(crate) fn within(saga: &Saga, state: State) -> State {
+  let count = |id: &str| saga.entries.iter().find(|entry| entry.id == id).map_or(0, |entry| entry.count);
+  let passed = state
+    .passed
+    .iter()
+    .map(|record| Passed {
+      steps: record.steps.min(count(&record.id)),
+      ..record.clone()
+    })
+    .collect();
   State { passed, ..state }
 }
 
@@ -245,7 +254,7 @@ pub(crate) fn with_attempts(state: State, attempts: usize) -> State {
 
 pub(crate) fn renamed(state: &State, renamed: &dyn Fn(String) -> String, restamp_attempt: &dyn Fn(Attempt) -> Attempt) -> State {
   State {
-    passed: state.passed.iter().cloned().map(|entry| Passed { id: renamed(entry.id.clone()), ..entry }).collect(),
+    passed: state.passed.iter().map(|entry| Passed { id: renamed(entry.id.clone()), ..*entry }).collect(),
     held: state
       .held
       .iter()
@@ -302,11 +311,6 @@ pub(crate) fn renamed(state: &State, renamed: &dyn Fn(String) -> String, restamp
     detached: state.detached.iter().cloned().map(restamp_attempt).collect(),
     ..state.clone()
   }
-}
-
-pub(crate) fn stale_hold(saga: &Saga, held: &Held, entry: usize) -> Option<String> {
-  let changed = crate::trust::pin::fingerprint(saga, entry, held.inner + 1) != held.work;
-  changed.then(|| format!("step {} changed since its key was issued; run saga accept", progress::held_index(saga, held) + 1))
 }
 
 #[derive(PartialEq, Debug)]

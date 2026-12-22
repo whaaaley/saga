@@ -398,14 +398,7 @@ fn headers() -> Vec<State> {
     plain("Drop requested", 1, samples::RUNNING, samples::RUNNING_CURRENT, true),
     state("Waiting to begin", COLUMN, None, move |_, _| saga_header(&waiting, false, None, Some(begin_buttons()))),
     signed("Complete, waiting on your sign-off", Waiting::Complete, 0, samples::COMPLETE, "complete\n"),
-    signed(
-      "Steps changed outside saga",
-      Waiting::Changed(words(&["Show the user the design", "Make every test pass"])),
-      1,
-      samples::RUNNING,
-      samples::RUNNING_CURRENT,
-    ),
-    signed("The saga config changed", Waiting::ChangedConfig(Vec::new()), 1, samples::RUNNING, samples::RUNNING_CURRENT),
+    signed("The saga changed", Waiting::Changed, 1, samples::RUNNING, samples::RUNNING_CURRENT),
   ]
 }
 
@@ -987,14 +980,6 @@ fn complete_dialog() -> SignOffDialog {
   complete
 }
 
-fn changed_config() -> Waiting {
-  Waiting::ChangedConfig(vec![crate::sign_off::ConfigChange {
-    key: String::from("hooks.review"),
-    was: String::from("sh scripts/review"),
-    now: String::from("sh scripts/review --model gpt-6.2-sol"),
-  }])
-}
-
 type Pose = fn(Point<Pixels>) -> Vec<viewer::Act>;
 
 fn zoomed(center: Point<Pixels>) -> Vec<viewer::Act> {
@@ -1123,7 +1108,6 @@ fn sign_off_dialogs() -> Vec<State> {
         ..sign_off_dialog(held(), &["Show the user the running window"], Focus::Accept)
       }),
     ),
-    shown("A changed saga config", 400., asking(changed_config, Focus::Accept)),
     shown("Reject chosen", 320., Box::new(move || sign_off_dialog(held(), &["Show the user the running window"], Focus::Reject))),
     shown(
       "Several requests at once",
@@ -1152,7 +1136,7 @@ fn sign_off_dialogs() -> Vec<State> {
         Focus::Reject,
       ),
     ),
-    shown("Steps changed outside saga", 360., asking(|| Waiting::Changed(words(&["Show the user the design", "Make every test pass"])), Focus::Accept)),
+    shown("The saga changed", 360., asking(|| Waiting::Changed, Focus::Accept)),
     shown(
       "A step that failed too often",
       320.,

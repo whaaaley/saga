@@ -17,7 +17,6 @@ hooks.build = "sh scripts/build --conversation <id>"
 A command set in the global config, top-level or under `[project."<path>"]`, runs its script from `~/.config/saga/`; the same table in a project's `.saga/config.toml` runs it from the project folder instead, as the README's "Where saga finds its config" states.
 
 saga ships no builder script: one who turns the `builder` feature on writes their own `scripts/build` in the folder of the config naming it, as ours hands the brief to `agy -p` with the arguments the saga config gives it, so `--conversation <id>` resumes one conversation.
-Each script runs `saga verify-run` first, so an agent started by hand is refused.
 `scripts/review` hands the brief to codex through `via`, keeping one codex session per saga run in `SAGA_REVIEW_DIR`, as the README states.
 
 ### via for scripts/review
@@ -84,11 +83,10 @@ Unverified: whether a builder told to stay inside its folders leaves every other
 bubblewrap (`bwrap`) runs a program in its own view of the file system, which the kernel enforces: the whole disk is mounted read-only and only the folders listed are writable, so a write anywhere else fails with `Read-only file system` whichever tool the agent uses, a shell command or its own edit tool alike.
 It needs no root, only unprivileged user namespaces, which Debian enables by default.
 
-We wrap only the agent, never the whole script, since `saga verify-run` reads saga's state outside the sandbox.
+We wrap only the agent, never the whole script.
 The reviewer answers by printing its verdict as its reply's last line, which saga reads from the script's output, so nothing inside the sandbox writes saga's state.
 `scripts/review` keeps the session id codex prints in `$SAGA_REVIEW_DIR/session`, which the reviewer's sandbox leaves writable.
 In the project's own copy of each script we define a `jail` function and put it in front of each agent command, calling it directly, as `jail agy -p "$(cat)" "$@"`, since `exec` runs only a program on the PATH and never a shell function.
-`saga verify-run` stays outside it.
 
 The builder's copy lets the agent write only the folders it works in, its session folder and the agent's own state folder, where its login and sessions live:
 
@@ -132,13 +130,12 @@ Unverified: whether Codex's shell commands and its patch tool stay inside the wr
 
 The working agent runs in Claude Code with the hooks the README's Claude Code hooks section lists, which keep it on its step and wake it when the user presses.
 
-We also add these to `permissions.deny` in its settings, so it cannot read a sign-off key or answer a request itself:
+We also add these to `permissions.deny` in its settings, so it cannot answer a request itself:
 
 ```json
 {
   "permissions": {
     "deny": [
-      "Read(~/.local/state/saga/unlock/**/*.key)",
       "Bash(saga decide:*)"
     ]
   }

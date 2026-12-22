@@ -2,8 +2,6 @@ use crate::gates::process;
 use crate::output::warn;
 use crate::progression::types::{Identity, STATES};
 use crate::state::store;
-use crate::trust::sign;
-use crate::trust::sign::Sealed;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -20,7 +18,7 @@ pub(crate) fn runners_path(name: &str) -> String {
 
 fn read_runners(name: &str) -> Runners {
   let Ok(bytes) = fs::read(runners_path(name)) else { return Runners::default() };
-  sign::unseal(Sealed::Runners, name, &bytes).ok().and_then(|body| toml::from_str(&body).ok()).unwrap_or_default()
+  String::from_utf8(bytes).ok().and_then(|body| toml::from_str(&body).ok()).unwrap_or_default()
 }
 
 fn write_runners(name: &str, runners: &Runners) -> anyhow::Result<()> {
@@ -28,7 +26,7 @@ fn write_runners(name: &str, runners: &Runners) -> anyhow::Result<()> {
     return store::remove_present(Path::new(&runners_path(name)));
   }
   let text = toml::to_string(runners).map_err(anyhow::Error::from)?;
-  store::write_file(&runners_path(name), &sign::sealed(Sealed::Runners, name, &text)?)
+  store::write_file(&runners_path(name), &text)
 }
 
 pub(crate) fn record_runner(name: &str, runner: &Identity) -> anyhow::Result<()> {

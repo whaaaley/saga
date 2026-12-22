@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 50" role="img" aria-label="Lines of code: saga 49914">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 50" role="img" aria-label="Lines of code: saga 47680">
 <style>.label, .value, .title { font: 13px ui-sans-serif, system-ui, sans-serif; fill: #6e7781 } .title { font-size: 14px; font-weight: 600 } .value { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px } .theirs { fill: #8c959f; fill-opacity: 0.6 } .ours { fill: #2f81f7 }</style>
 <text x="0" y="16" class="title">Lines of code, tests included, without blanks, comments or generated code</text>
 <text x="0" y="44" class="label">saga</text>
 <rect x="130" y="33" width="480.0" height="14" rx="3" class="ours"/>
-<text x="720" y="44" text-anchor="end" class="value">49914 lines</text>
+<text x="720" y="44" text-anchor="end" class="value">47680 lines</text>
 </svg>

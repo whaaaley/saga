@@ -1,17 +1,15 @@
 use crate::Pressed;
-use crate::commands::{accept, decide};
 use crate::format::include;
 use crate::format::saga::Saga;
 use crate::gates::keys::{NO_KEY_FOLDER, Proposal};
-use crate::gates::{check, keys, outcome, review};
+use crate::gates::{check, keys, outcome};
 use crate::output::{print, warn};
 use crate::progression::machine;
 use crate::progression::machine::{Event, Progression};
-use crate::progression::types::{Lifecycle, STATES};
+use crate::progression::types::{Lifecycle, STATES, State};
 use crate::state::{history, runners, store};
-use crate::trust::sign::Sealed;
 use crate::trust::stale::{self, Failure, Stale};
-use crate::trust::{pin, request, sign};
+use crate::trust::{pin, request};
 use crate::{Outcome, USAGE};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -75,8 +73,6 @@ struct Record {
   kept: String,
   #[serde(default)]
   folder: String,
-  #[serde(default)]
-  decision: String,
   done: bool,
 }
 
@@ -88,10 +84,9 @@ struct Discard {
 }
 
 fn discard(name: &str, reason: &str) -> anyhow::Result<Discard> {
-  let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let Ok(stored) = store::read_state(name) else {
     let digest = keys::broken_binding(name)?;
-    let binding = pin::hash_fields(&[String::from("drop"), project, String::from(name), String::from("unknown"), String::from(reason), digest.clone()]);
+    let binding = pin::hash_fields(&[String::from("drop"), String::from(name), String::from("unknown"), String::from(reason), digest.clone()]);
     return Ok(Discard {
       run: String::from("unknown"),
       digest,
@@ -100,20 +95,13 @@ fn discard(name: &str, reason: &str) -> anyhow::Result<Discard> {
     });
   };
   outcome::refuse_any(&stored)?;
-  let proposed = match accept::proposal(name) {
-    Ok((Proposal::Clean, _)) => String::from("clean"),
-    Ok((Proposal::Changed { binding } | Proposal::Broken { binding }, _)) => binding,
-    Err(_) => keys::broken_binding(name)?,
-  };
-  let free = proposed == "clean" && store::load(name).is_ok_and(|(_, state)| machine::lifecycle(&state) == Lifecycle::Complete);
+  let clean = matches!(keys::proposal(name), Ok(Proposal::Clean));
+  let free = clean && store::load(name).is_ok_and(|(_, state)| machine::lifecycle(&state) == Lifecycle::Complete);
   let run = stored.run.to_string();
-  let mut fields = vec![String::from("drop"), project, String::from(name), run.clone(), String::from(reason), review::config_fingerprint(), proposed];
-  fields.extend(stored.passed.iter().map(|record| format!("{} {}", record.id, record.pins.join(" "))));
-  fields.extend(stored.active.iter().cloned().collect::<Vec<_>>().iter().map(|active| format!("{} {}", active.entry, active.worked)));
   Ok(Discard {
-    run,
     digest: String::new(),
-    binding: pin::hash_fields(&fields),
+    binding: pin::hash_fields(&[String::from("drop"), String::from(name), run.clone(), String::from(reason)]),
+    run,
     free,
   })
 }
@@ -180,7 +168,6 @@ pub(crate) fn drop_saga(flags: DropFlags) -> Pressed {
     digest: found.digest,
     ended: String::from(if found.free { "completed" } else { "dropped" }),
     kept: pin::hash_fields(&[String::from("kept"), format!("{:?}", SystemTime::now()), std::process::id().to_string()]).chars().take(16).collect(),
-    decision: decide::applying().unwrap_or_default(),
     folder: String::new(),
     done: false,
   };
@@ -203,7 +190,7 @@ fn record_path(op: &str) -> String {
 fn write_record(op: &str, record: &Record) -> anyhow::Result<()> {
   fs::create_dir_all(DROPPED).with_context(|| format!("cannot create {}", DROPPED))?;
   let text = toml::to_string(record).map_err(anyhow::Error::from)?;
-  store::write_file(&record_path(op), &sign::sealed(Sealed::Drop, op, &text)?)
+  store::write_file(&record_path(op), &text)
 }
 
 fn remove_saga(name: &str) -> anyhow::Result<()> {
@@ -214,11 +201,11 @@ fn remove_saga(name: &str) -> anyhow::Result<()> {
   crate::state::agents::remove(name);
   crate::state::owners::clear(name);
   keys::retire_keys(name);
-  keys::retire_accept_key(name);
+  keys::retire_accept_request(name);
   keys::retire_drop_key(name);
   keys::retire_restore_key(name);
-  keys::retire_begin_key(name);
-  let records = [runners::runners_path(name), format!("{}/{}.accept", STATES, name), format!("{}/{}.drop", STATES, name), format!("{}/{}.begin", STATES, name)];
+  keys::retire_begin_request(name);
+  let records = [runners::runners_path(name), format!("{}/{}.drop", STATES, name)];
   if let Some(path) = records.into_iter().map(PathBuf::from).find(|path| path.exists()) {
     return Err(anyhow::anyhow!("cannot remove {}", path.display()));
   }
@@ -231,14 +218,10 @@ fn remove_saga(name: &str) -> anyhow::Result<()> {
 fn drop_records() -> impl Iterator<Item = (String, Record)> {
   let read = |path: PathBuf| {
     let op = path.file_stem()?.to_str()?.to_string();
-    let body = sign::unseal(Sealed::Drop, &op, &fs::read(&path).ok()?).ok()?;
+    let body = fs::read_to_string(&path).ok()?;
     Some((op, toml::from_str::<Record>(&body).ok()?))
   };
   fs::read_dir(DROPPED).into_iter().flatten().flatten().filter_map(move |entry| read(entry.path()))
-}
-
-pub(crate) fn drop_carries(id: &str) -> bool {
-  drop_records().any(|(_, record)| record.done && record.decision == id)
 }
 
 pub(crate) fn finish_drops() {
@@ -452,7 +435,7 @@ pub(crate) fn pending_drop_numbers(name: &str) -> Option<Result<Vec<usize>, Fail
 }
 
 fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>) -> Outcome {
-  let (saga, state) = store::load(name)?;
+  let (saga, state) = store::load_unchanged(name)?;
   outcome::refuse_any(&state)?;
   let mut chapters = Vec::new();
   let asked = match key {
@@ -484,11 +467,7 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   }
   let firsts: Vec<String> = chapters.iter().map(|(_, _, ids)| ids[0].clone()).collect();
   let named = chapters_named(numbers);
-  let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
-  let mut fields = vec![String::from("drop-chapter"), project, String::from(name), state.run.to_string(), String::from(reason), review::config_fingerprint()];
-  let work = |&place: &usize| pin::fingerprint(&saga, place, saga.entries[place].count);
-  fields.extend(chapters.iter().map(|(_, places, _)| places.iter().map(work).collect::<Vec<_>>().join(" ")));
-  let binding = pin::hash_fields(&fields);
+  let binding = pin::hash_fields(&[String::from("drop-chapter"), String::from(name), state.run.to_string(), String::from(reason)]);
   let Some(key) = key else {
     keys::publish_drop_key(name, &binding, reason, &state.run.to_string(), Some((&named, &firsts)))?;
     println!("drop of {} of {} waits for the user", named, name);
@@ -508,11 +487,15 @@ fn drop_chapters(name: &str, numbers: &[usize], reason: &str, key: Option<&str>)
   let finishing: Vec<usize> = places.iter().copied().filter(|&place| !finished(&saga.entries[place].id)).collect();
   let applied = Progression::new(&saga, state).apply(Event::DropChapters { ids, reason: String::from(reason) })?;
   let (next, published) = keys::publish_new_holds(name, &saga, applied.state, applied.holds_from);
+  let next = State { hash: pin::saga_hash(&saga, &next), ..next };
   let mut events: Vec<String> = numbers.iter().map(|number| format!("Chapter {} dropped: {}", number, reason)).collect();
   events.extend(finishing.iter().filter_map(|&place| history::milestone_passed(&saga, place)));
   events.extend(applied.events);
   history::record(&events);
   store::write_state(name, &next)?;
+  if next.waiting {
+    keys::refresh_begin_request(name, &saga, &next)?;
+  }
   keys::retire_drop_key(name);
   for number in numbers {
     println!("dropped chapter {} of {}", number, name);

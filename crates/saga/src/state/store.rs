@@ -1,4 +1,3 @@
-use crate::commands::decide;
 use crate::format::include;
 use crate::format::saga::Saga;
 use crate::gates::outcome;
@@ -7,8 +6,7 @@ use crate::output::warn;
 use crate::progression::machine;
 use crate::progression::types::{CHECKPOINTS, LOCK_FILE, STATE_FOLDER, STATES, State};
 use crate::state::history;
-use crate::trust::sign::Sealed;
-use crate::trust::{request, sign};
+use crate::trust::pin;
 use anyhow::Context;
 use std::fs;
 use std::path::Path;
@@ -73,11 +71,15 @@ pub(crate) fn state_bytes(name: &str) -> anyhow::Result<Vec<u8>> {
   })
 }
 
+pub(crate) fn unreadable(name: &str) -> anyhow::Error {
+  anyhow::anyhow!("{} cannot be read: the user drops it in the window first", name)
+}
+
 pub(crate) fn read_state(name: &str) -> anyhow::Result<State> {
   let path = state_path(name);
   let bytes = state_bytes(name)?;
-  let body = sign::unseal(Sealed::State, name, &bytes)?;
-  toml::from_str(&body).with_context(|| format!("{} is not valid", path))
+  let body = std::str::from_utf8(&bytes).map_err(|_| unreadable(name))?;
+  toml::from_str(body).with_context(|| format!("{} is not valid", path))
 }
 
 pub(crate) fn lock() -> anyhow::Result<fs::File> {
@@ -107,15 +109,9 @@ pub(crate) fn refresh_waiting(names: &[String]) {
 }
 
 pub(crate) fn write_state(name: &str, state: &State) -> anyhow::Result<State> {
-  let mut written = history::with_events(name, with_checkpoint(name, state.clone())?);
-  written.decided.retain(|id| request::read_decision(id).is_some_and(|decision| !decision.done));
-  if let Some(id) = decide::applying()
-    && !written.decided.contains(&id)
-  {
-    written.decided.push(id);
-  }
+  let written = history::with_events(name, with_checkpoint(name, state.clone())?);
   let text = toml::to_string(&written).map_err(anyhow::Error::from)?;
-  write_file(&state_path(name), &sign::sealed(Sealed::State, name, &text)?)?;
+  write_file(&state_path(name), &text)?;
   if let Err(problem) = history::append_events(name, &written) {
     warn::warn(format!("{:#}", problem));
   }
@@ -161,5 +157,11 @@ pub(crate) fn load(name: &str) -> anyhow::Result<(Saga, State)> {
   let stored = read_state(name)?;
   let saga = include::read_saga(&stored.saga)?;
   let state = machine::settle(&saga, stored)?;
+  Ok((saga, state))
+}
+
+pub(crate) fn load_unchanged(name: &str) -> anyhow::Result<(Saga, State)> {
+  let (saga, state) = load(name)?;
+  pin::refuse_changed(&saga, &state)?;
   Ok((saga, state))
 }

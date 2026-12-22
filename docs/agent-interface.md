@@ -182,22 +182,15 @@ skill: read saga's SKILL.md before acting on this output
 next: tell the user the saga waits for them to begin it, then stop
 ```
 
-### 10. The saga config changed
+### 10. The saga changed
 
-**Today** (every refusing command, exit 2), while `saga status` still says "keep working":
+Every command that changes the run refuses, exit 2, once an edit changed what the saga runs, until the user accepts it in the window or the edit is put back:
+
 ```text
-saga: the saga config changed since saga start: the user accepts it in the window
+saga: the saga changed: the user accepts it in the window
 
 hint: run saga status to see every started saga and its steps
-```
-**Proposed:** a user-only stop that names the tab holding the request:
-```text
-Search: stopped at step 7 of 12
-stop: the saga config changed: the user accepts it on Search's tab in the window
-
-hint: only the user answers this stop
 skill: read saga's SKILL.md before acting on this output
-next: tell the user the config change waits on their Accept, then stop
 ```
 
 ### 11. Saga complete
@@ -259,7 +252,7 @@ next: <the stop's answer>
 
 - The `since your last answer:` list is capped at 10 gates, with `and <k> more` after that.
 - A failing check shows its last 40 lines. The full output stays in the agent log and the window's sidebar.
-- Stops the agent answers are a failed check, a failed build and a rejected review. Stops only the user answers are a held step, an escalation, a round cap, a user step, a config change waiting on Accept, and a saga waiting for Begin.
+- Stops the agent answers are a failed check, a failed build and a rejected review. Stops only the user answers are a held step, an escalation, a round cap, a user step, an edited saga waiting on Accept, and a saga waiting for Begin.
 
 ## Hooks
 
@@ -360,9 +353,9 @@ goal: Implement saga search
 ...
 ```
 
-### `saga decide <id> accept|reject|send-back --key <k>`
+### `saga decide <id> accept|reject|send-back`
 
-Run by the window alone, never by an agent: it answers a request with the key only the window reads. Prints what the answer led to, such as `passed step 9`, `accepted config`, `dropped <name>` or `begun <name>`.
+Run by the window alone, never by an agent: it answers a request by its id. Prints what the answer led to, such as `passed step 9`, `accepted the saga`, `dropped <name>` or `begun <name>`.
 
 ```text
 passed step 9
@@ -417,14 +410,13 @@ One line per feature and window setting, in name order. Exit 0, or 2 on an unrea
 ```text
 auto_advance on
 builder off
-config_approval off
 sidebar on
 sound on
 ```
 
 #### `saga status --auto-accept`
 
-One line per request kind the approved `saga-window.auto_accept` map presses for the user. It prints nothing while the map is unapproved or a config change waits. Exit 0.
+One line per request kind the `saga-window.auto_accept` map presses for the user. Exit 0.
 
 ```text
 saga:begin always
@@ -547,12 +539,10 @@ skill: read saga's SKILL.md before acting on this output
 
 ### `saga accept [--saga <name>]`
 
-Previews a change to passed work or the saga config and writes the request the window shows. Exit 1 while there is something to accept, 0 for `nothing to accept`.
+Previews an edit to what the saga runs and writes the request the window shows. Exit 1 while there is something to accept, 0 for `nothing to accept`.
 
 ```text
-changed config: saga.hooks.review
-was: sh scripts/review
-now: sh scripts/review --model other
+changed saga
 
 hint: accept is the user's sign-off: show the user the change, and the window's Accept records it
 skill: read saga's SKILL.md before acting on this output
@@ -568,14 +558,6 @@ Drives the same way, run by the harness's Stop hook in the background, and takes
 
 ```text
 waiting for the user
-```
-
-### `saga verify-run`
-
-Run by a reviewer or builder script first: exit 0, printing nothing, when `SAGA_RUN_TOKEN` matches a run saga started, and 2 otherwise.
-
-```text
-no saga run started this agent: saga starts builder and reviewer runs from agent_build and agent_review steps
 ```
 
 ### `saga issues`
@@ -639,7 +621,6 @@ It answers with edits to the tree; the check decides.
 | --- | --- | --- |
 | `SAGA_REVIEW_DIR` | reviewer | its own folder for a session, cleared when the saga starts over |
 | `SAGA_BUILD_DIR` | builder | its own folder |
-| `SAGA_RUN_TOKEN` | reviewer, builder | a one-time token `saga verify-run` checks |
 | `SAGA_STATE` | checks | the saga's state file, for `-nt` freshness tests |
 | `SAGA_CHECK` | checks | set inside a check, so saga refuses writes |
 

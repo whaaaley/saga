@@ -1,6 +1,5 @@
 use crate::Outcome;
 use crate::Pressed;
-use crate::commands::accept;
 use crate::format::include;
 use crate::gates::keys::NO_KEY_FOLDER;
 use crate::gates::{check, drop, keys, outcome, review};
@@ -11,6 +10,7 @@ use crate::progression::machine::{Event, Progression};
 use crate::progression::types::{Lifecycle, STATE_FOLDER, STATES, State};
 use crate::state::{history, runners, store};
 use crate::trust::stale::{self, Stale};
+use crate::trust::{pin, request};
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,15 +23,18 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   }
   let saga = include::read_saga(&path)?;
 
+  if request::request_folder().is_none() {
+    return Err(anyhow::Error::msg(request::NO_REQUEST_FOLDER));
+  }
   fs::create_dir_all(STATES).map_err(anyhow::Error::from)?;
   let _lock = store::lock()?;
   let replacing = Path::new(&store::state_path(&name)).exists();
   if replacing && let Ok(old) = store::read_state(&name) {
     outcome::refuse_any(&old)?;
   }
-  if replacing && let Err(refusal) = accept::authorize_discard(&name) {
-    drop::request_drop(&name, "changed outside saga")?;
-    return Err(refusal);
+  if replacing && store::read_state(&name).is_err() {
+    drop::request_drop(&name, "its state cannot be read")?;
+    return Err(store::unreadable(&name));
   }
   if !force
     && replacing
@@ -47,21 +50,20 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   }
 
   let run = SystemTime::now().duration_since(UNIX_EPOCH).map_err(anyhow::Error::from)?.as_nanos() as u64;
+  let waiting = machine::fresh(true);
   let fresh = State {
     saga: path,
     run,
-    config: review::config_fingerprint(),
-    reviewer: review::reviewer_command(),
-    config_approval: crate::features::strict(),
-    ..machine::fresh(true)
+    hash: pin::saga_hash(&saga, &waiting),
+    ..waiting
   };
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(anyhow::Error::from)?;
   if replacing {
     runners::stop_runners(&name);
     keys::retire_keys(&name);
-    keys::retire_accept_key(&name);
+    keys::retire_accept_request(&name);
     keys::retire_drop_key(&name);
-    keys::retire_begin_key(&name);
+    keys::retire_begin_request(&name);
   }
   if let Some(session) = review::session_folder(&name) {
     let _ = fs::remove_dir_all(session);
@@ -70,11 +72,11 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   crate::state::agents::remove(&name);
   crate::state::signed::forget(&name);
   keys::retire_restore_key(&name);
-  let keyed = keys::refresh_begin_key(&name, &saga, &fresh);
   if replacing {
     history::record(&[format!("Saga restarted: {}", name)]);
   }
   store::write_state(&name, &fresh)?;
+  let keyed = keys::refresh_begin_request(&name, &saga, &fresh);
   crate::state::owners::clear(&name);
   if let Some(session) = session {
     crate::state::owners::set(&name, session)?;
@@ -97,7 +99,7 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   Ok(0)
 }
 
-pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
+pub(crate) fn begin(name: &str, shown: &str, run: &str) -> Pressed {
   let _lock = store::lock()?;
   store::check_started(name)?;
   check::check_run(name, Some(run))?;
@@ -106,13 +108,9 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
     return Err(stale::stale(Stale::Replaced, format!("{} has already begun", name)));
   }
   let saga = include::read_saga(&stored.saga)?;
-  let config = review::config_fingerprint();
-  keys::take_begin_key(name, hash, &keys::begin_binding(name, &saga, &stored, &config))?;
+  keys::refuse_stale_begin(name, shown, &keys::begin_binding(name, &saga, &stored))?;
   let begun = State {
-    config,
-    reviewer: review::reviewer_command(),
-    auto_accept: crate::features::auto_accept_always(),
-    config_approval: crate::features::strict(),
+    hash: pin::saga_hash(&saga, &stored),
     ..stored
   };
   let applied = Progression::new(&saga, begun).apply(Event::Begin)?;
@@ -121,7 +119,7 @@ pub(crate) fn begin(name: &str, hash: &str, run: &str) -> Pressed {
     history::record(&applied.events);
   }
   store::write_state(name, &state)?;
-  keys::retire_begin_key(name);
+  keys::retire_begin_request(name);
   message::print(&Message::Said(Said::Begun(String::from(name))));
   print::print_lines(applied.line.lines().map(String::from).collect());
   if machine::lifecycle(&state) == Lifecycle::Complete {

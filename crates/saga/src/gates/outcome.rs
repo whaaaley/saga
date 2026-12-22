@@ -39,7 +39,6 @@ pub(crate) struct Target {
   pub(crate) inner: usize,
   pub(crate) fixing: Option<usize>,
   pub(crate) work: String,
-  pub(crate) whole: String,
 }
 
 pub(crate) fn issue(name: &str, saga: &Saga, state: State, gate: Gate, target: Target, check: &Check, consumed: Option<String>) -> anyhow::Result<(String, Launched, State, Vec<String>)> {
@@ -63,12 +62,10 @@ pub(crate) fn issue(name: &str, saga: &Saga, state: State, gate: Gate, target: T
     inner: target.inner,
     fixing: target.fixing,
     work: target.work,
-    whole: target.whole,
-    config: state.config.clone(),
+    reviewer: String::new(),
     started: process::now_millis(),
     supervisor: process::own_identity()?,
     runner,
-    token: None,
     consumed,
     ballots: Vec::new(),
     auto: false,
@@ -86,11 +83,14 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     let entry = saga.entries.iter().position(|found| found.id == attempt.entry)?;
     (attempt.inner < saga.entries[entry].count).then_some(entry)
   });
-  if attempt.config != review::config_fingerprint() {
-    let reason = format!("the saga config changed while the {} ran", gate_word(attempt.gate));
-    return cancel_because(name, cleared, &attempt, hashes, reason);
+  let agent = standing.and_then(|entry| {
+    let saga = read.as_ref().ok()?;
+    saga.chapter[saga.entries[entry].first + attempt.inner].agent.clone()
+  });
+  if !attempt.reviewer.is_empty() && attempt.reviewer != review::reviewer_setting(agent.as_deref()) {
+    return cancel_because(name, cleared, &attempt, hashes, String::from("the reviewer command changed while the review ran"));
   }
-  let unchanged = matches!((&read, standing), (Ok(saga), Some(entry)) if pin::fingerprint(saga, entry, attempt.inner + 1) == attempt.work);
+  let unchanged = matches!(&read, Ok(saga) if pin::step_work(saga, &attempt.entry, attempt.inner).as_ref() == Some(&attempt.work));
   let (Ok(saga), true) = (read, unchanged) else {
     return cancel(name, cleared, &attempt, hashes);
   };
@@ -157,16 +157,6 @@ pub(crate) fn cancel_because(name: &str, cleared: State, attempt: &Attempt, hash
     if let Some(held) = machine::retry_cancelled(&mut state, &attempt.entry, attempt.inner, &reason) {
       keyless = !saga.as_ref().is_some_and(|saga| keys::publish_key(name, saga, held));
     }
-  } else if let Ok(saga) = include::read_saga(&state.saga)
-    && let Some(entry) = saga.entries.iter().position(|found| found.id == attempt.entry)
-    && attempt.inner < saga.entries[entry].count
-    && machine::is_active(&state, &attempt.entry)
-  {
-    let mut list = state.active.iter().cloned().collect::<Vec<_>>();
-    for active in list.iter_mut().filter(|active| active.entry == attempt.entry) {
-      active.worked = pin::fingerprint(&saga, entry, attempt.inner + 1);
-    }
-    state = machine::with_active(state, list);
   }
   let receipt = Receipt {
     number: attempt.number,
@@ -198,6 +188,7 @@ pub(crate) fn retry_outcome(name: &str, saga: &Saga, state: State, attempt: &Att
 
 pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer) -> Result<Unlocked, Failure> {
   let saga = include::read_saga(&stored.saga)?;
+  pin::refuse_changed(&saga, &stored)?;
   let state = machine::settle(&saga, stored)?;
   let Some(place) = state.held.iter().position(|held| held.key == hash) else {
     return Err(stale::stale(Stale::Replaced, String::from("no gate waits on that key")));
@@ -206,7 +197,6 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
   let Some(entry) = saga.entries.iter().position(|found| found.id == held.id) else {
     return Err(Failure::from(format!("{} no longer holds the held entry {}; restore it", state.saga, held.id)));
   };
-  machine::stale_hold(&saga, &held, entry).map_or(Ok(()), |message| Err(stale::stale(Stale::Replaced, message)))?;
   let index = machine::held_index(&saga, &held);
   let number = state.attempts + 1;
   let (state, outcome, events, code, keyless) = match machine::route_press(&saga, &held, answer).map_err(Failure::from)? {
@@ -222,8 +212,7 @@ pub(crate) fn open_hold(name: &str, stored: State, hash: String, answer: Answer)
         entry: held.id.clone(),
         inner: held.inner,
         fixing,
-        work: held.work.clone(),
-        whole: pin::entry_whole(&saga, &held.id),
+        work: pin::step_work(&saga, &held.id, held.inner).unwrap_or_default(),
       };
       let mut consumed = state;
       consumed.held[place].key = String::new();
@@ -338,6 +327,20 @@ pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<State> {
   Ok(state)
 }
 
+fn keep_asked(name: &str, state: &State) {
+  if !state.waiting {
+    keys::retire_begin_request(name);
+  } else if let Ok(saga) = include::read_saga(&state.saga)
+    && let Err(problem) = keys::refresh_begin_request(name, &saga, state)
+  {
+    warn::warn(format!("{:#}", problem));
+  }
+  let answered = keys::pending_drop_chapters(name).is_some_and(|ids| ids.iter().all(|id| machine::is_dropped(state, id)));
+  if answered {
+    keys::retire_drop_key(name);
+  }
+}
+
 pub(crate) fn maintain(settle: bool) {
   drop::finish_drops();
   let Ok(names) = store::started() else { return };
@@ -350,12 +353,6 @@ pub(crate) fn maintain(settle: bool) {
       let _ = history::append_events(&name, stored);
       continue;
     }
-    if let Ok(stored) = &read
-      && let Some(recorded) = crate::features::record_config_at_once(stored)
-    {
-      let _ = store::write_state(&name, &recorded);
-    }
-    let read = store::read_state(&name);
     if let Err(problem) = keys::refresh_accept_request(&name) {
       warn::warn(format!("{:#}", problem));
     }
@@ -364,12 +361,7 @@ pub(crate) fn maintain(settle: bool) {
     let recovered = if settle { recover(&name, stored) } else { Ok(stored) };
     match recovered {
       Ok(recovered) => {
-        if recovered.waiting
-          && let Ok(saga) = include::read_saga(&recovered.saga)
-          && let Err(problem) = keys::refresh_begin_key(&name, &saga, &recovered)
-        {
-          warn::warn(format!("{:#}", problem));
-        }
+        keep_asked(&name, &recovered);
         if let Err(problem) = keys::repair_keys(&name, recovered) {
           warn::warn(format!("{:#}", problem));
         }

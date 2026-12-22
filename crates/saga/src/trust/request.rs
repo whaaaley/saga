@@ -2,9 +2,6 @@ use crate::commands::registry;
 use crate::format::include;
 use crate::gates::keys;
 use crate::state::store;
-use crate::trust::sign;
-use crate::trust::sign::{NO_STATE_FOLDER, Sealed};
-use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,6 +16,8 @@ pub(crate) struct RequestFile {
   pub(crate) binding: String,
   pub(crate) saga: String,
   pub(crate) slot: String,
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  pub(crate) answered: String,
 }
 
 pub(crate) struct Asking<'a> {
@@ -27,6 +26,8 @@ pub(crate) struct Asking<'a> {
   pub(crate) detail: String,
   pub(crate) binding: &'a str,
 }
+
+pub(crate) const NO_STATE_FOLDER: &str = "no state folder for saga: set XDG_STATE_HOME";
 
 pub(crate) const NO_REQUEST_FOLDER: &str = "no folder for requests: set XDG_STATE_HOME";
 
@@ -47,10 +48,6 @@ pub(crate) fn request_folder() -> Option<PathBuf> {
   Some(key_folder()?.join(project_relative()?).join("saga"))
 }
 
-pub(crate) fn request_id(key: &str) -> String {
-  keys::hash_key(key.trim())[..16].to_string()
-}
-
 fn read_request_file(path: &Path) -> Option<RequestFile> {
   toml::from_str(&fs::read_to_string(path).ok()?).ok()
 }
@@ -69,16 +66,21 @@ pub(crate) fn read_request(id: &str) -> Option<RequestFile> {
   read_request_file(&request_folder()?.join(format!("{}.toml", id)))
 }
 
-pub(crate) fn slot_key(name: &str, slot: &str) -> Option<(String, String)> {
-  let (id, _) = filed_requests().into_iter().find(|(_, file)| file.saga == name && file.slot == slot)?;
-  let key = fs::read_to_string(request_folder()?.join(format!("{}.key", id))).ok()?;
-  Some((id, key.trim().to_string()))
+pub(crate) fn slot_request(name: &str, slot: &str) -> Option<(String, RequestFile)> {
+  filed_requests().into_iter().find(|(_, file)| file.saga == name && file.slot == slot)
+}
+
+pub(crate) fn file_once(name: &str, slot: &str, asking: Asking) -> anyhow::Result<()> {
+  let filed = slot_request(name, slot).is_some_and(|(_, file)| file.binding == asking.binding && file.title == asking.title && file.detail == asking.detail);
+  if filed {
+    return Ok(());
+  }
+  file_request(name, slot, asking).map(drop)
 }
 
 pub(crate) fn remove_request(id: &str) -> anyhow::Result<()> {
   let folder = request_folder().ok_or(NO_REQUEST_FOLDER).map_err(anyhow::Error::msg)?;
-  store::remove_present(&folder.join(format!("{}.toml", id)))?;
-  store::remove_present(&folder.join(format!("{}.key", id)))
+  store::remove_present(&folder.join(format!("{}.toml", id)))
 }
 
 pub(crate) fn retire_slot(name: &str, slot: &str) {
@@ -112,8 +114,7 @@ pub(crate) fn file_request(name: &str, slot: &str, asking: Asking) -> anyhow::Re
   fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(cannot).map_err(anyhow::Error::msg)?;
   fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).map_err(cannot).map_err(anyhow::Error::msg)?;
   retire_slot(name, slot);
-  let key = keys::fresh_id()?;
-  let id = request_id(&key);
+  let id = keys::random_hex::<8>()?;
   let file = RequestFile {
     tool: String::from("saga"),
     project: fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default(),
@@ -123,62 +124,22 @@ pub(crate) fn file_request(name: &str, slot: &str, asking: Asking) -> anyhow::Re
     binding: String::from(asking.binding),
     saga: String::from(name),
     slot: String::from(slot),
+    answered: String::new(),
   };
   let text = toml::to_string(&file).map_err(anyhow::Error::from)?;
-  write_private(&folder, &format!("{}.key", id), &key)?;
   write_private(&folder, &format!("{}.toml", id), &text)?;
-  Ok(key)
+  Ok(id)
 }
 
-pub(crate) fn remove_orphan_keys() {
-  let Some(folder) = request_folder() else { return };
-  let Ok(entries) = fs::read_dir(&folder) else { return };
-  for entry in entries.flatten() {
-    let path = entry.path();
-    if path.extension().is_some_and(|extension| extension == "key") && !path.with_extension("toml").exists() {
-      let _ = fs::remove_file(path);
-    }
-  }
+pub(crate) fn mark_answered(id: &str, answer: &str) -> anyhow::Result<()> {
+  let folder = request_folder().ok_or(NO_REQUEST_FOLDER).map_err(anyhow::Error::msg)?;
+  let Some(file) = read_request(id) else { return Ok(()) };
+  let answered = RequestFile { answered: String::from(answer), ..file };
+  write_private(&folder, &format!("{}.toml", id), &toml::to_string(&answered).map_err(anyhow::Error::from)?)
 }
 
-#[derive(Deserialize, Serialize, Clone)]
-pub(crate) struct Decision {
-  pub(crate) id: String,
-  pub(crate) answer: String,
-  pub(crate) hash: String,
-  pub(crate) saga: String,
-  pub(crate) slot: String,
-  pub(crate) kind: String,
-  #[serde(default)]
-  pub(crate) window: String,
-  pub(crate) done: bool,
-  #[serde(default)]
-  pub(crate) stale: String,
-}
-
-fn ledger_folder() -> Option<PathBuf> {
-  Some(project_state_folder()?.join("decided"))
-}
-
-pub(crate) fn write_decision(decision: &Decision) -> anyhow::Result<()> {
-  let folder = ledger_folder().ok_or(NO_STATE_FOLDER).map_err(anyhow::Error::msg)?;
-  fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
-  let text = toml::to_string(decision).map_err(anyhow::Error::from)?;
-  let path = folder.join(format!("{}.toml", decision.id));
-  store::write_file(&path.to_string_lossy(), &sign::sealed(Sealed::Decided, &decision.id, &text)?)
-}
-
-pub(crate) fn read_decision(id: &str) -> Option<Decision> {
-  let path = ledger_folder()?.join(format!("{}.toml", id));
-  let body = sign::unseal(Sealed::Decided, id, &fs::read(path).ok()?).ok()?;
-  toml::from_str(&body).ok()
-}
-
-pub(crate) fn unfinished_decisions() -> Vec<Decision> {
-  let Some(folder) = ledger_folder() else { return Vec::new() };
-  let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
-  let ids: Vec<String> = entries.flatten().map(|entry| include::stem(&entry.path().to_string_lossy())).collect();
-  ids.iter().filter_map(|id| read_decision(id)).filter(|decision| !decision.done).collect()
+pub(crate) fn unfinished() -> Vec<(String, String)> {
+  filed_requests().into_iter().filter(|(_, file)| !file.answered.is_empty()).map(|(id, file)| (id, file.answered)).collect()
 }
 
 pub(crate) fn move_slot(name: &str, from: &str, to: &str) {

@@ -107,7 +107,7 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     return Err(anyhow::Error::msg("every started saga is complete; name one with --saga"));
   };
   crate::commands::decide::stop_auto_check_locked(&_lock, &name)?;
-  let (saga, state) = store::load(&name)?;
+  let (saga, state) = store::load_unchanged(&name)?;
   let named_ids: Vec<&str> = named.iter().filter_map(|number| entry_of(&saga, number).ok()).map(|entry| saga.entries[entry].id.as_str()).collect();
   for attempt in machine::all_attempts(&state) {
     let Some(entry) = saga.entries.iter().find(|found| found.id == attempt.entry) else { continue };
@@ -155,11 +155,13 @@ pub(crate) fn reshape(chosen: Option<String>, named: &[&str], edit: impl Fn(&Sag
     if entry == attempt.entry {
       return attempt;
     }
-    let unchanged = attempt.whole == pin::entry_whole(&saga, &attempt.entry);
-    let whole = if unchanged { pin::entry_whole(&reshaped_saga, &entry) } else { attempt.whole.clone() };
-    Attempt { whole, entry, ..attempt }
+    Attempt { entry, ..attempt }
   };
-  let restamped = machine::renamed(&state, &renamed, &restamp_attempt);
+  let moved = machine::renamed(&state, &renamed, &restamp_attempt);
+  let restamped = State {
+    hash: pin::saga_hash(&reshaped_saga, &moved),
+    ..moved
+  };
   machine::settle(&reshaped_saga, restamped.clone())?;
   store::write_file(&restamped.saga, &written)?;
   keys::restamp_drop_chapter(&name, &stamped)?;

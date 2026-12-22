@@ -14,7 +14,7 @@ pub(crate) fn open_finding(chosen: Option<String>, number: &str) -> anyhow::Resu
   let Some(name) = shape::pick(chosen)? else {
     return Err(anyhow::Error::msg("no saga is in progress"));
   };
-  let (saga, loaded) = store::load(&name)?;
+  let (saga, loaded) = store::load_unchanged(&name)?;
   outcome::refuse_waiting(&name, &loaded)?;
   let state = loaded;
   outcome::refuse_running(&state)?;

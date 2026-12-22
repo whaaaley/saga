@@ -12,7 +12,6 @@ use crate::state::agents::Log;
 use crate::state::{runners, store};
 use crate::trust::{pin, request};
 use anyhow::Context;
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,26 +32,14 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   if chapter.agent.is_none() {
     reviewer_of(config_path, &config_read)?;
   }
-  let mut pinned = pin_config(config_path, &config_read, Some(&copy_folder()?));
-  let config = pinned.fingerprint;
-  if state.config != config {
-    return Err(anyhow::Error::msg(CONFIG_CHANGED));
-  }
-  let (runs, setting) = match &chapter.agent {
-    Some(agent) => (pinned.agents.remove(agent).flatten(), tools.as_ref().and_then(|tools| tools.get("agents")?.get(agent))),
-    None => (pinned.review, tools.as_ref().and_then(|tools| tools.get(crate::config::REVIEW))),
-  };
-  let Some(reviewers) = runs else {
-    return Err(anyhow::Error::msg("cannot copy the reviewer's scripts into saga's state"));
-  };
+  let setting = tools.as_ref().and_then(|tools| setting_of(tools, chapter.agent.as_deref()));
   let listed = setting.is_some_and(serde_json::Value::is_array);
-  let written = commands_of(setting);
+  let reviewers = commands_of(setting);
   let id = keys::fresh_id()?;
   let ids = match listed {
     true => reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?,
     false => vec![id.clone()],
   };
-  let token = keys::fresh_id()?;
   let session = review_folder(&name)?;
   let sessions = match listed {
     true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<anyhow::Result<Vec<PathBuf>>>()?,
@@ -62,16 +49,12 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   let place = machine::place_of(saga, state.at(saga));
   let round = state.rejected() + 1;
   let counted = place.clone().map(|(entry, inner)| (entry, inner, round));
-  let tokens = match listed {
-    true => reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?,
-    false => vec![token],
-  };
-  let named = |k: usize| written.get(k).map_or("", String::as_str);
+  let named = |k: usize| reviewers.get(k).map_or("", String::as_str);
   let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, listed.then_some(k), named(k), number, &goal, &ids[k], counted.clone())).collect();
   let lease = take_driver_lease(&name)?;
   let mut launches = Vec::new();
   for k in 0..reviewers.len() {
-    launches.push(launch(&reviewers[k], &sessions[k], &tokens[k], &logs[k], &output_path(&name, if listed { k } else { 0 })?)?);
+    launches.push(launch(&reviewers[k], &sessions[k], &logs[k], &output_path(&name, if listed { k } else { 0 })?)?);
   }
   let state = machine::with_issued(state, (0..reviewers.len()).map(|k| reviewer_label(named(k))).collect());
   let state = store::with_checkpoint(&name, state)?;
@@ -81,7 +64,6 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     hash: keys::hash_key(&ids[k]),
     answer: None,
     runner: gates::process::identity(launches[k].0.id()),
-    token: Some(keys::hash_key(&tokens[k])),
   };
   let ballots = match listed {
     true => (0..reviewers.len()).map(ballot).collect(),
@@ -97,13 +79,11 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     entry: state.entry().clone().unwrap_or_default(),
     inner: state.inner().unwrap_or_default(),
     fixing: None,
-    work: state.worked().clone().unwrap_or_default(),
-    whole: pin::entry_whole(saga, &state.entry().clone().unwrap_or_default()),
-    config,
+    work: pin::step_work(saga, &state.entry().unwrap_or_default(), state.inner().unwrap_or_default()).unwrap_or_default(),
+    reviewer: setting.map(ToString::to_string).unwrap_or_default(),
     started: gates::process::now_millis(),
     supervisor: gates::process::own_identity()?,
     runner: if listed { None } else { gates::process::identity(launches[0].0.id()) },
-    token: if listed { None } else { Some(keys::hash_key(&tokens[0])) },
     consumed: None,
     ballots,
     auto: false,
@@ -268,23 +248,13 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
         crate::gates::spawn::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
         log.end("no verdict");
         log = run_log(job.name, job.ballot, job.who, job.number, job.goal, &job.id, job.counted.clone());
-        let token = keys::fresh_id()?;
-        (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &token, &log, &output_path(job.name, job.ballot.unwrap_or(0))?)?;
+        (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &log, &output_path(job.name, job.ballot.unwrap_or(0))?)?;
         let guard = store::lock()?;
         let now = store::read_state(job.name).ok().filter(|now| now.run == job.run);
         let runner = gates::process::identity(child.id());
-        let renew = |attempt: &mut Attempt| {
-          let hash = Some(keys::hash_key(&token));
-          match job.ballot.and_then(|k| attempt.ballots.get_mut(k)) {
-            Some(ballot) => {
-              ballot.runner = runner;
-              ballot.token = hash;
-            }
-            None => {
-              attempt.runner = runner;
-              attempt.token = hash;
-            }
-          }
+        let renew = |attempt: &mut Attempt| match job.ballot.and_then(|k| attempt.ballots.get_mut(k)) {
+          Some(ballot) => ballot.runner = runner,
+          None => attempt.runner = runner,
         };
         let Some(renamed) = now.and_then(|now| machine::with_attempt(now, &job.attempt_hash, renew)) else {
           gates::process::stop_group(child.id());
@@ -470,7 +440,7 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
   }
   for (key, allowed) in [(crate::config::REVIEW, &["review_dir"][..]), (crate::config::ISSUES, &[][..])] {
     for command in commands_of(tools.get(key)) {
-      if let Some(refused) = refused_command(&command, key, allowed) {
+      if let Some(refused) = placeholders::refused(&command, key, allowed) {
         return Err(anyhow::Error::msg(unreadable(&refused)));
       }
     }
@@ -483,7 +453,7 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
   features::refuse_bad_agents(path, tools)?;
   for (name, setting) in tools.get("agents").and_then(serde_json::Value::as_object).into_iter().flatten() {
     for command in commands_of(Some(setting)) {
-      if let Some(refused) = refused_command(&command, &format!("agents.{}", name), &["review_dir", "build_dir"]) {
+      if let Some(refused) = placeholders::refused(&command, &format!("agents.{}", name), &["review_dir", "build_dir"]) {
         return Err(anyhow::Error::msg(unreadable(&refused)));
       }
     }
@@ -493,101 +463,22 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
   Ok(Some(tools.clone()))
 }
 
-pub(crate) fn reviewer_command() -> String {
+fn setting_of<'a>(tools: &'a serde_json::Map<String, serde_json::Value>, agent: Option<&str>) -> Option<&'a serde_json::Value> {
+  match agent {
+    Some(agent) => tools.get("agents")?.get(agent),
+    None => tools.get(crate::config::REVIEW),
+  }
+}
+
+pub(crate) fn reviewer_setting(agent: Option<&str>) -> String {
   let (path, read) = crate::config::load();
-  reviewer_command_of(&path, &read)
+  let tools = tools_config_of(&path, &read).ok().flatten().unwrap_or_default();
+  setting_of(&tools, agent).map(ToString::to_string).unwrap_or_default()
 }
 
-pub(crate) fn reviewer_command_of(path: &Path, read: &std::io::Result<String>) -> String {
-  match tools_config_of(path, read) {
-    Ok(Some(tools)) => match tools.get(crate::config::REVIEW) {
-      Some(serde_json::Value::String(command)) => command.clone(),
-      Some(listed @ serde_json::Value::Array(_)) => listed.to_string(),
-      _ => String::new(),
-    },
-    _ => String::new(),
-  }
-}
-
-pub(crate) fn config_fingerprint() -> String {
-  let (path, read) = crate::config::load();
-  fingerprint_of_config(&path, &read)
-}
-
-pub(crate) fn fingerprint_of_config(path: &Path, read: &std::io::Result<String>) -> String {
-  pin_config(path, read, None).fingerprint
-}
-
-pub(crate) struct ConfigPin {
-  pub(crate) fingerprint: String,
-  pub(crate) review: Option<Vec<String>>,
-  pub(crate) issues: Option<String>,
-  pub(crate) agents: std::collections::HashMap<String, Option<Vec<String>>>,
-}
-
-pub(crate) fn pin_config(path: &Path, read: &std::io::Result<String>, copies: Option<&Path>) -> ConfigPin {
-  let mut review = None;
-  let mut issues = None;
-  let mut agents = std::collections::HashMap::new();
-  let fields = match tools_config_of(path, read) {
-    Ok(Some(tools)) => {
-      let reviewer = tools.get(crate::config::REVIEW).map(|reviewer| reviewer.to_string()).unwrap_or_default();
-      let mut fields = vec![String::from("saga"), reviewer];
-      let mut runs = Some(Vec::new());
-      for command in commands_of(tools.get(crate::config::REVIEW)) {
-        let pinned = pin_command(&command, copies);
-        fields.extend(pinned.fields);
-        runs = runs.zip(pinned.run).map(|(mut runs, run)| {
-          runs.push(run);
-          runs
-        });
-      }
-      review = runs;
-      if let Some(named) = tools.get("agents").and_then(serde_json::Value::as_object) {
-        fields.push(String::from("agents"));
-        fields.push(serde_json::Value::Object(named.clone()).to_string());
-        for (name, setting) in named {
-          let mut runs = Some(Vec::new());
-          for command in commands_of(Some(setting)) {
-            let pinned = pin_command(&command, copies);
-            fields.extend(pinned.fields);
-            runs = runs.zip(pinned.run).map(|(mut runs, run)| {
-              runs.push(run);
-              runs
-            });
-          }
-          agents.insert(name.clone(), runs);
-        }
-      }
-      if let Some(setting) = tools.get(crate::config::ISSUES) {
-        fields.push(String::from("issues"));
-        fields.push(setting.to_string());
-        let pinned = pin_command(setting.as_str().unwrap_or_default(), copies);
-        fields.extend(pinned.fields);
-        issues = pinned.run;
-      }
-      fields
-    }
-    Ok(None) => vec![String::from("none")],
-    Err(problem) => vec![String::from("unreadable"), format!("{:#}", problem)],
-  };
-  let mut fields = fields;
-  let config: serde_json::Value = read.as_ref().ok().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
-  let always = crate::features::always_of(&config);
-  if !always.is_empty() {
-    fields.push(String::from("auto_accept"));
-    fields.push(always);
-  }
-  if config.pointer("/saga/features/config_approval") == Some(&serde_json::Value::Bool(true)) {
-    fields.push(String::from("config_approval"));
-  }
-  let fingerprint = pin::hash_fields(&fields);
-  ConfigPin { fingerprint, review, issues, agents }
-}
-
-struct PinnedCommand {
-  fields: Vec<String>,
-  run: Option<String>,
+pub(crate) fn agent_commands(path: &Path, read: &std::io::Result<String>, agent: &str) -> anyhow::Result<Vec<String>> {
+  let tools = tools_config_of(path, read)?.unwrap_or_default();
+  Ok(commands_of(setting_of(&tools, Some(agent))))
 }
 
 pub(crate) fn rebase_command(command: &str, folder: &Path) -> String {
@@ -606,15 +497,6 @@ pub(crate) fn rebase_command(command: &str, folder: &Path) -> String {
   line
 }
 
-pub(crate) fn absolute_scripts(command: &str) -> Vec<String> {
-  shell_parts(command)
-    .iter()
-    .filter_map(|words| script_word(words))
-    .filter(|word| Path::new(&word.text).is_absolute())
-    .map(|word| word.text.clone())
-    .collect()
-}
-
 fn script_word(words: &[Word]) -> Option<&Word> {
   let mut rest = words.iter();
   let first = rest.next()?;
@@ -623,60 +505,6 @@ fn script_word(words: &[Word]) -> Option<&Word> {
     Some(name) if INTERPRETERS.contains(name) => rest.find(|word| !word.text.starts_with('-')),
     _ => Some(first),
   }
-}
-
-fn pin_command(command: &str, copies: Option<&Path>) -> PinnedCommand {
-  let mut fields = Vec::new();
-  let mut swaps = Vec::new();
-  let mut copied = true;
-  for words in shell_parts(command) {
-    let Some(script) = script_word(&words) else { continue };
-    let Some(resolved) = crate::config::script_file(&script.text) else {
-      fields.push(script.text.clone());
-      fields.push(String::from("missing"));
-      copied = false;
-      continue;
-    };
-    let Ok(bytes) = fs::read(&resolved) else {
-      fields.push(resolved.to_string_lossy().into_owned());
-      fields.push(String::from("unreadable"));
-      copied = false;
-      continue;
-    };
-    let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{:02x}", byte)).collect();
-    fields.push(resolved.to_string_lossy().into_owned());
-    fields.push(digest.clone());
-    if let Some(folder) = copies {
-      match write_copy(folder, &digest, &bytes) {
-        Ok(copy) => swaps.push((script.span.clone(), copy)),
-        Err(_) => copied = false,
-      }
-    }
-  }
-  let run = copies.filter(|_| copied).map(|_| {
-    let mut line = command.to_string();
-    for (span, copy) in swaps.iter().rev() {
-      line.replace_range(span.clone(), &format!("'{}'", copy.to_string_lossy().replace('\'', "'\\''")));
-    }
-    line
-  });
-  PinnedCommand { fields, run }
-}
-
-fn write_copy(folder: &Path, digest: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
-  use std::io::Write;
-  use std::os::unix::fs::OpenOptionsExt;
-  fs::create_dir_all(folder)?;
-  let copy = folder.join(digest);
-  let partial = folder.join(format!("{}.{}", digest, std::process::id()));
-  let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o700).open(&partial)?;
-  file.write_all(bytes)?;
-  fs::rename(&partial, &copy)?;
-  Ok(copy)
-}
-
-pub(crate) fn copy_folder() -> anyhow::Result<PathBuf> {
-  request::project_state_folder().map(|folder| folder.join("scripts")).ok_or_else(|| String::from(NO_KEY_FOLDER)).map_err(anyhow::Error::msg)
 }
 
 struct Word {
@@ -742,19 +570,6 @@ fn shell_parts(line: &str) -> Vec<Vec<Word>> {
 }
 
 static INTERPRETERS: LazyLock<HashSet<&str>> = LazyLock::new(|| ["sh", "bash", "dash", "zsh", "python", "python3", "node", "deno", "perl", "ruby"].into_iter().collect());
-
-pub(crate) const CONFIG_CHANGED: &str = "the saga config changed since saga start: the user accepts it in the window";
-
-pub(crate) fn config_changed_on(owner: &str) -> String {
-  format!("the saga config changed since saga start: the user accepts it on {}'s tab in the window", owner)
-}
-
-pub(crate) fn refuse_changed_config(state: &State) -> anyhow::Result<()> {
-  if state.config == config_fingerprint() {
-    return Ok(());
-  }
-  Err(anyhow::Error::msg(CONFIG_CHANGED))
-}
 
 fn commands_of(setting: Option<&serde_json::Value>) -> Vec<String> {
   match setting {
@@ -832,14 +647,9 @@ const NO_ANSWER: &str = "the reviewer gave no answer";
 
 type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>, Vec<std::thread::JoinHandle<()>>);
 
-fn launch(reviewer: &str, session: &Path, token: &str, log: &Log, output: &Path) -> anyhow::Result<Launched> {
+fn launch(reviewer: &str, session: &Path, log: &Log, output: &Path) -> anyhow::Result<Launched> {
   let expanded = placeholders::expand(reviewer, "review_dir", session);
-  let mut command = crate::gates::spawn::command(
-    &expanded,
-    crate::gates::spawn::Start::Released,
-    &[("SAGA_REVIEW_DIR", session.as_os_str()), ("SAGA_RUN_TOKEN", std::ffi::OsStr::new(token))],
-    None,
-  );
+  let mut command = crate::gates::spawn::command(&expanded, crate::gates::spawn::Start::Released, &[("SAGA_REVIEW_DIR", session.as_os_str())], None);
   let written = fs::OpenOptions::new().create(true).write(true).truncate(true).open(output);
   let written = written.with_context(|| format!("cannot write {}", output.display()))?;
   written.lock().with_context(|| format!("cannot lock {}", output.display()))?;
@@ -1049,67 +859,6 @@ pub(crate) fn review_folder(name: &str) -> anyhow::Result<PathBuf> {
 fn create_folder(folder: &Path) -> anyhow::Result<PathBuf> {
   fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
   Ok(folder.to_path_buf())
-}
-
-fn refused_command(command: &str, key: &str, allowed: &[&str]) -> Option<String> {
-  if let Some(refused) = placeholders::refused(command, key, allowed) {
-    return Some(refused);
-  }
-  let neutral = placeholders::neutral(command);
-  for words in shell_parts(&neutral) {
-    let Some(first) = words.first() else { continue };
-    let name = Path::new(&first.text).file_name().and_then(|name| name.to_str()).unwrap_or(&first.text).to_string();
-    let script = match INTERPRETERS.contains(name.as_str()) {
-      true => words.iter().skip(1).find(|word| !word.text.starts_with('-')),
-      false => Some(first),
-    };
-    let placeholder = placeholders::names(command).into_iter().find(|name| script.is_some_and(|script| script.text == placeholders::word(name)));
-    if let Some(name) = placeholder {
-      return Some(format!("saga.{} runs {{{}}}, which saga cannot read for the script it runs", key, name));
-    }
-  }
-  unpinnable(&neutral).map(|construct| format!("saga.{} uses {}, which saga cannot read for the script it runs", key, construct))
-}
-
-fn unpinnable(command: &str) -> Option<String> {
-  let mut quote = None;
-  let mut characters = command.chars().peekable();
-  while let Some(character) = characters.next() {
-    match (quote, character) {
-      (Some('\''), '\'') | (Some('"'), '"') => quote = None,
-      (Some('\''), _) => {}
-      (Some(_), '\\') => return Some(character.to_string()),
-      (None, '\\') if characters.peek() == Some(&'\n') => return Some(character.to_string()),
-      (None, '\\') => {
-        characters.next();
-      }
-      (Some(_) | None, '$' | '`') => return Some(character.to_string()),
-      (Some(_), _) => {}
-      (None, '\'' | '"') => quote = Some(character),
-      (None, '(' | ')' | '{' | '}' | '<' | '>' | '*' | '?' | '[' | ']' | '~' | '#') => return Some(character.to_string()),
-      (None, _) => {}
-    }
-  }
-  let in_project = |text: &str| crate::config::script_file(text).is_some();
-  for words in shell_parts(command) {
-    let Some(first) = words.first() else { continue };
-    let name = Path::new(&first.text).file_name().and_then(|name| name.to_str()).unwrap_or(&first.text).to_string();
-    let script = match INTERPRETERS.contains(name.as_str()) {
-      true => match words.get(1) {
-        Some(word) if word.text.starts_with('-') => return Some(format!("{} with a flag before its script", name)),
-        Some(_) => 1,
-        None => return Some(format!("{} with no script file", name)),
-      },
-      false => 0,
-    };
-    if !in_project(&words[script].text) {
-      return Some(format!("{}, which is not a project script", words[script].text));
-    }
-    if let Some(read) = words.iter().enumerate().find(|(place, word)| *place != script && in_project(&word.text)) {
-      return Some(format!("{}, a project file it does not run as its script", read.1.text));
-    }
-  }
-  None
 }
 
 #[cfg(test)]

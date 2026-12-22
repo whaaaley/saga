@@ -1,10 +1,9 @@
 use crate::gates::check::OUTPUT_GRACE;
-use crate::gates::{drop, review, spawn};
+use crate::gates::{review, spawn};
 use crate::state::agents::Log;
 use crate::state::store;
 use anyhow::Context;
 use serde_json::{Map, Value};
-use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,34 +26,11 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
   let Some(command) = setting.as_str().filter(|command| !command.trim().is_empty()) else {
     return Err(anyhow::Error::msg(not_a_command()));
   };
-  let started = store::started()?;
-  if started.is_empty() {
+  if store::started()?.is_empty() {
     println!("issues off");
     return Ok(0);
   }
-  let pinned = review::pin_config(path, &read, Some(&review::copy_folder()?));
-  let mut checked = 0;
-  for name in &started {
-    let stored = store::read_state(name)?;
-    if !Path::new(&stored.saga).exists() {
-      let _lock = store::lock()?;
-      drop::request_drop(name, &format!("its saga file {} is gone", stored.saga))?;
-      continue;
-    }
-    if stored.config != pinned.fingerprint && !record_at_once(name, &pinned.fingerprint)? {
-      let Some(owner) = crate::commands::accept::config_owner(&started, &pinned.fingerprint)? else { continue };
-      return Err(anyhow::anyhow!("{}", review::config_changed_on(&owner)));
-    }
-    checked += 1;
-  }
-  if checked == 0 {
-    println!("issues off");
-    return Ok(0);
-  }
-  let Some(command) = pinned.issues.filter(|_| !command.is_empty()) else {
-    return Err(anyhow::Error::msg("cannot copy saga.hooks.issues' scripts into saga's state"));
-  };
-  let printed = run(&command)?;
+  let printed = run(command)?;
   let issues = printed
     .lines()
     .enumerate()
@@ -137,19 +113,6 @@ fn text(object: &Map<String, Value>, key: &str) -> anyhow::Result<Option<String>
 
 fn clean(value: &str) -> bool {
   !value.is_empty() && !value.chars().any(char::is_control)
-}
-
-fn record_at_once(name: &str, fingerprint: &str) -> anyhow::Result<bool> {
-  let _lock = store::lock()?;
-  let stored = store::read_state(name)?;
-  if stored.config == fingerprint {
-    return Ok(true);
-  }
-  let Some(recorded) = crate::features::record_config_at_once(&stored).filter(|recorded| recorded.config == fingerprint) else {
-    return Ok(false);
-  };
-  store::write_state(name, &recorded)?;
-  Ok(true)
 }
 
 fn take(held: &Arc<Mutex<Vec<u8>>>) -> Vec<u8> {

@@ -62,14 +62,6 @@ fn inside_a_word(command: &str) -> Option<String> {
   None
 }
 
-pub(crate) fn neutral(command: &str) -> String {
-  names(command).iter().fold(String::from(command), |text, name| text.replace(&format!("{{{}}}", name), &word(name)))
-}
-
-pub(crate) fn word(name: &str) -> String {
-  format!("saga-placeholder-{}", name)
-}
-
 pub(crate) fn expand(command: &str, name: &str, value: &Path) -> String {
   let quoted = format!("'{}'", value.to_string_lossy().replace('\'', "'\\''"));
   command.replace(&format!("{{{}}}", name), &quoted)
