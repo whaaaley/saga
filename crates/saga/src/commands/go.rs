@@ -364,6 +364,9 @@ fn save_reported(path: &Path, fingerprint: &str) {
 }
 
 fn save_cursor(path: &Path, cursor: u64) {
+  if fs::read_to_string(path).is_ok_and(|saved| saved == cursor.to_string()) {
+    return;
+  }
   let partial = path.with_extension("cursor.partial");
   let saved = fs::write(&partial, cursor.to_string()).and_then(|()| fs::rename(&partial, path));
   if let Err(error) = saved {
@@ -489,6 +492,25 @@ mod tests {
     fn next_change(&mut self, left: Duration) {
       self.0.push(left);
     }
+  }
+
+  #[test]
+  fn saving_an_unmoved_cursor_leaves_its_file_alone_so_a_driver_never_wakes_itself() {
+    use std::os::unix::fs::MetadataExt;
+    let path = std::env::temp_dir().join(format!("saga-cursor-{}.cursor", std::process::id()));
+    let inode = || fs::metadata(&path).unwrap().ino();
+    save_cursor(&path, 7);
+    let _held = fs::File::open(&path).unwrap();
+    let first = inode();
+
+    save_cursor(&path, 7);
+    let unmoved = inode();
+    save_cursor(&path, 8);
+    let moved = inode();
+    let text = fs::read_to_string(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+
+    assert_eq!((unmoved == first, moved == first, text.as_str()), (true, false, "8"));
   }
 
   #[test]
