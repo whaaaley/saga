@@ -440,8 +440,8 @@ claims = [
   { op = "contains", value = "needs = [\"<id>\", ...]" },
 ]
 why = """
-A top-level entry names the earlier entries it needs, as a GitHub Actions job does, the entry before it by default, and saga opens the earliest entry whose needs are met, one at a time on main. needs stays outside the pin, and every command refuses a file in which worked-past or active work needs work not done.
-Decided by Dustin on 2026-12-03.
+A top-level entry names the earlier entries it needs, as a GitHub Actions job does, the entry before it by default. The run takes the entries in file order, so everything before the active entry has passed, and it stops at an entry whose need has not. needs is part of the saga's hash, and an edit that puts unfinished work before work that has begun is refused.
+Decided by Dustin on 2026-12-03 and simplified on 2026-12-21.
 """
 
 [[rule]]

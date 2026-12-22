@@ -145,7 +145,7 @@ pub(crate) fn print_marks(saga: &Saga, name: &str) {
 pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
   let mut passed = Vec::new();
   for entry in &saga.entries {
-    let reached = state.active.iter().chain(&state.shelved).find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
+    let reached = state.active.iter().find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
     let count = if machine::is_worked_past(state, &entry.id) { entry.count } else { reached };
     passed.extend(entry.first..entry.first + count);
   }

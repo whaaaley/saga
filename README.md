@@ -266,13 +266,15 @@ needs = ["contract"]
 saga = "screens"
 ```
 
-- `needs = ["<id>", ...]` names earlier top-level entries by their written ids, and `needs = []` needs nothing; an entry without `needs` needs the entry before it in file order, derived from the file on every read, so inserting an entry between two makes it the later one's need.
+- `needs = ["<id>", ...]` names earlier top-level entries by their written ids, and `needs = []` needs nothing; an entry without `needs` needs the entry before it in file order, derived from the file on every read, so inserting an entry between two makes it the later one's need; neither form changes the order the run takes.
 - A `needs` naming no entry, a later entry, the entry itself, or a position such as `@1` rather than a written id, makes the saga invalid, exiting 2 at any command with `entry <id> in <path> needs <name>, which is no earlier entry's id`, and `needs` in an included saga file exits 2 with `needs in <path> is allowed only in the started saga file`, so an edit placing an entry before one it needs is refused the same way.
 - A run always takes the first entry in file order that has not passed, and never skips one to reach a later entry; an entry has passed once every step of it has.
-- Since a need names only an earlier entry, it has passed by the time the run reaches the entry naming it. Should it not have, the run stops there with `stop: entry <id> needs <name>, which has not passed`, and never counts the entry as passed or moves past it.
+- Everything before the active entry has passed, so an entry's needs, which name only earlier ones, have passed by the time the run reaches it.
+- The run still checks an entry's needs as the entry starts. Should one not have passed, it stops there for the agent with `stop: entry <id> needs <name>, which has not passed`, starts no gate, counts no failure and never moves past the entry, and `saga go` checks the needs again.
+- Unfinished work never goes before work that has begun, whatever `needs` says: an edit that puts it there is refused, exiting 2 with `entry <id> has begun, so <name> cannot go before it: put <name> after it`, `<id>` being the first passed or active entry with unfinished work before it and `<name>` the first such unfinished entry.
 - A saga is complete only when every entry has passed.
 - `needs` is part of the saga's hash, as Noticing an edit states.
-- Steps appended to a passed entry reopen it only while no passed entry names it in a written `needs`, and otherwise exit 2 with `entry <id> needs <name>, so <name> cannot reopen for steps appended to it`.
+- Steps appended to a passed entry reopen it at the first new step only while no entry after it has begun, and are otherwise refused, exiting 2 with `entry <id> has passed: put the new steps in an entry of their own after the active one`, or `after the last one that passed` when no entry is active.
 
 ### One entry at a time
 
@@ -459,7 +461,7 @@ Every command exits 0 on success, 1 from `status` while a saga is running, pause
 - Every step or stop a command prints ends with one `next:` line telling the agent what to do, and `complete` with none:
   - running a gate, `next: stop`;
   - running with no gate started, `next: run saga go`;
-  - stopped for the agent on a failed check or build, `next: fix what failed, then run saga go`;
+  - stopped for the agent on a failed check or build, or on a need that has not passed, `next: fix what failed, then run saga go`;
   - stopped for the agent on findings, from a reviewer or the user, `next: fix each finding, then run saga go`;
   - stopped for the user on a sign-off, `next: show the user the work, then stop`, and on any other question, `next: tell the user what waits on them, then stop`;
   - paused, `next: tell the user the saga is paused, then stop`;
@@ -471,6 +473,7 @@ Every command exits 0 on success, 1 from `status` while a saga is running, pause
   - a gate running: `hint: saga wakes you only when it stops for you`;
   - no gate started: `hint: saga go runs every gate it can until one does not pass`;
   - stopped on a failed check or build: `hint: saga runs this check again when you go`;
+  - stopped on a need that has not passed: `hint: saga checks the needs again when you go`;
   - stopped on a reviewer's findings: `hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix`;
   - stopped on a fix of a rejected review: `hint: going runs this fix's check; the review runs again once every fix passes`;
   - stopped on the user's reason: `hint: going asks the user again` on a `user_review` step, and the hint of the gate it runs on any other;
@@ -550,7 +553,8 @@ A stop for the agent is one of:
 
 - a check or build that failed;
 - a review that rejected, or a fix of it whose gate did not pass;
-- a step the user rejected.
+- a step the user rejected;
+- an entry whose need has not passed, as [Dependencies](#dependencies) states.
 
 The agent answers it with `saga go`, once it has fixed what the stop names.
 
@@ -607,7 +611,7 @@ The round cap is the saga config's `saga.round_cap`, a whole number of at least 
 - saga never claims a finding was fixed, since only the next review can say so: a closed finding reads `answered`.
 - An agent that will not fix a finding, because a settled decision or a later step already answers it, writes why into `.saga/decisions.md`. Every review brief carries what the working agent claims is settled, worded as its claims for the reviewer to check, never as rulings: each line of `.saga/decisions.md`, when that file exists, under `Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:`; a `.saga/decisions.md` that exists but cannot be read stops the run with `cannot read .saga/decisions.md: <reason>` before issuing any id, counting nothing, so no reviewer runs without the decisions it was promised.
 - `saga status` prints one `finding: <k>. <text>` line per open finding after the check, and `saga status --steps` lists them under the active step after any fix lines, each indented six spaces, labeled `open` or `answered` padded to eight characters, then a space, `<k>. ` and the finding.
-- Findings are kept by round: the findings a rejected review gives belong to that review's round, so the first rejection's findings are round 1's while `saga status` already prints `round 2`. When the next review ends the round, or the step passes, that set stays with the step in the state, cleared only when the saga starts over or an append restarts the step's entry.
+- Findings are kept by round: the findings a rejected review gives belong to that review's round, so the first rejection's findings are round 1's while `saga status` already prints `round 2`. When the next review ends the round, or the step passes, that set stays with the step in the state, cleared only when the saga starts over or an edit removes the step.
 - Kept rounds are a record and never change, and only the live findings of the round under way decide anything.
 - `saga status --steps` lists a step's kept rounds under it, then on the active step its live findings, each set headed by a line `    round <k>` indented four spaces, the heading printed even when a step has one round, a round with no findings headed alone once its reviewers approved it or an escalation stopped it, and nothing printed for a step whose review never ended a round. On the first rejection of step 9 it prints:
 
@@ -633,7 +637,7 @@ The round cap is the saga config's `saga.round_cap`, a whole number of at least 
 - `saga status [--saga <name>] [--session <id>]` prints a short block for each started saga, or the one `--saga` names, sorted by name with one blank line between, writing nothing and starting nothing:
   - its first line, one of `<Name>: running step <n> of <total>`, `<Name>: stopped at step <n> of <total>, for the agent`, `<Name>: stopped at step <n> of <total>, for the user`, `<Name>: paused at step <n> of <total>` or `<Name>: complete`, with `, fix <k> of <m>` after the total while on a fix and then `, round <k>` past the first round, a saga that has not begun reading `<Name>: waits for the user to begin it`;
   - `running: check`, `running: build` or `running: review` while a gate runs, followed by ` (pauses after it)` once `saga stop` was given;
-  - `stop: <what>` on a stop: `check failed: <reason>`, `build failed: <reason>`, `review rejected`, `rejected by the user`, or for a question its kind and title, as `sign-off: <goal>`;
+  - `stop: <what>` on a stop: `check failed: <reason>`, `build failed: <reason>`, `review rejected`, `rejected by the user`, `entry <id> needs <name>, which has not passed`, or for a question its kind and title, as `sign-off: <goal>`;
   - `id: <id>` on a stop for the user, then each line of the question's `detail` indented two spaces, then `rejected: <reason>` when the user rejected this question and it still stands;
   - `goal:` and `check:` of the active step or fix, when there is one, and one `finding: <k>. <text>` line per open finding;
   - the hint block.
@@ -702,7 +706,7 @@ The round cap is the saga config's `saga.round_cap`, a whole number of at least 
 - Each takes saga's lock, does what the table in [Stops](#stops) states in one state write, removes the request file and exits 0, never running a gate itself, so a press returns at once. An end writes its record first, so an answer cut off anywhere finishes at the next command without acting twice.
 - `saga accept` prints `begun <name>`, `passed step <n>` for a `sign-off` or `escalated` question, `step <n> runs again` for a `capped` one, `accepted the saga`, `ended <name>` or `restored <name> run <id>`, then the saga's block.
 - `saga reject` prints `rejected step <n>: <reason>` for a question that names a step, and otherwise `not begun <name>`, `kept the refusal`, `kept <name>` or `left <name> run <id>`, then the saga's block.
-- An edit that breaks the run, one Editing a saga refuses, one placing unfinished work before passed work, or one leaving a need unmet, makes `accept` exit 2 naming what to fix, with nothing written.
+- An edit that breaks the run, one Editing a saga refuses, or one placing unfinished work before passed or active work, makes `accept` exit 2 naming what to fix, with nothing written.
 - The reason is one line: a missing or blank one exits 2 with `a reject needs its reason`, and one holding a newline or other control character with `a reject reason must be one line with no control characters`.
 - With nothing waiting both exit 2 with `nothing waits for the user`, and with an id whose question has gone, with `request <id> is stale: the window shows the current one`.
 
@@ -720,7 +724,7 @@ The round cap is the saga config's `saga.round_cap`, a whole number of at least 
   - a freshness test: `touching <path> passes; check what was written, such as grep -q '<text>' <path> beside the -nt test`;
   - a line count: `a count of lines passes on files with nothing in them; count what they must hold, such as grep -c '<text>'`.
 - `saga lint` exits 0 when no check is weak and 1 after every warning when any is, either way ending with its hint block, `hint: saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it` then the shared `skill:` line; it exits 2 with the shared refusal hint block when the saga file is missing or invalid, as `start` would.
-- On a saga started from the same file, `saga lint` also checks the file against the run's state with the checker every command uses, and prints, after the warnings, one line `error: <refusal>` for every entry the file breaks, `<refusal>` the text any command would exit 2 with for it, as `error: entry c12 needs c9, which is not done yet`: a passed or active entry placed after unfinished work, a passed or active entry whose need has not passed, an edit to the steps of the entry being worked that Editing a saga refuses, and a saga whose hash no longer matches, which the user's Accept settles rather than an edit; a removed entry is no error, since an edit may remove any.
+- On a saga started from the same file, `saga lint` also checks the file against the run's state with the checker every command uses, and prints, after the warnings, one line `error: <refusal>` for every entry the file breaks, `<refusal>` the text any command would exit 2 with for it, as `error: entry c12 has begun, so c9 cannot go before it: put c9 after it`: a passed or active entry placed after unfinished work, steps appended to a passed entry once a later one has begun, an edit to the steps of the entry being worked that Editing a saga refuses, and a saga whose hash no longer matches, which the user's Accept settles rather than an edit; a removed entry is no error, since an edit may remove any.
 - When any `error:` line printed, `saga lint` exits 2, ahead of the exit 1 for a weak check, ending with the same hint block; it still writes nothing, takes no lock, makes no request and finishes no cut-off decision, so a changed saga is named but asks for no Accept.
 - Run `saga lint <saga>` after every hand edit of a started saga's file, before any other command, and put back each break it names, or stop for the user's Accept on a changed saga.
 - `saga lint` with no argument or more than one exits 2 with the usage.
@@ -1118,11 +1122,11 @@ saga reads the saga file again on every command, so an edit to a running saga ta
 
 - Adding, removing or reordering entries after the active one takes effect at once, and the active step stays the one the agent is on wherever entries move.
 - A complete saga that gains a top-level entry after its last passed one becomes active again at that entry's first step.
-- When steps are only appended to the end of a passed entry that may reopen, as Dependencies states, that entry is no longer passed, so it is the first in file order that has not passed and the run takes it up at its first new step. An entry after it that was active becomes pending again, its round counts, round and any fix released, and starts over from its first step when reached, and any running gate of that displaced work is cancelled with its live findings and fix, so nothing from it applies to the new step.
-- A changed hash, waiting on the user's Accept as Noticing an edit states, a passed or active entry with a need that has not passed, and a saga file that is gone or invalid exit 2, naming the entry or file to fix.
+- When steps are only appended to the end of a passed entry that may reopen, as Dependencies states, that entry is no longer passed, and the run takes it up at its first new step. No entry after it has begun, so no other work moves.
+- A changed hash, waiting on the user's Accept as Noticing an edit states, an edit Dependencies refuses, and a saga file that is gone or invalid exit 2, naming the entry or file to fix.
 - Each round count is saved with its entry's id, the step's place in it and the count.
-- An attempt whose step's goal, check, agent, brief or needs, or whose reviewer command, changed while it ran is cancelled in its outcome write, counting nothing, and the run decides again, so an edit made mid-review never passes unreviewed, except an edit only to `next` texts, which is no change to the work, so the outcome stands and the next step it prints reads the new wording.
-- A running fix clears when its step passes, the saga starts over, or its entry is displaced as above, while a step returning from its fixes to its review keeps its round.
+- An attempt whose step's goal, check, agent or brief, or whose reviewer command, changed while it ran is cancelled in its outcome write, counting nothing, and the run decides again, so an edit made mid-review never passes unreviewed, except an edit only to `next` texts, which is no change to the work, so the outcome stands and the next step it prints reads the new wording.
+- A running fix clears when its step passes or the saga starts over, while a step returning from its fixes to its review keeps its round.
 - A reviewer command changed while its review runs cancels that review, printing `the reviewer command changed while the review ran`, and the run reviews again with the new command; any other config change cancels nothing.
 
 ## Project structure

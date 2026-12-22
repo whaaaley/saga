@@ -80,6 +80,7 @@ impl Shown<'_> {
         let gate = if self.builds()? { "build" } else { "check" };
         Some(format!("{} failed: {}", gate, why.lines().next().unwrap_or_default()))
       }
+      Stop::Unmet(problem) => Some(problem.clone()),
       Stop::Rejected { by_user: true } => Some(String::from("rejected by the user")),
       Stop::Rejected { by_user: false } => Some(String::from("review rejected")),
       Stop::Asks(kind) => seen.question.as_ref().map(|question| format!("{}: {}", kind.word(), question.title)),
@@ -106,6 +107,7 @@ impl Shown<'_> {
       Decision::Stop(Stop::Complete) => COMPLETE_HINT,
       Decision::Stop(Stop::Paused) => return format!("saga go --saga {} takes it up again where it stopped", shell_quoted(self.name)),
       Decision::Stop(Stop::Asks(_)) => ASKED_HINT,
+      Decision::Stop(Stop::Unmet(_)) => "saga checks the needs again when you go",
       Decision::Stop(_) if fixing => "going runs this fix's check; the review runs again once every fix passes",
       Decision::Stop(_) => match gate {
         Some((_, true)) => "going asks the user again",
@@ -124,6 +126,7 @@ impl Shown<'_> {
       Decision::Stop(Stop::Asks(Kind::SignOff)) => "show the user the work, then stop",
       Decision::Stop(Stop::Asks(_)) => "tell the user what waits on them, then stop",
       Decision::Stop(Stop::Failed(_)) => return Some(self.written(false).unwrap_or_else(|| String::from("fix what failed, then run saga go"))),
+      Decision::Stop(Stop::Unmet(_)) => "fix what failed, then run saga go",
       Decision::Stop(Stop::Rejected { .. }) => return Some(self.written(true).unwrap_or_else(|| String::from("fix each finding, then run saga go"))),
     };
     Some(String::from(built_in))

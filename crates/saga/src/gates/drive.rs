@@ -315,4 +315,31 @@ mod tests {
     assert_eq!(guard, 1);
     assert_eq!(settled.stopped(), Some(&Stopped::SignOff));
   }
+
+  #[test]
+  fn going_on_a_need_that_has_not_passed_starts_no_gate_and_counts_no_failure() {
+    const TWO: &str = "{ gate = \"agent_review\" }\n\n[[step]]\nid = \"b\"\ngoal = \"Review b\"\ncheck = { gate = \"agent_review\" }";
+    let rejected = || {
+      let event = Event::Reviewed {
+        answer: crate::gates::outcome::Answer::Reject(String::from("1. boom")),
+        cap: 5,
+      };
+      Progression::new(&read(TWO), begun(TWO)).apply(event).unwrap().state
+    };
+    for (mode, reached) in [(Mode::Named, begun(TWO)), (Mode::Named, rejected()), (Mode::Alone, rejected()), (Mode::Driving, begun(TWO))] {
+      let fake = Fake::new(TWO, true);
+      let text = toml::to_string(&reached).unwrap().replace("entry = \"a\"", "entry = \"b\"");
+      *fake.state.borrow_mut() = toml::from_str(&text).unwrap();
+      let before = fake.state.borrow().clone();
+      let mut live = Live::new(&fake, "drive");
+
+      let step = Run::new(&mut live, mode).next().unwrap().unwrap();
+
+      let (saga, state) = fake.load("drive").unwrap();
+      let decision = question::decision("drive", &saga, &state);
+      assert!(matches!((&step, &decision), (Step::Stopped(left), Decision::Stop(stop)) if left == stop && stop.agent()), "{:?} {:?}", step, decision);
+      assert_eq!(*fake.log.borrow(), ["lock 1"]);
+      assert_eq!(toml::to_string(&state).unwrap(), toml::to_string(&before).unwrap());
+    }
+  }
 }

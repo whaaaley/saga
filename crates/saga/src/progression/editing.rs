@@ -13,7 +13,6 @@ pub(crate) fn kept(saga: &Saga, stored: State) -> State {
   state.passed.retain(|passed| stays(&passed.id));
   state.rounds.retain(|record| stays(&record.id));
   state.kept.retain(|round| stays(&round.id));
-  state.shelved.retain(|active| stays(&active.entry));
   state.began.retain(|began| stays(&began.id));
   state.signed.retain(|signed| stays(&signed.id));
   state.active = state.active.filter(|active| stays(&active.entry));
@@ -32,7 +31,7 @@ fn worked(stored: &State, id: &str) -> Option<&'static str> {
   let asks = |active: &Active| matches!(active.stopped, Some(Stopped::SignOff | Stopped::Escalated { .. } | Stopped::Capped { .. }));
   if stored.active.iter().any(|active| active.entry == id && asks(active)) {
     Some("waiting on you")
-  } else if progress::is_active(stored, id) || progress::is_shelved(stored, id) {
+  } else if progress::is_active(stored, id) {
     Some("in progress")
   } else {
     progress::is_worked_past(stored, id).then_some("passed")
@@ -50,7 +49,7 @@ pub(crate) fn losses(saga: &Saga, stored: &State) -> Vec<String> {
 }
 
 fn marks(stored: &State) -> Vec<(&str, usize, Option<usize>, &Mark)> {
-  let working = stored.active.iter().chain(&stored.shelved);
+  let working = stored.active.iter();
   working.map(|active| (active.entry.as_str(), active.inner, active.fixing, &active.mark)).collect()
 }
 
@@ -74,12 +73,6 @@ pub(crate) fn accepted(saga: &Saga, stored: State, hash: String) -> State {
   for passed in &mut state.passed {
     passed.steps = passed.steps.min(count(&passed.id));
   }
-  let ended: Vec<Active> = state.shelved.iter().filter(|active| active.inner >= count(&active.entry)).cloned().collect();
-  state.shelved.retain(|active| active.inner < count(&active.entry));
-  for active in ended {
-    let entry = saga.entries.iter().position(|entry| entry.id == active.entry).unwrap_or_default();
-    state.passed.push(progress::passed_entry(saga, entry));
-  }
   state.rounds.retain(|record| record.inner < count(&record.id));
   state.kept.retain(|round| round.inner < count(&round.id));
   state.signed.retain(|signed| signed.inner < count(&signed.id));
@@ -94,7 +87,7 @@ pub(crate) fn recorded(saga: &Saga, state: State) -> State {
     began.title = progress::title(saga, found);
     began.steps = found.count;
   }
-  for active in state.active.iter_mut().chain(&mut state.shelved) {
+  for active in state.active.iter_mut() {
     active.mark = progress::mark(saga, &active.entry, active.inner, active.fixing);
     active.stopped = still_stopped(saga, active);
   }

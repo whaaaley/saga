@@ -51,7 +51,7 @@ fn the_inner_progression_modules_are_private_to_progression() {
 
 #[test]
 fn no_module_outside_progression_changes_a_step_s_progress_itself() {
-  let fields = "active|stopped|passed|paused|kept|rounds|running|failures|rejected|fixing|findings|attempts|waiting|answers|refused|signed|shelved";
+  let fields = "active|stopped|passed|paused|kept|rounds|running|failures|rejected|fixing|findings|attempts|waiting|answers|refused|signed";
   let bound = regex::Regex::new(r"\b(active|running|attempt)\.(running|stopped|reason|failures|rejected|fixing|findings|answered|counted|inner|entry)\s*(=[^=>]|\+=|-=)").unwrap();
   let rebuilt = regex::Regex::new(&format!(r"State \{{[^}}]*\b({})\b", fields)).unwrap();
   let field = regex::Regex::new(&format!(r"^({})\b", fields)).unwrap();

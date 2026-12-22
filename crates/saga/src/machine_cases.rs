@@ -1,5 +1,7 @@
 use crate::format::saga::Saga;
 use crate::gates::outcome::Answer;
+use crate::output::message::{self, Message};
+use crate::output::print::{Seen, Shown};
 use crate::progression::machine::{self, Applied, Decision, Event, Progression, Ready, Stop};
 use crate::progression::types::{Attempt, Gate, Identity, Kind, State, Stopped};
 use crate::requests::pin;
@@ -348,4 +350,28 @@ fn passing_the_last_step_completes_the_saga() {
 
   assert!(state.complete());
   assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Complete));
+}
+
+#[test]
+fn an_entry_whose_need_has_not_passed_stops_for_the_agent_and_starts_no_gate() {
+  let saga = saga();
+  let state = State { passed: Vec::new(), ..reviewing(&saga) };
+
+  let decision = decided(&saga, &state);
+
+  assert!(matches!(&decision, Decision::Stop(stop) if stop.agent()), "{:?}", decision);
+  let shown = Shown { name: "machine", saga: &saga, state: &state };
+  let block = shown.block(&Seen { decision, question: None }).unwrap();
+  let lines = message::render(&Message::Block(Box::new(block)));
+  assert_eq!(lines[..2], ["Machine: stopped at step 2 of 4, for the agent", "stop: entry b needs a, which has not passed"]);
+  assert!(lines.contains(&String::from("hint: saga checks the needs again when you go")), "{:?}", lines);
+  assert!(lines.contains(&String::from("next: fix what failed, then run saga go")), "{:?}", lines);
+}
+
+#[test]
+fn a_sign_off_whose_need_has_not_passed_is_never_asked() {
+  let saga = saga();
+  let state = State { passed: Vec::new(), ..signing(&saga) };
+
+  assert!(matches!(decided(&saga, &state), Decision::Stop(stop) if stop.agent()));
 }

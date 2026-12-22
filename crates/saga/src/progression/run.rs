@@ -58,6 +58,7 @@ impl<'a, D: Driver> Run<'a, D> {
     let decision = self.driver.decide()?;
     let first = std::mem::replace(&mut self.first, false);
     match decision {
+      Decision::Stop(stop @ Stop::Unmet(_)) => self.queued.push_back(Step::Stopped(stop)),
       Decision::Stop(stop) if first && stop.agent() && self.mode != Mode::Driving => {
         if let Some(acted) = self.driver.answer()? {
           self.queue(acted);
@@ -168,6 +169,17 @@ mod tests {
 
       assert_eq!(run(&mut driver, mode), stopped());
       assert_eq!(driver.acts, ["answer"]);
+    }
+  }
+
+  #[test]
+  fn a_need_that_has_not_passed_stops_every_run_and_is_never_answered() {
+    let unmet = || Stop::Unmet(String::from("entry b needs a, which has not passed"));
+    for mode in [Mode::Named, Mode::Alone, Mode::Driving] {
+      let mut driver = Scripted::new(vec![Decision::Stop(unmet())]);
+
+      assert_eq!(run(&mut driver, mode), [Step::Stopped(unmet())]);
+      assert!(driver.acts.is_empty(), "{:?}", driver.acts);
     }
   }
 

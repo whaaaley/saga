@@ -1309,3 +1309,98 @@ mod reading {
     assert_eq!(project.state("ship"), "agent");
   }
 }
+
+mod order {
+  use super::*;
+
+  const PASS: &str = r#"{ gate = "command_succeed", run = "true" }"#;
+  const REVIEW: &str = r#"{ gate = "agent_review" }"#;
+
+  fn entry(id: &str, needs: &str, check: &str) -> String {
+    format!("\n[[step]]\nid = \"{}\"\n{}goal = \"Work {}\"\ncheck = {}\n", id, needs, id, check)
+  }
+
+  fn saga_with(entries: &[String]) -> String {
+    format!("version = 1\nname = \"Order\"\n{}", entries.concat())
+  }
+
+  fn reviewing(needs: &str) -> Project {
+    let project = Project::new();
+    project.begun("order", &saga_with(&[entry("a", "", PASS), entry("b", needs, REVIEW), entry("c", "", PASS)]));
+    project.rejects(&["not yet"]);
+    let run = project.saga(&["go", "--saga", "order"]);
+    assert_eq!(run.code, 2, "{}", run.text);
+    project
+  }
+
+  #[test]
+  fn unfinished_work_never_goes_before_work_that_has_begun_whatever_it_needs() {
+    for needs in ["", "needs = []\n", "needs = [\"a\"]\n"] {
+      let project = reviewing(needs);
+      let state = fs::read_to_string(project.root.join(".saga/state/order.toml")).unwrap();
+      project.write("sagas/order.toml", &saga_with(&[entry("a", "", PASS), entry("n", "", PASS), entry("b", needs, REVIEW), entry("c", "", PASS)]));
+
+      let accepted = project.saga(&["accept"]);
+      let linted = project.saga(&["lint", "order"]);
+
+      let refusal = "entry b has begun, so n cannot go before it: put n after it";
+      assert_eq!(accepted.code, 2, "{}", accepted.text);
+      has(&accepted.text, refusal);
+      assert_eq!(linted.code, 2, "{}", linted.text);
+      has(&linted.text, &format!("error: {}", refusal));
+      assert_eq!(fs::read_to_string(project.root.join(".saga/state/order.toml")).unwrap(), state);
+    }
+  }
+
+  #[test]
+  fn work_added_after_the_active_entry_waits_its_turn_and_keeps_the_round() {
+    let project = reviewing("");
+    project.write("sagas/order.toml", &saga_with(&[entry("a", "", PASS), entry("b", "", REVIEW), entry("n", "", PASS), entry("c", "", PASS)]));
+
+    let run = project.saga(&["accept", "--id", &project.id("order")]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    has(&project.status("order"), "Order: stopped at step 2 of 4, round 2, for the agent");
+    has(&project.saga(&["status", "--steps"]).text, "  locked  3. Work n\n");
+  }
+
+  #[test]
+  fn steps_added_to_the_last_passed_entry_of_a_complete_saga_reopen_it_at_the_first() {
+    let project = Project::new();
+    let chapter = |steps: &[(&str, &str)]| saga_of("Part", steps);
+    project.write("chapters/part.toml", &chapter(&[("Work b", PASS)]));
+    let included = "\n[[step]]\nid = \"b\"\nsaga = \"part\"\n";
+    project.begun("order", &saga_with(&[entry("a", "", PASS), String::from(included)]));
+    assert_eq!(project.saga(&["go", "--saga", "order"]).code, 0);
+    assert_eq!(project.state("order"), "complete");
+    project.write("chapters/part.toml", &chapter(&[("Work b", PASS), ("More b", REVIEW)]));
+
+    let run = project.saga(&["accept", "--id", &project.id("order")]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    has(&project.status("order"), "Order: running step 3 of 3");
+    has(&project.saga(&["status", "--steps"]).text, "  active  3. More b\n");
+  }
+
+  #[test]
+  fn steps_added_to_two_passed_entries_put_in_another_order_are_refused() {
+    let project = Project::new();
+    let include = |id: &str| format!("\n[[step]]\nid = \"{}\"\nneeds = []\nsaga = \"{}\"\n", id, id);
+    for id in ["a", "b"] {
+      project.write(&format!("chapters/{}.toml", id), &saga_of("Part", &[("Work", PASS)]));
+    }
+    project.begun("order", &saga_with(&[include("a"), include("b")]));
+    assert_eq!(project.saga(&["go", "--saga", "order"]).code, 0);
+    let state = fs::read_to_string(project.root.join(".saga/state/order.toml")).unwrap();
+    for id in ["a", "b"] {
+      project.write(&format!("chapters/{}.toml", id), &saga_of("Part", &[("Work", PASS), ("More", PASS)]));
+    }
+    project.write("sagas/order.toml", &saga_with(&[include("b"), include("a")]));
+
+    let run = project.saga(&["accept"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    has(&run.text, "entry b has passed: put the new steps in an entry of their own after the last one that passed");
+    assert_eq!(fs::read_to_string(project.root.join(".saga/state/order.toml")).unwrap(), state);
+  }
+}

@@ -38,8 +38,6 @@ pub(crate) struct State {
   pub(crate) began: Vec<Began>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) signed: Vec<Signed>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) shelved: Vec<Active>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) paused: bool,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]

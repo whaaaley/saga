@@ -2665,7 +2665,7 @@ mod reorganize {
   use super::*;
 
   #[test]
-  fn a_passed_entry_moved_after_unfinished_work_is_refused_naming_how_to_move_it_back() {
+  fn a_passed_entry_moved_after_unfinished_work_is_refused_naming_where_the_work_goes() {
     let project = Project::new();
     let ordered = "version = 1\nname = \"Order\"\n\n[[step]]\nid = \"a\"\ngoal = \"First\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n\n[[step]]\nid = \"b\"\ngoal = \"Second\"\ncheck = { gate = \"command_succeed\", run = \"test -f b\" }\n\n[[step]]\nid = \"c\"\ngoal = \"Third\"\ncheck = { gate = \"agent_review\" }\n";
     project.write("sagas/order.toml", ordered);
@@ -2680,7 +2680,7 @@ mod reorganize {
     let run = project.saga(&["status", "--steps"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    let expected = "saga: entry b passed but sagas/order.toml now puts it after c, which is not done; put b back before c in the file\n";
+    let expected = "saga: entry b has begun, so c cannot go before it: put c after it\n";
     assert!(run.text.starts_with(expected), "{}", run.text);
   }
 
@@ -2697,7 +2697,7 @@ mod reorganize {
     let run = project.saga(&["accept"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("entry c1 passed but sagas/three.toml now puts it after @1, which is not done"), "{}", run.text);
+    assert!(run.text.contains("entry c1 has begun, so @1 cannot go before it: put @1 after it"), "{}", run.text);
   }
 
   #[test]
@@ -2730,7 +2730,7 @@ check = { gate = "agent_review" }
   }
 
   #[test]
-  fn steps_appended_to_the_last_passed_include_reopen_it_and_restart_the_entry_after_it() {
+  fn steps_appended_to_a_passed_include_are_refused_once_the_entry_after_it_has_begun() {
     let project = Project::new();
     project.write("chapters/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("chapters/reviews.toml", REVIEW_TWICE);
@@ -2738,19 +2738,20 @@ check = { gate = "agent_review" }
     project.saga(&["start", "wrapper"]);
     project.write(".answer", "reject\nnot yet");
     assert_eq!(project.advance(&[]).code, 2);
+    let state = project.read(".saga/state/wrapper.toml");
     let pass = r#"{ gate = "command_succeed", run = "exit 0" }"#;
     let grown = format!("{}\n[[step]]\ngoal = \"Pass the new one\"\ncheck = {}\n", one_step(pass), pass);
     project.write("chapters/one.toml", &grown);
 
-    assert_eq!(project.accept_yes(&[]).code, 0);
-    let reopened = project.saga(&["status"]);
-    let advanced = project.advance(&[]);
+    let run = project.saga(&["accept"]);
+    let linted = project.saga(&["lint", "wrapper"]);
 
-    assert!(reopened.text.starts_with("Wrapper: running step 2 of 4"), "{}", reopened.text);
-    assert!(reopened.text.contains("goal: Pass the new one"));
-    assert_eq!(advanced.code, 2);
-    assert!(advanced.text.starts_with("passed step 2\nWrapper: stopped at step 3 of 4"), "{}", advanced.text);
-    assert!(advanced.text.contains("stop: review rejected\n"), "{}", advanced.text);
+    let refusal = "entry c1 has passed: put the new steps in an entry of their own after the active one\n";
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.starts_with(&format!("saga: {}", refusal)), "{}", run.text);
+    assert_eq!(linted.code, 2, "{}", linted.text);
+    assert!(linted.text.contains(&format!("error: {}", refusal)), "{}", linted.text);
+    assert_eq!(project.read(".saga/state/wrapper.toml"), state);
   }
 
   #[test]
@@ -3099,31 +3100,6 @@ by = "user"
 
       assert!(status_line(&project, "wrapper", 2).starts_with("  locked "), "{}", status_line(&project, "wrapper", 2));
       assert!(status_line(&project, "wrapper", 3).starts_with("  locked "), "{}", status_line(&project, "wrapper", 3));
-    }
-
-    #[test]
-    fn steps_appended_to_a_passed_entry_are_worked_before_the_sign_off_asks_again() {
-      let project = Project::new();
-      let first = "version = 1\nname = \"First\"\n\n[[step]]\ngoal = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a\" }\n";
-      project.write("chapters/first.toml", first);
-      project.write(
-        "sagas/grown.toml",
-        "version = 1\nname = \"Grown\"\n\n[[step]]\nid = \"first\"\nsaga = \"first\"\n\n[[step]]\nid = \"shown\"\nneeds = []\ngoal = \"Show the user\"\ncheck = { gate = \"user_review\" }\n",
-      );
-      project.saga(&["start", "grown"]);
-      project.write("a", "");
-      project.advance(&["--saga", "grown"]);
-      assert!(status_line(&project, "grown", 2).starts_with("  active "), "{}", project.saga(&["status", "--steps", "--saga", "grown"]).text);
-      project.write("chapters/first.toml", &format!("{}\n[[step]]\ngoal = \"Write b\"\ncheck = {{ gate = \"file_exists\", path = \"b\" }}\n", first));
-
-      assert_eq!(project.accept_yes(&["--saga", "grown"]).code, 0);
-      project.advance(&[]);
-      let grown = project.saga(&["status", "--steps", "--saga", "grown"]);
-      project.write("b", "");
-      project.advance(&[]);
-
-      assert!(grown.text.contains("  active  2. Write b"), "{}", grown.text);
-      assert_eq!(project.decide(&project.held_request_of("grown", "Show the user"), "accept").code, 0);
     }
 
     #[test]
@@ -4228,30 +4204,6 @@ check = { gate = "file_exists", path = "b.txt" }
       project.saga(&["start", "--force", "gated"]);
 
       assert_eq!(status_line(&project, 1), "  active  1. Review it");
-    }
-
-    #[test]
-    fn an_appended_child_displacing_the_active_review_ends_its_round_and_step() {
-      let project = Project::new();
-      project.write("chapters/steps.toml", STEPS);
-      let first = "version = 1\nname = \"First\"\n\n[[step]]\ngoal = \"Write the first file\"\ncheck = { gate = \"file_exists\", path = \"first.txt\" }\n";
-      project.write("chapters/first.toml", first);
-      project.write("sagas/gated.toml", &GATED.replacen("version = 1\nname = \"Gated\"\n", "version = 1\nname = \"Gated\"\n\n[[step]]\nsaga = \"first\"\n", 1));
-      project.write("first.txt", "");
-      project.saga(&["start", "gated"]);
-      reject(&project, "too vague");
-      let extra = format!("{}\n[[step]]\ngoal = \"Write the extra file\"\ncheck = {{ gate = \"file_exists\", path = \"extra.txt\" }}\n", first);
-      project.write("chapters/first.toml", &extra);
-      project.write("extra.txt", "");
-
-      assert_eq!(project.accept_yes(&[]).code, 0);
-      let reopened = project.saga(&["status"]);
-      let advanced = project.advance(&[]);
-
-      assert!(reopened.text.starts_with("Gated: running step 2 of 4\n"), "{}", reopened.text);
-      assert_eq!(advanced.code, 2, "{}", advanced.text);
-      assert!(advanced.text.starts_with("passed step 2\nGated: stopped at step 3 of 4, fix 1 of 2, round 2, for the agent\n"), "{}", advanced.text);
-      assert_eq!(status_line(&project, 3), "  active  3. Review it (round 2)");
     }
   }
 }
@@ -7106,34 +7058,6 @@ mod findings {
   }
 
   #[test]
-  fn an_append_restarting_an_entry_clears_its_kept_findings_and_keeps_the_others() {
-    let project = Project::new();
-    let review = r#"{ gate = "agent_review" }"#;
-    project.write("chapters/one.toml", &one_step(review));
-    project.write("chapters/reviews.toml", REVIEW_TWICE);
-    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"one\"\n\n[[step]]\nsaga = \"reviews\"\n");
-    project.saga(&["start", "wrapper"]);
-    assert_eq!(project.review("reject\n1. kept").code, 2);
-    project.write(".answer-1", "approve");
-    project.write(".answer", "reject\n1. dropped");
-    assert_eq!(project.advance(&[]).code, 2);
-    project.write(".answer-2", "approve");
-    project.write(".answer", "reject\n1. other");
-    assert_eq!(project.advance(&[]).code, 2);
-    assert!(project.saga(&["status", "--steps"]).text.contains("      answered 1. dropped\n"));
-    let pass = r#"{ gate = "command_succeed", run = "exit 0" }"#;
-    project.write("chapters/one.toml", &format!("{}\n[[step]]\ngoal = \"Pass the new one\"\ncheck = {}\n", one_step(review), pass));
-
-    assert_eq!(project.accept_yes(&[]).code, 0);
-    let reopened = project.saga(&["status"]);
-
-    assert!(reopened.text.starts_with("Wrapper: running step 2 of 4"), "{}", reopened.text);
-    let status = project.saga(&["status", "--steps"]).text;
-    assert!(status.contains("    round 1 / review\n      answered 1. kept\n"), "{}", status);
-    assert!(!status.contains("dropped"), "{}", status);
-  }
-
-  #[test]
   fn starting_over_clears_the_kept_findings() {
     let project = Project::new();
     rejected(&project, "1. one");
@@ -8946,7 +8870,7 @@ mod lint {
     let errors: Vec<&str> = linted.stdout.lines().filter(|line| line.starts_with("error: ")).collect();
     assert_eq!(errors.len(), 2, "{}", linted.stdout);
     assert!(errors.iter().any(|line| line.starts_with("error: the saga changed: the user accepts it in the window")), "{}", linted.stdout);
-    assert!(errors.contains(&"error: entry c needs x, but opens ahead of earlier unfinished entries x; put it after their work"), "{}", linted.stdout);
+    assert!(errors.contains(&"error: entry c has begun, so x cannot go before it: put x after it"), "{}", linted.stdout);
   }
 
   #[test]
@@ -9224,7 +9148,7 @@ mod needs {
     use super::*;
 
     #[test]
-    fn appending_to_an_entry_another_worked_past_or_active_entry_needs_is_refused() {
+    fn appending_to_a_passed_entry_of_a_complete_saga_is_refused_unless_it_is_the_last() {
       let project = Project::new();
       project.write("Cargo.toml", "");
       let step = |goal: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, FILE);
@@ -9237,7 +9161,11 @@ mod needs {
       let current = project.saga(&["status"]);
 
       assert_eq!(current.code, 2, "{}", current.text);
-      assert!(current.text.starts_with("saga: entry b needs a, so a cannot reopen for steps appended to it\n"), "{}", current.text);
+      assert!(
+        current.text.starts_with("saga: entry a has passed: put the new steps in an entry of their own after the last one that passed\n"),
+        "{}",
+        current.text
+      );
     }
   }
 
@@ -9322,25 +9250,7 @@ mod needs {
     }
 
     #[test]
-    fn appending_to_an_entry_a_worked_past_entry_needs_is_refused() {
-      let project = Project::new();
-      project.write("Cargo.toml", "");
-      let step = |goal: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, FILE);
-      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}", step("Work a")));
-      let outer = format!("version = 1\nname = \"Deps\"\n\n[[step]]\nid = \"a\"\nsaga = \"a\"\n\n{}\n{}", entry("b", Some(r#"["a"]"#), FILE), entry("c", None, FILE));
-      project.write("sagas/deps.toml", &outer);
-      project.saga(&["start", "deps"]);
-      project.advance(&[]);
-      project.advance(&[]);
-      project.write("chapters/a.toml", &format!("version = 1\nname = \"A\"\n\n{}\n{}", step("Work a"), step("More a")));
-
-      let current = project.saga(&["status"]);
-
-      assert!(current.text.starts_with("saga: entry b needs a, so a cannot reopen for steps appended to it\n"), "{}", current.text);
-    }
-
-    #[test]
-    fn appending_to_a_passed_entry_reopens_it_in_file_order() {
+    fn appending_to_a_passed_entry_is_refused_while_a_later_one_is_worked_whatever_it_needs() {
       let project = Project::new();
       project.write("Cargo.toml", "");
       let step = |goal: &str| format!("[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, FILE);
@@ -9353,7 +9263,8 @@ mod needs {
 
       let status = project.saga(&["status", "--steps"]);
 
-      assert!(status.text.contains("  active  2. More a\n") && status.text.contains("  locked  3. Work b"), "{}", status.text);
+      assert_eq!(status.code, 2, "{}", status.text);
+      assert!(status.text.starts_with("saga: entry a has passed: put the new steps in an entry of their own after the active one\n"), "{}", status.text);
     }
     #[test]
     fn labeling_beside_an_unnamed_entrys_review_keeps_that_review() {
