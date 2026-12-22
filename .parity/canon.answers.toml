@@ -122,10 +122,10 @@ why = "the usage names the checks saga has: cov, decisions and github, with no c
 verdict = "project"
 behavior = "the usage would name checks saga does not have"
 
-[[files."scripts/check".13dfb74b5269]]
+[[files."scripts/check".0df23a85058e]]
 why = "saga runs the installed canon for its decisions and has no benchmark results chart to check"
 verdict = "project"
-behavior = "aligning would check a results chart saga does not have"
+behavior = "aligning would run a Go module saga does not have and read benchmark results it does not keep"
 
 [[files."scripts/check".34072b759e2f]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
@@ -182,6 +182,12 @@ behavior = "aligning would require a go topic and a Go Reference badge for a pro
 why = "saga ships one Linux archive of saga and saga-window, built by this script in the release workflow"
 verdict = "project"
 behavior = "aligning would drop the archive the release uploads"
+[files."scripts/compared"]
+
+[[files."scripts/compared".file]]
+why = "it checks canon's table comparing itself with other linters, which saga has no counterpart of"
+verdict = "project"
+behavior = "aligning would try commands of tools saga does not compare itself with"
 [files."scripts/dev/align-icons.py"]
 
 [[files."scripts/dev/align-icons.py".file]]

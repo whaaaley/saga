@@ -28,10 +28,10 @@ verdict = "project"
 behavior = "without it saga's release has no binaries"
 [files.".gitignore"]
 
-[[files.".gitignore".362d790079a8]]
-why = "saga is Rust and builds into /target, with no go.work, proposals, prototypes, poc or node_modules"
+[[files.".gitignore".8f43c19eedc0]]
+why = "saga is Rust and builds into /target, with no go.work or node_modules"
 verdict = "project"
-behavior = "aligning would ignore Go and Node folders saga never has and stop ignoring its build output"
+behavior = "aligning would ignore Go folders saga never has and stop ignoring its build output"
 [files.".hooks/post-commit"]
 
 [[files.".hooks/post-commit".file]]
