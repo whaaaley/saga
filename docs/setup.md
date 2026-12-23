@@ -26,7 +26,7 @@ codex reports a session's running token sums, so it keeps the sums its last laun
 
 `library/scripts/review` is the short script to start from, which needs neither `via` nor `jq`:
 
-It keeps one conversation per saga run, as [Gates](gates.md) states, its id in `$SAGA_REVIEW_DIR/<agent>`: Claude Code starts one with `--session-id` and goes on with `--resume`, and Codex with `codex exec resume`.
+It keeps one conversation per saga run, as [Gates](gates.md) states, its id in `$SAGA_REVIEW_DIR/<agent>`: Claude Code starts one with `--session-id` and goes on with `--resume`, and Codex with `codex exec resume`. `review claude --new` or `review codex --new` starts a conversation of its own for each review, for a reader who must come to the page new, and leaves the kept one alone.
 
 - `review claude` runs `claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash`: `--restricted` ignores the settings files that could allow more, and a command that is not read-only asks for an approval nobody is there to give, so it is refused.
 - `review codex` runs `codex exec --sandbox read-only`, whose sandbox mounts the disk read-only for every command.

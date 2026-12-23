@@ -12,6 +12,8 @@ trap 'rm -rf "$work"' EXIT
 unset SAGA_CHECK
 export XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state
 mkdir -p "$work/config/saga" "$work/project/sagas" "$work/project/scripts"
+# The reader chapter names an agent, which a user adds to the config as docs/sagas.md shows.
+printf '[saga.agents]\nreader = "sh scripts/review claude --new"\n' > "$work/config/saga/config.toml"
 cp -r library/. "$work/config/saga/"
 cd "$work/project"
 fail() {
@@ -74,11 +76,11 @@ for agent in claude codex; do
 done
 chmod +x "$work/bin/claude" "$work/bin/codex"
 export agent_args=$work/args agent_brief=$work/brief SAGA_REVIEW_DIR=$work/kept
-review() { PATH="$work/bin:$PATH" sh "$work/config/saga/scripts/review" "$@" <<< "the brief" 2> "$work/said"; }
+review() { PATH="$work/bin:$PATH" sh "$work/config/saga/scripts/review" "$@" <<< "${brief:-the brief}" 2> "$work/said"; }
 given() { grep -qF -- "$1" "$work/args" || fail "scripts/review $agent is not given $1: $(cat "$work/args")"; }
 for wrong in "" other; do
   refused review ${wrong:+"$wrong"} || fail "scripts/review runs an agent it does not know"
-  review ${wrong:+"$wrong"} || [ "$(cat "$work/said")" = "usage: review claude|codex [<flag>...]" ] || fail "scripts/review does not print its usage"
+  review ${wrong:+"$wrong"} || [ "$(cat "$work/said")" = "usage: review claude|codex [--new] [<flag>...]" ] || fail "scripts/review does not print its usage"
 done
 for agent in claude codex; do
   kept=$work/kept/$agent
@@ -100,6 +102,14 @@ for agent in claude codex; do
   given "$again"
   given "--model other"
   [ "$(cat "$kept")" = "$id" ] || fail "a second scripts/review $agent changes the conversation"
+  review "$agent" --new --model other > /dev/null || fail "scripts/review $agent --new fails"
+  ! grep -qE -- '--new|resume' "$work/args" || fail "scripts/review $agent --new does not start afresh: $(cat "$work/args")"
+  first=$(cat "$kept-new")
+  brief="Your reply did not end with a JSON line saga could read" review "$agent" --new > /dev/null || fail "scripts/review $agent --new cannot be asked again"
+  given "resume $first"
+  review "$agent" --new > /dev/null
+  ! grep -q resume "$work/args" || fail "a second scripts/review $agent --new goes on with the first"
+  [ "$(cat "$kept")" = "$id" ] || fail "scripts/review $agent --new changes the kept conversation"
   status=0
   agent_exit=7 review "$agent" > /dev/null || status=$?
   [ "$status" -eq 7 ] || fail "scripts/review $agent hides that its agent failed"

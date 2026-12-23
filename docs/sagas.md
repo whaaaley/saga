@@ -73,10 +73,12 @@ saga never reads `library/` itself and `saga init` copies none of it, so a copy 
 | `contract` | the change stated in `README.md`, then its review |
 | `decisions` | the settled decisions the work must follow, written into `.saga/decisions.md` |
 | `commit` | the work committed, with nothing in the tree left uncommitted |
+| `reader` | someone new to the project reading `README.md` and each changed page of `docs/`, until they read it through |
 
 - A gate waiting for a failing test stays shut when the test command itself cannot run, its exit status 126 or 127.
 - `commit` opens once nothing in the tree is left uncommitted, new files included, and stays shut while unfinished files of other work sit in the same tree, so work one saga in a tree at a time, or give each its own git worktree.
 - No chapter in it holds a `user_review` step: a command or a reviewer opens each gate, and a user adds a sign-off of their own where they want one.
+- `reader` goes after any chapter that writes a page people read. Its reader is an agent named `reader`, which must start each reading in a conversation of its own, so add it to the config before you include the chapter: under `[saga.agents]`, `reader = "sh scripts/review claude --new"`.
 - `library/scripts/check` is a template a project copies to its own `scripts/check`, holding `lint`, `test` and `cov`, each one line reading `unfilled` until the project puts its own command there, or `true` in `lint` or `cov` for a project without a linter or a coverage tool; `test` needs a real command, since `tdd`, `bugfix` and `prove` wait for a test that fails, and must exit 0 when it finds no test to run, which some runners do not, pytest exiting 5.
 - While any phase reads `unfilled`, every phase runs nothing, prints `scripts/check: replace each unfilled line in scripts/check with this project's own command` on standard error and exits 2, so a chapter's first `scripts/check lint` stays shut until the template is filled in, and a step waiting for a failing test never takes the refusal for one.
 - `library/scripts/review` is the reviewer script [Gates](gates.md) describes.
