@@ -1,6 +1,5 @@
 use crate::parse;
 use crate::parse::{Current, Kind, Mark, Question, Run, View};
-use crate::reason::Reason;
 use crate::socket::Filed;
 use crate::tabs::{Lifecycle, SagaTab};
 use std::collections::HashMap;
@@ -82,10 +81,16 @@ impl Waiting {
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Answer {
   Accept,
-  Reject(String),
+  Reject,
 }
 
+const REJECTED: &str = "ask the user in the chat what to change";
+
 impl Answer {
+  pub(crate) fn pressed(accept: bool) -> Answer {
+    if accept { Answer::Accept } else { Answer::Reject }
+  }
+
   pub(crate) fn accepts(&self) -> bool {
     *self == Answer::Accept
   }
@@ -111,14 +116,19 @@ pub(crate) struct SignOffs {
 pub(crate) enum Focus {
   Reject,
   Accept,
-  Reason,
+}
+
+impl Focus {
+  pub(crate) fn on(accept: bool) -> Focus {
+    if accept { Focus::Accept } else { Focus::Reject }
+  }
 }
 
 pub(crate) fn answer_command(id: &str, answer: &Answer) -> Vec<String> {
   let words = |verb: &str| vec![String::from(verb), String::from("--id"), String::from(id)];
   match answer {
     Answer::Accept => words("accept"),
-    Answer::Reject(reason) => words("reject").into_iter().chain([reason.clone()]).collect(),
+    Answer::Reject => words("reject").into_iter().chain([String::from(REJECTED)]).collect(),
   }
 }
 
@@ -198,12 +208,8 @@ fn filed_waiting(filed: &Filed) -> Option<Waiting> {
   })
 }
 
-pub(crate) fn focus_moved(focus: Focus, rejectable: bool, back: bool) -> Focus {
-  match (focus, back) {
-    _ if !rejectable => Focus::Accept,
-    (Focus::Accept, _) | (Focus::Reason, true) => Focus::Reject,
-    (Focus::Reject, _) | (Focus::Reason, false) => Focus::Accept,
-  }
+pub(crate) fn focus_moved(focus: Focus, rejectable: bool) -> Focus {
+  Focus::on(!rejectable || focus == Focus::Reject)
 }
 
 pub(crate) fn button_failure(run: &Run) -> Option<String> {
@@ -347,10 +353,6 @@ pub(crate) fn request_labels(kind: &str) -> (&'static str, &'static str) {
   }
 }
 
-pub(crate) fn dialog_answer(accept: bool, reason: &Reason) -> Option<Answer> {
-  if accept { Some(Answer::Accept) } else { reason.sent().map(Answer::Reject) }
-}
-
 pub(crate) fn pressed_label(waiting: &Waiting, accept: bool) -> &'static str {
   let (reject, accepted) = button_labels(waiting);
   if accept { accepted } else { reject }
@@ -440,7 +442,7 @@ pub(crate) const OPENING_FOCUS: Focus = Focus::Accept;
 pub(crate) fn dialog_hint(labels: (&str, &str), focus: Focus) -> String {
   let focused = match focus {
     Focus::Accept => labels.1,
-    Focus::Reject | Focus::Reason => labels.0,
+    Focus::Reject => labels.0,
   };
   format!("Tab and Shift+Tab choose, Enter presses {}, Esc closes", focused)
 }
@@ -694,12 +696,9 @@ mod tests {
   }
 
   #[test]
-  fn a_dialog_accepts_with_no_reason_and_rejects_only_with_a_written_one() {
-    let mut reason = Reason::default();
-    assert_eq!([dialog_answer(true, &reason), dialog_answer(false, &reason)], [Some(Answer::Accept), None]);
-
-    reason.insert("too wide");
-    assert_eq!(dialog_answer(false, &reason), Some(Answer::Reject(String::from("too wide"))));
+  fn each_button_answers_and_takes_the_focus_as_its_side_says() {
+    assert_eq!([true, false].map(Answer::pressed), [Answer::Accept, Answer::Reject]);
+    assert_eq!([true, false].map(Focus::on), [Focus::Accept, Focus::Reject]);
   }
 
   #[test]
@@ -778,17 +777,17 @@ mod tests {
   }
 
   #[test]
-  fn a_reject_press_runs_reject_s_command() {
-    let (_, command) = press(&Busy::new(), &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), &Answer::Reject(String::from("not yet"))).expect("the reject press runs");
+  fn a_reject_press_tells_the_agent_to_ask_the_user_in_the_chat() {
+    let (_, command) = press(&Busy::new(), &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), &Answer::Reject).expect("the reject press runs");
 
-    assert_eq!(command, fixtures::args(&["reject", "--id", "91b7", "not yet"]));
+    assert_eq!(command, fixtures::args(&["reject", "--id", "91b7", "ask the user in the chat what to change"]));
   }
 
   #[test]
   fn a_second_press_while_the_first_command_runs_does_nothing() {
     let (busy, _) = press(&Busy::new(), &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), &Answer::Accept).expect("the first press runs");
 
-    assert_eq!(press(&busy, &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), &Answer::Reject(String::from("not yet"))), None);
+    assert_eq!(press(&busy, &fixtures::pressed_tab(), 7, &fixtures::review_sign_off(), &Answer::Reject), None);
   }
 
   #[test]
@@ -802,7 +801,7 @@ mod tests {
   fn reject_runs_nothing_where_no_reject_is_shown() {
     let shown = SignOff { reject: None, ..fixtures::review_sign_off() };
 
-    assert_eq!(press(&Busy::new(), &fixtures::pressed_tab(), 7, &shown, &Answer::Reject(String::from("not yet"))), None);
+    assert_eq!(press(&Busy::new(), &fixtures::pressed_tab(), 7, &shown, &Answer::Reject), None);
   }
 
   #[test]
@@ -975,7 +974,7 @@ mod tests {
   #[test]
   fn a_question_s_buttons_answer_the_id_the_read_printed() {
     assert_eq!(sign_off("plan", 7, &asking("sign-off: Show it"), &[]), Some(fixtures::review_sign_off()));
-    assert_eq!(answer_command("91b7", &Answer::Reject(String::from("too wide"))), ["reject", "--id", "91b7", "too wide"]);
+    assert_eq!(answer_command("91b7", &Answer::Reject), ["reject", "--id", "91b7", REJECTED]);
   }
 
   #[test]
@@ -1068,20 +1067,16 @@ mod tests {
   }
 
   #[test]
-  fn tab_steps_between_the_two_buttons_and_out_of_the_reason_field() {
-    let stepped = |focus, back| focus_moved(focus, true, back);
-
-    assert_eq!([stepped(Focus::Accept, false), stepped(Focus::Reject, false)], [Focus::Reject, Focus::Accept]);
-    assert_eq!([stepped(Focus::Accept, true), stepped(Focus::Reject, true)], [Focus::Reject, Focus::Accept]);
-    assert_eq!([stepped(Focus::Reason, false), stepped(Focus::Reason, true)], [Focus::Accept, Focus::Reject]);
-    assert_eq!(focus_moved(Focus::Accept, false, false), Focus::Accept);
+  fn tab_steps_between_the_two_buttons_and_stays_on_a_lone_one() {
+    assert_eq!([Focus::Accept, Focus::Reject].map(|focus| focus_moved(focus, true)), [Focus::Reject, Focus::Accept]);
+    assert_eq!(focus_moved(Focus::Accept, false), Focus::Accept);
   }
 
   #[test]
-  fn the_hint_names_what_enter_presses_from_a_button_or_the_reason_field() {
-    let hints = [Focus::Accept, Focus::Reject, Focus::Reason].map(|focus| dialog_hint(button_labels(&Waiting::End(String::new())), focus));
+  fn the_hint_names_what_enter_presses() {
+    let hints = [Focus::Accept, Focus::Reject].map(|focus| dialog_hint(button_labels(&Waiting::End(String::new())), focus));
 
-    assert_eq!(hints, ["End", "Keep", "Keep"].map(|label| format!("Tab and Shift+Tab choose, Enter presses {}, Esc closes", label)));
+    assert_eq!(hints, ["End", "Keep"].map(|label| format!("Tab and Shift+Tab choose, Enter presses {}, Esc closes", label)));
   }
 
   #[test]
@@ -1134,7 +1129,7 @@ mod tests {
   #[test]
   fn only_an_accept_accepts() {
     assert!(Answer::Accept.accepts());
-    assert!(!Answer::Reject(String::from("too wide")).accepts());
+    assert!(!Answer::Reject.accepts());
   }
 
   #[test]

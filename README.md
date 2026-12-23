@@ -229,7 +229,7 @@ A saga can change while it runs: the agent edits the file, `saga lint` names any
 `saga window` shows the sagas of the project you are in, and `saga window --all` those of every project on your machine.
 
 - Every step is listed under its chapter with its gate, and with each round of findings a review gave.
-- A question opens one dialog, where you accept, or reject with a reason.
+- A question opens one dialog with two buttons, Accept and Reject. After a Reject, you tell your agent in the chat what to change.
 - The sidebar shows what the reviewer, the builder and each check print, as they print it.
 - Designs and screenshots a step made open beside its sign-off, so you judge the picture rather than a description.
 - Ctrl+? lists the keyboard shortcuts.

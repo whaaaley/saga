@@ -15,7 +15,7 @@ use crate::components::raw_view::RawPane;
 use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
 use crate::components::section_heading::Aside;
-use crate::components::sign_off::{Fact, ReasonField, SignOffButtons, SignOffDialog};
+use crate::components::sign_off::{Fact, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::ToastCard;
@@ -33,6 +33,7 @@ use crate::list_rows::{LazyList, ListRow};
 use crate::parse::Mark;
 use crate::preview::stress;
 use crate::preview::stress::{Arriving, Sweep};
+use crate::preview::text_field::{TextField, text_field};
 use crate::sign_off::{Focus, Waiting};
 use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MARK_SIZE, MONO_FAMILY, MUTED, PANEL, RED, SURFACE, TEXT};
 use crate::tabs::{FirstRead, bar_share};
@@ -88,6 +89,7 @@ pub(super) fn components() -> Vec<Component> {
     component("Over the window", "Toasts", &["components/toasts"], toast_stacks()),
     component("Over the window", "Pills", &["components/pill"], pills()),
     component("Parts", "Sign off buttons", &["components/sign_off"], button_rows()),
+    component("Parts", "Text field", &["preview/text_field"], text_fields()),
     component("Parts", "Close button", &["components/close_button"], close_buttons()),
     component("Parts", "Marks and icons", &["components/chapter_row", "components/tabs"], marks()),
     component("Parts", "Text effects", &["components/shine", "components/fade", "components/file_name"], text_effects()),
@@ -971,28 +973,10 @@ fn sign_off_dialog(waiting: Waiting, lines: &[&str], focus: Focus) -> SignOffDia
     note: None,
     facts: Vec::new(),
     screens: None,
-    focus: (focus != Focus::Reason).then_some(focus == Focus::Accept),
-    reason: Some(reason_field("", "", focus == Focus::Reason)),
+    focus,
     hint: crate::sign_off::dialog_hint(labels, focus),
     buttons: buttons(labels, BLUE),
   }
-}
-
-fn reason_field(before: &str, after: &str, focused: bool) -> ReasonField {
-  ReasonField {
-    before: String::from(before),
-    after: String::from(after),
-    focused,
-    blank: before.is_empty() && after.is_empty(),
-    on_focus: Rc::new(|_, _| {}),
-  }
-}
-
-fn rejecting(before: &'static str, after: &'static str, focus: Focus) -> Box<dyn Fn() -> SignOffDialog> {
-  Box::new(move || SignOffDialog {
-    reason: Some(reason_field(before, after, focus == Focus::Reason)),
-    ..asking(sign_off_step, focus)()
-  })
 }
 
 fn asking(waiting: fn() -> Waiting, focus: Focus) -> Box<dyn Fn() -> SignOffDialog> {
@@ -1005,8 +989,17 @@ fn asking(waiting: fn() -> Waiting, focus: Focus) -> Box<dyn Fn() -> SignOffDial
 fn complete_dialog() -> SignOffDialog {
   let mut complete = asking(|| Waiting::Complete, Focus::Accept)();
   complete.buttons.rejectable = false;
-  complete.reason = None;
   complete
+}
+
+fn text_fields() -> Vec<State> {
+  let shown = |name: &'static str, before: &'static str, after: &'static str, focused: bool| state(name, dialog::SIGN_OFF_WIDTH, None, move |_, _| text_field(TextField { before, after, focused }));
+  vec![
+    shown("Empty", "", "", false),
+    shown("Empty and focused", "", "", true),
+    shown("Written, its caret inside", "The button overlaps ", "the title", true),
+    shown("Written and left", "The button overlaps the title", "", false),
+  ]
 }
 
 type Pose = fn(Point<Pixels>) -> Vec<viewer::Act>;
@@ -1133,17 +1126,7 @@ fn sign_off_dialogs() -> Vec<State> {
         ..sign_off_dialog(sign_off_step(), &["Show the user the running window"], Focus::Accept)
       }),
     ),
-    shown("Rejecting, no reason yet", 380., rejecting("", "", Focus::Reason)),
-    shown(
-      "Rejecting, a reason of several lines",
-      440.,
-      rejecting(
-        "The button sits over the table's title when the window is 720 wide, so move it to the row under the title and ",
-        "keep its label on one line at every width",
-        Focus::Reason,
-      ),
-    ),
-    shown("Reject chosen, its reason written", 380., rejecting("The button overlaps the title", "", Focus::Reject)),
+    shown("Reject chosen", 320., asking(sign_off_step, Focus::Reject)),
     shown("A review the reviewer escalated", 400., asking(escalated_step, Focus::Accept)),
     shown(
       "Several requests at once",

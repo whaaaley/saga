@@ -480,7 +480,7 @@ mod tests {
 
   #[test]
   fn a_press_s_command_names_its_request_and_its_answer() {
-    let commands = [Answer::Accept, Answer::Reject(String::from("too wide"))].map(|answer| answer_command("ab12", &answer));
+    let commands = [Answer::Accept, Answer::Reject].map(|answer| answer_command("ab12", &answer));
 
     assert_eq!(commands.each_ref().map(|command| pressed(command)), [Some(("ab12", "accept")), Some(("ab12", "reject"))]);
   }
@@ -835,9 +835,9 @@ mod tests {
   fn each_press_of_a_batch_answers_its_own_request_with_the_one_reason() {
     let batch = vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2")];
 
-    let commands: Vec<Vec<String>> = batch_presses(&batch, &Answer::Reject(String::from("too wide"))).into_iter().map(|(_, command)| command).collect();
+    let commands: Vec<Vec<String>> = batch_presses(&batch, &Answer::Reject).into_iter().map(|(_, command)| command).collect();
 
-    assert_eq!(commands, ["a1", "a2"].map(|id| ["reject", "--id", id, "too wide"].map(String::from).to_vec()));
+    assert_eq!(commands, ["a1", "a2"].map(|id| ["reject", "--id", id, "ask the user in the chat what to change"].map(String::from).to_vec()));
   }
 
   #[test]

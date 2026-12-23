@@ -4,7 +4,7 @@ use crate::components::dialog::Close;
 use crate::components::pill::Clicked;
 use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
-use crate::components::sign_off::{Fact, Open, Pressed, ReasonField, SignOffButtons, SignOffDialog};
+use crate::components::sign_off::{Fact, Open, Pressed, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
@@ -21,7 +21,6 @@ use crate::layout::Layout;
 use crate::list_rows::{LazyList, Placing};
 use crate::notices::{HeardPoll, Notices, Polled};
 use crate::parse::{ChapterLine, Mark, View};
-use crate::reason::Reason;
 use crate::sign_off::{Answer, Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waiting};
 use crate::sign_off_facts::ChapterFacts;
 use crate::socket::{Filed, StripRow};
@@ -49,7 +48,6 @@ mod picture;
 mod preview;
 use saga_format::projects;
 mod questions;
-mod reason;
 mod screens;
 mod sidebar;
 mod sign_off;
@@ -203,7 +201,6 @@ struct Signing {
   target: DialogTarget,
   focus: Focus,
   opened: Option<Opened>,
-  reason: Reason,
 }
 
 type DialogView = (String, Vec<String>, (&'static str, &'static str), bool);
@@ -406,36 +403,9 @@ impl SagaWindow {
     self.chapter_facts = self.read_chapter_facts(&target, cx);
     self.signing_shown = self.fold_of(&target).into_iter().map(|filed| filed.id).collect();
     self.signing_request = self.shown_request(&target);
-    self.signing = Some(Signing {
-      target,
-      focus,
-      opened,
-      reason: Reason::default(),
-    });
+    self.signing = Some(Signing { target, focus, opened });
     self.showing_shortcuts = false;
     cx.notify();
-  }
-
-  fn write_reason(&mut self, key: &gpui::Keystroke, cx: &mut Context<Self>) {
-    let Some(signing) = self.signing.as_mut().filter(|signing| signing.focus == Focus::Reason && self.viewing.is_none()) else {
-      return;
-    };
-    let pastes = key.modifiers.control && key.key == "v";
-    let pasted = cx.read_from_clipboard().filter(|_| pastes).and_then(|item| item.text());
-    match pasted {
-      Some(text) => signing.reason.insert(&text),
-      None if signing.reason.typed(key) => {}
-      None => return,
-    }
-    cx.stop_propagation();
-    cx.notify();
-  }
-
-  fn focus_reason(&mut self, cx: &mut Context<Self>) {
-    if let Some(signing) = self.signing.as_mut() {
-      signing.focus = Focus::Reason;
-      cx.notify();
-    }
   }
 
   fn dialog_view(&self, target: &DialogTarget) -> Option<DialogView> {
@@ -520,7 +490,7 @@ impl SagaWindow {
     };
     let Some((_, _, _, rejectable)) = self.dialog_view(&target) else { return };
     if let Some(signing) = self.signing.as_mut() {
-      signing.focus = sign_off::focus_moved(signing.focus, rejectable, back);
+      signing.focus = sign_off::focus_moved(signing.focus, rejectable);
     }
     cx.notify();
   }
@@ -640,10 +610,8 @@ impl SagaWindow {
     let Some((tab, sign_off)) = self.shown_sign_off() else { return };
     let run = self.runs.get(&tab).copied().unwrap_or_default();
     let stands = !self.busy.contains_key(&tab) && sign_off::still_bound(&seen, &tab, run, &sign_off);
-    match (stands, accept) {
-      (true, true) => self.press_with(tab, sign_off, Answer::Accept, cx),
-      (true, false) => self.open_dialog(DialogTarget::Saga, Focus::Reason, cx),
-      (false, _) => {}
+    if stands {
+      self.press_with(tab, sign_off, Answer::pressed(accept), cx);
     }
     cx.notify();
   }
@@ -652,20 +620,18 @@ impl SagaWindow {
     if self.others_pressing.is_some() {
       return;
     }
-    if !accept || sign_off::strip_click_opens_dialog(&self.fold_of(target)) {
-      let focus = if accept { Focus::Accept } else { Focus::Reason };
-      self.open_dialog(target.clone(), focus, cx);
+    if sign_off::strip_click_opens_dialog(&self.fold_of(target)) {
+      self.open_dialog(target.clone(), Focus::on(accept), cx);
       return;
     }
     if let Some((project, filed)) = sign_off::requested(&self.others, target).map(|(project, filed)| (project.clone(), filed.clone())) {
-      self.press_other(project, filed, Answer::Accept, cx);
+      self.press_other(project, filed, Answer::pressed(accept), cx);
     }
     cx.notify();
   }
 
   fn press_dialog(&mut self, accept: bool, cx: &mut Context<Self>) {
-    let Some(signing) = &self.signing else { return };
-    let Some(answer) = sign_off::dialog_answer(accept, &signing.reason) else { return self.focus_reason(cx) };
+    let answer = Answer::pressed(accept);
     let Some(Signing { target, opened, .. }) = self.signing.take() else { return };
     self.signing_request = None;
     if let DialogTarget::Request { .. } = &target {
@@ -723,18 +689,6 @@ impl SagaWindow {
     })
     .detach();
     cx.notify();
-  }
-
-  fn reason_field(&self, reason: &Reason, focus: Focus, cx: &mut Context<Self>) -> ReasonField {
-    let window = cx.entity();
-    let (before, after) = reason.split();
-    ReasonField {
-      before: String::from(before),
-      after: String::from(after),
-      focused: focus == Focus::Reason,
-      blank: reason.sent().is_none(),
-      on_focus: Rc::new(move |_, cx| window.update(cx, |this, cx| this.focus_reason(cx))),
-    }
   }
 
   fn toast_stack(&self, top: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -1640,7 +1594,6 @@ impl Render for SagaWindow {
     }
     shown = shown
       .track_focus(&self.focus)
-      .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| this.write_reason(&event.keystroke, cx)))
       .on_mouse_down(
         gpui::MouseButton::Left,
         cx.listener(|this, _, _, cx| {
@@ -1717,7 +1670,7 @@ impl Render for SagaWindow {
         .collect();
       shown = shown.child(switcher::switcher_dialog(rows, selected, opacity, on_close.clone()));
     }
-    if let Some(Signing { target, focus, reason, .. }) = self.signing.clone()
+    if let Some(Signing { target, focus, .. }) = self.signing.clone()
       && let Some((mut title, mut lines, labels, rejectable)) = self.dialog_view(&target)
     {
       let mut note = None;
@@ -1753,12 +1706,7 @@ impl Render for SagaWindow {
         note,
         facts,
         screens: self.dialog_screens(&target, cx),
-        focus: match focus {
-          Focus::Accept => Some(true),
-          Focus::Reject => Some(false),
-          Focus::Reason => None,
-        },
-        reason: rejectable.then(|| self.reason_field(&reason, focus, cx)),
+        focus,
         buttons,
         hint: sign_off::dialog_hint(labels, focus),
       };
@@ -2604,6 +2552,56 @@ mod tests {
     let _ = fs::remove_dir_all(&folder);
 
     assert_eq!((before, after, opens_one_dialog(&window, cx)), (false, true, [false, false]));
+  }
+
+  #[gpui::test]
+  fn a_reject_on_a_row_runs_at_once_with_no_dialog(cx: &mut gpui::TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = fixtures::socket_folder("row-reject");
+    let sagas = folder.join("saga");
+    fs::write(&sagas, "#!/bin/sh\nprintf '%s\\n' \"$@\" > said\n").unwrap();
+    fs::set_permissions(&sagas, fs::Permissions::from_mode(0o755)).unwrap();
+    let window = asking(cx, sagas);
+    let tab = SagaTab {
+      project: folder.clone(),
+      ..fixtures::tab("/p", "plan")
+    };
+
+    let opened = window.update(cx, |window, cx| {
+      let state = window.states.remove(&fixtures::tab("/p", "plan")).unwrap();
+      window.states.insert(tab.clone(), state);
+      window.runs.insert(tab.clone(), 7);
+      window.tabs.tabs = vec![tab.clone()];
+      let sign_off = fixtures::review_sign_off();
+      window.press_seen(Opened { tab, run: 7, sign_off }, false, cx);
+      window.signing.is_some()
+    });
+    cx.run_until_parked();
+    let said = fs::read_to_string(folder.join("said")).unwrap_or_default();
+    let _ = fs::remove_dir_all(&folder);
+
+    assert_eq!((opened, said.as_str()), (false, "reject\n--id\n91b7\nask the user in the chat what to change\n"));
+  }
+
+  #[gpui::test]
+  fn a_reject_on_a_lone_strip_request_runs_at_once_with_no_dialog(cx: &mut gpui::TestAppContext) {
+    let window = asking(cx, PathBuf::from("/no/such/saga"));
+
+    let opened = window.update(cx, |window, cx| {
+      window.states.clear();
+      window.others.insert(PathBuf::from("/p"), vec![filed("no-such-tool")]);
+      let target = DialogTarget::Request {
+        project: PathBuf::from("/p"),
+        tool: String::from("no-such-tool"),
+        id: String::from("r1"),
+      };
+      window.press_request(&target, false, cx);
+      window.signing.is_some()
+    });
+    cx.run_until_parked();
+
+    let pressed: Vec<String> = window.read_with(cx, |window, _| window.toasts.showing.iter().map(|(_, toast, _)| toast.title.clone()).collect());
+    assert_eq!((opened, pressed), (false, vec![String::from("Reject failed")]));
   }
 
   fn auto_accepting(cx: &mut gpui::TestAppContext, folder: &Path, kinds: &str, requests: Vec<Filed>) -> gpui::Entity<SagaWindow> {

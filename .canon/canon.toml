@@ -1426,9 +1426,9 @@ claims = [
   { op = "contains", value = "pub(crate) fn press(" },
 ]
 why = """
-A click on the step row's Accept runs its command directly, a Reject asking for its reason first,, with no dialog and no second click, since one deliberate click on the row's own button is the decision.
+A click on the step row's Accept or Reject runs its command directly, a Reject telling the agent to ask the user in the chat what to change, with no text field, no dialog and no second click, since one deliberate click on the row's own button is the decision.
 Since the move to canon it is checked in crates/saga_window/src/sign_off.rs: contains `pub(crate) fn press(`.
-Decided by Dustin on 2026-12-06.
+Decided by Dustin on 2026-12-06, the text field dropped on 2026-12-23.
 """
 
 [[rule.rejected]]

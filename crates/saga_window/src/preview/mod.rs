@@ -9,6 +9,7 @@ use std::path::PathBuf;
 mod catalog;
 mod samples;
 pub(crate) mod stress;
+mod text_field;
 
 const LIST_WIDTH: f32 = 220.;
 const STATES_WIDTH: f32 = 960.;

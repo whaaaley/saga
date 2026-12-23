@@ -22,7 +22,6 @@ mod notices;
 mod parse;
 mod picture;
 mod preview;
-mod reason;
 mod screens;
 mod sidebar;
 mod sign_off;
