@@ -12203,6 +12203,10 @@ mod the_press_stream {
     }
   }
 
+  fn once_woken(run: &Run) -> &str {
+    run.text.rsplit_once("waiting for the user\n").map_or(run.text.as_str(), |(_, after)| after)
+  }
+
   #[test]
   fn a_failed_press_read_on_an_earlier_wake_is_named_when_the_sign_off_wakes_the_wait() {
     let project = Project::new();
@@ -12217,7 +12221,7 @@ mod the_press_stream {
     let run = finished(child);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    let woke = run.text.rsplit_once("waiting for the user\n").map_or(run.text.as_str(), |(_, after)| after);
+    let woke = once_woken(&run);
     let pressed = woke.find(", which failed: no key\n");
     let stopped = woke.find("Plan: stopped at step 2 of 2, for the agent\n");
     assert!(pressed.is_some() && pressed < stopped, "{}", run.text);
@@ -12233,7 +12237,7 @@ mod the_press_stream {
     let run = finished(child);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.starts_with("the user rejected step 1: not yet\nPlan: stopped at step 1 of 2, round 2, for the agent\n"), "{}", run.text);
+    assert!(once_woken(&run).starts_with("the user rejected step 1: not yet\nPlan: stopped at step 1 of 2, round 2, for the agent\n"), "{}", run.text);
     assert!(run.text.contains("skill: read saga's SKILL.md before acting on this output"), "{}", run.text);
   }
 

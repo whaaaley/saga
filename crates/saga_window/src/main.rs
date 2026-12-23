@@ -476,6 +476,9 @@ impl SagaWindow {
   }
 
   fn move_sign_off_focus(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+    if self.showing_shortcuts {
+      return;
+    }
     let Some(target) = self.signing.as_ref().map(|signing| signing.target.clone()) else {
       if self.switcher.is_none() {
         self.ring = focus::ring_moved(&focus::focus_order(&self.focus_pairs()), self.ring.as_ref(), back);
@@ -586,6 +589,9 @@ impl SagaWindow {
   }
 
   fn confirm(&mut self, cx: &mut Context<Self>) {
+    if self.showing_shortcuts {
+      return;
+    }
     match self.signing.as_ref().map(|signing| signing.focus) {
       Some(focus) => self.press_dialog(focus == Focus::Accept, cx),
       None if self.switcher.is_none() && self.ring.is_some() => self.press_ringed(cx),
@@ -1616,7 +1622,11 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &SignOffFocus, window, cx| this.move_sign_off_focus(false, window, cx)))
         .on_action(cx.listener(|this, _: &SignOffFocusBack, window, cx| this.move_sign_off_focus(true, window, cx)));
     }
-    if self.viewing.is_none() && self.switcher.is_none() && self.signing.is_none() {
+    let keys = focus::window_keys(self.viewing.is_some() || self.switcher.is_some() || self.signing.is_some(), self.showing_shortcuts);
+    if keys.sign_off {
+      shown = shown.on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)));
+    }
+    if keys.window {
       shown = shown
         .on_action(cx.listener(|this, _: &StepUp, window, cx| this.arrow(true, false, window, cx)))
         .on_action(cx.listener(|this, _: &StepDown, window, cx| this.arrow(false, false, window, cx)))
@@ -1630,7 +1640,6 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &PageDown, window, _| this.page(1., window)))
         .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
         .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
-        .on_action(cx.listener(|this, _: &OpenSignOff, _, cx| this.open_sign_off(cx)))
         .on_action(cx.listener(|this, _: &GoToActive, _, cx| this.go_to_active(cx)))
         .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
         .on_action(cx.listener(|this, _: &ToggleIssues, _, cx| this.toggle_issues(cx)))
@@ -2602,6 +2611,41 @@ mod tests {
 
     let pressed: Vec<String> = window.read_with(cx, |window, _| window.toasts.showing.iter().map(|(_, toast, _)| toast.title.clone()).collect());
     assert_eq!((opened, pressed), (false, vec![String::from("Reject failed")]));
+  }
+
+  #[gpui::test]
+  fn tab_rings_no_button_behind_the_open_shortcuts(cx: &mut gpui::TestAppContext) {
+    let window = asking(cx, PathBuf::from("/no/such/saga"));
+    let cx = cx.add_empty_window();
+
+    let ringed = [true, false].map(|showing| {
+      cx.update(|drawn, cx| {
+        window.update(cx, |window, cx| {
+          window.showing_shortcuts = showing;
+          window.move_sign_off_focus(false, drawn, cx);
+          window.ring.is_some()
+        })
+      })
+    });
+
+    assert_eq!(ringed, [false, true]);
+  }
+
+  #[gpui::test]
+  fn enter_presses_no_ringed_button_behind_the_open_shortcuts(cx: &mut gpui::TestAppContext) {
+    let window = asking(cx, PathBuf::from("/no/such/saga"));
+
+    let pressed = [true, false].map(|showing| {
+      window.update(cx, |window, cx| {
+        window.showing_shortcuts = showing;
+        window.ring = Some((DialogTarget::Saga, true));
+        window.ring_bound = window.bound(&DialogTarget::Saga);
+        window.confirm(cx);
+        !window.busy.is_empty()
+      })
+    });
+
+    assert_eq!(pressed, [false, true]);
   }
 
   fn auto_accepting(cx: &mut gpui::TestAppContext, folder: &Path, kinds: &str, requests: Vec<Filed>) -> gpui::Entity<SagaWindow> {

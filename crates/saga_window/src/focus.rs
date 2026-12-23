@@ -38,9 +38,33 @@ pub(crate) fn ring_kept(order: &[Ringed], ringed: Option<&Ringed>) -> Option<Rin
   ringed.filter(|ringed| order.contains(ringed)).cloned()
 }
 
+#[derive(Debug, PartialEq)]
+pub(crate) struct WindowKeys {
+  pub(crate) sign_off: bool,
+  pub(crate) window: bool,
+}
+
+pub(crate) fn window_keys(dialog: bool, shortcuts: bool) -> WindowKeys {
+  WindowKeys {
+    sign_off: !dialog,
+    window: !dialog && !shortcuts,
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_open_shortcuts_leave_only_the_sign_off_key_and_a_dialog_leaves_none() {
+    let acting = |dialog, shortcuts| {
+      let keys = window_keys(dialog, shortcuts);
+      (keys.sign_off, keys.window)
+    };
+
+    assert_eq!([acting(false, false), acting(false, true)], [(true, true), (true, false)]);
+    assert_eq!([acting(true, false), acting(true, true)], [(false, false), (false, false)]);
+  }
   use std::path::PathBuf;
 
   fn request(id: &str) -> DialogTarget {
