@@ -112,10 +112,16 @@ def key_of(label, program, folder, programs, declared, toolchain):
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
-def run(label, program, folder, kept, profdata):
+def libraries(folder):
+    """The library path that lets a program find Rust's own libraries, which a proc-macro crate's tests load, as cargo test sets it."""
+    name = "DYLD_FALLBACK_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+    return {name: os.pathsep.join(filter(None, [folder, os.environ.get(name)]))}
+
+
+def run(label, program, folder, kept, profdata, paths):
     """Runs one program and returns whether it passed, how long it took and what it printed."""
     with tempfile.TemporaryDirectory(prefix="counts-", dir=TARGET) as counts:
-        environment = {**os.environ, "CARGO_MANIFEST_DIR": str(folder), "LLVM_PROFILE_FILE": f"{counts}/%p-%m.profraw"}
+        environment = {**os.environ, **paths, "CARGO_MANIFEST_DIR": str(folder), "LLVM_PROFILE_FILE": f"{counts}/%p-%m.profraw"}
         started = time.monotonic()
         ran = subprocess.run([program], cwd=folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         took = time.monotonic() - started
@@ -155,6 +161,7 @@ def main():
     lock = open(TARGET / "lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     tests, programs, library = build()
+    paths = libraries(output("rustc", "--print", "target-libdir").strip())
     for label in declared.keys() - tests.keys():
         print(f"Cargo.toml's metadata.tests names {label}, which is no test program", file=sys.stderr)
         return 2
@@ -171,7 +178,7 @@ def main():
 
     failed = False
     with concurrent.futures.ThreadPoolExecutor(max(1, len(waiting))) as pool:
-        running = {pool.submit(run, label, *built, kept[label], tools): label for label, built in waiting.items()}
+        running = {pool.submit(run, label, *built, kept[label], tools, paths): label for label, built in waiting.items()}
         for done in concurrent.futures.as_completed(running):
             passed, took, text = done.result()
             if not passed:
