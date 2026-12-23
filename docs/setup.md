@@ -1,12 +1,9 @@
 # Recommended setup
 
-saga starts and supervises the `hooks.review` and `hooks.build` commands the saga config names, but confines none of them, so how far an agent can reach is up to the setup around it.
-This is the setup we run on Linux, one section per tool, each saying what it does for saga, how we configure it, and what it does not cover.
-Copy what fits.
+saga starts your reviewer and your builder, but it does not limit what they can do on your machine. That is up to the setup around it.
+This page is the setup we run on Linux, one section per tool. Each says what the tool does for saga, how we set it up, and what it does not cover. Copy what fits.
 
-## Agents through scripts/review and scripts/build
-
-We name the reviewer and builder in the global `~/.config/saga/config.toml`, Codex reviewing through a script of our own, `~/.config/saga/scripts/review`, which prints each command as it starts and counts its tokens:
+The whole of it, in `~/.config/saga/config.toml`:
 
 ```toml
 [saga]
@@ -14,28 +11,36 @@ hooks.review = "sh scripts/review"
 hooks.build = "sh scripts/build --conversation <id>"
 ```
 
-A command set in the global config, top-level or under `[project."<path>"]`, runs its script from `~/.config/saga/`; the same table in a project's `.saga/config.toml` runs it from the project folder instead, as [Where saga finds its config](config.md#where-saga-finds-its-config) states.
+- The **reviewer** is an agent that reads a finished step and approves or rejects it.
+- The **builder** is an agent that writes the code of an `agent_build` step, so the agent you talk to does not have to. It is optional.
+- The **brief** is the text saga hands either of them on standard input, as [Gates](gates.md) states.
 
-saga ships no builder script: one who turns the `builder` feature on writes their own `scripts/build` in the folder of the config naming it, as ours hands the brief to `agy -p` with the arguments the saga config gives it, so `--conversation <id>` resumes one conversation.
-`scripts/review` hands the brief to `codex exec` through `via`, read-only, and prints each command as it starts, its token line and then the reply.
-It keeps one codex session per saga run: when `$SAGA_REVIEW_DIR/session` is missing it starts a new session and writes the id codex prints there, and otherwise it resumes that session.
-It passes every argument it is given on to `via` after its own, so `--model` or `--effort` overrides its default.
-codex reports a session's running token sums, so it keeps the sums its last launch printed in `$SAGA_REVIEW_DIR/tokens` and prints each launch's own cost as its token line, the new sums less the kept ones; a launch starting a session prints its sums whole, and one whose kept sums are missing or exceed the new ones prints no token line, so a round is never charged for another launch's work.
+## Agents through scripts/review and scripts/build
+
+Both commands name a script of our own, in `~/.config/saga/scripts/`. A command set in a project's `.saga/config.toml` runs its script from the project folder instead, as [Where saga finds its config](config.md#where-saga-finds-its-config) states.
 
 ### The starter set's reviewer
 
-`library/scripts/review` is the short script to start from, which needs neither `via` nor `jq`:
+Start here. `library/scripts/review` in this repository is a short script that runs Claude Code or Codex as a reviewer who can only read:
 
-It keeps one conversation per saga run, as [Gates](gates.md) states, its id in `$SAGA_REVIEW_DIR/<agent>`: Claude Code starts one with `--session-id` and goes on with `--resume`, and Codex with `codex exec resume`. `review claude --new` or `review codex --new` starts a conversation of its own for each review, for a reader who must come to the page new, and leaves the kept one alone.
+- `review claude` runs `claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash`. `--restricted` ignores the settings files that could allow more. A command that is not read-only asks for an approval, and nobody is there to give it, so it is refused.
+- `review codex` runs `codex exec --sandbox read-only`. Its sandbox mounts the disk read-only for every command.
 
-- `review claude` runs `claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash`: `--restricted` ignores the settings files that could allow more, and a command that is not read-only asks for an approval nobody is there to give, so it is refused.
-- `review codex` runs `codex exec --sandbox read-only`, whose sandbox mounts the disk read-only for every command.
+The script keeps one conversation per saga run, with its id in `$SAGA_REVIEW_DIR/<agent>`. Claude Code starts one with `--session-id` and goes on with `--resume`, and Codex goes on with `codex exec resume`.
+With `--new`, as `review claude --new`, each review gets a conversation of its own, for a reader who must come to the page new. The kept one is left alone.
 
-Checked by running it with Claude Code 2.1.355 and Codex 0.178.0: each read the tree, ran `git status` and `git diff`, was refused `touch` on a new file and `git diff --output`, and answered a second review from the first one's conversation.
+Checked by running it with Claude Code 2.1.355 and Codex 0.178.0. Each read the tree and ran `git status` and `git diff`, and was refused `touch` on a new file and `git diff --output`. Each answered a second review from the first one's conversation.
 
 ### via for scripts/review
 
-`scripts/review` runs two `via` targets, `codex` to start a session and `codex-resume` to resume one, which a copy of the script needs in the user's `~/.config/via/via.toml`:
+Our own `scripts/review` does more: it prints each command as the reviewer starts it, and counts the tokens each review cost.
+It hands the brief to `codex exec`, read-only, through [via](https://github.com/whaaaley/via), a separate tool that runs another command line tool and filters what it prints. It also needs `jq`.
+
+- It keeps one Codex session per saga run. When `$SAGA_REVIEW_DIR/session` is missing it starts a session and writes the id there. Otherwise it resumes that session.
+- It passes its own arguments on to `via` last, so `--model` or `--effort` overrides its default.
+- Codex prints token totals for the whole session, not for one review. So the script saves the totals in `$SAGA_REVIEW_DIR/tokens`, and prints the new totals less the saved ones as this review's cost. A session's first review prints its totals whole. When the saved totals are missing or larger than the new ones, it prints no tokens at all.
+
+To use a script like it, add the two `via` targets it runs to `~/.config/via/via.toml`, `codex` to start a session and `codex-resume` to resume one:
 
 ```toml
 [target.codex]
@@ -56,7 +61,12 @@ flags.effort = ["-c", "model_reasoning_effort=\"{}\""]
 flags.sandbox = ["-c", "sandbox_mode=\"{}\""]
 ```
 
-Both read codex's JSON events through `~/.config/via/codex.jq`, which prints `session: <id>` when a session starts, so the script keeps the id, `tool: <command>` as each command starts, the tokens line when codex reported both counts, never a zero standing in for a missing one, and the final answer last, where saga reads the verdict:
+Both read Codex's JSON events through `~/.config/via/codex.jq`, which prints:
+
+- `session: <id>` when a session starts, so the script can keep the id;
+- `tool: <command>` as each command starts;
+- the tokens, when Codex reported both counts, never a zero standing in for a missing one;
+- the final answer last, where saga reads the verdict.
 
 ```jq
 # Turns `codex exec --json` events into saga's agent lines: `tool: <command>` as each command starts, the agent's
@@ -85,24 +95,25 @@ foreach inputs as $event ({final: null, lines: []};
   .lines[])
 ```
 
-What Antigravity enforces on its own:
+### The builder, Antigravity
 
-- Antigravity limits no paths or commands before acting, so the builder can edit anything in the project and run any command.
+saga ships no builder script. If you use a builder, write your own `scripts/build` in the folder of the config that names it.
+
+Ours hands the brief to `agy -p`, the Antigravity CLI, along with the arguments the saga config gives it, so `--conversation <id>` resumes one conversation.
+
+Antigravity limits no paths or commands before acting. The builder can edit anything in the project and run any command, which is why the next section matters.
 
 Checked by running it with the Antigravity CLI as saga's builder, resuming its own conversation.
 Unverified: whether a builder told to stay inside its folders leaves every other file as it found it.
 
 ## bubblewrap around every agent
 
-bubblewrap (`bwrap`) runs a program in its own view of the file system, which the kernel enforces: the whole disk is mounted read-only and only the folders listed are writable, so a write anywhere else fails with `Read-only file system` whichever tool the agent uses, a shell command or its own edit tool alike.
+bubblewrap (`bwrap`) runs a program with its own view of the disk. Everything is read-only except the folders you list, and the kernel enforces it. A write anywhere else fails with `Read-only file system`, whether the agent uses a shell command or its own edit tool.
 It needs no root, only unprivileged user namespaces, which Debian enables by default.
 
-We wrap only the agent, never the whole script.
-The reviewer answers by printing its verdict as its reply's last line, which saga reads from the script's output, so nothing inside the sandbox writes saga's state.
-`scripts/review` keeps the session id codex prints in `$SAGA_REVIEW_DIR/session`, which the reviewer's sandbox leaves writable.
-In the project's own copy of each script we define a `jail` function and put it in front of each agent command, calling it directly, as `jail agy -p "$(cat)" "$@"`, since `exec` runs only a program on the PATH and never a shell function.
+In the project's own copy of each script we define a `jail` function and put it in front of the agent command, as `jail agy -p "$(cat)" "$@"`. Call it directly: `exec` runs only a program on the PATH, never a shell function.
 
-The builder's copy lets the agent write only the folders it works in, its session folder and the agent's own state folder, where its login and sessions live:
+The builder may write the folders it works in, its session folder, and the agent's own state folder, where its login and sessions live:
 
 ```sh
 jail() {
@@ -115,7 +126,7 @@ jail() {
 }
 ```
 
-The reviewer's copy gives the agent no writable project folder, only its session folder and its agent's state:
+The reviewer may write no project folder, only its session folder and its agent's state:
 
 ```sh
 jail() {
@@ -126,18 +137,14 @@ jail() {
 }
 ```
 
-The saga config keeps naming the scripts as above.
+The saga config keeps naming the scripts as above. What to know when you write yours:
 
-Neither script hands its agent a file of its own: the brief goes in on standard input and the reply comes back on standard output, so nothing needs a folder both sides of the sandbox see.
+- **Wrap only the agent, never the whole script.** The reviewer answers by printing its verdict as its reply's last line, which saga reads from the script's output, so nothing inside the sandbox writes saga's state. The brief goes in on standard input and the reply comes back on standard output, so no file has to be shared either.
+- **The session id still gets kept.** `scripts/review` writes it to `$SAGA_REVIEW_DIR/session`, a folder the reviewer's sandbox leaves writable.
+- **Grant a file's folder, not the file.** To let the builder change `README.md`, list the folder it is in. Claude Code's Write tool saves to a temporary file beside the target and renames it over it, which fails on a file bound alone.
+- **Turn off Codex's own sandbox inside ours.** Codex wraps each shell command in a bubblewrap sandbox, which fails inside another when it cannot set up its files. In the reviewer's copy we change `--sandbox read-only`, the flag `scripts/review` passes `via`, to `--sandbox danger-full-access`, since ours already confines it. `agy` has no sandbox of its own to turn off.
 
-A file the builder may change, such as `README.md`, is granted as its folder rather than as the file alone.
-Claude Code's Write tool saves to a temporary file beside the target and renames it over it, and a file bound on its own cannot be replaced that way, so the save fails.
-
-Codex wraps each shell command in a bubblewrap sandbox of its own, which fails inside ours when it cannot set up its files.
-In the reviewer's copy we change `--sandbox read-only`, the flag `scripts/review` passes `via`, to `--sandbox danger-full-access`, since ours already confines it.
-The builder runs `agy`, which has no sandbox of its own to turn off.
-
-Checked by running it with bubblewrap 0.12.0, Claude Code and Codex: with only `src/` writable, Claude's Write tool and its shell were both refused outside it, and Codex's edit tool was refused outside it.
+Checked by running it with bubblewrap 0.12.0, Claude Code and Codex. With only `src/` writable, Claude's Write tool and its shell were both refused outside it, and Codex's edit tool was refused outside it.
 Unverified: whether Codex's shell commands and its patch tool stay inside the writable folders, since its shell never ran and its patch tool failed on its own error before writing.
 
 ## Claude Code
