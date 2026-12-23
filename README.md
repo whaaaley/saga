@@ -266,7 +266,7 @@ Agents working on this repository start at [AGENTS.md](AGENTS.md).
 ## Testing instructions
 
 - `scripts/check lint` checks the format, the lints and the size chart.
-- `scripts/check test` runs the tests, the CLI's alone first and then the whole workspace's.
+- `scripts/check test` checks that the CLI builds without the window, then runs each test program once, skipping one that already passed as it stands.
 - `scripts/check cov` fails when a changed line has no test.
 
 ## Code style

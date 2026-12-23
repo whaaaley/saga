@@ -1,20 +1,25 @@
 [files]
 [files.".github/workflows/check.yaml"]
 
+[[files.".github/workflows/check.yaml".10f696a7a077]]
+why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
+verdict = "project"
+behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
+
 [[files.".github/workflows/check.yaml".8d10c93cf956]]
 why = "saga has no chart or Go coverage step, and saga-window builds on Linux only, so its lint and tests run in one Linux job"
 verdict = "project"
 behavior = "aligning would run checks and platforms saga does not have"
 
-[[files.".github/workflows/check.yaml".9fdb9c194e20]]
-why = "saga has no go.mod, and is Rust: rustup sets it up, and its window crate builds gpui against Wayland, X11 and fontconfig headers"
-verdict = "project"
-behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
-
 [[files.".github/workflows/check.yaml".bb96fac52b78]]
 why = "saga's tests run through scripts/check test"
 verdict = "project"
 behavior = "aligning would run go test on a Rust workspace"
+
+[[files.".github/workflows/check.yaml".edcf3d289d3a]]
+why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
+verdict = "project"
+behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 [files.".github/workflows/release.yaml"]
 
 [[files.".github/workflows/release.yaml".23304a31631f]]
@@ -176,10 +181,10 @@ why = "saga is Rust: its page names the rust topic and its README a Release and 
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
 
-[[files."scripts/check".4174a819ea83]]
-why = "saga's chapters run scripts/check cov, which holds every changed src line to a test under cargo llvm-cov, in place of a Go library held at 100%"
+[[files."scripts/check".653215bb98a0]]
+why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
 verdict = "project"
-behavior = "aligning would drop the changed-line coverage every saga chapter runs"
+behavior = "aligning would run Go tooling against a Rust workspace"
 
 [[files."scripts/check".80d861719ada]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
@@ -206,6 +211,11 @@ why = "Go's pinned bounds-check counts have no Rust counterpart, and saga has no
 verdict = "project"
 behavior = "aligning would run Go tooling against a Rust workspace"
 
+[[files."scripts/check".9d3666b19b2f]]
+why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
+verdict = "project"
+behavior = "aligning would run Go tooling against a Rust workspace"
+
 [[files."scripts/check".a63b68b23eaa]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
@@ -215,11 +225,6 @@ behavior = "aligning would require a go topic and a Go Reference badge for a pro
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
-
-[[files."scripts/check".e8ca2fc96ec6]]
-why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace, then the starter set is checked"
-verdict = "project"
-behavior = "aligning would run Go tooling against a Rust workspace"
 [files."scripts/ci/archive.sh"]
 
 [[files."scripts/ci/archive.sh".file]]
@@ -292,3 +297,15 @@ behavior = "aligning would count Go files in a Rust repo"
 why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
 verdict = "project"
 behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/tests.py"]
+
+[[files."scripts/tests.py".file]]
+why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
+verdict = "project"
+behavior = "aligning would drop the script every Rust project shares"
+[files."scripts/tests.toml"]
+
+[[files."scripts/tests.toml".file]]
+why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
+verdict = "project"
+behavior = "aligning would drop the script every Rust project shares"

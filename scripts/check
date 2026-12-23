@@ -11,17 +11,10 @@ lint() {
 }
 
 test() {
-  # The CLI builds and passes on its own, so the window is never needed to compile or test it.
-  cargo test -p saga
-  cargo test --workspace
+  # The CLI builds on its own, so the window is never needed to compile it; its tests run once, with the workspace's.
+  cargo check -p saga --all-targets
+  scripts/tests.py
   scripts/dev/starter
-}
-
-drop_corrupt_profiles() {
-  profdata=$(find "$(rustc --print sysroot)/lib/rustlib" -name llvm-profdata -type f | head -n 1)
-  [[ -n $profdata ]] || return 0
-  find target/llvm-cov-target -maxdepth 1 -name '*.profraw' -print0 |
-    xargs -0 -r -P "$(nproc)" -n 64 sh -c 'for p; do "$0" show "$p" >/dev/null 2>&1 || { echo "dropped corrupt profile $p" >&2; rm -f "$p"; }; done' "$profdata"
 }
 
 cov() {
@@ -29,21 +22,8 @@ cov() {
   glue="crates/saga_window/src/main.rs crates/saga_window/src/window_preview.rs"
   report=$(mktemp)
   trap 'rm -f "$report"' EXIT
-  # Every saga of the tree builds into one llvm-cov target, so a second run waits rather than deleting the first's binaries.
-  mkdir -p target
-  exec 9> target/cov.lock
-  flock 9
-  # A saga process a test kills while it writes its profile leaves a corrupt one that stops the merge, so the run
-  # drops each profile llvm-profdata cannot read before the report; its lines then count as uncovered, never covered.
-  # Clearing the workspace first keeps an earlier build's binaries and profiles, whose lines sit elsewhere, out of the report.
-  if ! ran=$(cargo llvm-cov clean --workspace 2>&1 && cargo llvm-cov --workspace --no-report 2>&1 && drop_corrupt_profiles && cargo llvm-cov report --lcov --output-path "$report" 2>&1); then
-    if ! command -v cargo >/dev/null || [[ $ran == *"no such command"* ]]; then
-    echo "cargo llvm-cov is not installed: cargo install cargo-llvm-cov" >&2
-    exit 2
-    fi
-    echo "$ran" >&2
-    exit 1
-  fi
+  # Tests that already passed as they stand are not run again: their coverage was kept with the pass.
+  scripts/tests.py --lcov "$report"
   changed=$(
     git diff -U0 HEAD -- 'crates/*/src/*.rs' | awk '
     /^\+\+\+ b\// { file = substr($0, 7) }

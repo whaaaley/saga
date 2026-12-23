@@ -44,7 +44,14 @@ It holds no code for any one agent harness: it keeps its own state, runs each ch
 
 - `cargo fmt --all --check` at the root lists any file that needs formatting.
 - `cargo clippy --workspace --all-targets -- -D warnings` at the root checks the code, the window included.
-- `cargo test --workspace` at the root runs the tests.
+- `scripts/check test` runs the tests, and `cargo test --workspace` at the root runs them without a cache.
+- `scripts/tests.py`, which `scripts/check test` and `scripts/check cov` share, runs each test program once, all side by side, and skips one that already passed as it stands, printing `(cached)` beside it.
+    - A program passed as it stands when nothing it depends on differs by content: the program itself, its crate's binaries, what `scripts/tests.toml` declares it reads and starts, the toolchain and the script.
+    - A test that starts reading another file or calling another tool needs that added to `scripts/tests.toml`, or a later change there could be missed. A program the file leaves out always runs.
+    - A failure is never kept, so a failing program runs again each time. `scripts/tests.py --fresh` runs everything. A library's documentation tests run every time.
+    - Each pass keeps the coverage it counted, so `scripts/check cov` after `scripts/check test` runs nothing again.
+    - It is the same file in each of our Rust projects, and parity holds them to it; `scripts/tests.toml` is each project's own.
+- CI keeps the dependencies' build and the passes between runs, so a run tests only what differs from one that passed.
 - `scripts/dev/starter`, which `scripts/check test` ends with, copies `library/` as a user does, has `saga lint` read each chapter and runs its two scripts.
 
 ## Code style

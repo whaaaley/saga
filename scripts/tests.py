@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Runs every test program of a Rust workspace once, under coverage, and skips one that already passed as it stands.
+
+usage: scripts/tests.py [--fresh] [--lcov <file>]
+
+A program's key is the SHA-256 of the program, the workspace's programs it starts, the tracked files it reads, the
+tools it calls, the toolchain and this script. A pass is kept under its key with the coverage it counted; a failure
+never is. Documentation tests run every time. scripts/tests.toml declares what each program reads and starts, and a
+program it leaves out always runs:
+
+  ["<package>/<target>"]
+  reads = ["docs", "assets/icons"]   # tracked files or folders, from the workspace's root
+  starts = ["sh", "bin:saga"]        # tools on PATH, or programs of this workspace
+
+--fresh runs every program, passed or not. --lcov writes the coverage of every program, run now or before, to a file.
+"""
+
+import concurrent.futures
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TARGET = ROOT / "target" / "tests"
+PASSED = TARGET / "passed"
+KEPT = 8
+
+
+def output(*command):
+    return subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def digest(path):
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def building():
+    """The environment every cargo call here shares, so none builds again what another built."""
+    return {
+        **os.environ,
+        "CARGO_TARGET_DIR": str(TARGET),
+        # Cargo calls this script in rustc's place for the workspace's own crates, and main hands the call on.
+        "RUSTC_WORKSPACE_WRAPPER": str(pathlib.Path(__file__).resolve()),
+        # A test names the file and line of its failure without debug info, which is most of a build's size.
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0",
+        # A build script or a macro of the workspace counts its own lines too, and its counts belong to no test.
+        "LLVM_PROFILE_FILE": "/dev/null",
+    }
+
+
+def build():
+    """Builds the workspace's tests with coverage counted in its own crates alone, and lists what was built."""
+    command = ["cargo", "test", "--workspace", "--no-run", "--message-format", "json-render-diagnostics"]
+    built = subprocess.run(command, cwd=ROOT, env=building(), stdout=subprocess.PIPE, text=True)
+    if built.returncode != 0:
+        sys.exit(built.returncode)
+    tests, programs, library = {}, {}, False
+    for line in built.stdout.splitlines():
+        message = json.loads(line)
+        if message.get("reason") != "compiler-artifact":
+            continue
+        here = pathlib.Path(message["manifest_path"]).is_relative_to(ROOT)
+        library = library or here and "lib" in message["target"]["kind"]
+        if not message.get("executable"):
+            continue
+        folder, name = pathlib.Path(message["manifest_path"]).parent, message["target"]["name"]
+        if message["profile"]["test"]:
+            tests[f"{folder.name}/{name}"] = (message["executable"], folder)
+        else:
+            programs[name] = (message["executable"], folder)
+    return tests, programs, library
+
+
+def key_of(label, program, folder, programs, declared, toolchain):
+    parts = [toolchain, digest(__file__), label, digest(program)]
+    parts += [f"{name} {digest(path)}" for name, (path, home) in sorted(programs.items()) if home == folder]
+    for name in declared.get("starts", []):
+        inside = name.removeprefix("bin:")
+        path = programs[inside][0] if name != inside else shutil.which(name)
+        parts.append(f"{name} {digest(path) if path else 'missing'}")
+    if declared.get("reads"):
+        listed = output("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *declared["reads"])
+        for name in sorted(set(filter(None, listed.split("\0")))):
+            path = ROOT / name
+            parts.append(f"{name} {digest(path) if path.is_file() else 'missing'}")
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+def run(label, program, folder, kept, profdata):
+    """Runs one program and returns whether it passed, how long it took and what it printed."""
+    with tempfile.TemporaryDirectory(prefix="counts-", dir=TARGET) as counts:
+        environment = {**os.environ, "CARGO_MANIFEST_DIR": str(folder), "LLVM_PROFILE_FILE": f"{counts}/%p-%m.profraw"}
+        started = time.monotonic()
+        ran = subprocess.run([program], cwd=folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        took = time.monotonic() - started
+        if ran.returncode == 0:
+            merge(profdata, sorted(pathlib.Path(counts).glob("*.profraw")), kept)
+    return ran.returncode == 0, took, ran.stdout.decode(errors="replace")
+
+
+def merge(profdata, counts, into):
+    """Merges counts into one file, leaving out one a killed program cut short, so its lines read as never run."""
+    into.parent.mkdir(parents=True, exist_ok=True)
+    listed = into.with_suffix(".list")
+    listed.write_text("".join(f"{path}\n" for path in counts))
+    partial = into.with_suffix(".partial")
+    command = [profdata, "merge", "-sparse", "-failure-mode=all", f"-input-files={listed}", "-o", partial]
+    subprocess.run(command, check=True, stderr=subprocess.DEVNULL)
+    listed.unlink()
+    partial.replace(into)
+
+
+def main():
+    arguments = sys.argv[1:]
+    if os.environ.get("RUSTC_WORKSPACE_WRAPPER") == str(pathlib.Path(__file__).resolve()):
+        os.execvp(arguments[0], [*arguments, "-Cinstrument-coverage"])
+    fresh = "--fresh" in arguments
+    lcov = arguments[arguments.index("--lcov") + 1] if "--lcov" in arguments else None
+    toolchain = output("rustc", "-vV")
+    tools = next(pathlib.Path(output("rustc", "--print", "sysroot").strip()).glob("lib/rustlib/*/bin/llvm-profdata"), None)
+    if tools is None:
+        print("llvm-profdata is not installed: rustup component add llvm-tools", file=sys.stderr)
+        return 2
+    declarations = ROOT / "scripts" / "tests.toml"
+    declared = tomllib.loads(declarations.read_text()) if declarations.exists() else {}
+    TARGET.mkdir(parents=True, exist_ok=True)
+    # A second run waits, so neither replaces a program the other is running; the lock ends with this process.
+    lock = open(TARGET / "lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    tests, programs, library = build()
+    for label in declared.keys() - tests.keys():
+        print(f"scripts/tests.toml names {label}, which is no test program", file=sys.stderr)
+        return 2
+
+    kept, waiting = {}, {}
+    for label, (program, folder) in tests.items():
+        key = key_of(label, program, folder, programs, declared.get(label, {}), toolchain)
+        kept[label] = PASSED / label / f"{key}.profdata"
+        if label in declared and not fresh and kept[label].exists():
+            kept[label].touch()
+            print(f"ok      {label} (cached)")
+        else:
+            waiting[label] = (program, folder)
+
+    failed = False
+    with concurrent.futures.ThreadPoolExecutor(max(1, len(waiting))) as pool:
+        running = {pool.submit(run, label, *built, kept[label], tools): label for label, built in waiting.items()}
+        for done in concurrent.futures.as_completed(running):
+            passed, took, text = done.result()
+            if not passed:
+                failed = True
+                print(text)
+            print(f"{'ok' if passed else 'FAILED':7} {running[done]} {took:.1f}s", flush=True)
+    for label in tests:
+        older = sorted((PASSED / label).glob("*.profdata"), key=lambda path: path.stat().st_mtime, reverse=True)
+        for path in older[KEPT:]:
+            path.unlink()
+    # A library's documentation tests are built as they run, so there is no program to keep a pass for.
+    if library:
+        failed = subprocess.run(["cargo", "test", "--workspace", "--doc", "--quiet"], cwd=ROOT, env=building()).returncode != 0 or failed
+    if failed:
+        return 1
+
+    if lcov:
+        merged = TARGET / "all.profdata"
+        merge(tools, sorted(kept.values()), merged)
+        objects = [path for path, _ in [*tests.values(), *programs.values()]]
+        # The report holds the source of the workspace alone: not its tests, a dependency's code or Rust's own.
+        inside = re.escape(str(ROOT))
+        left_out = f"^{inside}/(.*/)?tests/|^{inside}/target/|/\\.cargo/|/\\.rustup/|^/rustc/"
+        command = [tools.with_name("llvm-cov"), "export", "-format=lcov", f"-instr-profile={merged}"]
+        command += [f"-ignore-filename-regex={left_out}", objects[0]]
+        command += [part for path in objects[1:] for part in ("-object", path)]
+        with open(lcov, "w") as file:
+            subprocess.run(command, check=True, stdout=file)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

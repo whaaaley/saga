@@ -1,25 +1,35 @@
 [files]
 [files.".github/workflows/check.yaml"]
 
+[[files.".github/workflows/check.yaml".10f696a7a077]]
+why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
+verdict = "project"
+behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
+
 [[files.".github/workflows/check.yaml".29370137f8db]]
 why = "saga has no konsistent; its window crate builds gpui against Wayland, X11 and fontconfig headers"
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
-
-[[files.".github/workflows/check.yaml".3aa1ffc93966]]
-why = "saga is Rust, set up with rustup, rustfmt and clippy, and has no konsistent check that needs Node"
-verdict = "project"
-behavior = "aligning would drop the Rust toolchain and install Node saga does not use"
 
 [[files.".github/workflows/check.yaml".63f916f26c3c]]
 why = "saga has no go.mod; its Go runs only motto by its pinned version"
 verdict = "project"
 behavior = "aligning would read a go.mod saga does not have"
 
+[[files.".github/workflows/check.yaml".83e36e715bbf]]
+why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
+verdict = "project"
+behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
+
 [[files.".github/workflows/check.yaml".bb96fac52b78]]
 why = "saga's tests run through scripts/check test"
 verdict = "project"
 behavior = "aligning would run go test on a Rust workspace"
+
+[[files.".github/workflows/check.yaml".d3a0ff07b303]]
+why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
+verdict = "project"
+behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 
 [[files.".github/workflows/check.yaml".e09d7281cd0b]]
 why = "saga has no konsistent structure check, and saga-window builds on Linux only, so its lint and tests run in one Linux job"
@@ -168,6 +178,16 @@ why = "saga is Rust: its page names the rust topic and its README a Release and 
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
 
+[[files."scripts/check".91ca119924fc]]
+why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
+verdict = "project"
+behavior = "aligning would run Go tooling against a Rust workspace"
+
+[[files."scripts/check".9d3666b19b2f]]
+why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
+verdict = "project"
+behavior = "aligning would run Go tooling against a Rust workspace"
+
 [[files."scripts/check".a63b68b23eaa]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
@@ -192,16 +212,6 @@ behavior = "aligning would run Go tooling against a Rust workspace"
 why = "the usage names the checks saga has: cov, decisions and github, with no chart, coverage or structure"
 verdict = "project"
 behavior = "the usage would name checks saga does not have"
-
-[[files."scripts/check".e8ca2fc96ec6]]
-why = "saga is Rust: cargo test runs the CLI alone, then the whole workspace, then the starter set is checked"
-verdict = "project"
-behavior = "aligning would run Go tooling against a Rust workspace"
-
-[[files."scripts/check".fffa0216fb43]]
-why = "saga has no konsistent layout or Node setup"
-verdict = "project"
-behavior = "aligning would install Node and konsistent saga does not use"
 [files."scripts/ci/archive.sh"]
 
 [[files."scripts/ci/archive.sh".file]]
@@ -296,3 +306,15 @@ behavior = "aligning would count Go files in a Rust repo"
 why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
 verdict = "project"
 behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/tests.py"]
+
+[[files."scripts/tests.py".file]]
+why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
+verdict = "project"
+behavior = "aligning would drop the script every Rust project shares"
+[files."scripts/tests.toml"]
+
+[[files."scripts/tests.toml".file]]
+why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
+verdict = "project"
+behavior = "aligning would drop the script every Rust project shares"

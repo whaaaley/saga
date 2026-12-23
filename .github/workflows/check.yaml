@@ -22,6 +22,9 @@ jobs:
     name: Check
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # The files rustc keeps to rebuild a crate in part save a fresh checkout nothing, and would fill the cache.
+      CARGO_INCREMENTAL: 0
     steps:
       - name: Clone repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -35,7 +38,25 @@ jobs:
           go-version: stable
 
       - name: Set up Rust
-        run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
+        id: rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup component add rustfmt clippy llvm-tools
+          echo "version=$(rustc -vV | sed -n 's/^commit-hash: //p')" >> "$GITHUB_OUTPUT"
+
+      # The dependencies' build, and each test program that passed: scripts/tests.py runs only what differs from one that did.
+      - name: Keep the build and the passed tests
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
+            rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       # The window crate builds gpui against Wayland, X11 and fontconfig, so a workspace build needs their headers.
       - name: Install window libraries

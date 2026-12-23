@@ -44,7 +44,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const COLUMN: f32 = 720.;
@@ -640,9 +640,12 @@ fn stopped_steps() -> Vec<State> {
 }
 
 fn sample_screens() -> Vec<screens::Screen> {
-  let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-  let paths = vec![assets.join("window.png"), assets.join("missing.png")];
-  paths.into_iter().map(|path| screens::Screen { image: screens::decode(&path), path }).collect()
+  static DECODED: LazyLock<Vec<screens::Screen>> = LazyLock::new(|| {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let paths = vec![assets.join("window.png"), assets.join("missing.png")];
+    paths.into_iter().map(|path| screens::Screen { image: screens::decode(&path), path }).collect()
+  });
+  DECODED.clone()
 }
 
 fn screen_strips() -> Vec<State> {
