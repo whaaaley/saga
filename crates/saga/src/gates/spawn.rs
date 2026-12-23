@@ -3,6 +3,8 @@ use std::process::{Command, Stdio};
 
 const RELEASED_THEN: &str = "IFS= read -r released && [ \"$released\" = go ] || exit 125; {run}";
 
+const QUICKEST_LOOK: std::time::Duration = std::time::Duration::from_micros(500);
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Start {
   Now,
@@ -73,6 +75,10 @@ impl Waited {
   }
 }
 
+fn next_look(waited: std::time::Duration, slowest: std::time::Duration) -> std::time::Duration {
+  (waited / 10).clamp(QUICKEST_LOOK.min(slowest), slowest)
+}
+
 pub(crate) fn wait(child: &mut std::process::Child, limit: std::time::Duration, poll: std::time::Duration) -> std::io::Result<Waited> {
   wait_for(child, &[], limit, poll)
 }
@@ -80,6 +86,7 @@ pub(crate) fn wait(child: &mut std::process::Child, limit: std::time::Duration, 
 pub(crate) fn wait_for(child: &mut std::process::Child, readers: &[std::thread::JoinHandle<()>], limit: std::time::Duration, poll: std::time::Duration) -> std::io::Result<Waited> {
   use crate::gates::process;
   let started = process::now_millis();
+  let since = std::time::Instant::now();
   loop {
     if process::exited_unreaped(child.id()) && readers.iter().all(std::thread::JoinHandle::is_finished) {
       process::stop_group(child.id());
@@ -90,16 +97,17 @@ pub(crate) fn wait_for(child: &mut std::process::Child, readers: &[std::thread::
       let _ = child.wait();
       return Ok(Waited::TimedOut);
     }
-    std::thread::sleep(poll);
+    std::thread::sleep(next_look(since.elapsed(), poll));
   }
 }
 
 pub(crate) fn drain(readers: Vec<std::thread::JoinHandle<()>>, grace: std::time::Duration) -> bool {
-  let deadline = std::time::Instant::now() + grace;
+  let since = std::time::Instant::now();
+  let deadline = since + grace;
   let mut whole = true;
   for reader in readers {
     while !reader.is_finished() && std::time::Instant::now() < deadline {
-      std::thread::sleep(std::time::Duration::from_millis(10));
+      std::thread::sleep(next_look(since.elapsed(), std::time::Duration::from_millis(10)));
     }
     if reader.is_finished() {
       let _ = reader.join();
@@ -115,6 +123,15 @@ mod tests {
   use super::*;
   use std::io::Write;
   use std::sync::{Arc, Mutex};
+
+  #[test]
+  fn a_wait_looks_often_at_first_and_eases_off_to_its_slowest() {
+    let slowest = std::time::Duration::from_millis(20);
+    assert_eq!(next_look(std::time::Duration::ZERO, slowest), QUICKEST_LOOK);
+    assert_eq!(next_look(std::time::Duration::from_millis(50), slowest), std::time::Duration::from_millis(5));
+    assert_eq!(next_look(std::time::Duration::from_secs(60), slowest), slowest);
+    assert_eq!(next_look(std::time::Duration::ZERO, std::time::Duration::ZERO), std::time::Duration::ZERO);
+  }
 
   fn output_of(mut command: Command, input: Option<&str>) -> (Option<i32>, String) {
     command.stdout(Stdio::piped()).stderr(Stdio::null());
