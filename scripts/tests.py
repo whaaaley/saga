@@ -5,12 +5,14 @@ usage: scripts/tests.py [--fresh] [--lcov <file>]
 
 A program's key is the SHA-256 of the program, the workspace's programs it starts, the tracked files it reads, the
 tools it calls, the toolchain and this script. A pass is kept under its key with the coverage it counted; a failure
-never is. Documentation tests run every time. scripts/tests.toml declares what each program reads and starts, and a
-program it leaves out always runs:
+never is. Documentation tests run every time. Cargo.toml declares what each program reads and starts, and a program it
+leaves out always runs:
 
-  ["<package>/<target>"]
-  reads = ["docs", "assets/icons"]   # tracked files or folders, from the workspace's root
-  starts = ["sh", "bin:saga"]        # tools on PATH, or programs of this workspace
+  [workspace.metadata.tests]                # [package.metadata.tests] in a project of one crate
+  "<package>/<target>" = { reads = ["docs", "assets/icons"], starts = ["sh", "bin:saga"] }
+
+reads names files or folders from the project's root, or by an absolute path for one outside it, such as a font.
+starts names tools on PATH, or bin:<name> for a program of this workspace.
 
 --fresh runs every program, passed or not. --lcov writes the coverage of every program, run now or before, to a file.
 """
@@ -85,6 +87,18 @@ def build():
     return tests, programs, library
 
 
+def files_of(label, name):
+    """The files a declared path stands for: what git tracks or would track, or every file of a path outside the project."""
+    if name.startswith("/"):
+        outside = pathlib.Path(name)
+        return sorted(str(path) for path in outside.rglob("*") if path.is_file()) if outside.is_dir() else [name]
+    listed = output("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", name)
+    found = sorted(set(filter(None, listed.split("\0"))))
+    if not found:
+        sys.exit(f"Cargo.toml's metadata.tests: {label} reads {name}, which is no file of this project")
+    return found
+
+
 def key_of(label, program, folder, programs, declared, toolchain):
     parts = [toolchain, digest(__file__), label, digest(program)]
     parts += [f"{name} {digest(path)}" for name, (path, home) in sorted(programs.items()) if home == folder]
@@ -92,11 +106,9 @@ def key_of(label, program, folder, programs, declared, toolchain):
         inside = name.removeprefix("bin:")
         path = programs[inside][0] if name != inside else shutil.which(name)
         parts.append(f"{name} {digest(path) if path else 'missing'}")
-    if declared.get("reads"):
-        listed = output("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *declared["reads"])
-        for name in sorted(set(filter(None, listed.split("\0")))):
-            path = ROOT / name
-            parts.append(f"{name} {digest(path) if path.is_file() else 'missing'}")
+    for name in declared.get("reads", []):
+        for path in files_of(label, name):
+            parts.append(f"{path} {digest(ROOT / path) if (ROOT / path).is_file() else 'missing'}")
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
@@ -135,15 +147,16 @@ def main():
     if tools is None:
         print("llvm-profdata is not installed: rustup component add llvm-tools", file=sys.stderr)
         return 2
-    declarations = ROOT / "scripts" / "tests.toml"
-    declared = tomllib.loads(declarations.read_text()) if declarations.exists() else {}
+    manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
+    tables = [manifest.get(part, {}).get("metadata", {}).get("tests", {}) for part in ("workspace", "package")]
+    declared = {**tables[1], **tables[0]}
     TARGET.mkdir(parents=True, exist_ok=True)
     # A second run waits, so neither replaces a program the other is running; the lock ends with this process.
     lock = open(TARGET / "lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     tests, programs, library = build()
     for label in declared.keys() - tests.keys():
-        print(f"scripts/tests.toml names {label}, which is no test program", file=sys.stderr)
+        print(f"Cargo.toml's metadata.tests names {label}, which is no test program", file=sys.stderr)
         return 2
 
     kept, waiting = {}, {}

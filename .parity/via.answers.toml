@@ -39,7 +39,7 @@ verdict = "project"
 behavior = "aligning would ignore Go workspace files saga never has and stop ignoring its build output"
 [files."AGENTS.md"]
 
-[[files."AGENTS.md".acf9b2e3b2fe]]
+[[files."AGENTS.md".048041d73aa5]]
 why = "agents need an index of which docs file states each rule, which the introduction in saga's README is not"
 verdict = "project"
 behavior = "aligning would send agents to the README, which no longer holds the contract"
@@ -128,6 +128,12 @@ behavior = "aligning would drop the reviewer setup saga needs"
 why = "saga's contract is too long for a README someone new reads, so docs/window.md states this part of it"
 verdict = "project"
 behavior = "aligning would put the full contract back into the README, past what a new reader or an agent can take in"
+[files."docs/windows.md"]
+
+[[files."docs/windows.md".file]]
+why = "saga's window also runs on Windows, using the saga inside WSL, which no Go tool here does"
+verdict = "project"
+behavior = "aligning would drop the page that says how to install and use it there"
 [files."scripts/bench"]
 
 [[files."scripts/bench".file]]
@@ -255,12 +261,6 @@ behavior = "aligning would drop a tool the window's work uses"
 [files."scripts/tests.py"]
 
 [[files."scripts/tests.py".file]]
-why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
-verdict = "project"
-behavior = "aligning would drop the script every Rust project shares"
-[files."scripts/tests.toml"]
-
-[[files."scripts/tests.toml".file]]
 why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
 verdict = "project"
 behavior = "aligning would drop the script every Rust project shares"
