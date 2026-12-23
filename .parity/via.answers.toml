@@ -61,10 +61,10 @@ verdict = "project"
 behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
 [files."AGENTS.md"]
 
-[[files."AGENTS.md".048041d73aa5]]
+[[files."AGENTS.md".ba8ff983093b]]
 why = "agents need an index of which docs file states each rule, which the introduction in saga's README is not"
 verdict = "project"
-behavior = "aligning would send agents to the README, which no longer holds the contract"
+behavior = "aligning would leave an agent to guess which of the docs files states a rule before changing it"
 [files."CLAUDE.md"]
 
 [[files."CLAUDE.md".37149b9e5c3f]]
@@ -89,6 +89,12 @@ behavior = "aligning would drop the map of saga's crates"
 why = "saga has no benchmark suite to report"
 verdict = "project"
 behavior = "aligning would publish benchmarks saga has not measured"
+[files."docs/ci.md"]
+
+[[files."docs/ci.md".file]]
+why = "running a saga in GitHub Actions and Azure DevOps is saga's own subject; the siblings have no such page"
+verdict = "project"
+behavior = "aligning would leave a user to work out what a saga's exit codes mean for a CI job"
 [files."docs/commands.md"]
 
 [[files."docs/commands.md".file]]

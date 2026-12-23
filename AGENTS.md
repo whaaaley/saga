@@ -16,6 +16,7 @@ Before changing a behavior, read the file that states it, and change that file i
 | [docs/harness.md](docs/harness.md) | what a harness runs, or the Claude Code hooks |
 | [docs/agent-interface.md](docs/agent-interface.md) | any line saga prints for an agent, since the tests hold each block to it byte for byte |
 | [docs/architecture.md](docs/architecture.md) | how the crates and modules fit, or where a shared function goes |
+| [docs/ci.md](docs/ci.md) | an exit code, or what `start`, `accept`, `go` or `status` does in a script with nobody at the window |
 | [docs/setup.md](docs/setup.md) | a claim about what an agent tool confines |
 | [docs/development.md](docs/development.md) | the checks, the code style, the project structure or a release; read it before your first change |
 

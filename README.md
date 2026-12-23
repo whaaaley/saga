@@ -8,7 +8,8 @@
 saga is a software factory for coding agents.
 You build a saga: a list of steps, each with a check it must pass.
 Your agent works on one step at a time, and moves on only when that step's check passes.
-saga runs the checks itself, hands work to a reviewer, a second agent that looks for what is wrong with it, and stops for you only where you asked it to.
+saga runs the checks itself, and hands the work to a reviewer, which is a second agent that looks for what is wrong with it.
+It stops for you only where you asked it to.
 
 ![The saga window: a CSV export saga in its second review, with the findings of the first round answered and the reviewer's output in the sidebar](assets/window.png)
 
@@ -193,7 +194,7 @@ A gate opens only when its condition holds. A check that fails or cannot run lea
 | `agent_build` | a builder, a second agent you set up to do the step's work, has run and the command the step names then succeeds |
 | `user_review` | you press Accept |
 
-To approve something before the agent goes on, put a `user_review` step there.
+To approve a step's work yourself before the agent goes on, put a `user_review` step right after that step.
 
 [docs/gates.md](docs/gates.md) says how each one opens, and what a reviewer is sent and must answer.
 
@@ -267,7 +268,8 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 | [docs/commands.md](docs/commands.md) | every command with its output and exit codes, and how stops, reviews and findings work |
 | [docs/window.md](docs/window.md) | the window, its dialogs, keys and notices |
 | [docs/windows.md](docs/windows.md) | the window on Windows, with saga inside WSL |
-| [docs/harness.md](docs/harness.md) | the hooks that drive saga from Claude Code or another harness |
+| [docs/harness.md](docs/harness.md) | the hooks that drive saga from Claude Code or another program that runs an agent, called a harness |
+| [docs/ci.md](docs/ci.md) | running a saga in GitHub Actions or Azure DevOps |
 | [docs/setup.md](docs/setup.md) | the setup we run on Linux, and what each tool in it does and does not stop an agent from doing |
 | [docs/agent-interface.md](docs/agent-interface.md) | every block of text saga prints for an agent, byte for byte |
 | [docs/architecture.md](docs/architecture.md) | how the crates fit together |
