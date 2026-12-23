@@ -163,42 +163,58 @@ fn a_reviewers_verdict_line_is_never_its_text_however_often_printed() {
 }
 
 #[test]
-fn a_reject_lists_each_finding_with_the_path_and_line_it_opens_with_set_apart() {
-  let answer = r#"{"verdict":"reject","id":"<id>","findings":["src/a.rs:3: Rename it.","Covers too little."]}"#;
-  let lines = ["run: started 1000 reviewer", answer, answer, "run: ended 2000 rejected"].map(String::from);
+fn a_reject_lists_each_finding_with_its_place_apart_from_its_problem() {
+  let raised = |at: &str, problem: &str| format!(r#"{{"rule":"it works","at":"{}","lines":"let a;","problem":"{}","level":"certain"}}"#, at, problem);
+  let answer = format!(r#"{{"verdict":"reject","id":"<id>","findings":[{},{}]}}"#, raised("src/a.rs:3", "Rename it."), raised("src/b.rs", "Covers too little."));
+  let lines = [String::from("run: started 1000 reviewer"), answer.clone(), answer, String::from("run: ended 2000 rejected")];
 
   let rounds = agent_output::rounds(&lines);
 
-  let findings = vec![
-    agent_output::Finding {
-      place: Some(String::from("src/a.rs:3")),
-      text: String::from("Rename it."),
-    },
-    agent_output::Finding {
-      place: None,
-      text: String::from("Covers too little."),
-    },
-  ];
+  let finding = |place: &str, text: &str| agent_output::Finding {
+    place: String::from(place),
+    text: String::from(text),
+  };
+  let findings = vec![finding("src/a.rs:3", "Rename it."), finding("src/b.rs", "Covers too little.")];
   assert_eq!((rounds[0].items.clone(), rounds[0].verdict.clone()), (Vec::new(), Some(agent_output::Verdict::Reject(findings))));
 }
 
 #[test]
-fn a_findings_path_and_line_is_set_apart_with_a_space_after_it_as_with_a_colon() {
-  let answer = r#"{"verdict":"reject","id":"<id>","findings":["src/a.rs:1 a finding"]}"#;
-  let lines = ["run: started 1000 reviewer", answer].map(String::from);
+fn a_second_opinion_reads_as_one_more_run_of_its_round_without_its_answer_line() {
+  let lines = [
+    "run: started 1000 reviewer codex round 1",
+    "run: ended 2000 rejected",
+    "",
+    "second-opinion step 5: Review",
+    "run: started 2100 second-opinion round 1 model m",
+    "Line 4 checks it.",
+    r#"{"id":"<id>","judged":[{"finding":1,"stands":false,"reason":"line 4 checks it"}]}"#,
+    "saga: skipped: src/a.rs:3: one (rule: it works): the second reviewer: line 4 checks it",
+    "run: ended 3000 0 of 1 stand",
+  ]
+  .map(String::from);
 
   let rounds = agent_output::rounds(&lines);
 
-  let finding = agent_output::Finding {
-    place: Some(String::from("src/a.rs:1")),
-    text: String::from("a finding"),
-  };
-  assert_eq!(rounds[0].verdict, Some(agent_output::Verdict::Reject(vec![finding])));
+  assert_eq!(rounds.iter().map(|round| round.number).collect::<Vec<usize>>(), [1, 1]);
+  assert_eq!(rounds[0].names, ["codex", "second opinion"]);
+  assert_eq!(agent_output::result_label(&rounds[1]), "second opinion");
+  assert_eq!(rounds[1].items, [agent_output::Item::Agent(String::from("Line 4 checks it."))]);
+  assert_eq!(rounds[1].result, ["skipped: src/a.rs:3: one (rule: it works): the second reviewer: line 4 checks it"]);
+  assert_eq!(rounds[1].ended, Some((3000, String::from("0 of 1 stand"))));
+}
+
+#[test]
+fn a_reviewer_sent_back_for_its_quotes_stays_in_its_round() {
+  let lines = ["run: started 1000 reviewer codex", "run: ended 2000 sent back", "", "run: started 2100 reviewer codex", "run: ended 3000 approved"].map(String::from);
+
+  let rounds = agent_output::rounds(&lines);
+
+  assert_eq!(rounds.iter().map(|round| round.number).collect::<Vec<usize>>(), [1, 1]);
 }
 
 #[test]
 fn the_last_verdict_line_of_a_round_is_the_one_drawn() {
-  let first = r#"{"verdict":"reject","id":"<id>","findings":["a"]}"#;
+  let first = r#"{"verdict":"reject","id":"<id>","findings":[]}"#;
   let last = r#"{"verdict":"escalate","id":"<id>","reason":"Only the user can pick."}"#;
   let lines = ["run: started 1000 reviewer", first, last, last].map(String::from);
 

@@ -8,7 +8,7 @@ use crate::screens::Screen;
 use crate::style::LINE;
 use crate::tabs::Row;
 use gpui::{AnyElement, App, List, ListAlignment, ListOffset, ListState, Pixels, Window, list, px, rgb};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -22,6 +22,31 @@ pub(crate) enum ListRow {
   Screens(usize, Vec<crate::screens::Screen>),
   Detail(Step),
   Round(Step, Option<(u64, u64)>),
+  Skipped(Skips),
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Skips {
+  pub(crate) step: usize,
+  pub(crate) round: usize,
+  pub(crate) count: usize,
+  pub(crate) open: bool,
+}
+
+pub(crate) fn folded(rows: Vec<ListRow>, open: &HashSet<(usize, usize)>) -> Vec<ListRow> {
+  let mut shown = Vec::new();
+  let mut showing = true;
+  for row in rows {
+    match row {
+      ListRow::Skipped(skips) => {
+        showing = open.contains(&(skips.step, skips.round));
+        shown.push(ListRow::Skipped(Skips { open: showing, ..skips }));
+      }
+      ListRow::Detail(step) if step.label == StepLabel::Skipped => shown.extend(showing.then_some(ListRow::Detail(step))),
+      other => shown.push(other),
+    }
+  }
+  shown
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -95,6 +120,7 @@ pub(crate) struct LazyList {
   pub(crate) rows: Rc<Vec<ListRow>>,
   estimate: Estimate,
   made: Option<Made>,
+  open: HashSet<(usize, usize)>,
 }
 
 struct Made {
@@ -102,6 +128,7 @@ struct Made {
   titled: Vec<(usize, Option<String>)>,
   screens: Vec<(usize, Vec<Screen>)>,
   columns: Columns,
+  open: HashSet<(usize, usize)>,
 }
 
 impl LazyList {
@@ -116,24 +143,36 @@ impl LazyList {
       rows: Rc::new(Vec::new()),
       estimate: Estimate::new(ROW_ESTIMATE),
       made: None,
+      open: HashSet::new(),
+    }
+  }
+
+  pub(crate) fn fold(&mut self, round: (usize, usize)) {
+    if !self.open.remove(&round) {
+      self.open.insert(round);
     }
   }
 
   pub(crate) fn sync_saga(&mut self, status: &Arc<Status>, titled: &[(usize, Option<String>)], screens: &[(usize, Vec<Screen>)], from_top: bool, cx: &App) -> Columns {
-    let current = |made: &&Made| Arc::ptr_eq(&made.status, status) && made.titled == titled && made.screens == screens;
+    if self.made.as_ref().is_some_and(|made| made.status.name != status.name) {
+      self.open.clear();
+    }
+    let current = |made: &&Made| Arc::ptr_eq(&made.status, status) && made.titled == titled && made.screens == screens && made.open == self.open;
     if let Some(made) = self.made.as_ref().filter(current)
       && from_top == self.from_top
     {
       self.estimate.keep(&self.state, false);
       return made.columns;
     }
-    self.sync(crate::screens::with_screens(saga_rows(status, titled), screens), from_top);
+    let rows = folded(saga_rows(status, titled), &self.open);
+    self.sync(crate::screens::with_screens(rows, screens), from_top);
     let columns = columns::list_columns(cx, &status.chapters);
     self.made = Some(Made {
       status: status.clone(),
       titled: titled.to_vec(),
       screens: screens.to_vec(),
       columns,
+      open: self.open.clone(),
     });
     columns
   }
@@ -141,7 +180,10 @@ impl LazyList {
   pub(crate) fn sync(&mut self, rows: Vec<ListRow>, from_top: bool) {
     let rebuilt = from_top != self.from_top;
     if rebuilt {
-      *self = LazyList::new(from_top);
+      *self = LazyList {
+        open: std::mem::take(&mut self.open),
+        ..LazyList::new(from_top)
+      };
     }
     let (range, count) = changed_range(&self.rows, &rows);
     if range.is_empty() && count == 0 {
@@ -258,6 +300,11 @@ pub(crate) fn under_their_rounds(steps: &[Step]) -> impl Iterator<Item = &Step> 
   steps[split..].iter().chain(&steps[..split])
 }
 
+fn skipped_in(steps: &[Step], round: usize, numbered: impl Fn(&Step) -> Option<usize>) -> usize {
+  let under = steps.iter().skip_while(|step| step.label != StepLabel::Round || numbered(step) != Some(round)).skip(1);
+  under.take_while(|step| step.label != StepLabel::Round).filter(|step| step.label == StepLabel::Skipped).count()
+}
+
 fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   let heading = |round: usize| Step {
     label: StepLabel::Round,
@@ -268,12 +315,24 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   let mut unheaded = chapter.tokens.iter().filter(|(round, _)| !headed.contains(round)).peekable();
   let clean = clean_rounds(&chapter.steps);
   let mut rows = Vec::new();
+  let mut round = 0;
+  let mut counted = false;
   for step in under_their_rounds(&chapter.steps) {
+    if step.label == StepLabel::Skipped && !counted {
+      counted = true;
+      rows.push(ListRow::Skipped(Skips {
+        step: chapter.number,
+        round,
+        count: skipped_in(&chapter.steps, round, numbered),
+        open: false,
+      }));
+    }
     if step.label != StepLabel::Round {
       rows.push(ListRow::Detail(step.clone()));
       continue;
     }
-    let round = numbered(step).unwrap_or(usize::MAX);
+    round = numbered(step).unwrap_or(usize::MAX);
+    counted = false;
     while let Some((earlier, counts)) = unheaded.next_if(|(earlier, _)| *earlier < round) {
       rows.push(ListRow::Round(heading(*earlier), Some(*counts)));
     }
@@ -1027,5 +1086,77 @@ pub(crate) mod tests {
     let after: Vec<usize> = drawn.borrow().clone();
 
     assert!(after.contains(&1), "{:?}", after);
+  }
+
+  fn skipping() -> Vec<ChapterLine> {
+    let lines = [
+      "S",
+      "  active  6. Review it (round 2)",
+      "    round 1",
+      "      answered 1. one",
+      "      skipped  1. two: doubtful",
+      "      skipped  2. three: doubtful",
+      "    round 2",
+      "      skipped  1. four: doubtful",
+      "      failed   second opinion: it timed out",
+    ];
+    parse::parse_status(&lines.join("\n")).chapters
+  }
+
+  fn words(rows: &[ListRow]) -> Vec<String> {
+    let word = |row: &ListRow| match row {
+      ListRow::Detail(step) | ListRow::Round(step, _) => step.goal.clone(),
+      ListRow::Skipped(skips) => format!("{} {} {} {}", skips.step, skips.round, skips.count, skips.open),
+      _ => String::from("step"),
+    };
+    rows.iter().map(word).collect()
+  }
+
+  #[test]
+  fn a_round_s_skipped_findings_fold_into_one_row_that_opens() {
+    let rows = list_rows(&skipping(), &[]);
+
+    let shut = folded(rows.clone(), &HashSet::new());
+    let open = folded(rows, &HashSet::from([(6, 1)]));
+
+    let failed = "second opinion: it timed out";
+    assert_eq!(words(&shut), ["step", "round 1", "1. one", "6 1 2 false", "round 2", "no findings", "6 2 1 false", failed]);
+    let expected = ["step", "round 1", "1. one", "6 1 2 true", "1. two: doubtful", "2. three: doubtful", "round 2", "no findings", "6 2 1 false", failed];
+    assert_eq!(words(&open), expected);
+  }
+
+  #[test]
+  fn folding_a_round_twice_shuts_it_again() {
+    let mut lazy = LazyList::new(false);
+
+    lazy.fold((6, 1));
+    let opened = lazy.open.clone();
+    lazy.fold((6, 1));
+
+    assert_eq!(opened, HashSet::from([(6, 1)]));
+    assert!(lazy.open.is_empty());
+  }
+
+  #[gpui::test]
+  fn another_saga_opens_with_its_rounds_folded(cx: &mut gpui::TestAppContext) {
+    let status = |name: &str| {
+      Arc::new(Status {
+        name: String::from(name),
+        chapters: skipping(),
+        milestones: Vec::new(),
+        kinds: Vec::new(),
+      })
+    };
+    let mut lazy = LazyList::new(true);
+    let first = status("first");
+    cx.update(|cx| lazy.sync_saga(&first, &[], &[], true, cx));
+    let shut = lazy.rows.len();
+
+    lazy.fold((6, 1));
+    cx.update(|cx| lazy.sync_saga(&first, &[], &[], true, cx));
+    let open = lazy.rows.len();
+    cx.update(|cx| lazy.sync_saga(&status("second"), &[], &[], true, cx));
+
+    assert_eq!((open, lazy.rows.len()), (shut + 2, shut));
   }
 }

@@ -4,7 +4,7 @@ use crate::progression::types::Receipt;
 use std::fs;
 
 pub(crate) fn present(guard: &fs::File, id: &str, answer: Answer) -> anyhow::Result<Receipt> {
-  keys::unlock_key(guard, id, answer)?.receipt().ok_or(keys::NO_GATE).map_err(anyhow::Error::msg)
+  keys::unlock_key(guard, id, answer)
 }
 
 pub(crate) fn acknowledged(name: &str, receipt: Receipt) -> anyhow::Result<Receipt> {

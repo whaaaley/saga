@@ -4,7 +4,7 @@ use crate::gates::{outcome, router};
 use crate::output::message::{self, Block, Guide, Message};
 use crate::output::texts::{ASKED_HINT, COMPLETE_HINT};
 use crate::progression::machine::{Decision, Stop};
-use crate::progression::types::{Kind, Refused, State};
+use crate::progression::types::{Judged, Kind, Refused, State};
 use crate::requests::question::{self, Question};
 use crate::state::store;
 use std::fmt::Arguments;
@@ -151,6 +151,8 @@ impl Shown<'_> {
     });
     let working = self.working();
     let findings = self.state.findings().iter().enumerate().filter(|(_, finding)| !finding.answered);
+    let open = self.state.findings().iter().any(|finding| !finding.answered);
+    let judged = self.state.active.as_ref().filter(|_| open).map(|active| &active.judged);
     let complete = seen.decision == Decision::Stop(Stop::Complete);
     let guide = (!complete).then(|| self.guide(&seen.decision)).transpose()?;
     Ok(Block {
@@ -162,6 +164,8 @@ impl Shown<'_> {
       goal: working.map(|chapter| chapter.goal.clone()),
       check: working.map(|chapter| router::describe(&chapter.check, chapter.by_user)),
       findings: findings.map(|(index, finding)| (index + 1, finding.text.clone())).collect(),
+      skipped: judged.and_then(Judged::counted),
+      no_opinion: judged.and_then(|judged| judged.failed.clone()),
       guide,
       ..Block::default()
     })

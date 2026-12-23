@@ -65,8 +65,8 @@ since your last answer:
 stop: review rejected
 goal: Review the tests
 check: the reviewer approves
-finding: 1. crates/saga/src/search.rs:41: the empty query returns every step instead of none
-finding: 2. crates/saga/tests/cli.rs:880: the test asserts only the exit code
+finding: 1. crates/saga/src/search.rs:41: the empty query returns every step instead of none (rule: An empty query finds nothing)
+finding: 2. crates/saga/tests/cli.rs:880: the test asserts only the exit code (rule: A test covers what the step promises)
 
 hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix
 skill: read saga's SKILL.md before acting on this output
@@ -99,7 +99,7 @@ Search: stopped at step 8 of 12, fix 1 of 2, round 2, for the agent
 stop: review rejected
 goal: Reproduce each finding in a test
 check: command `! scripts/check test` must pass
-finding: 1. crates/saga/src/search.rs:71: the limit is off by one
+finding: 1. crates/saga/src/search.rs:71: the limit is off by one (rule: A search returns at most 20 steps)
 
 hint: going runs this fix's check; the review runs again once every fix passes
 skill: read saga's SKILL.md before acting on this output
@@ -230,7 +230,7 @@ For example, `no saga is started; run saga start <saga>`, `search waits for the 
 since your last answer:
   passed <n>. <goal>
   passed fix <k>
-  reviewed <n>. <goal> (approved, <k> rounds)
+  reviewed <n>. <goal> (approved[, <s> findings skipped | , 1 finding skipped][, <k> rounds])
   and <k> more
 stop: <what>
   <the last 40 lines of a failing check>
@@ -240,6 +240,8 @@ rejected: <reason>
 goal: <goal>
 check: <check>
 finding: <k>. <text>
+skipped: <n> findings, kept in the agent log | skipped: 1 finding, kept in the agent log
+second opinion failed: <why>
 
 hint: <the stop's hint>
 skill: read saga's SKILL.md before acting on this output
@@ -248,7 +250,7 @@ next: <the stop's answer>
 
 - The `since your last answer:` list is capped at 10 gates, with `and <k> more` after that.
 - A failing check shows its last 40 lines. The full output stays in the agent log and the window's sidebar.
-- `id:`, the detail and `rejected:` belong to a question for the user, and `finding:` to a stop for the agent.
+- `id:`, the detail and `rejected:` belong to a question for the user, and `finding:`, `skipped:` and `second opinion failed:` to a stop for the agent. The agent has nothing to do about the last two.
 
 ## Hooks
 
@@ -403,7 +405,7 @@ chapter 1: Search
     began 1797539398990
   passed  1. Write the contract for saga search (2 rounds)
     round 1 / codex (gpt-6)
-      answered 1. PLAN.md:12 does not say what an empty query returns
+      answered 1. PLAN.md:12: says nothing of an empty query (rule: The contract covers every input)
   active  2. Show the user the results page
     stop     sign-off: Show the user the results page
     asks     sign-off 91b7c2d0e8a4f635
@@ -527,17 +529,18 @@ Opens the window, which is the user's, not the agent's. Prints nothing for the a
 ```text
 Review step 6 of the saga Search in /home/dustin/work/demo: Review the tests
 Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code.
-Number each finding and open it with the path:line it concerns.
+Each finding holds five parts: rule, what the lines break, a rule of the project, the step's goal, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; and level.
+The level says how sure you are, not how much it matters: certain when the quoted lines alone show it, likely when it follows from them and something else you read or worked out, doubtful when you could not confirm it. A finding about something missing quotes the lines where it belongs and is likely at most.
 <the step's brief template, if any>
 Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:
 <each line of .saga/decisions.md>
-End your reply with one JSON line and nothing after it: {"verdict": "approve", "id": "<id>"} when nothing is wrong, {"verdict": "reject", "id": "<id>", "findings": ["path:line: ..."]} with each finding one string, or {"verdict": "escalate", "id": "<id>", "reason": "..."} with the reason only the user can decide.
+End your reply with one JSON line and nothing after it: {"verdict": "approve", "id": "<id>"} when nothing is wrong, {"verdict": "reject", "id": "<id>", "findings": [{"rule": "...", "at": "path:line", "lines": "...", "problem": "...", "level": "certain, likely or doubtful"}]} with one object for each finding, or {"verdict": "escalate", "id": "<id>", "reason": "..."} with the reason only the user can decide.
 unlock id: <id>
 ```
 **Its answer:** the last line, one of
 ```json
 {"verdict": "approve", "id": "<id>"}
-{"verdict": "reject", "id": "<id>", "findings": ["src/a.rs:3: ..."]}
+{"verdict": "reject", "id": "<id>", "findings": [{"rule": "A second start never loses a project", "at": "src/a.rs:3", "lines": "let _ = sent;", "problem": "a failed send is dropped", "level": "certain"}]}
 {"verdict": "escalate", "id": "<id>", "reason": "..."}
 ```
 Optionally one `{"tokens": {"new": 1200, "cached": 48000}}` line.
@@ -547,6 +550,34 @@ Your reply did not end with a JSON line saga could read, so resend your review.
 <the expected JSON line with the same id>
 unlock id: <id>
 ```
+**Follow-up when quoted lines are not in the file named:**
+```text
+Your reply did not quote lines saga could find, so resend your whole review with these copied exactly as they stand in the file, or without a finding that was wrong.
+not found: src/a.rs:3: a failed send is dropped (rule: A second start never loses a project)
+<the expected JSON line with the same id>
+unlock id: <id>
+```
+
+## The second reviewer
+
+The same command as the reviewer, in a fresh session, when a review left `likely` findings.
+
+**Brief, on stdin:**
+```text
+Judge 2 claims about step 6 of the saga Search in /home/dustin/work/demo: Review the tests
+Each claim may be wrong. Read the file it names and whatever else it rests on, test it there, and change nothing.
+claim 1
+rule: A second start never loses a project
+at: src/a.rs:3
+lines:
+  let _ = sent;
+problem: a failed send is dropped
+claim 2
+...
+End your reply with one JSON line and nothing after it, judging every claim by its number: {"id": "<id>", "judged": [{"finding": 1, "stands": true}, {"finding": 2, "stands": false, "reason": "..."}]}, with a reason for each that does not stand.
+unlock id: <id>
+```
+**Its answer:** that last line. It gets no follow-up, and without an answer every claim stands.
 
 ## The builder
 

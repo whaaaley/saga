@@ -1,4 +1,15 @@
 [files]
+[files.".canon/scripts.toml"]
+
+[[files.".canon/scripts.toml".1bac91878a8e]]
+why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
+verdict = "project"
+behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
+
+[[files.".canon/scripts.toml".80dd1cbc97a4]]
+why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
+verdict = "project"
+behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
 [files.".github/workflows/check.yaml"]
 
 [[files.".github/workflows/check.yaml".10f696a7a077]]
@@ -11,15 +22,15 @@ why = "saga has no konsistent; its window crate builds gpui against Wayland, X11
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
 
-[[files.".github/workflows/check.yaml".4b4141939fe9]]
-why = "saga's tests run through scripts/check test, and its window also ships for Windows, so a Windows job builds and opens it"
+[[files.".github/workflows/check.yaml".498b7034e302]]
+why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
 verdict = "project"
-behavior = "Dropping the job would release a Windows window nobody opened"
+behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
 
-[[files.".github/workflows/check.yaml".63f916f26c3c]]
-why = "saga has no go.mod; its Go runs only motto by its pinned version"
+[[files.".github/workflows/check.yaml".7937897c60a6]]
+why = "saga runs on Linux; only its window ships for Windows too, so one Linux job and one Windows job replace the Go test matrix"
 verdict = "project"
-behavior = "aligning would read a go.mod saga does not have"
+behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 
 [[files.".github/workflows/check.yaml".83e36e715bbf]]
 why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
@@ -31,10 +42,15 @@ why = "saga is Rust: rustup sets it up, its window crate builds against Wayland,
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 
-[[files.".github/workflows/check.yaml".e09d7281cd0b]]
-why = "saga has no konsistent structure check, and saga-window builds on Linux only, so its lint and tests run in one Linux job"
+[[files.".github/workflows/check.yaml".eb2f0af2c4a3]]
+why = "saga runs on Linux; only its window ships for Windows too, so one Linux job and one Windows job replace the Go test matrix"
 verdict = "project"
-behavior = "aligning would run a check and platforms saga does not have"
+behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
+
+[[files.".github/workflows/check.yaml".f650f2b89d2c]]
+why = "saga runs on Linux; only its window ships for Windows too, so one Linux job and one Windows job replace the Go test matrix"
+verdict = "project"
+behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 [files.".github/workflows/release.yaml"]
 
 [[files.".github/workflows/release.yaml".63f916f26c3c]]
@@ -58,6 +74,12 @@ behavior = "aligning would ignore Go folders saga never has and stop ignoring it
 why = "the user approved post-commit for parity alone"
 verdict = "project"
 behavior = "saga runs no post-commit hook"
+[files.".parity/_shared.toml"]
+
+[[files.".parity/_shared.toml".ba75143a50f9]]
+why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
+verdict = "project"
+behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
 [files."AGENTS.md"]
 
 [[files."AGENTS.md".048041d73aa5]]

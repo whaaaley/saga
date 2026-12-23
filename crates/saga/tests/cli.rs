@@ -114,6 +114,7 @@ impl Project {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("sagas")).unwrap();
     let project = Project { root };
+    project.write("quoted.txt", "a quoted line\n");
     project.write_reviewer();
     project.write_config("{ \"saga\": { \"hooks\": { \"review\": \"sh scripts/review\" }, \"round_cap\": 5 } }");
     project
@@ -130,9 +131,10 @@ impl Project {
       "answer=.answer; if [ -f \".answer-$step\" ]; then answer=\".answer-$step\"; fi",
       "if [ -f \"$answer\" ]; then kind=$(head -n 1 \"$answer\"); else kind=approve; fi",
       "strings() { tail -n +2 \"$answer\" | sed -e 's/^[0-9]*\\. //' -e 's/\\\\/\\\\\\\\/g' -e 's/\"/\\\\\"/g' -e 's/.*/\"&\"/' | paste -sd , -; }",
+      "found() { strings | sed -e 's/\",\"/\"\\n\"/g' | sed -e 's/.*/{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"level\": \"certain\", \"problem\": &}/' | paste -sd , -; }",
       "case $kind in",
       "approve) printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\" ;;",
-      "reject) printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [%s]}\\n' \"$id\" \"$(strings)\" ;;",
+      "reject) printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [%s]}\\n' \"$id\" \"$(found)\" ;;",
       "escalate) printf '{\"verdict\": \"escalate\", \"id\": \"%s\", \"reason\": %s}\\n' \"$id\" \"$(strings)\" ;;",
       "esac",
       "if [ -f .after ]; then sh .after >&2; fi",
@@ -1780,7 +1782,7 @@ check = { gate = "agent_review" }
     let run = project.review_saga("second", "reject\ntoo long");
 
     assert_eq!(run.code, 2);
-    assert!(project.saga(&["status", "--saga", "second"]).text.contains("finding: 1. too long"));
+    assert!(project.saga(&["status", "--saga", "second"]).text.contains("finding: 1. quoted.txt:1: too long (rule: it works)"));
     assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
   }
 
@@ -1796,7 +1798,7 @@ check = { gate = "agent_review" }
     let run = project.review("reject\ntoo long");
 
     assert_eq!(run.code, 2);
-    assert!(project.saga(&["status", "--saga", "reviews"]).text.contains("finding: 1. too long"));
+    assert!(project.saga(&["status", "--saga", "reviews"]).text.contains("finding: 1. quoted.txt:1: too long (rule: it works)"));
   }
 
   #[test]
@@ -3309,7 +3311,7 @@ by = "user"
       let run = project.advance(&[]);
 
       assert_eq!(run.code, 0);
-      assert!(run.text.contains("stop: capped: failed 5 times: review rejected: the last round\n"), "{}", run.text);
+      assert!(run.text.contains("stop: capped: failed 5 times: review rejected: quoted.txt:1: the last round (rule: it works)\n"), "{}", run.text);
       assert!(status_line(&project, "reviews", 2).starts_with("  locked "));
     }
 
@@ -3879,7 +3881,7 @@ check = { gate = "file_exists", path = "last.txt" }
 
       assert!(run.text.starts_with("Gated: stopped at step 1 of 2, fix 1 of 2"), "{}", run.text);
       assert!(run.text.contains("goal: Reproduce it\ncheck: file repro.txt must exist\n"), "{}", run.text);
-      assert!(run.text.contains("finding: 1. too vague\n"), "{}", run.text);
+      assert!(run.text.contains("finding: 1. quoted.txt:1: too vague (rule: it works)\n"), "{}", run.text);
       assert!(run.text.contains("\nnext: "), "{}", run.text);
     }
 
@@ -3964,7 +3966,11 @@ check = { gate = "file_exists", path = "last.txt" }
 
       let run = project.saga(&["status", "--steps"]);
 
-      assert!(run.text.contains("      answered 1. too vague\n      done     Reproduce it\n      done     Fix it\n"), "{}", run.text);
+      assert!(
+        run.text.contains("      answered 1. quoted.txt:1: too vague (rule: it works)\n      done     Reproduce it\n      done     Fix it\n"),
+        "{}",
+        run.text
+      );
     }
 
     #[test]
@@ -5275,7 +5281,10 @@ mod history {
 
     project.review(&format!("reject\n{}", "1. too vague\n2. and long"));
 
-    assert_eq!(passes(&project, "review"), vec!["Review rejected on step 1: 1. too vague 2. and long"]);
+    assert_eq!(
+      passes(&project, "review"),
+      vec!["Review rejected on step 1: 1. quoted.txt:1: too vague (rule: it works) 2. quoted.txt:1: and long (rule: it works)"]
+    );
   }
 
   #[test]
@@ -6769,7 +6778,13 @@ mod findings {
 
     let run = project.saga(&["status"]);
 
-    assert!(run.text.contains("finding: 1. the name is wrong\nfinding: 2. the test is missing\n"), "{}", run.text);
+    assert!(
+      run
+        .text
+        .contains("finding: 1. quoted.txt:1: the name is wrong (rule: it works)\nfinding: 2. quoted.txt:1: the test is missing (rule: it works)\n"),
+      "{}",
+      run.text
+    );
   }
 
   #[test]
@@ -6779,7 +6794,7 @@ mod findings {
 
     let run = project.saga(&["status"]);
 
-    assert!(run.text.contains("finding: 1. too terse\n"), "{}", run.text);
+    assert!(run.text.contains("finding: 1. quoted.txt:1: too terse (rule: it works)\n"), "{}", run.text);
   }
 
   #[test]
@@ -6804,7 +6819,7 @@ mod findings {
     assert!(
       run
         .text
-        .contains("  active  1. Review it (round 2)\n    stop     review rejected\n    round 1 / review\n      open     1. one\n      open     2. two\n"),
+        .contains("  active  1. Review it (round 2)\n    stop     review rejected\n    round 1 / review\n      open     1. quoted.txt:1: one (rule: it works)\n      open     2. quoted.txt:1: two (rule: it works)\n"),
       "{}",
       run.text
     );
@@ -6829,7 +6844,11 @@ mod findings {
 
     let run = project.saga(&["status"]);
 
-    assert!(run.text.contains("finding: 1. three\n") && !run.text.contains("finding: 1. one"), "{}", run.text);
+    assert!(
+      run.text.contains("finding: 1. quoted.txt:1: three (rule: it works)\n") && !run.text.contains("finding: 1. quoted.txt:1: one (rule: it works)"),
+      "{}",
+      run.text
+    );
   }
 
   #[test]
@@ -6844,7 +6863,7 @@ mod findings {
     assert!(
       run
         .text
-        .contains("  active  1. Review it (round 3)\n    stop     review rejected\n    round 1 / review\n      answered 1. one\n    round 2 / review\n      open     1. three\n"),
+        .contains("  active  1. Review it (round 3)\n    stop     review rejected\n    round 1 / review\n      answered 1. quoted.txt:1: one (rule: it works)\n    round 2 / review\n      open     1. quoted.txt:1: three (rule: it works)\n"),
       "{}",
       run.text
     );
@@ -6859,7 +6878,13 @@ mod findings {
 
     let run = project.saga(&["status", "--steps"]);
 
-    assert!(run.text.contains("  passed  1. Review it (2 rounds)\n    round 1 / review\n      answered 1. one\n      answered 2. two\n"), "{}", run.text);
+    assert!(
+      run
+        .text
+        .contains("  passed  1. Review it (2 rounds)\n    round 1 / review\n      answered 1. quoted.txt:1: one (rule: it works)\n      answered 2. quoted.txt:1: two (rule: it works)\n"),
+      "{}",
+      run.text
+    );
   }
 
   #[test]
@@ -6872,10 +6897,10 @@ mod findings {
     for round in 1..HOLD_AFTER - 1 {
       project.write(".answer", &format!("reject\n1. finding {}", round + 1));
       assert_eq!(project.advance(&[]).code, 2);
-      expected.push(format!("    round {} / review\n      answered 1. finding {}", round, round));
+      expected.push(format!("    round {} / review\n      answered 1. quoted.txt:1: finding {} (rule: it works)", round, round));
     }
-    expected.push(format!("    round {} / review\n      answered 1. finding {}", HOLD_AFTER - 1, HOLD_AFTER - 1));
-    expected.push(format!("    round {} / review\n      open     1. the last\n", HOLD_AFTER));
+    expected.push(format!("    round {} / review\n      answered 1. quoted.txt:1: finding {} (rule: it works)", HOLD_AFTER - 1, HOLD_AFTER - 1));
+    expected.push(format!("    round {} / review\n      open     1. quoted.txt:1: the last (rule: it works)\n", HOLD_AFTER));
     project.write(".answer", "reject\n1. the last");
 
     let holding = project.advance(&[]);
@@ -6910,7 +6935,7 @@ mod findings {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("step 2 of 2"), "{}", run.text);
     let status = project.saga(&["status", "--steps"]).text;
-    assert!(status.contains("  passed  1. Review it (2 rounds)\n    round 1 / review\n      answered 1. one\n"), "{}", status);
+    assert!(status.contains("  passed  1. Review it (2 rounds)\n    round 1 / review\n      answered 1. quoted.txt:1: one (rule: it works)\n"), "{}", status);
   }
 
   #[test]
@@ -7270,12 +7295,12 @@ mod gates {
     fn a_rejecting_reviewer_leaves_its_numbered_findings_open_in_round_2() {
       let project = started("reviewed", REVIEWED);
 
-      let run = project.review("reject\n1. src/a.rs:1: one\n2. src/b.rs:2: two");
+      let run = project.review("reject\n1. one\n2. two");
 
       assert_eq!(run.code, 2, "{}", run.text);
       let status = project.saga(&["status", "--steps"]).text;
       assert!(status.contains("  active  1. Review it (round 2)\n"), "{}", status);
-      assert!(status.contains("      open     1. src/a.rs:1: one\n      open     2. src/b.rs:2: two\n"), "{}", status);
+      assert!(status.contains("      open     1. quoted.txt:1: one (rule: it works)\n      open     2. quoted.txt:1: two (rule: it works)\n"), "{}", status);
     }
 
     #[test]
@@ -7427,7 +7452,9 @@ mod gates {
 
     #[test]
     fn a_review_outlives_its_killed_driver_and_the_next_run_applies_its_verdict() {
-      let project = printing_reviewer("printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [\"too vague\"]}\\n' \"$id\"");
+      let project = printing_reviewer(
+        "printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"too vague\", \"level\": \"certain\"}]}\\n' \"$id\"",
+      );
       kill_driver_mid_review(&project);
       project.write("go", "");
       wait_for_reviewer_gone(&project);
@@ -7435,7 +7462,7 @@ mod gates {
       let run = project.saga(&["go"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.contains("1. too vague"), "{}", run.text);
+      assert!(run.text.contains("1. quoted.txt:1: too vague (rule: it works)"), "{}", run.text);
       assert!(!fs::read_to_string(project.root.join(".saga/history/reviewed.log")).unwrap_or_default().contains("interrupted"));
     }
 
@@ -7521,7 +7548,7 @@ mod gates {
 
       project.review("reject\n1. too vague");
 
-      assert!(project.read(".saga/history/reviewed.log").contains(" Review rejected on step 1: 1. too vague"));
+      assert!(project.read(".saga/history/reviewed.log").contains(" Review rejected on step 1: 1. quoted.txt:1: too vague (rule: it works)"));
     }
   }
 
@@ -7932,7 +7959,10 @@ mod gates {
       let project = started("reviewed", REVIEWED);
       project.write("config-home/saga/scripts/approve", "cat > /dev/null; echo approve\n");
       project.write("config-home/saga/config.toml", "[saga]\nhooks.review = \"sh scripts/approve\"\n");
-      project.write("reply.txt", "{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"a.rs:1: wrong\"]}\n");
+      project.write(
+        "reply.txt",
+        "{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"wrong\", \"level\": \"certain\"}]}\n",
+      );
       replying(&project);
 
       let run = project.advance(&[]);
@@ -8011,20 +8041,20 @@ mod gates {
     #[test]
     fn a_printed_reject_rejects_with_its_findings() {
       let project = started("reviewed", REVIEWED);
-      project.write("reply.txt", "Two problems.\n{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"src/a.rs:1: one\", \"src/b.rs:2: two\"]}\n");
+      project.write("reply.txt", "Two problems.\n{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"one\", \"level\": \"certain\"}, {\"rule\": \"it works\", \"at\": \"quoted.txt:2\", \"lines\": \"a quoted line\", \"problem\": \"two\", \"level\": \"certain\"}]}\n");
       replying(&project);
 
       let run = project.advance(&[]);
 
       assert_eq!(run.code, 2, "{}", run.text);
       let status = project.saga(&["status", "--steps"]).text;
-      assert!(status.contains("      open     1. src/a.rs:1: one\n      open     2. src/b.rs:2: two\n"), "{}", status);
+      assert!(status.contains("      open     1. quoted.txt:1: one (rule: it works)\n      open     2. quoted.txt:2: two (rule: it works)\n"), "{}", status);
     }
 
     #[test]
     fn the_last_printed_answer_is_the_one_applied() {
       let project = started("reviewed", REVIEWED);
-      let reply = "I will end with approve or reject.\n{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"a draft finding\"]}\nI changed my mind.\n{\"verdict\": \"approve\", \"id\": \"{id}\"}\n";
+      let reply = "I will end with approve or reject.\n{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"a draft finding\", \"level\": \"certain\"}]}\nI changed my mind.\n{\"verdict\": \"approve\", \"id\": \"{id}\"}\n";
       project.write("reply.txt", reply);
       replying(&project);
 
@@ -10426,7 +10456,7 @@ mod settled_decisions {
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer }, "round_cap": 5 } }).to_string());
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "reviews"]);
-    let run = project.review("reject\n1. src/a.rs:1: one\n2. src/b.rs:2: two");
+    let run = project.review("reject\n1. one\n2. two");
     assert_eq!(run.code, 2, "{}", run.text);
   }
 
@@ -10660,7 +10690,7 @@ mod building {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(project.root.join("fixed.txt").exists(), "{}", run.text);
     assert!(run.text.contains("passed fix 1\n"), "{}", run.text);
-    assert!(run.text.contains("finding: 1. too long"), "{}", run.text);
+    assert!(run.text.contains("finding: 1. quoted.txt:1: too long (rule: it works)"), "{}", run.text);
     assert!(status_line(&project, "fixing", 1).starts_with("  active "), "{}", run.text);
   }
 
@@ -11064,7 +11094,7 @@ mod agent_log {
 
   #[test]
   fn a_rejecting_review_ends_rejected() {
-    let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [\"src/a.rs:1 a finding\"]}\\n' \"$id\"";
+    let reviewer = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"reject\", \"id\": \"%s\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"a finding\", \"level\": \"certain\"}]}\\n' \"$id\"";
     let project = Project::new();
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer_script(&project, reviewer) } } }).to_string());
     project.write("sagas/reviewed.toml", REVIEWED);
@@ -12454,7 +12484,10 @@ mod several_reviewers {
   fn a_round_heading_names_its_reviewers_and_models() {
     let project = Project::new();
     reviewed(&project, NAMED);
-    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
+    project.write(
+      ".answer-2",
+      "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"one\", \"level\": \"certain\"}]}\n",
+    );
     project.advance(&[]);
 
     let status = project.saga(&["status", "--steps"]);
@@ -12466,35 +12499,44 @@ mod several_reviewers {
   fn one_reviewer_rejecting_rejects_with_its_findings_tagged() {
     let project = Project::new();
     reviewed(&project, TWO);
-    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\", \"src/b.rs:2: two\"]}\n");
+    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"one\", \"level\": \"certain\"}, {\"rule\": \"it works\", \"at\": \"quoted.txt:2\", \"lines\": \"a quoted line\", \"problem\": \"two\", \"level\": \"certain\"}]}\n");
 
     let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     let current = project.saga(&["status"]);
-    assert!(current.text.contains("finding: 1. [2] src/a.rs:1: one"), "{}", current.text);
-    assert!(current.text.contains("finding: 2. [2] src/b.rs:2: two"), "{}", current.text);
+    assert!(current.text.contains("finding: 1. [2] quoted.txt:1: one (rule: it works)"), "{}", current.text);
+    assert!(current.text.contains("finding: 2. [2] quoted.txt:2: two (rule: it works)"), "{}", current.text);
   }
 
   #[test]
   fn findings_number_across_reviewers_in_list_order() {
     let project = Project::new();
     reviewed(&project, TWO);
-    project.write(".answer-1", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
-    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/b.rs:2: two\"]}\n");
+    project.write(
+      ".answer-1",
+      "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"one\", \"level\": \"certain\"}]}\n",
+    );
+    project.write(
+      ".answer-2",
+      "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:2\", \"lines\": \"a quoted line\", \"problem\": \"two\", \"level\": \"certain\"}]}\n",
+    );
 
     project.advance(&[]);
 
     let current = project.saga(&["status"]);
-    assert!(current.text.contains("finding: 1. [1] src/a.rs:1: one"), "{}", current.text);
-    assert!(current.text.contains("finding: 2. [2] src/b.rs:2: two"), "{}", current.text);
+    assert!(current.text.contains("finding: 1. [1] quoted.txt:1: one (rule: it works)"), "{}", current.text);
+    assert!(current.text.contains("finding: 2. [2] quoted.txt:2: two (rule: it works)"), "{}", current.text);
   }
 
   #[test]
   fn an_escalation_holds_the_step_over_a_rejection() {
     let project = Project::new();
     reviewed(&project, TWO);
-    project.write(".answer-1", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
+    project.write(
+      ".answer-1",
+      "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"one\", \"level\": \"certain\"}]}\n",
+    );
     project.write(".answer-2", "{\"verdict\": \"escalate\", \"id\": \"ID\", \"reason\": \"ask the user\"}\n");
 
     let run = project.advance(&[]);
@@ -12521,7 +12563,10 @@ mod several_reviewers {
     let project = Project::new();
     let saga = env!("CARGO_BIN_EXE_saga");
     project.write("scripts/r1", "id=$(sed -n 's/^unlock id: //p')\necho \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\"\n");
-    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
+    project.write(
+      ".answer-2",
+      "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"one\", \"level\": \"certain\"}]}\n",
+    );
     let second = [
       String::from("id=$(sed -n 's/^unlock id: //p')"),
       format!("'{}' status --steps --saga reviewed > .status-during 2>&1", saga),
@@ -12539,7 +12584,7 @@ mod several_reviewers {
     let during = fs::read_to_string(project.root.join(".status-during")).unwrap();
     assert!(during.contains("  active  1. Review it"), "{}", during);
     let current = project.saga(&["status"]);
-    assert!(current.text.contains("finding: 1. [2] src/a.rs:1: one"), "{}", current.text);
+    assert!(current.text.contains("finding: 1. [2] quoted.txt:1: one (rule: it works)"), "{}", current.text);
   }
 
   #[test]
@@ -12559,7 +12604,10 @@ mod several_reviewers {
   fn each_reviewer_heads_its_own_run_in_the_log() {
     let project = Project::new();
     reviewed(&project, TWO);
-    project.write(".answer-2", "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [\"src/a.rs:1: one\"]}\n");
+    project.write(
+      ".answer-2",
+      "{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [{\"rule\": \"it works\", \"at\": \"quoted.txt:1\", \"lines\": \"a quoted line\", \"problem\": \"one\", \"level\": \"certain\"}]}\n",
+    );
 
     project.advance(&[]);
 
@@ -13152,7 +13200,7 @@ mod brief_template {
 
     let brief = reviewed(&project, &with_brief("Compare each screenshot with .saga/design/."));
 
-    let opening = brief.find("Number each finding and open it with the path:line it concerns.").unwrap();
+    let opening = brief.find("Each finding holds five parts: ").unwrap();
     let template = brief.find("Compare each screenshot with .saga/design/.").unwrap();
     let verdict = brief.find("End your reply with one JSON line").unwrap();
     assert!(opening < template && template < verdict, "{}", brief);
@@ -13270,7 +13318,7 @@ mod named_agents {
   fn a_named_list_reviews_as_a_reviewer_list_does() {
     let project = Project::new();
     let approve = "id=$(sed -n 's/^unlock id: //p'); echo \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\"\n";
-    let reject = "id=$(sed -n 's/^unlock id: //p'); echo \"{\\\"verdict\\\": \\\"reject\\\", \\\"id\\\": \\\"$id\\\", \\\"findings\\\": [\\\"src/a.rs:1: one\\\"]}\"\n";
+    let reject = "id=$(sed -n 's/^unlock id: //p'); echo \"{\\\"verdict\\\": \\\"reject\\\", \\\"id\\\": \\\"$id\\\", \\\"findings\\\": [{\\\"rule\\\": \\\"it works\\\", \\\"at\\\": \\\"quoted.txt:1\\\", \\\"lines\\\": \\\"a quoted line\\\", \\\"problem\\\": \\\"one\\\", \\\"level\\\": \\\"certain\\\"}]}\"\n";
     project.write("scripts/r1", approve);
     project.write("scripts/r2", reject);
     configured(&project, serde_json::json!({ "panel": ["sh scripts/r1", "sh scripts/r2"] }));
@@ -13280,7 +13328,7 @@ mod named_agents {
     let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(project.saga(&["status"]).text.contains("finding: 1. [2] src/a.rs:1: one"));
+    assert!(project.saga(&["status"]).text.contains("finding: 1. [2] quoted.txt:1: one (rule: it works)"));
   }
 
   #[test]
@@ -14216,12 +14264,12 @@ mod longship {
   #[test]
   fn go_stops_at_a_rejected_review_with_its_findings() {
     let project = started(&[("Review it", REVIEW), ("After", PASS)]);
-    project.write(".answer", "reject\n1. src/a.rs:3: the empty case is wrong");
+    project.write(".answer", "reject\n1. the empty case is wrong");
 
     let run = project.saga(&["go"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("finding: 1. src/a.rs:3: the empty case is wrong\n"), "{}", run.text);
+    assert!(run.text.contains("finding: 1. quoted.txt:1: the empty case is wrong (rule: it works)\n"), "{}", run.text);
     assert!(run.text.ends_with("next: fix each finding, then run saga go\n"), "{}", run.text);
   }
 

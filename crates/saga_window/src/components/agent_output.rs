@@ -61,7 +61,7 @@ pub enum Verdict {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finding {
-  pub place: Option<String>,
+  pub place: String,
   pub text: String,
 }
 
@@ -83,6 +83,9 @@ fn opened(number: usize, started: u64) -> Round {
 
 fn reviewer_of(agent: &str) -> Option<(usize, String)> {
   let mut words = agent.split(' ').peekable();
+  if words.next_if_eq(&"second-opinion").is_some() {
+    return Some((usize::MAX, String::from("second opinion")));
+  }
   let (Some("reviewer"), Some(second)) = (words.next(), words.next()) else { return None };
   let (k, name) = match second.parse::<usize>() {
     Ok(k) => (k, words.next().filter(|word| *word != "round").map_or_else(|| format!("reviewer {k}"), String::from)),
@@ -103,7 +106,7 @@ fn round_field(agent: Option<&str>) -> Option<usize> {
 
 fn joins_round(rounds: &[Round], number: usize, k: usize) -> bool {
   rounds.iter().rev().take_while(|round| round.number == number).all(|round| match &round.reviewer {
-    Some((other, _)) if *other == k => round.ended.as_ref().is_some_and(|(_, outcome)| outcome == "no verdict"),
+    Some((other, _)) if *other == k => round.ended.as_ref().is_some_and(|(_, outcome)| matches!(outcome.as_str(), "no verdict" | "sent back")),
     Some(_) => true,
     None => false,
   })
@@ -178,6 +181,8 @@ pub fn rounds(lines: &[String]) -> Vec<Round> {
       round.tokens = Some((had_new + new, had_cached + cached));
     } else if let Some(answer) = verdict(line) {
       round.verdict = Some(answer);
+    } else if judged(line) {
+      continue;
     } else if let Some(said) = line.strip_prefix("saga: ") {
       round.result.push(String::from(said));
     } else if let Some(first) = line.strip_prefix("tool: ") {
@@ -211,27 +216,21 @@ fn verdict(line: &str) -> Option<Verdict> {
     "approve" => Some(Verdict::Approve),
     "escalate" => Some(Verdict::Escalate(String::from(answer.get("reason").and_then(|reason| reason.as_str()).unwrap_or_default()))),
     "reject" => {
-      let findings = answer.get("findings")?.as_array()?.iter().filter_map(|finding| finding.as_str()).map(finding);
+      let findings = answer.get("findings")?.as_array()?.iter().filter_map(finding);
       Some(Verdict::Reject(findings.collect()))
     }
     _ => None,
   }
 }
 
-fn finding(text: &str) -> Finding {
-  let (head, rest) = text.split_once(' ').unwrap_or((text, ""));
-  let place = head.strip_suffix(':').unwrap_or(head);
-  if let Some((path, line)) = place.rsplit_once(':')
-    && !path.is_empty()
-    && !line.is_empty()
-    && line.bytes().all(|byte| byte.is_ascii_digit())
-  {
-    return Finding {
-      place: Some(String::from(place)),
-      text: String::from(rest.trim_start()),
-    };
-  }
-  Finding { place: None, text: String::from(text) }
+fn finding(finding: &serde_json::Value) -> Option<Finding> {
+  let part = |name: &str| finding.get(name)?.as_str().map(String::from);
+  Some(Finding { place: part("at")?, text: part("problem")? })
+}
+
+fn judged(line: &str) -> bool {
+  let answer = serde_json::from_str::<serde_json::Value>(line.trim()).ok();
+  answer.is_some_and(|answer| answer.get("judged").is_some_and(serde_json::Value::is_array))
 }
 
 #[derive(serde::Deserialize)]

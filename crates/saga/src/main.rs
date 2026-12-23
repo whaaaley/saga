@@ -58,6 +58,7 @@ mod gates {
   pub(crate) mod check;
   pub(crate) mod drive;
   pub(crate) mod end;
+  pub(crate) mod findings;
   pub(crate) mod keys;
   pub(crate) mod outcome;
   pub(crate) mod placeholders;

@@ -1,6 +1,6 @@
 use crate::format::saga::{Chapter, Entry, Saga};
 use crate::progression::editing;
-use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Identity, Kept, KeptFix, Mark, Passed, Rounds, State, Stopped};
+use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Identity, Judged, Kept, KeptFix, Mark, Passed, Rounds, State, Stopped};
 use crate::requests::pin;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
@@ -53,6 +53,7 @@ pub(crate) fn keep_findings(state: State) -> State {
     inner: active.inner,
     round: active.rejected.max(1),
     findings: active.findings.clone(),
+    judged: active.judged.clone(),
     reviewers: active.round_reviewers.clone(),
     fixes: active.fixes.iter().enumerate().map(|(index, goal)| KeptFix { goal: goal.clone(), done: index < ran }).collect(),
   };
@@ -60,6 +61,7 @@ pub(crate) fn keep_findings(state: State) -> State {
   let mut next = State { kept, ..state };
   next.active.iter_mut().for_each(|active| {
     active.findings = Vec::new();
+    active.judged = Judged::default();
     active.round_reviewers = Vec::new();
     active.fixes = Vec::new();
   });
@@ -80,6 +82,7 @@ pub(crate) fn keep_last_round(state: State) -> State {
     inner: active.inner,
     round: active.rejected + 1,
     findings: Vec::new(),
+    judged: active.running.as_ref().map(|attempt| attempt.judged.clone()).unwrap_or_default(),
     reviewers: active.issued.clone(),
     fixes: Vec::new(),
   };
@@ -237,6 +240,7 @@ pub(crate) fn cleared(mut state: State) -> State {
     active.fixing = None;
     active.stopped = None;
     active.findings = Vec::new();
+    active.judged = Judged::default();
   }
   state
 }
@@ -316,6 +320,7 @@ pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
     fixing: None,
     stopped: asks_sign_off(saga, id, inner).then_some(Stopped::SignOff),
     findings: Vec::new(),
+    judged: Judged::default(),
     issued: Vec::new(),
     round_reviewers: Vec::new(),
     fixes: Vec::new(),

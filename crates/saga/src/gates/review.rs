@@ -2,11 +2,12 @@ use crate::features;
 use crate::format::saga::Saga;
 use crate::gates;
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, REVIEW_TIMEOUT};
-use crate::gates::outcome::{Answer, Unlocked};
+use crate::gates::findings;
+use crate::gates::outcome::Answer;
 use crate::gates::{keys, placeholders};
-use crate::output::message::{self, Message, ReviewBrief};
+use crate::output::message::{self, Message, OpinionBrief, ReviewBrief};
 use crate::progression::machine;
-use crate::progression::types::{Attempt, Ballot, Gate, Receipt, State};
+use crate::progression::types::{Attempt, Ballot, Gate, Judged, Raised, Receipt, Skipped, State, Vote};
 use crate::requests::request;
 use crate::state::agents::Log;
 use crate::state::{runners, store};
@@ -19,7 +20,13 @@ use std::sync::LazyLock;
 
 pub(crate) const DEFAULT_ROUND_CAP: usize = 10;
 
-pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<(String, Option<usize>)> {
+pub(crate) struct Reviewed {
+  pub(crate) told: String,
+  pub(crate) passed: Option<usize>,
+  pub(crate) skipped: Option<String>,
+}
+
+pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<Reviewed> {
   let name = String::from(name);
   let chapter = &saga.chapter[state.at(saga)];
   let number = state.at(saga) + 1;
@@ -35,10 +42,7 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   let listed = setting.is_some_and(serde_json::Value::is_array);
   let reviewers = commands_of(setting);
   let id = keys::fresh_id()?;
-  let ids = match listed {
-    true => reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?,
-    false => vec![id.clone()],
-  };
+  let ids = reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?;
   let session = review_folder(&name)?;
   let sessions = match listed {
     true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<anyhow::Result<Vec<PathBuf>>>()?,
@@ -64,17 +68,12 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     answer: None,
     runner: gates::process::identity(launches[k].0.id()),
   };
-  let ballots = match listed {
-    true => (0..reviewers.len()).map(ballot).collect(),
-    false => Vec::new(),
-  };
   for runner in launches.iter().filter_map(|launched| gates::process::identity(launched.0.id())) {
     runners::record_runner(&name, &runner)?;
   }
   let attempt = Attempt {
     reviewer: setting.map(ToString::to_string).unwrap_or_default(),
-    runner: if listed { None } else { gates::process::identity(launches[0].0.id()) },
-    ballots,
+    ballots: (0..reviewers.len()).map(ballot).collect(),
     counted: true,
     ..gates::outcome::attempt(saga, &state, Gate::Review, &id)?
   };
@@ -85,7 +84,6 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   let job = |k: usize| Reviewing {
     name: &name,
     run,
-    attempt: attempt_number,
     attempt_hash: attempt_hash.clone(),
     id: ids[k].clone(),
     reviewer: &reviewers[k],
@@ -95,35 +93,34 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     number,
     goal: &goal,
     counted: counted.clone(),
-    ballot: if listed { Some(k) } else { None },
+    place: k,
+    listed,
     started: gates::process::now_millis(),
   };
   let jobs: Vec<Reviewing> = (0..reviewers.len()).map(job).collect();
-  let results: Vec<anyhow::Result<Ended>> = std::thread::scope(|scope| {
+  let results: Vec<anyhow::Result<()>> = std::thread::scope(|scope| {
     let running: Vec<_> = jobs.iter().zip(logs).zip(launches).map(|((job, log), launched)| scope.spawn(move || run_reviewer(job, log, launched))).collect();
     running.into_iter().map(|reviewer| reviewer.join().unwrap_or_else(|_| Err(anyhow::Error::msg("a reviewer's run panicked")))).collect()
   });
-  let mut settled_by = None;
-  for result in results {
-    if let Ended::Settled(receipt) = result? {
-      settled_by = Some(receipt);
-    }
-  }
+  results.into_iter().collect::<anyhow::Result<()>>()?;
+  let unsure = findings::unsure(&votes(&name, run, &attempt_hash)?);
+  let head = &jobs[0];
+  let opinion = if unsure.is_empty() { Opinion::default() } else { second_opinion(head, attempt_number, &saga.name, &unsure)? };
   let guard = store::lock()?;
-  let settled = match settled_by {
-    Some(receipt) => receipt,
-    None => settle_ballots(&guard, &name, run, attempt_number, &attempt_hash, &id)?,
-  };
+  let settled = settle_votes(&guard, &id, head, opinion)?;
   let receipt = gates::attempt::acknowledged(&name, settled)?;
   drop(guard);
   drop(lease);
-  Ok((receipt.outcome, receipt.passed))
+  Ok(Reviewed {
+    told: receipt.outcome,
+    passed: receipt.passed,
+    skipped: receipt.skipped,
+  })
 }
 
 struct Reviewing<'a> {
   name: &'a str,
   run: u64,
-  attempt: usize,
   attempt_hash: String,
   id: String,
   reviewer: &'a str,
@@ -133,7 +130,8 @@ struct Reviewing<'a> {
   number: usize,
   goal: &'a str,
   counted: Option<(String, usize, usize)>,
-  ballot: Option<usize>,
+  place: usize,
+  listed: bool,
   started: u64,
 }
 
@@ -187,214 +185,205 @@ fn run_log(name: &str, k: Option<usize>, command: &str, number: usize, goal: &st
   }
 }
 
-enum Ended {
-  Settled(Receipt),
-  Voted,
-}
-
-fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Result<Ended> {
-  use std::io::Write;
+fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Result<()> {
   let (mut child, mut gathered, mut at_end, mut readers) = launched;
   let mut exited_at: Option<u64> = None;
   let watch = crate::gates::spawn::Watch::new(job.started, REVIEW_TIMEOUT, OUTPUT_GRACE);
   let mut output_ended = false;
-  let mut answered = false;
-  let mut followed = false;
-  if let Some(mut released) = child.stdin.take() {
-    let _ = released.write_all(&[RELEASE, job.brief.as_bytes()].concat());
-  }
-  let ended = loop {
+  let mut asked_for_an_answer = false;
+  let mut first: Option<Vote> = None;
+  release(&mut child, &job.brief);
+  let vote = loop {
     let exited = watch.newly_exited(exited_at, &child);
-    let Ok(now) = store::read_state(job.name) else { return Err(anyhow::Error::msg("the result was lost to a restart")) };
-    if now.run != job.run {
-      return Err(anyhow::Error::msg("the result was lost to a restart"));
-    }
-    if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == job.attempt) {
-      break Ended::Settled(found.clone());
-    }
-    if job.ballot.is_some_and(|k| vote_of(&now, &job.attempt_hash, k).is_some()) {
-      break Ended::Voted;
-    }
-    if exited {
+    let late = !exited && exited_at.is_none() && watch.stop_if_timed_out(&child);
+    if exited || late {
       reap(&store::lock()?, job.name, &mut child);
       exited_at = Some(gates::process::now_millis());
     }
-
+    still_running(job)?;
     output_ended = output_ended || at_end.try_recv().is_ok();
-    if !answered && exited_at.is_some() && watch.drained(exited_at, output_ended) {
-      answered = true;
-      let output = gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default();
-      let answer = printed_answer(&output, &job.id);
-      if !followed && matches!(&answer, Answer::Escalate(reason) if reason == NO_ANSWER) {
-        followed = true;
-        answered = false;
-        crate::gates::spawn::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
-        log.end("no verdict");
-        log = run_log(job.name, job.ballot, job.who, job.number, job.goal, &job.id, job.counted.clone());
-        (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &log, &output_path(job.name, job.ballot.unwrap_or(0))?)?;
-        let guard = store::lock()?;
-        let now = store::read_state(job.name).ok().filter(|now| now.run == job.run);
-        let runner = gates::process::identity(child.id());
-        let renew = |attempt: &mut Attempt| match job.ballot.and_then(|k| attempt.ballots.get_mut(k)) {
-          Some(ballot) => ballot.runner = runner,
-          None => attempt.runner = runner,
-        };
-        let Some(renamed) = now.and_then(|now| machine::with_attempt(now, &job.attempt_hash, renew)) else {
-          gates::process::stop_group(child.id());
-          let _ = child.wait();
-          answered = true;
-          exited_at = Some(gates::process::now_millis());
-          continue;
-        };
-        store::write_state(job.name, &renamed)?;
-        if let Some(runner) = gates::process::identity(child.id()) {
-          runners::record_runner(job.name, &runner)?;
+    if late || (exited_at.is_some() && watch.drained(exited_at, output_ended)) {
+      let read = findings::read(&printed(&gathered), &job.id).filter(|_| !late).map(|vote| findings::unquoted(vote, Path::new(".")));
+      let (outcome, follow_up) = match (read, &first) {
+        (Some((vote, missing)), None) if !missing.is_empty() => {
+          first = Some(vote);
+          ("sent back", Message::Unquoted { id: job.id.clone(), missing })
         }
-        drop(guard);
-        let follow_up = message::text(&Message::FollowUp { id: job.id.clone() });
-        if let Some(mut released) = child.stdin.take() {
-          let _ = released.write_all(&[RELEASE, follow_up.as_bytes()].concat());
+        (Some((vote, _)), _) => break vote,
+        (None, _) if !late && !asked_for_an_answer => {
+          asked_for_an_answer = true;
+          (NO_VERDICT, Message::FollowUp { id: job.id.clone() })
         }
-        exited_at = None;
-        output_ended = false;
-        continue;
-      }
-      if let Some(ended) = present_answer(&job.id, answer)? {
-        break ended;
-      }
-      continue;
-    }
-    if watch.stop_if_timed_out(&child) {
-      if let Some(ended) = present_answer(&job.id, Answer::Reject(String::from("review timed out")))? {
-        break ended;
-      }
+        (None, _) => break findings::given_up(first.take(), late),
+      };
+      crate::gates::spawn::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
+      log.end(outcome);
+      log = run_log(job.name, job.listed.then_some(job.place), job.who, job.number, job.goal, &job.id, job.counted.clone());
+      (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &log, &output_path(job.name, job.place)?)?;
+      renew_runner(job, &mut child)?;
+      release(&mut child, &message::text(&follow_up));
+      exited_at = None;
+      output_ended = false;
       continue;
     }
     std::thread::sleep(std::time::Duration::from_millis(50));
   };
-  if exited_at.is_none() {
-    reap(&store::lock()?, job.name, &mut child);
-  }
+  keys::record_vote(&store::lock()?, job.name, &job.id, &vote)?;
   crate::gates::spawn::drain(readers, OUTPUT_GRACE);
-  let outcome = match &ended {
-    Ended::Settled(receipt) => receipt.answer.clone(),
-    Ended::Voted => {
-      let now = store::read_state(job.name).ok();
-      let vote = now.and_then(|now| job.ballot.and_then(|k| vote_of(&now, &job.attempt_hash, k)));
-      String::from(match vote.map(|vote| decode_answer(&vote)) {
-        Some(Answer::Approve) => "approved",
-        Some(Answer::Reject(_)) => "rejected",
-        _ => "escalated",
-      })
-    }
-  };
-  log.end(&outcome);
-  Ok(ended)
+  let (outcome, skipped) = findings::told(&vote);
+  note_skipped(&log, skipped);
+  log.end(outcome);
+  Ok(())
 }
 
-fn present_answer(id: &str, answer: Answer) -> anyhow::Result<Option<Ended>> {
+fn printed(gathered: &std::sync::Mutex<Vec<u8>>) -> String {
+  gathered.lock().map(|held| String::from_utf8_lossy(&held).into_owned()).unwrap_or_default()
+}
+
+fn release(child: &mut std::process::Child, brief: &str) {
+  use std::io::Write;
+  let _ = child.stdin.take().map(|mut released| released.write_all(&[RELEASE, brief.as_bytes()].concat()));
+}
+
+fn note_skipped(log: &Log, skipped: &[Skipped]) {
+  for skipped in skipped {
+    log.note(&format!("saga: skipped: {}: {}", skipped.finding, skipped.reason));
+  }
+}
+
+const LOST: &str = "the result was lost to a restart";
+
+fn reviewing_state(name: &str, run: u64, hash: &str) -> anyhow::Result<State> {
+  let now = store::read_state(name).ok().filter(|now| now.run == run && now.running().as_ref().is_some_and(|attempt| attempt.hash == hash));
+  now.ok_or(LOST).map_err(anyhow::Error::msg)
+}
+
+fn still_running(job: &Reviewing) -> anyhow::Result<()> {
+  reviewing_state(job.name, job.run, &job.attempt_hash).map(drop)
+}
+
+fn stop_unrecorded(child: &mut std::process::Child) {
+  gates::process::stop_group(child.id());
+  let _ = child.wait();
+}
+
+fn renew_runner(job: &Reviewing, child: &mut std::process::Child) -> anyhow::Result<()> {
+  let _guard = store::lock()?;
+  let runner = gates::process::identity(child.id());
+  let renew = |attempt: &mut Attempt| {
+    for ballot in attempt.ballots.iter_mut().skip(job.place).take(1) {
+      ballot.runner = runner.clone();
+    }
+  };
+  let renamed = reviewing_state(job.name, job.run, &job.attempt_hash).map(|now| machine::with_attempt(now, &job.attempt_hash, renew).unwrap_or_default());
+  store::write_state(job.name, &renamed.inspect_err(|_| stop_unrecorded(child))?)?;
+  runner.iter().try_for_each(|runner| runners::record_runner(job.name, runner))
+}
+
+fn votes(name: &str, run: u64, hash: &str) -> anyhow::Result<Vec<Vote>> {
+  Ok(reviewing_state(name, run, hash)?.running().as_ref().map(votes_of).unwrap_or_default())
+}
+
+fn votes_of(attempt: &Attempt) -> Vec<Vote> {
+  attempt.ballots.iter().map(|ballot| ballot.answer.clone().unwrap_or_else(findings::silent)).collect()
+}
+
+fn listed(attempt: &Attempt) -> bool {
+  attempt.reviewer.starts_with('[')
+}
+
+#[derive(Default)]
+struct Opinion {
+  wrong: Vec<Option<String>>,
+  failed: Option<String>,
+}
+
+fn second_opinion(job: &Reviewing, attempt: usize, saga: &str, unsure: &[Raised]) -> anyhow::Result<Opinion> {
+  let failed = |why: &str| Opinion {
+    wrong: Vec::new(),
+    failed: Some(String::from(why)),
+  };
+  let id = keys::fresh_id()?;
+  let (_, model) = reviewer_named(job.reviewer);
+  let head = crate::state::agents::Head {
+    agent: "second-opinion",
+    model: model.as_deref(),
+  };
+  let log = Log::begin(job.name, head, job.number, job.goal, Some(&id), job.counted.clone(), false);
+  let output = reviewing_folder(job.name)?.join(format!("second-{}.out", attempt));
+  let launched = fresh_folder(&review_folder(job.name)?.join("second")).and_then(|session| launch(job.reviewer, &session, &log, &output));
+  let opinion = match launched {
+    Ok(launched) => heard_opinion(job, &id, launched, saga, unsure)?.map_err(failed),
+    Err(_) => Err(failed("could not start")),
+  };
+  for kind in ["out", "err", "timeout"] {
+    let _ = fs::remove_file(output.with_extension(kind));
+  }
+  let stands = unsure.len() - opinion.as_ref().map_or(0, |wrong| wrong.iter().flatten().count());
+  let opinion = opinion.map_or_else(|failed| failed, |wrong| Opinion { wrong, failed: None });
+  let refuted = unsure.iter().zip(&opinion.wrong).filter_map(|(raised, reason)| {
+    Some(Skipped {
+      finding: findings::line_of(raised),
+      reason: findings::refuted(reason.as_ref()?),
+    })
+  });
+  note_skipped(&log, &refuted.collect::<Vec<Skipped>>());
+  match &opinion.failed {
+    Some(why) => {
+      log.note(&format!("saga: second opinion failed: {}", why));
+      log.end(NO_VERDICT);
+    }
+    None => log.end(&format!("{} of {} stand", stands, unsure.len())),
+  }
+  Ok(opinion)
+}
+
+fn heard_opinion(job: &Reviewing, id: &str, launched: Launched, saga: &str, unsure: &[Raised]) -> anyhow::Result<findings::Heard> {
+  let (mut child, gathered, at_end, readers) = launched;
   let guard = store::lock()?;
-  Ok(match keys::unlock_key(&guard, id, answer) {
-    Ok(Unlocked::Applied(receipt)) => Some(Ended::Settled(receipt)),
-    Ok(Unlocked::Recorded) => Some(Ended::Voted),
-    _ => None,
-  })
+  gates::process::identity(child.id()).iter().try_for_each(|runner| runners::record_runner(job.name, runner))?;
+  drop(guard);
+  release(&mut child, &opinion_brief(job, saga, unsure, id));
+  let watch = crate::gates::spawn::Watch::new(gates::process::now_millis(), REVIEW_TIMEOUT, OUTPUT_GRACE);
+  let mut exited_at = None;
+  let mut output_ended = false;
+  let mut lost = Ok(());
+  let mut late = false;
+  while lost.is_ok() && exited_at.is_none() && !late {
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    exited_at = watch.newly_exited(exited_at, &child).then(gates::process::now_millis);
+    late = exited_at.is_none() && watch.stop_if_timed_out(&child);
+    lost = still_running(job);
+  }
+  reap(&store::lock()?, job.name, &mut child);
+  lost?;
+  while exited_at.is_some() && !watch.drained(exited_at, output_ended) {
+    output_ended = at_end.recv_timeout(std::time::Duration::from_millis(50)).is_ok();
+  }
+  let output = printed(&gathered);
+  crate::gates::spawn::drain(readers, OUTPUT_GRACE);
+  Ok(findings::heard(late, findings::read_opinion(&output, id, unsure.len())))
 }
 
-fn vote_of(state: &State, hash: &str, k: usize) -> Option<String> {
-  let attempt = state.running().as_ref().filter(|attempt| attempt.hash == hash)?;
-  attempt.ballots.get(k)?.answer.clone()
+fn opinion_brief(job: &Reviewing, saga: &str, unsure: &[Raised], id: &str) -> String {
+  message::text(&Message::OpinionBrief(OpinionBrief {
+    step: job.number,
+    saga: String::from(saga),
+    project: project_folder(),
+    goal: String::from(job.goal),
+    claims: unsure.to_vec(),
+    id: String::from(id),
+  }))
 }
 
-fn settle_ballots(guard: &fs::File, name: &str, run: u64, number: usize, hash: &str, id: &str) -> anyhow::Result<Receipt> {
-  let now = store::read_state(name)?;
-  if now.run != run {
-    return Err(anyhow::Error::msg("the result was lost to a restart"));
-  }
-  if let Some(found) = now.receipts.iter().find(|receipt| receipt.number == number) {
-    return Ok(found.clone());
-  }
-  let Some(attempt) = now.running().as_ref().filter(|attempt| attempt.hash == hash) else {
-    return Err(anyhow::Error::msg("the result was lost to a restart"));
-  };
-  let answers: Vec<Answer> = attempt.ballots.iter().map(|ballot| ballot.answer.as_deref().map_or_else(|| Answer::Escalate(String::from(NO_ANSWER)), decode_answer)).collect();
-  gates::attempt::present(guard, id, combine(&answers))
-}
-
-pub(crate) fn combine(answers: &[Answer]) -> Answer {
-  let tagged = |k: usize, text: &str| format!("[{}] {}", k + 1, text);
-  let escalation = |(k, answer): (usize, &Answer)| match answer {
-    Answer::Escalate(reason) => Some(tagged(k, reason)),
-    _ => None,
-  };
-  let escalations: Vec<String> = answers.iter().enumerate().filter_map(escalation).collect();
-  if !escalations.is_empty() {
-    return Answer::Escalate(escalations.join("; "));
-  }
-  let mut findings = Vec::new();
-  for (k, answer) in answers.iter().enumerate() {
-    if let Answer::Reject(text) = answer {
-      findings.extend(machine::split_findings(text).into_iter().map(|finding| tagged(k, &finding.text)));
-    }
-  }
-  if findings.is_empty() {
-    return Answer::Approve;
-  }
-  Answer::Reject(findings.iter().enumerate().map(|(index, finding)| format!("{}. {}", index + 1, finding)).collect::<Vec<String>>().join("\n"))
-}
-
-pub(crate) fn encode_answer(answer: &Answer) -> String {
-  match answer {
-    Answer::Approve => String::from("approve"),
-    Answer::Reject(text) => format!("reject\n{}", text),
-    Answer::Escalate(reason) => format!("escalate\n{}", reason),
-  }
-}
-
-fn decode_answer(text: &str) -> Answer {
-  let (kind, rest) = text.split_once('\n').unwrap_or((text, ""));
-  match kind {
-    "approve" => Answer::Approve,
-    "reject" => Answer::Reject(rest.to_string()),
-    _ => Answer::Escalate(rest.to_string()),
-  }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Verdict {
-  verdict: String,
-  id: String,
-  #[serde(default, deserialize_with = "present")]
-  findings: Option<Vec<String>>,
-  #[serde(default, deserialize_with = "present")]
-  reason: Option<String>,
-}
-
-fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
-  T::deserialize(deserializer).map(Some)
-}
-
-pub(crate) fn printed_answer(output: &str, id: &str) -> Answer {
-  let no_answer = || Answer::Escalate(String::from(NO_ANSWER));
-  let Some(last) = output.lines().rev().find(|line| !line.trim().is_empty()) else { return no_answer() };
-  let Ok(parsed) = serde_json::from_str::<Verdict>(last.trim()) else { return no_answer() };
-  if parsed.id != id {
-    return no_answer();
-  }
-  match (parsed.verdict.as_str(), parsed.findings, parsed.reason) {
-    ("approve", None, None) => Answer::Approve,
-    ("reject", Some(findings), None) => {
-      let kept: Vec<String> = findings.iter().map(|finding| finding.replace("\r\n", " ").replace('\n', " ")).filter(|finding| !finding.trim().is_empty()).collect();
-      if kept.is_empty() {
-        return Answer::Escalate(String::from("the reviewer rejected without findings"));
-      }
-      let numbered: Vec<String> = kept.iter().enumerate().map(|(index, finding)| format!("{}. {}", index + 1, finding)).collect();
-      Answer::Reject(numbered.join("\n"))
-    }
-    ("escalate", None, Some(reason)) => Answer::Escalate(reason),
-    _ => no_answer(),
-  }
+fn settle_votes(guard: &fs::File, id: &str, job: &Reviewing, opinion: Opinion) -> anyhow::Result<Receipt> {
+  let now = reviewing_state(job.name, job.run, &job.attempt_hash)?;
+  let found = now.running().as_ref().map(votes_of).unwrap_or_default();
+  let (answer, judged) = findings::settle(found, job.listed, &opinion.wrong);
+  let judged = Judged { failed: opinion.failed, ..judged };
+  let told = machine::with_attempt(now, &job.attempt_hash, |attempt| attempt.judged = judged).ok_or(LOST).map_err(anyhow::Error::msg)?;
+  store::write_state(job.name, &told)?;
+  gates::attempt::present(guard, id, answer)
 }
 
 const SAGA_KEYS: [&str; 7] = [crate::config::REVIEW, crate::config::BUILD, "agents", "round_cap", "features", crate::config::ISSUES, "kinds"];
@@ -599,13 +588,16 @@ fn settled() -> anyhow::Result<Vec<String>> {
   Ok(lines)
 }
 
+fn project_folder() -> String {
+  fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default()
+}
+
 pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) -> String {
-  let project = fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default();
   let step = &saga.chapter[number - 1];
   message::text(&Message::ReviewBrief(ReviewBrief {
     step: number,
     saga: saga.name.clone(),
-    project,
+    project: project_folder(),
     goal: step.goal.clone(),
     template: step.brief.clone(),
     settled: settled.to_vec(),
@@ -613,7 +605,7 @@ pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) ->
   }))
 }
 
-const NO_ANSWER: &str = "the reviewer gave no answer";
+const NO_VERDICT: &str = "no verdict";
 
 type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>, Vec<std::thread::JoinHandle<()>>);
 
@@ -745,27 +737,21 @@ fn take_lease(path: &Path, name: &str) -> anyhow::Result<fs::File> {
   }
 }
 
-fn answer_by_hash(output: &str, hash: &str) -> Option<Answer> {
-  let last = output.lines().rev().find(|line| !line.trim().is_empty())?;
-  let parsed = serde_json::from_str::<serde_json::Value>(last.trim()).ok()?;
-  let id = parsed.get("id")?.as_str()?;
-  (keys::hash_key(id) == hash).then(|| printed_answer(output, id))
+fn vote_by_hash(output: &str, hash: &str) -> Option<Vote> {
+  let id = findings::answered_id(output)?;
+  (keys::hash_key(&id) == hash).then(|| findings::read(output, &id)).flatten()
 }
 
-pub(crate) fn taken_over(name: &str, attempt: &Attempt) -> Option<Answer> {
+pub(crate) fn taken_over(name: &str, attempt: &Attempt) -> Option<(Answer, Judged)> {
   if driver_lease(name).is_ok_and(|path| lease_held(&path)) {
     return None;
   }
   let late = gates::process::now_millis() > attempt.started + (REVIEW_TIMEOUT + OUTPUT_GRACE).as_millis() as u64;
-  let reviewers: Vec<(String, Option<String>)> = match attempt.ballots.is_empty() {
-    true => vec![(attempt.hash.clone(), None)],
-    false => attempt.ballots.iter().map(|ballot| (ballot.hash.clone(), ballot.answer.clone())).collect(),
-  };
-  let paths: Vec<Option<PathBuf>> = (0..reviewers.len()).map(|k| output_path(name, k).ok()).collect();
+  let paths: Vec<Option<PathBuf>> = (0..attempt.ballots.len()).map(|k| output_path(name, k).ok()).collect();
   let held = |k: usize| paths[k].as_deref().is_some_and(lease_held);
   let printed = |k: usize| paths[k].as_deref().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
   let timed_out = |k: usize| paths[k].as_deref().is_some_and(|path| timeout_record(path).exists());
-  account(reviewers, late, Probes { held, printed, timed_out })
+  account(attempt, late, Probes { held, printed, timed_out })
 }
 
 struct Probes<H, P, T> {
@@ -774,41 +760,21 @@ struct Probes<H, P, T> {
   timed_out: T,
 }
 
-fn account<H: Fn(usize) -> bool, P: Fn(usize) -> String, T: Fn(usize) -> bool>(reviewers: Vec<(String, Option<String>)>, late: bool, probes: Probes<H, P, T>) -> Option<Answer> {
-  let single = reviewers.len() == 1;
-  let mut answers = Vec::new();
-  let mut heard = false;
-  for (k, (hash, recorded)) in reviewers.into_iter().enumerate() {
-    if let Some(vote) = recorded {
-      heard = true;
-      answers.push(decode_answer(&vote));
-      continue;
-    }
-    if (probes.timed_out)(k) {
-      heard = true;
-      answers.push(Answer::Reject(String::from("review timed out")));
-      continue;
-    }
-    if (probes.held)(k) {
-      if !late {
-        return None;
-      }
-      heard = true;
-      answers.push(Answer::Reject(String::from("review timed out")));
-      continue;
-    }
-    match answer_by_hash(&(probes.printed)(k), &hash) {
-      Some(answer) => {
-        heard = true;
-        answers.push(answer);
-      }
-      None => answers.push(Answer::Escalate(String::from(NO_ANSWER))),
-    }
+fn account<H: Fn(usize) -> bool, P: Fn(usize) -> String, T: Fn(usize) -> bool>(attempt: &Attempt, late: bool, probes: Probes<H, P, T>) -> Option<(Answer, Judged)> {
+  let mut heard = Vec::new();
+  for (k, ballot) in attempt.ballots.iter().enumerate() {
+    heard.push(match &ballot.answer {
+      Some(vote) => Some(vote.clone()),
+      None if (probes.timed_out)(k) => Some(findings::given_up(None, true)),
+      None if (probes.held)(k) && !late => return None,
+      None if (probes.held)(k) => Some(findings::given_up(None, true)),
+      None => vote_by_hash(&(probes.printed)(k), &ballot.hash),
+    });
   }
-  if !heard {
-    return Some(Answer::Reject(String::from("review interrupted")));
+  if heard.iter().all(Option::is_none) {
+    return Some((Answer::Reject(String::from("review interrupted")), Judged::default()));
   }
-  Some(if single { answers.remove(0) } else { combine(&answers) })
+  Some(findings::settle(heard.into_iter().map(|vote| vote.unwrap_or_else(findings::silent)).collect(), listed(attempt), &[]))
 }
 
 fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
@@ -826,6 +792,11 @@ pub(crate) fn review_folder(name: &str) -> anyhow::Result<PathBuf> {
   create_folder(&folder)
 }
 
+fn fresh_folder(folder: &Path) -> anyhow::Result<PathBuf> {
+  let _ = fs::remove_dir_all(folder);
+  create_folder(folder)
+}
+
 fn create_folder(folder: &Path) -> anyhow::Result<PathBuf> {
   fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
   Ok(folder.to_path_buf())
@@ -834,12 +805,24 @@ fn create_folder(folder: &Path) -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::progression::types::Identity;
 
   #[test]
   fn a_quoted_script_path_names_its_reviewer_by_the_bare_file_name() {
     assert_eq!(reviewer_named("sh '/state/scripts/review.sh' --model m"), (String::from("review.sh"), Some(String::from("m"))));
     assert_eq!(reviewer_named("sh '/my state/it'\\''s/review.sh'").0, String::from("review.sh"));
     assert_eq!(reviewer_named("sh \"/a b/c\\\"d.sh\" --model x\\ y"), (String::from("c\"d.sh"), Some(String::from("x y"))));
+  }
+
+  #[test]
+  fn a_reviewer_saga_could_not_record_is_stopped() {
+    let mut child = crate::gates::spawn::command("sleep 30", crate::gates::spawn::Start::Now, &[], None).spawn().unwrap();
+    let begun = std::time::Instant::now();
+
+    stop_unrecorded(&mut child);
+
+    assert!(child.try_wait().unwrap().is_some());
+    assert!(begun.elapsed() < std::time::Duration::from_secs(20));
   }
 
   #[test]
@@ -854,119 +837,88 @@ mod tests {
     assert_eq!(second.as_deref(), Some("another run is reviewing work"));
   }
 
-  #[test]
-  fn a_running_reviewer_keeps_the_round_in_flight_until_it_is_late() {
-    let reviewers = || vec![(String::from("a"), Some(encode_answer(&Answer::Approve))), (String::from("b"), None)];
-
-    let probes = |held: bool, timed_out: bool| Probes {
-      held: move |_| held,
-      printed: |_| String::new(),
-      timed_out: move |_| timed_out,
+  fn attempt(ballots: Vec<Ballot>) -> Attempt {
+    let supervisor = Identity {
+      pid: 1,
+      start: 1,
+      boot: String::from("boot"),
     };
-
-    let early = account(reviewers(), false, probes(true, false));
-    let late = account(reviewers(), true, probes(true, false));
-    let recorded = account(reviewers(), false, probes(true, true));
-    let silent = account(reviewers(), false, probes(false, false));
-
-    assert!(early.is_none());
-    assert_eq!(late.map(kind).as_deref(), Some("reject 1. [2] review timed out"));
-    assert_eq!(recorded.map(kind).as_deref(), Some("reject 1. [2] review timed out"));
-    assert_eq!(silent.map(kind).as_deref(), Some("escalate [2] the reviewer gave no answer"));
+    Attempt {
+      number: 1,
+      gate: Gate::Review,
+      hash: String::from("whole"),
+      entry: String::from("c1"),
+      inner: 0,
+      fixing: None,
+      work: String::new(),
+      reviewer: String::from("[\"sh a\",\"sh b\"]"),
+      started: 0,
+      supervisor,
+      runner: None,
+      ballots,
+      judged: Judged::default(),
+      counted: true,
+    }
   }
 
-  fn kind(answer: Answer) -> String {
-    match answer {
+  fn ballot(id: &str, answer: Option<Vote>) -> Ballot {
+    Ballot {
+      hash: keys::hash_key(id),
+      answer,
+      runner: None,
+    }
+  }
+
+  fn told(found: Option<(Answer, Judged)>) -> Option<String> {
+    found.map(|(answer, _)| match answer {
       Answer::Approve => String::from("approve"),
       Answer::Reject(text) => format!("reject {}", text),
       Answer::Escalate(text) => format!("escalate {}", text),
+    })
+  }
+
+  fn probes(held: bool, timed_out: bool, printed: &str) -> Probes<impl Fn(usize) -> bool, impl Fn(usize) -> String, impl Fn(usize) -> bool> {
+    Probes {
+      held: move |_| held,
+      printed: move |_| String::from(printed),
+      timed_out: move |_| timed_out,
     }
   }
 
   #[test]
-  fn an_approve_line_naming_the_unlock_id_approves() {
-    assert_eq!(kind(printed_answer("looks good\n{\"verdict\": \"approve\", \"id\": \"k1\"}\n", "k1")), "approve");
+  fn a_running_reviewer_keeps_the_round_in_flight_until_it_is_late() {
+    let attempt = attempt(vec![ballot("a", Some(Vote::Approve)), ballot("b", None)]);
+
+    let early = account(&attempt, false, probes(true, false, ""));
+    let late = account(&attempt, true, probes(true, false, ""));
+    let recorded = account(&attempt, false, probes(true, true, ""));
+    let silent = account(&attempt, false, probes(false, false, ""));
+
+    assert!(early.is_none());
+    assert_eq!(told(late).as_deref(), Some("reject 1. [2] review timed out"));
+    assert_eq!(told(recorded).as_deref(), Some("reject 1. [2] review timed out"));
+    assert_eq!(told(silent).as_deref(), Some("escalate [2] the reviewer gave no answer"));
   }
 
   #[test]
-  fn a_reject_line_numbers_its_findings_in_the_order_listed() {
-    let printed = "{\"verdict\": \"reject\", \"id\": \"k1\", \"findings\": [\"src/a.rs:1: one\", \"src/b.rs:2: two\"]}\n";
+  fn a_round_taken_over_skips_only_the_doubtful() {
+    let raised = |problem: &str, level: &str| serde_json::json!({ "rule": "it works", "at": "gone.rs:1", "lines": "let a;", "problem": problem, "level": level });
+    let answer = serde_json::json!({ "verdict": "reject", "id": "b", "findings": [raised("one", "likely"), raised("two", "doubtful"), raised("three", "certain")] });
+    let attempt = attempt(vec![ballot("a", Some(Vote::Approve)), ballot("b", None)]);
 
-    assert_eq!(kind(printed_answer(printed, "k1")), "reject 1. src/a.rs:1: one\n2. src/b.rs:2: two");
+    let found = account(&attempt, false, probes(false, false, &answer.to_string()));
+
+    let judged = found.as_ref().map(|(_, judged)| judged.clone()).unwrap_or_default();
+    assert_eq!(told(found).as_deref(), Some("reject 1. [2] gone.rs:1: one (rule: it works)\n2. [2] gone.rs:1: three (rule: it works)"));
+    assert_eq!(judged.skipped.len(), 1);
+    assert_eq!(judged.skipped[0].finding, "[2] gone.rs:1: two (rule: it works)");
+    assert_eq!(judged.failed, None);
   }
 
   #[test]
-  fn a_newline_inside_a_finding_becomes_a_space() {
-    let printed = "{\"verdict\": \"reject\", \"id\": \"k1\", \"findings\": [\"src/a.rs:1: one\\nand more\"]}\n";
+  fn a_round_whose_every_reviewer_is_gone_unheard_was_interrupted() {
+    let found = account(&attempt(vec![ballot("a", None)]), false, probes(false, false, ""));
 
-    assert_eq!(kind(printed_answer(printed, "k1")), "reject 1. src/a.rs:1: one and more");
-  }
-
-  #[test]
-  fn a_finding_keeps_its_own_spacing() {
-    let printed = "{\"verdict\": \"reject\", \"id\": \"k1\", \"findings\": [\" src/a.rs:1:  a\\tb \"]}\n";
-
-    assert_eq!(kind(printed_answer(printed, "k1")), "reject 1.  src/a.rs:1:  a\tb ");
-  }
-
-  #[test]
-  fn a_blank_finding_is_dropped_before_the_rest_are_numbered() {
-    let printed = "{\"verdict\": \"reject\", \"id\": \"k1\", \"findings\": [\"  \", \"src/a.rs:1: one\"]}\n";
-
-    assert_eq!(kind(printed_answer(printed, "k1")), "reject 1. src/a.rs:1: one");
-  }
-
-  #[test]
-  fn a_reject_left_with_no_finding_escalates() {
-    let printed = "{\"verdict\": \"reject\", \"id\": \"k1\", \"findings\": [\" \"]}\n";
-
-    assert_eq!(kind(printed_answer(printed, "k1")), "escalate the reviewer rejected without findings");
-  }
-
-  #[test]
-  fn an_escalate_line_carries_its_reason() {
-    let printed = "{\"verdict\": \"escalate\", \"id\": \"k1\", \"reason\": \"only the user can pick\"}\n";
-
-    assert_eq!(kind(printed_answer(printed, "k1")), "escalate only the user can pick");
-  }
-
-  #[test]
-  fn only_the_last_line_that_is_not_blank_is_read() {
-    let printed = "{\"verdict\": \"approve\", \"id\": \"k1\"}\nmy closing thoughts\n\n";
-
-    assert_eq!(kind(printed_answer(printed, "k1")), format!("escalate {}", NO_ANSWER));
-  }
-
-  #[test]
-  fn trailing_blank_lines_after_the_answer_are_skipped() {
-    assert_eq!(kind(printed_answer("{\"verdict\": \"approve\", \"id\": \"k1\"}\n\n  \n", "k1")), "approve");
-  }
-
-  #[test]
-  fn a_last_line_that_is_no_answer_gives_no_answer() {
-    for line in [
-      "verdict k1: approve",
-      "{\"verdict\": \"approve\", \"id\": \"k1\"",
-      "{\"verdict\": \"approve\", \"id\": \"k2\"}",
-      "{\"verdict\": \"approved\", \"id\": \"k1\"}",
-      "{\"verdict\": \"reject\", \"id\": \"k1\"}",
-      "{\"verdict\": \"escalate\", \"id\": \"k1\"}",
-      "{\"verdict\": \"approve\", \"id\": \"k1\", \"findings\": []}",
-      "{\"verdict\": \"approve\", \"id\": \"k1\", \"note\": \"x\"}",
-      "{\"verdict\": \"approve\", \"id\": \"k1\", \"findings\": null}",
-      "{\"verdict\": \"approve\", \"id\": \"k1\", \"verdict\": \"approve\"}",
-      "[\"approve\"]",
-    ] {
-      assert_eq!(kind(printed_answer(&format!("{}\n", line), "k1")), format!("escalate {}", NO_ANSWER), "{}", line);
-    }
-  }
-
-  #[test]
-  fn the_line_the_brief_teaches_is_the_one_read() {
-    let taught = message::verdict_instruction("k1");
-    let line = "{\"verdict\": \"approve\", \"id\": \"k1\"}";
-
-    assert!(taught.contains(line), "{}", taught);
-    assert_eq!(kind(printed_answer(&format!("{}\n", line), "k1")), "approve");
+    assert_eq!(told(found).as_deref(), Some("reject review interrupted"));
   }
 }

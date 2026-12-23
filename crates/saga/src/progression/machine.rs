@@ -7,7 +7,7 @@ use crate::progression::next::{self, Count, Settled};
 pub(crate) use crate::progression::next::{Decision, Ready, Stop};
 use crate::progression::passing::{self, Passing};
 use crate::progression::progress;
-pub(crate) use crate::progression::progress::{breaks, index_of, is_worked_past, passed_by, place_of, settle, settle_for, split_findings, with_attempt, with_phase, without_attempt};
+pub(crate) use crate::progression::progress::{breaks, index_of, is_worked_past, passed_by, place_of, settle, settle_for, with_attempt, with_phase, without_attempt};
 use crate::progression::types::{Attempt, Kind, State, Stopped};
 use crate::requests::question;
 
@@ -189,6 +189,7 @@ fn reviewed(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Re
       let first = findings.first().map(|finding| finding.text.clone()).unwrap_or_default();
       for active in rejected.active.iter_mut() {
         active.findings = findings.clone();
+        active.judged = active.running.as_ref().map(|attempt| attempt.judged.clone()).unwrap_or_default();
         active.rejected += 1;
         active.round_reviewers = active.issued.clone();
         if !capped && !chapter.steps.is_empty() {

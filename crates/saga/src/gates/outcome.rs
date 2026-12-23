@@ -4,7 +4,7 @@ use crate::gates::check::Launched;
 use crate::gates::{check, end, keys, process, review};
 use crate::output::warn;
 use crate::progression::machine::{self, Event, Progression};
-use crate::progression::types::{Attempt, Gate, Receipt, State};
+use crate::progression::types::{Attempt, Gate, Judged, Receipt, State};
 use crate::requests::pin;
 use crate::state::{history, runners, store};
 
@@ -12,17 +12,6 @@ pub(crate) enum Answer {
   Approve,
   Reject(String),
   Escalate(String),
-}
-
-pub(crate) enum Unlocked {
-  Applied(Receipt),
-  Recorded,
-}
-
-impl Unlocked {
-  pub(crate) fn receipt(self) -> Option<Receipt> {
-    if let Unlocked::Applied(receipt) = self { Some(receipt) } else { None }
-  }
 }
 
 pub(crate) fn issue(name: &str, saga: &Saga, state: State, gate: Gate, check: &Check, counted: bool) -> anyhow::Result<(String, Launched)> {
@@ -62,6 +51,7 @@ pub(crate) fn attempt(saga: &Saga, state: &State, gate: Gate, id: &str) -> anyho
     supervisor: process::own_identity()?,
     runner: None,
     ballots: Vec::new(),
+    judged: Judged::default(),
     counted: false,
   })
 }
@@ -103,6 +93,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     answer: String::from(answered),
     cancelled: false,
     passed: machine::passed_by(&saga, &before, &state),
+    skipped: attempt.judged.counted(),
   };
   history::record(&applied.events);
   write_receipt(name, state, receipt)
@@ -124,6 +115,7 @@ pub(crate) fn cancel(name: &str, cleared: State, attempt: &Attempt, reason: Stri
     answer: String::from("cancelled"),
     cancelled: true,
     passed: None,
+    skipped: None,
   };
   write_receipt(name, cleared, receipt)
 }
@@ -153,10 +145,17 @@ pub(crate) fn refuse_running(state: &State) -> anyhow::Result<()> {
 }
 
 pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<()> {
-  let Some(attempt) = stored.running().clone() else { return Ok(()) };
+  let mut stored = stored;
+  let Some(mut attempt) = stored.running().clone() else { return Ok(()) };
   let answer = match attempt.gate {
     Gate::Review => match review::taken_over(name, &attempt) {
-      Some(answer) => answer,
+      Some((answer, judged)) => {
+        attempt.judged = judged;
+        stored = machine::with_attempt(stored, &attempt.hash, |running| running.judged = attempt.judged.clone())
+          .ok_or(keys::NO_GATE)
+          .map_err(anyhow::Error::msg)?;
+        answer
+      }
       None => return Ok(()),
     },
     Gate::Check | Gate::Build => {

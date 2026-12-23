@@ -155,7 +155,7 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let color = match outcome.as_str() {
     "approved" | "check passed" => GREEN,
     "rejected" | "escalated" | "check failed" | "check timed out" => RED,
-    "no verdict" => AMBER,
+    "no verdict" | "sent back" => AMBER,
     _ => MUTED,
   };
   let named = div().text_color(rgb(TEXT)).child(agent_output::result_label(round));
@@ -178,9 +178,9 @@ fn verdict_view(verdict: &Verdict) -> Option<AnyElement> {
     Verdict::Escalate(reason) => div().text_color(rgb(MUTED)).whitespace_normal().child(reason.clone()),
     Verdict::Reject(findings) => div().flex().flex_col().gap_2().children(findings.iter().enumerate().map(|(index, finding)| {
       let number = div().flex_none().pr_2().text_color(rgb(RED)).child(format!("{}.", index + 1));
-      let place = finding.place.clone().map(|place| div().text_color(rgb(TEXT)).child(place));
+      let place = div().text_color(rgb(TEXT)).child(finding.place.clone());
       let text = div().whitespace_normal().text_color(rgb(MUTED)).child(finding.text.clone());
-      div().flex().items_start().child(number).child(div().flex_1().min_w(px(0.)).flex().flex_col().children(place).child(text))
+      div().flex().items_start().child(number).child(div().flex_1().min_w(px(0.)).flex().flex_col().child(place).child(text))
     })),
   };
   Some(div().px(px(EDGE)).py_2().bg(rgb(BAND)).child(shown).into_any_element())

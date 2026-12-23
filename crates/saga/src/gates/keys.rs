@@ -1,26 +1,21 @@
-use crate::gates::outcome::{self, Answer, Unlocked};
-use crate::gates::review;
+use crate::gates::outcome::{self, Answer};
 use crate::progression::machine;
-use crate::progression::types::{Attempt, Receipt, State};
+use crate::progression::types::{Attempt, Receipt, Vote};
 use crate::state::store;
 use anyhow::Context;
 use std::fs;
 
 pub(crate) const NO_GATE: &str = "no gate waits on that key";
 
-pub(crate) fn unlock_key(_guard: &fs::File, id: &str, answer: Answer) -> anyhow::Result<Unlocked> {
+pub(crate) fn unlock_key(_guard: &fs::File, id: &str, answer: Answer) -> anyhow::Result<Receipt> {
   let hash = hash_key(id);
   for name in store::started()? {
     let Ok(stored) = store::read_state(&name) else { continue };
-    let running = stored.running().clone();
-    if let Some(attempt) = running.as_ref().filter(|attempt| attempt.ballots.iter().any(|ballot| ballot.hash == hash)) {
-      return record_ballot(&name, stored, &attempt.hash.clone(), &hash, &answer);
-    }
-    if let Some(attempt) = running.filter(|attempt| attempt.hash == hash) {
-      return Ok(Unlocked::Applied(outcome::settle_attempt(&name, stored, attempt, answer)?));
+    if let Some(attempt) = stored.running().clone().filter(|attempt| attempt.hash == hash) {
+      return outcome::settle_attempt(&name, stored, attempt, answer);
     }
   }
-  settled(&hash)?.map(Unlocked::Applied).ok_or(NO_GATE).map_err(anyhow::Error::msg)
+  settled(&hash)?.ok_or(NO_GATE).map_err(anyhow::Error::msg)
 }
 
 fn settled(hash: &str) -> anyhow::Result<Option<Receipt>> {
@@ -28,16 +23,19 @@ fn settled(hash: &str) -> anyhow::Result<Option<Receipt>> {
   Ok(receipts.into_iter().find(|receipt| receipt.hash == hash))
 }
 
-fn record_ballot(name: &str, stored: State, attempt: &str, hash: &str, answer: &Answer) -> anyhow::Result<Unlocked> {
-  let encoded = review::encode_answer(answer);
-  let vote = |found: &mut Attempt| {
+pub(crate) fn record_vote(_guard: &fs::File, name: &str, id: &str, vote: &Vote) -> anyhow::Result<()> {
+  let stored = store::read_state(name)?;
+  let hash = hash_key(id);
+  let running = stored.running().as_ref().filter(|attempt| attempt.ballots.iter().any(|ballot| ballot.hash == hash));
+  let attempt = running.map(|attempt| attempt.hash.clone()).ok_or(NO_GATE).map_err(anyhow::Error::msg)?;
+  let record = |found: &mut Attempt| {
     for ballot in found.ballots.iter_mut().filter(|ballot| ballot.hash == hash) {
-      ballot.answer.get_or_insert(encoded.clone());
+      ballot.answer.get_or_insert_with(|| vote.clone());
     }
   };
-  let voted = machine::with_attempt(stored, attempt, vote).ok_or(NO_GATE).map_err(anyhow::Error::msg)?;
+  let voted = machine::with_attempt(stored, &attempt, record).ok_or(NO_GATE).map_err(anyhow::Error::msg)?;
   store::write_state(name, &voted)?;
-  Ok(Unlocked::Recorded)
+  Ok(())
 }
 
 pub(crate) fn fresh_id() -> anyhow::Result<String> {

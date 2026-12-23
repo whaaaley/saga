@@ -1,4 +1,5 @@
 use crate::format::saga::{Check, Saga};
+use crate::gates::review::Reviewed;
 use crate::progression::machine::{self, Decision, Ready};
 use crate::progression::run::{Acted, Driver};
 use crate::progression::types::{State, Stopped};
@@ -16,7 +17,7 @@ pub(crate) trait Gates {
   fn load(&self, name: &str) -> anyhow::Result<(Saga, State)>;
   fn wait(&self, guard: Self::Guard);
   fn check(&self, guard: Self::Guard, name: &str, saga: &Saga, state: State, manner: Manner) -> anyhow::Result<(String, Option<usize>)>;
-  fn review(&self, guard: Self::Guard, name: &str, saga: &Saga, state: State) -> anyhow::Result<(String, Option<usize>)>;
+  fn review(&self, guard: Self::Guard, name: &str, saga: &Saga, state: State) -> anyhow::Result<Reviewed>;
   fn write(&self, guard: Self::Guard, name: &str, state: State, events: Vec<String>) -> anyhow::Result<()>;
   fn note(&self, events: Vec<String>);
 }
@@ -45,9 +46,10 @@ impl<'a, G: Gates> Live<'a, G> {
     let at = state.at(&saga);
     let rounds = state.rejected() + 1;
     self.gates.note(machine::closing_event(&saga, &state).into_iter().collect());
-    let (told, passed) = self.gates.review(guard, self.name, &saga, state)?;
-    let approved = if rounds > 1 { format!("approved, {} rounds", rounds) } else { String::from("approved") };
-    let reviewed = passed.map(|_| format!("reviewed {}. {} ({})", at + 1, saga.chapter[at].goal, approved));
+    let Reviewed { told, passed, skipped } = self.gates.review(guard, self.name, &saga, state)?;
+    let skipped = skipped.map_or_else(String::new, |skipped| format!(", {} skipped", skipped));
+    let rounds = if rounds > 1 { format!(", {} rounds", rounds) } else { String::new() };
+    let reviewed = passed.map(|_| format!("reviewed {}. {} (approved{}{})", at + 1, saga.chapter[at].goal, skipped, rounds));
     Ok(Acted {
       told: told_lines(&told),
       passed: reviewed.into_iter().collect(),
@@ -193,10 +195,14 @@ mod tests {
         false => (String::from("not yet: boom"), None),
       })
     }
-    fn review(&self, guard: usize, _: &str, _: &Saga, state: State) -> anyhow::Result<(String, Option<usize>)> {
+    fn review(&self, guard: usize, _: &str, _: &Saga, state: State) -> anyhow::Result<Reviewed> {
       let open = state.findings().iter().filter(|finding| !finding.answered).count();
       self.log.borrow_mut().push(format!("review {} {} open", guard, open));
-      Ok((String::from("passed step 1"), Some(0)))
+      Ok(Reviewed {
+        told: String::from("passed step 1"),
+        passed: Some(0),
+        skipped: None,
+      })
     }
     fn write(&self, guard: usize, _: &str, state: State, events: Vec<String>) -> anyhow::Result<()> {
       self.log.borrow_mut().push(format!("write {} {:?}", guard, events));

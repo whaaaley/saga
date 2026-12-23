@@ -1,4 +1,5 @@
 use crate::output::texts::{self, SKILL_LINE};
+use crate::progression::types::Raised;
 use saga_format::stream::Press;
 
 const SHOWN_PASSES: usize = 10;
@@ -25,6 +26,8 @@ pub(crate) struct Block {
   pub(crate) goal: Option<String>,
   pub(crate) check: Option<String>,
   pub(crate) findings: Vec<(usize, String)>,
+  pub(crate) skipped: Option<String>,
+  pub(crate) no_opinion: Option<String>,
   pub(crate) guide: Option<Guide>,
 }
 
@@ -37,6 +40,16 @@ pub(crate) struct BuildBrief {
   pub(crate) check: String,
   pub(crate) decisions: Option<Vec<String>>,
   pub(crate) fixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OpinionBrief {
+  pub(crate) step: usize,
+  pub(crate) saga: String,
+  pub(crate) project: String,
+  pub(crate) goal: String,
+  pub(crate) claims: Vec<Raised>,
+  pub(crate) id: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +69,8 @@ pub(crate) enum Message {
   Line(String),
   BuildBrief(BuildBrief),
   ReviewBrief(ReviewBrief),
+  OpinionBrief(OpinionBrief),
+  Unquoted { id: String, missing: Vec<String> },
   FollowUp { id: String },
   Hint(Guide),
   Woke(Press),
@@ -102,6 +117,8 @@ pub(crate) fn render(message: &Message) -> Vec<String> {
     Message::Line(line) => vec![line.clone()],
     Message::BuildBrief(brief) => build_brief(brief),
     Message::ReviewBrief(brief) => review_brief(brief),
+    Message::OpinionBrief(brief) => opinion_brief(brief),
+    Message::Unquoted { id, missing } => unquoted(id, missing),
     Message::Hint(guide) => guided(guide),
     Message::Woke(press) => vec![said(press)],
     Message::Rejected { step: Some(number), reason, .. } => vec![format!("the user rejected step {}: {}", number, reason)],
@@ -170,6 +187,8 @@ fn block(shown: &Block) -> Vec<String> {
   lines.extend(shown.goal.iter().map(|goal| format!("goal: {}", goal)));
   lines.extend(shown.check.iter().map(|check| format!("check: {}", check)));
   lines.extend(shown.findings.iter().map(|(number, finding)| format!("finding: {}. {}", number, finding)));
+  lines.extend(shown.skipped.iter().map(|skipped| format!("skipped: {}, kept in the agent log", skipped)));
+  lines.extend(shown.no_opinion.iter().map(|why| format!("second opinion failed: {}", why)));
   lines.extend(shown.guide.iter().flat_map(guided));
   lines
 }
@@ -189,11 +208,43 @@ fn build_brief(brief: &BuildBrief) -> Vec<String> {
   lines
 }
 
+const HOLDS: &str = "Each finding holds five parts: rule, what the lines break, a rule of the project, the step's goal, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; and level.";
+
+const LEVELS: &str = "The level says how sure you are, not how much it matters: certain when the quoted lines alone show it, likely when it follows from them and something else you read or worked out, doubtful when you could not confirm it. A finding about something missing quotes the lines where it belongs and is likely at most.";
+
+fn unquoted(id: &str, missing: &[String]) -> Vec<String> {
+  let opening = "Your reply did not quote lines saga could find, so resend your whole review with these copied exactly as they stand in the file, or without a finding that was wrong.";
+  let mut lines = vec![String::from(opening)];
+  lines.extend(missing.iter().map(|finding| format!("not found: {}", finding)));
+  lines.extend([verdict_instruction(id), format!("unlock id: {}", id)]);
+  lines
+}
+
+fn opinion_brief(brief: &OpinionBrief) -> Vec<String> {
+  let claims = if brief.claims.len() == 1 { String::from("1 claim") } else { format!("{} claims", brief.claims.len()) };
+  let mut lines = vec![
+    format!("Judge {} about step {} of the saga {} in {}: {}", claims, brief.step, brief.saga, brief.project, brief.goal),
+    String::from("Each claim may be wrong. Read the file it names and whatever else it rests on, test it there, and change nothing."),
+  ];
+  for (index, claim) in brief.claims.iter().enumerate() {
+    lines.extend([format!("claim {}", index + 1), format!("rule: {}", claim.rule), format!("at: {}", claim.at), String::from("lines:")]);
+    lines.extend(claim.lines.lines().map(|line| format!("  {}", line)));
+    lines.push(format!("problem: {}", claim.problem));
+  }
+  lines.push(format!(
+    "End your reply with one JSON line and nothing after it, judging every claim by its number: {{\"id\": \"{}\", \"judged\": [{{\"finding\": 1, \"stands\": true}}, {{\"finding\": 2, \"stands\": false, \"reason\": \"...\"}}]}}, with a reason for each that does not stand.",
+    brief.id
+  ));
+  lines.push(format!("unlock id: {}", brief.id));
+  lines
+}
+
 fn review_brief(brief: &ReviewBrief) -> Vec<String> {
   let mut lines = vec![
     format!("Review step {} of the saga {} in {}: {}", brief.step, brief.saga, brief.project, brief.goal),
     String::from("Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code."),
-    String::from("Number each finding and open it with the path:line it concerns."),
+    String::from(HOLDS),
+    String::from(LEVELS),
   ];
   if let Some(template) = &brief.template {
     let values = [("goal", brief.goal.clone()), ("project", brief.project.clone()), ("saga", brief.saga.clone()), ("step", brief.step.to_string())];
@@ -226,7 +277,7 @@ fn fill(template: &str, values: &[(&str, String)]) -> String {
 
 pub(crate) fn verdict_instruction(id: &str) -> String {
   format!(
-    "End your reply with one JSON line and nothing after it: {{\"verdict\": \"approve\", \"id\": \"{id}\"}} when nothing is wrong, {{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [\"path:line: ...\"]}} with each finding one string, or {{\"verdict\": \"escalate\", \"id\": \"{id}\", \"reason\": \"...\"}} with the reason only the user can decide.",
+    "End your reply with one JSON line and nothing after it: {{\"verdict\": \"approve\", \"id\": \"{id}\"}} when nothing is wrong, {{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [{{\"rule\": \"...\", \"at\": \"path:line\", \"lines\": \"...\", \"problem\": \"...\", \"level\": \"certain, likely or doubtful\"}}]}} with one object for each finding, or {{\"verdict\": \"escalate\", \"id\": \"{id}\", \"reason\": \"...\"}} with the reason only the user can decide.",
     id = id
   )
 }
@@ -377,18 +428,19 @@ mod tests {
     let rendered = render(&message);
 
     assert_eq!(
-      rendered[..6],
+      rendered[..7],
       lines(&[
         "Review step 6 of the saga Search in /p: Review the tests",
         "Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code.",
-        "Number each finding and open it with the path:line it concerns.",
+        HOLDS,
+        LEVELS,
         "Read the tests of step 6.",
         "Decisions:",
         "- Searches match labels",
       ])[..]
     );
-    assert!(rendered[6].starts_with("End your reply with one JSON line and nothing after it: {\"verdict\": \"approve\", \"id\": \"abc\"}"));
-    assert_eq!(rendered[7], "unlock id: abc");
+    assert!(rendered[7].starts_with("End your reply with one JSON line and nothing after it: {\"verdict\": \"approve\", \"id\": \"abc\"}"));
+    assert_eq!(rendered[8], "unlock id: abc");
   }
 
   #[test]
@@ -403,7 +455,7 @@ mod tests {
       id: String::from("abc"),
     });
 
-    assert_eq!(render(&message)[3], "Check {a} in Search.");
+    assert_eq!(render(&message)[4], "Check {a} in Search.");
   }
 
   #[test]

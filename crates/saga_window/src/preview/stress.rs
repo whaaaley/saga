@@ -221,7 +221,7 @@ pub(super) fn long_saga(steps: usize) -> (String, String, String) {
     if review && step < active {
       let _ = writeln!(
         status,
-        "    round 1 / codex\n      answered 1. crates/export/src/writer.rs:{}: (1) A value holding a comma and a quote ends its field early, since the quote is written before it is doubled, so a reader takes the rest of the row as a column of its own. Double each quote before the field is wrapped, as RFC 4180 section 2.7 states, and cover it with a test.\n      answered 2. crates/export/tests/writer.rs:{}: (2) The test reads only the first row back, so a broken second row passes unseen.\n    round 2 / codex",
+        "    round 1 / codex\n      answered 1. crates/export/src/writer.rs:{}: A value holding a comma and a quote ends its field early, since the quote is written before it is doubled, so a reader takes the rest of the row as a column of its own. Double each quote before the field is wrapped, as RFC 4180 section 2.7 states, and cover it with a test. (rule: every value reads back)\n      answered 2. crates/export/tests/writer.rs:{}: The test reads only the first row back, so a broken second row passes unseen. (rule: every row is written)\n    round 2 / codex",
         step, step
       );
     }

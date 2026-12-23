@@ -6,8 +6,8 @@ use crate::components::section_heading;
 use crate::components::shine;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
-use crate::icons::{CHECKED_PATH, GATE_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
-use crate::list_rows::{Header, ListRow, Need, NeedState};
+use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, CHECKED_PATH, GATE_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
+use crate::list_rows::{Header, ListRow, Need, NeedState, Skips};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 pub type Pick = Rc<dyn Fn(usize, bool, &mut gpui::Window, &mut gpui::App)>;
+
+pub type Fold = Rc<dyn Fn((usize, usize), &mut gpui::Window, &mut gpui::App)>;
 
 pub type Glide = Rc<dyn Fn(Row, &mut gpui::Window, &mut gpui::App)>;
 
@@ -196,10 +198,10 @@ pub(crate) fn fix_mark(label: &StepLabel) -> Option<&'static str> {
 pub(crate) fn step_color(label: &StepLabel) -> u32 {
   match label {
     StepLabel::Done | StepLabel::Active => BLUE,
-    StepLabel::Locked | StepLabel::Stopped | StepLabel::Round => MUTED,
+    StepLabel::Locked | StepLabel::Stopped | StepLabel::Round | StepLabel::Skipped => MUTED,
     StepLabel::Open => TEXT,
     StepLabel::Answered => GREEN,
-    StepLabel::Escalated | StepLabel::Asked | StepLabel::Warned => AMBER,
+    StepLabel::Escalated | StepLabel::Asked | StepLabel::Warned | StepLabel::NoOpinion => AMBER,
     StepLabel::Failed => RED,
   }
 }
@@ -388,6 +390,27 @@ pub struct Drawn {
   pub selected: Option<usize>,
   pub columns: Columns,
   pub glide: Glide,
+  pub fold: Fold,
+}
+
+fn skipped_row(skips: &Skips, inset: f32, fold: &Fold) -> AnyElement {
+  let (key, fold) = ((skips.step, skips.round), fold.clone());
+  let words = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(MUTED)).child(format!("{} skipped", skips.count));
+  let path = if skips.open { ARROW_UP_PATH } else { ARROW_DOWN_PATH };
+  let arrow = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).text_color(rgb(MUTED));
+  let row = div().id(SharedString::from(format!("skipped-{}-{}", key.0, key.1))).debug_selector(move || format!("skipped-{}-{}", key.0, key.1));
+  row
+    .pl(px(inset))
+    .pr(px(EDGE))
+    .py_1()
+    .flex()
+    .items_center()
+    .gap_2()
+    .cursor_pointer()
+    .child(arrow)
+    .child(words)
+    .on_click(move |_, window, cx| fold(key, window, cx))
+    .into_any_element()
 }
 
 pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
@@ -407,6 +430,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
     }
     ListRow::Detail(step) => step_row(step, content_inset(row, chaptered, columns)),
     ListRow::Round(step, tokens) => round_label(step, *tokens, content_inset(row, chaptered, columns)),
+    ListRow::Skipped(skips) => skipped_row(skips, content_inset(row, chaptered, columns), &drawing.fold),
     ListRow::Buttons(number) => {
       let inline = div().pl(px(content_inset(row, chaptered, columns))).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
       match buttons.get(number) {
@@ -436,7 +460,7 @@ pub(crate) fn content_inset(row: &ListRow, chaptered: bool, columns: Columns) ->
   match row {
     ListRow::Milestone(..) | ListRow::Header(_) => EDGE,
     ListRow::Step(_) => EDGE + indent,
-    ListRow::Detail(_) | ListRow::Round(..) | ListRow::Buttons(_) | ListRow::Screens(..) => detail_indent(columns) + indent,
+    ListRow::Detail(_) | ListRow::Round(..) | ListRow::Skipped(_) | ListRow::Buttons(_) | ListRow::Screens(..) => detail_indent(columns) + indent,
   }
 }
 
@@ -579,6 +603,7 @@ mod tests {
           selected: None,
           columns: COLUMNS,
           glide: unglided(),
+          fold: Rc::new(|_: (usize, usize), _: &mut gpui::Window, _: &mut gpui::App| {}),
         };
         let pick: Pick = Rc::new(|_, _, _, _| {});
         *self.0.borrow_mut() = rows.len();
@@ -789,5 +814,26 @@ mod tests {
     assert!(!highlighted(&Label::Passed));
     assert!(!highlighted(&Label::Waiting));
     assert!(!highlighted(&Label::Locked));
+  }
+
+  #[gpui::test]
+  fn a_click_on_the_skipped_row_folds_its_round(cx: &mut gpui::TestAppContext) {
+    let folded: Rc<RefCell<Vec<(usize, usize)>>> = Rc::new(RefCell::new(Vec::new()));
+    let told = folded.clone();
+    let fold: Fold = Rc::new(move |round, _, _| told.borrow_mut().push(round));
+    struct Shown(Fold);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let skips = |round: usize, open: bool| Skips { step: 6, round, count: 2, open };
+        div().flex().flex_col().child(skipped_row(&skips(1, false), 40., &self.0)).child(skipped_row(&skips(2, true), 40., &self.0))
+      }
+    }
+    let (_, cx) = cx.add_window_view(move |_, _| Shown(fold));
+    cx.run_until_parked();
+
+    let row = cx.debug_bounds("skipped-6-2").unwrap();
+    cx.simulate_click(row.center(), gpui::Modifiers::default());
+
+    assert_eq!(*folded.borrow(), [(6, 2)]);
   }
 }

@@ -112,6 +112,8 @@ pub(crate) struct Active {
   pub(crate) stopped: Option<Stopped>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) findings: Vec<Finding>,
+  #[serde(default, skip_serializing_if = "Judged::is_empty")]
+  pub(crate) judged: Judged,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) issued: Vec<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -206,6 +208,8 @@ pub(crate) struct Attempt {
   pub(crate) runner: Option<Identity>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) ballots: Vec<Ballot>,
+  #[serde(default, skip_serializing_if = "Judged::is_empty")]
+  pub(crate) judged: Judged,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) counted: bool,
 }
@@ -214,9 +218,72 @@ pub(crate) struct Attempt {
 pub(crate) struct Ballot {
   pub(crate) hash: String,
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) answer: Option<String>,
+  pub(crate) answer: Option<Vote>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) runner: Option<Identity>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
+#[serde(rename_all = "lowercase", tag = "verdict")]
+pub(crate) enum Vote {
+  Approve,
+  Reject {
+    findings: Vec<Raised>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<Skipped>,
+  },
+  Escalate {
+    reason: String,
+  },
+  Failed {
+    why: String,
+  },
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Raised {
+  pub(crate) rule: String,
+  pub(crate) at: String,
+  pub(crate) lines: String,
+  pub(crate) problem: String,
+  pub(crate) level: Level,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Copy, Debug)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Level {
+  Certain,
+  Likely,
+  Doubtful,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
+pub(crate) struct Skipped {
+  pub(crate) finding: String,
+  pub(crate) reason: String,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug, Default)]
+pub(crate) struct Judged {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) failed: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) skipped: Vec<Skipped>,
+}
+
+impl Judged {
+  pub(crate) fn is_empty(&self) -> bool {
+    self.skipped.is_empty() && self.failed.is_none()
+  }
+
+  pub(crate) fn counted(&self) -> Option<String> {
+    match self.skipped.len() {
+      0 => None,
+      1 => Some(String::from("1 finding")),
+      many => Some(format!("{} findings", many)),
+    }
+  }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Copy)]
@@ -238,6 +305,8 @@ pub(crate) struct Receipt {
   pub(crate) cancelled: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) passed: Option<usize>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) skipped: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -259,6 +328,8 @@ pub(crate) struct Kept {
   pub(crate) inner: usize,
   pub(crate) round: usize,
   pub(crate) findings: Vec<Finding>,
+  #[serde(default, skip_serializing_if = "Judged::is_empty")]
+  pub(crate) judged: Judged,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) reviewers: Vec<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]

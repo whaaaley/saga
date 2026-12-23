@@ -157,7 +157,7 @@ fn band_input(saga: &Saga) -> BandInput<'_> {
 }
 
 fn listed(saga: &Saga, titled: &[(usize, Option<String>)]) -> Vec<ListRow> {
-  list_rows::saga_rows(&saga.status, titled)
+  list_rows::folded(list_rows::saga_rows(&saga.status, titled), &std::collections::HashSet::new())
 }
 
 fn drawn(rows: &[ListRow], columns: Columns) -> Drawn {
@@ -169,6 +169,7 @@ fn drawn(rows: &[ListRow], columns: Columns) -> Drawn {
     selected: None,
     columns,
     glide: Rc::new(|_: crate::tabs::Row, _: &mut gpui::Window, _: &mut gpui::App| {}),
+    fold: Rc::new(|_: (usize, usize), _: &mut gpui::Window, _: &mut gpui::App| {}),
   }
 }
 
@@ -188,6 +189,14 @@ fn rows_state(name: &'static str, status: &'static str, current: &'static str, a
     let mut drawing = drawn(&rows, columns::list_columns(cx, &saga.status.chapters));
     adjust(&mut drawing);
     column_of(&rows, &drawing)
+  })
+}
+
+fn skipped_state(name: &'static str, status: &'static str) -> State {
+  let saga = samples::saga(1, status, "");
+  state(name, COLUMN, None, move |_, cx| {
+    let rows = list_rows::folded(list_rows::saga_rows(&saga.status, &[]), &std::collections::HashSet::from([(6, 1)]));
+    column_of(&rows, &drawn(&rows, columns::list_columns(cx, &saga.status.chapters)))
   })
 }
 
@@ -576,6 +585,7 @@ fn step_rows() -> Vec<State> {
 fn step_details() -> Vec<State> {
   vec![
     rows_state("Rounds: answered, clean and open findings", samples::FINDINGS, "", |_| {}),
+    skipped_state("A round's skipped findings, opened", samples::FINDINGS),
     rows_state("Fixes: done, active, locked and stopped", samples::FIXES, "", |_| {}),
     rows_state("Inside a chapter", samples::RUNNING, samples::RUNNING_CURRENT, |_| {}),
   ]

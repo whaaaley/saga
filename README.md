@@ -27,6 +27,7 @@ saga changes who decides that a step is done:
 - **The agent sees one step.** It cannot reorder the work, skip ahead to an easier item, or start building before the tests exist.
 - **A check decides, not the agent.** A step passes only when a command succeeds, a file holds what it must, a reviewer approves, or you press Accept.
 - **Reviews loop until clean.** A reviewer's findings come back to the agent as its next work, and the next review starts once it has answered them.
+- **Findings come with evidence.** A reviewer quotes the lines it means and says how sure it is. saga checks that the lines are in the file, and asks a second reviewer about anything the first one only thought likely.
 - **saga moves itself.** It goes on through every check that passes, and wakes the agent only when there is something to fix.
 - **A question for you stops the run.** The agent waits rather than guessing, and the work goes on once you answer.
 

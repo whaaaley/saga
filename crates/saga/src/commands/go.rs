@@ -148,7 +148,7 @@ impl Gates for Real {
     run_check(guard, name, saga, state, manner)
   }
 
-  fn review(&self, guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<(String, Option<usize>)> {
+  fn review(&self, guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<review::Reviewed> {
     review::review(guard, name, saga, state)
   }
 

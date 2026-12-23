@@ -85,7 +85,7 @@ Every command exits 0 on success, 1 from `status` while a saga is running, pause
   - without it, it answers the agent's stop only when one saga is started, so one session never reruns what another session's agent has not fixed, and it skips every paused saga;
   - on a saga waiting for the user, `--saga` exits 2 with `<name> waits for the user: <kind>`, and a bare `go` prints its block;
   - on a complete saga it prints `<Name>: complete` and exits 0.
-- It prints `passed step <n>` or `passed fix <k>` as each gate passes, then the block `saga status` prints for where the saga stopped, with `since your last answer:` and one line per passed gate under its first line, `passed <n>. <goal>`, `passed fix <k>` or `reviewed <n>. <goal> (approved, <k> rounds)`, `(approved)` alone for a review approved on its first round, at most 10 then `and <k> more`, and, for a failed check, its last 40 lines under the `stop:` line. It exits 2 when a saga stopped for the agent, and 0 otherwise.
+- It prints `passed step <n>` or `passed fix <k>` as each gate passes, then the block `saga status` prints for where the saga stopped, with `since your last answer:` and one line per passed gate under its first line, `passed <n>. <goal>`, `passed fix <k>` or `reviewed <n>. <goal> (approved, <k> rounds)`, `(approved)` alone for a review approved on its first round and `(approved, <s> findings skipped, <k> rounds)`, `1 finding skipped` for one, when saga skipped any, the rounds left out on the first, at most 10 then `and <k> more`, and, for a failed check, its last 40 lines under the `stop:` line. It exits 2 when a saga stopped for the agent, and 0 otherwise.
 - `saga go --session <id>`, which the harness's Stop hook runs in the background, drives the same way but answers nothing: it never reruns a gate whose stop the agent has not answered with `saga go`, and never lifts a pause. While every saga it drives waits for the user, is paused or has a stop it has already reported, and at least one waits for the user, it waits too, printing `waiting for the user` on standard output each time it begins to sleep, its watch already in place, then sleeping on `.saga/state/` and the press stream with inotify, and drives again once an answer changes the state.
 - It exits 2, waking the agent, with:
   - the block of the first stop for the agent it has not reported, the user's reject among them, headed `the user rejected step <n>: <reason>`, or `the user rejected the <kind> question: <reason>` for a question that names no step;
@@ -151,7 +151,7 @@ The round cap is the saga config's `saga.round_cap`, a whole number of at least 
 ### Reviews
 
 - A run on an active agent review gate issues its one-time id, starts the reviewer the saga config names with the id in its brief on standard input, and waits for its printed answer, never printing the id.
-- An `approve` passes the step and the run goes on; a `reject` stops the run for the agent with the findings, or for the user with a `capped` question when it reaches the round cap; an `escalate` stops it for the user with an `escalated` question; a review cancelled because the saga file changed during it counts nothing, and the run decides again.
+- An `approve` passes the step and the run goes on, and so does a `reject` none of whose findings stand, as [Which findings stand](gates.md#which-findings-stand) states; a `reject` with any left stops the run for the agent with those, or for the user with a `capped` question when it reaches the round cap; an `escalate` stops it for the user with an `escalated` question; a review cancelled because the saga file changed during it counts nothing, and the run decides again.
 - A review with no answer within `REVIEW_TIMEOUT`, set in `crates/saga/src/main.rs`, is rejected with `review timed out` and its reviewer stopped.
 - A review outlives the run that started it: each reviewer runs in its own process group, writing its standard output to a file in saga's state folder rather than to a pipe, so a `saga go` that is killed, cut off by its harness or replaced by another driver leaves the reviewer running.
 - The run that started a review holds a lock on a lease file in saga's state folder for as long as it runs, and each reviewer holds its own lease, inherited by its whole process group, so whether either is alive is read from whether its lease is still locked, never from a pid, which another PID namespace does not share.
@@ -168,10 +168,11 @@ The round cap is the saga config's `saga.round_cap`, a whole number of at least 
 
 ### Findings
 
-- A reviewer's `reject` gives its findings, numbered from 1, each on one line, and a user's Reject gives its reason as one finding. Each stays open while the agent works on it.
+- A reviewer's `reject` gives its findings that stand, numbered from 1, each on one line, and a user's Reject gives its reason as one finding. Each stays open while the agent works on it.
 - `saga go` closes every open finding of the round as it starts the next review, or asks the user again, so the next answer says what is still wrong. With `on_dirty` fixes they stay open through the fixes and close as the review after the last one starts.
 - saga never claims a finding was fixed, since only the next review can say so: a closed finding reads `answered`.
 - An agent that will not fix a finding, because a settled decision or a later step already answers it, writes why into `.saga/decisions.md`. Every review brief carries what the working agent claims is settled, worded as its claims for the reviewer to check, never as rulings: each line of `.saga/decisions.md`, when that file exists, under `Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:`; a `.saga/decisions.md` that exists but cannot be read stops the run with `cannot read .saga/decisions.md: <reason>` before issuing any id, counting nothing, so no reviewer runs without the decisions it was promised.
+- saga keeps each skipped finding with its round, with why it was skipped, and never asks the agent to answer it. After the `finding:` lines `saga status` prints `skipped: <n> findings, kept in the agent log`, or `skipped: 1 finding, kept in the agent log`, when the open round has any, and then `second opinion failed: <why>` when it did. An approval that skipped any reads `(approved, <n> findings skipped)`, or `(approved, 1 finding skipped)`, in the lines after `since your last answer:`, the round count after it.
 - `saga status` prints one `finding: <k>. <text>` line per open finding after the check, and `saga status --steps` lists them under the active step after any fix lines, each indented six spaces, labeled `open` or `answered` padded to eight characters, then a space, `<k>. ` and the finding.
 - Findings are kept by round: the findings a rejected review gives belong to that review's round, so the first rejection's findings are round 1's while `saga status` already prints `round 2`. When the next review ends the round, or the step passes, that set stays with the step in the state, cleared only when the saga starts over or an edit removes the step.
 - Kept rounds are a record and never change, and only the live findings of the round under way decide anything.
@@ -180,7 +181,7 @@ The round cap is the saga config's `saga.round_cap`, a whole number of at least 
   ```text
     active  9. Review the tests (round 2)
       round 1
-        open     1. src/window.rs:3748 asserts only the command
+        open     1. src/window.rs:3748: asserts only the command (rule: A test covers what the step promises)
   ```
 
   and once a later review is clean and the step passes:
@@ -188,10 +189,12 @@ The round cap is the saga config's `saga.round_cap`, a whole number of at least 
   ```text
     passed  9. Review the tests (2 rounds)
       round 1
-        answered 1. src/window.rs:3748 asserts only the command
+        answered 1. src/window.rs:3748: asserts only the command (rule: A test covers what the step promises)
   ```
+- Under a round's findings `saga status --steps` prints each skipped one, `      skipped  <k>. <finding>: <reason>`, numbered from 1 on its own, then `      failed   second opinion: <why>` when it failed.
 - saga records each round's reviewers, their names and models in list order as the head lines name them, with the round when its review is issued, and `saga status --steps` prints them on the round's heading, `    round <k> / <name> (<model>), <name>`, or `    round <k> / user` for one the user rejected, a round the reviewers approved or one an escalation stopped keeping its heading even with no finding, so the window draws its `no findings` row under it; under each kept round, after its findings, it prints each fix that ran in answer to that round, `      done     <goal>` for a fix that passed and `      stopped  <goal>` for one the round left unfinished, a round whose review approved or reached its cap listing none, while the live round prints its fixes as `done`, `active` or `locked`.
 - The window shows the findings indented under their step, the active one and every passed one alike, each with its own state icon, an open circle for an open finding and a check for an answered one, each round's under a muted `round <k>` label in the same checklist, always shown, with that round's tokens beside the label and the row's right column holding only its gate, as `.saga/design/stacked-meta.png` draws, so a review with findings reads as issues being answered, and a passed step shows how it got through review.
+- A round's skipped findings fold into one muted row under its findings, `<n> skipped`, which a click opens to show each with its reason, muted, and closes again. A round whose only findings were skipped keeps its `no findings` row above it.
 - Each round label in the step list reads as `saga status --steps` heads the round, `round <k> / <reviewers>`, its findings under it, then the fixes that ran in answer to it, placed as `.saga/design/round-rows.png` draws and colored as `.saga/design/round-rows.md` lists: answered findings in the passed green, the fixes the agent ran in blue, a done fix with its check and the running fix with the active step's spinner, so the agent's work on the findings reads apart from what passed, and a fix not yet started muted; a round whose review gave no finding shows a row `no findings` under its label, with the passed check and in the passed green as an answered finding draws, as `.saga/design/no-findings-row.png` draws, worked out by the window from the round having no finding, never asked of the reviewer, its token count staying beside the label.
 
 ### `saga status`
@@ -201,7 +204,7 @@ The round cap is the saga config's `saga.round_cap`, a whole number of at least 
   - `running: check`, `running: build` or `running: review` while a gate runs, followed by ` (pauses after it)` once `saga stop` was given;
   - `stop: <what>` on a stop: `check failed: <reason>`, `build failed: <reason>`, `review rejected`, `rejected by the user`, `entry <id> needs <name>, which has not passed`, or for a question its kind and title, as `sign-off: <goal>`;
   - `id: <id>` on a stop for the user, then each line of the question's `detail` indented two spaces, then `rejected: <reason>` when the user rejected this question and it still stands;
-  - `goal:` and `check:` of the active step or fix, when there is one, and one `finding: <k>. <text>` line per open finding;
+  - `goal:` and `check:` of the active step or fix, when there is one, one `finding: <k>. <text>` line per open finding, and the `skipped: ` and `second opinion failed: ` lines [Findings](#findings) states;
   - the hint block.
 - It exits 0 once every saga it covers is complete, 1 while any is running, paused or stopped for the agent, 3 when what is left waits for the user, and 2 with no saga started.
 - `saga status --list` prints one line per started saga, sorted by name, `<name> <state> run <id>`, `<state>` one of the five states [Rules every command shares](#rules-every-command-shares) lists and `<id>` the number `start` gives each run, new at every start, and exits 0, printing nothing with no saga started. It leaves out a started saga whose file is gone or declares no `version` or another one, and one whose state cannot be read is left out too, so no one saga stops the listing of the rest.

@@ -56,6 +56,8 @@ pub(crate) enum StepLabel {
   Answered,
   Round,
   Stopped,
+  Skipped,
+  NoOpinion,
   Escalated,
   Failed,
   Asked,
@@ -470,6 +472,8 @@ pub(crate) fn parse_step_line(line: &str) -> Option<Step> {
     "open" => StepLabel::Open,
     "answered" => StepLabel::Answered,
     "stopped" => StepLabel::Stopped,
+    "skipped" => StepLabel::Skipped,
+    "failed" => StepLabel::NoOpinion,
     _ => return None,
   };
   Some(Step {

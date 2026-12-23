@@ -16,6 +16,21 @@ const USER: &str = r#"{ gate = "user_review" }"#;
 const REVIEWER: &str = r#"brief=$(cat)
 printf '%s\n' "$brief" > brief.txt
 id=$(printf '%s\n' "$brief" | tail -n 1 | sed -n 's/^unlock id: //p')
+case $brief in
+"Judge "*)
+  printf '%s\n' "$brief" > opinion-brief.txt
+  ls "$SAGA_REVIEW_DIR" > opinion-folder.txt
+  touch "$SAGA_REVIEW_DIR/kept"
+  echo run >> opinions.txt
+  sed "s/ID/$id/" opinion
+  exit
+  ;;
+"Your reply did not quote "*)
+  printf '%s\n' "$brief" > sent-back.txt
+  sed "s/ID/$id/" resent
+  exit
+  ;;
+esac
 echo run >> reviews.txt
 touch reviewing
 while [ -f slow ]; do sleep 0.05; done
@@ -52,6 +67,7 @@ impl Project {
     let root = std::env::temp_dir().join(format!("saga-stop-go-{}-{}", std::process::id(), number));
     let _ = fs::remove_dir_all(&root);
     let project = Project { root };
+    project.write("quoted.txt", "a quoted line\n");
     project.write("reviewer.sh", REVIEWER);
     project.write("builder.sh", "cat > build-brief.txt\necho run >> builds.txt\n");
     project.cap(5);
@@ -128,7 +144,10 @@ impl Project {
   }
 
   fn rejects(&self, findings: &[&str]) {
-    let findings: Vec<String> = findings.iter().map(|finding| format!("\"{}\"", finding)).collect();
+    let findings: Vec<String> = findings
+      .iter()
+      .map(|finding| format!(r#"{{"rule": "it works", "at": "quoted.txt:1", "lines": "a quoted line", "problem": "{}", "level": "certain"}}"#, finding))
+      .collect();
     self.answer(&format!(r#"{{"verdict": "reject", "id": "ID", "findings": [{}]}}"#, findings.join(", ")));
   }
 
@@ -437,7 +456,7 @@ mod the_round_cap {
     project.cap(1);
     project.write("chapters/prove.toml", &saga_of("Prove", &[("Prove it", r#"{ gate = "command_succeed", run = "echo run >> fixes.txt" }"#)]));
     project.begun("ship", &format!("{}on_dirty = \"prove\"\n", saga_of("Ship", &[("Review it", REVIEW)])));
-    project.rejects(&["src/a.rs:1: wrong"]);
+    project.rejects(&["wrong"]);
 
     let go = project.saga(&["go"]);
 
@@ -449,7 +468,7 @@ mod the_round_cap {
     project.saga(&["reject", "fix it properly"]);
     let status = project.status("ship");
     has(&status, "Ship: stopped at step 1 of 1, fix 1 of 1");
-    has(&status, "finding: 1. src/a.rs:1: wrong\nfinding: 2. fix it properly\n");
+    has(&status, "finding: 1. quoted.txt:1: wrong (rule: it works)\nfinding: 2. fix it properly\n");
   }
 }
 
@@ -459,13 +478,13 @@ mod reviews {
   #[test]
   fn a_rejection_stops_for_the_agent_with_its_findings() {
     let project = shipping(&[("Review it", REVIEW), ("After", PASS)]);
-    project.rejects(&["src/a.rs:1: wrong", "src/b.rs:2: worse"]);
+    project.rejects(&["wrong", "worse"]);
 
     let go = project.saga(&["go"]);
 
     assert_eq!(go.code, 2, "{}", go.text);
     has(&go.text, "Ship: stopped at step 1 of 2, round 2, for the agent\nstop: review rejected\ngoal: Review it\n");
-    has(&go.text, "finding: 1. src/a.rs:1: wrong\nfinding: 2. src/b.rs:2: worse\n");
+    has(&go.text, "finding: 1. quoted.txt:1: wrong (rule: it works)\nfinding: 2. quoted.txt:1: worse (rule: it works)\n");
     has(&go.text, "hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix\n");
     assert!(go.text.ends_with("next: fix each finding, then run saga go\n"), "{}", go.text);
   }
@@ -473,7 +492,7 @@ mod reviews {
   #[test]
   fn going_closes_the_findings_and_starts_the_next_review() {
     let project = shipping(&[("Review it", REVIEW)]);
-    project.rejects(&["src/a.rs:1: wrong"]);
+    project.rejects(&["wrong"]);
     project.saga(&["go"]);
     project.remove("answer");
 
@@ -484,13 +503,13 @@ mod reviews {
     has(&go.text, "reviewed 1. Review it (approved, 2 rounds)");
     assert_eq!(project.lines("reviews.txt"), 2);
     has(&steps, "  passed  1. Review it (2 rounds)\n");
-    has(&steps, "      answered 1. src/a.rs:1: wrong\n");
+    has(&steps, "      answered 1. quoted.txt:1: wrong (rule: it works)\n");
   }
 
   #[test]
   fn an_open_finding_reads_open_in_the_step_list() {
     let project = shipping(&[("Review it", REVIEW)]);
-    project.rejects(&["src/a.rs:1: wrong"]);
+    project.rejects(&["wrong"]);
     project.saga(&["go"]);
 
     let steps = project.saga(&["status", "--steps", "--saga", "ship"]);
@@ -498,7 +517,7 @@ mod reviews {
     assert_eq!(steps.code, 1, "{}", steps.text);
     has(&steps.text, "  active  1. Review it (round 2)\n");
     has(&steps.text, "    stop     review rejected\n");
-    has(&steps.text, "      open     1. src/a.rs:1: wrong\n");
+    has(&steps.text, "      open     1. quoted.txt:1: wrong (rule: it works)\n");
   }
 
   #[test]
@@ -512,11 +531,11 @@ mod reviews {
       ),
     );
     project.begun("ship", &format!("{}on_dirty = \"prove\"\n", saga_of("Ship", &[("Review it", REVIEW)])));
-    project.rejects(&["src/a.rs:1: wrong"]);
+    project.rejects(&["wrong"]);
 
     let rejected = project.saga(&["go"]);
     has(&rejected.text, "Ship: stopped at step 1 of 1, fix 1 of 2, round 2, for the agent\nstop: review rejected\ngoal: Reproduce it\n");
-    has(&rejected.text, "finding: 1. src/a.rs:1: wrong\n");
+    has(&rejected.text, "finding: 1. quoted.txt:1: wrong (rule: it works)\n");
     has(&rejected.text, "hint: going runs this fix's check; the review runs again once every fix passes\n");
 
     project.write("proof", "");
@@ -525,7 +544,7 @@ mod reviews {
     has(&second.text, "passed fix 1\n");
     has(&second.text, "fix 2 of 2, round 2, for the agent\n");
     has(&second.text, "goal: Fix it\n");
-    has(&second.text, "finding: 1. src/a.rs:1: wrong\n");
+    has(&second.text, "finding: 1. quoted.txt:1: wrong (rule: it works)\n");
     assert_eq!(project.lines("reviews.txt"), 1);
 
     project.write("fixed", "");
@@ -541,7 +560,7 @@ mod reviews {
     let project = Project::new();
     project.write("chapters/repair.toml", &saga_of("Repair", &[("Repair it", r#"{ gate = "agent_build", run = "exit 0" }"#)]));
     project.begun("ship", &format!("{}on_dirty = \"repair\"\n", saga_of("Ship", &[("Review it", REVIEW)])));
-    project.rejects(&["src/a.rs:1: wrong"]);
+    project.rejects(&["wrong"]);
 
     let rejected = project.saga(&["go"]);
     let builds_before = project.lines("builds.txt");
@@ -552,7 +571,7 @@ mod reviews {
     assert_eq!(builds_before, 0);
     assert_eq!(go.code, 0, "{}", go.text);
     assert_eq!(project.lines("builds.txt"), 1);
-    has(&fs::read_to_string(project.root.join("build-brief.txt")).unwrap(), "Findings to fix:\n1. src/a.rs:1: wrong");
+    has(&fs::read_to_string(project.root.join("build-brief.txt")).unwrap(), "Findings to fix:\n1. quoted.txt:1: wrong (rule: it works)");
   }
 
   #[test]
@@ -873,15 +892,17 @@ mod late_answers {
     let (project, running) = reviewing(r#"["sh reviewer.sh", "sh reviewer.sh"]"#);
     assert!(eventually(|| project.lines("reviews.txt") == 2), "one reviewer never started");
     rewrite(&project, |state| {
+      let vote = "verdict = \"reject\"\nfindings = [{ rule = \"it works\", at = \"quoted.txt:1\", lines = \"a quoted line\", problem = \"the first vote\", level = \"certain\" }]";
+      let vote = toml::Value::Table(toml::from_str(vote).unwrap());
       let ballots = state["running"]["ballots"].as_array_mut().unwrap();
-      ballots[0].as_table_mut().unwrap().insert(String::from("answer"), toml::Value::from("reject\nthe first vote"));
+      ballots[0].as_table_mut().unwrap().insert(String::from("answer"), vote);
     });
     project.remove("slow");
 
     let run = finished(running);
 
     has(&run.text, "for the agent");
-    has(&run.text, "[1] the first vote");
+    has(&run.text, "[1] quoted.txt:1: the first vote");
   }
 }
 
@@ -1385,5 +1406,283 @@ mod order {
     assert_eq!(run.code, 2, "{}", run.text);
     has(&run.text, "entry b has passed: put the new steps in an entry of their own after the last one that passed");
     assert_eq!(fs::read_to_string(project.root.join(".saga/state/order.toml")).unwrap(), state);
+  }
+}
+
+mod evidence {
+  use super::*;
+
+  const FOUND: &str = "a quoted line";
+  const MISSING: &str = "a line that was never there";
+
+  fn finding(problem: &str, lines: &str, level: &str) -> String {
+    format!(r#"{{"rule": "it works", "at": "quoted.txt:1", "lines": "{}", "problem": "{}", "level": "{}"}}"#, lines, problem, level)
+  }
+
+  fn rejection(findings: &[String]) -> String {
+    format!("{{\"verdict\": \"reject\", \"id\": \"ID\", \"findings\": [{}]}}\n", findings.join(", "))
+  }
+
+  fn reviewed(findings: &[String]) -> Project {
+    let project = shipping(&[("Review it", REVIEW), ("After", NEEDS_OK)]);
+    project.write("answer", &rejection(findings));
+    project
+  }
+
+  fn judged(project: &Project, judged: &str) {
+    project.write("opinion", &format!("{{\"id\": \"ID\", \"judged\": [{}]}}\n", judged));
+  }
+
+  fn read(project: &Project, path: &str) -> String {
+    fs::read_to_string(project.root.join(path)).unwrap_or_default()
+  }
+
+  fn go(project: &Project) -> String {
+    project.saga(&["go", "--saga", "ship"]).text
+  }
+
+  fn steps(project: &Project) -> String {
+    project.saga(&["status", "--saga", "ship", "--steps"]).text
+  }
+
+  fn log(project: &Project) -> String {
+    project.saga(&["status", "--saga", "ship", "--agent-output", "--step", "1"]).text
+  }
+
+  #[test]
+  fn a_quote_not_in_the_file_goes_back_and_the_second_answer_replaces_the_first() {
+    let project = reviewed(&[finding("one", MISSING, "certain"), finding("two", FOUND, "certain")]);
+    project.write("resent", &rejection(&[finding("three", FOUND, "certain")]));
+
+    let run = go(&project);
+
+    has(&run, "finding: 1. quoted.txt:1: three (rule: it works)\n\nhint: ");
+    let sent = read(&project, "sent-back.txt");
+    has(&sent, "\nnot found: quoted.txt:1: one (rule: it works)\nEnd your reply with one JSON line");
+    assert!(!sent.contains("two"), "{}", sent);
+    has(&log(&project), " sent back\n");
+  }
+
+  #[test]
+  fn a_quote_still_not_in_the_file_is_skipped_and_the_step_passes_saying_so() {
+    let project = reviewed(&[finding("one", MISSING, "certain")]);
+    project.write("resent", &rejection(&[finding("one", MISSING, "certain")]));
+
+    let run = go(&project);
+
+    has(&run, "  reviewed 1. Review it (approved, 1 finding skipped)\n");
+    has(&steps(&project), "    round 1 / reviewer.sh\n      skipped  1. quoted.txt:1: one (rule: it works): the quoted lines are not in quoted.txt\n");
+    has(&log(&project), "\nsaga: skipped: quoted.txt:1: one (rule: it works): the quoted lines are not in quoted.txt\n");
+  }
+
+  #[test]
+  fn a_reviewer_sent_back_that_gives_no_answer_leaves_its_first_one() {
+    let project = reviewed(&[finding("one", MISSING, "certain"), finding("two", FOUND, "certain")]);
+    project.write("resent", "thinking\n");
+    project.write("reviewer.sh", &REVIEWER.replace("echo run >> reviews.txt", "echo run >> reviews.txt\nif [ -f sent-back.txt ]; then echo thinking; exit; fi"));
+
+    let run = go(&project);
+
+    has(&run, "finding: 1. quoted.txt:1: two (rule: it works)\nskipped: 1 finding, kept in the agent log\n");
+    assert_eq!(project.lines("reviews.txt"), 2);
+  }
+
+  #[test]
+  fn lines_are_found_whatever_their_spacing_and_a_place_may_name_a_range_or_a_whole_path() {
+    let project = shipping(&[("Review it", REVIEW), ("After", NEEDS_OK)]);
+    project.write("quoted.txt", "fn a() {\n    let one = 1;\n\n    let two = 2;\n}\n");
+    let at = |place: &str, lines: &str, problem: &str| finding(problem, lines, "certain").replace("quoted.txt:1", place);
+    let whole = project.root.join("quoted.txt").display().to_string();
+    let found = [at("quoted.txt:90", r"let one = 1;\nlet two = 2;", "one"), at("quoted.txt:2-4", r"\t let two = 2; \n}", "two"), at(&whole, "}", "three")];
+    let missing = [
+      at("quoted.txt:2", r"let two = 2;\nlet one = 1;", "four"),
+      at("quoted.txt:2", r"fn a() {\nlet two = 2;", "five"),
+      at("quoted.txt:2", "let one", "six"),
+    ];
+    let all = rejection(&[&found[..], &missing[..]].concat());
+    project.write("answer", &all);
+    project.write("resent", &all);
+
+    let run = go(&project);
+
+    has(
+      &run,
+      &format!(
+        "finding: 1. quoted.txt:90: one (rule: it works)\nfinding: 2. quoted.txt:2-4: two (rule: it works)\nfinding: 3. {}: three (rule: it works)\nskipped: 3 findings, ",
+        whole
+      ),
+    );
+    for problem in ["four", "five", "six"] {
+      has(&steps(&project), &format!(": {} (rule: it works): the quoted lines are not in quoted.txt\n", problem));
+    }
+  }
+
+  #[test]
+  fn a_finding_that_is_not_five_filled_parts_is_no_answer() {
+    let whole = finding("one", FOUND, "certain");
+    let refused = [
+      String::from(r#""quoted.txt:1: one""#),
+      whole.replace(r#", "level": "certain""#, ""),
+      whole.replace(r#""level""#, r#""note": "x", "level""#),
+      whole.replace("certain", "sure"),
+      whole.replace("it works", " "),
+      whole.replace(FOUND, r"\n"),
+    ];
+    for finding in refused {
+      let project = reviewed(std::slice::from_ref(&finding));
+
+      let run = go(&project);
+
+      assert!(run.contains("stop: escalated: the reviewer gave no answer\n"), "{} gave {}", finding, run);
+      assert_eq!(project.lines("reviews.txt"), 2, "{}", finding);
+    }
+  }
+
+  #[test]
+  fn a_review_taken_over_skips_only_the_doubtful_and_asks_no_one_again() {
+    let project = reviewed(&[finding("one", MISSING, "certain"), finding("two", FOUND, "likely"), finding("three", FOUND, "doubtful")]);
+    project.write("slow", "");
+    let mut running = project.spawn(&["go", "--saga", "ship"]);
+    assert!(eventually(|| project.root.join("reviewing").exists()), "no reviewer started");
+    running.child.kill().unwrap();
+    running.child.wait().unwrap();
+    project.remove("slow");
+    let rejected = || project.saga(&["go", "--saga", "ship"]).text.contains("skipped: 1 finding");
+    project.write("reviewer.sh", "cat > /dev/null\necho thinking\n");
+
+    assert!(eventually(|| project.status("ship").contains("finding: ") || rejected()), "{}", project.status("ship"));
+
+    has(
+      &project.status("ship"),
+      "finding: 1. quoted.txt:1: one (rule: it works)\nfinding: 2. quoted.txt:1: two (rule: it works)\nskipped: 1 finding, kept in the agent log\n",
+    );
+    assert_eq!((project.lines("sent-back.txt"), project.lines("opinions.txt")), (0, 0));
+  }
+
+  #[test]
+  fn a_doubtful_finding_is_skipped_without_another_run() {
+    let project = reviewed(&[finding("one", MISSING, "doubtful"), finding("two", MISSING, "doubtful")]);
+
+    let run = go(&project);
+
+    has(&run, "  reviewed 1. Review it (approved, 2 findings skipped)\n");
+    has(&steps(&project), "      skipped  2. quoted.txt:1: two (rule: it works): doubtful\n");
+    assert_eq!((project.lines("reviews.txt"), project.lines("opinions.txt")), (1, 0));
+  }
+
+  #[test]
+  fn a_likely_finding_the_second_reviewer_finds_wrong_is_skipped_and_the_rest_stand() {
+    let project = reviewed(&[finding("one", FOUND, "likely"), finding("two", FOUND, "certain"), finding("three", FOUND, "likely"), finding("four", FOUND, "likely")]);
+    judged(&project, r#"{"finding": 1, "stands": false, "reason": "line 4 checks it"}, {"finding": 2, "stands": true}"#);
+
+    let run = go(&project);
+
+    let open = "finding: 1. quoted.txt:1: two (rule: it works)\nfinding: 2. quoted.txt:1: three (rule: it works)\nfinding: 3. quoted.txt:1: four (rule: it works)\nskipped: 1 finding, kept in the agent log\n\nhint: ";
+    has(&run, open);
+    has(&project.status("ship"), open);
+    has(
+      &steps(&project),
+      "      open     3. quoted.txt:1: four (rule: it works)\n      skipped  1. quoted.txt:1: one (rule: it works): the second reviewer: line 4 checks it\n",
+    );
+    let log = log(&project);
+    has(&log, "\nsecond-opinion step 1: Review it\nrun: started ");
+    has(&log, " second-opinion round 1\n");
+    has(&log, "\nsaga: skipped: quoted.txt:1: one (rule: it works): the second reviewer: line 4 checks it\nrun: ended ");
+    has(&log, " 2 of 3 stand\n");
+  }
+
+  #[test]
+  fn the_second_reviewer_reads_the_claims_without_their_level_in_a_fresh_folder() {
+    let project = reviewed(&[finding("one", FOUND, "certain"), finding("two", FOUND, "likely")]);
+    judged(&project, r#"{"finding": 1, "stands": true}"#);
+
+    go(&project);
+    let brief = read(&project, "opinion-brief.txt");
+    go(&project);
+
+    let root = fs::canonicalize(&project.root).unwrap();
+    let opening = format!(
+      "Judge 1 claim about step 1 of the saga Ship in {}: Review it\nEach claim may be wrong. Read the file it names and whatever else it rests on, test it there, and change nothing.\nclaim 1\nrule: it works\nat: quoted.txt:1\nlines:\n  a quoted line\nproblem: two\nEnd your reply with one JSON line",
+      root.display()
+    );
+    assert!(brief.starts_with(&opening), "{}", brief);
+    assert!(!brief.contains("likely") && !brief.contains("reviewer"), "{}", brief);
+    assert_eq!(project.lines("opinions.txt"), 2);
+    assert_eq!(read(&project, "opinion-folder.txt"), "");
+  }
+
+  #[test]
+  fn a_second_opinion_that_gives_no_answer_skips_nothing_and_says_so() {
+    let project = reviewed(&[finding("one", FOUND, "likely")]);
+    project.write("opinion", "thinking\n");
+
+    let run = go(&project);
+
+    has(&run, "finding: 1. quoted.txt:1: one (rule: it works)\nsecond opinion failed: it gave no answer\n");
+    has(&steps(&project), "      open     1. quoted.txt:1: one (rule: it works)\n      failed   second opinion: it gave no answer\n");
+    has(&log(&project), "\nsaga: second opinion failed: it gave no answer\nrun: ended ");
+    assert_eq!(project.lines("opinions.txt"), 1);
+  }
+
+  #[test]
+  fn a_second_opinion_on_a_finding_no_one_asked_about_judges_nothing() {
+    let wrong = r#"{"finding": 1, "stands": false, "reason": "no"}"#;
+    for extra in [r#"{"finding": 2, "stands": true}"#, wrong, r#"{"finding": 0, "stands": true}"#] {
+      let project = reviewed(&[finding("one", FOUND, "likely")]);
+      judged(&project, &format!("{}, {}", wrong, extra));
+
+      let run = go(&project);
+
+      has(&run, "finding: 1. quoted.txt:1: one (rule: it works)\nsecond opinion failed: it gave no answer\n");
+    }
+  }
+
+  #[test]
+  fn a_second_opinion_that_cannot_start_skips_nothing_and_says_so() {
+    let project = reviewed(&[finding("one", FOUND, "likely")]);
+    project.write("reviewer.sh", &REVIEWER.replace("echo run >> reviews.txt", "echo run >> reviews.txt\ntouch \"$SAGA_REVIEW_DIR/second\""));
+
+    let run = go(&project);
+
+    has(&run, "finding: 1. quoted.txt:1: one (rule: it works)\nsecond opinion failed: could not start\n");
+    assert_eq!(project.lines("opinions.txt"), 0);
+  }
+
+  #[test]
+  fn one_second_opinion_covers_every_reviewer_of_a_list() {
+    let project = reviewed(&[finding("one", FOUND, "likely")]);
+    project.write(".saga/config.toml", "[saga]\nhooks.review = [\"sh reviewer.sh\", \"sh reviewer.sh --model m\"]\n");
+    judged(&project, r#"{"finding": 2, "stands": false, "reason": "no"}"#);
+
+    let run = go(&project);
+
+    has(&run, "finding: 1. [1] quoted.txt:1: one (rule: it works)\nskipped: 1 finding, kept in the agent log\n");
+    has(&steps(&project), "      skipped  1. [2] quoted.txt:1: one (rule: it works): the second reviewer: no\n");
+    assert_eq!(project.lines("opinions.txt"), 1);
+  }
+
+  #[test]
+  fn an_escalation_asks_for_no_second_opinion() {
+    let project = reviewed(&[finding("one", FOUND, "likely")]);
+    project.write("escalate.sh", "id=$(sed -n 's/^unlock id: //p')\nprintf '{\"verdict\": \"escalate\", \"id\": \"%s\", \"reason\": \"ask\"}\\n' \"$id\"\n");
+    project.write(".saga/config.toml", "[saga]\nhooks.review = [\"sh reviewer.sh\", \"sh escalate.sh\"]\n");
+
+    let run = go(&project);
+
+    has(&run, "stop: escalated: [2] ask\n");
+    assert_eq!(project.lines("opinions.txt"), 0);
+  }
+
+  #[test]
+  fn a_passed_step_keeps_what_each_round_skipped() {
+    let project = reviewed(&[finding("one", FOUND, "certain"), finding("two", FOUND, "doubtful")]);
+    go(&project);
+    project.write("answer", &rejection(&[finding("three", FOUND, "doubtful")]));
+
+    let run = go(&project);
+
+    has(&run, "  reviewed 1. Review it (approved, 1 finding skipped, 2 rounds)\n");
+    let kept = "    round 1 / reviewer.sh\n      answered 1. quoted.txt:1: one (rule: it works)\n      skipped  1. quoted.txt:1: two (rule: it works): doubtful\n    round 2 / reviewer.sh\n      skipped  1. quoted.txt:1: three (rule: it works): doubtful\n";
+    has(&steps(&project), kept);
   }
 }

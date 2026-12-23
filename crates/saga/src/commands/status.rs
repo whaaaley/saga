@@ -4,7 +4,7 @@ use crate::gates::router;
 use crate::output::print::{self, Seen, Shown};
 use crate::output::texts::NO_SAGA;
 use crate::progression::machine::{self, Decision, Stop};
-use crate::progression::types::{Finding, State};
+use crate::progression::types::{Finding, Judged, State};
 use crate::state::agents::Count;
 use crate::state::{agents, history, owners, signed, store};
 use crate::{Outcome, USAGE};
@@ -290,14 +290,25 @@ pub(crate) fn print_listing(saga: &Saga, state: &State, stop: &[String]) {
       }
       for round in state.kept.iter().filter(|round| machine::index_of(saga, &round.id, round.inner) == Some(index)) {
         print_round(round.round, &round.reviewers, &round.findings);
+        print_skipped(&round.judged);
         for fix in &round.fixes {
           println!("      {:<8} {}", if fix.done { "done" } else { "stopped" }, fix.goal);
         }
       }
-      if label == "active" && !state.findings().is_empty() {
-        print_round(state.rejected(), &state.active.as_ref().map(|active| active.round_reviewers.clone()).unwrap_or_default(), state.findings());
+      if let Some(active) = state.active.as_ref().filter(|active| label == "active" && !active.findings.is_empty()) {
+        print_round(active.rejected, &active.round_reviewers, &active.findings);
+        print_skipped(&active.judged);
       }
     }
+  }
+}
+
+fn print_skipped(judged: &Judged) {
+  for (number, skipped) in judged.skipped.iter().enumerate() {
+    println!("      skipped  {}. {}: {}", number + 1, skipped.finding, skipped.reason);
+  }
+  if let Some(why) = &judged.failed {
+    println!("      failed   second opinion: {}", why);
   }
 }
 

@@ -1095,7 +1095,7 @@ saga would then know a harness, which "Agnostic of any harness" rules out; the p
 title = "A reviewer's verdict, not a self-review"
 paths = ["crates/saga/src/gates/review.rs", "crates/saga/src/gates/keys.rs", "crates/saga/tests/cli.rs"]
 claims = [
-  { op = "contains", value = "gates::attempt::present(guard, id, combine(&answers))" },
+  { op = "contains", value = "gates::attempt::present(guard, id, answer)" },
   { op = "contains", value = "pub(crate) fn unlock_key(" },
   { op = "contains", value = "fn the_configured_reviewer_gets_a_brief_ending_with_the_unlock_id(" },
 ]

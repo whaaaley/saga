@@ -63,7 +63,7 @@ chapter 1 / design blue: Settle the export's contract
   passed  2. Write the export command into README.md as the contract
   passed  3. Review README.md with the reviewer agent (2 rounds)
     round 1
-      answered 1. README.md:214: (1) The contract never says which column order the file uses.
+      answered 1. README.md:214: The contract never says which column order the file uses. (rule: the contract names every choice)
     round 2
 chapter 2 / feature green: Write the rows
     began 1797741740736
@@ -71,11 +71,13 @@ chapter 2 / feature green: Write the rows
   passed  5. Make every test compile
   active  6. Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean (round 3)
     round 1
-      answered 1. tests/export.rs:41: (1) The test passes when the header row is missing.
-      answered 2. tests/export.rs:58: (2) The fixture could use a builder.
+      answered 1. tests/export.rs:41: The test passes when the header row is missing. (rule: the header row is written)
+      answered 2. tests/export.rs:58: The fixture could use a builder. (rule: tests share one fixture)
+      skipped  1. tests/export.rs:12: The name is long. (rule: names are short): doubtful
+      skipped  2. tests/export.rs:30: The case asserts nothing. (rule: every row is written): the second reviewer: line 61 compares the file
     round 2
-      open     1. tests/export.rs:77: (1) No test covers a value holding a comma and a quote.
-      open     2. tests/export.rs:96: (2) The empty table case asserts nothing.
+      open     1. tests/export.rs:77: No test covers a value holding a comma and a quote. (rule: every value reads back)
+      open     2. tests/export.rs:96: The empty table case asserts nothing. (rule: every row is written)
   locked  7. Implement the export until every test passes
 milestone 2: Export from the window
 chapter 3 / feature green: Add the export button
@@ -90,8 +92,8 @@ CSV export: stopped at step 6 of 10, for the agent, round 3
 stop: review rejected
 goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
-finding: 1. tests/export.rs:77: (1) No test covers a value holding a comma and a quote.
-finding: 2. tests/export.rs:96: (2) The empty table case asserts nothing.
+finding: 1. tests/export.rs:77: No test covers a value holding a comma and a quote. (rule: every value reads back)
+finding: 2. tests/export.rs:96: The empty table case asserts nothing. (rule: every row is written)
 next: fix each finding, then run saga go
 ";
 
@@ -100,14 +102,14 @@ CSV export: stopped at step 6 of 10, for the agent, round 3
 stop: review rejected
 goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
-finding: 1. src/export.rs:41: (1) A value holding a comma, a quote and a line break at once is quoted only for the comma, so the quote inside it ends the field early and every later column of that row moves one place to the right when a spreadsheet opens the file.
-finding: 2. src/export.rs:58: (2) The header row is written before the filter runs, so a table with no matching row still exports a header alone, while the contract says an empty result writes no file.
-finding: 3. tests/export.rs:77: (3) No test covers a value holding a comma and a quote.
-finding: 4. tests/export.rs:96: (4) The empty table case asserts nothing: it calls the export and drops the result, so it passes whether the file is empty, missing or holds the rows of the case before it.
-finding: 5. src/export/writers/spreadsheet/quoting/line_breaks_inside_quoted_values.rs:1204: (5) The path above is long on purpose, and so is /home/you/projects/csv-export/target/release/build/export-5f2c9d1e7a3b4860/out/generated_quoting_table.rs, which has no space to wrap at.
-finding: 6. src/cli.rs:112: (6) --output accepts a folder and then fails with a bare operating system error instead of naming the argument.
-finding: 7. src/cli.rs:130: (7) The exit status is 0 when the disk fills part way through, so a script cannot tell a cut-off export from a whole one.
-finding: 8. docs/export.md:18: (8) The example shows a semicolon between values, but the export writes commas.
+finding: 1. src/export.rs:41: A value holding a comma, a quote and a line break at once is quoted only for the comma, so the quote inside it ends the field early and every later column of that row moves one place to the right when a spreadsheet opens the file. (rule: every value reads back)
+finding: 2. src/export.rs:58: The header row is written before the filter runs, so a table with no matching row still exports a header alone, while the contract says an empty result writes no file. (rule: an empty result writes no file)
+finding: 3. tests/export.rs:77: No test covers a value holding a comma and a quote. (rule: every value reads back)
+finding: 4. tests/export.rs:96: The empty table case asserts nothing: it calls the export and drops the result, so it passes whether the file is empty, missing or holds the rows of the case before it. (rule: every row is written)
+finding: 5. src/export/writers/spreadsheet/quoting/line_breaks_inside_quoted_values.rs:1204: The path above is long on purpose, and so is /home/you/projects/csv-export/target/release/build/export-5f2c9d1e7a3b4860/out/generated_quoting_table.rs, which has no space to wrap at. (rule: the export reads back as written)
+finding: 6. src/cli.rs:112: --output accepts a folder and then fails with a bare operating system error instead of naming the argument. (rule: the export reads back as written)
+finding: 7. src/cli.rs:130: The exit status is 0 when the disk fills part way through, so a script cannot tell a cut-off export from a whole one. (rule: the export reads back as written)
+finding: 8. docs/export.md:18: The example shows a semicolon between values, but the export writes commas. (rule: the export reads back as written)
 next: fix each finding, then run saga go
 ";
 
@@ -227,11 +229,14 @@ pub(super) const FINDINGS: &str = "\
 S
   active  6. Review the tests with the reviewer agent (round 4)
     round 1
-      answered 1. tests/export.rs:41: (1) The test passes when the header row is missing.
-      answered 2. tests/export.rs:58: (2) The fixture could use a builder.
+      answered 1. tests/export.rs:41: The test passes when the header row is missing. (rule: the header row is written)
+      answered 2. tests/export.rs:58: The fixture could use a builder. (rule: tests share one fixture)
+      skipped  1. tests/export.rs:12: The name is long. (rule: names are short): doubtful
+      skipped  2. tests/export.rs:30: The case asserts nothing. (rule: every row is written): the second reviewer: line 61 compares the file
     round 2
     round 3
-      open     1. tests/export.rs:77: (1) No test covers a value holding a comma and a quote.
+      open     1. tests/export.rs:77: No test covers a value holding a comma and a quote. (rule: every value reads back)
+      failed   second opinion: it gave no answer
 ";
 
 pub(super) const NEEDS_OPEN: &str = "\
@@ -271,16 +276,21 @@ tool: cargo test --test export -- --nocapture
 tool+ cargo test --test export empty_table -- --nocapture --test-threads=1
 tool exit 101
 {\"tokens\":{\"new\":48210,\"cached\":912400}}
-{\"verdict\":\"reject\",\"id\":\"<id>\",\"findings\":[\"tests/export.rs:41: The test passes when the header row is missing.\",\"The empty table case asserts nothing.\"]}
+{\"verdict\":\"reject\",\"id\":\"<id>\",\"findings\":[{\"rule\":\"every row is written\",\"at\":\"tests/export.rs:41\",\"lines\":\"export(&rows);\",\"problem\":\"The test passes when the header row is missing.\",\"level\":\"certain\"},{\"rule\":\"every row is written\",\"at\":\"tests/export.rs:58\",\"lines\":\"export(&rows);\",\"problem\":\"The empty table case asserts nothing.\",\"level\":\"likely\"}]}
 run: ended 1797738184289 rejected
 run: started 1797738023289 reviewer 2 agy round 1
 The tests read well and each one names what it checks.
 {\"verdict\":\"approve\",\"id\":\"<id>\"}
 run: ended 1797738111289 approved
+run: started 1797738184300 second-opinion round 1 model gpt-6.2-sol
+The case builds the empty table and compares the whole file.
+{\"id\":\"<id>\",\"judged\":[{\"finding\":1,\"stands\":false,\"reason\":\"line 61 compares the file\"}]}
+saga: skipped: tests/export.rs:58: The empty table case asserts nothing. (rule: every row is written): the second reviewer: line 61 compares the file
+run: ended 1797738241289 0 of 1 stand
 run: started 1797741740736 reviewer 1 codex round 2 model gpt-6.2-sol
 The header row is covered now. One case from the contract is still missing.
 {\"tokens\":{\"new\":31650,\"cached\":2210048}}
-{\"verdict\":\"reject\",\"id\":\"<id>\",\"findings\":[\"tests/export.rs:77: No test covers a value holding a comma and a quote.\"]}
+{\"verdict\":\"reject\",\"id\":\"<id>\",\"findings\":[{\"rule\":\"every row is written\",\"at\":\"tests/export.rs:77\",\"lines\":\"export(&rows);\",\"problem\":\"No test covers a value holding a comma and a quote.\",\"level\":\"certain\"}]}
 run: ended 1797741923736 rejected
 ";
 
