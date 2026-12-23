@@ -201,12 +201,12 @@ mod tests {
   }
 
   #[test]
-  fn a_question_closed_with_esc_opens_no_dialog_once_the_edit_that_replaced_it_is_put_back() {
+  fn a_question_closed_with_esc_opens_no_dialog_once_the_end_that_replaced_it_is_kept() {
     let mut met = met(&[]);
 
-    let opened = [open(&mut met, &[asked("a", "sign-off")]), open(&mut met, &[asked("a", "edit")]), open(&mut met, &[asked("a", "sign-off")])];
+    let opened = [open(&mut met, &[asked("a", "sign-off")]), open(&mut met, &[asked("a", "end")]), open(&mut met, &[asked("a", "sign-off")])];
 
-    assert_eq!(opened, [Some(String::from("sign-off")), Some(String::from("edit")), None]);
+    assert_eq!(opened, [Some(String::from("sign-off")), Some(String::from("end")), None]);
   }
 
   #[test]
@@ -225,7 +225,7 @@ mod tests {
   }
 
   #[test]
-  fn the_question_the_next_edit_asks_after_a_reject_opens_its_dialog() {
+  fn a_new_question_after_a_rejected_one_opens_its_dialog() {
     let mut met = met(&[rejected("a", "2")]);
 
     assert_eq!(open(&mut met, &[asked("a", "3")]), Some(String::from("3")));
@@ -349,7 +349,7 @@ mod tests {
 
   #[test]
   fn a_sagas_own_question_opens_no_second_dialog_from_its_request_file() {
-    let others = [(PathBuf::from("/p"), vec![filed("saga", "sign-off", "91b7"), filed("saga", "edit", "91b8")])];
+    let others = [(PathBuf::from("/p"), vec![filed("saga", "sign-off", "91b7"), filed("saga", "end", "91b8")])];
 
     assert_eq!(asked_by_requests(&others, &no_tabs()), []);
   }

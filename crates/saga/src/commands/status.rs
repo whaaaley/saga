@@ -115,7 +115,7 @@ pub(crate) fn list() -> Outcome {
 }
 
 fn unread_word(stored: &State) -> &'static str {
-  if stored.waiting || include::read_saga(&stored.saga).is_ok() { "user" } else { "agent" }
+  if stored.waiting { "user" } else { "agent" }
 }
 
 pub(crate) fn preview(view: Option<&str>, saga: &str) -> Outcome {

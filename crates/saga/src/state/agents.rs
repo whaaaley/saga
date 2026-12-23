@@ -65,34 +65,6 @@ fn counts_lock(name: &str) -> std::io::Result<fs::File> {
   Ok(file)
 }
 
-pub(crate) fn forget(name: &str, entries: &[String]) {
-  if entries.is_empty() || !Path::new(FOLDER).exists() {
-    return;
-  }
-  let of = |file: &str, entry: &String| {
-    let inner = file.strip_prefix(entry.as_str()).and_then(|rest| rest.strip_prefix('-')).and_then(|rest| rest.split_once('.'));
-    inner.is_some_and(|(inner, _)| inner.parse::<usize>().is_ok())
-  };
-  for found in fs::read_dir(PathBuf::from(FOLDER).join(name)).into_iter().flatten().flatten() {
-    let file = found.file_name().to_string_lossy().into_owned();
-    if entries.iter().any(|entry| of(&file, entry)) {
-      let _ = fs::remove_file(found.path());
-    }
-  }
-  let Ok(_held) = counts_lock(name) else { return };
-  let counts = tokens(name);
-  let kept: Vec<String> = counts
-    .iter()
-    .filter(|count| !entries.contains(&count.0))
-    .map(|(entry, inner, round, new, cached)| format!("{} {} {} {} {}\n", entry, inner, round, new, cached))
-    .collect();
-  if kept.len() < counts.len()
-    && let Err(error) = fs::write(tokens_path(name), kept.concat())
-  {
-    warn::warn(format!("cannot write {}: {}", tokens_path(name).display(), error));
-  }
-}
-
 fn add_tokens(name: &str, (entry, inner): &(String, usize), round: usize, new: u64, cached: u64) -> std::io::Result<()> {
   let _held = counts_lock(name)?;
   let mut counts = tokens(name);

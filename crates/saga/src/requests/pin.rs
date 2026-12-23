@@ -2,8 +2,6 @@ use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::router;
 use crate::progression::types::{Mark, State};
 
-pub(crate) const SAGA_CHANGED: &str = "the saga changed: the user accepts it in the window";
-
 pub(crate) fn saga_hash(saga: &Saga) -> String {
   let mut fields = Vec::new();
   for entry in &saga.entries {
@@ -25,13 +23,6 @@ pub(crate) fn saga_hash(saga: &Saga) -> String {
 
 pub(crate) fn saga_changed(saga: &Saga, state: &State) -> bool {
   !state.waiting && !state.hash.is_empty() && state.hash != saga_hash(saga)
-}
-
-pub(crate) fn refuse_changed(saga: &Saga, state: &State) -> anyhow::Result<()> {
-  if saga_changed(saga, state) {
-    return Err(anyhow::Error::msg(SAGA_CHANGED));
-  }
-  Ok(())
 }
 
 pub(crate) fn step_work(saga: &Saga, id: &str, inner: usize) -> Option<String> {

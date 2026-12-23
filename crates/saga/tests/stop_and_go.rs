@@ -914,17 +914,18 @@ mod editing {
   }
 
   #[test]
-  fn an_edit_asks_the_user_and_going_is_refused() {
+  fn an_edit_asks_nobody_and_going_takes_it() {
     let project = shipping(&[("First", NEEDS_OK), ("After", PASS)]);
     project.saga(&["go"]);
     edited(&project);
 
+    let status = project.status("ship");
     let go = project.saga(&["go", "--saga", "ship"]);
 
-    assert_eq!(go.code, 2, "{}", go.text);
-    has(&go.text, "the saga changed: the user accepts it in the window\n");
-    has(&project.status("ship"), "Ship: stopped at step 1 of 2, for the user\nstop: edit: ship: changed saga\nid: ");
-    assert_eq!(project.state("ship"), "user");
+    has(&status, "Ship: stopped at step 1 of 2, for the agent\nstop: check failed: ");
+    has(&go.text, "took the edited saga\n");
+    has(&go.text, "Ship: stopped at step 1 of 2, for the agent\n");
+    assert_eq!(project.state("ship"), "agent");
   }
 
   #[test]
@@ -936,20 +937,20 @@ mod editing {
 
     let status = project.saga(&["status"]);
 
-    assert_eq!(status.code, 3, "{}", status.text);
+    assert_eq!(status.code, 1, "{}", status.text);
     assert!(files(&project.root) == before);
   }
 
   #[test]
-  fn accepting_an_edit_returns_to_the_stop_it_interrupted() {
+  fn an_edit_leaves_the_question_a_step_asked() {
     let project = shipping(TWO);
     project.saga(&["go"]);
     edited(&project);
 
-    let accept = project.saga(&["accept"]);
+    let go = project.saga(&["go"]);
 
-    assert_eq!(accept.code, 0, "{}", accept.text);
-    has(&accept.text, "accepted the saga\n");
+    assert_eq!(go.code, 0, "{}", go.text);
+    has(&go.text, "took the edited saga\n");
     has(&project.status("ship"), "stop: sign-off: Show it\n");
   }
 
@@ -964,87 +965,69 @@ mod editing {
   }
 
   #[test]
-  fn accepting_an_edit_clears_the_active_step_s_failure_count() {
+  fn an_edit_keeps_the_active_step_s_failure_count() {
     let project = failed_once_counted();
     edited(&project);
 
-    project.saga(&["accept"]);
     let go = project.saga(&["go"]);
 
-    assert_eq!(go.code, 2, "{}", go.text);
-    assert_eq!(project.state("ship"), "agent");
+    has(&go.text, "stop: capped: failed 2 times: ");
+    assert_eq!(project.state("ship"), "user");
   }
 
   #[test]
-  fn accepting_an_edit_leaves_a_capped_step_s_question_as_it_was() {
+  fn an_edit_leaves_a_capped_step_s_question_as_it_was() {
     let project = failed_once_counted();
     project.saga(&["go"]);
     let title = |text: String| text.lines().find(|line| line.starts_with("stop: capped: ")).map(String::from);
     let before = title(project.status("ship"));
     edited(&project);
 
-    project.saga(&["accept"]);
+    project.saga(&["go"]);
 
     assert!(before.is_some());
     assert_eq!(title(project.status("ship")), before);
   }
 
   #[test]
-  fn a_rejected_edit_stays_refused_until_it_is_put_back() {
-    let project = shipping(TWO);
-    project.saga(&["go"]);
-    let text = edited(&project);
-
-    let reject = project.saga(&["reject", "keep the old goal"]);
-    has(&reject.text, "kept the refusal\n");
-    has(&project.status("ship"), "stop: edit: ship: changed saga\n");
-    has(&project.status("ship"), "rejected: keep the old goal\n");
-
-    project.write("sagas/ship.toml", &text);
-    has(&project.status("ship"), "stop: sign-off: Show it\n");
-  }
-
-  #[test]
-  fn an_accepted_edit_that_hands_the_asking_step_to_a_check_takes_its_question_along() {
+  fn an_edit_that_hands_the_asking_step_to_a_check_takes_its_question_along() {
     let project = shipping(TWO);
     project.saga(&["go"]);
     let text = fs::read_to_string(project.root.join("sagas/ship.toml")).unwrap();
     project.write("sagas/ship.toml", &text.replacen(USER, PASS, 1));
 
-    let accept = project.saga(&["accept"]);
+    let go = project.saga(&["go"]);
 
-    assert_eq!(accept.code, 0, "{}", accept.text);
-    has(&project.status("ship"), "Ship: running step 1 of 2\n");
+    has(&go.text, "took the edited saga\npassed step 1\n");
+    lacks(&project.status("ship"), "sign-off");
   }
 
   #[test]
-  fn an_accepted_edit_that_turns_an_escalated_review_into_a_check_runs_the_check() {
+  fn an_edit_that_turns_an_escalated_review_into_a_check_runs_the_check() {
     let project = shipping(&[("Review it", REVIEW), ("After", NEEDS_OK)]);
     project.escalates("which export format?");
     project.saga(&["go"]);
     let text = fs::read_to_string(project.root.join("sagas/ship.toml")).unwrap();
     project.write("sagas/ship.toml", &text.replacen(REVIEW, PASS, 1));
 
-    let accept = project.saga(&["accept"]);
+    let go = project.saga(&["go"]);
 
-    assert_eq!(accept.code, 0, "{}", accept.text);
-    has(&project.status("ship"), "Ship: running step 1 of 2\n");
+    has(&go.text, "took the edited saga\npassed step 1\n");
+    lacks(&project.status("ship"), "escalated");
   }
 
   #[test]
-  fn an_accepted_edit_that_removes_the_asking_step_takes_its_question_along() {
+  fn an_edit_that_removes_the_asking_step_takes_its_question_along() {
     let project = shipping(TWO);
     project.saga(&["go"]);
     let text = fs::read_to_string(project.root.join("sagas/ship.toml")).unwrap();
     let blocks: Vec<&str> = text.split("[[step]]").collect();
     project.write("sagas/ship.toml", &format!("{}[[step]]{}", blocks[0], blocks[2]));
 
-    let asked = project.status("ship");
-    let accept = project.saga(&["accept"]);
+    let go = project.saga(&["go"]);
 
-    has(&asked, "  removes Show it: waiting on you\n");
-    assert_eq!(accept.code, 0, "{}", accept.text);
-    has(&accept.text, "Ship: running step 1 of 1\n");
+    has(&go.text, "took the edited saga\n  removes Show it: waiting on you\n");
+    has(&go.text, "Ship: stopped at step 1 of 1, for the agent\n");
     lacks(&project.status("ship"), "sign-off");
   }
 }
@@ -1340,12 +1323,12 @@ mod order {
       let state = fs::read_to_string(project.root.join(".saga/state/order.toml")).unwrap();
       project.write("sagas/order.toml", &saga_with(&[entry("a", "", PASS), entry("n", "", PASS), entry("b", needs, REVIEW), entry("c", "", PASS)]));
 
-      let accepted = project.saga(&["accept"]);
+      let gone = project.saga(&["go"]);
       let linted = project.saga(&["lint", "order"]);
 
       let refusal = "entry b has begun, so n cannot go before it: put n after it";
-      assert_eq!(accepted.code, 2, "{}", accepted.text);
-      has(&accepted.text, refusal);
+      assert_eq!(gone.code, 2, "{}", gone.text);
+      has(&gone.text, refusal);
       assert_eq!(linted.code, 2, "{}", linted.text);
       has(&linted.text, &format!("error: {}", refusal));
       assert_eq!(fs::read_to_string(project.root.join(".saga/state/order.toml")).unwrap(), state);
@@ -1357,9 +1340,9 @@ mod order {
     let project = reviewing("");
     project.write("sagas/order.toml", &saga_with(&[entry("a", "", PASS), entry("b", "", REVIEW), entry("n", "", PASS), entry("c", "", PASS)]));
 
-    let run = project.saga(&["accept", "--id", &project.id("order")]);
+    let run = project.saga(&["status"]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.code, 1, "{}", run.text);
     has(&project.status("order"), "Order: stopped at step 2 of 4, round 2, for the agent");
     has(&project.saga(&["status", "--steps"]).text, "  locked  3. Work n\n");
   }
@@ -1375,9 +1358,9 @@ mod order {
     assert_eq!(project.state("order"), "complete");
     project.write("chapters/part.toml", &chapter(&[("Work b", PASS), ("More b", REVIEW)]));
 
-    let run = project.saga(&["accept", "--id", &project.id("order")]);
+    let run = project.saga(&["status"]);
 
-    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(run.code, 1, "{}", run.text);
     has(&project.status("order"), "Order: running step 3 of 3");
     has(&project.saga(&["status", "--steps"]).text, "  active  3. More b\n");
   }
@@ -1397,7 +1380,7 @@ mod order {
     }
     project.write("sagas/order.toml", &saga_with(&[include("b"), include("a")]));
 
-    let run = project.saga(&["accept"]);
+    let run = project.saga(&["go"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
     has(&run.text, "entry b has passed: put the new steps in an entry of their own after the last one that passed");

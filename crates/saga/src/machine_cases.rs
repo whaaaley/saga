@@ -161,6 +161,21 @@ fn a_rejected_begin_still_waits_to_begin() {
 }
 
 #[test]
+fn an_accept_about_the_whole_saga_clears_the_rejection_and_moves_no_step() {
+  let saga = saga();
+  for kind in [Kind::Begin, Kind::End, Kind::Restore] {
+    let rejected = reject(&saga, begun(&saga), kind).state;
+    assert!(rejected.refused.is_some());
+
+    let applied = apply(&saga, rejected, Event::Accepted(kind));
+
+    assert_eq!((applied.line.as_str(), applied.events.len()), ("", 0));
+    assert_eq!((applied.state.refused.is_none(), applied.state.at(&saga)), (true, 0));
+    assert_eq!(decided(&saga, &applied.state), Decision::Ready(Ready::Check));
+  }
+}
+
+#[test]
 fn a_passing_check_moves_to_the_next_step_and_says_so() {
   let saga = saga();
   let applied = check(&saga, begun(&saga), false, Answer::Approve, 3);
@@ -330,14 +345,14 @@ fn a_pause_sits_over_the_stop_beneath_it() {
 }
 
 #[test]
-fn an_edit_is_asked_ahead_of_the_step_s_question_and_an_end_ahead_of_both() {
+fn an_edit_leaves_the_step_s_question_and_an_end_is_asked_ahead_of_it() {
   let saga = saga();
   let edited = State {
     hash: String::from("other"),
     ..signing(&saga)
   };
 
-  assert_eq!(decided(&saga, &edited), Decision::Stop(Stop::Asks(Kind::Edit)));
+  assert_eq!(decided(&saga, &edited), Decision::Stop(Stop::Asks(Kind::SignOff)));
   assert_eq!(Progression::new(&saga, edited).decide(true), Decision::Stop(Stop::Asks(Kind::End)));
 }
 

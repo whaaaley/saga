@@ -278,7 +278,7 @@ mod tests {
   fn a_long_sign_off_line_wraps_and_leaves_its_buttons_whole(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let status = parse::parse_status(RELEASED);
-    let line = "Show the user the design, Make every test pass changed outside saga: Accept takes the change ".repeat(2);
+    let line = "Show the user the design, make every test pass and leave the tree formatted and lint-clean ".repeat(2);
     let buttons = div().w(px(150.)).h(px(28.)).debug_selector(|| String::from("buttons")).into_any_element();
 
     cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(720.), px(900.)), move |_, _| {

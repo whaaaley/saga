@@ -1,4 +1,5 @@
 use crate::Outcome;
+use crate::commands::edit;
 use crate::format::saga::{Check, Saga};
 use crate::gates::drive::{Gates, Live, Manner};
 use crate::gates::outcome::Answer;
@@ -9,9 +10,9 @@ use crate::output::{texts, warn};
 use crate::progression::machine::{self, Stop};
 use crate::progression::run::{self, Mode};
 use crate::progression::session::{self, Look, Reported};
-use crate::progression::types::{Gate, Kind, State};
+use crate::progression::types::{Gate, State};
 use crate::requests::request::NO_STATE_FOLDER;
-use crate::requests::{pin, question, request};
+use crate::requests::{question, request};
 use crate::state::agents::Log;
 use crate::state::{history, owners, runners, store};
 use anyhow::Context;
@@ -66,9 +67,7 @@ pub(crate) fn go(chosen: Option<String>) -> Outcome {
 fn report(ran: &Ran) -> Outcome {
   if ran.refused {
     let kind = ran.stop.asks().map_or("", |kind| kind.word());
-    let changed = ran.stop == Stop::Asks(Kind::Edit);
-    let reason = if changed { String::from(pin::SAGA_CHANGED) } else { format!("{} waits for the user: {}", ran.name, kind) };
-    return Err(anyhow::Error::msg(reason));
+    return Err(anyhow::anyhow!("{} waits for the user: {}", ran.name, kind));
   }
   print::print_block(ran.block.clone());
   Ok(if ran.stop.agent() { 2 } else { 0 })
@@ -135,6 +134,7 @@ impl Gates for Real {
 
   fn load(&self, name: &str) -> anyhow::Result<(Saga, State)> {
     owners::guard(self.0.as_ref().and_then(|_| owners::owner(name)).as_deref(), self.0.as_deref())?;
+    edit::keep(name)?;
     store::load(name)
   }
 

@@ -4,7 +4,6 @@ use crate::format::include;
 use crate::format::saga::{Check, Saga};
 use crate::output::print;
 use crate::progression::machine;
-use crate::requests::pin;
 use crate::state::store;
 
 pub(crate) fn lint(name: &str) -> Outcome {
@@ -12,7 +11,7 @@ pub(crate) fn lint(name: &str) -> Outcome {
   let saga = include::read_saga(&path)?;
   let stored = store::read_state(&include::stem(&path)).ok().filter(|stored| stored.saga == path);
   let mut errors = stored.as_ref().map(|stored| machine::breaks(&saga, stored)).unwrap_or_default();
-  errors.extend(stored.as_ref().and_then(|stored| pin::refuse_changed(&saga, stored).err()).map(|error| error.to_string()));
+  errors.extend(stored.as_ref().map(machine::shared_edit).transpose()?.flatten());
   let passed = match store::load(&include::stem(&path)) {
     Ok((_, state)) if state.saga == path => status::passed_places(&saga, &state),
     _ => Vec::new(),

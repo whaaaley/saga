@@ -156,3 +156,33 @@ We also add these to `permissions.deny` in its settings, so it cannot answer a r
   }
 }
 ```
+
+## countersign for files that matter
+
+An agent may edit any file it can write, its own saga's TOML included, and saga never asks you about it.
+For a file whose changes you want to approve, use [countersign](https://github.com/whaaaley/countersign), which remembers the version you approved and fails its check when the file differs.
+
+1. Install countersign and name the files in `countersign.toml` at the project's root. This one guards every saga and the list itself:
+
+   ```toml
+   version = 1
+   files = [".saga/sagas/**", "countersign.toml"]
+   ```
+
+2. Point its requests at saga's folder in `~/.config/countersign/config.toml`, with your own home folder, so each change shows in the saga window with its diff, Accept and Reject:
+
+   ```toml
+   version = 1
+   requests = "/home/you/.local/state/saga/unlock"
+   ```
+
+3. Read `countersign diff`, then approve the files as they are with `countersign accept --id <id>`, using the ids it prints.
+4. Run `countersign check` where work must not go on with an unapproved change: a Git `pre-commit` hook, CI, or a hook of your agent's harness. A step of the guarded saga can run it too, but an agent can edit that step out along with the rest.
+5. Deny the agent `Bash(countersign accept:*)` and `Bash(countersign reject:*)`, beside the two saga commands above.
+
+Know its limits:
+
+- It doesn't stop the edit. The file changes, and the work is blocked wherever the check runs until you answer.
+- It guards files, not commands.
+- An agent running under your account could still answer for you, so it catches a shortcut, not an attack.
+- Don't guard a saga that adds its own chapters, such as a loop, or you will be asked about each one.

@@ -2,7 +2,7 @@ use crate::format::saga::Saga;
 use crate::gates::outcome::Answer;
 use crate::progression::answers;
 pub(crate) use crate::progression::answers::asking_again;
-pub(crate) use crate::progression::editing::{accepted, disturbed, known, losses, recorded, removed};
+pub(crate) use crate::progression::editing::{shared_edit, take, taken};
 use crate::progression::next::{self, Count, Settled};
 pub(crate) use crate::progression::next::{Decision, Ready, Stop};
 use crate::progression::passing::{self, Passing};
@@ -80,7 +80,7 @@ fn user_accepted(saga: &Saga, state: State, kind: Kind) -> Applied {
       state: answers::uncapped(state),
       events: Vec::new(),
     },
-    Kind::Begin | Kind::Edit | Kind::End | Kind::Restore => silent(answers::accepted(state)),
+    Kind::Begin | Kind::End | Kind::Restore => silent(answers::accepted(state)),
   }
 }
 

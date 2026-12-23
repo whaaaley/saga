@@ -120,22 +120,15 @@ pub(crate) fn settle(saga: &Saga, stored: State) -> anyhow::Result<State> {
 }
 
 pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> anyhow::Result<State> {
-  if let Some(problem) = stored.active.iter().find_map(|active| missing_active(saga, &stored, active)) {
-    return Err(anyhow::Error::msg(problem));
-  }
-
   let mut appended = None;
-  for (position, passed) in stored.passed.iter().enumerate() {
-    match passed_break(saga, &stored, passed) {
-      Passing::Kept => continue,
-      Passing::Gone(_) if deciding.is_some_and(|id| id != passed.id) => continue,
-      Passing::Gone(problem) => return Err(anyhow::Error::msg(problem)),
-      Passing::Appended(_) if deciding.is_some() => continue,
-      Passing::Appended(entry) => match append_break(saga, &stored, entry) {
-        Some(problem) => return Err(anyhow::Error::msg(problem)),
-        None => appended = Some((position, entry)),
-      },
+  for (position, passed) in stored.passed.iter().enumerate().filter(|_| deciding.is_none()) {
+    let Some(entry) = lengthened(saga, passed) else {
+      continue;
+    };
+    if let Some(problem) = append_break(saga, &stored, entry) {
+      return Err(anyhow::Error::msg(problem));
     }
+    appended = Some((position, entry));
   }
 
   if let Some(problem) = order_break(saga, &stored) {
@@ -158,36 +151,17 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
 pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
   let kept = editing::kept(saga, stored.clone());
   let stored = &kept;
-  let mut found: Vec<String> = stored.active.iter().filter_map(|active| missing_active(saga, stored, active)).collect();
-  for passed in &stored.passed {
-    match passed_break(saga, stored, passed) {
-      Passing::Kept => {}
-      Passing::Gone(problem) => found.push(problem),
-      Passing::Appended(entry) => found.extend(append_break(saga, stored, entry)),
-    }
-  }
+  let lengthened = stored.passed.iter().filter_map(|passed| lengthened(saga, passed));
+  let mut found: Vec<String> = lengthened.filter_map(|entry| append_break(saga, stored, entry)).collect();
   found.extend(order_break(saga, stored));
   found.extend(stored.active.iter().filter_map(|active| active_break(saga, stored, active)));
   found.extend(editing::disturbed(saga, stored));
   found
 }
 
-enum Passing {
-  Kept,
-  Gone(String),
-  Appended(usize),
-}
-
-fn missing_active(saga: &Saga, stored: &State, active: &Active) -> Option<String> {
-  let gone = !saga.entries.iter().any(|found| found.id == active.entry);
-  gone.then(|| format!("{} no longer holds the active entry {}; restore it", stored.saga, active.entry))
-}
-
-fn passed_break(saga: &Saga, stored: &State, passed: &Passed) -> Passing {
-  let Some(entry) = saga.entries.iter().position(|found| found.id == passed.id) else {
-    return Passing::Gone(format!("{} no longer holds the passed entry {}; restore it in {}", stored.saga, passed.id, stored.saga));
-  };
-  if saga.entries[entry].count > passed.steps { Passing::Appended(entry) } else { Passing::Kept }
+fn lengthened(saga: &Saga, passed: &Passed) -> Option<usize> {
+  let entry = saga.entries.iter().position(|found| found.id == passed.id)?;
+  (saga.entries[entry].count > passed.steps).then_some(entry)
 }
 
 fn has_begun(stored: &State, id: &str) -> bool {
@@ -234,6 +208,7 @@ pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> St
       at,
       title: title(saga, &saga.entries[entry]),
       steps: saga.entries[entry].count,
+      reached: 0,
     });
   }
   State {
@@ -299,7 +274,11 @@ pub(crate) fn unmet(saga: &Saga, state: &State) -> Option<String> {
 
 pub(crate) fn open_next(saga: &Saga, state: State) -> State {
   match saga.entries.iter().position(|entry| !is_worked_past(&state, &entry.id)) {
-    Some(entry) => place(saga, state, entry, 0),
+    Some(entry) => {
+      let id = &saga.entries[entry].id;
+      let reached = state.began.iter().find(|began| &began.id == id).map_or(0, |began| began.reached);
+      place(saga, state, entry, reached.min(saga.entries[entry].count - 1))
+    }
     None => finish(state),
   }
 }

@@ -77,7 +77,7 @@ fn discard(name: &str) -> anyhow::Result<Discard> {
     });
   };
   outcome::refuse_running(&stored)?;
-  let free = store::load(name).is_ok_and(|(saga, state)| state.complete() && !pin::saga_changed(&saga, &state));
+  let free = store::load(name).is_ok_and(|(_, state)| state.complete());
   Ok(Discard {
     run: stored.run.to_string(),
     digest: String::new(),

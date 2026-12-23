@@ -176,6 +176,8 @@ A gate opens only when its condition holds, never on a failure, and the agent ho
 | `agent_build` | the step's check passes after a builder agent has run |
 | `user_review` | you press Accept |
 
+To approve something before the agent goes on, put a `user_review` step there.
+
 [docs/gates.md](docs/gates.md) says how each one opens, and what a reviewer is sent and must answer.
 
 ### Going and stopping
@@ -183,7 +185,7 @@ A gate opens only when its condition holds, never on a failure, and the agent ho
 A run only goes or stops, and each stop names who answers it:
 
 - **A stop for the agent** is a failed check, a rejected review or your own Reject. The agent fixes what the stop names and runs `saga go`.
-- **A stop for you** is one question with two buttons. Accept goes on, and Reject takes a reason and hands the stop to the agent.
+- **A stop for you** is one question with two buttons. Accept goes on, and Reject hands the stop to the agent.
 - **A step that fails too often** becomes a stop for you, so an agent never loops on it.
 
 ### Reusing work
@@ -204,7 +206,8 @@ Here `tdd` is a chapter that lays down the failing tests, their review, the impl
 A bare name is looked for in the project's `sagas/` and `chapters/`, then in your config folder, `~/.config/saga/`, and `saga` carries no library of its own.
 The [starter set](docs/sagas.md#the-starter-set) in `library/` holds `feature`, `tdd`, `bugfix` and the chapters they include.
 
-A saga can change while it runs: the agent edits the file, `saga lint` names anything the edit breaks, and the change waits for your Accept.
+A saga can change while it runs: the agent edits the file, `saga lint` names anything the edit breaks, and the next `saga go` takes the change and goes on.
+Nothing asks you about it. To approve changes to a file that matters, a saga's own TOML among them, [guard it with countersign](docs/setup.md#countersign-for-files-that-matter), which asks in the same window.
 
 ### Commands
 

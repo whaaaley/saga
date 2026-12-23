@@ -70,28 +70,25 @@ Run a project as one long-lived backbone saga grown by editing its TOML as work 
 One backbone keeps every piece of work in one ordered, checked history, where a saga started per task scatters it across runs nobody sees together
 
 Refine a reusable chapter between runs, never while a running saga has already passed it
-saga keeps one hash of what a run holds, so any edit to a step, in the saga file or a chapter it includes, refuses that saga until the user accepts the change
+saga keeps one hash of what a run holds, so any edit to a step, in the saga file or a chapter it includes, is taken by the next `saga go`, and one to a passed step is never worked
 
 Add each new piece of work the user asks for while a saga runs to that saga's TOML after its last entry, or before a closing release chapter, or where the user names, a labeled chapter naming the work and a review, or an include such as `bugfix` or `tweak`, before starting it, never doing it beside the saga; a correction to one chapter's own work stays in that chapter, in its fix loop while it is active
 Work done outside a step passes no check and no review, so the saga reads complete over changes nobody verified
 
-Edit a started saga's TOML by hand, run `saga lint <saga>` after each edit, put back every break it names, and tell the user in chat what the edit changes, since the run waits until the window's Accept takes it
+Edit a started saga's TOML by hand, run `saga lint <saga>` after each edit, put back every break it names, and run `saga go`, which takes the edit and goes on, moving a chapter in one write and leaving `id` out of one you add
 A hand edit that moves an active or passed entry can leave the state naming work the file lacks, so every command refuses the saga and its tab leaves the window
 
-Run `saga lint <saga>` after any hand edit of a started saga's file, before any other command, putting back each `error:` line it names or stopping for the user's Accept on the changed saga
+Run `saga lint <saga>` after any hand edit of a started saga's file, before any other command, putting back each `error:` line it names
 Lint names every break at once with the refusal every command would give, where the next command stops at the first and the window shows only that refusal
 
-Stop and tell the user when the Accept of an edit refuses, naming the steps before the active one to put back, and ask before removing a chapter that has begun, since its passed steps, rounds and findings go with it
-An accepted removal is final for that work, so the loss belongs in the chat before the window shows it
+Read the lines `saga go` prints under `took the edited saga`, and put back a begun chapter you did not mean to remove, under the same `id`
+A removed chapter keeps its passed steps until the run ends, so putting it back loses only the step that was being worked
 
 Leave docs, tests and code uncommitted through a piece of work's chapters, committing them together as one commit at its commit chapter
 One commit per feature or fix reads and reverts as a unit, where a docs, test or feat commit alone records a step nobody can use apart from the others
 
 Leave a step's check, its saga file and any saga it includes unchanged to make it pass
-An edit refuses the whole saga, and a loosened check passes work nobody did
-
-Tell the user which edit needs their Accept, and leave the change to the Accept the window shows
-Only the user's press records the change, since accepting your own edit to passed work undoes the check that it was done
+A loosened check passes work nobody did, and a removed user gate takes away the user's say
 
 Stop once `saga status` exits 3, telling the user what waits on them
 Every saga left asks the user something, and each goes on once they answer in the window

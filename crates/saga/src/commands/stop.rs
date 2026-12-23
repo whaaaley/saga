@@ -1,4 +1,5 @@
 use crate::Outcome;
+use crate::commands::edit;
 use crate::gates::outcome;
 use crate::output::message::{Block, Guide};
 use crate::output::print::{self, Shown};
@@ -22,6 +23,7 @@ fn named(chosen: Option<String>) -> anyhow::Result<String> {
 pub(crate) fn stop(chosen: Option<String>) -> Outcome {
   let name = named(chosen)?;
   let _lock = store::lock()?;
+  edit::keep(&name)?;
   let (saga, state) = store::load(&name)?;
   match question::decision(&name, &saga, &state) {
     Decision::Stop(Stop::Complete) => return Err(anyhow::anyhow!("{} is complete", name)),

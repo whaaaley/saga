@@ -417,9 +417,9 @@ claims = [
   { op = "contains", value = "toml_edit" },
 ]
 why = """
-A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. The agent edits the TOML freely and the user accepts the edit in the window; start, Begin and Accept stamp an id on each top-level entry lacking one through toml_edit, which keeps the file's comments, spacing and order; included and shared files are never written.
-It rejects ids hashed from goals, which a typo fix would change, ids stamped into shared included files, and editing commands, which left saga for the trial/saga-editing branch.
-Decided by Dustin on 2026-12-03, and revised on 2026-12-21.
+A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. The agent edits the TOML freely and the next command that writes the run keeps the edit, asking no one, since a saga prompts the user only at an explicit user gate; start, Begin and the command that keeps an edit stamp an id on each top-level entry lacking one through toml_edit, which keeps the file's comments, spacing and order; included and shared files are never written.
+It rejects ids hashed from goals, which a typo fix would change, ids stamped into shared included files, editing commands, which left saga for the trial/saga-editing branch, and an accept for an edited saga, which left for the trial/saga-edit-accept branch; a file that needs a sign-off is protected with countersign.
+Decided by Dustin on 2026-12-03, and revised on 2026-12-21 and 2026-12-23.
 """
 
 [[rule]]
@@ -668,7 +668,7 @@ claims = [
   { op = "contains", value = "is being worked: put back the steps before it" },
 ]
 why = """
-An accepted edit may change anything after the step being worked, or remove whole entries, but never the steps before it in its entry, since steps have no ids and saga knows the step by its place.
+An edit may change anything after the step being worked, or remove whole entries, but never the steps before it in its entry, since steps have no ids and saga knows the step by its place.
 Decided by Dustin on 2026-12-21.
 """
 

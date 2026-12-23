@@ -48,7 +48,7 @@ pub(crate) fn rejected(saga: &Saga, state: State, kind: Kind, about: &str, reaso
     Kind::SignOff => new_round(progress::keep_findings(state), reason),
     Kind::Escalated => new_round(without_last_round(state), reason),
     Kind::Capped => same_round(state, reason),
-    Kind::Begin | Kind::Edit | Kind::End | Kind::Restore => state,
+    Kind::Begin | Kind::End | Kind::Restore => state,
   };
   state.refused = Some(Refused {
     kind,

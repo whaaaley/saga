@@ -1,8 +1,7 @@
-use crate::format::include;
 use crate::format::saga::Saga;
 use crate::gates::restore;
 use crate::output::warn;
-use crate::progression::machine::{self, Decision, Progression};
+use crate::progression::machine::{Decision, Progression};
 use crate::progression::types::{Kind, State, Stopped};
 use crate::requests::ask::{self, Ask};
 use crate::requests::pin;
@@ -16,7 +15,6 @@ pub(crate) struct Question {
   pub(crate) kind: Kind,
   pub(crate) about: String,
   pub(crate) title: String,
-  pub(crate) detail: Vec<String>,
   pub(crate) rejected: Option<String>,
   pub(crate) ask: Option<Ask>,
   filed: (String, String),
@@ -53,15 +51,9 @@ pub(crate) fn of(name: &str, saga: &Saga, state: &State) -> Option<Question> {
   let Decision::Stop(stop) = decision(name, saga, state) else { return None };
   let kind = stop.asks()?;
   let ask = ask::ending(name, state).filter(|_| kind == Kind::End);
-  let mut detail = Vec::new();
   let (about, title, filed) = match kind {
     Kind::Begin => (pin::saga_hash(saga), saga.name.clone(), (format!("{}: begin", name), format!("begins {}", state.saga))),
     Kind::SignOff | Kind::Escalated | Kind::Capped => step_question(name, saga, state),
-    Kind::Edit => {
-      detail = machine::losses(saga, &store::read_state(name).unwrap_or_else(|_| state.clone()));
-      let title = format!("{}: changed saga", name);
-      (pin::saga_hash(saga), title.clone(), (title, detail.join("\n")))
-    }
     Kind::End | Kind::Restore => ending(name, ask.as_ref()?),
   };
   let stands = |refused: &&crate::progression::types::Refused| refused.kind == kind && refused.about == about;
@@ -72,7 +64,6 @@ pub(crate) fn of(name: &str, saga: &Saga, state: &State) -> Option<Question> {
     kind,
     about,
     title,
-    detail,
     rejected,
     ask,
     filed,
@@ -90,7 +81,6 @@ fn asked(name: &str, kind: Kind, ask: Ask, (about, title, filed): (String, Strin
     kind,
     about,
     title,
-    detail: Vec::new(),
     rejected: None,
     ask: Some(ask),
     filed,
@@ -116,8 +106,7 @@ pub(crate) fn started(name: &str) -> anyhow::Result<Option<Question>> {
     let id = id_of(&ask.run, Kind::End, &words.0, stored.answers);
     return Ok(Some(Question { id, ..asked(name, Kind::End, ask, words) }));
   }
-  let saga = include::read_saga(&stored.saga)?;
-  let state = machine::settle(&saga, stored.clone()).or_else(|broken| if pin::saga_changed(&saga, &stored) { Ok(stored) } else { Err(broken) })?;
+  let (saga, state) = store::load(name)?;
   Ok(of(name, &saga, &state))
 }
 

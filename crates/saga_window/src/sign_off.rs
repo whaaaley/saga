@@ -30,7 +30,7 @@ fn stop_rows(current: Option<&Current>, total: usize, mark: Option<Mark>) -> Vec
   if current.waiting {
     return vec![
       row("begin", String::from("the saga waits for you to begin it; nothing runs until then")),
-      row("next", String::from("press Begin once the plan is settled; edits until then need no accept")),
+      row("next", String::from("press Begin once the plan is settled")),
     ];
   }
   if matches!(current.state, Lifecycle::User | Lifecycle::Paused) {
@@ -61,7 +61,6 @@ fn gate_text(current: &Current, mark: Option<Mark>) -> String {
 
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Waiting {
-  Changed(Vec<String>),
   End(String),
   Step { number: usize, goal: String, reason: Option<String> },
   Failed { number: usize, goal: String, failure: String },
@@ -168,7 +167,6 @@ fn asked(question: &Question, current: &Current) -> Option<Waiting> {
   let (goal, title) = (current.goal.clone(), question.title.clone());
   Some(match question.kind {
     Kind::Begin => Waiting::Begin,
-    Kind::Edit => Waiting::Changed(question.detail.clone()),
     Kind::End => Waiting::End(title),
     Kind::SignOff => Waiting::Step { number: current.number?, goal, reason: None },
     Kind::Escalated => Waiting::Step {
@@ -193,7 +191,6 @@ fn filed_waiting(filed: &Filed) -> Option<Waiting> {
   };
   Some(match parse::kind_named(&filed.kind)? {
     Kind::Begin => Waiting::Begin,
-    Kind::Edit => Waiting::Changed(detail.lines().map(String::from).collect()),
     Kind::End => Waiting::End(detail),
     Kind::SignOff | Kind::Escalated => {
       let (number, goal) = step()?;
@@ -329,10 +326,6 @@ pub(crate) fn toggled_switcher(switcher: Option<usize>, signing: bool, first: us
 pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
   match waiting {
     Waiting::Complete => Some(String::from("Saga complete: Accept closes it")),
-    Waiting::Changed(losses) => {
-      let opening = "the saga changed: Accept takes the change";
-      Some(std::iter::once(opening).chain(losses.iter().map(String::as_str)).collect::<Vec<_>>().join("\n"))
-    }
     _ => None,
   }
 }
@@ -373,14 +366,12 @@ pub(crate) fn dialog_lines(waiting: &Waiting, saga: &str) -> Vec<String> {
     Waiting::End(reason) => vec![reason.clone()],
     Waiting::Step { goal, reason, .. } => std::iter::once(goal).chain(reason).cloned().collect(),
     Waiting::Failed { goal, failure, .. } => vec![goal.clone(), failure.clone(), String::from(CAPPED_ANSWERS)],
-    Waiting::Changed(losses) => std::iter::once(String::from(saga)).chain(losses.iter().cloned()).collect(),
     Waiting::Complete | Waiting::Begin => vec![String::from(saga)],
   }
 }
 
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
-    Waiting::Changed(_) => String::from("CHANGED SAGA"),
     Waiting::End(_) => String::from("END SAGA"),
     Waiting::Step { number, .. } => format!("STEP {}", number),
     Waiting::Failed { number, .. } => format!("FAILED STEP {}", number),
@@ -719,13 +710,6 @@ mod tests {
   }
 
   #[test]
-  fn changed_work_names_what_its_header_accept_takes() {
-    let line = header_line(&Waiting::Changed(Vec::new()));
-
-    assert_eq!(line, Some(String::from("the saga changed: Accept takes the change")));
-  }
-
-  #[test]
   fn a_tool_the_window_cannot_run_is_named_in_its_failure() {
     assert_eq!(tool_failure(&Run::NotFound, "other"), Some(String::from("other not found on the window's PATH")));
   }
@@ -957,17 +941,9 @@ mod tests {
 
   #[test]
   fn each_question_waits_as_what_its_buttons_decide() {
-    let found = [
-      "sign-off: Show it",
-      "escalated: which key wins",
-      "capped: failed 3 times: `exit 1` exited with 1",
-      "end: superseded",
-      "edit: plan: changed saga",
-      "begin: plan",
-    ]
-    .map(|stop| waits(&asking(stop)));
+    let found = ["sign-off: Show it", "escalated: which key wins", "capped: failed 3 times: `exit 1` exited with 1", "end: superseded", "begin: plan"].map(|stop| waits(&asking(stop)));
 
-    let expected = [step(None), step(Some("which key wins")), failed(), Waiting::End(String::from("superseded")), Waiting::Changed(Vec::new()), Waiting::Begin];
+    let expected = [step(None), step(Some("which key wins")), failed(), Waiting::End(String::from("superseded")), Waiting::Begin];
     assert_eq!(found, expected.map(Some));
   }
 
@@ -999,14 +975,28 @@ mod tests {
   }
 
   #[test]
+  fn a_saga_waiting_to_begin_says_when_to_press_begin() {
+    let current = parse::parse_current("Plan: waits for the user to begin it\nstop: begin: Plan\nid: 91b7\n");
+
+    let next = band(current.as_ref(), 1, None).into_iter().find(|(key, _)| key == "next");
+
+    assert_eq!(next, Some((String::from("next"), String::from("press Begin once the plan is settled"))));
+  }
+
+  #[test]
+  fn an_edit_is_no_question_the_window_knows() {
+    assert_eq!(waits(&asking("edit: plan: changed saga")), None);
+  }
+
+  #[test]
   fn a_rejected_question_that_stands_marks_its_sign_off_and_shows_the_reason_in_the_band() {
-    let text = "Saga: stopped at step 1 of 1, for the user\nstop: edit: plan: changed saga\nid: 91b8\nrejected: keep it\ngoal: Write it\n";
+    let text = "Saga: stopped at step 1 of 1, for the user\nstop: escalated: which key wins\nid: 91b8\nrejected: keep it\ngoal: Write it\n";
     let shown = fixtures::polled("Saga\n  active  1. Write it\n", text);
 
     let marked = sign_off("plan", 7, &shown, &[]).map(|sign_off| sign_off.rejected);
     let rows = band(parse::parse_current(text).as_ref(), 1, None);
 
-    let expected = [("stop", "edit: plan: changed saga"), ("rejected", "keep it")].map(|(key, said)| (String::from(key), String::from(said)));
+    let expected = [("stop", "escalated: which key wins"), ("rejected", "keep it")].map(|(key, said)| (String::from(key), String::from(said)));
     assert_eq!((marked, rows), (Some(true), expected.to_vec()));
   }
 
@@ -1014,7 +1004,6 @@ mod tests {
   fn a_refused_saga_takes_its_question_from_the_request_it_filed() {
     let requests = [
       filed("end", "demo: end", "superseded"),
-      filed("edit", "demo: changed saga", "removes First: passed"),
       filed("begin", "demo: begin", "begins sagas/demo.toml"),
       filed("escalated", "demo: step 2. Show it", "which key wins"),
       filed("capped", "demo: step 2. Show it", "failed 3 times: `exit 1` exited with 1"),
@@ -1022,8 +1011,7 @@ mod tests {
 
     let found = requests.map(|request| sign_off("demo", 7, &refused(), &[request]).map(|found| found.waiting));
 
-    let edit = Waiting::Changed(vec![String::from("removes First: passed")]);
-    let expected = [Waiting::End(String::from("superseded")), edit, Waiting::Begin, step(Some("which key wins")), failed()];
+    let expected = [Waiting::End(String::from("superseded")), Waiting::Begin, step(Some("which key wins")), failed()];
     assert_eq!(found, expected.map(Some));
   }
 
@@ -1040,18 +1028,6 @@ mod tests {
   }
 
   #[test]
-  fn an_edit_losing_begun_work_names_each_loss_in_the_header_and_the_dialog() {
-    let block = asks("edit: plan: changed saga", &["removes First: passed", "shortens Body: 1 step, was 3"]);
-    let found = waits(&fixtures::polled(fixtures::AT_2, &block)).expect("a question");
-
-    assert_eq!(header_line(&found).as_deref(), Some("the saga changed: Accept takes the change\nremoves First: passed\nshortens Body: 1 step, was 3"));
-    assert_eq!(
-      (sign_off_title(&found).as_str(), dialog_lines(&found, "plan")),
-      ("CHANGED SAGA", fixtures::args(&["plan", "removes First: passed", "shortens Body: 1 step, was 3"]))
-    );
-  }
-
-  #[test]
   fn each_dialog_names_what_it_waits_on_and_what_a_capped_one_s_buttons_do() {
     let lines = [step(None), step(Some("which key wins")), failed(), Waiting::End(String::from("replaced")), Waiting::Begin].map(|waiting| dialog_lines(&waiting, "plan").join("; "));
 
@@ -1061,9 +1037,9 @@ mod tests {
 
   #[test]
   fn each_dialog_s_title_names_its_kind_and_step() {
-    let titles = [step(None), failed(), Waiting::Changed(Vec::new()), Waiting::Complete, Waiting::Begin].map(|waiting| sign_off_title(&waiting));
+    let titles = [step(None), failed(), Waiting::Complete, Waiting::Begin].map(|waiting| sign_off_title(&waiting));
 
-    assert_eq!(titles, ["STEP 2", "FAILED STEP 2", "CHANGED SAGA", "COMPLETE", "WAITING"]);
+    assert_eq!(titles, ["STEP 2", "FAILED STEP 2", "COMPLETE", "WAITING"]);
   }
 
   #[test]

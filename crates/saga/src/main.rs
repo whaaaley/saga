@@ -25,6 +25,7 @@ macro_rules! print {
 
 mod commands {
   pub(crate) mod accept;
+  pub(crate) mod edit;
   pub(crate) mod go;
   pub(crate) mod init;
   pub(crate) mod issues;

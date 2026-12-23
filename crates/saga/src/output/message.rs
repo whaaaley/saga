@@ -21,7 +21,6 @@ pub(crate) struct Block {
   pub(crate) stop: Option<String>,
   pub(crate) output: Vec<String>,
   pub(crate) id: Option<String>,
-  pub(crate) detail: Vec<String>,
   pub(crate) rejected: Option<String>,
   pub(crate) goal: Option<String>,
   pub(crate) check: Option<String>,
@@ -69,20 +68,27 @@ pub(crate) enum Message {
 pub(crate) enum Said {
   Begun(String),
   NotBegun(String),
-  KeptRefusal,
-  AcceptedSaga,
+  TookEdit(Vec<String>),
   KeptConfig,
   ReviewPrompt,
   ReviewUnset(String),
   Wrote(String),
 }
 
+impl Said {
+  pub(crate) fn event(&self) -> String {
+    match self {
+      Said::TookEdit(changes) if !changes.is_empty() => format!("Took the edited saga: {}", changes.join("; ")),
+      _ => String::from("Took the edited saga"),
+    }
+  }
+}
+
 fn acknowledged(said: &Said) -> String {
   match said {
     Said::Begun(saga) => format!("begun {}", saga),
     Said::NotBegun(saga) => format!("not begun {}", saga),
-    Said::KeptRefusal => String::from("kept the refusal"),
-    Said::AcceptedSaga => String::from("accepted the saga"),
+    Said::TookEdit(changes) => std::iter::once(String::from("took the edited saga")).chain(changes.iter().map(|change| format!("  {}", change))).collect::<Vec<_>>().join("\n"),
     Said::KeptConfig => String::from("kept the saga config"),
     Said::ReviewPrompt => String::from("agent review command (the reviewer a run hands each review step to, such as sh ~/.config/saga/scripts/review <agent>): "),
     Said::ReviewUnset(config) => format!("hint: set saga.hooks.review in {} or the global config before a run reaches a review", config),
@@ -160,7 +166,6 @@ fn block(shown: &Block) -> Vec<String> {
     lines.push(String::from("  (full output in the agent log and the window's sidebar)"));
   }
   lines.extend(shown.id.iter().map(|id| format!("id: {}", id)));
-  lines.extend(shown.detail.iter().map(|line| format!("  {}", line)));
   lines.extend(shown.rejected.iter().map(|reason| format!("rejected: {}", reason)));
   lines.extend(shown.goal.iter().map(|goal| format!("goal: {}", goal)));
   lines.extend(shown.check.iter().map(|check| format!("check: {}", check)));
@@ -279,20 +284,16 @@ mod tests {
   }
 
   #[test]
-  fn a_question_shows_its_id_then_its_detail_then_its_refusal() {
+  fn a_question_shows_its_id_then_its_refusal() {
     let shown = Block {
       first: String::from("Search: stopped at step 7 of 12, for the user"),
-      stop: Some(String::from("edit: search: changed saga")),
+      stop: Some(String::from("begin: Search")),
       id: Some(String::from("4f1c")),
-      detail: vec![String::from("removes Filters: in progress")],
       rejected: Some(String::from("keep it")),
       ..Block::default()
     };
 
-    assert_eq!(
-      render(&Message::Block(Box::new(shown)))[1..],
-      lines(&["stop: edit: search: changed saga", "id: 4f1c", "  removes Filters: in progress", "rejected: keep it"])[..]
-    );
+    assert_eq!(render(&Message::Block(Box::new(shown)))[1..], lines(&["stop: begin: Search", "id: 4f1c", "rejected: keep it"])[..]);
   }
 
   #[test]
@@ -438,14 +439,13 @@ mod tests {
     let cases = [
       (Said::Begun(String::from("work")), vec!["begun work"]),
       (Said::NotBegun(String::from("work")), vec!["not begun work"]),
-      (Said::KeptRefusal, vec!["kept the refusal"]),
       (Said::KeptConfig, vec!["kept the saga config"]),
       (
         Said::ReviewUnset(String::from(".saga/config.toml")),
         vec!["hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review"],
       ),
       (Said::Wrote(String::from(".saga/config.toml")), vec!["wrote .saga/config.toml"]),
-      (Said::AcceptedSaga, vec!["accepted the saga"]),
+      (Said::TookEdit(Vec::new()), vec!["took the edited saga"]),
     ];
     for (said, expected) in cases {
       assert_eq!(render(&Message::Said(said)), lines(&expected));

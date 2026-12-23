@@ -126,18 +126,7 @@ The `stop:` line of the other kinds:
 stop: begin: Search
 stop: escalated: the reviewer asks whether search should match labels
 stop: capped: failed 5 times: `scripts/check test` exited with exit status: 101, expected 0
-stop: edit: Search: changed saga
 stop: end: the search moved to another project
-```
-
-An `edit` lists what it takes away under its id:
-
-```text
-Search: stopped at step 7 of 12, for the user
-stop: edit: Search: changed saga
-id: 4f1c09aa52e7b310
-  removes Search filters: in progress
-  shortens Export: 4 steps, was 6
 ```
 
 ### 6. The user answers in the window (wake through `saga go --session`)
@@ -194,14 +183,16 @@ next: tell the user the saga is paused, then stop
 
 ### 8. The saga changed
 
-`saga go --saga <name>` refuses, exit 2, once an edit changed what the saga runs, until the user accepts it in the window or the edit is put back:
+`saga go` takes an edit before it runs a gate, and says so ahead of its own lines, with one line for each begun entry the edit removes, shortens or brings back:
 
 ```text
-saga: the saga changed: the user accepts it in the window
-
-hint: run saga status to see every started saga
-skill: read saga's SKILL.md before acting on this output
+took the edited saga
+  removes Search filters: in progress
+  shortens Export: 4 steps, was 6
+  returns Search labels: 3 of 5 steps passed
 ```
+
+An edit saga cannot take is a refusal (scenario 10), as `step 7 is being worked: put back the steps before it in Export`, until the file is fixed.
 
 ### 9. Saga complete
 
@@ -504,7 +495,7 @@ The saga's history events after sequence `<seq>` of run `<run>`, one per line as
 
 ### `saga end --reason <text> [--run <id>] <name>`
 
-Finishes a saga for good, always a whole one. A complete, unchanged saga ends at once (exit 0, `ended <name>`). Any other becomes a request the user answers (exit 3).
+Finishes a saga for good, always a whole one. A complete saga ends at once (exit 0, `ended <name>`). Any other becomes a request the user answers (exit 3).
 
 ```text
 end of feature waits for the user

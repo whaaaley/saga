@@ -1180,7 +1180,7 @@ impl SagaWindow {
       accent: match sign_off.waiting {
         Waiting::Begin | Waiting::End(_) | Waiting::Step { .. } => AMBER,
         Waiting::Failed { .. } => RED,
-        Waiting::Changed(_) | Waiting::Complete => BLUE,
+        Waiting::Complete => BLUE,
       },
     };
     Some((sign_off.waiting, buttons))

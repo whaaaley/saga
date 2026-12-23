@@ -398,8 +398,6 @@ fn headers() -> Vec<State> {
     plain("End requested", 3, samples::RUNNING, samples::ENDING_CURRENT),
     state("Waiting to begin", COLUMN, None, move |_, _| saga_header(&waiting, None, Some(begin_buttons()))),
     signed("Complete, waiting on your sign-off", Waiting::Complete, 0, samples::COMPLETE, "complete\n"),
-    signed("The saga changed", Waiting::Changed(Vec::new()), 1, samples::RUNNING, samples::RUNNING_CURRENT),
-    signed("The saga lost work", Waiting::Changed(lost_work()), 1, samples::RUNNING, samples::RUNNING_CURRENT),
   ]
 }
 
@@ -639,10 +637,6 @@ fn stopped_steps() -> Vec<State> {
       |_| {},
     ),
   ]
-}
-
-fn lost_work() -> Vec<String> {
-  vec![String::from("removes Import the CSV: passed"), String::from("shortens Build the export: 3 steps, was 4")]
 }
 
 fn sample_screens() -> Vec<screens::Screen> {
@@ -1144,8 +1138,6 @@ fn sign_off_dialogs() -> Vec<State> {
       }),
     ),
     shown("End the saga", 320., asking(|| Waiting::End(String::from("the export ships with the next release")), Focus::Reject)),
-    shown("The saga changed", 360., asking(|| Waiting::Changed(Vec::new()), Focus::Accept)),
-    shown("The saga lost work", 420., asking(|| Waiting::Changed(lost_work()), Focus::Accept)),
     shown("A step that failed too often", 320., asking(capped_step, Focus::Accept)),
     shown("A complete saga", 320., Box::new(complete_dialog)),
     shown("Begin a saga", 320., asking(|| Waiting::Begin, Focus::Accept)),

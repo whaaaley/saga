@@ -39,7 +39,6 @@ pub(crate) struct Facts<'a> {
   pub(crate) ending: bool,
   pub(crate) waiting: bool,
   pub(crate) running: bool,
-  pub(crate) changed: bool,
   pub(crate) paused: bool,
   pub(crate) complete: bool,
   pub(crate) unmet: Option<String>,
@@ -53,7 +52,6 @@ pub(crate) fn facts<'a>(saga: &Saga, state: &'a State, ending: bool) -> Facts<'a
     ending,
     waiting: state.waiting,
     running: state.running().is_some(),
-    changed: crate::requests::pin::saga_changed(saga, state),
     paused: state.paused,
     complete: state.complete(),
     unmet: progress::unmet(saga, state),
@@ -71,9 +69,6 @@ pub(crate) fn decide(facts: Facts) -> Decision {
   }
   if facts.running {
     return Decision::InFlight;
-  }
-  if facts.changed {
-    return Decision::Stop(Stop::Asks(Kind::Edit));
   }
   if facts.complete {
     return Decision::Stop(Stop::Complete);
@@ -185,7 +180,6 @@ mod tests {
       ending: false,
       waiting: false,
       running: false,
-      changed: false,
       paused: false,
       complete: false,
       unmet: None,
@@ -207,10 +201,9 @@ mod tests {
       ending: from < 1,
       waiting: from < 2,
       running: from < 3,
-      changed: from < 4,
-      complete: from < 5,
-      paused: from < 6,
-      unmet: (from < 7).then(|| String::from("entry b needs a")),
+      complete: from < 4,
+      paused: from < 5,
+      unmet: (from < 6).then(|| String::from("entry b needs a")),
       stopped: Some(&failed),
       reviews: true,
     };
@@ -218,11 +211,10 @@ mod tests {
     assert_eq!(decide(all(0)), Decision::Stop(Stop::Asks(Kind::End)));
     assert_eq!(decide(all(1)), Decision::Stop(Stop::Asks(Kind::Begin)));
     assert_eq!(decide(all(2)), Decision::InFlight);
-    assert_eq!(decide(all(3)), Decision::Stop(Stop::Asks(Kind::Edit)));
-    assert_eq!(decide(all(4)), Decision::Stop(Stop::Complete));
-    assert_eq!(decide(all(5)), Decision::Stop(Stop::Paused));
-    assert_eq!(decide(all(6)), Decision::Stop(Stop::Unmet(String::from("entry b needs a"))));
-    assert_eq!(decide(all(7)), Decision::Stop(Stop::Failed(String::from("exit 1"))));
+    assert_eq!(decide(all(3)), Decision::Stop(Stop::Complete));
+    assert_eq!(decide(all(4)), Decision::Stop(Stop::Paused));
+    assert_eq!(decide(all(5)), Decision::Stop(Stop::Unmet(String::from("entry b needs a"))));
+    assert_eq!(decide(all(6)), Decision::Stop(Stop::Failed(String::from("exit 1"))));
   }
 
   #[test]

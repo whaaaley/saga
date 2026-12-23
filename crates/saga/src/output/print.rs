@@ -92,7 +92,7 @@ impl Shown<'_> {
     let refused = self.state.refused.as_ref()?;
     let stands = match refused.kind {
       Kind::SignOff | Kind::Escalated | Kind::Capped => seen.decision == Decision::Stop(Stop::Rejected { by_user: true }),
-      Kind::Begin | Kind::Edit => seen.question.as_ref().is_some_and(|question| question.rejected.is_some()),
+      Kind::Begin => seen.question.as_ref().is_some_and(|question| question.rejected.is_some()),
       Kind::End | Kind::Restore => true,
     };
     stands.then_some(refused)
@@ -158,7 +158,6 @@ impl Shown<'_> {
       running,
       stop: self.stop_words(seen)?,
       id: seen.question.as_ref().map(|question| question.id.clone()),
-      detail: seen.question.as_ref().map(|question| question.detail.clone()).unwrap_or_default(),
       rejected: self.refused(seen).filter(|refused| !refused.kind.on_step()).map(|refused| refused.reason.clone()),
       goal: working.map(|chapter| chapter.goal.clone()),
       check: working.map(|chapter| router::describe(&chapter.check, chapter.by_user)),

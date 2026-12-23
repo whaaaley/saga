@@ -106,7 +106,7 @@ local = "sh scripts/build --conversation <id>"
 - An `agent_review` or `agent_build` step names one beside its check, as `agent = "panel"`, the way it holds `brief`; the gate says what saga does with the agent's work, a verdict it parses or a check it runs after, and the name says which agent does it, so a named agent reviews or builds exactly as `hooks.review` or `hooks.build` does, a list reviewing as an `agent_review` list does.
 - A step naming no agent hands to `saga.hooks.review` or `saga.hooks.build`, as before, while a step naming one needs neither key set.
 - An `agent` that `saga.agents` does not name exits 2 at any command with `step <n> of <path> names agent <name>, which saga.agents in the saga config does not name`, and an `agent_build` step naming a list with `step <n> of <path> names agent <name>, a list, which only an agent_review step takes`, since one check decides a build, and `agent` on any other gate with `agent is allowed only on an agent_review or agent_build step, in <path>`.
-- A step's `agent` is part of the saga's hash, as Noticing an edit states, so pointing a step at another agent waits on the user's Accept.
+- A step's `agent` is part of the saga's hash, as Noticing an edit states, so pointing a step at another agent is an edit `saga go` takes and records.
 - The agent log and the sidebar name a run by its role, `builder` or `reviewer`, as before, never by the agent's name.
 
 ## Features

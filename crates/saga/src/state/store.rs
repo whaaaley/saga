@@ -5,6 +5,7 @@ use crate::output::texts::NO_SAGA;
 use crate::output::warn;
 use crate::progression::machine;
 use crate::progression::types::{CHECKPOINTS, LOCK_FILE, STATE_FOLDER, STATES, State};
+use crate::requests::pin;
 use crate::state::history;
 use anyhow::Context;
 use std::fs;
@@ -131,6 +132,7 @@ pub(crate) fn checkpoint_for(name: &str, kept: Option<String>, same: bool, modif
 pub(crate) fn load(name: &str) -> anyhow::Result<(Saga, State)> {
   let stored = read_state(name)?;
   let saga = include::read_saga(&stored.saga)?;
-  let state = machine::settle(&saga, stored)?;
+  let edited = stored.running().is_none() && pin::saga_changed(&saga, &stored);
+  let state = if edited { machine::taken(&saga, stored)? } else { machine::settle(&saga, stored)? };
   Ok((saga, state))
 }
