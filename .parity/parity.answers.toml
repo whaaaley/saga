@@ -16,10 +16,15 @@ why = "saga has no go.mod; its Go runs only motto by its pinned version"
 verdict = "project"
 behavior = "aligning would read a go.mod saga does not have"
 
-[[files.".github/workflows/check.yaml".86ef50d44108]]
-why = "saga has no konsistent structure check"
+[[files.".github/workflows/check.yaml".bb96fac52b78]]
+why = "saga's tests run through scripts/check test"
 verdict = "project"
-behavior = "aligning would run a check saga does not have"
+behavior = "aligning would run go test on a Rust workspace"
+
+[[files.".github/workflows/check.yaml".e09d7281cd0b]]
+why = "saga has no konsistent structure check, and saga-window builds on Linux only, so its lint and tests run in one Linux job"
+verdict = "project"
+behavior = "aligning would run a check and platforms saga does not have"
 [files.".github/workflows/release.yaml"]
 
 [[files.".github/workflows/release.yaml".63f916f26c3c]]

@@ -1,15 +1,20 @@
 [files]
 [files.".github/workflows/check.yaml"]
 
-[[files.".github/workflows/check.yaml".613e5d8b58b5]]
-why = "saga-window builds on Linux only, so there is no per-platform vet and test matrix; its tests run in the one Linux job"
-verdict = "project"
-behavior = "aligning would run builds on platforms saga cannot build"
-
 [[files.".github/workflows/check.yaml".9fdb9c194e20]]
 why = "saga has no go.mod, and is Rust: rustup sets it up, and its window crate builds gpui against Wayland, X11 and fontconfig headers"
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
+
+[[files.".github/workflows/check.yaml".bb96fac52b78]]
+why = "saga's tests run through scripts/check test"
+verdict = "project"
+behavior = "aligning would run go test on a Rust workspace"
+
+[[files.".github/workflows/check.yaml".d1f945fd4843]]
+why = "saga-window builds on Linux only, so there is no per-platform vet and test matrix; its tests run in the one Linux job"
+verdict = "project"
+behavior = "aligning would run builds on platforms saga cannot build"
 [files.".github/workflows/release.yaml"]
 
 [[files.".github/workflows/release.yaml".63f916f26c3c]]
