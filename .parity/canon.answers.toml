@@ -48,6 +48,11 @@ why = "saga-window builds on Linux only, so there is no platform matrix"
 verdict = "project"
 behavior = "aligning would run builds on platforms saga cannot build"
 
+[[files.".github/workflows/release.yaml".4987895eda08]]
+why = "saga ships a Linux archive of saga and saga-window, built on Debian 12, and a Windows zip of saga-window with its licenses; canon ships neither"
+verdict = "project"
+behavior = "aligning would leave a release with no program to download"
+
 [[files.".github/workflows/release.yaml".5bde3e50d2e0]]
 why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
 verdict = "project"
@@ -62,11 +67,6 @@ behavior = "aligning would read a go.mod saga does not have"
 why = "saga ships one Linux archive, not a per-platform Go binary matrix"
 verdict = "project"
 behavior = "aligning would build Go binaries saga does not have"
-
-[[files.".github/workflows/release.yaml".b7c5acc6eb35]]
-why = "saga ships a Linux archive of saga and saga-window, built on Debian 12, and a Windows zip of saga-window; canon ships neither"
-verdict = "project"
-behavior = "Aligning would leave a release without the programs its docs tell a user to download"
 
 [[files.".github/workflows/release.yaml".e4014a5809c8]]
 why = "saga uploads its one Linux archive, not per-platform Go binaries"
@@ -322,10 +322,50 @@ verdict = "project"
 behavior = "aligning would let a chapter saga cannot read reach the people who copy it"
 [files."scripts/loc.sh"]
 
-[[files."scripts/loc.sh".89e4068eb451]]
-why = "line 3 names each repo's own code and comparisons, the one line meant to differ"
+[[files."scripts/loc.sh".09ef236fd18c]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
 verdict = "project"
-behavior = "aligning would count Go files in a Rust repo"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".4b26172292f7]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".61a3c463c371]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".6768cec80ffe]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".72cc931a0ff7]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".7e008083579f]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".9701893ed895]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".9bdbb6182744]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".a0546ae403bd]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
 [files."scripts/screens"]
 
 [[files."scripts/screens".file]]

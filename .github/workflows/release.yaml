@@ -109,7 +109,10 @@ jobs:
           cargo build --release --locked --package saga_window --bin saga-window
           printed=$(target/release/saga-window.exe --version)
           test "$printed" = "saga-window $SAGA_VERSION"
-          7z a saga-window-windows-x86_64.zip ./target/release/saga-window.exe
+          mkdir staging
+          cp target/release/saga-window.exe LICENSE assets/fonts/OFL.txt assets/fonts/JetBrainsMono-OFL.txt staging/
+          cp assets/icons/LICENSE staging/PHOSPHOR-LICENSE
+          7z a saga-window-windows-x86_64.zip ./staging/*
 
       - name: Upload to the release
         env:

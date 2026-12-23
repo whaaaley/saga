@@ -972,6 +972,38 @@ Modeled on canon's rule that the root holds only its allowed files.
 """
 
 [[rule]]
+title = "README.md links every page in docs"
+paths = ["README.md"]
+claims = [
+  { op = "contains", value = "](docs/agent-interface.md)" },
+  { op = "contains", value = "](docs/architecture.md)" },
+  { op = "contains", value = "](docs/commands.md)" },
+  { op = "contains", value = "](docs/config.md)" },
+  { op = "contains", value = "](docs/development.md)" },
+  { op = "contains", value = "](docs/gates.md)" },
+  { op = "contains", value = "](docs/harness.md)" },
+  { op = "contains", value = "](docs/sagas.md)" },
+  { op = "contains", value = "](docs/setup.md)" },
+  { op = "contains", value = "](docs/window.md)" },
+  { op = "contains", value = "](docs/windows.md)" },
+]
+why = """
+A person starts at README.md, so each page in docs/ is linked from it, and none is left for only an agent to find in AGENTS.md.
+The rule below stops a page this one does not name.
+Decided by Dustin on 2026-12-23.
+"""
+
+[[rule]]
+title = "docs holds only the pages README.md links"
+paths = ["docs/**", "!docs/agent-interface.md", "!docs/architecture.md", "!docs/commands.md", "!docs/config.md", "!docs/development.md", "!docs/gates.md", "!docs/harness.md", "!docs/sagas.md", "!docs/setup.md", "!docs/window.md", "!docs/windows.md"]
+kind = "file"
+forbidden = true
+why = """
+A new page is named here and in the rule above, which has README.md link it, before it lands.
+Decided by Dustin on 2026-12-23.
+"""
+
+[[rule]]
 title = "scripts holds only saga's own scripts"
 paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/archive.sh", "!scripts/ci/build-archive.sh", "!scripts/ci/windows.py", "!scripts/screens", "!scripts/loc.sh", "!scripts/tests.py"]
 kind = "file"

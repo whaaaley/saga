@@ -16,8 +16,8 @@ It holds no code for any one agent harness: it keeps its own state, runs each ch
 
 <img src="../results-size.svg" width="100%" alt="Lines of code of saga">
 
-`scripts/loc.sh` counts saga's lines of Rust, tests included, without blanks, comments or generated code, and writes the chart.
-`scripts/check lint` fails when `results-size.svg` shows a different line count from the tracked files; run `scripts/loc.sh` to draw it again.
+`scripts/loc.sh` counts the lines of Rust in each program, tests included, without blanks, comments or generated code, and writes the chart: `saga` is `crates/saga` with `crates/saga_format`, which both programs use, and `saga-window` is `crates/saga_window`.
+`scripts/check lint` fails when `results-size.svg` shows different line counts from the tracked files; run `scripts/loc.sh` to draw it again.
 
 ## Project structure
 
@@ -69,7 +69,7 @@ Load the skill for each kind of change:
 - The release job runs cadence, `go run github.com/whaaaley/cadence@v0.2.20 release`, which tags and publishes the release on the commit the checks ran on, numbered from the Conventional Commits since the newest `vX.Y.Z` tag: before 1.0.0 a `feat` or a breaking change raises the minor version and anything else the patch.
 - The archive job builds both binaries with `SAGA_VERSION` set to the tag the release job made, so each prints that tag for `--version`, as `saga --version` states; `Cargo.toml` keeps its workspace version, and no commit bumps it.
 - `scripts/ci/archive.sh` builds the archive in a Debian 12 container, so it runs wherever glibc is 2.36 or newer, then starts both binaries with `--version` in a clean Debian 12 and a clean Debian stable container, each holding only the libraries Install names, and fails before anything is uploaded when either does not start or prints another version.
-- A second archive job builds `saga-window.exe` on Windows the same way and uploads `saga-window-windows-x86_64.zip`.
+- A second archive job builds `saga-window.exe` on Windows the same way and uploads `saga-window-windows-x86_64.zip`, which holds it beside the same four licenses.
 - A tag is never moved or reused, and a rerun of a released commit prints the same tag and publishes nothing new, so the release workflow never cancels a run in progress, since a run cut short between the tag and the release would leave a tag with no release.
 - Each commit message is checked by the `commit-msg` hook in `.hooks/`: one Conventional Commits subject line of at most 72 characters, with no `Co-Authored-By`, generated-by or session lines.
 - The release job hands its tag to the archive job, which checks out that tag, builds and starts `saga` and `saga-window`, and uploads `saga-linux-x86_64.tar.gz` to the release, skipping an archive already uploaded and replacing one left half uploaded, so a rerun finishes the release and a binary and its release never name different tags.

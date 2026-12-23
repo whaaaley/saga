@@ -38,15 +38,15 @@ verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 [files.".github/workflows/release.yaml"]
 
+[[files.".github/workflows/release.yaml".4da4a0e1d89e]]
+why = "saga ships a Linux archive of saga and saga-window, built on Debian 12, and a Windows zip of saga-window with its licenses; via ships neither"
+verdict = "project"
+behavior = "aligning would leave a release with no program to download"
+
 [[files.".github/workflows/release.yaml".63f916f26c3c]]
 why = "saga has no go.mod; the only Go it runs is cadence, by its pinned version"
 verdict = "project"
 behavior = "aligning would read a go.mod saga does not have"
-
-[[files.".github/workflows/release.yaml".a8b346857e68]]
-why = "saga ships a Linux archive of saga and saga-window, built on Debian 12, and a Windows zip of saga-window; via ships neither"
-verdict = "project"
-behavior = "Aligning would leave a release without the programs its docs tell a user to download"
 [files.".gitignore"]
 
 [[files.".gitignore".ddce066ac642]]
@@ -277,10 +277,50 @@ verdict = "project"
 behavior = "aligning would let a chapter saga cannot read reach the people who copy it"
 [files."scripts/loc.sh"]
 
-[[files."scripts/loc.sh".3221f2259467]]
-why = "line 3 names each repo's own code and comparisons, the one line meant to differ"
+[[files."scripts/loc.sh".09ef236fd18c]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
 verdict = "project"
-behavior = "aligning would count Go files in a Rust repo"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".4b26172292f7]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".61a3c463c371]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".6768cec80ffe]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".7e008083579f]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".9701893ed895]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".9bdbb6182744]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".a0546ae403bd]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".f9250036382e]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
 [files."scripts/screens"]
 
 [[files."scripts/screens".file]]
