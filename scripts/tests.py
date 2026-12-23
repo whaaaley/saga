@@ -19,6 +19,7 @@ starts names tools on PATH, or bin:<name> for a program of this workspace.
 
 import concurrent.futures
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -41,7 +42,9 @@ def output(*command):
     return subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
+@functools.cache
 def digest(path):
+    """A file's hash, taken once a run: each is read after the build and before any test starts, so none changes in between."""
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
