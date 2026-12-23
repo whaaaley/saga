@@ -1,3 +1,4 @@
+use crate::components::moving;
 use crate::parse::{Current, Kind, Label, Status};
 use crate::style::{AMBER, BLUE, DING, EDGE, GREEN, LINE, MUTED, RULE, SEGMENT_GAP};
 use crate::tabs::Lifecycle;
@@ -11,14 +12,13 @@ fn mix(low: u32, high: u32, amount: f32) -> Rgba {
 fn segments(status: &Status, complete: bool) -> impl IntoElement {
   let segment = |track: &Track| -> AnyElement {
     let share = |count: usize| relative(count as f32 / track.total.max(1) as f32);
-    let fill = if complete {
-      rgb(GREEN)
-    } else if track.active {
-      mix(DING, BLUE, animation::pulse_level(animation::animation_step()))
-    } else {
-      rgb(BLUE)
-    };
     let filled = if complete { relative(1.) } else { share(track.passed) };
+    let passed = if track.active && !complete {
+      let pulse = || mix(DING, BLUE, animation::pulse_level(animation::animation_step()));
+      moving::filled(pulse).h_full().w(filled).into_any_element()
+    } else {
+      div().h_full().w(filled).bg(rgb(if complete { GREEN } else { BLUE })).into_any_element()
+    };
     div()
       .flex_1()
       .min_w(px(1.))
@@ -27,7 +27,7 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       .rounded_full()
       .overflow_hidden()
       .bg(rgb(LINE))
-      .child(div().h_full().w(filled).bg(fill))
+      .child(passed)
       .child(div().h_full().w(if complete { relative(0.) } else { share(track.waiting) }).bg(rgb(AMBER)))
       .into_any_element()
   };

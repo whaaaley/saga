@@ -1,3 +1,4 @@
+use crate::components::moving;
 use crate::components::tabs;
 use crate::go_to::Toward;
 use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH};
@@ -50,7 +51,8 @@ fn pill(id: &'static str, face: GoToFace, clicked: Clicked) -> AnyElement {
     .on_click(move |event, window, cx| clicked(event, window, cx))
     .child(svg().path(face.icon).size(px(16.)).text_color(rgb(BLUE)))
     .child(div().text_size(px(13.)).text_color(rgb(TEXT)).child(face.name))
-    .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(face.detail));
+    .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(face.detail))
+    .child(moving::cover());
   div().absolute().left_0().right_0().bottom(px(20.)).flex().justify_center().child(pill).into_any_element()
 }
 

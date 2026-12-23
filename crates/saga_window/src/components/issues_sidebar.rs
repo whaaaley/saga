@@ -1,12 +1,12 @@
-use crate::animation;
+use crate::components::moving;
 use crate::components::scroll::Scroll;
-use crate::icons::{CHECKED_PATH, LOCK_PATH, SPINNER_PATH, UNCHECKED_PATH};
+use crate::icons::{CHECKED_PATH, LOCK_PATH, UNCHECKED_PATH};
 use crate::issues;
 use crate::issues::{DepLine, Issue, IssueStatus, Listing, Row};
 use crate::list_rows::{Estimate, OVERDRAW, changed_range, splice_in_place};
 use crate::style::{BLUE, EDGE, GLYPH_SIZE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT, first_line_icon_top};
 use crate::system;
-use gpui::{AnyElement, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, StatefulInteractiveElement, Styled, Transformation, div, list, percentage, px, rgb, svg};
+use gpui::{AnyElement, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, StatefulInteractiveElement, Styled, div, list, px, rgb, svg};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -85,16 +85,12 @@ impl IssuesPane {
 
 fn state_icon(issue: Option<&Issue>, locked: bool, size: f32) -> AnyElement {
   let (path, color) = match issue {
-    Some(issue) if issue.status == IssueStatus::InProgress => (SPINNER_PATH, BLUE),
+    Some(issue) if issue.status == IssueStatus::InProgress => return moving::spinner(size, BLUE).into_any_element(),
     Some(issue) if issue.status == IssueStatus::Closed => (CHECKED_PATH, GREEN),
     Some(_) if locked => (LOCK_PATH, MUTED),
     _ => (UNCHECKED_PATH, MUTED),
   };
-  let mut icon = svg().path(String::from(path)).flex_none().size(px(size)).text_color(rgb(color));
-  if path == SPINNER_PATH {
-    icon = icon.with_transformation(Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step()))));
-  }
-  icon.into_any_element()
+  svg().path(String::from(path)).flex_none().size(px(size)).text_color(rgb(color)).into_any_element()
 }
 
 fn meta(issue: &Issue) -> String {

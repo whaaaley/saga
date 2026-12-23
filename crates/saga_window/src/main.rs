@@ -11,7 +11,7 @@ use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
 use crate::components::viewer::Viewer;
-use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher, viewer};
+use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, message, moving, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher, viewer};
 use crate::focus::Ringed;
 use crate::go_to::{Toward, centered_index, placement, row_of};
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH};
@@ -85,6 +85,7 @@ mod components {
   pub mod issues_sidebar;
   pub mod log_pane;
   pub mod message;
+  pub mod moving;
   pub mod pill;
   pub mod raw_text;
   pub mod raw_view;
@@ -199,6 +200,70 @@ struct SagaWindow {
   toast_wake: Option<std::time::Instant>,
   previews: Vec<(SagaTab, String)>,
   preview_reads: HashMap<SagaTab, unstarted::Read>,
+  parts: Option<Parts>,
+  clock: std::time::Instant,
+}
+
+const CLOCK_STEP: Duration = Duration::from_secs(1);
+
+type DrawPart = fn(&mut SagaWindow, &mut Window, &mut Context<SagaWindow>) -> Option<AnyElement>;
+
+struct Part {
+  window: gpui::WeakEntity<SagaWindow>,
+  marks: moving::Marks,
+  draw: DrawPart,
+  settling: bool,
+}
+
+impl Part {
+  fn of(draw: DrawPart, cx: &mut Context<SagaWindow>) -> gpui::Entity<Part> {
+    let window = cx.entity();
+    cx.new(|cx| {
+      cx.observe(&window, |_, _, cx| cx.notify()).detach();
+      Part {
+        window: window.downgrade(),
+        marks: moving::Marks::default(),
+        draw,
+        settling: false,
+      }
+    })
+  }
+}
+
+impl Render for Part {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let drawn = self.window.update(cx, |this, cx| (self.draw)(this, window, cx)).ok().flatten();
+    self.settling = !self.settling;
+    if self.settling {
+      cx.on_next_frame(window, |_, _, cx| cx.notify());
+    }
+    div().size_full().flex().flex_col().child(moving::opened(self.marks.clone())).children(drawn).child(moving::closed())
+  }
+}
+
+#[derive(Clone)]
+struct Parts {
+  issues: gpui::Entity<Part>,
+  tabs: gpui::Entity<Part>,
+  body: gpui::Entity<Part>,
+  log: gpui::Entity<Part>,
+  moving: gpui::Entity<moving::Moving>,
+}
+
+impl Parts {
+  fn new(cx: &mut Context<SagaWindow>) -> Parts {
+    let issues = Part::of(|this, _, _| this.issues_sidebar(), cx);
+    let tabs = Part::of(|this, window, cx| Some(this.tabs_part(window, cx)), cx);
+    let body = Part::of(|this, window, cx| Some(this.body_part(window, cx)), cx);
+    let log = Part::of(SagaWindow::agent_sidebar, cx);
+    let marks = [&issues, &tabs, &body, &log].map(|part| part.read(cx).marks.clone());
+    let moving = cx.new(|_| moving::Moving::new(marks.to_vec()));
+    Parts { issues, tabs, body, log, moving }
+  }
+}
+
+fn cached(part: &gpui::Entity<Part>, sized: impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement) -> AnyElement {
+  part.clone().cached(sized(gpui::StyleRefinement::default())).into_any_element()
 }
 
 #[derive(Clone)]
@@ -285,6 +350,8 @@ impl SagaWindow {
       toast_wake: None,
       previews: Vec::new(),
       preview_reads: HashMap::new(),
+      parts: None,
+      clock: std::time::Instant::now(),
     }
   }
 
@@ -1021,15 +1088,44 @@ impl SagaWindow {
   }
 
   fn animates(&self) -> bool {
-    let running = |tab: &SagaTab| matches!(self.states.get(tab).map(|project| tabs::tab_state(project.view.as_ref())), None | Some(TabState::Running));
     let switching = self.switcher.is_some() && !tabs::switcher_rows(&self.listing).is_empty();
+    switching || self.dialog_shown.is_some_and(|at| at.elapsed() < animation::DIALOG_FADE)
+  }
+
+  fn tabs_pulse(&self) -> bool {
     let fading = self.dings.values().any(|at| at.elapsed() < animation::DING_FADE);
-    let pulsing = self.pulses.values().any(|at| at.elapsed() < animation::DING_FADE);
-    let dialog_fading = self.dialog_shown.is_some_and(|at| at.elapsed() < animation::DIALOG_FADE);
     let ringing = self.tabs.tabs.iter().any(|tab| notices::rings(&self.notices, tab));
-    let waiting = self.tabs.tabs.iter().any(|tab| self.states.get(tab).is_some_and(tabs::waits_on_user));
-    let loading = self.first_read.reading();
-    switching || fading || pulsing || dialog_fading || ringing || waiting || loading || self.tabs.tabs.iter().any(running)
+    fading || ringing || self.tabs.tabs.iter().any(|tab| self.states.get(tab).is_some_and(tabs::waits_on_user))
+  }
+
+  fn tabs_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    if self.tabs_pulse() {
+      window.request_animation_frame();
+    }
+    self.tab_bar(cx)
+  }
+
+  fn body_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    let pulsing = self.pulses.values().any(|at| at.elapsed() < animation::DING_FADE);
+    if pulsing || self.first_read.reading() {
+      window.request_animation_frame();
+    }
+    cx.on_next_frame(window, |this, _, cx| this.read_pill(cx));
+    let mut strip = self.other_requests(cx);
+    self.toasts.expire(std::time::Instant::now());
+    let mut toasts = (!self.toasts.showing.is_empty()).then(|| self.toast_stack(TOAST_TOP, cx));
+    let shown = self.body(&mut strip, &mut toasts, cx);
+    let shown = saga_view::plain_view(shown, strip.take(), toasts.take());
+    let fade = self.toasts.next_fade();
+    if let Some(at) = fade.filter(|at| self.toast_wake != Some(*at)) {
+      cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(at.saturating_duration_since(std::time::Instant::now())).await;
+        let _ = this.update(cx, |_, cx| cx.notify());
+      })
+      .detach();
+    }
+    self.toast_wake = fade;
+    div().size_full().flex().flex_col().child(shown).child(self.status_bar(cx)).into_any_element()
   }
 
   fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1091,10 +1187,7 @@ impl SagaWindow {
     agent_output::issues_fit(window_width, issues_sidebar::ISSUES_SIDEBAR_WIDTH, (self.issues_open, self.sidebar_open && self.sidebar_available()))
   }
 
-  fn issues_sidebar(&self, window_width: f32) -> Option<AnyElement> {
-    if !self.issues_shown(window_width) {
-      return None;
-    }
+  fn issues_sidebar(&mut self) -> Option<AnyElement> {
     let backlog = self.shown_backlog();
     let project = &self.tabs.tabs.get(self.tabs.shown)?.project;
     let issues = backlog.and_then(|backlog| backlog.issues.clone()).unwrap_or_default();
@@ -1525,16 +1618,14 @@ impl SagaWindow {
     saga_view::saga_view(header::header(&status, state, current.as_deref(), signing, beside), strip.take(), area, band, toasts.take())
   }
 
-  fn agent_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-    if !self.sidebar_open || !self.sidebar_available() {
-      return None;
-    }
-    let window_width = f32::from(window.viewport_size().width);
+  fn log_width(&self, window_width: f32) -> Option<f32> {
     let issues_width = if self.issues_shown(window_width) { issues_sidebar::ISSUES_SIDEBAR_WIDTH } else { 0. };
     let (_, width) = agent_output::columns(window_width - issues_width);
-    if width <= 0. {
-      return None;
-    }
+    Some(width).filter(|width| self.sidebar_open && self.sidebar_available() && *width > 0.)
+  }
+
+  fn agent_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    let width = self.log_width(f32::from(window.viewport_size().width))?;
     let tab = self.tabs.tabs.get(self.tabs.shown)?;
     let state = self.states.get(tab)?;
     let past = match state.view.as_ref() {
@@ -1574,6 +1665,8 @@ impl Render for SagaWindow {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     if self.animates() {
       animation::run_frame(window);
+    } else {
+      animation::tick(std::time::Instant::now());
     }
     if let Some(launching) = self.launching.as_mut() {
       if let Some(line) = launching.frame() {
@@ -1592,7 +1685,6 @@ impl Render for SagaWindow {
       self.place = Some(false);
     }
     self.ring = focus::ring_kept(&focus::focus_order(&self.focus_pairs()), self.ring.as_ref()).filter(|_| self.ring_stands());
-    cx.on_next_frame(window, |this, _, cx| this.read_pill(cx));
     let place = self.place.take();
     if std::mem::take(&mut self.gliding_waiting) {
       cx.on_next_frame(window, |this, window, cx| this.glide_to_waiting(window, cx));
@@ -1609,9 +1701,15 @@ impl Render for SagaWindow {
       .text_color(rgb(TEXT))
       .text_size(px(14.))
       .line_height(px(14. * LINE_RATIO));
+    let parts = self.parts.get_or_insert_with(|| Parts::new(cx)).clone();
+    if self.clock.elapsed() >= CLOCK_STEP {
+      self.clock = std::time::Instant::now();
+      let timed = [parts.body.clone(), parts.log.clone()];
+      cx.on_next_frame(window, move |_, _, cx| timed.iter().for_each(|part| part.update(cx, |_, cx| cx.notify())));
+    }
     let mut left = div().flex_1().min_w_0().h_full().flex().flex_col();
     if tabs::bar_shown(self.tabs.tabs.len()) {
-      left = left.child(self.tab_bar(cx));
+      left = left.child(cached(&parts.tabs, |style| style.flex_none().w_full().h(px(style::TOP_BAR_HEIGHT))));
     }
     shown = shown
       .track_focus(&self.focus)
@@ -1660,22 +1758,11 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &ToggleIssues, _, cx| this.toggle_issues(cx)))
         .on_action(cx.listener(|this, _: &JumpToLatest, window, _| this.glide_to_latest(window)));
     }
-    let mut strip = self.other_requests(cx);
-    self.toasts.expire(std::time::Instant::now());
-    let mut toasts = (!self.toasts.showing.is_empty()).then(|| self.toast_stack(TOAST_TOP, cx));
-    let shown_body = self.body(&mut strip, &mut toasts, cx);
-    let shown_body = saga_view::plain_view(shown_body, strip.take(), toasts.take());
-    let fade = self.toasts.next_fade();
-    if let Some(at) = fade.filter(|at| self.toast_wake != Some(*at)) {
-      cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(at.saturating_duration_since(std::time::Instant::now())).await;
-        let _ = this.update(cx, |_, cx| cx.notify());
-      })
-      .detach();
-    }
-    self.toast_wake = fade;
-    left = left.child(shown_body).child(self.status_bar(cx));
-    shown = shown.relative().children(self.issues_sidebar(f32::from(window.viewport_size().width))).child(left).children(self.agent_sidebar(window, cx));
+    left = left.child(cached(&parts.body, |style| style.flex_1().w_full().min_h(px(0.))));
+    let window_width = f32::from(window.viewport_size().width);
+    let issues = (self.issues_shown(window_width) && self.tabs.shown < self.tabs.tabs.len()).then(|| cached(&parts.issues, |style| style.flex_none().h_full().w(px(issues_sidebar::ISSUES_SIDEBAR_WIDTH))));
+    let log = self.log_width(window_width).map(|width| cached(&parts.log, |style| style.flex_none().h_full().w(px(width))));
+    shown = shown.relative().children(issues).child(left).children(log).child(parts.moving.clone());
     let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some() || self.viewing.is_some();
     self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
     let opacity = self.dialog_shown.map_or(1., |at| animation::dialog_opacity(animation::dialog_fade_share(at.elapsed())));

@@ -53,6 +53,7 @@ mod components {
   pub mod issues_sidebar;
   pub mod log_pane;
   pub mod message;
+  pub mod moving;
   pub mod pill;
   pub mod raw_text;
   pub mod raw_view;

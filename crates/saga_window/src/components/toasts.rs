@@ -1,4 +1,5 @@
 use crate::components::close_button;
+use crate::components::moving;
 use crate::style::{GLYPH_SIZE, LINE_RATIO, LIT, MUTED, SURFACE, TEXT};
 use gpui::{AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
 use std::rc::Rc;
@@ -32,7 +33,7 @@ pub fn toast(card: ToastCard, on_dismiss: &Dismissed, on_jump: &Dismissed) -> St
     let jump = on_jump.clone();
     toast = toast.cursor_pointer().hover(lit).on_click(move |_, window, cx| jump(id, window, cx));
   }
-  toast.child(head).child(body)
+  toast.child(head).child(body).child(moving::cover())
 }
 
 pub fn toast_stack(cards: Vec<ToastCard>, top: f32, on_dismiss: Dismissed, on_jump: Dismissed) -> AnyElement {

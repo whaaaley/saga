@@ -1,3 +1,4 @@
+use crate::components::moving;
 use gpui::Rgba;
 
 use gpui::{Div, ParentElement, Styled, div, linear_color_stop, linear_gradient, px};
@@ -22,7 +23,8 @@ pub fn scroll_fade(area: Div, scrolled: f32, background: Rgba, height: f32) -> D
   let Some((height, shown)) = fade_box(scrolled, background, height) else { return wrapper };
   let clear = Rgba { a: 0., ..background };
   let gradient = linear_gradient(180., linear_color_stop(shown, 0.), linear_color_stop(clear, 1.));
-  wrapper.child(div().absolute().top_0().left_0().right_0().h(px(height)).bg(gradient))
+  let cover = moving::fading_cover(shown.a);
+  wrapper.child(div().absolute().top_0().left_0().right_0().h(px(height)).bg(gradient).child(cover))
 }
 
 #[cfg(test)]

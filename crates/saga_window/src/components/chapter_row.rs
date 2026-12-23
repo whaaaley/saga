@@ -1,7 +1,7 @@
-use crate::animation;
 use crate::columns::{Columns, MARK_GAP};
 use crate::components::fade;
 use crate::components::fade::Fill;
+use crate::components::moving;
 use crate::components::section_heading;
 use crate::components::shine;
 use crate::components::sign_off;
@@ -13,7 +13,7 @@ use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
 use crate::style;
 use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, FAINT, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE, LINE_RATIO, LIT, MARK_SIZE, MUTED, PANEL, RED, TEXT};
 use crate::tabs::Row;
-use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, Transformation, div, percentage, px, rgb, svg};
+use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, div, px, rgb, svg};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -33,9 +33,8 @@ pub fn clipped(text: impl Into<SharedString>, background: Rgba) -> Div {
   fade::trailing(text.into(), Fill { background, hovered: None }).w_full()
 }
 
-pub fn spinner(size: f32) -> gpui::Svg {
-  let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
-  svg().path(String::from(SPINNER_PATH)).flex_none().size(px(size)).text_color(rgb(BLUE)).with_transformation(turn)
+pub fn spinner(size: f32) -> gpui::Canvas<()> {
+  moving::spinner(size, BLUE)
 }
 
 fn detail_path(label: &StepLabel) -> Option<&'static str> {

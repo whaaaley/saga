@@ -91,7 +91,7 @@ pub(super) fn components() -> Vec<Component> {
     component("Parts", "Sign off buttons", &["components/sign_off"], button_rows()),
     component("Parts", "Text field", &["preview/text_field"], text_fields()),
     component("Parts", "Close button", &["components/close_button"], close_buttons()),
-    component("Parts", "Marks and icons", &["components/chapter_row", "components/tabs"], marks()),
+    component("Parts", "Marks and icons", &["components/chapter_row", "components/tabs", "components/moving"], marks()),
     component("Parts", "Text effects", &["components/shine", "components/fade", "components/file_name"], text_effects()),
     component("Parts", "Palette", &["style"], palette()),
     component("Stress", "Long saga", &["list_rows", "components/scroll"], vec![stress_page("2,000 steps in 200 chapters", true, false, WIDE_WINDOW)]),

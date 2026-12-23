@@ -2,12 +2,11 @@ use crate::animation;
 use crate::components::close_button;
 use crate::components::fade;
 use crate::components::fade::Fill;
-use crate::icons::{BELL_PATH, CHECKED_PATH, ISSUES_OPEN_PATH, ISSUES_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, SPINNER_PATH, WARNING_PATH};
+use crate::components::moving;
+use crate::icons::{BELL_PATH, CHECKED_PATH, ISSUES_OPEN_PATH, ISSUES_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, WARNING_PATH};
 use crate::style;
 use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
-use gpui::{
-  AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Transformation, Window, div, percentage, px, rgb, svg,
-};
+use gpui::{AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Window, div, px, rgb, svg};
 use std::rc::Rc;
 
 #[derive(Debug, PartialEq)]
@@ -34,9 +33,7 @@ const TAB_MIN: f32 = TAB_ICON + close_button::CLOSE_SIZE + TAB_GAPS;
 pub fn state_icon(state: &TabState) -> AnyElement {
   let glyph = |path: &'static str, color: u32| svg().path(path).size(px(TAB_ICON)).text_color(rgb(color));
   match state {
-    TabState::Running => glyph(SPINNER_PATH, BLUE)
-      .with_transformation(Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step()))))
-      .into_any_element(),
+    TabState::Running => moving::spinner(TAB_ICON, BLUE).into_any_element(),
     TabState::Complete => glyph(CHECKED_PATH, BLUE).into_any_element(),
     TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),
     TabState::Problem => glyph(WARNING_PATH, RED).into_any_element(),
@@ -157,9 +154,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
   let issues = issues.map(|toggle| sidebar_toggle("issues-toggle", (ISSUES_OPEN_PATH, ISSUES_PATH), toggle));
   let sidebar = sidebar.map(|toggle| sidebar_toggle("sidebar-toggle", (SIDEBAR_OPEN_PATH, SIDEBAR_PATH), toggle));
   let reading = reading.map(|text| {
-    let turn = Transformation::rotate(percentage(animation::spinner_turn(animation::animation_step())));
-    let icon = svg().path(SPINNER_PATH).size(px(12.)).text_color(rgb(MUTED)).with_transformation(turn);
-    let spinner = div().debug_selector(|| String::from("tab-bar-reading-spinner")).child(icon);
+    let spinner = div().debug_selector(|| String::from("tab-bar-reading-spinner")).child(moving::spinner(12., MUTED));
     let label = div().debug_selector(|| String::from("tab-bar-reading")).flex_none().flex().items_center().gap_1();
     label.text_xs().text_color(rgb(MUTED)).child(spinner).child(text)
   });
