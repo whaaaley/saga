@@ -327,6 +327,36 @@ A started saga may belong to one agent session, so a session's hooks drive and w
 - `--preview` with no saga, given twice, or with `--tab`, `--show`, `--all`, `-C` or a project exits 2 with the usage before the window opens, since the preview's project is the current directory.
 - `scripts/screens <name> --tab <saga> --show <row>` launches a test `saga-window` with those flags on its own runtime folder, under a config of its own that sets `shortcuts_on_start = false` so no shortcuts dialog covers the capture, so the user's window is never replaced, captures its output with `grim` once the window prints `shown <row>` on standard output, which it does once the row sits in view after its first read draws, writes `.saga/screens/<name>.png`, and closes the test window and its display, pressing no key and moving no focus or workspace; it exits 2 with the window's refusal when the flags are refused, and with `the window never showed <row>` when no such line comes within `SCREENS_WAIT` seconds, `120` when unset, since a debug build's first read of a large project takes most of a minute, capturing nothing either way.
 
+### `saga watch`
+
+`saga watch [--all | <project>...]` is for the window on [Windows](windows.md), never for a person or an agent, so the usage line leaves it out.
+It tells the window of changes to files inside WSL, which Windows is not told of, and holds the window's socket there.
+
+- It reads one request on each line of stdin, and prints one event on each line of stdout. In a path, `\` is written `\\`, a tab `\t` and a newline `\n`, a folder that is not UTF-8 is left out, and a name that is not is told as the folder alone, with no name.
+
+| Request | Meaning |
+| --- | --- |
+| `watch <folder>` | Tell of each file created, written, renamed or removed in the folder; for one that does not exist yet, tell once it does, as `changed <folder><tab>` with no name |
+| `done <folder>` | Stop telling of that folder |
+| `taken` | The window has listed what the oldest `sent`, `all` or `preview` it has not answered yet named |
+
+| Event | Meaning |
+| --- | --- |
+| `ready` | Printed first, once this window holds the socket |
+| `joined` | Another Windows window holds the socket and took the projects; `saga watch` exits 0 |
+| `changed <folder><tab><name>` | That file of that folder changed |
+| `lost` | More changed than could be told: read everything again |
+| `sent <project>` | `saga window`, or a second start on Windows, sent this project |
+| `all` | `saga window --all`, or a second start on Windows with no project, asked for every started saga |
+| `preview <project><tab><saga>` | `saga window --preview` sent this preview |
+
+- A line it cannot read ends it: it prints `saga watch: cannot read <line>` to stderr and exits 2.
+- It exits 0 once stdin closes, so closing the window leaves nothing running.
+- It holds `$XDG_RUNTIME_DIR/saga-window-windows.sock`. `saga window` sends its projects or its preview to that socket before it looks for a Linux window, and exits 0 once it is answered, which is after the window has sent `taken` for each of them; with `--tab` it does not, as with a Linux window.
+- It resolves each project from the current directory, and refuses one that is not a folder with exit 2: `<project> is not a folder`.
+- A socket left by one that was killed is replaced.
+- With `XDG_RUNTIME_DIR` unset it holds no socket and prints `ready` at once.
+
 ## Agent interface
 
 `docs/agent-interface.md` shows every way an agent meets saga, scenario by scenario, with the exact text each command, hook, brief and stop prints.

@@ -12,6 +12,7 @@ Before changing a behavior, read the file that states it, and change that file i
 | [docs/config.md](docs/config.md) | a setting, a hook, a named agent, a feature switch, or where a file is looked for |
 | [docs/commands.md](docs/commands.md) | a command, its output or exit code, or how stops, reviews, findings and ending work |
 | [docs/window.md](docs/window.md) | anything the window draws, a dialog, a key, a notice, or the component preview |
+| [docs/windows.md](docs/windows.md) | how the window runs on Windows, or how it reaches WSL |
 | [docs/harness.md](docs/harness.md) | what a harness runs, or the Claude Code hooks |
 | [docs/agent-interface.md](docs/agent-interface.md) | any line saga prints for an agent, since the tests hold each block to it byte for byte |
 | [docs/architecture.md](docs/architecture.md) | how the crates and modules fit, or where a shared function goes |

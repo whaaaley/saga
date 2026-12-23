@@ -24,6 +24,7 @@ toml_edit = "0.25.21"
 "saga/cli" = { reads = ["crates/saga/src", "README.md"], starts = ["sh", "ps", "kill", "find", "touch", "chmod", "grep", "wc", "cp", "cat", "ls", "sleep", "git"] }
 "saga/progression_boundary" = { reads = ["crates/saga/src"] }
 "saga/stop_and_go" = { starts = ["sh", "ps", "kill", "find", "touch", "chmod", "grep", "wc", "cp", "cat", "ls", "sleep"] }
+"saga/watch" = {}
 "saga_format/saga_format" = {}
 "saga_window/saga-window" = { reads = ["crates/saga_window/src", "crates/saga_window/assets", "crates/saga_window/tests/fixtures", "assets"], starts = ["sh", "ps", "kill", "find", "touch", "chmod", "sleep"] }
 "saga_window/window" = { starts = ["bin:saga", "sh", "ps", "kill", "find", "touch", "chmod", "sleep"] }

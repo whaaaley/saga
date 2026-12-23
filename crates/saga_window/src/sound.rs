@@ -1,3 +1,4 @@
+use crate::system;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -10,17 +11,17 @@ pub(crate) enum Ding {
 }
 
 pub(crate) fn ding_command() -> Vec<String> {
-  vec![String::from("paplay")]
+  vec![String::from(system::PLAYER)]
 }
 
 pub(crate) fn configured_player(config_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> (Vec<String>, Option<String>) {
   let Some(path) = crate::layout::config_path(config_home, home) else { return (ding_command(), None) };
   let (player, warning) = sound_player(std::fs::read_to_string(&path));
-  (player, warning.map(|_| malformed(&path.display().to_string())))
+  (player, warning.map(|_| malformed(&system::shown(&path))))
 }
 
 fn malformed(file: &str) -> String {
-  format!("warning: sound_command in {} is not a list of nonempty strings; sounds play through paplay", file)
+  format!("warning: sound_command in {} is not a list of nonempty strings; sounds play through {}", file, system::PLAYER_NAME)
 }
 
 pub(crate) fn sound_player(read: std::io::Result<String>) -> (Vec<String>, Option<String>) {
@@ -45,12 +46,16 @@ pub(crate) fn sound(ding: Ding) -> &'static [u8] {
   }
 }
 
-pub(crate) fn played_through(player: &[String], ding: Ding) -> std::io::Result<std::process::ExitStatus> {
-  let mut child = Command::new(&player[0]).args(&player[1..]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+pub(crate) fn piped(mut command: Command, sound: &[u8]) -> std::io::Result<std::process::ExitStatus> {
+  let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
   if let Some(mut input) = child.stdin.take() {
-    let _ = input.write_all(sound(ding));
+    let _ = input.write_all(sound);
   }
   child.wait()
+}
+
+pub(crate) fn played_through(player: &[String], ding: Ding) -> std::io::Result<std::process::ExitStatus> {
+  system::play(player, sound(ding))
 }
 
 #[cfg(test)]

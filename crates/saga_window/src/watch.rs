@@ -1,23 +1,9 @@
 use crate::{projects, socket};
-use std::collections::HashMap;
+use saga_format::heard::Wanted;
+#[cfg(unix)]
+use saga_format::watcher::Watcher;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
-
-pub(crate) const WATCH_SETTLE: std::time::Duration = std::time::Duration::from_millis(50);
-pub(crate) const WATCH_SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_millis(100);
-
-#[derive(Debug, PartialEq, Eq, Hash, Clone)]
-pub(crate) struct Wanted {
-  pub(crate) folder: PathBuf,
-  pub(crate) name: Option<String>,
-}
-
-#[derive(Debug, PartialEq, Clone)]
-pub(crate) enum Heard {
-  Changed { folder: PathBuf, name: String },
-  Lost(PathBuf),
-  Overflow,
-}
 
 pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -> Vec<Wanted> {
   let relative = project.strip_prefix("/").unwrap_or(project);
@@ -54,47 +40,6 @@ pub(crate) fn project_watches(home: &Path, project: &Path, inputs: &[PathBuf]) -
   found
 }
 
-pub(crate) fn armed_at(folder: &Path, exists: &dyn Fn(&Path) -> bool) -> PathBuf {
-  folder.ancestors().find(|found| exists(found)).unwrap_or(Path::new("/")).to_path_buf()
-}
-
-pub(crate) fn changed_projects(wanted: &[(PathBuf, Wanted)], heard: &[Heard]) -> Vec<PathBuf> {
-  let mut found: Vec<PathBuf> = Vec::new();
-  for (project, want) in wanted {
-    let hit = heard.iter().any(|report| match report {
-      Heard::Overflow => true,
-      Heard::Lost(folder) => *folder == want.folder,
-      Heard::Changed { folder, name } => *folder == want.folder && agent_log(folder, name).is_none() && want.name.as_ref().is_none_or(|wanted| wanted == name),
-    });
-    if hit && !found.contains(project) {
-      found.push(project.clone());
-    }
-  }
-  found
-}
-
-pub(crate) fn changed_agent_logs(wanted: &[(PathBuf, Wanted)], heard: &[Heard]) -> Vec<(PathBuf, String)> {
-  let mut found: Vec<(PathBuf, String)> = Vec::new();
-  for (project, want) in wanted {
-    for report in heard {
-      let Heard::Changed { folder, name } = report else { continue };
-      let Some(saga) = agent_log(folder, name) else { continue };
-      let entry = (project.clone(), String::from(saga));
-      if *folder == want.folder && !found.contains(&entry) {
-        found.push(entry);
-      }
-    }
-  }
-  found
-}
-
-fn agent_log<'a>(folder: &Path, name: &'a str) -> Option<&'a str> {
-  if !folder.ends_with(".saga/agents") {
-    return None;
-  }
-  name.strip_suffix(".log").or_else(|| name.strip_suffix(".part").and_then(|part| part.rsplit_once('.').map(|(saga, _)| saga)))
-}
-
 pub(crate) fn inputs_after(old: &[PathBuf], listed: &[PathBuf], code: i32) -> Vec<PathBuf> {
   if code == 0 {
     return listed.to_vec();
@@ -104,210 +49,7 @@ pub(crate) fn inputs_after(old: &[PathBuf], listed: &[PathBuf], code: i32) -> Ve
   joined
 }
 
-pub(crate) struct Watcher {
-  descriptor: std::os::fd::OwnedFd,
-  wanted: Vec<(PathBuf, Wanted)>,
-  watches: HashMap<i32, PathBuf>,
-  pending: Vec<PathBuf>,
-  place: Place,
-  unwatched: Vec<PathBuf>,
-  reread_at: Option<std::time::Instant>,
-  agent_logs: Vec<(PathBuf, String)>,
-}
-
-pub(crate) const UNWATCHED_REREAD: std::time::Duration = std::time::Duration::from_secs(2);
-
-type Place = fn(i32, &std::ffi::CStr, u32) -> i32;
-
-fn add_watch(fd: i32, path: &std::ffi::CStr, mask: u32) -> i32 {
-  unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) }
-}
-
-const WATCH_MASK: u32 = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MODIFY | libc::IN_MOVED_FROM | libc::IN_MOVED_TO | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_ONLYDIR;
-
-impl Watcher {
-  pub(crate) fn new() -> std::io::Result<Watcher> {
-    use std::os::fd::FromRawFd;
-    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
-    if raw < 0 {
-      return Err(std::io::Error::last_os_error());
-    }
-    let descriptor = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
-    Ok(Watcher {
-      descriptor,
-      wanted: Vec::new(),
-      watches: HashMap::new(),
-      pending: Vec::new(),
-      place: add_watch,
-      unwatched: Vec::new(),
-      reread_at: None,
-      agent_logs: Vec::new(),
-    })
-  }
-
-  pub(crate) fn set(&mut self, project: &Path, wanted: Vec<Wanted>) {
-    let gained = wanted.iter().any(|want| !self.wanted.iter().any(|(found, had)| found == project && had == want));
-    if gained && !self.pending.iter().any(|found| found == project) {
-      self.pending.push(project.to_path_buf());
-    }
-    self.wanted.retain(|(found, _)| found != project);
-    self.wanted.extend(wanted.into_iter().map(|want| (project.to_path_buf(), want)));
-    for moved in self.rearm() {
-      if !self.pending.contains(&moved) {
-        self.pending.push(moved);
-      }
-    }
-  }
-
-  fn placements(&self) -> Vec<PathBuf> {
-    self.wanted.iter().map(|(_, want)| armed_at(&want.folder, &|path| path.is_dir())).collect()
-  }
-
-  fn rearm(&mut self) -> Vec<PathBuf> {
-    use std::os::fd::AsRawFd;
-    let placements = self.placements();
-    let fd = self.descriptor.as_raw_fd();
-    let stale: Vec<i32> = self.watches.iter().filter(|(_, folder)| !placements.contains(folder)).map(|(watch, _)| *watch).collect();
-    for watch in stale {
-      unsafe { libc::inotify_rm_watch(fd, watch) };
-      self.watches.remove(&watch);
-    }
-    let mut moved = Vec::new();
-    let before: Vec<PathBuf> = self.watches.values().cloned().collect();
-    let mut unwatched = Vec::new();
-    for folder in &placements {
-      if self.watches.values().any(|found| found == folder) || unwatched.contains(folder) {
-        continue;
-      }
-      let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()) else { continue };
-      let watch = (self.place)(fd, &path, WATCH_MASK);
-      if watch >= 0 {
-        self.watches.insert(watch, folder.clone());
-        continue;
-      }
-      if !self.unwatched.contains(folder) {
-        let reason = std::io::Error::last_os_error();
-        eprintln!("warning: cannot watch {}: {}; reading it every {}s instead", folder.display(), reason, UNWATCHED_REREAD.as_secs());
-      }
-      unwatched.push(folder.clone());
-    }
-    self.unwatched = unwatched;
-    if self.unwatched.is_empty() {
-      self.reread_at = None;
-    } else if self.reread_at.is_none() {
-      self.reread_at = Some(std::time::Instant::now() + UNWATCHED_REREAD);
-    }
-    for ((project, _), folder) in self.wanted.iter().zip(&placements) {
-      let placed = !before.contains(folder) && !self.unwatched.contains(folder);
-      if placed && !moved.contains(project) {
-        moved.push(project.clone());
-      }
-    }
-    moved
-  }
-
-  fn ready(&self, timeout: std::time::Duration) -> bool {
-    use std::os::fd::AsRawFd;
-    let mut poll = libc::pollfd {
-      fd: self.descriptor.as_raw_fd(),
-      events: libc::POLLIN,
-      revents: 0,
-    };
-    let millis = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-    unsafe { libc::poll(&mut poll, 1, millis) > 0 }
-  }
-
-  fn drain(&mut self) -> Vec<Heard> {
-    use std::os::fd::AsRawFd;
-    let mut heard = Vec::new();
-    let mut buffer = [0u8; 16 * 1024];
-    loop {
-      let read = unsafe { libc::read(self.descriptor.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
-      let Ok(length) = usize::try_from(read) else { break };
-      if length == 0 {
-        break;
-      }
-      let mut at = 0;
-      let header = std::mem::size_of::<libc::inotify_event>();
-      while at + header <= length {
-        let event: libc::inotify_event = unsafe { std::ptr::read_unaligned(buffer[at..].as_ptr().cast()) };
-        let name_length = event.len as usize;
-        let name_bytes = &buffer[at + header..at + header + name_length];
-        let name = String::from_utf8_lossy(name_bytes.split(|byte| *byte == 0).next().unwrap_or_default()).into_owned();
-        at += header + name_length;
-        if event.mask & libc::IN_Q_OVERFLOW != 0 {
-          heard.push(Heard::Overflow);
-          continue;
-        }
-        let Some(folder) = self.watches.get(&event.wd).cloned() else { continue };
-        if event.mask & (libc::IN_IGNORED | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF) != 0 {
-          self.watches.remove(&event.wd);
-          heard.push(Heard::Lost(folder));
-        } else {
-          heard.push(Heard::Changed { folder, name });
-        }
-      }
-    }
-    heard
-  }
-
-  pub(crate) fn wait(&mut self, timeout: std::time::Duration) -> Vec<PathBuf> {
-    if !self.pending.is_empty() {
-      return std::mem::take(&mut self.pending);
-    }
-    let now = std::time::Instant::now();
-    let until_reread = self.reread_at.map_or(timeout, |at| at.saturating_duration_since(now).min(timeout));
-    if !self.ready(until_reread) {
-      if let Some(at) = self.reread_at.filter(|at| *at <= now + timeout) {
-        std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
-      }
-      return self.reread_unwatched();
-    }
-    let mut heard = self.drain();
-    let limit = std::time::Instant::now() + WATCH_SETTLE_LIMIT;
-    while self.ready(WATCH_SETTLE.min(limit.saturating_duration_since(std::time::Instant::now()))) {
-      heard.extend(self.drain());
-      if std::time::Instant::now() >= limit {
-        break;
-      }
-    }
-    let placements = self.placements();
-    let mut reports = heard.clone();
-    for ((_, want), placed) in self.wanted.iter().zip(&placements) {
-      let stand_in = *placed != want.folder;
-      let on_stand_in = heard.iter().any(|report| matches!(report, Heard::Changed { folder, .. } | Heard::Lost(folder) if folder == placed));
-      if stand_in && on_stand_in {
-        reports.push(Heard::Lost(want.folder.clone()));
-      }
-    }
-    self.agent_logs = changed_agent_logs(&self.wanted, &reports);
-    let mut changed = changed_projects(&self.wanted, &reports);
-    for project in self.rearm().into_iter().chain(self.reread_unwatched()) {
-      if !changed.contains(&project) {
-        changed.push(project);
-      }
-    }
-    changed
-  }
-
-  fn reread_unwatched(&mut self) -> Vec<PathBuf> {
-    let due = self.reread_at.is_some_and(|at| std::time::Instant::now() >= at);
-    if !due {
-      return Vec::new();
-    }
-    self.reread_at = None;
-    let mut found = self.rearm();
-    let placements = self.placements();
-    for ((project, _), folder) in self.wanted.iter().zip(&placements) {
-      if self.unwatched.contains(folder) && !found.contains(project) {
-        found.push(project.clone());
-      }
-    }
-    found
-  }
-}
-
-const WATCH_IDLE: std::time::Duration = std::time::Duration::from_millis(250);
+pub(crate) const WATCH_IDLE: std::time::Duration = std::time::Duration::from_millis(250);
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Batch {
@@ -315,14 +57,16 @@ pub(crate) struct Batch {
   pub(crate) agent_logs: Vec<(PathBuf, String)>,
 }
 
-pub(crate) fn start_watcher(sets: std::sync::mpsc::Receiver<(PathBuf, Vec<Wanted>)>) -> std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Batch>>> {
+pub(crate) type Sets = std::sync::mpsc::Receiver<(PathBuf, Vec<Wanted>)>;
+pub(crate) type Batches = std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Batch>>>;
+
+#[cfg(unix)]
+pub(crate) fn start_watcher(sets: Sets) -> Batches {
   let (sender, batches) = std::sync::mpsc::channel();
   std::thread::spawn(move || {
     let Ok(mut watcher) = Watcher::new() else { return };
     loop {
-      for (project, wanted) in sets.try_iter() {
-        watcher.set(&project, wanted);
-      }
+      watcher.set(sets.try_iter());
       let projects = watcher.wait(WATCH_IDLE);
       let batch = Batch {
         projects,
@@ -355,7 +99,7 @@ pub(crate) fn next_batches(batches: &std::sync::mpsc::Receiver<Batch>) -> Option
 
 pub(crate) fn window_folders() -> Vec<PathBuf> {
   let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
-  let executable = env::current_exe().ok();
+  let executable = env::current_exe().ok().filter(|_| cfg!(unix));
   [registry, executable].into_iter().flatten().filter_map(|path| path.parent().map(Path::to_path_buf)).collect()
 }
 
@@ -379,13 +123,6 @@ mod tests {
     Wanted {
       folder: folder.as_ref().to_path_buf(),
       name: name.map(String::from),
-    }
-  }
-
-  fn changed(folder: &str, name: &str) -> Heard {
-    Heard::Changed {
-      folder: PathBuf::from(folder),
-      name: String::from(name),
     }
   }
 
@@ -444,230 +181,17 @@ mod tests {
   }
 
   #[test]
-  fn a_state_folder_removed_and_recreated_still_reports_the_next_write() {
-    let scratch = Scratch::new("rearm");
-    let project = scratch.0.join("p");
-    fs::create_dir_all(project.join(".saga/state")).unwrap();
-    let mut watcher = Watcher::new().unwrap();
-    watcher.set(&project, vec![wanted(project.join(".saga/state"), None)]);
-
-    fs::remove_dir_all(project.join(".saga/state")).unwrap();
-    assert!(heard_project(&mut watcher, &project));
-    fs::create_dir_all(project.join(".saga/state")).unwrap();
-    assert!(heard_project(&mut watcher, &project));
-    fs::write(project.join(".saga/state/plan.toml"), "x").unwrap();
-
-    assert!(heard_project(&mut watcher, &project));
-  }
-
-  #[test]
-  fn a_folder_whose_watch_cannot_be_placed_is_still_read_on_a_slow_timer() {
-    let scratch = Scratch::new("unwatched");
-    let project = scratch.0.join("p");
-    let state = project.join(".saga/state");
-    fs::create_dir_all(&state).unwrap();
-    let mut watcher = Watcher::new().unwrap();
-    watcher.place = |_, _, _| -1;
-    watcher.set(&project, vec![wanted(&state, None)]);
-    let _ = watcher.wait(PATIENCE);
-
-    let heard = heard_project(&mut watcher, &project);
-
-    assert!(heard);
-  }
-
-  #[test]
-  fn a_folder_whose_watch_cannot_be_placed_waits_for_the_slow_timer_when_set_again() {
-    let scratch = Scratch::new("unwatched-again");
-    let project = scratch.0.join("p");
-    let state = project.join(".saga/state");
-    fs::create_dir_all(&state).unwrap();
-    let mut watcher = Watcher::new().unwrap();
-    watcher.place = |_, _, _| -1;
-    watcher.set(&project, vec![wanted(&state, None)]);
-    let _ = watcher.wait(PATIENCE);
-
-    watcher.set(&project, vec![wanted(&state, None)]);
-
-    assert!(watcher.wait(std::time::Duration::from_millis(100)).is_empty());
-  }
-
-  #[test]
-  fn several_writes_settle_into_one_batch_and_then_nothing() {
-    let scratch = Scratch::new("settle");
-    let project = scratch.0.join("p");
-    fs::create_dir_all(project.join(".saga/state")).unwrap();
-    let mut watcher = Watcher::new().unwrap();
-    watcher.set(&project, vec![wanted(project.join(".saga/state"), None)]);
-
-    watcher.wait(PATIENCE);
-    for index in 0..3 {
-      fs::write(project.join(format!(".saga/state/{}.toml", index)), "x").unwrap();
-    }
-
-    assert_eq!(watcher.wait(PATIENCE), vec![project]);
-    assert_eq!(watcher.wait(std::time::Duration::from_millis(300)), Vec::<PathBuf>::new());
-  }
-
-  #[test]
-  fn a_steady_stream_of_writes_reads_within_the_settle_limit() {
-    let scratch = Scratch::new("stream");
-    let project = scratch.0.join("p");
-    fs::create_dir_all(project.join(".saga/agents")).unwrap();
-    let mut watcher = Watcher::new().unwrap();
-    watcher.set(&project, vec![wanted(project.join(".saga/agents"), None)]);
-    watcher.wait(PATIENCE);
-    let log = project.join(".saga/agents/plan.log");
-    let writer = std::thread::spawn(move || {
-      for index in 0..60 {
-        fs::write(&log, index.to_string()).unwrap();
-        std::thread::sleep(WATCH_SETTLE / 2);
-      }
-    });
-
-    let started = std::time::Instant::now();
-    let batch = watcher.wait(PATIENCE);
-    let took = started.elapsed();
-    writer.join().unwrap();
-
-    assert_eq!((batch, watcher.agent_logs), (Vec::new(), vec![(project, String::from("plan"))]));
-    assert!(took < WATCH_SETTLE_LIMIT * 3, "{:?}", took);
-  }
-
-  #[test]
-  fn a_command_opening_the_lock_without_writing_wakes_nothing() {
-    let scratch = Scratch::new("lock");
-    let project = scratch.0.join("p");
-    fs::create_dir_all(project.join(".saga")).unwrap();
-    fs::write(project.join(".saga/lock"), "").unwrap();
-    let mut watcher = Watcher::new().unwrap();
-    watcher.set(&project, vec![wanted(project.join(".saga"), None)]);
-    watcher.wait(PATIENCE);
-
-    drop(fs::OpenOptions::new().write(true).open(project.join(".saga/lock")).unwrap());
-
-    assert_eq!(watcher.wait(std::time::Duration::from_millis(300)), Vec::<PathBuf>::new());
-  }
-
-  #[test]
-  fn a_new_watch_reads_its_project_once_for_a_change_made_before_it_was_placed() {
-    let scratch = Scratch::new("gap");
-    let project = scratch.0.join("p");
-    fs::create_dir_all(project.join(".saga/state")).unwrap();
-    fs::write(project.join(".saga/state/plan.toml"), "changed after the read").unwrap();
-    let mut watcher = Watcher::new().unwrap();
-
-    watcher.set(&project, vec![wanted(project.join(".saga/state"), None)]);
-
-    assert_eq!(watcher.wait(std::time::Duration::ZERO), vec![project.clone()]);
-    assert_eq!(watcher.wait(std::time::Duration::from_millis(300)), Vec::<PathBuf>::new());
-  }
-
-  #[test]
-  fn a_new_input_in_a_folder_already_watched_reads_its_project_once() {
-    let scratch = Scratch::new("subscribe");
-    let project = scratch.0.join("p");
-    fs::create_dir_all(project.join("sagas")).unwrap();
-    let mut watcher = Watcher::new().unwrap();
-    watcher.set(&project, vec![wanted(project.join("sagas"), Some("plan.toml"))]);
-    watcher.wait(PATIENCE);
-
-    watcher.set(&project, vec![wanted(project.join("sagas"), Some("plan.toml")), wanted(project.join("sagas"), Some("part.toml"))]);
-
-    assert_eq!(watcher.wait(std::time::Duration::ZERO), vec![project.clone()]);
-    assert_eq!(watcher.wait(std::time::Duration::from_millis(300)), Vec::<PathBuf>::new());
-  }
-
-  #[test]
   fn a_project_with_no_saga_left_reports_a_saga_started_there() {
     let scratch = Scratch::new("dormant");
     let project = scratch.0.join("p");
     fs::create_dir_all(project.join(".saga")).unwrap();
     let mut watcher = Watcher::new().unwrap();
-    watcher.set(&project, project_watches(&scratch.0.join("home"), &project, &[]));
+    watcher.set([(project.clone(), project_watches(&scratch.0.join("home"), &project, &[]))]);
 
     fs::create_dir_all(project.join(".saga/state")).unwrap();
     fs::write(project.join(".saga/state/plan.toml"), "x").unwrap();
 
     assert!(heard_project(&mut watcher, &project));
-  }
-
-  #[test]
-  fn an_input_whose_folder_appears_later_reports_its_creation() {
-    let scratch = Scratch::new("input");
-    let project = scratch.0.join("p");
-    fs::create_dir_all(&project).unwrap();
-    let mut watcher = Watcher::new().unwrap();
-    let input = scratch.0.join("far/later/far.toml");
-    watcher.set(&project, vec![wanted(scratch.0.join("far/later"), Some("far.toml"))]);
-
-    fs::create_dir_all(input.parent().unwrap()).unwrap();
-    fs::write(&input, "x").unwrap();
-
-    assert!(heard_project(&mut watcher, &project));
-  }
-
-  #[test]
-  fn a_folder_that_exists_is_watched_itself() {
-    assert_eq!(armed_at(Path::new("/a/b"), &|_| true), PathBuf::from("/a/b"));
-  }
-
-  #[test]
-  fn a_missing_folder_is_watched_through_its_nearest_existing_ancestor() {
-    assert_eq!(armed_at(Path::new("/a/b/c"), &|path| path == Path::new("/a")), PathBuf::from("/a"));
-  }
-
-  #[test]
-  fn a_change_to_a_named_file_changes_its_project_and_another_name_changes_none() {
-    let watched = [(PathBuf::from("/p"), wanted("/p/sagas", Some("plan.toml")))];
-    let heard = |name: &str| changed_projects(&watched, &[changed("/p/sagas", name)]);
-
-    assert_eq!((heard("plan.toml"), heard("other.toml")), (vec![PathBuf::from("/p")], Vec::new()));
-  }
-
-  #[test]
-  fn a_change_in_a_shared_folder_changes_every_project_subscribed_to_it() {
-    let watched = [(PathBuf::from("/p"), wanted("/shared", None)), (PathBuf::from("/q"), wanted("/shared", None)), (PathBuf::from("/r"), wanted("/other", None))];
-
-    let found = changed_projects(&watched, &[changed("/shared", "x")]);
-
-    assert_eq!(found, vec![PathBuf::from("/p"), PathBuf::from("/q")]);
-  }
-
-  #[test]
-  fn a_lost_watch_changes_its_projects() {
-    let watched = [(PathBuf::from("/p"), wanted("/p/.saga/state", None))];
-
-    assert_eq!(changed_projects(&watched, &[Heard::Lost(PathBuf::from("/p/.saga/state"))]), vec![PathBuf::from("/p")]);
-  }
-
-  #[test]
-  fn an_agent_log_change_reads_no_project_whole() {
-    let watched = [(PathBuf::from("/p"), wanted("/p/.saga/agents", None)), (PathBuf::from("/p"), wanted("/p/.saga/state", None))];
-
-    let found = changed_projects(&watched, &[changed("/p/.saga/agents", "plan.log")]);
-
-    assert_eq!(found, Vec::<PathBuf>::new());
-  }
-
-  #[test]
-  fn an_agent_log_change_reads_only_that_sagas_run_output() {
-    let watched = [(PathBuf::from("/p"), wanted("/p/.saga/agents", None)), (PathBuf::from("/p"), wanted("/p/.saga/state", None))];
-
-    let found = changed_agent_logs(&watched, &[changed("/p/.saga/agents", "plan.log")]);
-
-    assert_eq!(found, vec![(PathBuf::from("/p"), String::from("plan"))]);
-  }
-
-  #[test]
-  fn an_overflow_changes_every_project_once() {
-    let watched = [
-      (PathBuf::from("/p"), wanted("/p/.saga", None)),
-      (PathBuf::from("/p"), wanted("/p/.saga/state", None)),
-      (PathBuf::from("/q"), wanted("/q/.saga", None)),
-    ];
-
-    assert_eq!(changed_projects(&watched, &[Heard::Overflow]), vec![PathBuf::from("/p"), PathBuf::from("/q")]);
   }
 
   #[test]
@@ -682,5 +206,27 @@ mod tests {
     let old = [PathBuf::from("/a"), PathBuf::from("/b")];
 
     assert_eq!(inputs_after(&old, &[PathBuf::from("/a"), PathBuf::from("/c")], 2), vec![PathBuf::from("/a"), PathBuf::from("/b"), PathBuf::from("/c")]);
+  }
+
+  #[test]
+  fn a_project_set_after_the_start_is_read_once() {
+    let scratch = Scratch::new("start");
+    let project = scratch.0.join("p");
+    fs::create_dir_all(&project).unwrap();
+    let (sets, given) = std::sync::mpsc::channel();
+    let batches = start_watcher(given);
+
+    sets.send((project.clone(), vec![wanted(&project, None)])).unwrap();
+
+    let batches = batches.lock().unwrap();
+    let read = (0..20).filter_map(|_| batches.recv_timeout(PATIENCE).ok()).find(|batch| !batch.projects.is_empty());
+    assert_eq!(read.unwrap().projects, vec![project]);
+  }
+
+  #[test]
+  fn the_window_watches_the_folder_its_own_program_is_in() {
+    let program = env::current_exe().unwrap();
+
+    assert!(window_folders().contains(&program.parent().unwrap().to_path_buf()));
   }
 }

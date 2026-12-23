@@ -1,3 +1,4 @@
+use crate::system;
 use gpui::TextRenderingMode;
 
 pub(crate) fn configured_smoothing(config_home: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> (TextRenderingMode, Option<String>) {
@@ -5,7 +6,7 @@ pub(crate) fn configured_smoothing(config_home: Option<&std::ffi::OsStr>, home: 
     return (TextRenderingMode::PlatformDefault, None);
   };
   let (mode, warning) = text_smoothing(std::fs::read_to_string(&path));
-  (mode, warning.map(|_| malformed(&path.display().to_string())))
+  (mode, warning.map(|_| malformed(&system::shown(&path))))
 }
 
 fn malformed(file: &str) -> String {

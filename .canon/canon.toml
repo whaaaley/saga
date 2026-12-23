@@ -758,14 +758,15 @@ Decided by Dustin on 2026-12-12.
 # Language, platform and runtime
 
 [[rule]]
-title = "Linux only"
+title = "The CLI on Linux, the window on Linux and Windows"
 paths = ["README.md"]
 claims = [
-  { op = "contains", value = "which builds on Linux only" },
+  { op = "contains", value = "`saga` runs on Linux, and on Windows it runs inside WSL." },
 ]
 why = """
-The window builds and is checked on Linux alone, since other platforms would add a build matrix with no user.
-Decided by Dustin on 2026-12-02.
+saga runs on Linux alone, and saga-window on Linux and on Windows, where it runs the saga inside WSL through its command line, so no second saga has to be kept working.
+It rejects saga on Windows itself and a window for any other platform, which would add a build matrix with no user.
+Decided by Dustin on 2026-12-02 for Linux alone, and revised on 2026-12-23.
 """
 
 [[rule]]
@@ -972,7 +973,7 @@ Modeled on canon's rule that the root holds only its allowed files.
 
 [[rule]]
 title = "scripts holds only saga's own scripts"
-paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/archive.sh", "!scripts/ci/build-archive.sh", "!scripts/screens", "!scripts/loc.sh", "!scripts/tests.py"]
+paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/archive.sh", "!scripts/ci/build-archive.sh", "!scripts/ci/windows.py", "!scripts/screens", "!scripts/loc.sh", "!scripts/tests.py"]
 kind = "file"
 forbidden = true
 why = """
@@ -1306,7 +1307,7 @@ Decided by Dustin on 2026-12-02.
 
 [[rule]]
 title = "One window per session"
-paths = ["crates/saga_window/src/main.rs"]
+paths = ["crates/saga_window/src/linux.rs"]
 claims = [
   { op = "contains", value = "XDG_RUNTIME_DIR" },
 ]
@@ -1331,13 +1332,13 @@ Decided by Dustin on 2026-12-03.
 
 [[rule]]
 title = "The window answers a sent project once it is listed"
-paths = ["crates/saga_window/src/socket.rs"]
+paths = ["crates/saga_format/src/sockets.rs"]
 claims = [
-  { op = "contains", value = "pub(crate) fn answer" },
+  { op = "contains", value = "pub fn answer" },
 ]
 why = """
 A window sending its projects to a running window waits for a one-byte answer written only after the projects are merged, and sends again to a window that closes first, so no project is lost between the two.
-Since the move to canon it is checked in crates/saga_window/src/socket.rs: contains `pub(crate) fn answer`.
+Since the move to canon it is checked in crates/saga_format/src/sockets.rs: contains `pub fn answer`.
 Decided by Dustin on 2026-12-04.
 """
 

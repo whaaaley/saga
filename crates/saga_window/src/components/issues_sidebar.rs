@@ -5,6 +5,7 @@ use crate::issues;
 use crate::issues::{DepLine, Issue, IssueStatus, Listing, Row};
 use crate::list_rows::{Estimate, OVERDRAW, changed_range, splice_in_place};
 use crate::style::{BLUE, EDGE, GLYPH_SIZE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT, first_line_icon_top};
+use crate::system;
 use gpui::{AnyElement, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, StatefulInteractiveElement, Styled, Transformation, div, list, percentage, px, rgb, svg};
 use std::path::Path;
 use std::sync::Arc;
@@ -146,10 +147,8 @@ fn issue_row(index: usize, issue: &Issue, listing: &Listing, project: &Path) -> 
     .py_2()
     .child(icon)
     .child(text);
-  if let Some(link) = issue.link.as_deref().and_then(|link| issues::openable(link, project)) {
-    row = row.cursor_pointer().on_click(move |_, _, _| {
-      let _ = std::process::Command::new("xdg-open").arg(&link).spawn();
-    });
+  if let Some(link) = issue.link.as_deref().and_then(|link| issues::openable(link, project)).filter(|link| system::opens(link)) {
+    row = row.cursor_pointer().on_click(move |_, _, _| system::open(link.as_ref()));
   }
   row.into_any_element()
 }

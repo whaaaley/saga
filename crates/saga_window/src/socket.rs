@@ -3,126 +3,33 @@ use crate::tabs::SagaTab;
 use crate::{projects, version};
 use saga_format::stream::{EventLog, Press};
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::FileTypeExt;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::Duration;
 
+#[cfg(unix)]
 pub(crate) fn socket_path(runtime: Option<&std::ffi::OsStr>, all: bool, projects: &[PathBuf]) -> Option<PathBuf> {
   let name = if all { String::from("saga-window.sock") } else { format!("saga-window-{:016x}.sock", project_set_hash(projects)) };
   runtime.map(|folder| Path::new(folder).join(name))
 }
 
-#[derive(Debug, PartialEq, Clone)]
-pub(crate) struct Asked {
-  pub(crate) projects: Vec<PathBuf>,
-  pub(crate) preview: Option<(PathBuf, String)>,
-}
-
-const PREVIEW_MARK: u8 = 1;
-
-pub(crate) fn preview_bytes(project: &Path, saga: &str) -> Vec<u8> {
-  let mut bytes = vec![PREVIEW_MARK];
-  bytes.extend_from_slice(saga.as_bytes());
-  bytes.push(0);
-  bytes.extend_from_slice(project.as_os_str().as_bytes());
-  bytes.push(0);
-  bytes
-}
-
-pub(crate) fn asked(bytes: &[u8]) -> Asked {
-  let Some(rest) = bytes.strip_prefix(&[PREVIEW_MARK]) else {
-    return Asked {
-      projects: projects::listed_projects(bytes),
-      preview: None,
-    };
-  };
-  let mut parts = rest.splitn(2, |byte| *byte == 0);
-  let saga = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
-  let projects = projects::listed_projects(parts.next().unwrap_or_default());
-  let preview = projects.first().cloned().filter(|_| !saga.is_empty()).map(|project| (project, saga));
-  Asked { projects, preview }
-}
-
+#[cfg(unix)]
 pub(crate) fn preview_sockets(runtime: Option<&std::ffi::OsStr>, project: &Path) -> Vec<PathBuf> {
   let alone = [project.to_path_buf()];
   [socket_path(runtime, true, &[]), socket_path(runtime, false, &alone)].into_iter().flatten().collect()
 }
 
+#[cfg(unix)]
 pub(crate) fn project_set_hash(projects: &[PathBuf]) -> u64 {
   let mut sorted: Vec<&PathBuf> = projects.iter().collect();
   sorted.sort();
   sorted.dedup();
   let mut hash: u64 = 0xcbf29ce484222325;
   for project in sorted {
-    for byte in project.as_os_str().as_bytes().iter().chain(std::iter::once(&0)) {
+    for byte in project.as_os_str().as_encoded_bytes().iter().chain(std::iter::once(&0)) {
       hash ^= u64::from(*byte);
       hash = hash.wrapping_mul(0x100000001b3);
     }
   }
   hash
-}
-
-pub(crate) fn listen(path: &Path) -> std::io::Result<UnixListener> {
-  let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock"))?;
-  lock.lock()?;
-  match UnixListener::bind(path) {
-    Err(error) if error.kind() == ErrorKind::AddrInUse => {
-      let refused = match UnixStream::connect(path) {
-        Ok(_) => return Err(error),
-        Err(connecting) => connecting.kind() == ErrorKind::ConnectionRefused,
-      };
-      let is_socket = fs::symlink_metadata(path)?.file_type().is_socket();
-      if !refused || !is_socket {
-        return Err(std::io::Error::new(ErrorKind::AlreadyExists, format!("{} is not a window's socket", path.display())));
-      }
-      fs::remove_file(path)?;
-      UnixListener::bind(path)
-    }
-    bound => bound,
-  }
-}
-
-pub(crate) const RESEND_FOR: Duration = Duration::from_secs(30);
-
-pub(crate) fn launch_bytes(projects: &[PathBuf], previewing: Option<(&Path, &str)>) -> Vec<u8> {
-  if let Some((project, saga)) = previewing {
-    return preview_bytes(project, saga);
-  }
-  let mut bytes = Vec::new();
-  for project in projects {
-    bytes.extend_from_slice(project.as_os_str().as_bytes());
-    bytes.push(0);
-  }
-  bytes
-}
-
-pub(crate) fn send_bytes(path: &Path, bytes: &[u8]) -> bool {
-  let Ok(first) = UnixStream::connect(path) else { return false };
-  let started = std::time::Instant::now();
-  let mut connected = Ok(first);
-  loop {
-    if let Ok(stream) = connected
-      && answered(stream, bytes)
-    {
-      return true;
-    }
-    if started.elapsed() >= RESEND_FOR {
-      return false;
-    }
-    std::thread::sleep(Duration::from_millis(100));
-    connected = UnixStream::connect(path);
-  }
-}
-
-pub(crate) fn answered(mut stream: UnixStream, bytes: &[u8]) -> bool {
-  let written = stream.write_all(bytes).and_then(|_| stream.shutdown(std::net::Shutdown::Write));
-  let timed = stream.set_read_timeout(Some(RESEND_FOR));
-  let mut answer = [0u8; 1];
-  written.is_ok() && timed.is_ok() && stream.read(&mut answer).is_ok_and(|count| count == 1)
 }
 
 pub(crate) fn with_requested(watched: &[PathBuf], requested: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -364,35 +271,18 @@ pub(crate) fn holds_current_saga(project: &Path) -> bool {
   })
 }
 
-pub(crate) fn receive(listener: UnixListener, requests: mpsc::Sender<(Asked, UnixStream)>) {
-  for connection in listener.incoming() {
-    let Ok(mut stream) = connection else { continue };
-    if stream.set_read_timeout(Some(Duration::from_secs(5))).is_err() {
-      continue;
-    }
-    let mut bytes = Vec::new();
-    if stream.read_to_end(&mut bytes).is_err() {
-      continue;
-    }
-    if requests.send((asked(&bytes), stream)).is_err() {
-      return;
-    }
-  }
-}
-
-pub(crate) fn answer(senders: Vec<UnixStream>) {
-  for mut sender in senders {
-    let _ = sender.write_all(b"\n");
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::fixtures;
   use crate::version::SAGA_VERSION;
+  use saga_format::launch::{Asked, asked, launch_bytes, preview_bytes};
+  use saga_format::sockets::{answer, listen, receive, send_bytes};
   use saga_format::stream::Line as _;
   use std::collections::HashSet;
+  use std::os::unix::net::UnixListener;
+  use std::sync::mpsc;
+  use std::time::Duration;
 
   fn refused(stderr: &str) -> crate::parse::Run {
     let (stdout, stderr) = (String::new(), String::from(stderr));
@@ -407,6 +297,7 @@ mod tests {
     assert_eq!(
       asked(&bytes),
       Asked {
+        all: false,
         projects: vec![project.clone()],
         preview: Some((project, String::from("other/plan.toml")))
       }
@@ -414,6 +305,7 @@ mod tests {
     assert_eq!(
       asked(b"/a\0/b\0"),
       Asked {
+        all: false,
         projects: vec![PathBuf::from("/a"), PathBuf::from("/b")],
         preview: None
       }

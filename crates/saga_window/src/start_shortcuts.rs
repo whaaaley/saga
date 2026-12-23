@@ -1,3 +1,4 @@
+use crate::system;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -6,7 +7,7 @@ pub(crate) fn configured_shortcuts(config_home: Option<&OsStr>, home: Option<&Os
     return (true, None);
   };
   let (shown, warning) = shortcuts_on_start(std::fs::read_to_string(&path));
-  (shown, warning.map(|_| malformed(&path.display().to_string())))
+  (shown, warning.map(|_| malformed(&system::shown(&path))))
 }
 
 fn malformed(file: &str) -> String {
@@ -27,7 +28,7 @@ pub(crate) fn shortcuts_on_start(read: std::io::Result<String>) -> (bool, Option
 
 pub(crate) fn setting_line(global: &Path, home: Option<&OsStr>) -> String {
   let under_home = home.and_then(|home| global.strip_prefix(home).ok());
-  let shown = under_home.map_or_else(|| global.display().to_string(), |rest| format!("~/{}", rest.display()));
+  let shown = under_home.map_or_else(|| system::shown(global), |rest| format!("~/{}", system::shown(rest)));
   format!("Set shortcuts_on_start = false in [saga-window] of {} to open without this", shown)
 }
 

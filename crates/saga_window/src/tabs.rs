@@ -5,6 +5,7 @@ use crate::notices;
 use crate::notices::{HeardPoll, Polled, RunKey};
 use crate::parse::{Run, View};
 use crate::sign_off::{SignOff, SignOffs, Waiting};
+use crate::system;
 use crate::{parse, sign_off, socket, version, watch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,12 +14,12 @@ pub(crate) const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab 
 
 pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
   if args.is_empty() {
-    return Ok(vec![PathBuf::from(".")]);
+    return Ok(system::here());
   }
   let mut found = Vec::new();
   for arg in args {
     let project = PathBuf::from(arg);
-    if !project.is_dir() {
+    if !system::is_project(&project) {
       return Err(format!("{} is not a directory\n{}", arg, USAGE));
     }
     found.push(project);

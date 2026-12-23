@@ -1,7 +1,8 @@
+use crate::system;
 use crate::tabs::Lifecycle;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -141,6 +142,7 @@ pub(crate) fn list_command() -> [String; 2] {
   [String::from("status"), String::from("--list")]
 }
 
+#[cfg(unix)]
 pub(crate) fn candidates(executable: &Path) -> Vec<PathBuf> {
   let mut found = Vec::new();
   if let Some(folder) = executable.parent() {
@@ -157,14 +159,8 @@ pub(crate) fn run(sagas: &[PathBuf], project: &Path, args: &[String]) -> Run {
 pub(crate) fn run_with_input(sagas: &[PathBuf], project: &Path, args: &[String], input: Option<String>) -> Run {
   let command = args.join(" ");
   for saga in sagas {
-    let started = Command::new(saga)
-      .args(args)
-      .current_dir(project)
-      .env("SAGA_WINDOW", "1")
-      .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped())
-      .spawn();
+    let Some(mut program) = system::command(saga, project) else { continue };
+    let started = program.args(args).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let output = match started.and_then(|mut child| {
       if let (Some(text), Some(mut stdin)) = (&input, child.stdin.take()) {
         use std::io::Write;
@@ -172,6 +168,7 @@ pub(crate) fn run_with_input(sagas: &[PathBuf], project: &Path, args: &[String],
       }
       child.wait_with_output()
     }) {
+      Ok(output) if system::missing(&output) => continue,
       Ok(output) => output,
       Err(error) if error.kind() == ErrorKind::NotFound => continue,
       Err(error) => return Run::Failed(format!("cannot run {}: {}", saga.display(), error)),

@@ -11,6 +11,11 @@ why = "saga has no konsistent; its window crate builds gpui against Wayland, X11
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
 
+[[files.".github/workflows/check.yaml".4b4141939fe9]]
+why = "saga's tests run through scripts/check test, and its window also ships for Windows, so a Windows job builds and opens it"
+verdict = "project"
+behavior = "Dropping the job would release a Windows window nobody opened"
+
 [[files.".github/workflows/check.yaml".63f916f26c3c]]
 why = "saga has no go.mod; its Go runs only motto by its pinned version"
 verdict = "project"
@@ -20,11 +25,6 @@ behavior = "aligning would read a go.mod saga does not have"
 why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
-
-[[files.".github/workflows/check.yaml".bb96fac52b78]]
-why = "saga's tests run through scripts/check test"
-verdict = "project"
-behavior = "aligning would run go test on a Rust workspace"
 
 [[files.".github/workflows/check.yaml".d3a0ff07b303]]
 why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
@@ -42,10 +42,10 @@ why = "saga has no go.mod; the only Go it runs is cadence, by its pinned version
 verdict = "project"
 behavior = "aligning would read a go.mod saga does not have"
 
-[[files.".github/workflows/release.yaml".879d3d321bb4]]
-why = "saga ships a Linux archive of saga and saga-window, built on Debian 12 with SAGA_VERSION set to the release tag; parity ships no binaries"
+[[files.".github/workflows/release.yaml".a8b346857e68]]
+why = "saga ships a Linux archive of saga and saga-window, built on Debian 12, and a Windows zip of saga-window; parity ships neither"
 verdict = "project"
-behavior = "aligning would stop shipping the archive"
+behavior = "Aligning would leave a release without the programs its docs tell a user to download"
 [files.".gitignore"]
 
 [[files.".gitignore".8f43c19eedc0]]
@@ -184,15 +184,16 @@ why = "saga is Rust: its page names the rust topic and its README a Release and 
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
 
-[[files."scripts/check".91ca119924fc]]
-why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
-verdict = "project"
-behavior = "aligning would run Go tooling against a Rust workspace"
-
 [[files."scripts/check".9d3666b19b2f]]
 why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
 verdict = "project"
 behavior = "aligning would run Go tooling against a Rust workspace"
+
+[[files."scripts/check".9f20aa45ee10]]
+why = "saga is Rust: scripts/tests.py runs and counts its tests, and its two files of system calls are glue as main.rs is"
+verdict = "project"
+behavior = "Aligning would run go test, which saga has none of, or ask a Linux test to compile Windows calls"
+notes = "scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage. linux.rs and windows.rs hold only calls to each system."
 
 [[files."scripts/check".a63b68b23eaa]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
@@ -230,6 +231,12 @@ behavior = "aligning would release an archive that may not start on the systems 
 why = "saga ships one Linux archive of saga and saga-window, built by this script in the release workflow"
 verdict = "project"
 behavior = "aligning would drop the archive the release uploads"
+[files."scripts/ci/windows.py"]
+
+[[files."scripts/ci/windows.py".file]]
+why = "only saga has a window that runs on Windows with its CLI inside WSL"
+verdict = "project"
+behavior = "Removing it would leave that pair unchecked before a release"
 [files."scripts/compared"]
 
 [[files."scripts/compared".file]]

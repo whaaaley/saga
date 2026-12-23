@@ -19,7 +19,8 @@ test() {
 
 cov() {
   # Files a test cannot mount, so a line changed there counts for nothing and its choices belong in tested code.
-  glue="crates/saga_window/src/main.rs crates/saga_window/src/window_preview.rs"
+  # linux.rs and windows.rs hold the calls to each system: the running window alone makes them, and a Linux test cannot compile the second.
+  glue="crates/saga_window/src/main.rs crates/saga_window/src/window_preview.rs crates/saga_window/src/linux.rs crates/saga_window/src/windows.rs"
   report=$(mktemp)
   trap 'rm -f "$report"' EXIT
   # Tests that already passed as they stand are not run again: their coverage was kept with the pass.

@@ -6,15 +6,15 @@ why = "saga is Rust: rustup sets it up, its window crate builds against Wayland,
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 
+[[files.".github/workflows/check.yaml".4b4141939fe9]]
+why = "saga's tests run through scripts/check test, and its window also ships for Windows, so a Windows job builds and opens it"
+verdict = "project"
+behavior = "Dropping the job would release a Windows window nobody opened"
+
 [[files.".github/workflows/check.yaml".8d10c93cf956]]
 why = "saga has no chart or Go coverage step, and saga-window builds on Linux only, so its lint and tests run in one Linux job"
 verdict = "project"
 behavior = "aligning would run checks and platforms saga does not have"
-
-[[files.".github/workflows/check.yaml".bb96fac52b78]]
-why = "saga's tests run through scripts/check test"
-verdict = "project"
-behavior = "aligning would run go test on a Rust workspace"
 
 [[files.".github/workflows/check.yaml".edcf3d289d3a]]
 why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
@@ -47,12 +47,12 @@ why = "saga ships one Linux archive, not a per-platform Go binary matrix"
 verdict = "project"
 behavior = "aligning would build Go binaries saga does not have"
 
-[[files.".github/workflows/release.yaml".e4014a5809c8]]
-why = "saga uploads its one Linux archive, not per-platform Go binaries"
+[[files.".github/workflows/release.yaml".b7c5acc6eb35]]
+why = "saga ships a Linux archive of saga and saga-window, built on Debian 12, and a Windows zip of saga-window; canon ships neither"
 verdict = "project"
-behavior = "aligning would upload Go binaries saga does not build"
+behavior = "Aligning would leave a release without the programs its docs tell a user to download"
 
-[[files.".github/workflows/release.yaml".e9bb5c1c9f52]]
+[[files.".github/workflows/release.yaml".e4014a5809c8]]
 why = "saga uploads its one Linux archive, not per-platform Go binaries"
 verdict = "project"
 behavior = "aligning would upload Go binaries saga does not build"
@@ -187,11 +187,6 @@ why = "saga is Rust: its page names the rust topic and its README a Release and 
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
 
-[[files."scripts/check".653215bb98a0]]
-why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
-verdict = "project"
-behavior = "aligning would run Go tooling against a Rust workspace"
-
 [[files."scripts/check".80d861719ada]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
@@ -231,6 +226,12 @@ behavior = "aligning would require a go topic and a Go Reference badge for a pro
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+
+[[files."scripts/check".bf543811f33c]]
+why = "saga is Rust: scripts/tests.py runs and counts its tests, and its two files of system calls are glue as main.rs is"
+verdict = "project"
+behavior = "Aligning would run go test, which saga has none of, or ask a Linux test to compile Windows calls"
+notes = "scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage. linux.rs and windows.rs hold only calls to each system."
 [files."scripts/ci/archive.sh"]
 
 [[files."scripts/ci/archive.sh".file]]
@@ -243,6 +244,12 @@ behavior = "aligning would release an archive that may not start on the systems 
 why = "saga ships one Linux archive of saga and saga-window, built by this script in the release workflow"
 verdict = "project"
 behavior = "aligning would drop the archive the release uploads"
+[files."scripts/ci/windows.py"]
+
+[[files."scripts/ci/windows.py".file]]
+why = "only saga has a window that runs on Windows with its CLI inside WSL"
+verdict = "project"
+behavior = "Removing it would leave that pair unchecked before a release"
 [files."scripts/compared"]
 
 [[files."scripts/compared".file]]

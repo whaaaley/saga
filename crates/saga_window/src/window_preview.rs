@@ -29,6 +29,9 @@ mod sign_off_facts;
 mod socket;
 mod sound;
 mod style;
+#[cfg_attr(unix, path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod system;
 mod tabs;
 mod toasts;
 mod unstarted;

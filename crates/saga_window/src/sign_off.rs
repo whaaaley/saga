@@ -1,6 +1,7 @@
 use crate::parse;
 use crate::parse::{Current, Kind, Mark, Question, Run, View};
 use crate::socket::Filed;
+use crate::system;
 use crate::tabs::{Lifecycle, SagaTab};
 use std::collections::HashMap;
 use std::fs;
@@ -249,20 +250,17 @@ pub(crate) fn restart_arguments(projects: &[PathBuf]) -> Vec<std::ffi::OsString>
 }
 
 pub(crate) fn restart(executable: &Path, projects: &[PathBuf], save: &mut dyn FnMut()) -> String {
-  use std::os::unix::process::CommandExt;
   save();
-  let error = Command::new(executable).args(restart_arguments(projects)).exec();
-  unsafe {
-    libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-  }
+  let mut command = Command::new(executable);
+  command.args(restart_arguments(projects));
+  let error = system::replaced_by(command);
   format!("cannot start the new build {}: {}", executable.display(), error)
 }
 
 pub(crate) fn standing_at(path: &Path) -> Option<Standing> {
-  use std::os::unix::fs::MetadataExt;
   let metadata = fs::metadata(path).ok()?;
   Some(Standing {
-    inode: metadata.ino(),
+    inode: system::build_of(&metadata)?,
     regular: metadata.is_file(),
   })
 }

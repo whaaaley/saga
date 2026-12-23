@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use crate::components::agent_sidebar::SidebarInput;
 use crate::components::band::BandInput;
 use crate::components::dialog::Close;
@@ -27,7 +29,6 @@ use crate::socket::{Filed, StripRow};
 use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MUTED, RED, TEXT};
 use crate::tabs::{Inputs, Lifecycle, Listed, Project, SagaTab, SagaTabs};
 use crate::toasts::{TOAST_TOP, Toasts};
-use crate::watch::Wanted;
 use gpui::{AnyElement, App, Bounds, Context, FocusHandle, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size};
 
 mod animation;
@@ -57,11 +58,16 @@ mod socket;
 mod sound;
 mod start_shortcuts;
 mod style;
+#[cfg_attr(unix, path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod system;
 mod tabs;
 mod toasts;
 mod unstarted;
 use saga_format::version;
 mod watch;
+#[cfg(any(windows, test))]
+mod wsl;
 
 mod components {
   pub mod agent_output;
@@ -97,19 +103,17 @@ mod components {
   pub mod viewer;
 }
 
+use saga_format::heard::Wanted;
+use saga_format::launch;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
-use std::io::ErrorKind;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::process::exit;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
 use std::time::Duration;
 
 struct AgentPane {
@@ -138,6 +142,7 @@ struct SagaWindow {
   tabs: SagaTabs,
   states: HashMap<SagaTab, Project>,
   empty: View,
+  trouble: Option<String>,
   first_read: tabs::FirstRead,
   lazy: std::cell::RefCell<LazyList>,
   agent_pane: std::cell::RefCell<AgentPane>,
@@ -223,6 +228,7 @@ impl SagaWindow {
       },
       states: HashMap::new(),
       empty: View::NoSaga,
+      trouble: None,
       first_read: tabs::FirstRead { read: 0, total: 0, settled: false },
       lazy: std::cell::RefCell::new(LazyList::new(false)),
       agent_pane: std::cell::RefCell::new(AgentPane::new()),
@@ -1127,7 +1133,7 @@ impl SagaWindow {
     self.place = Some(false);
   }
 
-  fn take_asked(&mut self, asked: Vec<socket::Asked>) -> Vec<PathBuf> {
+  fn take_asked(&mut self, asked: Vec<launch::Asked>) -> Vec<PathBuf> {
     let mut previewed = Vec::new();
     for asked in asked {
       self.projects = socket::with_requested(&self.projects, asked.projects);
@@ -1404,6 +1410,7 @@ impl SagaWindow {
       Some(_) => return div().flex_1().into_any_element(),
       None => (self.empty.clone(), None),
     };
+    let view = self.trouble.clone().map_or(view, View::Refused);
     let (waiting, mut buttons) = self.sign_off_buttons(cx).unzip();
     let (status, current, state) = match view {
       View::NotFound => return message::centered(SEARCH_PATH, MUTED, "saga not found".into()),
@@ -1756,7 +1763,7 @@ fn line_count(bytes: &[u8]) -> usize {
 }
 
 fn git(project: &Path, arguments: &[&str]) -> String {
-  let output = Command::new("git").arg("-C").arg(project).args(arguments).output();
+  let output = system::command(Path::new("git"), project).and_then(|mut git| git.args(arguments).output().ok());
   output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
 }
 
@@ -1768,10 +1775,9 @@ const PRESS_REDRAW: std::time::Duration = std::time::Duration::from_millis(80);
 
 fn image_snapshot(path: &Path) -> Option<PathBuf> {
   use std::io::{Read, Write};
-  use std::os::unix::fs::OpenOptionsExt;
   let kind = path.extension()?.to_string_lossy().to_lowercase();
   let (_, magic) = VIEWABLE.iter().find(|(name, _)| *name == kind)?;
-  let mut source = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+  let mut source = system::opened_itself(path).ok()?;
   if !source.metadata().ok()?.file_type().is_file() {
     return None;
   }
@@ -1782,7 +1788,7 @@ fn image_snapshot(path: &Path) -> Option<PathBuf> {
   }
   let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
   let snapshot = env::temp_dir().join(format!("saga-open-{}-{}.{}", std::process::id(), stamp, kind));
-  let mut copy = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&snapshot).ok()?;
+  let mut copy = system::created_private(&snapshot).ok()?;
   copy.write_all(&bytes).ok()?;
   Some(snapshot)
 }
@@ -1807,7 +1813,7 @@ fn opener(path: PathBuf) -> Open {
     let path = path.clone();
     std::thread::spawn(move || {
       if let Some(snapshot) = image_snapshot(&path) {
-        let _ = Command::new("xdg-open").arg(snapshot).spawn();
+        system::open(snapshot.as_os_str());
       }
     });
   })
@@ -1842,7 +1848,7 @@ fn strip_target(row: &StripRow) -> DialogTarget {
   }
 }
 
-async fn next_batch(batches: &std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<watch::Batch>>>, cx: &mut gpui::AsyncApp) -> Option<watch::Batch> {
+async fn next_batch(batches: &watch::Batches, cx: &mut gpui::AsyncApp) -> Option<watch::Batch> {
   let receiver = batches.clone();
   let batch = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| watch::next_batches(&found)) }).await;
   if batch.is_none() {
@@ -2087,12 +2093,14 @@ fn opened_tab(sagas: &[PathBuf], projects: &[PathBuf], launching: &tabs::Launchi
 }
 
 fn main() {
+  #[cfg(windows)]
+  system::attach_console();
   let args: Vec<String> = env::args().skip(1).collect();
   if matches!(args.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), ["--version"] | ["-v"]) {
     println!("saga-window {}", saga_format::version::build_version(option_env!("SAGA_VERSION")));
     return;
   }
-  let launch = match tabs::launch(&args) {
+  let launch = match tabs::launch(&system::entered(args)) {
     Ok(launch) => launch,
     Err(refused) => {
       eprintln!("{}", refused);
@@ -2101,18 +2109,9 @@ fn main() {
   };
   let all = launch.all;
   let launching = launch.tab.map(|saga| tabs::Launching::new(saga, launch.show));
-  let projects: Vec<PathBuf> = launch.projects.iter().map(|project| fs::canonicalize(project).unwrap_or_else(|_| project.clone())).collect();
+  let projects: Vec<PathBuf> = launch.projects.iter().map(|project| system::resolved(project)).collect();
   let previewing = launch.preview.clone().map(|argument| (projects[0].clone(), argument));
-  if let Some((project, argument)) = &previewing {
-    let bytes = socket::preview_bytes(project, argument);
-    if socket::preview_sockets(env::var_os("XDG_RUNTIME_DIR").as_deref(), project).iter().any(|path| socket::send_bytes(path, &bytes)) {
-      exit(0);
-    }
-  }
-  let sagas = match env::current_exe() {
-    Ok(executable) => parse::candidates(&executable),
-    Err(_) => vec![PathBuf::from("saga")],
-  };
+  let sagas = system::sagas();
   let opening = match launching.as_ref().map(|launching| opened_tab(&sagas, &projects, launching)).transpose() {
     Ok(opening) => opening,
     Err(refused) => {
@@ -2120,24 +2119,7 @@ fn main() {
       exit(2);
     }
   };
-  let socket = socket::socket_path(env::var_os("XDG_RUNTIME_DIR").as_deref(), launch.all, &projects).filter(|_| opening.is_none());
-  let asking = socket::launch_bytes(&projects, previewing.as_ref().map(|(project, argument)| (project.as_path(), argument.as_str())));
-  let listener = match &socket {
-    Some(path) if socket::send_bytes(path, &asking) => exit(0),
-    Some(path) => match socket::listen(path) {
-      Ok(listener) => Some(listener),
-      Err(error) if error.kind() == ErrorKind::AddrInUse && socket::send_bytes(path, &asking) => exit(0),
-      Err(error) => {
-        eprintln!("cannot share a window through {}: {}", path.display(), error);
-        exit(2);
-      }
-    },
-    None => None,
-  };
-  let (requests, received) = mpsc::channel();
-  if let Some(listener) = listener {
-    std::thread::spawn(move || socket::receive(listener, requests));
-  }
+  let system::Shared { received, link } = system::shared(all, &projects, previewing.as_ref().map(|(project, argument)| (project.as_path(), argument.as_str())), opening.is_some());
   let (player, warning) = sound::configured_player(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
   if let Some(line) = warning {
     eprintln!("{}", line);
@@ -2191,7 +2173,7 @@ fn main() {
         for folder in watch::window_folders() {
           let _ = watch_sets.send((folder.clone(), vec![Wanted { folder, name: None }]));
         }
-        let batches = watch::start_watcher(set_receiver);
+        let batches = system::start_watcher(link, set_receiver);
         cx.spawn(async move |this, cx| {
           let mut cache: HashMap<PathBuf, (Polled, HeardPoll)> = HashMap::new();
           let mut inputs: Inputs = HashMap::new();
@@ -2200,11 +2182,14 @@ fn main() {
           let mut issues_read: HashMap<PathBuf, u64> = HashMap::new();
           let mut discovering: HashSet<PathBuf> = HashSet::new();
           let mut first = true;
+          let mut all = all;
           loop {
-            let (asked, senders): (Vec<socket::Asked>, Vec<UnixStream>) = received.try_iter().unzip();
+            let (asked, senders): (Vec<launch::Asked>, Vec<system::Reply>) = received.try_iter().unzip();
+            all |= asked.iter().any(|asked| asked.all);
             let added = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
               let previewed = window.take_asked(asked);
               window.polls_started += 1;
+              window.trouble = system::trouble();
               cx.notify();
               (
                 window.projects.clone(),
@@ -2217,7 +2202,7 @@ fn main() {
             };
             let Ok((given, started, selected, previews, previews_read, previewed)) = this.update(cx, added) else { break };
             changed.extend(previewed);
-            socket::answer(senders);
+            system::answer(senders);
             let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
             let registered = registry.filter(|_| all).and_then(|path| fs::read(path).ok()).map(|bytes| projects::listed_projects(&bytes)).unwrap_or_default();
             if let Some(home) = socket::state_home() {
@@ -2375,13 +2360,15 @@ fn main() {
               window.first_read = window.first_read.settle();
               window.polled(results, open, started, cx);
               window.close_stale_dialog(cx);
-              let (late, senders): (Vec<socket::Asked>, Vec<UnixStream>) = received.try_iter().unzip();
+              let (late, senders): (Vec<launch::Asked>, Vec<system::Reply>) = received.try_iter().unzip();
+              let every = late.iter().any(|asked| asked.all);
               let previewed = window.take_asked(late);
-              socket::answer(senders);
+              system::answer(senders);
               window.check_build();
-              previewed
+              (previewed, every)
             };
-            let Ok(previewed) = this.update(cx, settled) else { break };
+            let Ok((previewed, every)) = this.update(cx, settled) else { break };
+            all |= every;
             changed.extend(previewed);
             let batch = next_batch(&batches, cx).await;
             woken = batch.as_ref().is_none_or(|found| !found.projects.is_empty());
@@ -2400,7 +2387,7 @@ fn main() {
           layout_file: layout_file.clone(),
           layout: layout.clone(),
           player: player.clone(),
-          showing_shortcuts: shortcuts_on_start,
+          showing_shortcuts: shortcuts_on_start && system::trouble().is_none(),
           shortcuts_setting: shortcuts_setting.clone(),
           sagas: sagas.clone(),
           executable: executable.clone(),

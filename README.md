@@ -43,7 +43,17 @@ Each [release](https://github.com/whaaaley/saga/releases) holds `saga-linux-x86_
 To build it instead, as on an older system, you need a Rust toolchain with Cargo:
 
 1. Run `cargo install --path crates/saga` from a clone's root for the CLI alone.
-2. Run `cargo install --path crates/saga_window` as well to add `saga-window`, which builds on Linux only, links libxcb, libxcb-xkb, libxkbcommon and libxkbcommon-x11, and runs in a Wayland or X11 session.
+2. Run `cargo install --path crates/saga_window` as well to add `saga-window`, which on Linux links libxcb, libxcb-xkb, libxkbcommon and libxkbcommon-x11, and runs in a Wayland or X11 session.
+
+### Windows with WSL
+
+`saga` runs on Linux, and on Windows it runs inside WSL. The window can run on Windows itself and use the `saga` inside WSL:
+
+1. Install `saga` inside WSL, as above.
+2. Download `saga-window-windows-x86_64.zip` from the same release, unpack `saga-window.exe` on Windows and double-click it.
+
+It opens on every saga you have started in WSL. If WSL or `saga` is missing, it says so and what to do.
+[docs/windows.md](docs/windows.md) holds the rest: its options, each message, and how it reaches WSL.
 
 ## Usage
 
@@ -248,6 +258,7 @@ Nothing asks you about it. To approve changes to a file that matters, a saga's o
 | [docs/config.md](docs/config.md) | a config to start from, the settings, and choosing reviewers, builders and other agents |
 | [docs/commands.md](docs/commands.md) | every command with its output and exit codes, and how stops, reviews and findings work |
 | [docs/window.md](docs/window.md) | the window, its dialogs, keys and notices |
+| [docs/windows.md](docs/windows.md) | the window on Windows, with saga inside WSL |
 | [docs/harness.md](docs/harness.md) | the hooks that drive saga from Claude Code or another harness |
 | [docs/setup.md](docs/setup.md) | the setup we run on Linux, and what each tool does and does not confine |
 | [docs/agent-interface.md](docs/agent-interface.md) | every block of text saga prints for an agent, byte for byte |

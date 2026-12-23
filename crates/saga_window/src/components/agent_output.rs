@@ -254,7 +254,14 @@ fn tokens(line: &str) -> Option<(u64, u64)> {
 pub fn clock(at: u64) -> String {
   let seconds = (at / 1000) as libc::time_t;
   let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-  unsafe { libc::localtime_r(&seconds, &mut tm) };
+  #[cfg(unix)]
+  unsafe {
+    libc::localtime_r(&seconds, &mut tm)
+  };
+  #[cfg(windows)]
+  unsafe {
+    libc::localtime_s(&mut tm, &seconds)
+  };
   format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
 }
 

@@ -1,4 +1,4 @@
-use crate::commands::{accept, go, init, issues, registry, start, status, stop, window};
+use crate::commands::{accept, go, init, issues, registry, start, status, stop, watch, window};
 use crate::format::lint;
 use crate::gates::{end, restore};
 use crate::output::texts::{IN_CHECK, REFUSED_HINT};
@@ -33,6 +33,7 @@ mod commands {
   pub(crate) mod start;
   pub(crate) mod status;
   pub(crate) mod stop;
+  pub(crate) mod watch;
   pub(crate) mod window;
 }
 mod config;
@@ -106,11 +107,12 @@ fn main() {
     return;
   }
 
-  let is_window = matches!(words.as_slice(), ["window", ..]);
+  let is_window = matches!(words.as_slice(), ["window" | "watch", ..]);
   let is_lint = matches!(words.as_slice(), ["lint", ..] | ["status", "--preview", ..]);
   let is_read = is_window || (matches!(words.as_slice(), ["status", ..]) && words.iter().any(|word| word.starts_with("--") && !matches!(*word, "--saga" | "--session")));
   let outcome = match words.as_slice() {
     ["window", ..] => window::window(args[1..].to_vec()),
+    ["watch", ..] => watch::watch(&args[1..]),
     ["review-timer", output, deadline, group, start] => gates::review::timer(output, deadline, group, start),
     ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(anyhow::Error::msg(IN_CHECK)),
     ["init"] => init::init(),
