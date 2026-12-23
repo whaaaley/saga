@@ -75,8 +75,11 @@ def build():
         if not message.get("executable"):
             continue
         folder, name = pathlib.Path(message["manifest_path"]).parent, message["target"]["name"]
+        # Cargo's id ends in #<name>@<version>, or in #<version> alone when the folder has the package's name.
+        named, _, _ = message["package_id"].rpartition("#")[2].rpartition("@")
+        package = named or folder.name
         if message["profile"]["test"]:
-            tests[f"{folder.name}/{name}"] = (message["executable"], folder)
+            tests[f"{package}/{name}"] = (message["executable"], folder)
         else:
             programs[name] = (message["executable"], folder)
     return tests, programs, library
