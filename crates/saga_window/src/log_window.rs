@@ -1,6 +1,6 @@
 use crate::notices::events_read;
 use crate::parse::{Run, View};
-use crate::sign_off::SignOffs;
+use crate::sign_off::{Pressing, SignOff, SignOffs, Waiting};
 use crate::tabs::{FirstRead, Lifecycle, Listed, SagaTab};
 use crate::{SagaWindow, fixtures, parse, tabs};
 use gpui::{Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
@@ -339,6 +339,105 @@ fn on_the_log_the_keys_of_the_shown_tab_do_nothing_and_ctrl_l_goes_right_of_it(c
   cx.run_until_parked();
   assert!(draws(cx, "title"));
   assert_eq!(shown_saga(&window, cx), "pdf");
+}
+
+fn complete(saga: &'static str) -> Read {
+  let sign_off = SignOff {
+    waiting: Waiting::Complete,
+    ..fixtures::review_sign_off()
+  };
+  Read {
+    sign_offs: SignOffs {
+      sign_off: Some(sign_off),
+      ..SignOffs::default()
+    },
+    ..asking(saga, &[])
+  }
+}
+
+#[gpui::test]
+fn ctrl_enter_on_the_log_shows_the_waiting_saga_and_its_dialog(cx: &mut TestAppContext) {
+  let (window, cx) = window_of(vec![read("pdf", &[]), asking("csv", &[])], cx);
+
+  cx.simulate_keystrokes("ctrl-enter");
+  settle(cx);
+
+  assert_eq!(shown_saga(&window, cx), "csv");
+  assert!(!window.read_with(cx, |window, _| window.on_log));
+  assert!(draws(cx, "dialog-close"));
+}
+
+#[gpui::test]
+fn ctrl_enter_takes_a_question_before_a_complete_saga(cx: &mut TestAppContext) {
+  let (window, cx) = window_of(vec![complete("pdf"), asking("csv", &[]), asking("xml", &[])], cx);
+
+  cx.simulate_keystrokes("ctrl-enter");
+  settle(cx);
+
+  assert_eq!(shown_saga(&window, cx), "csv");
+}
+
+#[gpui::test]
+fn ctrl_enter_leaves_a_shown_saga_that_asks_nothing_for_one_that_does(cx: &mut TestAppContext) {
+  let (window, cx) = window_of(vec![read("pdf", &[]), complete("csv")], cx);
+  click(cx, "tab-0");
+
+  cx.simulate_keystrokes("ctrl-enter");
+  settle(cx);
+
+  assert_eq!(shown_saga(&window, cx), "csv");
+  assert!(draws(cx, "dialog-close"));
+}
+
+#[gpui::test]
+fn ctrl_enter_keeps_the_shown_saga_when_it_asks_something(cx: &mut TestAppContext) {
+  let (window, cx) = window_of(vec![asking("pdf", &[]), complete("csv")], cx);
+  click(cx, "tab-1");
+  click(cx, "dialog-close");
+
+  cx.simulate_keystrokes("ctrl-enter");
+  settle(cx);
+
+  assert_eq!(shown_saga(&window, cx), "csv");
+  assert!(draws(cx, "dialog-close"));
+}
+
+#[gpui::test]
+fn ctrl_enter_stays_on_the_log_while_nothing_waits_or_the_answer_is_on_its_way(cx: &mut TestAppContext) {
+  let (window, cx) = window_of(vec![asking("csv", &[]), read("pdf", &[])], cx);
+  window.update(cx, |window, _| window.busy.insert(fixtures::tab("/p", "csv"), Pressing { run: 1, exited_at: None }));
+
+  cx.simulate_keystrokes("ctrl-enter");
+  settle(cx);
+
+  assert!(window.read_with(cx, |window, _| window.on_log));
+}
+
+#[gpui::test]
+fn ctrl_enter_passes_over_a_saga_whose_answer_is_on_its_way_for_the_next_that_waits(cx: &mut TestAppContext) {
+  let (window, cx) = window_of(vec![asking("csv", &[]), asking("pdf", &[])], cx);
+  window.update(cx, |window, _| window.busy.insert(fixtures::tab("/p", "csv"), Pressing { run: 1, exited_at: None }));
+
+  cx.simulate_keystrokes("ctrl-enter");
+  settle(cx);
+
+  assert!(!window.read_with(cx, |window, _| window.on_log));
+  assert_eq!(shown_saga(&window, cx), "pdf");
+  assert!(draws(cx, "dialog-close"));
+}
+
+#[gpui::test]
+fn ctrl_enter_leaves_a_shown_saga_whose_answer_is_on_its_way_for_the_next_that_waits(cx: &mut TestAppContext) {
+  let (window, cx) = window_of(vec![asking("csv", &[]), asking("pdf", &[])], cx);
+  click(cx, "tab-0");
+  click(cx, "dialog-close");
+  window.update(cx, |window, _| window.busy.insert(fixtures::tab("/p", "csv"), Pressing { run: 1, exited_at: None }));
+
+  cx.simulate_keystrokes("ctrl-enter");
+  settle(cx);
+
+  assert_eq!(shown_saga(&window, cx), "pdf");
+  assert!(draws(cx, "dialog-close"));
 }
 
 #[gpui::test]

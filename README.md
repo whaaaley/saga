@@ -277,7 +277,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 
 - It opens on a log of every saga in it: each step and chapter as it passes, what a review found, and what waits for you, newest first. Click a line to go to that step.
 - Each saga has a tab, where every step is listed under its chapter with its gate, and with each round of findings a review gave.
-- A question opens one dialog with two buttons, Accept and Reject. From the log, click its amber line first. After a Reject, you tell your agent in the chat what to change.
+- A question opens one dialog with two buttons, Accept and Reject. From the log, click its amber line or press Ctrl+Enter. After a Reject, you tell your agent in the chat what to change.
 - The sidebar shows what the reviewer, the builder and each check print, as they print it.
 - When a step produces designs or screenshots, they open next to its Accept and Reject buttons, so you judge the picture rather than a description.
 - Ctrl+? lists the keyboard shortcuts.

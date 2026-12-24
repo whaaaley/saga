@@ -534,9 +534,17 @@ impl SagaWindow {
   }
 
   fn open_sign_off(&mut self, cx: &mut Context<Self>) {
-    if self.shown_sign_off().is_some() {
-      self.open_dialog(DialogTarget::Saga, sign_off::OPENING_FOCUS, cx);
+    let Some(tab) = self.waiting_tab() else { return };
+    if self.shown_tab() != Some(&tab) {
+      self.show_tab(&tab, cx);
     }
+    self.open_dialog(DialogTarget::Saga, sign_off::OPENING_FOCUS, cx);
+  }
+
+  fn waiting_tab(&self) -> Option<SagaTab> {
+    let waiting = |tab: &SagaTab| Some((tab.clone(), self.states.get(tab)?.sign_off.as_ref()?.waiting.step().is_none()));
+    let free = self.tabs.tabs.iter().filter(|tab| !self.busy.contains_key(tab));
+    free.filter_map(waiting).min_by_key(|(tab, complete)| (self.shown_tab() != Some(tab), *complete)).map(|(tab, _)| tab)
   }
 
   fn open_dialog(&mut self, target: DialogTarget, focus: Focus, cx: &mut Context<Self>) {

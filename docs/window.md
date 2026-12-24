@@ -58,7 +58,7 @@ Esc closes the dialog without answering. The question keeps its buttons in the s
 | Keys | What they do |
 | --- | --- |
 | Ctrl+? | list these shortcuts |
-| Ctrl+Enter | open the dialog for what the shown saga asks |
+| Ctrl+Enter | open the dialog for what waits on you |
 | Tab, Shift+Tab | move between buttons |
 | Enter | press the button in focus |
 | Esc | close a dialog |
@@ -635,7 +635,7 @@ Each runs `saga accept --id <id>` or `saga reject --id <id> <reason>` in the sag
 - Reject runs its command at one press too, sending the reason `ask the user in the chat what to change`. The window holds buttons only and no text field, so the user tells the agent the rest in the chat.
 - The window runs each command directly, in the saga's project folder. The saga's name, its run id, the request's id and the reason are each passed as one argument, never through a shell.
 - A step the user rejected is the agent's again. It draws as any active step does, with the reason as its open finding.
-- While a button's command runs, every sign-off button of that saga shows busy and takes no clicks: on its header, the stopped step's row and the sign-off dialog. Enter and Ctrl+Enter do nothing for that saga.
+- While a button's command runs, every sign-off button of that saga shows busy and takes no clicks: on its header, the stopped step's row and the sign-off dialog. Enter does nothing for that saga, and Ctrl+Enter passes it over.
 - A busy button is drawn on the quiet `LINE` fill with its label in the muted color, with no opacity and no spinner, as `.saga/design/consistency.png` draws.
 - The command stays bound to the project, saga, run and step it was started for, whichever tab is shown meanwhile.
 - The buttons return once the command exits and the next poll of that saga finishes, so they act on what that poll shows.
@@ -654,7 +654,8 @@ When it opens:
 - A new row in the requests strip opens the same dialog for that row. One that arrives while another dialog is open waits until that one closes.
 - Requests already waiting when the window opens open no dialog.
 - A press of the user's that fails shows its failed toast and leaves the question its buttons, with no second dialog.
-- Ctrl+Enter, while the shown saga asks the user something, opens the dialog for that question, or for closing a complete saga.
+- Ctrl+Enter opens the dialog for what the shown saga asks: its question, or closing it once it is complete.
+- When the shown saga asks nothing, or the log shows, Ctrl+Enter shows the first tab from the left whose saga waits on the user, and opens its dialog. A question comes before closing a complete saga.
 
 What it holds:
 
