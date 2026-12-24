@@ -123,7 +123,8 @@ def libraries(folder):
 
 def run(label, program, folder, kept, profdata, paths):
     """Runs one program and returns whether it passed, how long it took and what it printed."""
-    with tempfile.TemporaryDirectory(prefix="counts-", dir=TARGET) as counts:
+    # A program a test left running can still write its counts here, so what it adds waits for the next run's sweep.
+    with tempfile.TemporaryDirectory(prefix="counts-", dir=TARGET, ignore_cleanup_errors=True) as counts:
         environment = {**os.environ, **paths, "CARGO_MANIFEST_DIR": str(folder), "LLVM_PROFILE_FILE": f"{counts}/%p-%m.profraw"}
         started = time.monotonic()
         ran = subprocess.run([program], cwd=folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -163,6 +164,8 @@ def main():
     # A second run waits, so neither replaces a program the other is running; the lock ends with this process.
     lock = open(TARGET / "lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
+    for left in TARGET.glob("counts-*"):
+        shutil.rmtree(left, ignore_errors=True)
     tests, programs, library = build()
     paths = libraries(output("rustc", "--print", "target-libdir").strip())
     for label in declared.keys() - tests.keys():
