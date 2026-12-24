@@ -1162,7 +1162,10 @@ mod late_answers {
     let path = project.root.join(STATE);
     let mut state: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     change(&mut state);
-    fs::write(path, toml::to_string(&state).unwrap()).unwrap();
+    // saga reads this file while the test runs, so it is replaced whole, as saga does.
+    let whole = path.with_extension("rewritten");
+    fs::write(&whole, toml::to_string(&state).unwrap()).unwrap();
+    fs::rename(whole, path).unwrap();
   }
 
   #[test]
