@@ -120,10 +120,11 @@ The outcome is the first of these that applies:
 
 | When | The step |
 | --- | --- |
-| any reviewer escalates | stops for the user with each escalating reviewer's reason, as `[<k>] <reason>` joined by `; ` |
-| any finding of a rejecting reviewer stands, as [Which findings stand](#which-findings-stand) states | is rejected with those, each opened by `[<k>] `, numbered from 1 across the list in list order |
+| any reviewer escalates | stops for the user with each escalating reviewer's reason, as `[<reviewer>] <reason>` joined by `; ` |
+| any finding of a rejecting reviewer stands, as [Which findings stand](#which-findings-stand) states | is rejected with those, each opened by `[<reviewer>] `, numbered from 1 across the list in list order |
 | nothing stands against it | passes |
 
+- `<reviewer>` is the name its round is headed with: the script's file name or its `--agent`, then its `--model` in parentheses, as `review (gpt-6.2-sol)`.
 - A reviewer whose last line is no answer gets its follow-up as soon as it exits, while the others still run, so a slow reviewer never delays another's follow-up.
 - `REVIEW_TIMEOUT` bounds the whole review, from the first reviewer's start to the last one's answer. When it passes it stops every reviewer still running, each rejecting with `review timed out` as a single reviewer does.
 - A review cancelled while a list runs stops every reviewer's process group. A run whose process dies leaves its reviewers running, and the next command that takes the lock takes the review over, as [Reviews](commands.md#reviews) states.

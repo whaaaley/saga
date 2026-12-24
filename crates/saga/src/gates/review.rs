@@ -288,8 +288,9 @@ fn votes_of(attempt: &Attempt) -> Vec<Vote> {
   attempt.ballots.iter().map(|ballot| ballot.answer.clone().unwrap_or_else(findings::silent)).collect()
 }
 
-fn listed(attempt: &Attempt) -> bool {
-  attempt.reviewer.starts_with('[')
+fn listed(setting: &str) -> Vec<String> {
+  let listed = serde_json::from_str::<serde_json::Value>(setting).ok().filter(serde_json::Value::is_array);
+  commands_of(listed.as_ref()).iter().map(|command| reviewer_label(command)).collect()
 }
 
 #[derive(Default)]
@@ -378,8 +379,8 @@ fn opinion_brief(job: &Reviewing, saga: &str, unsure: &[Raised], id: &str) -> St
 
 fn settle_votes(guard: &fs::File, id: &str, job: &Reviewing, opinion: Opinion) -> anyhow::Result<Receipt> {
   let now = reviewing_state(job.name, job.run, &job.attempt_hash)?;
-  let found = now.running().as_ref().map(votes_of).unwrap_or_default();
-  let (answer, judged) = findings::settle(found, job.listed, &opinion.wrong);
+  let (found, reviewer) = now.running().as_ref().map(|running| (votes_of(running), running.reviewer.clone())).unwrap_or_default();
+  let (answer, judged) = findings::settle(found, &listed(&reviewer), &opinion.wrong);
   let judged = Judged { failed: opinion.failed, ..judged };
   let told = machine::with_attempt(now, &job.attempt_hash, |attempt| attempt.judged = judged).ok_or(LOST).map_err(anyhow::Error::msg)?;
   store::write_state(job.name, &told)?;
@@ -776,7 +777,7 @@ fn account<H: Fn(usize) -> bool, P: Fn(usize) -> String, T: Fn(usize) -> bool>(a
   if heard.iter().all(Option::is_none) {
     return Some((Answer::Reject(String::from(INTERRUPTED)), Judged::default()));
   }
-  Some(findings::settle(heard.into_iter().map(|vote| vote.unwrap_or_else(findings::silent)).collect(), listed(attempt), &[]))
+  Some(findings::settle(heard.into_iter().map(|vote| vote.unwrap_or_else(findings::silent)).collect(), &listed(&attempt.reviewer), &[]))
 }
 
 fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
@@ -897,9 +898,9 @@ mod tests {
     let silent = account(&attempt, false, probes(false, false, ""));
 
     assert!(early.is_none());
-    assert_eq!(told(late).as_deref(), Some("reject 1. [2] review timed out"));
-    assert_eq!(told(recorded).as_deref(), Some("reject 1. [2] review timed out"));
-    assert_eq!(told(silent).as_deref(), Some("escalate [2] the reviewer gave no answer"));
+    assert_eq!(told(late).as_deref(), Some("reject 1. [b] review timed out"));
+    assert_eq!(told(recorded).as_deref(), Some("reject 1. [b] review timed out"));
+    assert_eq!(told(silent).as_deref(), Some("escalate [b] the reviewer gave no answer"));
   }
 
   #[test]
@@ -911,9 +912,9 @@ mod tests {
     let found = account(&attempt, false, probes(false, false, &answer.to_string()));
 
     let judged = found.as_ref().map(|(_, judged)| judged.clone()).unwrap_or_default();
-    assert_eq!(told(found).as_deref(), Some("reject 1. [2] gone.rs:1: one (rule: it works)\n2. [2] gone.rs:1: three (rule: it works)"));
+    assert_eq!(told(found).as_deref(), Some("reject 1. [b] gone.rs:1: one (rule: it works)\n2. [b] gone.rs:1: three (rule: it works)"));
     assert_eq!(judged.skipped.len(), 1);
-    assert_eq!(judged.skipped[0].finding, "[2] gone.rs:1: two (rule: it works)");
+    assert_eq!(judged.skipped[0].finding, "[b] gone.rs:1: two (rule: it works)");
     assert_eq!(judged.failed, None);
   }
 

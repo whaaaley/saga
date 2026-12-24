@@ -903,7 +903,7 @@ mod late_answers {
     let run = finished(running);
 
     has(&run.text, "for the agent");
-    has(&run.text, "[1] quoted.txt:1: the first vote");
+    has(&run.text, "[reviewer.sh] quoted.txt:1: the first vote");
   }
 }
 
@@ -1705,8 +1705,8 @@ mod evidence {
 
     let run = go(&project);
 
-    has(&run, "finding: 1. [1] quoted.txt:1: one (rule: it works)\nskipped: 1 finding, kept in the agent log\n");
-    has(&steps(&project), "      skipped  1. [2] quoted.txt:1: one (rule: it works): the second reviewer: no\n");
+    has(&run, "finding: 1. [reviewer.sh] quoted.txt:1: one (rule: it works)\nskipped: 1 finding, kept in the agent log\n");
+    has(&steps(&project), "      skipped  1. [reviewer.sh (m)] quoted.txt:1: one (rule: it works): the second reviewer: no\n");
     assert_eq!(project.lines("opinions.txt"), 1);
   }
 
@@ -1718,7 +1718,7 @@ mod evidence {
 
     let run = go(&project);
 
-    has(&run, "stop: escalated: [2] ask\n");
+    has(&run, "stop: escalated: [escalate.sh] ask\n");
     assert_eq!(project.lines("opinions.txt"), 0);
   }
 

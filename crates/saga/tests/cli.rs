@@ -12555,8 +12555,8 @@ mod several_reviewers {
 
     assert_eq!(run.code, 2, "{}", run.text);
     let current = project.saga(&["status"]);
-    assert!(current.text.contains("finding: 1. [2] quoted.txt:1: one (rule: it works)"), "{}", current.text);
-    assert!(current.text.contains("finding: 2. [2] quoted.txt:2: two (rule: it works)"), "{}", current.text);
+    assert!(current.text.contains("finding: 1. [r2] quoted.txt:1: one (rule: it works)"), "{}", current.text);
+    assert!(current.text.contains("finding: 2. [r2] quoted.txt:2: two (rule: it works)"), "{}", current.text);
   }
 
   #[test]
@@ -12575,8 +12575,8 @@ mod several_reviewers {
     project.advance(&[]);
 
     let current = project.saga(&["status"]);
-    assert!(current.text.contains("finding: 1. [1] quoted.txt:1: one (rule: it works)"), "{}", current.text);
-    assert!(current.text.contains("finding: 2. [2] quoted.txt:2: two (rule: it works)"), "{}", current.text);
+    assert!(current.text.contains("finding: 1. [r1] quoted.txt:1: one (rule: it works)"), "{}", current.text);
+    assert!(current.text.contains("finding: 2. [r2] quoted.txt:2: two (rule: it works)"), "{}", current.text);
   }
 
   #[test]
@@ -12592,7 +12592,7 @@ mod several_reviewers {
     let run = project.advance(&[]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains("stop: escalated: [2] ask the user"), "{}", run.text);
+    assert!(run.text.contains("stop: escalated: [r2] ask the user"), "{}", run.text);
   }
 
   #[test]
@@ -12603,7 +12603,7 @@ mod several_reviewers {
 
     let run = project.advance(&[]);
 
-    assert!(run.text.contains("stop: escalated: [2] the reviewer gave no answer"), "{}", run.text);
+    assert!(run.text.contains("stop: escalated: [r2] the reviewer gave no answer"), "{}", run.text);
     let status = project.saga(&["status", "--steps", "--saga", "reviewed"]);
     assert!(status.text.contains("  active  1. Review it"), "{}", status.text);
   }
@@ -12634,7 +12634,7 @@ mod several_reviewers {
     let during = fs::read_to_string(project.root.join(".status-during")).unwrap();
     assert!(during.contains("  active  1. Review it"), "{}", during);
     let current = project.saga(&["status"]);
-    assert!(current.text.contains("finding: 1. [2] quoted.txt:1: one (rule: it works)"), "{}", current.text);
+    assert!(current.text.contains("finding: 1. [r2] quoted.txt:1: one (rule: it works)"), "{}", current.text);
   }
 
   #[test]
@@ -13378,7 +13378,7 @@ mod named_agents {
     let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(project.saga(&["status"]).text.contains("finding: 1. [2] quoted.txt:1: one (rule: it works)"));
+    assert!(project.saga(&["status"]).text.contains("finding: 1. [r2] quoted.txt:1: one (rule: it works)"));
   }
 
   #[test]
