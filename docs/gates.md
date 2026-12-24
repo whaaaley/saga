@@ -66,6 +66,7 @@ A command gate is a `command_succeed`, `file_exists`, `file_updated` or `file_se
 ## User gates
 
 A user gate is a `user_review` step, `check = { gate = "user_review" }`.
+A user gate is the only thing in saga that asks the user.
 A run reaching it stops with a `sign-off` question, which the user answers with Accept or Reject as [Stops](commands.md#stops) states.
 
 ## Agent review gates

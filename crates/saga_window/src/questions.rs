@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::sign_off::{DialogTarget, SignOff};
 use crate::socket::{self, AskedRequest, Filed};
-use crate::tabs::{self, SagaTab, SagaTabs};
+use crate::tabs::SagaTab;
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) enum Asker {
@@ -16,7 +16,6 @@ pub(crate) struct Asked {
   pub(crate) asker: Asker,
   pub(crate) target: DialogTarget,
   pub(crate) id: String,
-  pub(crate) rejected: bool,
 }
 
 impl Asked {
@@ -44,7 +43,7 @@ impl Met {
       self.0 = Some(now.iter().map(|asked| (asked.asker.clone(), asked.id.clone())).collect());
       return None;
     };
-    now.iter().filter(|asked| !asked.rejected).find(|asked| !met.contains(&(asked.asker.clone(), asked.id.clone()))).cloned()
+    now.iter().find(|asked| !met.contains(&(asked.asker.clone(), asked.id.clone()))).cloned()
   }
 
   pub(crate) fn add(&mut self, asker: Asker, id: &str) {
@@ -69,12 +68,11 @@ pub(crate) fn asked_by_run(tab: &SagaTab, run: u64, sign_off: &SignOff) -> Optio
     asker: Asker::Run { tab: tab.clone(), run },
     target: DialogTarget::Saga,
     id: String::from(id),
-    rejected: sign_off.rejected,
   })
 }
 
-pub(crate) fn asked_by_requests(others: &[(PathBuf, Vec<Filed>)], shown: &SagaTabs) -> Vec<Asked> {
-  let strip = socket::asked_requests(others, &tabs::known(shown));
+pub(crate) fn asked_by_requests(others: &[(PathBuf, Vec<Filed>)]) -> Vec<Asked> {
+  let strip = socket::asked_requests(others);
   let mut now = Vec::new();
   for (project, filed) in others {
     for request in filed.iter().filter(|filed| strip.contains(&(project.clone(), filed.tool.clone(), filed.id.clone()))) {
@@ -89,7 +87,6 @@ pub(crate) fn asked_by_requests(others: &[(PathBuf, Vec<Filed>)], shown: &SagaTa
           id: request.id.clone(),
         },
         id: request.id.clone(),
-        rejected: false,
       });
     }
   }
@@ -116,12 +113,7 @@ mod tests {
       asker: run(saga, 1),
       target: DialogTarget::Saga,
       id: String::from(id),
-      rejected: false,
     }
-  }
-
-  fn rejected(saga: &str, id: &str) -> Asked {
-    Asked { rejected: true, ..asked(saga, id) }
   }
 
   fn run(saga: &str, run: u64) -> Asker {
@@ -136,14 +128,6 @@ mod tests {
       title: String::from("same title"),
       detail: String::new(),
       saga: String::from("gone"),
-    }
-  }
-
-  fn no_tabs() -> SagaTabs {
-    SagaTabs {
-      tabs: Vec::new(),
-      closed: Vec::new(),
-      shown: 0,
     }
   }
 
@@ -201,12 +185,12 @@ mod tests {
   }
 
   #[test]
-  fn a_question_closed_with_esc_opens_no_dialog_once_the_end_that_replaced_it_is_kept() {
+  fn a_question_closed_with_esc_opens_no_dialog_when_it_comes_back() {
     let mut met = met(&[]);
 
-    let opened = [open(&mut met, &[asked("a", "sign-off")]), open(&mut met, &[asked("a", "end")]), open(&mut met, &[asked("a", "sign-off")])];
+    let opened = [open(&mut met, &[asked("a", "sign-off")]), open(&mut met, &[asked("a", "2")]), open(&mut met, &[asked("a", "sign-off")])];
 
-    assert_eq!(opened, [Some(String::from("sign-off")), Some(String::from("end")), None]);
+    assert_eq!(opened, [Some(String::from("sign-off")), Some(String::from("2")), None]);
   }
 
   #[test]
@@ -215,27 +199,6 @@ mod tests {
     met.add(run("a", 1), "1");
 
     assert_eq!(met.next(&[asked("a", "1")]), None);
-  }
-
-  #[test]
-  fn a_question_the_user_rejected_opens_no_dialog_while_it_stands() {
-    let mut met = met(&[]);
-
-    assert_eq!(met.next(&[rejected("a", "2")]), None);
-  }
-
-  #[test]
-  fn a_new_question_after_a_rejected_one_opens_its_dialog() {
-    let mut met = met(&[rejected("a", "2")]);
-
-    assert_eq!(open(&mut met, &[asked("a", "3")]), Some(String::from("3")));
-  }
-
-  #[test]
-  fn a_rejected_question_leaves_another_sagas_question_its_dialog() {
-    let mut met = met(&[]);
-
-    assert_eq!(open(&mut met, &[rejected("a", "2"), asked("b", "3")]), Some(String::from("3")));
   }
 
   #[test]
@@ -285,28 +248,23 @@ mod tests {
       waiting: crate::sign_off::Waiting::Complete,
       accept: fixtures::args(&["end", "--reason", "complete", "--run", "7", "a"]),
       reject: None,
-      rejected: false,
     };
 
     assert_eq!(asked_by_run(&fixtures::tab("/p", "a"), 7, &sign_off), None);
   }
 
   #[test]
-  fn a_run_asks_by_its_questions_id_and_whether_the_user_rejected_it() {
-    let sign_off = SignOff {
-      rejected: true,
-      ..fixtures::review_sign_off()
-    };
+  fn a_run_asks_by_its_question_s_id() {
+    let expected = Asked { asker: run("a", 7), ..asked("a", "91b7") };
 
-    let expected = Asked { asker: run("a", 7), ..rejected("a", "91b7") };
-    assert_eq!(asked_by_run(&fixtures::tab("/p", "a"), 7, &sign_off), Some(expected));
+    assert_eq!(asked_by_run(&fixtures::tab("/p", "a"), 7, &fixtures::review_sign_off()), Some(expected));
   }
 
   #[test]
   fn two_requests_of_one_tool_with_the_same_title_each_open_a_dialog() {
     let others = [(PathBuf::from("/p"), vec![filed("other", "changed", "r1"), filed("other", "changed", "r2")])];
     let mut met = met(&[]);
-    let now = asked_by_requests(&others, &no_tabs());
+    let now = asked_by_requests(&others);
 
     let opened = [open(&mut met, &now), open(&mut met, &now), open(&mut met, &now)];
 
@@ -314,43 +272,9 @@ mod tests {
   }
 
   #[test]
-  fn a_restore_request_opens_the_dialog_of_its_strip_row() {
-    let others = [(PathBuf::from("/p"), vec![filed("saga", "restore", "r1")])];
-
-    let targets: Vec<DialogTarget> = asked_by_requests(&others, &no_tabs()).into_iter().map(|asked| asked.target).collect();
-
-    let expected = DialogTarget::Request {
-      project: PathBuf::from("/p"),
-      tool: String::from("saga"),
-      id: String::from("r1"),
-    };
-    assert_eq!(targets, [expected]);
-  }
-
-  #[test]
-  fn an_end_request_opens_a_dialog_only_while_its_started_saga_has_no_tab() {
-    let project = fixtures::socket_folder("closed-end");
-    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
-    std::fs::write(project.join(".saga/state/gone.toml"), "").unwrap();
-    let others = [(project.clone(), vec![filed("saga", "end", "d1")])];
-    let closed = SagaTabs {
-      closed: vec![SagaTab {
-        project: project.clone(),
-        saga: String::from("gone"),
-      }],
-      ..no_tabs()
-    };
-
-    let asked = [asked_by_requests(&others, &closed).len(), asked_by_requests(&others, &no_tabs()).len()];
-    let _ = std::fs::remove_dir_all(&project);
-
-    assert_eq!(asked, [0, 1]);
-  }
-
-  #[test]
   fn a_sagas_own_question_opens_no_second_dialog_from_its_request_file() {
     let others = [(PathBuf::from("/p"), vec![filed("saga", "sign-off", "91b7"), filed("saga", "end", "91b8")])];
 
-    assert_eq!(asked_by_requests(&others, &no_tabs()), []);
+    assert_eq!(asked_by_requests(&others), []);
   }
 }

@@ -15,9 +15,9 @@ pub(crate) fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
   active.or(unreached).or(chapters.len().checked_sub(1))
 }
 
-pub(crate) fn centered_line(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> usize {
+pub(crate) fn centered_line(chapters: &[ChapterLine]) -> usize {
   let Some(index) = centered_index(chapters) else { return 0 };
-  row_of(&list_rows::list_rows(chapters, buttons), index)
+  row_of(&list_rows::list_rows(chapters, None), index)
 }
 
 pub(crate) fn row_of(rows: &[ListRow], index: usize) -> usize {
@@ -35,7 +35,7 @@ pub(crate) fn placement(before: Option<&View>, after: &View) -> Option<bool> {
   if parse::active_number(status, state.complete()) != parse::active_number(was, was_state.complete()) {
     return Some(true);
   }
-  if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters, &[]) != centered_line(&was.chapters, &[]) {
+  if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters) != centered_line(&was.chapters) {
     return Some(true);
   }
   None

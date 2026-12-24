@@ -125,7 +125,7 @@ pub(crate) struct LazyList {
 
 struct Made {
   status: Arc<Status>,
-  titled: Vec<(usize, Option<String>)>,
+  asking: Option<usize>,
   screens: Vec<(usize, Vec<Screen>)>,
   columns: Columns,
   open: HashSet<(usize, usize)>,
@@ -153,23 +153,23 @@ impl LazyList {
     }
   }
 
-  pub(crate) fn sync_saga(&mut self, status: &Arc<Status>, titled: &[(usize, Option<String>)], screens: &[(usize, Vec<Screen>)], from_top: bool, cx: &App) -> Columns {
+  pub(crate) fn sync_saga(&mut self, status: &Arc<Status>, asking: Option<usize>, screens: &[(usize, Vec<Screen>)], from_top: bool, cx: &App) -> Columns {
     if self.made.as_ref().is_some_and(|made| made.status.name != status.name) {
       self.open.clear();
     }
-    let current = |made: &&Made| Arc::ptr_eq(&made.status, status) && made.titled == titled && made.screens == screens && made.open == self.open;
+    let current = |made: &&Made| Arc::ptr_eq(&made.status, status) && made.asking == asking && made.screens == screens && made.open == self.open;
     if let Some(made) = self.made.as_ref().filter(current)
       && from_top == self.from_top
     {
       self.estimate.keep(&self.state, false);
       return made.columns;
     }
-    let rows = folded(saga_rows(status, titled), &self.open);
+    let rows = folded(saga_rows(status, asking), &self.open);
     self.sync(crate::screens::with_screens(rows, screens), from_top);
     let columns = columns::list_columns(cx, &status.chapters);
     self.made = Some(Made {
       status: status.clone(),
-      titled: titled.to_vec(),
+      asking,
       screens: screens.to_vec(),
       columns,
       open: self.open.clone(),
@@ -235,7 +235,7 @@ pub(crate) fn milestone_done(from: &[ChapterLine]) -> bool {
   from[..end].iter().all(|line| line.label == Label::Passed)
 }
 
-pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<String>)]) -> Vec<ListRow> {
+pub(crate) fn list_rows(chapters: &[ChapterLine], asking: Option<usize>) -> Vec<ListRow> {
   let mut rows = Vec::new();
   for (index, chapter) in chapters.iter().enumerate() {
     if let Some((number, label)) = &chapter.milestone {
@@ -261,23 +261,10 @@ pub(crate) fn list_rows(chapters: &[ChapterLine], buttons: &[(usize, Option<Stri
       };
       rows.push(ListRow::Header(header));
     }
-    let Some((number, title)) = buttons.iter().find(|(number, _)| *number == chapter.number) else {
-      rows.push(ListRow::Step(chapter.clone()));
-      rows.extend(details(chapter));
-      continue;
-    };
-    if let Some(title) = title {
-      let asked = Step {
-        label: StepLabel::Asked,
-        goal: title.clone(),
-      };
-      let mut shown = chapter.clone();
-      shown.label = Label::Waiting;
-      shown.steps = vec![asked.clone()];
-      rows.extend([ListRow::Step(shown), ListRow::Buttons(*number), ListRow::Detail(asked)]);
-      continue;
+    rows.push(ListRow::Step(chapter.clone()));
+    if asking == Some(chapter.number) {
+      rows.push(ListRow::Buttons(chapter.number));
     }
-    rows.extend([ListRow::Step(chapter.clone()), ListRow::Buttons(*number)]);
     rows.extend(details(chapter));
   }
   rows
@@ -414,8 +401,8 @@ pub(crate) fn shown_at_rest(spot: RowSpot) -> bool {
   resting >= fade_height(view) && resting + size <= view
 }
 
-pub(crate) fn saga_rows(status: &Status, titled: &[(usize, Option<String>)]) -> Vec<ListRow> {
-  let mut rows = list_rows(&status.chapters, titled);
+pub(crate) fn saga_rows(status: &Status, asking: Option<usize>) -> Vec<ListRow> {
+  let mut rows = list_rows(&status.chapters, asking);
   let began: HashMap<usize, u64> = status.chapters.iter().filter_map(|chapter| Some((chapter.group.as_ref()?.0, chapter.began?))).collect();
   let kinds: HashMap<usize, &(String, String)> = status.kinds.iter().map(|(number, kind)| (*number, kind)).collect();
   for row in &mut rows {
@@ -596,7 +583,7 @@ pub(crate) mod tests {
     first.milestone = Some((2, String::from("Release")));
     first.group = Some((3, String::from("Export"), Label::Passed));
     let second = chapter(2, Label::Active, 0);
-    list_rows(&[first, second], &[])
+    list_rows(&[first, second], None)
   }
 
   #[test]
@@ -654,7 +641,7 @@ pub(crate) mod tests {
     let first = chapter(1, Label::Active, 2);
     let second = chapter(2, Label::Locked, 0);
 
-    let rows = list_rows(&[first.clone(), second.clone()], &[]);
+    let rows = list_rows(&[first.clone(), second.clone()], None);
 
     let expected = vec![ListRow::Step(first.clone()), ListRow::Detail(first.steps[0].clone()), ListRow::Detail(first.steps[1].clone()), ListRow::Step(second)];
     assert_eq!(rows, expected);
@@ -665,7 +652,7 @@ pub(crate) mod tests {
     let mut first = grouped(1, "Build", Label::Active, &[]);
     first.milestone = Some((1, String::from("Release")));
 
-    let rows = list_rows(std::slice::from_ref(&first), &[]);
+    let rows = list_rows(std::slice::from_ref(&first), None);
 
     let milestone = Header {
       number: 1,
@@ -685,7 +672,7 @@ pub(crate) mod tests {
     first.milestone = Some((1, String::from("Release")));
     first.began = Some(5);
 
-    let rows = list_rows(std::slice::from_ref(&first), &[]);
+    let rows = list_rows(std::slice::from_ref(&first), None);
 
     let milestone = Header {
       number: 1,
@@ -785,7 +772,7 @@ pub(crate) mod tests {
     let release = grouped(4, "Release", Label::Locked, &["1", "2", "3"]);
     let chapters = [met, held, coming, release.clone()];
 
-    let rows = list_rows(&chapters, &[(20, None)]);
+    let rows = list_rows(&chapters, Some(20));
 
     let (at, needs) = needs_at(&rows, 4);
     let expected = vec![
@@ -803,7 +790,7 @@ pub(crate) mod tests {
     let second = grouped(2, "Sign-off", Label::Passed, &[]);
     let release = grouped(3, "Release", Label::Active, &["1", "2"]);
 
-    let rows = list_rows(&[first, second, release.clone()], &[]);
+    let rows = list_rows(&[first, second, release.clone()], None);
 
     let (at, needs) = needs_at(&rows, 3);
     let states: Vec<NeedState> = needs.iter().map(|need| need.state).collect();
@@ -816,7 +803,7 @@ pub(crate) mod tests {
     let first = grouped(1, "Contract", Label::Passed, &[]);
     let second = grouped(2, "Release", Label::Active, &[]);
 
-    let rows = list_rows(&[first, second.clone()], &[]);
+    let rows = list_rows(&[first, second.clone()], None);
 
     let (at, needs) = needs_at(&rows, 2);
     assert_eq!(needs, Vec::new());
@@ -828,7 +815,7 @@ pub(crate) mod tests {
     let setup = chapter(1, Label::Active, 0);
     let release = grouped(2, "Release", Label::Locked, &["id:setup"]);
 
-    let rows = list_rows(&[setup, release], &[]);
+    let rows = list_rows(&[setup, release], None);
 
     let (_, needs) = needs_at(&rows, 2);
     assert_eq!(needs, vec![need("setup", "setup", NeedState::Coming, Some(Row::Step(1)))]);
@@ -839,7 +826,7 @@ pub(crate) mod tests {
     let held = grouped(1, "Sign-off", Label::Waiting, &[]);
     let middle = grouped(2, "Fade", Label::Locked, &[]);
     let release = grouped(3, "Release", Label::Locked, &["2"]);
-    let rows = list_rows(&[held.clone(), middle, release], &[(held.number, None)]);
+    let rows = list_rows(&[held.clone(), middle, release], Some(held.number));
     let before = rows.iter().position(|row| matches!(row, ListRow::Header(header) if header.number == 2)).expect("chapter 2");
     let screen = crate::screens::Screen {
       path: std::path::PathBuf::from("shot.png"),
@@ -855,7 +842,7 @@ pub(crate) mod tests {
 
   #[test]
   fn a_waiting_step_s_buttons_are_found_as_their_own_item_after_its_row() {
-    let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Waiting, 1)], &[(2, None)]);
+    let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Waiting, 1)], Some(2));
 
     assert_eq!(buttons_item(&rows, 2), Some(2));
     assert_eq!(buttons_item(&rows, 1), None);
@@ -865,25 +852,9 @@ pub(crate) mod tests {
   fn a_waiting_step_s_buttons_follow_its_row_before_its_findings() {
     let held = chapter(1, Label::Waiting, 1);
 
-    let rows = list_rows(std::slice::from_ref(&held), &[(1, None)]);
+    let rows = list_rows(std::slice::from_ref(&held), Some(1));
 
     assert_eq!(rows, vec![ListRow::Step(held.clone()), ListRow::Buttons(1), ListRow::Detail(held.steps[0].clone())]);
-  }
-
-  #[test]
-  fn a_titled_request_keeps_its_step_s_own_row_then_its_buttons_then_its_title() {
-    let held = chapter(1, Label::Active, 1);
-
-    let rows = list_rows(std::slice::from_ref(&held), &[(1, Some(String::from("end plan asked: stale")))]);
-
-    let asked = Step {
-      label: StepLabel::Asked,
-      goal: String::from("end plan asked: stale"),
-    };
-    let mut shown = held.clone();
-    shown.label = Label::Waiting;
-    shown.steps = vec![asked.clone()];
-    assert_eq!(rows, vec![ListRow::Step(shown), ListRow::Buttons(1), ListRow::Detail(asked)]);
   }
 
   #[test]
@@ -913,15 +884,15 @@ pub(crate) mod tests {
 
   #[test]
   fn a_poll_changing_one_row_replaces_only_that_row() {
-    let old = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 0), chapter(3, Label::Locked, 0)], &[]);
-    let new = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 1), chapter(3, Label::Locked, 0)], &[]);
+    let old = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 0), chapter(3, Label::Locked, 0)], None);
+    let new = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 1), chapter(3, Label::Locked, 0)], None);
 
     assert_eq!(changed_range(&old, &new), (1..2, 2));
   }
 
   #[test]
   fn an_unchanged_poll_replaces_nothing() {
-    let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 0)], &[]);
+    let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 0)], None);
 
     assert_eq!(changed_range(&rows, &rows), (2..2, 0));
   }
@@ -938,8 +909,8 @@ pub(crate) mod tests {
 
   #[test]
   fn a_poll_appending_rows_replaces_none_of_the_old_ones() {
-    let old = list_rows(&[chapter(1, Label::Active, 0)], &[]);
-    let new = list_rows(&[chapter(1, Label::Active, 0), chapter(2, Label::Locked, 0)], &[]);
+    let old = list_rows(&[chapter(1, Label::Active, 0)], None);
+    let new = list_rows(&[chapter(1, Label::Active, 0), chapter(2, Label::Locked, 0)], None);
 
     assert_eq!(changed_range(&old, &new), (1..1, 1));
   }
@@ -1021,7 +992,7 @@ pub(crate) mod tests {
       }
     }
     for width in [100., 100., 300., 300.] {
-      cx.update(|_, cx| lazy.sync_saga(&status, &[], &[], true, cx));
+      cx.update(|_, cx| lazy.sync_saga(&status, None, &[], true, cx));
       let view = (lazy.state.clone(), lazy.rows.clone());
       cx.draw(point(px(0.), px(0.)), size(px(width), px(100.)), move |_, cx| cx.new(|_| Shown(view.0, view.1)).into_any_element());
     }
@@ -1043,15 +1014,15 @@ pub(crate) mod tests {
     };
     let (first, second) = (held("Sign off"), held("Sign off again"));
     let mut lazy = LazyList::new(true);
-    let mut rows = |status: &Arc<Status>, titled: &[(usize, Option<String>)]| {
-      cx.update(|cx| lazy.sync_saga(status, titled, &[], true, cx));
+    let mut rows = |status: &Arc<Status>, asking: Option<usize>| {
+      cx.update(|cx| lazy.sync_saga(status, asking, &[], true, cx));
       lazy.rows.clone()
     };
-    let (made, kept, pressed, read) = (rows(&first, &[]), rows(&first, &[]), rows(&first, &[(1, None)]), rows(&second, &[(1, None)]));
+    let (made, kept, pressed, read) = (rows(&first, None), rows(&first, None), rows(&first, Some(1)), rows(&second, Some(1)));
 
     assert!(Rc::ptr_eq(&made, &kept));
     assert_eq!((made.len(), pressed.len()), (1, 2));
-    assert_eq!(read[..], list_rows(&second.chapters, &[(1, None)])[..]);
+    assert_eq!(read[..], list_rows(&second.chapters, Some(1))[..]);
   }
 
   #[gpui::test]
@@ -1114,7 +1085,7 @@ pub(crate) mod tests {
 
   #[test]
   fn a_round_s_skipped_findings_fold_into_one_row_that_opens() {
-    let rows = list_rows(&skipping(), &[]);
+    let rows = list_rows(&skipping(), None);
 
     let shut = folded(rows.clone(), &HashSet::new());
     let open = folded(rows, &HashSet::from([(6, 1)]));
@@ -1149,13 +1120,13 @@ pub(crate) mod tests {
     };
     let mut lazy = LazyList::new(true);
     let first = status("first");
-    cx.update(|cx| lazy.sync_saga(&first, &[], &[], true, cx));
+    cx.update(|cx| lazy.sync_saga(&first, None, &[], true, cx));
     let shut = lazy.rows.len();
 
     lazy.fold((6, 1));
-    cx.update(|cx| lazy.sync_saga(&first, &[], &[], true, cx));
+    cx.update(|cx| lazy.sync_saga(&first, None, &[], true, cx));
     let open = lazy.rows.len();
-    cx.update(|cx| lazy.sync_saga(&status("second"), &[], &[], true, cx));
+    cx.update(|cx| lazy.sync_saga(&status("second"), None, &[], true, cx));
 
     assert_eq!((open, lazy.rows.len()), (shut + 2, shut));
   }

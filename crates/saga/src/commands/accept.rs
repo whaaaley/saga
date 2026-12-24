@@ -1,10 +1,8 @@
 use crate::Outcome;
-use crate::commands::{edit, start};
-use crate::gates::{end, restore};
-use crate::output::message::{self, Message, Said};
+use crate::commands::edit;
+use crate::output::message::{self, Message};
 use crate::output::print;
 use crate::progression::machine::{self, Event, Progression};
-use crate::progression::types::Kind;
 use crate::requests::question::{self, Question};
 use crate::state::{history, signed, store};
 
@@ -22,7 +20,7 @@ fn asked(id: Option<&str>) -> anyhow::Result<Question> {
     [] => Err(anyhow::Error::msg("nothing waits for the user")),
     [only] => Ok(only.clone()),
     several => {
-      let lines = several.iter().map(|question| format!("{} {}: {}: {}", question.id, question.name, question.kind.word(), question.title));
+      let lines = several.iter().map(|question| format!("{} {}: {}", question.id, question.name, question.title));
       let listed: Vec<String> = std::iter::once(String::from("several sagas wait for the user: name one with --id")).chain(lines).collect();
       Err(anyhow::Error::msg(listed.join("\n")))
     }
@@ -32,13 +30,7 @@ fn asked(id: Option<&str>) -> anyhow::Result<Question> {
 pub(crate) fn accept(id: Option<&str>) -> Outcome {
   let guard = store::lock()?;
   let question = asked(id)?;
-  let name = question.name.as_str();
-  match question.kind {
-    Kind::Begin => start::begin(name)?,
-    Kind::SignOff | Kind::Escalated | Kind::Capped => answer(&question, Event::Accepted(question.kind))?,
-    Kind::End => return end::accept(&question),
-    Kind::Restore => return restore::accept(&question),
-  }
+  answer(&question, Event::Accepted)?;
   drop(guard);
   Ok(0)
 }
@@ -69,23 +61,7 @@ pub(crate) fn reject(id: Option<&str>, reason: &str) -> Outcome {
   let reason = reason.trim();
   let _lock = store::lock()?;
   let question = asked(id)?;
-  let name = String::from(&question.name);
-  let said = match question.kind {
-    Kind::Restore => return restore::leave(&question),
-    Kind::End => {
-      end::forget(&name)?;
-      message::print(&Message::Line(format!("kept {}", name)));
-      if store::load(&name).is_err() {
-        return Ok(0);
-      }
-      None
-    }
-    Kind::Begin => Some(Said::NotBegun(name)),
-    Kind::SignOff | Kind::Escalated | Kind::Capped => None,
-  };
-  said.into_iter().for_each(|said| message::print(&Message::Said(said)));
   let event = Event::Rejected {
-    kind: question.kind,
     about: question.about.clone(),
     reason: String::from(reason),
   };

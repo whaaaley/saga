@@ -22,7 +22,7 @@ pub(crate) fn saga_hash(saga: &Saga) -> String {
 }
 
 pub(crate) fn saga_changed(saga: &Saga, state: &State) -> bool {
-  !state.waiting && !state.hash.is_empty() && state.hash != saga_hash(saga)
+  !state.hash.is_empty() && state.hash != saga_hash(saga)
 }
 
 pub(crate) fn step_work(saga: &Saga, id: &str, inner: usize) -> Option<String> {

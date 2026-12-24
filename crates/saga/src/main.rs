@@ -47,7 +47,6 @@ mod format {
   pub(crate) use saga_format::version;
 }
 mod requests {
-  pub(crate) mod ask;
   pub(crate) mod pin;
   pub(crate) mod question;
   pub(crate) mod request;
@@ -200,8 +199,8 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["status", "--agent-output", "--step", step] => status::agent_output(chosen, Some(step)),
     ["status", "--screens", step] => status::screens(chosen, step),
     ["issues"] if bare => issues::issues(),
-    ["restore", name] if bare => restore::request_restore(name, None),
-    ["restore", "--run", run, name] if bare => restore::request_restore(name, Some(run)),
+    ["restore", name] if bare => restore::restore(name, None),
+    ["restore", "--run", run, name] if bare => restore::restore(name, Some(run)),
     ["end", flags @ ..] => end::end_flags(chosen, flags).map_or_else(|| Err(anyhow::Error::msg(USAGE)), end::end_saga),
     _ => Err(anyhow::Error::msg(USAGE)),
   }

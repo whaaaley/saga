@@ -66,8 +66,7 @@ pub(crate) fn go(chosen: Option<String>) -> Outcome {
 
 fn report(ran: &Ran) -> Outcome {
   if ran.refused {
-    let kind = ran.stop.asks().map_or("", |kind| kind.word());
-    return Err(anyhow::anyhow!("{} waits for the user: {}", ran.name, kind));
+    return Err(anyhow::anyhow!("{} waits for the user: sign-off", ran.name));
   }
   print::print_block(ran.block.clone());
   Ok(if ran.stop.agent() { 2 } else { 0 })
@@ -110,8 +109,7 @@ fn drive(gates: &Real, name: &str, mode: Mode) -> anyhow::Result<Ran> {
   let shown = Shown { name, saga: &saga, state: &state };
   let seen = shown.seen();
   let heading = shown.refused(&seen).map(|refused| Message::Rejected {
-    step: refused.kind.on_step().then(|| state.at(&saga) + 1),
-    kind: String::from(refused.kind.word()),
+    step: state.at(&saga) + 1,
     reason: refused.reason.clone(),
   });
   Ok(Ran {
@@ -274,7 +272,7 @@ impl Waiting<'_> {
 
   fn remember(&mut self, all: &[Ran]) {
     self.answered = all.iter().map(|ran| (ran.name.clone(), ran.answers)).collect();
-    self.asked = all.iter().filter(|ran| ran.stop.asks().is_some()).map(|ran| ran.name.clone()).collect();
+    self.asked = all.iter().filter(|ran| ran.stop.asks()).map(|ran| ran.name.clone()).collect();
   }
 
   fn woken<'r>(&self, all: &'r [Ran], reported: &Reported) -> Option<Vec<&'r Ran>> {
@@ -287,7 +285,7 @@ impl Waiting<'_> {
     let pressed = self.presses.saga();
     let about: Vec<&Ran> = all.iter().filter(|ran| pressed.is_none_or(|saga| saga == ran.name)).collect();
     let still = |ran: &Ran| self.answered.get(&ran.name) == Some(&ran.answers);
-    about.iter().all(|ran| pressed.is_none() || ran.stop.asks().is_none() || still(ran)).then_some(about)
+    about.iter().all(|ran| pressed.is_none() || !ran.stop.asks() || still(ran)).then_some(about)
   }
 
   fn tell(&mut self, woken: &[&Ran]) {
@@ -342,7 +340,7 @@ pub(crate) fn go_session(session: &str) -> Outcome {
       waiting.tell(&woken);
       return Ok(2);
     }
-    if !all.iter().any(|ran| ran.stop.asks().is_some()) {
+    if !all.iter().any(|ran| ran.stop.asks()) {
       return Ok(0);
     }
     waiting.remember(&all);

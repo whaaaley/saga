@@ -21,10 +21,6 @@ pub(crate) fn saga_name(argument: &Path) -> String {
   argument.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-pub(crate) fn from_top(waiting: bool, previewing: bool) -> bool {
-  waiting || previewing
-}
-
 fn counted(count: usize, one: &str, many: &str) -> String {
   format!("{} {}", count, if count == 1 { one } else { many })
 }
@@ -271,11 +267,6 @@ mod tests {
 
     assert!(read.files.contains(&PathBuf::from("/home/u/.config/saga/config.toml")), "{:?}", read.files);
     assert!(read.files.contains(&PathBuf::from("/w/demo/.saga/config.toml")), "{:?}", read.files);
-  }
-
-  #[test]
-  fn a_preview_s_list_starts_at_its_top_as_a_waiting_saga_s_does() {
-    assert_eq!([from_top(false, true), from_top(true, false), from_top(false, false)], [true, true, false]);
   }
 
   #[test]

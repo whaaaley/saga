@@ -237,13 +237,8 @@ pub(crate) fn failed_run() -> Run {
 
 pub(crate) fn review_sign_off() -> SignOff {
   SignOff {
-    waiting: Waiting::Step {
-      number: 2,
-      goal: String::from("Show it"),
-      reason: None,
-    },
+    waiting: Waiting::Step { number: 2, goal: String::from("Show it") },
     accept: args(&["accept", "--id", "91b7"]),
     reject: Some(String::from("91b7")),
-    rejected: false,
   }
 }

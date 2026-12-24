@@ -1,9 +1,7 @@
 use crate::format::include;
 use crate::gates::{check, outcome};
 use crate::output::{print, texts, warn};
-use crate::requests::ask::{self, Asked};
 use crate::requests::pin;
-use crate::requests::question::Question;
 use crate::state::{history, runners, store};
 use crate::{Outcome, USAGE};
 use anyhow::Context;
@@ -60,6 +58,11 @@ struct Discard {
   free: bool,
 }
 
+fn broken_digest(name: &str) -> anyhow::Result<String> {
+  let bytes = store::state_bytes(name)?;
+  Ok(pin::hash_fields(&[String::from("broken"), String::from(name), format!("{:?}", bytes)]))
+}
+
 fn refuse_live(name: &str) -> anyhow::Result<()> {
   if runners::has_live_runners(name) {
     return Err(anyhow::anyhow!("a check or review of {} is running; wait for it to finish", name));
@@ -72,7 +75,7 @@ fn discard(name: &str) -> anyhow::Result<Discard> {
     refuse_live(name)?;
     return Ok(Discard {
       run: String::from("unknown"),
-      digest: ask::broken_digest(name)?,
+      digest: broken_digest(name)?,
       free: false,
     });
   };
@@ -83,15 +86,6 @@ fn discard(name: &str) -> anyhow::Result<Discard> {
     digest: String::new(),
     free,
   })
-}
-
-pub(crate) fn request_end(name: &str, reason: &str) -> anyhow::Result<()> {
-  let found = discard(name)?;
-  ask::write(name, Asked::End, [&found.run, reason, &found.digest])
-}
-
-pub(crate) fn forget(name: &str) -> anyhow::Result<()> {
-  ask::forget(name, Asked::End)
 }
 
 pub(crate) fn end_saga(flags: EndFlags) -> Outcome {
@@ -106,18 +100,7 @@ pub(crate) fn end_saga(flags: EndFlags) -> Outcome {
     check::check_run(name, flags.run.as_deref())?;
   }
   let found = discard(name)?;
-  if found.free {
-    return finish(name, found, reason);
-  }
-  ask::write(name, Asked::End, [&found.run, &reason, &found.digest])?;
-  println!("end of {} waits for the user", name);
-  print::print_lines(print::hint_lines(texts::ASKED_HINT));
-  Ok(3)
-}
-
-pub(crate) fn accept(question: &Question) -> Outcome {
-  let name = question.name.as_str();
-  finish(name, Discard { free: false, ..discard(name)? }, question.title.clone())
+  finish(name, found, reason)
 }
 
 fn finish(name: &str, found: Discard, reason: String) -> Outcome {
@@ -165,8 +148,6 @@ fn remove_saga(name: &str) -> anyhow::Result<()> {
   }
   crate::state::agents::remove(name);
   crate::state::owners::clear(name);
-  ask::forget(name, Asked::End)?;
-  ask::forget(name, Asked::Restore)?;
   let runners = PathBuf::from(runners::runners_path(name));
   if runners.exists() {
     return Err(anyhow::anyhow!("cannot remove {}", runners.display()));
@@ -191,7 +172,7 @@ pub(crate) fn finish_ends() {
     let same = match fs::read(store::state_path(&record.saga)) {
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
       Err(_) => continue,
-      Ok(_) if record.run == "unknown" => ask::broken_digest(&record.saga).is_ok_and(|digest| digest == record.digest),
+      Ok(_) if record.run == "unknown" => broken_digest(&record.saga).is_ok_and(|digest| digest == record.digest),
       Ok(_) => store::read_state(&record.saga).is_ok_and(|stored| stored.run.to_string() == record.run),
     };
     if same && let Err(problem) = keep_run(&record).and_then(|()| remove_saga(&record.saga)) {

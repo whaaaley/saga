@@ -38,7 +38,6 @@ mod tests {
         rejectable: true,
         busy: false,
         on_press: Rc::new(|_, _, _| {}),
-        title: None,
         labels: ("Reject", "Accept"),
         row: Some(7),
         accent: crate::style::BLUE,

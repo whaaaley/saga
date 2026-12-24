@@ -3,7 +3,7 @@ use crate::gates::outcome::Answer;
 use crate::output::message::{self, Message};
 use crate::output::print::{Seen, Shown};
 use crate::progression::machine::{self, Applied, Decision, Event, Progression, Ready, Stop};
-use crate::progression::types::{Attempt, Gate, Identity, Judged, Kind, State, Stopped};
+use crate::progression::types::{Attempt, Gate, Identity, Judged, State, Stopped};
 use crate::requests::pin;
 
 const SAGA: &str = r#"
@@ -68,7 +68,6 @@ fn apply(saga: &Saga, state: State, event: Event) -> Applied {
 
 fn begun(saga: &Saga) -> State {
   let waiting = State {
-    waiting: true,
     run: 7,
     hash: pin::saga_hash(saga),
     ..State::default()
@@ -121,12 +120,11 @@ fn signing(saga: &Saga) -> State {
   review(saga, reviewing(saga), Answer::Approve, 3).state
 }
 
-fn reject(saga: &Saga, state: State, kind: Kind) -> Applied {
+fn reject(saga: &Saga, state: State) -> Applied {
   apply(
     saga,
     state,
     Event::Rejected {
-      kind,
       about: String::from("it"),
       reason: String::from("not yet"),
     },
@@ -134,7 +132,7 @@ fn reject(saga: &Saga, state: State, kind: Kind) -> Applied {
 }
 
 fn decided(saga: &Saga, state: &State) -> Decision {
-  Progression::new(saga, state.clone()).decide(false)
+  Progression::new(saga, state.clone()).decide()
 }
 
 fn findings(state: &State) -> Vec<(&str, bool)> {
@@ -146,34 +144,8 @@ fn begin_makes_the_first_step_ready() {
   let saga = saga();
   let state = begun(&saga);
 
-  assert_eq!((state.waiting, state.at(&saga)), (false, 0));
+  assert_eq!(state.at(&saga), 0);
   assert_eq!(decided(&saga, &state), Decision::Ready(Ready::Check));
-}
-
-#[test]
-fn a_rejected_begin_still_waits_to_begin() {
-  let saga = saga();
-  let waiting = State { waiting: true, ..State::default() };
-
-  let state = reject(&saga, waiting, Kind::Begin).state;
-
-  assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Asks(Kind::Begin)));
-  assert_eq!(state.refused.unwrap().reason, "not yet");
-}
-
-#[test]
-fn an_accept_about_the_whole_saga_clears_the_rejection_and_moves_no_step() {
-  let saga = saga();
-  for kind in [Kind::Begin, Kind::End, Kind::Restore] {
-    let rejected = reject(&saga, begun(&saga), kind).state;
-    assert!(rejected.refused.is_some());
-
-    let applied = apply(&saga, rejected, Event::Accepted(kind));
-
-    assert_eq!((applied.line.as_str(), applied.events.len()), ("", 0));
-    assert_eq!((applied.state.refused.is_none(), applied.state.at(&saga)), (true, 0));
-    assert_eq!(decided(&saga, &applied.state), Decision::Ready(Ready::Check));
-  }
 }
 
 #[test]
@@ -203,32 +175,19 @@ fn a_counted_failure_at_the_cap_asks_the_user() {
 
   let capped = check(&saga, once, true, fail("boom"), 2);
 
-  assert_eq!(decided(&saga, &capped.state), Decision::Stop(Stop::Asks(Kind::Capped)));
-  assert_eq!(capped.events, ["Check failed on step 1: boom", "Step 1 waits for the user: capped: failed 2 times: boom"]);
+  assert_eq!(decided(&saga, &capped.state), Decision::Stop(Stop::Stuck(String::from("boom"))));
+  assert_eq!(capped.events, ["Check failed on step 1: boom", "Step 1 is stuck: failed 2 times: boom"]);
 }
 
 #[test]
-fn accepting_a_capped_question_runs_the_gate_again_and_passes_nothing() {
+fn trying_a_capped_step_again_starts_its_count_over_and_passes_nothing() {
   let saga = saga();
   let capped = check(&saga, begun(&saga), true, fail("boom"), 1).state;
 
-  let applied = apply(&saga, capped, Event::Accepted(Kind::Capped));
+  let state = machine::uncapped(capped);
 
-  assert_eq!(applied.line, "step 1 runs again");
-  assert_eq!((applied.state.at(&saga), applied.state.failures(), applied.state.answers), (0, 0, 2));
-  assert_eq!(decided(&saga, &applied.state), Decision::Ready(Ready::Check));
-}
-
-#[test]
-fn rejecting_a_capped_question_stops_for_the_agent_with_the_reason() {
-  let saga = saga();
-  let capped = check(&saga, begun(&saga), true, fail("boom"), 1).state;
-
-  let state = reject(&saga, capped, Kind::Capped).state;
-
-  assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Rejected { by_user: true }));
-  assert_eq!(state.failures(), 0);
-  assert_eq!(findings(&state), [("not yet", false)]);
+  assert_eq!((state.at(&saga), state.failures()), (0, 0));
+  assert_eq!(decided(&saga, &state), Decision::Ready(Ready::Check));
 }
 
 #[test]
@@ -253,26 +212,22 @@ fn issuing_the_next_review_answers_the_open_findings() {
 }
 
 #[test]
-fn a_review_rejected_at_the_cap_asks_the_user_and_starts_no_fix() {
+fn a_review_rejected_at_the_cap_is_stuck_and_starts_no_fix() {
   let saga = fixed();
   let state = review(&saga, reviewing(&saga), fail("1. one"), 1).state;
 
-  assert_eq!(decided(&saga, &state), Decision::Stop(Stop::Asks(Kind::Capped)));
+  assert!(matches!(decided(&saga, &state), Decision::Stop(Stop::Stuck(_))));
   assert_eq!(state.fixing(), None);
-
-  assert_eq!(reject(&saga, state, Kind::Capped).state.fixing(), Some(0));
 }
 
 #[test]
-fn an_escalated_review_asks_the_user_and_passes_on_accept() {
+fn an_escalated_review_is_stuck_and_reviewed_again_when_tried_again() {
   let saga = saga();
   let asked = review(&saga, reviewing(&saga), Answer::Escalate(String::from("which one")), 5).state;
   assert_eq!(asked.stopped(), Some(&Stopped::Escalated { reason: String::from("which one") }));
-  assert_eq!(decided(&saga, &asked), Decision::Stop(Stop::Asks(Kind::Escalated)));
+  assert_eq!(decided(&saga, &asked), Decision::Stop(Stop::Stuck(String::from("which one"))));
 
-  let applied = apply(&saga, asked, Event::Accepted(Kind::Escalated));
-
-  assert_eq!(applied.line, "passed step 2");
+  assert_eq!(decided(&saga, &machine::uncapped(asked)), Decision::Ready(Ready::Review));
 }
 
 #[test]
@@ -306,14 +261,14 @@ fn an_approved_review_reaching_a_user_step_asks_at_once() {
   let saga = saga();
   let applied = review(&saga, reviewing(&saga), Answer::Approve, 5);
 
-  assert_eq!(decided(&saga, &applied.state), Decision::Stop(Stop::Asks(Kind::SignOff)));
+  assert_eq!(decided(&saga, &applied.state), Decision::Stop(Stop::Asks));
   assert_eq!(applied.events.last().unwrap(), "Step 3 waits for the user: sign-off: Sign a off");
 }
 
 #[test]
 fn an_accepted_sign_off_makes_the_next_check_ready_and_starts_none() {
   let saga = saga();
-  let applied = apply(&saga, signing(&saga), Event::Accepted(Kind::SignOff));
+  let applied = apply(&saga, signing(&saga), Event::Accepted);
 
   assert_eq!(applied.line, "passed step 3");
   assert!(applied.state.running().is_none());
@@ -323,14 +278,14 @@ fn an_accepted_sign_off_makes_the_next_check_ready_and_starts_none() {
 #[test]
 fn a_rejected_sign_off_stops_for_the_agent_then_asks_again() {
   let saga = saga();
-  let applied = reject(&saga, signing(&saga), Kind::SignOff);
+  let applied = reject(&saga, signing(&saga));
   assert_eq!(applied.line, "rejected step 3: not yet");
   assert_eq!(decided(&saga, &applied.state), Decision::Stop(Stop::Rejected { by_user: true }));
   assert_eq!(applied.state.rejected(), 1);
 
   let again = machine::asking_again(&saga, applied.state);
 
-  assert_eq!(decided(&saga, &again), Decision::Stop(Stop::Asks(Kind::SignOff)));
+  assert_eq!(decided(&saga, &again), Decision::Stop(Stop::Asks));
   assert_eq!(findings(&again), [("not yet", true)]);
 }
 
@@ -346,21 +301,20 @@ fn a_pause_sits_over_the_stop_beneath_it() {
 }
 
 #[test]
-fn an_edit_leaves_the_step_s_question_and_an_end_is_asked_ahead_of_it() {
+fn an_edit_leaves_the_step_s_question() {
   let saga = saga();
   let edited = State {
     hash: String::from("other"),
     ..signing(&saga)
   };
 
-  assert_eq!(decided(&saga, &edited), Decision::Stop(Stop::Asks(Kind::SignOff)));
-  assert_eq!(Progression::new(&saga, edited).decide(true), Decision::Stop(Stop::Asks(Kind::End)));
+  assert_eq!(decided(&saga, &edited), Decision::Stop(Stop::Asks));
 }
 
 #[test]
 fn passing_the_last_step_completes_the_saga() {
   let saga = saga();
-  let last = apply(&saga, signing(&saga), Event::Accepted(Kind::SignOff)).state;
+  let last = apply(&saga, signing(&saga), Event::Accepted).state;
 
   let state = check(&saga, last, false, Answer::Approve, 5).state;
 

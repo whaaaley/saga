@@ -446,7 +446,7 @@ claims = [
   { op = "contains", value = "toml_edit" },
 ]
 why = """
-A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. The agent edits the TOML freely and the next command that writes the run keeps the edit, asking no one, since a saga prompts the user only at an explicit user gate; start, Begin and the command that keeps an edit stamp an id on each top-level entry lacking one through toml_edit, which keeps the file's comments, spacing and order; included and shared files are never written.
+A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. The agent edits the TOML freely and the next command that writes the run keeps the edit, asking no one, since a saga prompts the user only at an explicit user gate; start and the command that keeps an edit stamp an id on each top-level entry lacking one through toml_edit, which keeps the file's comments, spacing and order; included and shared files are never written.
 It rejects ids hashed from goals, which a typo fix would change, ids stamped into shared included files, editing commands, which left saga for the trial/saga-editing branch, and an accept for an edited saga, which left for the trial/saga-edit-accept branch; a file that needs a sign-off is protected with countersign.
 Decided by Dustin on 2026-12-03, and revised on 2026-12-21 and 2026-12-23.
 """
@@ -594,7 +594,7 @@ claims = [
   { op = "contains", value = "DEFAULT_ROUND_CAP" },
 ]
 why = """
-A run stops for the user at a step only they can pass, and at a step that failed up to the round cap, and saga status exits 3 once every saga left waits for the user, so the agent stops rather than loops.
+A run stops for the user at a user gate, and for the agent, once, at a step that failed up to the round cap, and saga status exits 3 once every saga left waits for the user, so the agent stops rather than loops.
 It rejects an agent instruction or memory telling agents to avoid such steps, since the tool must hold the line, not each agent's prompt.
 Decided by Dustin on 2026-12-03.
 """
@@ -1008,7 +1008,7 @@ Modeled on canon's rule that the root holds only its allowed folders.
 
 [[rule]]
 title = "Root holds only saga's allowed files"
-paths = ["*", "!.gitattributes", "!.gitignore", "!AGENTS.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!results-memory.svg", "!results-size.svg", "!results-time.svg", "!results.json", "!rustfmt.toml", "!tools.config.json"]
+paths = ["*", "!.gitattributes", "!.gitignore", "!AGENTS.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!results-memory.svg", "!results-size.svg", "!results-time.svg", "!results.json", "!rustfmt.toml", "!tools.config.json", "!countersign.toml"]
 kind = "file"
 forbidden = true
 why = """
@@ -1302,26 +1302,16 @@ Decided by Dustin on 2026-12-04.
 """
 
 [[rule]]
-title = "Unfinished work ends only with the user's press"
-paths = ["README.md", "docs/*.md"]
+title = "Only a user gate asks the user"
+paths = ["docs/gates.md"]
 claims = [
-  { op = "not contains", value = "saga end --force" },
+  { op = "contains", value = "A user gate is the only thing in saga that asks the user." },
 ]
 why = """
-A complete saga whose hash matches ends at once; any other end is a request the user answers with End or Keep in the window.
-It replaces --force, which any agent could type.
-Decided by Dustin on 2026-12-04.
-"""
-
-[[rule]]
-title = "A new saga waits for the user to begin it"
-paths = ["docs/commands.md"]
-claims = [
-  { op = "contains", value = "<Name>: waits for the user to begin it" },
-]
-why = """
-saga start leaves a run waiting until the user's Begin, so an agent starting a saga while the user is still planning makes no step active.
-Decided by Dustin on 2026-12-05.
+Only a user_review step stops for the user. Beginning, ending and restoring a saga act at once, since ended runs are kept and any of the three can be undone.
+A review that escalates, gives no answer or fails up to the round cap stops the run for the agent, which tells the user why in the chat, and the next saga go tries again.
+It rejects questions on begin, end and restore, an Accept on a stuck review, and a setting that presses Accept by itself, which only hid a question that should not have been asked.
+Decided by Dustin on 2026-12-23: "user prompts only at explicit user gates!" and "if we want permission checks we have user gates that's what a user gate is for"; and on 2026-12-24: "If it's not a user gate, the user does not get prompted."
 """
 
 [[rule]]
@@ -1524,7 +1514,7 @@ claims = [
   { op = "contains", value = "fn press_request(" },
 ]
 why = """
-A click on Begin, a header Accept or Reject, a drop's Keep or Drop, or a requests strip row runs its command directly, as a row's own Accept does, the dialog kept for the keyboard.
+A click on a header Accept or Reject, or a requests strip row runs its command directly, as a row's own Accept does, the dialog kept for the keyboard.
 Since the move to canon it is checked in crates/saga_window/src/main.rs: contains `fn press_request(`.
 Decided by Dustin on 2026-12-06.
 """

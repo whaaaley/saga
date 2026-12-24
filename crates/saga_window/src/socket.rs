@@ -1,5 +1,4 @@
-use crate::sign_off::{Answer, answer_command};
-use crate::tabs::SagaTab;
+use crate::sign_off::{Answer, LABELS, answer_command};
 use crate::{projects, version};
 use saga_format::stream::{EventLog, Press};
 use std::fs;
@@ -147,48 +146,33 @@ pub(crate) fn batch_presses(batch: &[Filed], answer: &Answer) -> Vec<(Filed, Vec
   batch.iter().map(|filed| (filed.clone(), answer_command(&filed.id, answer))).collect()
 }
 
-pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) -> Vec<StripRow> {
-  let has_tab = |project: &Path, saga: &str| known.iter().any(|tab| tab.project == project && tab.saga == saga);
-  let mut others = Vec::new();
-  let mut ends = Vec::new();
+pub(crate) fn strip_rows(requests: &[(PathBuf, Vec<Filed>)]) -> Vec<StripRow> {
+  let mut rows: Vec<StripRow> = Vec::new();
   for (project, filed) in requests {
-    for request in filed {
-      let row = |labels| StripRow {
-        project: project.clone(),
-        filed: request.clone(),
-        requests: vec![request.clone()],
-        labels,
-      };
-      if request.tool != "saga" {
-        let matches = |other: &&mut StripRow| &other.project == project && other.filed.tool == request.tool && other.filed.kind == request.kind;
-        let like = others.iter_mut().find(matches);
-        match like {
-          Some(line) => {
-            line.requests.push(request.clone());
-            line.labels = ("Reject all", "Accept all");
-          }
-          None => others.push(row(("Reject", "Accept"))),
+    for request in filed.iter().filter(|request| request.tool != "saga") {
+      let like = rows.iter_mut().find(|row| &row.project == project && row.filed.tool == request.tool && row.filed.kind == request.kind);
+      match like {
+        Some(line) => {
+          line.requests.push(request.clone());
+          line.labels = ("Reject all", "Accept all");
         }
-      } else if request.tool == "saga" && request.kind == "end" && !has_tab(project, &request.saga) && started(project, &request.saga) {
-        ends.push(row(("Keep", "End")));
-      } else if request.tool == "saga" && request.kind == "restore" && !started(project, &request.saga) {
-        ends.push(row(("Leave", "Restore")));
+        None => rows.push(StripRow {
+          project: project.clone(),
+          filed: request.clone(),
+          requests: vec![request.clone()],
+          labels: LABELS,
+        }),
       }
     }
   }
-  others.extend(ends);
-  others
+  rows
 }
 
 pub(crate) type AskedRequest = (PathBuf, String, String);
 
-pub(crate) fn asked_requests(requests: &[(PathBuf, Vec<Filed>)], known: &[SagaTab]) -> std::collections::HashSet<AskedRequest> {
+pub(crate) fn asked_requests(requests: &[(PathBuf, Vec<Filed>)]) -> std::collections::HashSet<AskedRequest> {
   let asked = |row: StripRow| row.requests.into_iter().map(move |request| (row.project.clone(), request.tool, request.id));
-  strip_rows(requests, known).into_iter().flat_map(asked).collect()
-}
-
-fn started(project: &Path, saga: &str) -> bool {
-  project.join(".saga/state").join(format!("{}.toml", saga)).exists()
+  strip_rows(requests).into_iter().flat_map(asked).collect()
 }
 
 pub(crate) fn press_line(millis: u128, fields: [&str; 6]) -> Press {
@@ -448,18 +432,11 @@ mod tests {
     }
   }
 
-  fn tab(project: &str, saga: &str) -> SagaTab {
-    SagaTab {
-      project: PathBuf::from(project),
-      saga: String::from(saga),
-    }
-  }
-
   #[test]
   fn the_strip_lists_another_tools_request_from_every_project_whichever_tab_is_shown() {
     let requests = vec![(PathBuf::from("/a"), vec![filed("other", "answer-changed", "")]), (PathBuf::from("/b"), vec![filed("other", "answer-changed", "")])];
 
-    let rows = strip_rows(&requests, &[tab("/a", "plan"), tab("/b", "build")]);
+    let rows = strip_rows(&requests);
 
     let projects: Vec<PathBuf> = rows.iter().map(|row| row.project.clone()).collect();
     assert_eq!(projects, vec![PathBuf::from("/a"), PathBuf::from("/b")]);
@@ -467,82 +444,12 @@ mod tests {
   }
 
   #[test]
-  fn the_strip_lists_a_tabless_sagas_end_from_any_watched_project_with_keep_and_end() {
-    let project = fixtures::socket_folder("tabless-drop");
-    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
-    std::fs::write(project.join(".saga/state/old.toml"), "").unwrap();
-    let requests = vec![(project.clone(), vec![filed("saga", "end", "old")])];
+  fn a_click_on_a_folded_line_opens_the_dialog_and_one_on_a_lone_request_presses_it() {
+    let requests = vec![(PathBuf::from("/a"), vec![filed("probe", "changed", ""), filed("probe", "changed", ""), filed("probe", "unpinned", "")])];
 
-    let rows = strip_rows(&requests, &[tab("/a", "old")]);
-    let _ = std::fs::remove_dir_all(&project);
+    let opens: Vec<(&str, bool)> = strip_rows(&requests).iter().map(|row| (row.labels.1, crate::sign_off::strip_click_opens_dialog(&row.requests))).collect();
 
-    let expected = StripRow {
-      project,
-      filed: filed("saga", "end", "old"),
-      requests: vec![filed("saga", "end", "old")],
-      labels: ("Keep", "End"),
-    };
-    assert_eq!(rows, vec![expected]);
-  }
-
-  #[test]
-  fn the_strip_lists_a_restore_of_a_saga_not_started_with_leave_and_restore() {
-    let project = fixtures::socket_folder("restore");
-    let requests = vec![(project.clone(), vec![filed("saga", "restore", "old")])];
-
-    let rows = strip_rows(&requests, &[tab("/a", "old")]);
-    let _ = std::fs::remove_dir_all(&project);
-
-    let labels: Vec<(&str, &str)> = rows.iter().map(|row| row.labels).collect();
-    assert_eq!(labels, vec![("Leave", "Restore")]);
-  }
-
-  #[test]
-  fn a_click_on_a_restore_row_presses_it_while_a_folded_tool_line_opens_the_dialog() {
-    let project = fixtures::socket_folder("restore-click");
-    let requests = vec![(
-      project.clone(),
-      vec![filed("saga", "restore", "old"), filed("saga", "restore", "older"), filed("probe", "changed", ""), filed("probe", "changed", "")],
-    )];
-
-    let rows = strip_rows(&requests, &[]);
-    let _ = std::fs::remove_dir_all(&project);
-
-    let opens: Vec<(&str, bool)> = rows.iter().map(|row| (row.labels.1, crate::sign_off::strip_click_opens_dialog(&row.requests))).collect();
-    assert_eq!(opens, vec![("Accept all", true), ("Restore", false), ("Restore", false)]);
-  }
-
-  #[test]
-  fn the_strip_leaves_out_the_restore_of_a_started_saga() {
-    let project = fixtures::socket_folder("restore-started");
-    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
-    std::fs::write(project.join(".saga/state/old.toml"), "").unwrap();
-    let requests = vec![(project.clone(), vec![filed("saga", "restore", "old")])];
-
-    let rows = strip_rows(&requests, &[]);
-    let _ = std::fs::remove_dir_all(&project);
-
-    assert!(rows.is_empty(), "{:?}", rows);
-  }
-
-  #[test]
-  fn the_strip_leaves_out_the_drop_of_a_saga_whose_state_is_gone() {
-    let project = fixtures::socket_folder("gone-drop");
-    let requests = vec![(project.clone(), vec![filed("saga", "end", "old")])];
-
-    let rows = strip_rows(&requests, &[]);
-    let _ = std::fs::remove_dir_all(&project);
-
-    assert!(rows.is_empty(), "{:?}", rows);
-  }
-
-  #[test]
-  fn the_strip_leaves_out_the_drop_of_a_saga_with_a_tab_open_or_closed() {
-    let requests = vec![(PathBuf::from("/a"), vec![filed("saga", "end", "open"), filed("saga", "end", "shut")])];
-
-    let rows = strip_rows(&requests, &[tab("/a", "open"), tab("/a", "shut")]);
-
-    assert!(rows.is_empty(), "{:?}", rows);
+    assert_eq!(opens, vec![("Accept all", true), ("Accept", false)]);
   }
 
   fn numbered(tool: &str, kind: &str, id: &str) -> Filed {
@@ -573,32 +480,16 @@ mod tests {
       vec![of("saga", "sign-off", "s1"), of("saga", "begin", "b1"), of("saga", "accept", "a1"), of("saga", "end", "d1"), of("other", "changed", "o1")],
     )];
 
-    let asked = asked_requests(&requests, &[tab("/a", "plan")]);
+    let asked = asked_requests(&requests);
 
     assert_eq!(asked, HashSet::from([(PathBuf::from("/a"), String::from("other"), String::from("o1"))]));
-  }
-
-  #[test]
-  fn a_request_is_asked_as_a_request_exactly_when_the_strip_shows_it() {
-    let requests = vec![(
-      PathBuf::from("/a"),
-      vec![numbered("saga", "sign-off", "s1"), numbered("saga", "restore", "r1"), numbered("other", "changed", "o1"), numbered("other", "changed", "o2")],
-    )];
-
-    let asked = asked_requests(&requests, &[]);
-    let shown: HashSet<AskedRequest> = strip_rows(&requests, &[])
-      .iter()
-      .flat_map(|row| row.requests.iter().map(|request| (row.project.clone(), request.tool.clone(), request.id.clone())))
-      .collect();
-
-    assert_eq!((shown.contains(&(PathBuf::from("/a"), String::from("saga"), String::from("r1"))), asked), (true, shown));
   }
 
   #[test]
   fn a_saga_sign_off_sharing_its_id_with_another_tool_s_request_is_still_asked_on_its_row_alone() {
     let requests = vec![(PathBuf::from("/a"), vec![numbered("saga", "sign-off", "x1")]), (PathBuf::from("/b"), vec![numbered("other", "changed", "x1")])];
 
-    let asked = asked_requests(&requests, &[tab("/a", "")]);
+    let asked = asked_requests(&requests);
 
     assert_eq!(asked, HashSet::from([(PathBuf::from("/b"), String::from("other"), String::from("x1"))]));
   }
@@ -607,7 +498,7 @@ mod tests {
   fn two_requests_of_one_tool_and_kind_fold_into_one_line_with_accept_all() {
     let requests = vec![(PathBuf::from("/a"), vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2")])];
 
-    let rows = strip_rows(&requests, &[]);
+    let rows = strip_rows(&requests);
 
     assert_eq!(rows.len(), 1, "{:?}", rows);
     assert_eq!(rows[0].labels, ("Reject all", "Accept all"));
@@ -619,7 +510,7 @@ mod tests {
   fn a_tool_and_kind_with_one_request_keeps_its_own_line() {
     let requests = vec![(PathBuf::from("/a"), vec![numbered("other", "changed", "a1"), numbered("other", "unpinned", "a2")])];
 
-    let rows = strip_rows(&requests, &[]);
+    let rows = strip_rows(&requests);
 
     let labels: Vec<(&str, &str)> = rows.iter().map(|row| row.labels).collect();
     assert_eq!(labels, vec![("Reject", "Accept"), ("Reject", "Accept")]);
@@ -657,14 +548,6 @@ mod tests {
   }
 
   #[test]
-  fn an_escalated_review_is_never_accepted_as_a_sign_off() {
-    let always = ["saga:sign-off".to_string(), "saga:capped".to_string()].into_iter().collect();
-    let requests = [numbered("saga", "escalated", "a1")];
-
-    assert_eq!(auto_presses(&always, Path::new("/p"), &requests, &std::collections::HashSet::new()), []);
-  }
-
-  #[test]
   fn auto_presses_picks_marked_kinds_not_yet_tried() {
     let always = ["other:changed".to_string()].into_iter().collect();
     let requests = vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2"), numbered("other", "other", "a3"), numbered("saga", "changed", "a4")];
@@ -681,7 +564,7 @@ mod tests {
     let b = vec![numbered("other", "changed", "b1"), numbered("other", "changed", "b2")];
     let requests = vec![(PathBuf::from("/a"), a), (PathBuf::from("/b"), b)];
 
-    let rows = strip_rows(&requests, &[]);
+    let rows = strip_rows(&requests);
 
     let groups: Vec<(PathBuf, Vec<&str>)> = rows.iter().map(|row| (row.project.clone(), row.requests.iter().map(|filed| filed.id.as_str()).collect())).collect();
     assert_eq!(groups, vec![(PathBuf::from("/a"), vec!["a1", "a2"]), (PathBuf::from("/b"), vec!["b1", "b2"])]);
@@ -707,9 +590,9 @@ mod tests {
     let line = Line::of(Path::new("/a"), &numbered("other", "changed", "a1"));
     let after = vec![(PathBuf::from("/a"), vec![numbered("other", "changed", "a2"), numbered("other", "changed", "a3")])];
 
-    let rows = strip_rows(&after, &[]);
+    let rows = strip_rows(&after);
 
-    assert!(strip_rows(&before, &[]).iter().any(|row| line.holds(row)));
+    assert!(strip_rows(&before).iter().any(|row| line.holds(row)));
     assert!(line.holds(&rows[0]), "{:?}", rows);
   }
 
@@ -741,31 +624,30 @@ mod tests {
       std::fs::write(folder.join(id), format!("tool = \"{}\"\nproject = \"/work/demo\"\nkind = \"{}\"\ntitle = \"{}\"\ndetail = \"\"\n", tool, kind, title)).unwrap();
     };
     filed("saga", "a.toml", "end", "plan: end");
-    filed("saga", "b.toml", "restore", "restore old run 3");
     filed("other", "c.toml", "changed", "plan: end");
 
     let mut found: Vec<(String, String)> = requests_under(&home, Path::new("/work/demo")).into_iter().map(|filed| (filed.id, filed.saga)).collect();
     let _ = std::fs::remove_dir_all(&home);
 
     found.sort();
-    assert_eq!(found, [("a", "plan"), ("b", "old"), ("c", "")].map(|(id, saga)| (String::from(id), String::from(saga))));
+    assert_eq!(found, [("a", "plan"), ("c", "")].map(|(id, saga)| (String::from(id), String::from(saga))));
   }
 
   #[test]
   fn the_strip_lists_another_tools_request_from_a_watched_project_with_no_saga() {
     let requests = vec![(PathBuf::from("/b"), vec![filed("other", "sign-off", "")])];
 
-    let rows = strip_rows(&requests, &[tab("/a", "plan")]);
+    let rows = strip_rows(&requests);
 
     assert_eq!(rows.len(), 1, "{:?}", rows);
   }
 
   #[test]
-  fn the_strip_leaves_out_a_tabless_sagas_other_requests() {
-    let kinds = ["sign-off", "accept", "begin"];
+  fn the_strip_leaves_out_every_request_of_saga_s_own_whatever_its_kind() {
+    let kinds = ["sign-off", "end", "restore", "begin"];
     let requests = vec![(PathBuf::from("/a"), kinds.iter().map(|kind| filed("saga", kind, "old")).collect())];
 
-    let rows = strip_rows(&requests, &[]);
+    let rows = strip_rows(&requests);
 
     assert!(rows.is_empty(), "{:?}", rows);
   }

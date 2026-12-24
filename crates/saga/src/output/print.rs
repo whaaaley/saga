@@ -4,7 +4,7 @@ use crate::gates::{outcome, router};
 use crate::output::message::{self, Block, Guide, Message};
 use crate::output::texts::{ASKED_HINT, COMPLETE_HINT};
 use crate::progression::machine::{Decision, Stop};
-use crate::progression::types::{Judged, Kind, Refused, State};
+use crate::progression::types::{Judged, Refused, State, Stopped};
 use crate::requests::question::{self, Question};
 use crate::state::store;
 use std::fmt::Arguments;
@@ -41,7 +41,7 @@ pub(crate) struct Seen {
 impl Shown<'_> {
   pub(crate) fn seen(&self) -> Seen {
     Seen {
-      decision: question::decision(self.name, self.saga, self.state),
+      decision: question::decision(self.saga, self.state),
       question: question::of(self.name, self.saga, self.state),
     }
   }
@@ -66,10 +66,9 @@ impl Shown<'_> {
 
   fn first(&self, decision: &Decision) -> String {
     let words = match decision {
-      _ if self.state.waiting => String::from("waits for the user to begin it"),
       Decision::Stop(Stop::Complete) => String::from("complete"),
       Decision::Stop(Stop::Paused) => format!("paused at {}", self.place()),
-      Decision::Stop(Stop::Asks(_)) => format!("stopped at {}, for the user", self.place()),
+      Decision::Stop(Stop::Asks) => format!("stopped at {}, for the user", self.place()),
       Decision::Stop(_) => format!("stopped at {}, for the agent", self.place()),
       Decision::Ready(_) | Decision::InFlight => format!("running {}", self.place()),
     };
@@ -90,19 +89,21 @@ impl Shown<'_> {
       Stop::Unmet(problem) => Some(problem.clone()),
       Stop::Rejected { by_user: true } => Some(String::from("rejected by the user")),
       Stop::Rejected { by_user: false } => Some(String::from("review rejected")),
-      Stop::Asks(kind) => seen.question.as_ref().map(|question| format!("{}: {}", kind.word(), question.title)),
+      Stop::Stuck(why) => Some(format!("stuck: {}", self.stuck(why))),
+      Stop::Asks => seen.question.as_ref().map(|question| format!("sign-off: {}", question.title)),
       Stop::Paused | Stop::Complete => None,
     })
   }
 
+  fn stuck(&self, why: &str) -> String {
+    match self.state.stopped() {
+      Some(Stopped::Capped { .. }) => question::failed_times(self.state.failures(), why),
+      _ => why.replace('\n', " "),
+    }
+  }
+
   pub(crate) fn refused(&self, seen: &Seen) -> Option<&Refused> {
-    let refused = self.state.refused.as_ref()?;
-    let stands = match refused.kind {
-      Kind::SignOff | Kind::Escalated | Kind::Capped => seen.decision == Decision::Stop(Stop::Rejected { by_user: true }),
-      Kind::Begin => seen.question.as_ref().is_some_and(|question| question.rejected.is_some()),
-      Kind::End | Kind::Restore => true,
-    };
-    stands.then_some(refused)
+    self.state.refused.as_ref().filter(|_| seen.decision == Decision::Stop(Stop::Rejected { by_user: true }))
   }
 
   fn hint(&self, decision: &Decision) -> String {
@@ -113,7 +114,8 @@ impl Shown<'_> {
       Decision::Ready(_) => "saga go runs every gate it can until one does not pass",
       Decision::Stop(Stop::Complete) => COMPLETE_HINT,
       Decision::Stop(Stop::Paused) => return format!("saga go --saga {} takes it up again where it stopped", shell_quoted(self.name)),
-      Decision::Stop(Stop::Asks(_)) => ASKED_HINT,
+      Decision::Stop(Stop::Asks) => ASKED_HINT,
+      Decision::Stop(Stop::Stuck(_)) => "going tries again, with the count of failures started over",
       Decision::Stop(Stop::Unmet(_)) => "saga checks the needs again when you go",
       Decision::Stop(_) if fixing => "going runs this fix's check; the review runs again once every fix passes",
       Decision::Stop(_) => match gate {
@@ -130,8 +132,8 @@ impl Shown<'_> {
       Decision::Ready(_) => "run saga go",
       Decision::Stop(Stop::Complete) => return None,
       Decision::Stop(Stop::Paused) => "tell the user the saga is paused, then stop",
-      Decision::Stop(Stop::Asks(Kind::SignOff)) => "show the user the work, then stop",
-      Decision::Stop(Stop::Asks(_)) => "tell the user what waits on them, then stop",
+      Decision::Stop(Stop::Asks) => "show the user the work, then stop",
+      Decision::Stop(Stop::Stuck(_)) => "tell the user why it is stuck, then stop; run saga go once you have their answer",
       Decision::Stop(Stop::Failed(_)) => return Some(self.written(false).unwrap_or_else(|| String::from("fix what failed, then run saga go"))),
       Decision::Stop(Stop::Unmet(_)) => "fix what failed, then run saga go",
       Decision::Stop(Stop::Rejected { .. }) => return Some(self.written(true).unwrap_or_else(|| String::from("fix each finding, then run saga go"))),
@@ -167,7 +169,6 @@ impl Shown<'_> {
       running,
       stop: self.stop_words(seen)?,
       id: seen.question.as_ref().map(|question| question.id.clone()),
-      rejected: self.refused(seen).filter(|refused| !refused.kind.on_step()).map(|refused| refused.reason.clone()),
       goal: working.map(|chapter| chapter.goal.clone()),
       check: working.map(|chapter| router::describe(&chapter.check, chapter.by_user)),
       findings: findings.map(|(index, finding)| (index + 1, finding.text.clone())).collect(),

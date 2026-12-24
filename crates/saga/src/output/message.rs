@@ -22,7 +22,6 @@ pub(crate) struct Block {
   pub(crate) stop: Option<String>,
   pub(crate) output: Vec<String>,
   pub(crate) id: Option<String>,
-  pub(crate) rejected: Option<String>,
   pub(crate) goal: Option<String>,
   pub(crate) check: Option<String>,
   pub(crate) findings: Vec<(usize, String)>,
@@ -75,15 +74,13 @@ pub(crate) enum Message {
   FollowUp,
   Hint(Guide),
   Woke(Press),
-  Rejected { step: Option<usize>, kind: String, reason: String },
+  Rejected { step: usize, reason: String },
   Sleeping,
   Said(Said),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Said {
-  Begun(String),
-  NotBegun(String),
   TookEdit(Vec<String>),
   KeptConfig,
   ReviewPrompt,
@@ -102,8 +99,6 @@ impl Said {
 
 fn acknowledged(said: &Said) -> String {
   match said {
-    Said::Begun(saga) => format!("begun {}", saga),
-    Said::NotBegun(saga) => format!("not begun {}", saga),
     Said::TookEdit(changes) => std::iter::once(String::from("took the edited saga")).chain(changes.iter().map(|change| format!("  {}", change))).collect::<Vec<_>>().join("\n"),
     Said::KeptConfig => String::from("kept the saga config"),
     Said::ReviewPrompt => String::from("agent review command (the reviewer a run hands each review step to, such as via review-claude): "),
@@ -122,8 +117,7 @@ pub(crate) fn render(message: &Message) -> Vec<String> {
     Message::Unquoted { missing } => unquoted(missing),
     Message::Hint(guide) => guided(guide),
     Message::Woke(press) => vec![said(press)],
-    Message::Rejected { step: Some(number), reason, .. } => vec![format!("the user rejected step {}: {}", number, reason)],
-    Message::Rejected { step: None, kind, reason } => vec![format!("the user rejected the {} question: {}", kind, reason)],
+    Message::Rejected { step: number, reason } => vec![format!("the user rejected step {}: {}", number, reason)],
     Message::Sleeping => vec![String::from("waiting for the user")],
     Message::Said(line) => vec![acknowledged(line)],
     Message::FollowUp => vec![String::from("Your reply did not end with a JSON line saga could read, so resend your review. The brief again:")],
@@ -186,7 +180,6 @@ fn block(shown: &Block) -> Vec<String> {
     lines.push(String::from("  (full output in the agent log and the window's sidebar)"));
   }
   lines.extend(shown.id.iter().map(|id| format!("id: {}", id)));
-  lines.extend(shown.rejected.iter().map(|reason| format!("rejected: {}", reason)));
   lines.extend(shown.goal.iter().map(|goal| format!("goal: {}", goal)));
   lines.extend(shown.check.iter().map(|check| format!("check: {}", check)));
   lines.extend(shown.findings.iter().map(|(number, finding)| format!("finding: {}. {}", number, finding)));
@@ -348,16 +341,15 @@ mod tests {
   }
 
   #[test]
-  fn a_question_shows_its_id_then_its_refusal() {
+  fn a_question_shows_its_id() {
     let shown = Block {
       first: String::from("Search: stopped at step 7 of 12, for the user"),
-      stop: Some(String::from("begin: Search")),
+      stop: Some(String::from("sign-off: Search")),
       id: Some(String::from("4f1c")),
-      rejected: Some(String::from("keep it")),
       ..Block::default()
     };
 
-    assert_eq!(render(&Message::Block(Box::new(shown)))[1..], lines(&["stop: begin: Search", "id: 4f1c", "rejected: keep it"])[..]);
+    assert_eq!(render(&Message::Block(Box::new(shown)))[1..], lines(&["stop: sign-off: Search", "id: 4f1c"])[..]);
   }
 
   #[test]
@@ -389,15 +381,10 @@ mod tests {
   }
 
   #[test]
-  fn a_refusal_that_wakes_the_agent_names_the_step_or_the_question() {
-    let rejected = |step| Message::Rejected {
-      step,
-      kind: String::from("begin"),
-      reason: String::from("split it"),
-    };
+  fn a_refusal_that_wakes_the_agent_names_the_step() {
+    let rejected = Message::Rejected { step: 9, reason: String::from("split it") };
 
-    assert_eq!(render(&rejected(Some(9))), lines(&["the user rejected step 9: split it"]));
-    assert_eq!(render(&rejected(None)), lines(&["the user rejected the begin question: split it"]));
+    assert_eq!(render(&rejected), lines(&["the user rejected step 9: split it"]));
   }
 
   #[test]
@@ -510,8 +497,6 @@ mod tests {
   #[test]
   fn each_command_acknowledgement_renders_its_line() {
     let cases = [
-      (Said::Begun(String::from("work")), vec!["begun work"]),
-      (Said::NotBegun(String::from("work")), vec!["not begun work"]),
       (Said::KeptConfig, vec!["kept the saga config"]),
       (
         Said::ReviewUnset(String::from(".saga/config.toml")),

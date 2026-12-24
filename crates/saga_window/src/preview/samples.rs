@@ -128,13 +128,12 @@ check: agent review
 next: tell the user the saga is paused, then stop
 ";
 
-pub(super) const ENDING_CURRENT: &str = "\
-CSV export: stopped at step 6 of 10, for the user, round 3
-stop: end: the export ships with the next release
-id: 4e1c
+pub(super) const STUCK_CURRENT: &str = "\
+CSV export: stopped at step 6 of 10, for the agent, round 3
+stop: stuck: the contract names two column orders, and only the user can choose
 goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
-next: tell the user what waits on them, then stop
+next: tell the user why it is stuck, then stop; run saga go once you have their answer
 ";
 
 pub(super) const ASKED: &str = "\
@@ -188,31 +187,14 @@ chapter 2: Write the rows
   passed  5. Make every test pass
 ";
 
-pub(super) const WAITING: &str = "\
-CSV export: waits for the user to begin it
-chapter 1: Settle the export's contract
-  locked  1. Show the user the design
-  locked  2. Write the export command into README.md as the contract
-  locked  3. Review README.md with the reviewer agent
-chapter 2: Write the rows
-  locked  4. Write tests for the export as README.md states it
-";
-
-pub(super) const WAITING_CURRENT: &str = "\
-CSV export: waits for the user to begin it
-stop: begin: CSV export
-id: 27aa
-next: tell the user what waits on them, then stop
-";
-
 pub(super) const ROW_PASSED: &str = "S\n  passed  5. Make every test compile\n";
 pub(super) const ROW_ACTIVE: &str = "S\n  active  5. Make every test pass\n";
 pub(super) const ROW_RUNNING_CURRENT: &str = "S: running step 5 of 10\nrunning: check\ngoal: Make every test pass\ncheck: command scripts/check test\nnext: stop\n";
 pub(super) const ROW_LOCKED: &str = "S\n  locked  7. Implement the export until every test passes\n";
 pub(super) const ROW_LONG: &str = "S\n  active  6. Review the implementation with the reviewer agent against the project's style guide too, fixing each finding it returns until it comes back clean (2 rounds)\n";
 pub(super) const ROW_SIGN_OFF: &str = "S\n  active  9. Show the user the running window\n    stop     sign-off: Show the user the running window\n    asks     sign-off 91b7\n";
-pub(super) const ROW_CAPPED: &str = "S\n  active  5. Make every test pass\n    stop     capped: failed 5 times: scripts/check test exited 101\n    asks     capped 91b7\n";
-pub(super) const ROW_ESCALATED: &str = "S\n  active  6. Review the tests with the reviewer agent\n    stop     escalated: the contract names two column orders, and only the user can choose\n    asks     escalated 91b7\n";
+pub(super) const ROW_STUCK: &str = "S\n  active  5. Make every test pass\n    stop     stuck: failed 5 times: scripts/check test exited 101\n";
+pub(super) const ROW_UNSETTLED: &str = "S\n  active  6. Review the tests with the reviewer agent\n    stop     stuck: the contract names two column orders, and only the user can choose\n";
 pub(super) const ROW_REJECTED: &str = "S\n  active  9. Show the user the running window (round 2)\n    round 1 / user\n      open     1. the button overlaps the table's title at 720 wide\n";
 pub(super) const ROW_MARKS: &str = "S\n  locked  5. A command gate\n  locked  6. An agent review gate\n  locked  4. An agent builder gate\n  locked  9. A user gate\n  locked  11. No gate read yet\n";
 
@@ -371,7 +353,6 @@ mod tests {
 
   #[test]
   fn only_a_step_that_was_worked_has_spent_tokens() {
-    assert_eq!(spent(WAITING), "");
     assert_eq!(spent(COMPLETE), "3 1 48210 912400\n");
     assert_eq!(spent(RUNNING), TOKENS);
   }

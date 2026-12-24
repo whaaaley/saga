@@ -145,7 +145,7 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return Err(anyhow::Error::msg(problem));
   }
 
-  if stored.waiting || stored.active.is_some() {
+  if stored.active.is_some() {
     return Ok(stored);
   }
   Ok(open_next(saga, stored))

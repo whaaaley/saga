@@ -63,7 +63,7 @@ pub(crate) fn state_bytes(name: &str) -> anyhow::Result<Vec<u8>> {
 }
 
 pub(crate) fn unreadable(name: &str) -> anyhow::Error {
-  anyhow::anyhow!("{} cannot be read: the user ends it in the window first", name)
+  anyhow::anyhow!("{} cannot be read: end it with saga end --reason <text> {} first", name, name)
 }
 
 pub(crate) fn read_state(name: &str) -> anyhow::Result<State> {

@@ -1,13 +1,12 @@
 use crate::Outcome;
 use crate::format::saga::Saga;
 use crate::format::{ids, include};
-use crate::gates::{end, outcome, review};
-use crate::output::message::{self, Block, Message, Said};
+use crate::gates::{outcome, review};
+use crate::output::message::Block;
 use crate::output::print::{self, Shown};
 use crate::progression::machine;
 use crate::progression::machine::{Event, Progression};
 use crate::progression::types::{STATE_FOLDER, STATES, State};
-use crate::requests::ask::{self, Asked};
 use crate::requests::{pin, request};
 use crate::state::{history, runners, store};
 use std::fs;
@@ -32,7 +31,6 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
     outcome::refuse_running(&old)?;
   }
   if replacing && store::read_state(&name).is_err() {
-    end::request_end(&name, "its state cannot be read")?;
     return Err(store::unreadable(&name));
   }
   if !force
@@ -60,7 +58,6 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   fs::write(format!("{}/.gitignore", STATE_FOLDER), "*\n").map_err(anyhow::Error::from)?;
   if replacing {
     runners::stop_runners(&name);
-    ask::forget(&name, Asked::End)?;
   }
   if let Some(session) = review::session_folder(&name) {
     let _ = fs::remove_dir_all(session);
@@ -68,11 +65,12 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   let _ = fs::remove_dir_all(Path::new(".saga/build").join(&name));
   crate::state::agents::remove(&name);
   crate::state::signed::forget(&name);
-  ask::forget(&name, Asked::Restore)?;
   if replacing {
     history::record(&[format!("Saga restarted: {}", name)]);
   }
-  store::write_state(&name, &fresh)?;
+  let begun = Progression::new(&saga, fresh).apply(Event::Begin)?;
+  history::record(&begun.events);
+  store::write_state(&name, &begun.state)?;
   crate::state::owners::clear(&name);
   if let Some(session) = session {
     crate::state::owners::set(&name, session)?;
@@ -88,25 +86,14 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   started.extend(crate::config::sources().iter().map(|source| format!("config: {}", source.display())));
   let elsewhere = |path: &String| Path::new(path).is_absolute() && !Path::new(path).starts_with(&here);
   started.extend(found.into_iter().filter(elsewhere).map(|path| format!("found: {}", path)));
-  let shown = Shown { name: &name, saga: &saga, state: &fresh };
+  let shown = Shown {
+    name: &name,
+    saga: &saga,
+    state: &begun.state,
+  };
   let block = shown.block(&shown.seen())?;
   print::print_block(Block { started, ..block });
   Ok(0)
-}
-
-pub(crate) fn begin(name: &str) -> anyhow::Result<()> {
-  let stored = store::read_state(name)?;
-  let saga = stamped(&stored.saga)?.map_or_else(|| include::read_saga(&stored.saga), Ok)?;
-  let begun = State {
-    hash: pin::saga_hash(&saga),
-    shared: ids::shared_text(&stored.saga)?,
-    ..stored
-  };
-  let applied = Progression::new(&saga, begun).apply(Event::Begin)?;
-  history::record(&applied.events);
-  store::write_state(name, &applied.state)?;
-  message::print(&Message::Said(Said::Begun(String::from(name))));
-  print::print_answered(name, &saga, &applied.state)
 }
 
 fn stamped(path: &str) -> anyhow::Result<Option<Saga>> {

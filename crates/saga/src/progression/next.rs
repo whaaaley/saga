@@ -1,6 +1,6 @@
 use crate::format::saga::{Check, Saga};
 use crate::progression::progress;
-use crate::progression::types::{Kind, State, Stopped};
+use crate::progression::types::{State, Stopped};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Ready {
@@ -13,18 +13,19 @@ pub(crate) enum Stop {
   Failed(String),
   Unmet(String),
   Rejected { by_user: bool },
-  Asks(Kind),
+  Stuck(String),
+  Asks,
   Paused,
   Complete,
 }
 
 impl Stop {
   pub(crate) fn agent(&self) -> bool {
-    matches!(self, Stop::Failed(_) | Stop::Unmet(_) | Stop::Rejected { .. })
+    matches!(self, Stop::Stuck(_) | Stop::Failed(_) | Stop::Unmet(_) | Stop::Rejected { .. })
   }
 
-  pub(crate) fn asks(&self) -> Option<Kind> {
-    if let Stop::Asks(kind) = self { Some(*kind) } else { None }
+  pub(crate) fn asks(&self) -> bool {
+    *self == Stop::Asks
   }
 }
 
@@ -36,8 +37,6 @@ pub(crate) enum Decision {
 }
 
 pub(crate) struct Facts<'a> {
-  pub(crate) ending: bool,
-  pub(crate) waiting: bool,
   pub(crate) running: bool,
   pub(crate) paused: bool,
   pub(crate) complete: bool,
@@ -46,11 +45,9 @@ pub(crate) struct Facts<'a> {
   pub(crate) reviews: bool,
 }
 
-pub(crate) fn facts<'a>(saga: &Saga, state: &'a State, ending: bool) -> Facts<'a> {
+pub(crate) fn facts<'a>(saga: &Saga, state: &'a State) -> Facts<'a> {
   let reviews = state.fixing().is_none() && saga.chapter.get(state.at(saga)).is_some_and(|chapter| matches!(chapter.check, Check::Verdict {}));
   Facts {
-    ending,
-    waiting: state.waiting,
     running: state.running().is_some(),
     paused: state.paused,
     complete: state.complete(),
@@ -61,12 +58,6 @@ pub(crate) fn facts<'a>(saga: &Saga, state: &'a State, ending: bool) -> Facts<'a
 }
 
 pub(crate) fn decide(facts: Facts) -> Decision {
-  if facts.ending {
-    return Decision::Stop(Stop::Asks(Kind::End));
-  }
-  if facts.waiting {
-    return Decision::Stop(Stop::Asks(Kind::Begin));
-  }
   if facts.running {
     return Decision::InFlight;
   }
@@ -82,9 +73,8 @@ pub(crate) fn decide(facts: Facts) -> Decision {
   match facts.stopped {
     Some(Stopped::Failed { why }) => Decision::Stop(Stop::Failed(why.clone())),
     Some(Stopped::Rejected { by_user }) => Decision::Stop(Stop::Rejected { by_user: *by_user }),
-    Some(Stopped::SignOff) => Decision::Stop(Stop::Asks(Kind::SignOff)),
-    Some(Stopped::Escalated { .. }) => Decision::Stop(Stop::Asks(Kind::Escalated)),
-    Some(Stopped::Capped { .. }) => Decision::Stop(Stop::Asks(Kind::Capped)),
+    Some(Stopped::SignOff) => Decision::Stop(Stop::Asks),
+    Some(Stopped::Escalated { reason: why } | Stopped::Capped { why }) => Decision::Stop(Stop::Stuck(why.clone())),
     None => Decision::Ready(if facts.reviews { Ready::Review } else { Ready::Check }),
   }
 }
@@ -163,7 +153,7 @@ mod tests {
   }
 
   #[test]
-  fn an_escalation_asks_the_user_whatever_the_count() {
+  fn an_escalation_settles_as_one_whatever_the_count() {
     assert_eq!(settle(Verdict::Escalate, count(0, true), None, 2), Settled::Escalate);
   }
 
@@ -177,8 +167,6 @@ mod tests {
 
   fn idle() -> Facts<'static> {
     Facts {
-      ending: false,
-      waiting: false,
       running: false,
       paused: false,
       complete: false,
@@ -198,8 +186,6 @@ mod tests {
   fn each_stop_wins_in_the_order_the_readme_states() {
     let failed = Stopped::Failed { why: String::from("exit 1") };
     let all = |from: usize| Facts {
-      ending: from < 1,
-      waiting: from < 2,
       running: from < 3,
       complete: from < 4,
       paused: from < 5,
@@ -208,8 +194,6 @@ mod tests {
       reviews: true,
     };
 
-    assert_eq!(decide(all(0)), Decision::Stop(Stop::Asks(Kind::End)));
-    assert_eq!(decide(all(1)), Decision::Stop(Stop::Asks(Kind::Begin)));
     assert_eq!(decide(all(2)), Decision::InFlight);
     assert_eq!(decide(all(3)), Decision::Stop(Stop::Complete));
     assert_eq!(decide(all(4)), Decision::Stop(Stop::Paused));
@@ -221,11 +205,11 @@ mod tests {
   fn each_step_stop_names_who_answers_it() {
     let why = String::from("why");
     let cases = [
-      (Stopped::Failed { why: why.clone() }, Stop::Failed(why.clone()), (true, None)),
-      (Stopped::Rejected { by_user: true }, Stop::Rejected { by_user: true }, (true, None)),
-      (Stopped::SignOff, Stop::Asks(Kind::SignOff), (false, Some(Kind::SignOff))),
-      (Stopped::Escalated { reason: why.clone() }, Stop::Asks(Kind::Escalated), (false, Some(Kind::Escalated))),
-      (Stopped::Capped { why }, Stop::Asks(Kind::Capped), (false, Some(Kind::Capped))),
+      (Stopped::Failed { why: why.clone() }, Stop::Failed(why.clone()), (true, false)),
+      (Stopped::Rejected { by_user: true }, Stop::Rejected { by_user: true }, (true, false)),
+      (Stopped::SignOff, Stop::Asks, (false, true)),
+      (Stopped::Escalated { reason: why.clone() }, Stop::Stuck(why.clone()), (true, false)),
+      (Stopped::Capped { why: why.clone() }, Stop::Stuck(why), (true, false)),
     ];
 
     for (stopped, stop, answers) in cases {

@@ -1,5 +1,5 @@
 use crate::components::moving;
-use crate::parse::{Current, Kind, Label, Status};
+use crate::parse::{Label, Status};
 use crate::style::{AMBER, BLUE, DING, EDGE, GREEN, LINE, MUTED, RULE, SEGMENT_GAP};
 use crate::tabs::Lifecycle;
 use crate::{animation, parse, style};
@@ -118,11 +118,8 @@ pub const FOLD_SHARE: f32 = 0.4;
 
 const FOLDED_BLOCK: f32 = 40.;
 
-pub fn header_state(state: Lifecycle, current: Option<&Current>) -> (&'static str, u32) {
-  let kind = current.and_then(|current| current.question.as_ref()).map(|question| question.kind);
+pub fn header_state(state: Lifecycle) -> (&'static str, u32) {
   match state {
-    _ if kind == Some(Kind::End) => ("END REQUESTED", AMBER),
-    _ if current.is_some_and(|current| current.waiting) => ("WAITING", MUTED),
     Lifecycle::Running | Lifecycle::Agent => ("IN PROGRESS", MUTED),
     Lifecycle::User => ("WAITING ON YOU", AMBER),
     Lifecycle::Paused => ("PAUSED", MUTED),
@@ -130,15 +127,15 @@ pub fn header_state(state: Lifecycle, current: Option<&Current>) -> (&'static st
   }
 }
 
-pub fn header(status: &Status, state: Lifecycle, current: Option<&Current>, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
-  framed(status, parse::eyebrow(status), header_state(state, current), state.complete(), signing, beside)
+pub fn header(status: &Status, state: Lifecycle, signing: Option<(String, AnyElement)>) -> impl IntoElement {
+  framed(status, parse::eyebrow(status), header_state(state), state.complete(), signing)
 }
 
 pub fn preview_header(status: &Status, eyebrow: String) -> impl IntoElement {
-  framed(status, eyebrow, ("PREVIEW", MUTED), false, None, None)
+  framed(status, eyebrow, ("PREVIEW", MUTED), false, None)
 }
 
-fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), complete: bool, signing: Option<(String, AnyElement)>, beside: Option<AnyElement>) -> impl IntoElement {
+fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), complete: bool, signing: Option<(String, AnyElement)>) -> impl IntoElement {
   let state = div().text_color(rgb(color)).child(word);
   let title = div()
     .flex()
@@ -146,7 +143,7 @@ fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), 
     .gap_1()
     .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(eyebrow))
     .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(status.name.clone()));
-  let side = div().flex().items_center().gap_4().child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)).children(beside);
+  let side = div().flex().items_center().gap_4().child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD));
   let mut shown = div()
     .flex()
     .flex_col()
@@ -241,20 +238,10 @@ mod tests {
   }
 
   #[test]
-  fn a_saga_asked_to_end_names_the_end_whatever_its_state() {
-    let asked = parse::parse_current("Plan: stopped at step 2 of 4, for the user\nstop: end: moved elsewhere\nid: ab12\n");
-
-    assert_eq!(header_state(Lifecycle::User, asked.as_ref()).0, "END REQUESTED");
-    assert_eq!(header_state(Lifecycle::Complete, asked.as_ref()).0, "END REQUESTED");
-  }
-
-  #[test]
-  fn each_state_of_a_saga_has_its_own_word_and_one_not_yet_begun_says_waiting() {
-    let unbegun = parse::parse_current("Plan: waits for the user to begin it\nid: ab12\n");
+  fn each_state_of_a_saga_has_its_own_word() {
     let states = [Lifecycle::Running, Lifecycle::Agent, Lifecycle::User, Lifecycle::Paused, Lifecycle::Complete];
 
-    assert_eq!(states.map(|state| header_state(state, None).0), ["IN PROGRESS", "IN PROGRESS", "WAITING ON YOU", "PAUSED", "COMPLETE"]);
-    assert_eq!(header_state(Lifecycle::User, unbegun.as_ref()).0, "WAITING");
+    assert_eq!(states.map(|state| header_state(state).0), ["IN PROGRESS", "IN PROGRESS", "WAITING ON YOU", "PAUSED", "COMPLETE"]);
   }
 
   #[gpui::test]
@@ -266,7 +253,7 @@ mod tests {
       let preview = div()
         .debug_selector(|| String::from("preview"))
         .child(preview_header(&shown, String::from("PREVIEW / 4 STEPS / 0 WEAK CHECKS / NOTHING STARTED")));
-      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, Lifecycle::User, None, None, None));
+      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, Lifecycle::User, None));
       div().w(px(720.)).child(preview).child(waiting).into_any_element()
     });
 
@@ -282,7 +269,7 @@ mod tests {
     let buttons = div().w(px(150.)).h(px(28.)).debug_selector(|| String::from("buttons")).into_any_element();
 
     cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(720.), px(900.)), move |_, _| {
-      div().w(px(720.)).child(header(&status, Lifecycle::User, None, Some((line, buttons)), None)).into_any_element()
+      div().w(px(720.)).child(header(&status, Lifecycle::User, Some((line, buttons)))).into_any_element()
     });
 
     let shown = cx.debug_bounds("buttons").unwrap();

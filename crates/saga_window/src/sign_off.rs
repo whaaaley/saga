@@ -1,5 +1,5 @@
 use crate::parse;
-use crate::parse::{Current, Kind, Mark, Question, Run, View};
+use crate::parse::{Current, Mark, Run, View};
 use crate::socket::Filed;
 use crate::system;
 use crate::tabs::{Lifecycle, SagaTab};
@@ -11,28 +11,12 @@ use std::process::Command;
 type BandRow = (String, String);
 
 pub(crate) fn band(current: Option<&Current>, total: usize, mark: Option<Mark>) -> Vec<BandRow> {
-  let reason = current.and_then(|current| current.question.as_ref()?.rejected.clone());
-  let mut rows = stop_rows(current, total, mark);
-  rows.extend(reason.map(|reason| (String::from("rejected"), reason)));
-  rows
-}
-
-fn stop_rows(current: Option<&Current>, total: usize, mark: Option<Mark>) -> Vec<BandRow> {
   let row = |label: &str, value: String| (String::from(label), value);
   let Some(current) = current else {
     return vec![row("state", format!("complete: all {} steps passed", total))];
   };
-  if current.question.as_ref().is_some_and(|question| question.kind == Kind::End) {
-    return vec![
-      row("gate", String::from("end requested; the saga waits for your press")),
-      row("next", String::from("press End to finish the run for good, or Keep to carry on")),
-    ];
-  }
-  if current.waiting {
-    return vec![
-      row("begin", String::from("the saga waits for you to begin it; nothing runs until then")),
-      row("next", String::from("press Begin once the plan is settled")),
-    ];
+  if let Some(why) = current.stop.as_deref().and_then(|stop| stop.strip_prefix("stuck: ")) {
+    return vec![row("stuck", String::from(why)), row("next", current.next.clone())];
   }
   if matches!(current.state, Lifecycle::User | Lifecycle::Paused) {
     let stop = current.stop.clone().unwrap_or_else(|| String::from("paused until saga go takes it up again"));
@@ -62,18 +46,15 @@ fn gate_text(current: &Current, mark: Option<Mark>) -> String {
 
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Waiting {
-  End(String),
-  Step { number: usize, goal: String, reason: Option<String> },
-  Failed { number: usize, goal: String, failure: String },
+  Step { number: usize, goal: String },
   Complete,
-  Begin,
 }
 
 impl Waiting {
   pub(crate) fn step(&self) -> Option<usize> {
     match self {
-      Waiting::Step { number, .. } | Waiting::Failed { number, .. } => Some(*number),
-      _ => None,
+      Waiting::Step { number, .. } => Some(*number),
+      Waiting::Complete => None,
     }
   }
 }
@@ -101,7 +82,6 @@ pub(crate) struct SignOff {
   pub(crate) waiting: Waiting,
   pub(crate) accept: Vec<String>,
   pub(crate) reject: Option<String>,
-  pub(crate) rejected: bool,
 }
 
 #[derive(Debug, PartialEq, Clone, Default)]
@@ -132,20 +112,19 @@ pub(crate) fn answer_command(id: &str, answer: &Answer) -> Vec<String> {
   }
 }
 
-fn asking(id: &str, waiting: Waiting, rejected: bool) -> SignOff {
+fn asking(id: &str, waiting: Waiting) -> SignOff {
   SignOff {
     waiting,
     accept: answer_command(id, &Answer::Accept),
     reject: Some(String::from(id)),
-    rejected,
   }
 }
 
 pub(crate) fn sign_off(name: &str, run: u64, view: &View, requests: &[Filed]) -> Option<SignOff> {
   match view {
     View::Saga { current: Some(current), .. } => {
-      let question = current.question.as_ref()?;
-      Some(asking(&question.id, asked(question, current)?, question.rejected.is_some()))
+      let (id, number) = (current.question.as_ref()?, current.number?);
+      Some(asking(id, Waiting::Step { number, goal: current.goal.clone() }))
     }
     View::Saga { state: Lifecycle::Complete, .. } => {
       let close = ["end", "--reason", "complete", "--run", &run.to_string(), name].map(String::from);
@@ -153,56 +132,21 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, requests: &[Filed]) ->
         waiting: Waiting::Complete,
         accept: close.to_vec(),
         reject: None,
-        rejected: false,
       })
     }
     View::Refused(_) => {
       let filed = requests.iter().filter(|filed| filed.tool == "saga" && filed.saga == name);
-      filed.filter_map(|filed| Some(asking(&filed.id, filed_waiting(filed)?, false))).next()
+      filed.filter_map(|filed| Some(asking(&filed.id, filed_step(filed)?))).next()
     }
     _ => None,
   }
 }
 
-fn asked(question: &Question, current: &Current) -> Option<Waiting> {
-  let (goal, title) = (current.goal.clone(), question.title.clone());
-  Some(match question.kind {
-    Kind::Begin => Waiting::Begin,
-    Kind::End => Waiting::End(title),
-    Kind::SignOff => Waiting::Step { number: current.number?, goal, reason: None },
-    Kind::Escalated => Waiting::Step {
-      number: current.number?,
-      goal,
-      reason: Some(title),
-    },
-    Kind::Capped => Waiting::Failed {
-      number: current.number?,
-      goal,
-      failure: title,
-    },
-    Kind::Restore => return None,
-  })
-}
-
-fn filed_waiting(filed: &Filed) -> Option<Waiting> {
-  let detail = filed.detail.clone();
-  let step = || {
-    let (number, goal) = filed.title.split_once(": step ")?.1.split_once(". ")?;
-    Some((number.parse().ok()?, String::from(goal)))
-  };
-  Some(match parse::kind_named(&filed.kind)? {
-    Kind::Begin => Waiting::Begin,
-    Kind::End => Waiting::End(detail),
-    Kind::SignOff | Kind::Escalated => {
-      let (number, goal) = step()?;
-      let reason = Some(detail).filter(|reason| !reason.is_empty());
-      Waiting::Step { number, goal, reason }
-    }
-    Kind::Capped => {
-      let (number, goal) = step()?;
-      Waiting::Failed { number, goal, failure: detail }
-    }
-    Kind::Restore => return None,
+fn filed_step(filed: &Filed) -> Option<Waiting> {
+  let (number, goal) = filed.title.split_once(": step ")?.1.split_once(". ").filter(|_| filed.kind == "sign-off")?;
+  Some(Waiting::Step {
+    number: number.parse().ok()?,
+    goal: String::from(goal),
   })
 }
 
@@ -328,25 +272,10 @@ pub(crate) fn header_line(waiting: &Waiting) -> Option<String> {
   }
 }
 
-pub(crate) fn button_labels(waiting: &Waiting) -> (&'static str, &'static str) {
-  match waiting {
-    Waiting::End(_) => ("Keep", "End"),
-    Waiting::Begin => ("Reject", "Begin"),
-    _ => ("Reject", "Accept"),
-  }
-}
+pub(crate) const LABELS: (&str, &str) = ("Reject", "Accept");
 
-pub(crate) fn request_labels(kind: &str) -> (&'static str, &'static str) {
-  match kind {
-    "end" => ("Keep", "End"),
-    "restore" => ("Leave", "Restore"),
-    _ => ("Reject", "Accept"),
-  }
-}
-
-pub(crate) fn pressed_label(waiting: &Waiting, accept: bool) -> &'static str {
-  let (reject, accepted) = button_labels(waiting);
-  if accept { accepted } else { reject }
+pub(crate) fn pressed_label(accept: bool) -> &'static str {
+  if accept { LABELS.1 } else { LABELS.0 }
 }
 
 pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) -> Vec<(String, String, String)> {
@@ -357,24 +286,17 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) ->
   listed.into_iter().enumerate().map(numbered).collect()
 }
 
-const CAPPED_ANSWERS: &str = "Accept runs the check again; Reject hands it to the agent";
-
-pub(crate) fn dialog_lines(waiting: &Waiting, saga: &str) -> Vec<String> {
+pub(crate) fn dialog_line(waiting: &Waiting, saga: &str) -> String {
   match waiting {
-    Waiting::End(reason) => vec![reason.clone()],
-    Waiting::Step { goal, reason, .. } => std::iter::once(goal).chain(reason).cloned().collect(),
-    Waiting::Failed { goal, failure, .. } => vec![goal.clone(), failure.clone(), String::from(CAPPED_ANSWERS)],
-    Waiting::Complete | Waiting::Begin => vec![String::from(saga)],
+    Waiting::Step { goal, .. } => goal.clone(),
+    Waiting::Complete => String::from(saga),
   }
 }
 
 pub(crate) fn sign_off_title(waiting: &Waiting) -> String {
   match waiting {
-    Waiting::End(_) => String::from("END SAGA"),
     Waiting::Step { number, .. } => format!("STEP {}", number),
-    Waiting::Failed { number, .. } => format!("FAILED STEP {}", number),
     Waiting::Complete => String::from("COMPLETE"),
-    Waiting::Begin => String::from("WAITING"),
   }
 }
 
@@ -388,11 +310,10 @@ pub(crate) fn source(project: &std::path::Path, name: &str) -> String {
   crate::tabs::named(project, name, " / ")
 }
 
-pub(crate) fn dialog_source(target: &DialogTarget, tab: Option<&crate::tabs::SagaTab>, filed: Option<&Filed>) -> Option<String> {
-  match (target, filed) {
-    (DialogTarget::Request { project, .. }, Some(filed)) if filed.tool == "saga" && !filed.saga.is_empty() => Some(source(project, &filed.saga)),
-    (DialogTarget::Request { project, tool, .. }, _) => Some(source(project, tool)),
-    _ => tab.map(|tab| source(&tab.project, &tab.saga)),
+pub(crate) fn dialog_source(target: &DialogTarget, tab: Option<&crate::tabs::SagaTab>) -> Option<String> {
+  match target {
+    DialogTarget::Request { project, tool, .. } => Some(source(project, tool)),
+    DialogTarget::Saga => tab.map(|tab| source(&tab.project, &tab.saga)),
   }
 }
 
@@ -459,36 +380,9 @@ mod tests {
     };
     let tab = crate::fixtures::tab("/w/tooling/saga", "work");
 
-    assert_eq!(dialog_source(&request, None, None), Some(String::from("review-loop / canon")));
-    assert_eq!(dialog_source(&DialogTarget::Saga, Some(&tab), None), Some(String::from("saga / work")));
-    assert_eq!(dialog_source(&DialogTarget::Saga, None, None), None);
-  }
-
-  #[test]
-  fn a_saga_end_or_restore_request_dialog_names_the_saga_it_concerns() {
-    let request = DialogTarget::Request {
-      project: PathBuf::from("/w/tooling/saga"),
-      tool: String::from("saga"),
-      id: String::from("r-2"),
-    };
-    let filed = Filed {
-      id: String::from("r-2"),
-      tool: String::from("saga"),
-      kind: String::from("restore"),
-      title: String::from("restore plan run 3"),
-      detail: String::new(),
-      saga: String::from("plan"),
-    };
-    let unnamed = Filed { saga: String::new(), ..filed.clone() };
-
-    assert_eq!(dialog_source(&request, None, Some(&filed)), Some(String::from("saga / plan")));
-    assert_eq!(dialog_source(&request, None, Some(&unnamed)), Some(String::from("saga")));
-    let own = DialogTarget::Request {
-      project: PathBuf::from("/w/tooling/plan"),
-      tool: String::from("saga"),
-      id: String::from("r-3"),
-    };
-    assert_eq!(dialog_source(&own, None, Some(&filed)), Some(String::from("plan")));
+    assert_eq!(dialog_source(&request, None), Some(String::from("review-loop / canon")));
+    assert_eq!(dialog_source(&DialogTarget::Saga, Some(&tab)), Some(String::from("saga / work")));
+    assert_eq!(dialog_source(&DialogTarget::Saga, None), None);
   }
   use crate::fixtures::{asking, asks};
   use crate::{fixtures, parse, socket};
@@ -498,7 +392,6 @@ mod tests {
       waiting,
       accept: vec![String::from("accept")],
       reject: Some(String::from("id")),
-      rejected: false,
     }
   }
 
@@ -519,7 +412,7 @@ mod tests {
 
   #[test]
   fn an_open_dialog_acts_only_on_the_saga_run_and_request_it_was_opened_on() {
-    let sign_off = pair(Waiting::Begin);
+    let sign_off = pair(step(2));
     let opened = Opened {
       tab: fixtures::tab("/p", "plan"),
       run: 7,
@@ -533,10 +426,7 @@ mod tests {
       reject: Some(String::from("other id")),
       ..sign_off.clone()
     };
-    let details_changed = SignOff {
-      waiting: Waiting::End(String::from("another reason")),
-      ..sign_off.clone()
-    };
+    let details_changed = SignOff { waiting: step(3), ..sign_off.clone() };
 
     assert!(still_bound(&opened, &fixtures::tab("/p", "plan"), 7, &sign_off));
     assert!(!still_bound(&opened, &fixtures::tab("/p", "other"), 7, &sign_off));
@@ -577,8 +467,7 @@ mod tests {
   }
 
   #[test]
-  fn a_saga_end_is_titled_end_saga_and_a_request_by_its_tool() {
-    assert_eq!(sign_off_title(&Waiting::End(String::from("why"))), "END SAGA");
+  fn a_request_dialog_is_titled_by_its_tool() {
     assert_eq!(request_title("other"), "REQUEST FROM OTHER");
   }
 
@@ -629,7 +518,6 @@ mod tests {
       waiting: super::Waiting::Complete,
       accept: vec![String::from("end")],
       reject: None,
-      rejected: false,
     };
     let (busy, _) = super::press(&super::Busy::new(), &pressed, 7, &sign_off, &Answer::Accept).unwrap();
     let running = super::replacement(Some(1), fixtures::standing(2), !busy.is_empty(), None);
@@ -691,18 +579,6 @@ mod tests {
   }
 
   #[test]
-  fn a_request_s_labels_say_what_its_kind_decides() {
-    assert_eq!(["end", "restore", "changed"].map(request_labels), [("Keep", "End"), ("Leave", "Restore"), ("Reject", "Accept")]);
-  }
-
-  #[test]
-  fn an_end_request_reads_keep_and_end() {
-    let waiting = Waiting::End(String::from("done with it"));
-
-    assert_eq!(button_labels(&waiting), ("Keep", "End"));
-  }
-
-  #[test]
   fn a_complete_saga_names_what_its_header_accept_does() {
     assert_eq!(header_line(&Waiting::Complete), Some(String::from("Saga complete: Accept closes it")));
   }
@@ -710,17 +586,6 @@ mod tests {
   #[test]
   fn a_tool_the_window_cannot_run_is_named_in_its_failure() {
     assert_eq!(tool_failure(&Run::NotFound, "other"), Some(String::from("other not found on the window's PATH")));
-  }
-
-  #[test]
-  fn a_pressed_end_is_named_end() {
-    assert_eq!(pressed_label(&Waiting::End(String::from("old")), true), "End");
-  }
-
-  #[test]
-  fn begin_names_its_button_and_header_line() {
-    assert_eq!(button_labels(&Waiting::Begin).1, "Begin");
-    assert_eq!(header_line(&Waiting::Begin), None);
   }
 
   #[test]
@@ -902,20 +767,8 @@ mod tests {
     assert_eq!(button_failure(&fixtures::exited(0, "passed step 2\n")), None);
   }
 
-  fn step(reason: Option<&str>) -> Waiting {
-    Waiting::Step {
-      number: 2,
-      goal: String::from("Show it"),
-      reason: reason.map(String::from),
-    }
-  }
-
-  fn failed() -> Waiting {
-    Waiting::Failed {
-      number: 2,
-      goal: String::from("Show it"),
-      failure: String::from("failed 3 times: `exit 1` exited with 1"),
-    }
+  fn step(number: usize) -> Waiting {
+    Waiting::Step { number, goal: String::from("Show it") }
   }
 
   fn waits(view: &View) -> Option<Waiting> {
@@ -926,23 +779,22 @@ mod tests {
     View::Refused(String::from("sagas/demo.toml is not a valid saga"))
   }
 
-  fn filed(kind: &str, title: &str, detail: &str) -> Filed {
+  fn filed(kind: &str, title: &str) -> Filed {
     Filed {
       id: String::from("d1"),
       tool: String::from("saga"),
       kind: String::from(kind),
       title: String::from(title),
-      detail: String::from(detail),
+      detail: String::new(),
       saga: String::from("demo"),
     }
   }
 
   #[test]
-  fn each_question_waits_as_what_its_buttons_decide() {
-    let found = ["sign-off: Show it", "escalated: which key wins", "capped: failed 3 times: `exit 1` exited with 1", "end: superseded", "begin: plan"].map(|stop| waits(&asking(stop)));
+  fn only_a_sign_off_waits_on_the_user() {
+    let stops = ["sign-off: Show it", "stuck: which key wins", "end: superseded", "begin: plan", "edit: plan: changed saga"];
 
-    let expected = [step(None), step(Some("which key wins")), failed(), Waiting::End(String::from("superseded")), Waiting::Begin];
-    assert_eq!(found, expected.map(Some));
+    assert_eq!(stops.map(|stop| waits(&asking(stop))), [Some(step(2)), None, None, None, None]);
   }
 
   #[test]
@@ -967,77 +819,41 @@ mod tests {
       waiting: Waiting::Complete,
       accept: fixtures::args(&["end", "--reason", "complete", "--run", "7", "plan"]),
       reject: None,
-      rejected: false,
     };
     assert_eq!(sign_off("plan", 7, &shown, &[]), Some(expected));
   }
 
   #[test]
-  fn a_saga_waiting_to_begin_says_when_to_press_begin() {
-    let current = parse::parse_current("Plan: waits for the user to begin it\nstop: begin: Plan\nid: 91b7\n");
-
-    let next = band(current.as_ref(), 1, None).into_iter().find(|(key, _)| key == "next");
-
-    assert_eq!(next, Some((String::from("next"), String::from("press Begin once the plan is settled"))));
-  }
-
-  #[test]
-  fn an_edit_is_no_question_the_window_knows() {
-    assert_eq!(waits(&asking("edit: plan: changed saga")), None);
-  }
-
-  #[test]
-  fn a_rejected_question_that_stands_marks_its_sign_off_and_shows_the_reason_in_the_band() {
-    let text = "Saga: stopped at step 1 of 1, for the user\nstop: escalated: which key wins\nid: 91b8\nrejected: keep it\ngoal: Write it\n";
-    let shown = fixtures::polled("Saga\n  active  1. Write it\n", text);
-
-    let marked = sign_off("plan", 7, &shown, &[]).map(|sign_off| sign_off.rejected);
-    let rows = band(parse::parse_current(text).as_ref(), 1, None);
-
-    let expected = [("stop", "escalated: which key wins"), ("rejected", "keep it")].map(|(key, said)| (String::from(key), String::from(said)));
-    assert_eq!((marked, rows), (Some(true), expected.to_vec()));
-  }
-
-  #[test]
-  fn a_refused_saga_takes_its_question_from_the_request_it_filed() {
+  fn a_refused_saga_takes_its_sign_off_from_the_request_it_filed_and_no_older_kind() {
     let requests = [
-      filed("end", "demo: end", "superseded"),
-      filed("begin", "demo: begin", "begins sagas/demo.toml"),
-      filed("escalated", "demo: step 2. Show it", "which key wins"),
-      filed("capped", "demo: step 2. Show it", "failed 3 times: `exit 1` exited with 1"),
+      filed("sign-off", "demo: step 2. Show it"),
+      filed("end", "demo: end"),
+      filed("begin", "demo: begin"),
+      filed("escalated", "demo: step 2. Show it"),
     ];
 
     let found = requests.map(|request| sign_off("demo", 7, &refused(), &[request]).map(|found| found.waiting));
 
-    let expected = [Waiting::End(String::from("superseded")), Waiting::Begin, step(Some("which key wins")), failed()];
-    assert_eq!(found, expected.map(Some));
+    assert_eq!(found, [Some(step(2)), None, None, None]);
   }
 
   #[test]
   fn a_refused_saga_is_never_answered_by_another_saga_s_or_tool_s_request() {
-    let other = Filed {
-      tool: String::from("other"),
-      ..filed("end", "demo: end", "")
-    };
-    let restore = filed("restore", "restore demo run 3", "");
+    let sign = || filed("sign-off", "demo: step 2. Show it");
+    let other = Filed { tool: String::from("other"), ..sign() };
 
-    assert_eq!(sign_off("plan", 7, &refused(), &[filed("end", "demo: end", "")]), None);
-    assert_eq!(sign_off("demo", 7, &refused(), &[other, restore]), None);
+    assert_eq!(sign_off("plan", 7, &refused(), &[sign()]), None);
+    assert_eq!(sign_off("demo", 7, &refused(), &[other]), None);
   }
 
   #[test]
-  fn each_dialog_names_what_it_waits_on_and_what_a_capped_one_s_buttons_do() {
-    let lines = [step(None), step(Some("which key wins")), failed(), Waiting::End(String::from("replaced")), Waiting::Begin].map(|waiting| dialog_lines(&waiting, "plan").join("; "));
-
-    let capped = "Show it; failed 3 times: `exit 1` exited with 1; Accept runs the check again; Reject hands it to the agent";
-    assert_eq!(lines, ["Show it", "Show it; which key wins", capped, "replaced", "plan"]);
+  fn each_dialog_names_what_it_waits_on() {
+    assert_eq!([step(2), Waiting::Complete].map(|waiting| dialog_line(&waiting, "plan")), ["Show it", "plan"]);
   }
 
   #[test]
   fn each_dialog_s_title_names_its_kind_and_step() {
-    let titles = [step(None), failed(), Waiting::Complete, Waiting::Begin].map(|waiting| sign_off_title(&waiting));
-
-    assert_eq!(titles, ["STEP 2", "FAILED STEP 2", "COMPLETE", "WAITING"]);
+    assert_eq!([step(2), Waiting::Complete].map(|waiting| sign_off_title(&waiting)), ["STEP 2", "COMPLETE"]);
   }
 
   #[test]
@@ -1048,9 +864,9 @@ mod tests {
 
   #[test]
   fn the_hint_names_what_enter_presses() {
-    let hints = [Focus::Accept, Focus::Reject].map(|focus| dialog_hint(button_labels(&Waiting::End(String::new())), focus));
+    let hints = [Focus::Accept, Focus::Reject].map(|focus| dialog_hint(LABELS, focus));
 
-    assert_eq!(hints, ["End", "Keep"].map(|label| format!("Tab and Shift+Tab choose, Enter presses {}, Esc closes", label)));
+    assert_eq!(hints, ["Accept", "Reject"].map(|label| format!("Tab and Shift+Tab choose, Enter presses {}, Esc closes", label)));
   }
 
   #[test]
@@ -1059,22 +875,6 @@ mod tests {
 
     assert_eq!(rows(&asks("sign-off: Show it", &[])), vec![(String::from("stop"), String::from("sign-off: Show it"))]);
     assert_eq!(rows("Saga: paused at step 2 of 3\ngoal: Show it\n"), vec![(String::from("stop"), String::from("paused until saga go takes it up again"))]);
-  }
-
-  #[test]
-  fn the_band_of_an_asked_end_tells_the_user_to_press_end_or_keep() {
-    let rows = band(parse::parse_current(&asks("end: superseded", &[])).as_ref(), 3, Some(Mark::Check));
-
-    let values: Vec<&str> = rows.iter().map(|(_, value)| value.as_str()).collect();
-    assert_eq!(values, ["end requested; the saga waits for your press", "press End to finish the run for good, or Keep to carry on"]);
-  }
-
-  #[test]
-  fn the_band_of_a_saga_waiting_to_begin_shows_no_gate() {
-    let rows = band(parse::parse_current("Plan: waits for the user to begin it\nstop: begin: Plan\nid: b1\n").as_ref(), 1, None);
-
-    let labels: Vec<&str> = rows.iter().map(|(label, _)| label.as_str()).collect();
-    assert_eq!(labels, ["begin", "next"]);
   }
 
   #[test]
@@ -1090,14 +890,17 @@ mod tests {
   }
 
   #[test]
-  fn a_question_about_a_step_names_its_number_and_one_about_the_saga_names_none() {
-    let failed = Waiting::Failed {
-      number: 4,
-      goal: String::new(),
-      failure: String::new(),
-    };
+  fn a_sign_off_names_its_step_and_a_complete_saga_names_none() {
+    assert_eq!((step(4).step(), Waiting::Complete.step()), (Some(4), None));
+  }
 
-    assert_eq!((crate::fixtures::review_sign_off().waiting.step(), failed.step(), Waiting::Begin.step()), (Some(2), Some(4), None));
+  #[test]
+  fn the_band_of_a_stuck_step_says_why_it_is_stuck() {
+    let text = "Saga: stopped at step 2 of 3, for the agent\nstop: stuck: which key wins\ngoal: Show it\n\nnext: tell the user why it is stuck\n";
+    let rows = band(parse::parse_current(text).as_ref(), 3, Some(Mark::Review));
+
+    let expected = [("stuck", "which key wins"), ("next", "tell the user why it is stuck")];
+    assert_eq!(rows, expected.map(|(label, value)| (String::from(label), String::from(value))));
   }
 
   #[test]
@@ -1107,9 +910,7 @@ mod tests {
   }
 
   #[test]
-  fn a_view_that_could_not_be_read_and_a_restore_offer_no_sign_off() {
-    let offered = [View::NotFound, crate::fixtures::asking("restore: plan run 3")].map(|view| sign_off("saga", 1, &view, &[]));
-
-    assert_eq!(offered, [None, None]);
+  fn a_view_that_could_not_be_read_offers_no_sign_off() {
+    assert_eq!(sign_off("saga", 1, &View::NotFound, &[]), None);
   }
 }

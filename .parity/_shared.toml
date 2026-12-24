@@ -2,6 +2,7 @@ version = 1
 include = [
   ".parity/_shared.toml",
   ".hooks/**",
+  "countersign.toml",
   ".canon/scripts.toml",
   ".canon/docs.toml",
   "scripts/**",

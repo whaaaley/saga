@@ -26,7 +26,7 @@ use crate::parse::{ChapterLine, Mark, View};
 use crate::sign_off::{Answer, Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waiting};
 use crate::sign_off_facts::ChapterFacts;
 use crate::socket::{Filed, StripRow};
-use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MUTED, RED, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MUTED, TEXT};
 use crate::tabs::{Inputs, Lifecycle, Listed, Project, SagaTab, SagaTabs};
 use crate::toasts::{TOAST_TOP, Toasts};
 use gpui::{AnyElement, App, Bounds, Context, FocusHandle, IntoElement, Render, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size};
@@ -495,19 +495,19 @@ impl SagaWindow {
         }
         let mut lines = vec![filed.title.clone()];
         lines.extend(filed.detail.lines().filter(|line| !line.trim().is_empty()).map(String::from));
-        Some((sign_off::request_title(&filed.tool), lines, sign_off::request_labels(&filed.kind), true))
+        Some((sign_off::request_title(&filed.tool), lines, sign_off::LABELS, true))
       }
       DialogTarget::Saga => {
         let (tab, sign_off) = self.shown_sign_off()?;
-        let lines = sign_off::dialog_lines(&sign_off.waiting, &tab.saga);
-        Some((sign_off::sign_off_title(&sign_off.waiting), lines, sign_off::button_labels(&sign_off.waiting), sign_off.reject.is_some()))
+        let lines = vec![sign_off::dialog_line(&sign_off.waiting, &tab.saga)];
+        Some((sign_off::sign_off_title(&sign_off.waiting), lines, sign_off::LABELS, sign_off.reject.is_some()))
       }
     }
   }
 
   fn read_chapter_facts(&self, target: &DialogTarget, cx: &mut Context<Self>) -> Option<ChapterFacts> {
     let (tab, sign_off) = self.dialog_sign_off(target)?;
-    let Waiting::Step { number, goal, .. } = &sign_off.waiting else { return None };
+    let Waiting::Step { number, goal } = &sign_off.waiting else { return None };
     let Some(View::Saga { status, .. }) = &self.states.get(&tab)?.view else { return None };
     let waiting = status.chapters.iter().find(|line| line.number == *number)?;
     if waiting.mark != Some(Mark::User) {
@@ -746,7 +746,6 @@ impl SagaWindow {
     }
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
-    let waiting = sign_off.waiting.clone();
     let press_home = self.press_home.clone();
     cx.spawn(async move |this, cx| {
       let run = async move {
@@ -760,7 +759,7 @@ impl SagaWindow {
         let (busy, failure) = sign_off::completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
         window.busy = busy;
         if let Some(failure) = &failure {
-          window.failed(sign_off::pressed_label(&waiting, answer.accepts()), "saga", &tab.project, failure);
+          window.failed(sign_off::pressed_label(answer.accepts()), "saga", &tab.project, failure);
         }
         if let (Some(failure), Some(state)) = (failure, window.states.get_mut(&tab)) {
           state.failure = Some(failure);
@@ -1276,13 +1275,11 @@ impl SagaWindow {
       rejectable: sign_off.reject.is_some(),
       busy: self.busy.contains_key(&tab),
       on_press,
-      title: None,
-      labels: sign_off::button_labels(&sign_off.waiting),
+      labels: sign_off::LABELS,
       row: None,
       ringed: self.ring_on(&DialogTarget::Saga),
       accent: match sign_off.waiting {
-        Waiting::Begin | Waiting::End(_) | Waiting::Step { .. } => AMBER,
-        Waiting::Failed { .. } => RED,
+        Waiting::Step { .. } => AMBER,
         Waiting::Complete => BLUE,
       },
     };
@@ -1350,8 +1347,7 @@ impl SagaWindow {
     self.meet_requests(&project, std::slice::from_ref(&filed));
     self.others_pressing = Some(filed.id.clone());
     let tool = vec![PathBuf::from(&filed.tool)];
-    let (rejects, accepts) = sign_off::request_labels(&filed.kind);
-    let label = if answer.accepts() { accepts } else { rejects };
+    let label = sign_off::pressed_label(answer.accepts());
     let (tool_name, failed_in) = (filed.tool.clone(), project.clone());
     let press_home = self.press_home.clone();
     cx.spawn(async move |this, cx| {
@@ -1457,7 +1453,7 @@ impl SagaWindow {
   fn shown_strip(&self) -> Vec<StripRow> {
     let mut requests: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(folder, filed)| (folder.clone(), filed.clone())).collect();
     requests.sort_by(|a, b| a.0.cmp(&b.0));
-    socket::strip_rows(&requests, &tabs::known(&self.tabs))
+    socket::strip_rows(&requests)
   }
 
   fn other_requests(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1468,7 +1464,7 @@ impl SagaWindow {
     }
     let rows = strip.into_iter().enumerate().map(|(index, row)| {
       let window = cx.entity();
-      let names_folder = row.filed.tool == "saga" || row.project != project;
+      let names_folder = row.project != project;
       let tool = if names_folder { format!("{}, {}", row.filed.tool, tabs::tab_name(&row.project)) } else { row.filed.tool.clone() };
       let target = strip_target(&row);
       let ringed = self.ring_on(&target);
@@ -1490,7 +1486,6 @@ impl SagaWindow {
           rejectable: true,
           busy: self.others_pressing.is_some(),
           on_press,
-          title: None,
           labels: row.labels,
           row: Some(usize::MAX / 4 + index),
           accent: BLUE,
@@ -1530,19 +1525,12 @@ impl SagaWindow {
     let complete = state.complete();
     let line = waiting.as_ref().and_then(sign_off::header_line);
     let signing = line.and_then(|line| Some((line, components::sign_off::band_buttons(&buttons.take()?))));
-    let row = waiting.as_ref().and_then(|waiting| match waiting {
-      Waiting::End(reason) => Some((parse::active_number(&status, complete), Some(format!("end {} asked: {}", status.name, reason)))),
-      _ => Some((waiting.step()?, None)),
-    });
-    let taken = row.and_then(|(number, title)| Some((number, SignOffButtons { title, row: Some(number), ..buttons.take()? })));
-    let rows: Vec<(usize, SignOffButtons)> = taken.into_iter().collect();
-    let begins = current.as_ref().is_some_and(|current| current.waiting);
-    let titled: Vec<(usize, Option<String>)> = rows.iter().map(|(number, buttons)| (*number, buttons.title.clone())).collect();
+    let taken = waiting.as_ref().and_then(Waiting::step).and_then(|number| Some((number, SignOffButtons { row: Some(number), ..buttons.take()? })));
+    let asking = taken.as_ref().map(|(number, _)| *number);
     let mut lazy = self.lazy.borrow_mut();
     let screens = self.shown_state().map_or(&[][..], |state| state.screens.as_slice());
-    let from_top = unstarted::from_top(begins, self.shown_preview().is_some());
-    let columns = lazy.sync_saga(&status, &titled, screens, from_top, cx);
-    let row_buttons: HashMap<usize, SignOffButtons> = rows.into_iter().collect();
+    let columns = lazy.sync_saga(&status, asking, screens, self.shown_preview().is_some(), cx);
+    let row_buttons: HashMap<usize, SignOffButtons> = taken.into_iter().collect();
     let chaptered = lazy.rows.iter().any(|row| matches!(row, list_rows::ListRow::Header(_)));
     let selected = self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.selected.get(tab).copied());
     let active = (!complete).then(|| parse::active_number(&status, complete));
@@ -1595,7 +1583,6 @@ impl SagaWindow {
       mark: parse::active_mark(&status, complete),
       failure,
     };
-    let beside = buttons.map(|taken| components::sign_off::band_buttons(&taken));
     let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);
     let band = band::band_view(band, &self.band, columns, &key);
     if let Some(read) = self.shown_preview() {
@@ -1606,20 +1593,18 @@ impl SagaWindow {
     if self.raw {
       let run = self.shown_state().and_then(|shown| shown.agent.as_ref()).map(|agent| &agent.run);
       let said = current.as_ref().map_or("complete", |current| current.printed.as_str());
-      let waiting = current.as_ref().is_some_and(|current| current.waiting);
       let kept = self
         .tabs
         .tabs
         .get(self.tabs.shown)
-        .filter(|_| !waiting)
         .map(|tab| self.past_shown(tab, &status.chapters, parse::active_number(&status, complete)))
         .unwrap_or_default();
       let past: Vec<std::sync::Arc<agent_output::AgentRun>> = kept.iter().map(|kept| kept.run.clone()).collect();
       let raw = raw_view::raw_view(said, &past, run, &mut self.raw_pane.borrow_mut());
-      let header = header::header(&status, state, current.as_deref(), signing, beside);
+      let header = header::header(&status, state, signing);
       return saga_view::saga_view(header, strip.take(), raw, div(), toasts.take());
     }
-    saga_view::saga_view(header::header(&status, state, current.as_deref(), signing, beside), strip.take(), area, band, toasts.take())
+    saga_view::saga_view(header::header(&status, state, signing), strip.take(), area, band, toasts.take())
   }
 
   fn log_width(&self, window_width: f32) -> Option<f32> {
@@ -1633,7 +1618,7 @@ impl SagaWindow {
     let tab = self.tabs.tabs.get(self.tabs.shown)?;
     let state = self.states.get(tab)?;
     let past = match state.view.as_ref() {
-      Some(View::Saga { current, status, state: lifecycle }) if !current.as_ref().is_some_and(|current| current.waiting) => self.past_shown(tab, &status.chapters, parse::active_number(status, lifecycle.complete())),
+      Some(View::Saga { status, state: lifecycle, .. }) => self.past_shown(tab, &status.chapters, parse::active_number(status, lifecycle.complete())),
       _ => Vec::new(),
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
@@ -1806,13 +1791,12 @@ impl Render for SagaWindow {
         rejectable,
         busy: false,
         on_press,
-        title: None,
         labels,
         row: None,
         accent: BLUE,
         ringed: None,
       };
-      let source = sign_off::dialog_source(&target, self.dialog_sign_off(&target).map(|(tab, _)| tab).as_ref(), sign_off::requested(&self.others, &target).map(|(_, filed)| filed));
+      let source = sign_off::dialog_source(&target, self.dialog_sign_off(&target).map(|(tab, _)| tab).as_ref());
       let dialog = SignOffDialog {
         title,
         source,
@@ -2149,7 +2133,7 @@ impl SagaWindow {
       now.extend(sign_off.and_then(|sign_off| questions::asked_by_run(tab, run_of(tab), sign_off)));
     }
     let others: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(project, filed)| (project.clone(), filed.clone())).collect();
-    now.extend(questions::asked_by_requests(&others, &self.tabs));
+    now.extend(questions::asked_by_requests(&others));
     questions::left_to_the_user(now, &self.auto_pending())
   }
 

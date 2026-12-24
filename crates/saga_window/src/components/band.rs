@@ -49,7 +49,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     failure,
   } = input;
   let mut listed = sign_off::band(current, total, mark);
-  if let Some(current) = current.filter(|current| !current.waiting) {
+  if let Some(current) = current {
     listed.insert(0, (String::from("step"), current.goal.clone()));
   }
   if let Some(failure) = failure {

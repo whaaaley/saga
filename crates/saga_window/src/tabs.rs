@@ -102,7 +102,7 @@ pub(crate) fn launched_tab(projects: &[(PathBuf, Vec<Listed>)], saga: &str) -> R
 
 pub(crate) fn listed_row(status: &str, row: Row) -> Result<(), String> {
   let status = parse::parse_status(status);
-  crate::list_rows::shown_item(&crate::list_rows::list_rows(&status.chapters, &[]), row).map(|_| ())
+  crate::list_rows::shown_item(&crate::list_rows::list_rows(&status.chapters, None), row).map(|_| ())
 }
 
 pub(crate) struct Launching {

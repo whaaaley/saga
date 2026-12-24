@@ -58,9 +58,7 @@ pub(crate) enum StepLabel {
   Stopped,
   Skipped,
   NoOpinion,
-  Escalated,
-  Failed,
-  Asked,
+  Stuck,
   Warned,
 }
 
@@ -78,47 +76,15 @@ pub(crate) struct Status {
   pub(crate) kinds: Vec<(usize, (String, String))>,
 }
 
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
-pub(crate) enum Kind {
-  Begin,
-  SignOff,
-  Escalated,
-  Capped,
-  End,
-  Restore,
-}
-
-const KINDS: [(&str, Kind); 6] = [
-  ("begin", Kind::Begin),
-  ("sign-off", Kind::SignOff),
-  ("escalated", Kind::Escalated),
-  ("capped", Kind::Capped),
-  ("end", Kind::End),
-  ("restore", Kind::Restore),
-];
-
-pub(crate) fn kind_named(word: &str) -> Option<Kind> {
-  KINDS.iter().find(|(name, _)| *name == word).map(|(_, kind)| *kind)
-}
-
-#[derive(Debug, PartialEq, Clone)]
-pub(crate) struct Question {
-  pub(crate) id: String,
-  pub(crate) kind: Kind,
-  pub(crate) title: String,
-  pub(crate) rejected: Option<String>,
-}
-
 #[derive(Debug, PartialEq, Default, Clone)]
 pub(crate) struct Current {
   pub(crate) printed: String,
   pub(crate) state: Lifecycle,
-  pub(crate) waiting: bool,
   pub(crate) number: Option<usize>,
   pub(crate) round: usize,
   pub(crate) running: Option<String>,
   pub(crate) stop: Option<String>,
-  pub(crate) question: Option<Question>,
+  pub(crate) question: Option<String>,
   pub(crate) goal: String,
   pub(crate) check: String,
   pub(crate) open: Vec<String>,
@@ -283,12 +249,9 @@ pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {
   marks
 }
 
-pub(crate) const WAITS_TO_BEGIN: &str = ": waits for the user to begin it";
-
 pub(crate) fn parse_status(text: &str) -> Status {
   let mut lines = text.lines();
-  let first = lines.next().unwrap_or_default();
-  let name = first.strip_suffix(WAITS_TO_BEGIN).unwrap_or(first).to_string();
+  let name = lines.next().unwrap_or_default().to_string();
   let mut chapters: Vec<ChapterLine> = Vec::new();
   let mut group = None;
   let mut milestones = Vec::new();
@@ -297,7 +260,6 @@ pub(crate) fn parse_status(text: &str) -> Status {
   let mut began = None;
   let mut kinds = Vec::new();
   let mut milestone = None;
-  let mut stop = "";
   for line in lines {
     if line.starts_with("milestone ") {
       milestone = milestone_heading(line);
@@ -315,10 +277,15 @@ pub(crate) fn parse_status(text: &str) -> Status {
     } else if let Some(named) = line.strip_prefix("    needs ") {
       needs = named.split(", ").map(String::from).collect();
     } else if let Some(what) = line.strip_prefix("    stop     ") {
-      stop = what;
-    } else if let Some(asked) = line.strip_prefix("    asks     ") {
+      if let (Some(chapter), Some(why)) = (chapters.last_mut(), what.strip_prefix("stuck: ")) {
+        chapter.steps.push(Step {
+          label: StepLabel::Stuck,
+          goal: String::from(why),
+        });
+      }
+    } else if line.starts_with("    asks     ") {
       if let Some(chapter) = chapters.last_mut() {
-        ask_on(chapter, asked, stop);
+        chapter.label = Label::Waiting;
       }
     } else if let Some(step) = parse_step_line(line) {
       if let Some(chapter) = chapters.last_mut() {
@@ -344,21 +311,6 @@ pub(crate) fn parse_status(text: &str) -> Status {
     }
   }
   Status { name, chapters, milestones, kinds }
-}
-
-fn ask_on(chapter: &mut ChapterLine, asked: &str, stop: &str) {
-  let kind = asked.split(' ').next().unwrap_or_default();
-  let said = |label: StepLabel| Step {
-    label,
-    goal: String::from(stop.split_once(": ").map_or(stop, |(_, title)| title)),
-  };
-  match kind {
-    "sign-off" => {}
-    "escalated" => chapter.steps.push(said(StepLabel::Escalated)),
-    "capped" => chapter.steps.push(said(StepLabel::Failed)),
-    _ => return,
-  }
-  chapter.label = Label::Waiting;
 }
 
 pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Label {
@@ -485,20 +437,18 @@ pub(crate) fn parse_step_line(line: &str) -> Option<Step> {
 pub(crate) fn parse_current(text: &str) -> Option<Current> {
   let mut lines = text.lines();
   let heading = lines.next().unwrap_or_default();
-  let waiting = heading.ends_with(WAITS_TO_BEGIN);
   let (_, place) = heading.rsplit_once(": ").unwrap_or(("", heading));
   if place == "complete" {
     return None;
   }
   let mut current = Current {
     printed: String::from(text),
-    state: heading_state(place, waiting),
-    waiting,
+    state: heading_state(place),
     number: place_number(place, "step "),
     round: place_number(place, ", round ").unwrap_or(1),
     ..Current::default()
   };
-  let (mut id, mut rejected) = (None, None);
+  let mut id = None;
   for line in lines {
     let Some((field, value)) = line.split_once(": ") else { continue };
     let value = String::from(value);
@@ -506,7 +456,6 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
       "running" => current.running = Some(value),
       "stop" => current.stop = Some(value),
       "id" => id = Some(value),
-      "rejected" => rejected = Some(value),
       "goal" => current.goal = value,
       "check" => current.check = value,
       "finding" => current.open.push(value),
@@ -514,23 +463,17 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
       _ => {}
     }
   }
-  current.question = id.zip(current.stop.as_deref()).and_then(|(id, stop)| asked_question(id, stop)).map(|question| Question { rejected, ..question });
+  current.question = id.filter(|_| current.stop.as_deref().is_some_and(|stop| stop.starts_with("sign-off: ")));
   Some(current)
 }
 
-fn heading_state(place: &str, waiting: bool) -> Lifecycle {
+fn heading_state(place: &str) -> Lifecycle {
   match place {
-    _ if waiting || place.contains(", for the user") => Lifecycle::User,
+    _ if place.contains(", for the user") => Lifecycle::User,
     _ if place.contains(", for the agent") => Lifecycle::Agent,
     _ if place.starts_with("paused at ") => Lifecycle::Paused,
     _ => Lifecycle::Running,
   }
-}
-
-fn asked_question(id: String, stop: &str) -> Option<Question> {
-  let (kind, title) = stop.split_once(": ")?;
-  let (kind, title) = (kind_named(kind)?, String::from(title));
-  Some(Question { id, kind, title, rejected: None })
 }
 
 fn place_number(place: &str, after: &str) -> Option<usize> {
@@ -1166,7 +1109,7 @@ mod tests {
   fn the_list_centers_the_active_row_past_earlier_rows_steps() {
     let chapters = [fixtures::chapter(Label::Passed, 2), fixtures::chapter(Label::Active, 1), fixtures::chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters, &[]), 3);
+    assert_eq!(centered_line(&chapters), 3);
   }
 
   #[test]
@@ -1181,28 +1124,17 @@ mod tests {
   }
 
   #[test]
-  fn an_end_request_s_title_replacing_earlier_findings_counts_as_one_row() {
-    let mut asked = fixtures::chapter(Label::Passed, 3);
-    asked.number = 1;
-    let mut active = fixtures::chapter(Label::Active, 0);
-    active.number = 2;
-    let chapters = [asked, active];
-
-    assert_eq!(centered_line(&chapters, &[(1, Some(String::from("end plan asked: stale")))]), 3);
-  }
-
-  #[test]
   fn a_saga_waiting_to_begin_centers_its_first_row() {
     let chapters = [fixtures::chapter(Label::Locked, 0), fixtures::chapter(Label::Locked, 0), fixtures::chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters, &[]), 0);
+    assert_eq!(centered_line(&chapters), 0);
   }
 
   #[test]
   fn a_complete_saga_centers_its_last_row() {
     let chapters = [fixtures::chapter(Label::Passed, 3), fixtures::chapter(Label::Passed, 0)];
 
-    assert_eq!(centered_line(&chapters, &[]), 4);
+    assert_eq!(centered_line(&chapters), 4);
   }
 
   #[test]
@@ -1276,58 +1208,39 @@ mod tests {
   }
 
   #[test]
-  fn a_step_that_asks_the_user_waits_and_carries_what_an_escalation_or_the_cap_said() {
-    let stopped = |stop: &str, kind: &str| parse_status(&format!("Plan\n  active  1. Try it\n    stop     {}\n    asks     {} 91b7\n  locked  2. Next\n", stop, kind)).chapters;
-    let found = [stopped("sign-off: Try it", "sign-off"), stopped("escalated: which key wins", "escalated"), stopped("capped: failed 3 times: exit 1", "capped")];
-
-    let said = found.map(|chapters| (chapters[0].label.clone(), chapters[0].steps.iter().map(|step| (step.label.clone(), step.goal.clone())).collect::<Vec<_>>()));
-    let expected = [
-      (Label::Waiting, vec![]),
-      (Label::Waiting, vec![(StepLabel::Escalated, String::from("which key wins"))]),
-      (Label::Waiting, vec![(StepLabel::Failed, String::from("failed 3 times: exit 1"))]),
+  fn a_step_that_asks_the_user_waits_and_a_stuck_one_stays_active_with_its_reason() {
+    let first = |rows: &str| parse_status(&format!("Plan\n  active  1. Try it\n{}  locked  2. Next\n", rows)).chapters.remove(0);
+    let found = [
+      first("    stop     sign-off: Try it\n    asks     sign-off 91b7\n"),
+      first("    stop     stuck: which key wins\n"),
+      first("    stop     check failed: exit 1\n"),
     ];
-    assert_eq!(said, expected);
-  }
 
-  #[test]
-  fn an_asked_end_leaves_the_step_it_interrupts_active() {
-    let status = parse_status("Plan\n  active  1. Try it\n    stop     end: why\n    asks     end 91b7\n");
-
-    assert_eq!(status.chapters[0].label, Label::Active);
+    let said = found.map(|chapter| (chapter.label, chapter.steps));
+    let stuck = Step {
+      label: StepLabel::Stuck,
+      goal: String::from("which key wins"),
+    };
+    assert_eq!(said, [(Label::Waiting, vec![]), (Label::Active, vec![stuck]), (Label::Active, vec![])]);
   }
 
   #[test]
   fn a_stop_for_the_user_reads_its_question_with_its_id() {
-    let text = "Saga: stopped at step 2 of 3, for the user\nstop: end: superseded\nid: 91b7\ngoal: Show it\ncheck: user sign-off\n\nhint: the user answers this in the window\nnext: tell the user what waits on them, then stop\n";
+    let text = "Saga: stopped at step 2 of 3, for the user\nstop: sign-off: Show it\nid: 91b7\ngoal: Show it\ncheck: user sign-off\n\nhint: the user answers this in the window\nnext: tell the user what waits on them, then stop\n";
 
     let expected = Current {
       printed: String::from(text),
       state: Lifecycle::User,
       number: Some(2),
       round: 1,
-      stop: Some(String::from("end: superseded")),
-      question: Some(Question {
-        id: String::from("91b7"),
-        kind: Kind::End,
-        title: String::from("superseded"),
-        rejected: None,
-      }),
+      stop: Some(String::from("sign-off: Show it")),
+      question: Some(String::from("91b7")),
       goal: String::from("Show it"),
       check: String::from("user sign-off"),
       next: String::from("tell the user what waits on them, then stop"),
       ..Current::default()
     };
     assert_eq!(parse_current(text), Some(expected));
-  }
-
-  #[test]
-  fn a_question_the_user_rejected_reads_the_reason_beside_it() {
-    let begin = "Plan: waits for the user to begin it\nstop: begin: Plan\nid: 91b7\nrejected: split it first\n\nnext: tell the user what waits on them, then stop\n";
-    let end = "Plan: stopped at step 2 of 3, for the user\nstop: end: superseded\nid: 91b8\nrejected: keep it\ngoal: Show it\n";
-
-    let reasons = [begin, end].map(|text| parse_current(text).and_then(|current| current.question).and_then(|question| question.rejected));
-
-    assert_eq!(reasons, [Some(String::from("split it first")), Some(String::from("keep it"))]);
   }
 
   #[test]
@@ -1341,13 +1254,10 @@ mod tests {
   }
 
   #[test]
-  fn a_heading_reads_as_running_paused_or_waiting_to_begin() {
-    let states = ["running step 1 of 2", "paused at step 1 of 2", "waits for the user to begin it"].map(|place| {
-      let current = parse_current(&format!("Plan: the export: {}\n", place)).expect("a block");
-      (current.state, current.waiting)
-    });
+  fn a_heading_reads_as_running_or_paused() {
+    let states = ["running step 1 of 2", "paused at step 1 of 2"].map(|place| parse_current(&format!("Plan: the export: {}\n", place)).expect("a block").state);
 
-    assert_eq!(states, [(Lifecycle::Running, false), (Lifecycle::Paused, false), (Lifecycle::User, true)]);
+    assert_eq!(states, [Lifecycle::Running, Lifecycle::Paused]);
   }
 
   #[test]
@@ -1383,7 +1293,7 @@ mod tests {
   fn the_list_centers_the_row_waiting_on_the_user() {
     let chapters = [fixtures::chapter(Label::Passed, 0), fixtures::chapter(Label::Waiting, 0), fixtures::chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters, &[]), 1);
+    assert_eq!(centered_line(&chapters), 1);
   }
 
   #[test]

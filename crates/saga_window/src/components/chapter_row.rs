@@ -56,7 +56,7 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
   let shown = match chapter.label {
     Label::Passed => glyph(CHECKED_PATH, rgb(GREEN).into()).into_any_element(),
     Label::Locked => glyph(UNCHECKED_PATH, rgb(MUTED).into()).into_any_element(),
-    Label::Waiting if holds(chapter, &StepLabel::Failed) => glyph(WARNING_PATH, rgb(RED).into()).into_any_element(),
+    Label::Active if holds(chapter, &StepLabel::Stuck) => glyph(WARNING_PATH, rgb(RED).into()).into_any_element(),
     Label::Waiting => glyph(UNCHECKED_PATH, rgb(AMBER).into()).into_any_element(),
     Label::Active => spinner(GLYPH_SIZE).into_any_element(),
   };
@@ -82,10 +82,9 @@ pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns) -> AnyEle
 fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
   let (number, goal) = match chapter.label {
     Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
+    Label::Active if holds(chapter, &StepLabel::Stuck) => (rgb(RED).into(), rgb(RED).into()),
     Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
     Label::Locked => (rgb(MUTED).into(), rgb(MUTED).into()),
-    Label::Waiting if holds(chapter, &StepLabel::Failed) => (rgb(RED).into(), rgb(RED).into()),
-    Label::Waiting if holds(chapter, &StepLabel::Asked) => (rgb(TEXT).into(), rgb(TEXT).into()),
     Label::Waiting => (rgb(AMBER).into(), rgb(AMBER).into()),
   };
   if pulsing {
@@ -200,8 +199,8 @@ pub(crate) fn step_color(label: &StepLabel) -> u32 {
     StepLabel::Locked | StepLabel::Stopped | StepLabel::Round | StepLabel::Skipped => MUTED,
     StepLabel::Open => TEXT,
     StepLabel::Answered => GREEN,
-    StepLabel::Escalated | StepLabel::Asked | StepLabel::Warned | StepLabel::NoOpinion => AMBER,
-    StepLabel::Failed => RED,
+    StepLabel::Warned | StepLabel::NoOpinion => AMBER,
+    StepLabel::Stuck => RED,
   }
 }
 
@@ -616,13 +615,13 @@ mod tests {
   }
 
   #[gpui::test]
-  fn an_answered_a_round_and_an_escalated_line_each_draw_under_their_step(cx: &mut gpui::TestAppContext) {
+  fn an_answered_a_round_and_a_stuck_line_each_draw_under_their_step(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let drawn: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
     struct Shown(Rc<RefCell<usize>>);
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let labels = [StepLabel::Answered, StepLabel::Round, StepLabel::Escalated, StepLabel::Active, StepLabel::Stopped];
+        let labels = [StepLabel::Answered, StepLabel::Round, StepLabel::Stuck, StepLabel::Active, StepLabel::Stopped];
         *self.0.borrow_mut() = labels.len();
         div().flex().flex_col().children(labels.into_iter().map(|label| step_row(&line(label), 40.)))
       }
@@ -719,7 +718,7 @@ mod tests {
   }
 
   #[gpui::test]
-  fn a_weak_check_s_warning_draws_with_its_icon_as_an_escalated_finding_does(cx: &mut gpui::TestAppContext) {
+  fn a_weak_check_s_warning_draws_with_its_icon_as_a_stuck_step_s_reason_does(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let row = |label: StepLabel| Step {
       label,
@@ -727,11 +726,11 @@ mod tests {
     };
     cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(600.), px(200.)), move |_, _| {
       let warned = div().debug_selector(|| String::from("warned")).child(step_row(&row(StepLabel::Warned), 0.));
-      let escalated = div().debug_selector(|| String::from("escalated")).child(step_row(&row(StepLabel::Escalated), 0.));
-      div().w(px(600.)).child(warned).child(escalated).into_any_element()
+      let stuck = div().debug_selector(|| String::from("stuck")).child(step_row(&row(StepLabel::Stuck), 0.));
+      div().w(px(600.)).child(warned).child(stuck).into_any_element()
     });
 
-    assert_eq!(cx.debug_bounds("warned").unwrap().size, cx.debug_bounds("escalated").unwrap().size);
+    assert_eq!(cx.debug_bounds("warned").unwrap().size, cx.debug_bounds("stuck").unwrap().size);
     assert_eq!(fix_mark(&StepLabel::Warned), None);
     assert_eq!(detail_path(&StepLabel::Warned), Some(TRIANGLE_PATH));
   }

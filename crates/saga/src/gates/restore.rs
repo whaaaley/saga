@@ -1,9 +1,6 @@
 use crate::Outcome;
-use crate::gates::keys;
-use crate::output::{print, texts};
+use crate::output::print;
 use crate::progression::types::State;
-use crate::requests::ask::{self, Ask, Asked};
-use crate::requests::question::Question;
 use crate::state::{history, store};
 use anyhow::Context;
 use serde::Deserialize;
@@ -41,15 +38,6 @@ fn kept_run(name: &str, run: Option<&str>) -> anyhow::Result<(PathBuf, Kept)> {
   Ok((folder, kept))
 }
 
-fn digest_of(folder: &Path) -> anyhow::Result<String> {
-  let state = fs::read_to_string(folder.join("state.toml")).with_context(|| format!("cannot read {}", folder.display()))?;
-  Ok(keys::hash_key(&state))
-}
-
-pub(crate) fn stands(ask: &Ask) -> bool {
-  digest_of(Path::new(&ask.about)).is_ok_and(|digest| digest == ask.digest)
-}
-
 fn refuse_started(name: &str) -> anyhow::Result<()> {
   if Path::new(&store::state_path(name)).exists() {
     return Err(anyhow::anyhow!("{} is started; end it before restoring a run", name));
@@ -57,39 +45,20 @@ fn refuse_started(name: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-pub(crate) fn request_restore(name: &str, run: Option<&str>) -> Outcome {
+pub(crate) fn restore(name: &str, run: Option<&str>) -> Outcome {
   let (folder, kept) = kept_run(name, run)?;
   let _lock = store::lock()?;
   refuse_started(name)?;
-  ask::write(name, Asked::Restore, [&kept.run, &folder.display().to_string(), &digest_of(&folder)?])?;
-  println!("restore of {} run {} waits for the user", name, kept.run);
-  print::print_lines(print::hint_lines(texts::ASKED_HINT));
-  Ok(3)
-}
-
-pub(crate) fn leave(question: &Question) -> Outcome {
-  let run = question.ask.as_ref().map(|ask| ask.run.clone()).unwrap_or_default();
-  ask::forget(&question.name, Asked::Restore)?;
-  println!("left {} run {}", question.name, run);
-  print::print_lines(print::hint_lines(texts::ENDED_HINT));
-  Ok(0)
-}
-
-pub(crate) fn accept(question: &Question) -> Outcome {
-  let name = question.name.as_str();
-  let ask = question.ask.as_ref().with_context(|| format!("request {} names no kept run", question.id))?;
-  let folder = PathBuf::from(&ask.about);
-  let kept = folder.join("state.toml");
-  let body = fs::read_to_string(&kept).with_context(|| format!("cannot read {}", kept.display()))?;
-  let state: State = toml::from_str(&body).with_context(|| format!("{} is not valid", kept.display()))?;
+  let path = folder.join("state.toml");
+  let body = fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+  let state: State = toml::from_str(&body).with_context(|| format!("{} is not valid", path.display()))?;
   let history = folder.join("history.log");
   if history.exists() {
     let bytes = fs::read(&history).with_context(|| format!("cannot read {}", history.display()))?;
     store::write_file(&history::history_path(name), &String::from_utf8_lossy(&bytes))?;
   }
   store::write_state(name, &state)?;
-  ask::forget(name, Asked::Restore)?;
-  println!("restored {} run {}", name, ask.run);
+  println!("restored {} run {}", name, kept.run);
   let (saga, state) = store::load(name)?;
   print::print_answered(name, &saga, &state)?;
   Ok(0)

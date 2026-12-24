@@ -12,8 +12,6 @@ pub(crate) const CHECKPOINTS: &str = ".saga/checkpoints";
 pub(crate) struct State {
   pub(crate) saga: String,
   pub(crate) run: u64,
-  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-  pub(crate) waiting: bool,
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub(crate) hash: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,7 +56,7 @@ static NOT_RUNNING: Option<Attempt> = None;
 
 impl State {
   pub(crate) fn complete(&self) -> bool {
-    self.active.is_none() && !self.waiting
+    self.active.is_none()
   }
 
   pub(crate) fn entry(&self) -> Option<String> {
@@ -149,37 +147,8 @@ pub(crate) enum Stopped {
   Capped { why: String },
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Kind {
-  Begin,
-  SignOff,
-  Escalated,
-  Capped,
-  End,
-  Restore,
-}
-
-impl Kind {
-  pub(crate) fn word(&self) -> &'static str {
-    match self {
-      Kind::Begin => "begin",
-      Kind::SignOff => "sign-off",
-      Kind::Escalated => "escalated",
-      Kind::Capped => "capped",
-      Kind::End => "end",
-      Kind::Restore => "restore",
-    }
-  }
-
-  pub(crate) fn on_step(&self) -> bool {
-    matches!(self, Kind::SignOff | Kind::Escalated | Kind::Capped)
-  }
-}
-
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub(crate) struct Refused {
-  pub(crate) kind: Kind,
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub(crate) about: String,
   pub(crate) reason: String,

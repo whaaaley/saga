@@ -25,9 +25,9 @@ pub(crate) fn stop(chosen: Option<String>) -> Outcome {
   let _lock = store::lock()?;
   edit::keep(&name)?;
   let (saga, state) = store::load(&name)?;
-  match question::decision(&name, &saga, &state) {
+  match question::decision(&saga, &state) {
     Decision::Stop(Stop::Complete) => return Err(anyhow::anyhow!("{} is complete", name)),
-    Decision::Stop(Stop::Asks(_)) => return Err(anyhow::anyhow!("{} already waits for the user", name)),
+    Decision::Stop(Stop::Asks) => return Err(anyhow::anyhow!("{} already waits for the user", name)),
     _ => {}
   }
   let was = state.paused;

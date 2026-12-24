@@ -65,7 +65,7 @@ impl<'a, D: Driver> Run<'a, D> {
         }
       }
       Decision::Stop(Stop::Paused) if first && self.mode == Mode::Named => self.driver.lift()?,
-      Decision::Stop(stop) if first && stop.asks().is_some() && self.mode == Mode::Named => self.queued.push_back(Step::Refused(stop)),
+      Decision::Stop(stop) if first && stop.asks() && self.mode == Mode::Named => self.queued.push_back(Step::Refused(stop)),
       Decision::Stop(stop) => self.queued.push_back(Step::Stopped(stop)),
       Decision::InFlight => self.driver.wait(),
       Decision::Ready(ready) => {
@@ -100,7 +100,6 @@ impl<D: Driver> Iterator for Run<'_, D> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::progression::types::Kind;
 
   struct Scripted {
     decisions: VecDeque<Decision>,
@@ -155,7 +154,7 @@ mod tests {
 
   #[test]
   fn a_run_goes_on_through_each_ready_gate_until_a_stop() {
-    let asks = Stop::Asks(Kind::SignOff);
+    let asks = Stop::Asks;
     let mut driver = Scripted::new(vec![Decision::Ready(Ready::Check), Decision::InFlight, Decision::Ready(Ready::Review), Decision::Stop(asks.clone())]);
 
     assert_eq!(run(&mut driver, Mode::Named), [Step::Stopped(asks)]);
@@ -215,10 +214,10 @@ mod tests {
 
   #[test]
   fn only_a_named_run_is_refused_at_a_question_already_waiting() {
-    let asks = || Decision::Stop(Stop::Asks(Kind::Begin));
+    let asks = || Decision::Stop(Stop::Asks);
 
-    assert_eq!(run(&mut Scripted::new(vec![asks()]), Mode::Named), [Step::Refused(Stop::Asks(Kind::Begin))]);
-    assert_eq!(run(&mut Scripted::new(vec![asks()]), Mode::Alone), [Step::Stopped(Stop::Asks(Kind::Begin))]);
+    assert_eq!(run(&mut Scripted::new(vec![asks()]), Mode::Named), [Step::Refused(Stop::Asks)]);
+    assert_eq!(run(&mut Scripted::new(vec![asks()]), Mode::Alone), [Step::Stopped(Stop::Asks)]);
   }
 
   #[test]

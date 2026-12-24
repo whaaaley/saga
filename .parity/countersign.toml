@@ -1,2 +1,2 @@
 reference = "../countersign"
-include = [".hooks/**", ".gitattributes", "LICENSE"]
+include = [".hooks/**", "countersign.toml", ".gitattributes", "LICENSE"]

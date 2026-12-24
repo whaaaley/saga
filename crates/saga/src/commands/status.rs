@@ -22,7 +22,7 @@ pub(crate) enum View {
 fn word(decision: &Decision) -> &'static str {
   match decision {
     Decision::Ready(_) | Decision::InFlight => "running",
-    Decision::Stop(Stop::Asks(_)) => "user",
+    Decision::Stop(Stop::Asks) => "user",
     Decision::Stop(Stop::Paused) => "paused",
     Decision::Stop(Stop::Complete) => "complete",
     Decision::Stop(_) => "agent",
@@ -106,16 +106,12 @@ pub(crate) fn list() -> Outcome {
   for name in store::started()?.into_iter().filter(|name| version::declares_current_version(&project, name)) {
     let Ok(stored) = store::read_state(&name) else { continue };
     let word = match store::load(&name) {
-      Ok((saga, state)) => word(&crate::requests::question::decision(&name, &saga, &state)),
-      Err(_) => unread_word(&stored),
+      Ok((saga, state)) => word(&crate::requests::question::decision(&saga, &state)),
+      Err(_) => "agent",
     };
     println!("{} {} run {}", name, word, stored.run);
   }
   Ok(0)
-}
-
-fn unread_word(stored: &State) -> &'static str {
-  if stored.waiting { "user" } else { "agent" }
 }
 
 pub(crate) fn preview(view: Option<&str>, saga: &str) -> Outcome {
@@ -131,7 +127,7 @@ pub(crate) fn preview(view: Option<&str>, saga: &str) -> Outcome {
   println!("{}", read.name);
   print_listing(&read, &machine::fresh(), &[]);
   let mut lines = lint::warnings(&read, &[]);
-  lines.extend(print::hint_lines("saga start <name> begins it, and the user's Begin starts its first step"));
+  lines.extend(print::hint_lines("saga start <name> begins it"));
   print::print_lines(lines);
   Ok(0)
 }
@@ -228,7 +224,7 @@ pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
 fn print_steps(shown: &Shown, seen: &Seen) -> anyhow::Result<()> {
   println!("{}", shown.saga.name);
   let stop = shown.stop_words(seen)?.map(|stop| format!("    {:<8} {}", "stop", stop));
-  let asks = seen.question.as_ref().map(|question| format!("    {:<8} {} {}", "asks", question.kind.word(), question.id));
+  let asks = seen.question.as_ref().map(|question| format!("    {:<8} sign-off {}", "asks", question.id));
   let lines: Vec<String> = stop.into_iter().chain(asks).collect();
   print_listing(shown.saga, shown.state, &lines);
   if seen.decision == Decision::Stop(Stop::Complete) {

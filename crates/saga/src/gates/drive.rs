@@ -75,7 +75,7 @@ impl<G: Gates> Driver for Live<'_, G> {
   fn decide(&mut self) -> anyhow::Result<Decision> {
     let guard = self.gates.lock()?;
     let (saga, state) = self.gates.load(self.name)?;
-    let decision = question::decision(self.name, &saga, &state);
+    let decision = question::decision(&saga, &state);
     self.decided = Some((guard, saga, state));
     Ok(decision)
   }
@@ -101,7 +101,8 @@ impl<G: Gates> Driver for Live<'_, G> {
       return Ok(None);
     }
     let closed = machine::closing_event(&saga, &state);
-    let state = machine::asking_again(&saga, state);
+    let stuck = matches!(state.stopped(), Some(Stopped::Escalated { .. } | Stopped::Capped { .. }));
+    let state = machine::asking_again(&saga, if stuck { machine::uncapped(state) } else { state });
     if state.stopped() == Some(&Stopped::SignOff) {
       let events = closed.into_iter().chain(machine::asks_event(&saga, &state)).collect();
       self.gates.write(guard, self.name, state, events)?;
@@ -125,7 +126,6 @@ mod tests {
   use super::*;
   use crate::progression::machine::{Event, Progression, Stop};
   use crate::progression::run::{Mode, Run, Step};
-  use crate::progression::types::Kind;
   use std::cell::RefCell;
 
   const CHECK: &str = "{ gate = \"command_succeed\", run = \"true\" }";
@@ -168,7 +168,6 @@ mod tests {
     fn rejected(check: &'static str) -> Fake {
       let fake = Fake::new(check, true);
       let event = Event::Rejected {
-        kind: Kind::SignOff,
         about: String::new(),
         reason: String::from("no"),
       };
@@ -278,7 +277,7 @@ mod tests {
 
     let steps: Vec<Step> = Run::new(&mut live, Mode::Named).collect::<anyhow::Result<_>>().unwrap();
 
-    assert_eq!(steps, [Step::Stopped(Stop::Asks(Kind::SignOff))]);
+    assert_eq!(steps, [Step::Stopped(Stop::Asks)]);
     assert_eq!(*fake.log.borrow(), ["lock 1", "write 1 [\"Findings answered on step 1\", \"Step 1 waits for the user: sign-off: Write a\"]", "lock 2"]);
   }
 
@@ -346,7 +345,7 @@ mod tests {
       let step = Run::new(&mut live, mode).next().unwrap().unwrap();
 
       let (saga, state) = fake.load("drive").unwrap();
-      let decision = question::decision("drive", &saga, &state);
+      let decision = question::decision(&saga, &state);
       assert!(matches!((&step, &decision), (Step::Stopped(left), Decision::Stop(stop)) if left == stop && stop.agent()), "{:?} {:?}", step, decision);
       assert_eq!(*fake.log.borrow(), ["lock 1"]);
       assert_eq!(toml::to_string(&state).unwrap(), toml::to_string(&before).unwrap());

@@ -21,9 +21,6 @@ impl Press {
     if self.tool != "saga" {
       return None;
     }
-    if self.kind == "restore" {
-      return self.title.strip_prefix("restore ")?.split(' ').next().filter(|name| !name.is_empty());
-    }
     self.title.split_once(": ").map(|(name, _)| name).filter(|name| !name.is_empty() && !name.contains(' '))
   }
 
@@ -121,14 +118,7 @@ mod tests {
 
   #[test]
   fn a_saga_press_names_its_saga_by_its_title() {
-    for kind in ["sign-off", "accept", "end", "begin"] {
-      assert_eq!(titled(kind, "work: step 250. Run it").saga(), Some("work"), "{}", kind);
-    }
-  }
-
-  #[test]
-  fn a_restore_press_names_its_saga() {
-    assert_eq!(titled("restore", "restore work run 7").saga(), Some("work"));
+    assert_eq!(titled("sign-off", "work: step 250. Run it").saga(), Some("work"));
   }
 
   #[test]
