@@ -9,7 +9,7 @@ Before changing a behavior, read the file that states it, and change that file i
 | --- | --- |
 | [docs/sagas.md](docs/sagas.md) | the saga format, a check, `needs`, the requests, or how an edit to a running saga is noticed |
 | [docs/gates.md](docs/gates.md) | a gate, the brief a reviewer or builder is sent, its answer, or the agent log |
-| [docs/config.md](docs/config.md) | a setting, a hook, a named agent, a feature switch, or where a file is looked for |
+| [docs/config.md](docs/config.md) | a setting, a hook, a feature switch, or where a file is looked for |
 | [docs/commands.md](docs/commands.md) | a command, its output or exit code, or how stops, reviews, findings and ending work |
 | [docs/window.md](docs/window.md) | anything the window draws, a dialog, a key, a notice, or the component preview |
 | [docs/windows.md](docs/windows.md) | how the window runs on Windows, or how it reaches WSL |
