@@ -12571,7 +12571,7 @@ chapter 1: Search: 2m, 11m CPU, 1.0 GB at most
 
     let expected = "\
 new  cached  output  calls  per call  time  cpu  memory  runs  first  what
-30k    1.9M      3k     10      179k    2m    0       0     3    50%  reviewer: Review the reproducing tests
+30k    1.9M      3k     10      179k    2m    -       -     3    50%  reviewer: Review the reproducing tests
   0       0       0      0         0    1m  40m  2.1 GB     2     0%  check: Make every test pass
 ";
     assert_eq!((run.code, run.text.as_str()), (0, expected));
@@ -12641,13 +12641,13 @@ new  cached  output  calls  per call  time  cpu  memory  runs  first  what
 
     let expected = "\
 new  cached  output  calls  per call  time  cpu  memory  runs  first  what
-700      4k      90      2        2k    9s    0       0     1   100%  second-opinion: Read it
-  0       0       0      0         0    2m    0       0     2     0%  check: Test it
+700      4k      90      2        2k    9s    -       -     1   100%  second-opinion: Read it
+  0       0       0      0         0    2m    -       -     2     0%  check: Test it
 ";
     assert_eq!(before.text, expected);
     let expected = "\
 new  cached  output  calls  per call  time  cpu  memory  runs  first  what
- 1k      8k     180      4        2k   18s    0       0     2   100%  second-opinion: Read it
+ 1k      8k     180      4        2k   18s    -       -     2   100%  second-opinion: Read it
   0       0       0      0         0    3m  5m+  999 MB     3    50%  check: Test it
 ";
     assert_eq!(after.text, expected);
@@ -12716,7 +12716,17 @@ new  cached  output  calls  per call  time  cpu  memory  runs  first  what
 
     let run = project.saga(&["status", "--costs"]);
 
-    assert!(run.text.contains("9s    0       0     1   100%  check: Lint"), "{}", run.text);
+    assert!(run.text.contains("9s    -       -     1   100%  check: Lint"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_measured_check_too_quick_to_add_cpu_time_shows_none_beside_its_memory() {
+    let project = started();
+    project.write(".saga/history/plan.log", &log("7", "200 Run ended on step 1: check check passed 9000 3 0 0 0 0 0 1500\n200 Step 1 passed: Lint"));
+
+    let run = project.saga(&["status", "--costs"]);
+
+    assert!(run.text.contains("9s   0s    2 MB     1   100%  check: Lint"), "{}", run.text);
   }
 
   #[test]

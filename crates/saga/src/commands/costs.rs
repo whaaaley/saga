@@ -167,11 +167,8 @@ fn size(kib: u64) -> String {
 }
 
 fn cpu(spent: &Spent) -> String {
-  match (spent.cpu, spent.unmeasured) {
-    (0, _) => String::from("0"),
-    (_, 0) => time(spent.cpu),
-    _ => format!("{}+", time(spent.cpu)),
-  }
+  let more = if spent.unmeasured > 0 { "+" } else { "" };
+  format!("{}{}", time(spent.cpu), more)
 }
 
 fn per_call(spent: &Spent) -> u64 {
@@ -271,7 +268,8 @@ fn add_step(kinds: &mut BTreeMap<String, Kind>, step: &Step) {
 
 fn row(what: &str, kind: &Kind) -> Row {
   let spent = &kind.spent;
-  let memory = if spent.memory > 0 { size(spent.memory) } else { String::from("0") };
+  let unknown = || String::from("-");
+  let (cpu, memory) = if spent.memory > 0 { (cpu(spent), size(spent.memory)) } else { (unknown(), unknown()) };
   let first = format!("{}%", kind.first * 100 / kind.steps.max(1));
   [
     compact(spent.new),
@@ -280,7 +278,7 @@ fn row(what: &str, kind: &Kind) -> Row {
     spent.calls.to_string(),
     compact(per_call(spent)),
     time(kind.time),
-    cpu(spent),
+    cpu,
     memory,
     kind.runs.to_string(),
     first,

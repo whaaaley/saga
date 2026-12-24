@@ -501,7 +501,7 @@ The other forms of `saga status` print something else in place of these blocks. 
 - Each line is one kind of run: the agent and the first sentence of the step's title. A step from a shared chapter reads the same in every project, so its runs add up on one line. Runs of a step that has not passed are left out.
 - `runs` counts them, and `first` is the share of steps that passed on that agent's first run. A low number means rework.
 - The most new tokens come first, then the longest time, then the title in alphabetical order.
-- `cpu` adds up the processor time of the runs, and `memory` is the largest any of them used. Both are 0 when no run has them.
+- `cpu` adds up the processor time of the runs, and `memory` is the largest any of them used. Both are `-` when none of the runs was measured, as for a reviewer.
 - A `+` after `cpu` says the same as above. The tokens, time and rounds of such a run count as any other's.
 - A project whose folder or history can't be read is skipped.
 
