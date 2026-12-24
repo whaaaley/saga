@@ -259,7 +259,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 | `saga init` | asks for your reviewer command and saves it |
 | `saga start <saga>` | starts a saga at its first step |
 | `saga status` | prints the step each saga is at |
-| `saga status --costs` | lists what costs the most time and tokens, across all your projects |
+| `saga status --costs` | lists what costs the most time, tokens, CPU and memory, across all your projects |
 | `saga go` | runs every gate it can, until one needs the agent or you |
 | `saga stop` | pauses a saga until `saga go --saga <name>` |
 | `saga lint <saga>` | names checks that could pass without the work being done, and edits that would break a run |

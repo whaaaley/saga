@@ -15,6 +15,8 @@ struct Spent {
   output: u64,
   calls: u64,
   carried: u64,
+  cpu: u64,
+  memory: u64,
 }
 
 impl std::iter::Sum for Spent {
@@ -25,6 +27,8 @@ impl std::iter::Sum for Spent {
       output: sum.output + one.output,
       calls: sum.calls + one.calls,
       carried: sum.carried + one.carried,
+      cpu: sum.cpu + one.cpu,
+      memory: sum.memory.max(one.memory),
     })
   }
 }
@@ -61,17 +65,28 @@ struct Kind {
 
 type Events = Vec<(u64, String)>;
 
-const HEADS: [&str; 9] = ["new", "cached", "output", "calls", "per call", "time", "runs", "first", "what"];
+const HEADS: [&str; 11] = ["new", "cached", "output", "calls", "per call", "time", "cpu", "memory", "runs", "first", "what"];
+
+type Row = [String; HEADS.len()];
 
 fn ended(text: &str) -> Option<Ended> {
   let (step, rest) = text.strip_prefix("Run ended on step ")?.split_once(": ")?;
-  let mut fields = rest.rsplitn(7, ' ');
+  let mut fields = rest.rsplitn(9, ' ');
   let mut number = || fields.next()?.parse::<u64>().ok();
+  let (memory, cpu) = (number()?, number()?);
   let (calls, output, cached, new) = (number()?, number()?, number()?, number()?);
   let (_, time) = (number()?, number()?);
   let (agent, outcome) = fields.next()?.split_once(' ')?;
   let carried = if calls > 0 { new + cached } else { 0 };
-  let spent = Spent { new, cached, output, calls, carried };
+  let spent = Spent {
+    new,
+    cached,
+    output,
+    calls,
+    carried,
+    cpu,
+    memory,
+  };
   Some(Ended {
     step: step.parse().ok()?,
     agent: String::from(agent),
@@ -145,6 +160,11 @@ fn time(millis: u64) -> String {
   }
 }
 
+fn size(kib: u64) -> String {
+  let megabytes = (kib * 1024 + 500_000) / 1_000_000;
+  if megabytes < 1000 { format!("{} MB", megabytes) } else { format!("{:.1} GB", megabytes as f64 / 1000.0) }
+}
+
 fn per_call(spent: &Spent) -> u64 {
   spent.carried.checked_div(spent.calls).unwrap_or_default()
 }
@@ -157,6 +177,8 @@ fn line(title: &str, took: u64, waited: u64, spent: &Spent) -> String {
     }
   };
   add(waited, format!("waited {}", time(waited)));
+  add(spent.cpu, format!("{} CPU", time(spent.cpu)));
+  add(spent.memory, format!("{} at most", size(spent.memory)));
   add(spent.new, format!("{} new", compact(spent.new)));
   add(spent.cached, format!("{} cached", compact(spent.cached)));
   add(spent.output, format!("{} output", compact(spent.output)));
@@ -238,8 +260,9 @@ fn add_step(kinds: &mut BTreeMap<String, Kind>, step: &Step) {
   }
 }
 
-fn row(what: &str, kind: &Kind) -> [String; 9] {
+fn row(what: &str, kind: &Kind) -> Row {
   let spent = &kind.spent;
+  let told = |count: u64, text: String| if count > 0 { text } else { String::from("0") };
   let first = format!("{}%", kind.first * 100 / kind.steps.max(1));
   [
     compact(spent.new),
@@ -248,18 +271,20 @@ fn row(what: &str, kind: &Kind) -> [String; 9] {
     spent.calls.to_string(),
     compact(per_call(spent)),
     time(kind.time),
+    told(spent.cpu, time(spent.cpu)),
+    told(spent.memory, size(spent.memory)),
     kind.runs.to_string(),
     first,
     String::from(what),
   ]
 }
 
-fn aligned(rows: &[[String; 9]]) -> Vec<String> {
+fn aligned(rows: &[Row]) -> Vec<String> {
   let width = |column: usize| rows.iter().map(|row| row[column].len()).max().unwrap_or_default();
-  let widths: Vec<usize> = (0..8).map(width).collect();
-  let line = |row: &[String; 9]| {
+  let widths: Vec<usize> = (0..HEADS.len() - 1).map(width).collect();
+  let line = |row: &Row| {
     let mut cells: Vec<String> = widths.iter().zip(row).map(|(width, cell)| format!("{:>width$}", cell)).collect();
-    cells.push(row[8].clone());
+    cells.push(row[HEADS.len() - 1].clone());
     cells.join("  ")
   };
   rows.iter().map(line).collect()
@@ -280,7 +305,7 @@ pub(crate) fn everything() -> Outcome {
   let mut ranked: Vec<(String, Kind)> = kinds.into_iter().collect();
   ranked.sort_by_key(|(_, kind)| std::cmp::Reverse((kind.spent.new, kind.time)));
   let heads = HEADS.map(String::from);
-  let rows: Vec<[String; 9]> = std::iter::once(heads).chain(ranked.iter().map(|(what, kind)| row(what, kind))).collect();
+  let rows: Vec<Row> = std::iter::once(heads).chain(ranked.iter().map(|(what, kind)| row(what, kind))).collect();
   for line in aligned(&rows) {
     println!("{}", line);
   }

@@ -1,3 +1,4 @@
+use crate::gates::process::Used;
 use crate::output::warn;
 use crate::state::history;
 use std::fs;
@@ -118,6 +119,7 @@ pub(crate) fn now_millis() -> u64 {
 struct Told {
   session: Option<String>,
   spent: Counts,
+  used: Used,
 }
 
 #[derive(Clone)]
@@ -275,6 +277,10 @@ impl Log {
     })
   }
 
+  pub(crate) fn used(&self, used: Used) {
+    let _ = self.told.lock().map(|mut told| told.used = used);
+  }
+
   pub(crate) fn note(&self, line: &str) {
     if let Some(problem) = self.append(line.as_bytes()) {
       warn::warn(problem);
@@ -332,8 +338,9 @@ impl Log {
     if let (Some((agent, step)), Some(started)) = (scored, self.started) {
       let printed = self.printed.load(Ordering::SeqCst);
       let outcome = outcome.lines().next().unwrap_or_default();
-      let spent = self.told.lock().map(|told| told.spent).unwrap_or_default();
-      let numbers = [at.saturating_sub(started), printed as u64, spent.new, spent.cached, spent.output, spent.calls].map(|number| number.to_string());
+      let (spent, used) = self.told.lock().map(|told| (told.spent, told.used)).unwrap_or_default();
+      let took = at.saturating_sub(started);
+      let numbers = [took, printed as u64, spent.new, spent.cached, spent.output, spent.calls, used.cpu, used.memory].map(|number| number.to_string());
       history::record(&[format!("Run ended on step {}: {} {} {}", step, agent, outcome, numbers.join(" "))]);
     }
     let Ok(mut file) = self.file.lock() else { return };

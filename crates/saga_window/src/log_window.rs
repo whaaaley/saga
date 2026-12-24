@@ -146,7 +146,7 @@ fn the_window_opens_on_the_log_with_nothing_of_a_tab_beside_it(cx: &mut TestAppC
 fn the_log_says_what_happened_newest_first(cx: &mut TestAppContext) {
   let events = [
     "Step 1 passed: Write it. Then format it, and stop.",
-    "Run ended on step 2: check check passed 51416 3319 0 0 0 0",
+    "Run ended on step 2: check check passed 51416 3319 0 0 0 0 203180 2050781",
     "Review rejected on step 2: 1. src/export.rs:12: The comma is lost. So is the quote. 2. src/export.rs:40: Two names.",
     "Findings answered on step 2",
     "Step 2 passed: Review it",

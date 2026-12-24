@@ -9091,8 +9091,8 @@ mod token_counts {
 
   fn run_ends(project: &Project) -> Vec<String> {
     let history = project.read(".saga/history/plan.log");
-    let ended = history.lines().filter_map(|line| line.split_once(": reviewer ")).map(|(_, run)| run.rsplitn(5, ' ').collect::<Vec<&str>>());
-    ended.map(|numbers| format!("{} {} {} {}", numbers[3], numbers[2], numbers[1], numbers[0])).collect()
+    let ended = history.lines().filter_map(|line| line.split_once(": reviewer ")).map(|(_, run)| run.rsplitn(7, ' ').collect::<Vec<&str>>());
+    ended.map(|numbers| format!("{} {} {} {}", numbers[5], numbers[4], numbers[3], numbers[2])).collect()
   }
 
   #[test]
@@ -12359,14 +12359,14 @@ mod costs {
 
   const WORK: &str = "
     100 Saga restarted: plan
-    300 Run ended on step 87: reviewer rejected 39000 12 21000 1360000 2000 8
+    300 Run ended on step 87: reviewer rejected 39000 12 21000 1360000 2000 8 0 0
     300 Review rejected on step 87: 1. a.rs:1 is wrong
-    640 Run ended on step 87: reviewer approved 21000 9 4000 410000 1000 2
+    640 Run ended on step 87: reviewer approved 21000 9 4000 410000 1000 2 0 0
     640 Step 87 passed: Review the reproducing tests. Name everything
     700 Step 88 waits for the user: sign-off: Show the user the design
     3160 Step 88 passed: Show the user the design
     3160 Chapter 29 passed: Correct token counts
-    3172 Run ended on step 89: check check failed 12000 3 0 0 0 0
+    3172 Run ended on step 89: check check failed 12000 3 0 0 0 0 65000 2050781
     3172 Check failed on step 89: `false` exited with exit status: 1, expected 0
   ";
 
@@ -12399,9 +12399,34 @@ chapter 29: Correct token counts: 10m, waited 41m, 25k new, 1.8M cached, 3k outp
     reviewer rejected: 39s, 21k new, 1.4M cached, 2k output, 8 calls of 172k
     reviewer approved: 21s, 4k new, 410k cached, 1k output, 2 calls of 207k
   step 88: Show the user the design: 1m, waited 41m
-under way: 12s
-  step 89: 12s
-    check check failed: 12s
+under way: 12s, 1m CPU, 2.1 GB at most
+  step 89: 12s, 1m CPU, 2.1 GB at most
+    check check failed: 12s, 1m CPU, 2.1 GB at most
+";
+    assert_eq!(told, expected);
+  }
+
+  #[test]
+  fn cpu_time_adds_up_and_memory_is_that_of_the_largest_run() {
+    let told = costs_of(
+      &started(),
+      "
+      160 Run ended on step 1: check check failed 60000 3 0 0 0 0 300000 976000
+      220 Run ended on step 1: check check passed 60000 3 0 0 0 0 360000 46875
+      220 Step 1 passed: Test it
+      240 Run ended on step 2: check check passed 20000 3 0 0 0 0 1000 976562
+      240 Step 2 passed: Lint it
+      240 Chapter 1 passed: Search
+      ",
+    );
+
+    let expected = "\
+chapter 1: Search: 2m, 11m CPU, 1.0 GB at most
+  step 1: Test it: 2m, 11m CPU, 999 MB at most
+    check check failed: 1m, 5m CPU, 999 MB at most
+    check check passed: 1m, 6m CPU, 48 MB at most
+  step 2: Lint it: 20s, 1s CPU, 1.0 GB at most
+    check check passed: 20s, 1s CPU, 1.0 GB at most
 ";
     assert_eq!(told, expected);
   }
@@ -12415,7 +12440,7 @@ under way: 12s
       110 Paused at step 1
       170 Resumed at step 1
       180 Step 1 is stuck: the reviewer gave no answer
-      4000 Run ended on step 1: check check passed 20000 3 0 0 0 0
+      4000 Run ended on step 1: check check passed 20000 3 0 0 0 0 0 0
       4000 Step 1 passed: Write the first
       ",
     );
@@ -12427,7 +12452,7 @@ under way: 12s
   fn the_first_step_of_a_plain_start_begins_with_its_first_run() {
     let told = costs_of(
       &started(),
-      "110 Run ended on step 1: check check failed 10000 3 0 0 0 0\n130 Run ended on step 1: check check passed 5000 3 0 0 0 0\n130 Step 1 passed: Write it",
+      "110 Run ended on step 1: check check failed 10000 3 0 0 0 0 0 0\n130 Run ended on step 1: check check passed 5000 3 0 0 0 0 0 0\n130 Step 1 passed: Write it",
     );
 
     assert_eq!(told, "under way: 30s\n  step 1: Write it: 30s\n    check check failed: 10s\n    check check passed: 5s\n");
@@ -12438,9 +12463,9 @@ under way: 12s
     let told = costs_of(
       &started(),
       "
-      110 Run ended on step 1: check check passed 10000 3 0 0 0 0
+      110 Run ended on step 1: check check passed 10000 3 0 0 0 0 0 0
       110 Step 1 passed: Write it
-      130 Run ended on step 2: check check passed 20000 3 0 0 0 0
+      130 Run ended on step 2: check check passed 20000 3 0 0 0 0 0 0
       130 Step 2 passed: Test it
       130 Chapter 1 passed: Search
       ",
@@ -12473,20 +12498,23 @@ under way: 12s
     first.write(".saga/history/plan.log", &log("7", WORK));
     first.write(
       ".saga/completed/old-6/history.log",
-      &log("6", "200 Run ended on step 1: check check passed 90000 3 0 0 0 0\n200 Step 1 passed: Make every test pass"),
+      &log(
+        "6",
+        "200 Run ended on step 1: check check failed 60000 3 0 0 0 0 1000000 46875\n200 Run ended on step 1: check check passed 30000 3 0 0 0 0 1400000 2050781\n200 Step 1 passed: Make every test pass",
+      ),
     );
     let second = started_beside(&first);
     second.write(
       ".saga/history/plan.log",
-      &log("9", "500 Run ended on step 3: reviewer approved 60000 9 5000 100000 0 0\n500 Step 3 passed: Review the reproducing tests."),
+      &log("9", "500 Run ended on step 3: reviewer approved 60000 9 5000 100000 0 0 0 0\n500 Step 3 passed: Review the reproducing tests."),
     );
 
     let run = first.saga(&["status", "--costs"]);
 
     let expected = "\
-new  cached  output  calls  per call  time  runs  first  what
-30k    1.9M      3k     10      179k    2m     3    50%  reviewer: Review the reproducing tests
-  0       0       0      0         0    1m     1   100%  check: Make every test pass
+new  cached  output  calls  per call  time  cpu  memory  runs  first  what
+30k    1.9M      3k     10      179k    2m    0       0     3    50%  reviewer: Review the reproducing tests
+  0       0       0      0         0    1m  40m  2.1 GB     2     0%  check: Make every test pass
 ";
     assert_eq!((run.code, run.text.as_str()), (0, expected));
   }
@@ -12501,11 +12529,11 @@ new  cached  output  calls  per call  time  runs  first  what
   fn kinds_with_equal_tokens_rank_by_time_and_then_by_title() {
     let project = started();
     let events = "
-      110 Run ended on step 1: check check passed 2000 3 0 0 0 0
+      110 Run ended on step 1: check check passed 2000 3 0 0 0 0 0 0
       110 Step 1 passed: Test it
-      120 Run ended on step 2: check check passed 2000 3 0 0 0 0
+      120 Run ended on step 2: check check passed 2000 3 0 0 0 0 0 0
       120 Step 2 passed: Lint it
-      130 Run ended on step 3: check check passed 9000 3 0 0 0 0
+      130 Run ended on step 3: check check passed 9000 3 0 0 0 0 0 0
       130 Step 3 passed: Write it
     ";
     project.write(".saga/history/plan.log", &log("7", events));
@@ -12517,11 +12545,11 @@ new  cached  output  calls  per call  time  runs  first  what
   fn a_step_approved_for_the_user_costs_as_the_same_step_the_user_accepted() {
     let project = started();
     let events = "
-      110 Run ended on step 1: reviewer approved 2000 3 10 0 0 1
+      110 Run ended on step 1: reviewer approved 2000 3 10 0 0 1 0 0
       110 Step 1 passed: Show it (approved for the user)
-      120 Run ended on step 2: reviewer approved 2000 3 10 0 0 1
+      120 Run ended on step 2: reviewer approved 2000 3 10 0 0 1 0 0
       120 Step 2 passed: Show it. Then stop (approved for the user)
-      130 Run ended on step 3: reviewer escalated 2000 3 10 0 0 1
+      130 Run ended on step 3: reviewer escalated 2000 3 10 0 0 1 0 0
       140 Step 3 passed: Show it
     ";
     project.write(".saga/history/plan.log", &log(&run_of(&project), events));
@@ -12532,9 +12560,9 @@ new  cached  output  calls  per call  time  runs  first  what
   }
 
   #[test]
-  fn a_run_line_without_tokens_is_left_out() {
+  fn a_run_line_without_cpu_and_memory_is_left_out() {
     let project = started();
-    let events = "110 Run ended on step 1: check check passed 2000 3\n110 Step 1 passed: Lint it\n120 Run ended on step 2: check check passed 2000 3 0 0 0 0\n120 Step 2 passed: Test it";
+    let events = "110 Run ended on step 1: check check passed 2000 3 0 0 0 0\n110 Step 1 passed: Lint it\n120 Run ended on step 2: check check passed 2000 3 0 0 0 0 0 0\n120 Step 2 passed: Test it";
     project.write(".saga/history/plan.log", &log("7", events));
 
     assert_eq!(listed(&project), ["check: Test it"]);
@@ -12543,8 +12571,8 @@ new  cached  output  calls  per call  time  runs  first  what
   #[test]
   fn a_line_still_being_written_is_not_read() {
     let project = started();
-    let whole = log("7", "110 Run ended on step 1: check check passed 2000 3 0 0 0 0\n110 Step 1 passed: Lint it");
-    let half = format!("{}7 3 120000 Run ended on step 2: check check passed 2000 3 0 0 0 0\n7 4 120000 Step 2 passed: Te", whole);
+    let whole = log("7", "110 Run ended on step 1: check check passed 2000 3 0 0 0 0 0 0\n110 Step 1 passed: Lint it");
+    let half = format!("{}7 3 120000 Run ended on step 2: check check passed 2000 3 0 0 0 0 0 0\n7 4 120000 Step 2 passed: Te", whole);
     project.write(".saga/history/plan.log", &half);
 
     assert_eq!(listed(&project), ["check: Lint it"]);
@@ -12557,7 +12585,7 @@ new  cached  output  calls  per call  time  runs  first  what
     let gone = started_beside(&first);
     fs::create_dir_all(unreadable.root.join(".saga/history/plan.log")).unwrap();
     fs::remove_dir_all(&gone.root).unwrap();
-    first.write(".saga/history/plan.log", &log("7", "110 Run ended on step 1: check check passed 2000 3 0 0 0 0\n110 Step 1 passed: Lint it"));
+    first.write(".saga/history/plan.log", &log("7", "110 Run ended on step 1: check check passed 2000 3 0 0 0 0 0 0\n110 Step 1 passed: Lint it"));
 
     assert_eq!(listed(&first), ["check: Lint it"]);
   }
@@ -12565,13 +12593,13 @@ new  cached  output  calls  per call  time  runs  first  what
   #[test]
   fn a_run_kept_twice_counts_once() {
     let project = started();
-    let kept = log("7", "200 Run ended on step 1: check check passed 9000 3 0 0 0 0\n200 Step 1 passed: Lint");
+    let kept = log("7", "200 Run ended on step 1: check check passed 9000 3 0 0 0 0 0 0\n200 Step 1 passed: Lint");
     project.write(".saga/history/plan.log", &kept);
     project.write(".saga/completed/plan-7/history.log", &kept);
 
     let run = project.saga(&["status", "--costs"]);
 
-    assert!(run.text.contains("9s     1   100%  check: Lint"), "{}", run.text);
+    assert!(run.text.contains("9s    0       0     1   100%  check: Lint"), "{}", run.text);
   }
 
   #[test]
@@ -12639,7 +12667,57 @@ mod score_history {
     let words: Vec<&str> = ended.split(' ').collect();
     assert_eq!((words[0], words[1], words[2]), ("check", "check", "passed"), "{}", ended);
     assert!(words[3].parse::<u64>().is_ok(), "{}", ended);
-    assert_eq!(words[4..], ["2", "0", "0", "0", "0"], "{}", ended);
+    assert_eq!((words.len(), &words[4..9]), (11, ["2", "0", "0", "0", "0"].as_slice()), "{}", ended);
+  }
+
+  // A command that works for 0.3 s of CPU time while it holds 80 MB.
+  const BUSY: &str = "perl -e '$held = q(x) x 80_000_000; 1 while times < 0.3'";
+
+  // The CPU milliseconds and the KiB of memory at the end of the first `Run ended` line that begins as `run` does.
+  fn used(project: &Project, run: &str) -> (u64, u64) {
+    let lines = history(project);
+    let ended = lines.iter().find(|line| line.starts_with(&format!("Run ended on step 1: {}", run))).unwrap_or_else(|| panic!("{:?}", lines));
+    let words: Vec<&str> = ended.rsplitn(9, ' ').collect();
+    assert_eq!(words.len(), 9, "{}", ended);
+    (words[1].parse().unwrap(), words[0].parse().unwrap())
+  }
+
+  fn assert_worked((cpu, memory): (u64, u64)) {
+    assert!((300..5_000).contains(&cpu), "{} ms", cpu);
+    assert!((78_000..400_000).contains(&memory), "{} KiB", memory);
+  }
+
+  #[test]
+  fn a_check_records_the_cpu_time_and_memory_it_used_whether_it_passes_or_fails() {
+    for (end, outcome) in [("true", "check passed"), ("false", "check failed")] {
+      let project = Project::new();
+      project.write("sagas/one.toml", &one_step(&format!(r#"{{ gate = "command_succeed", run = "{BUSY}; {end}" }}"#)));
+      project.saga(&["start", "one"]);
+
+      project.advance(&[]);
+
+      assert_worked(used(&project, &format!("check {outcome} ")));
+    }
+  }
+
+  #[test]
+  fn a_builder_run_holds_what_the_check_after_it_used_and_not_its_own_work() {
+    for (builder, check, busy) in [("true", BUSY, true), (BUSY, "true", false)] {
+      let project = Project::new();
+      project.write("scripts/builder", &format!("cat > /dev/null\n{builder}\n"));
+      project.write_config(&serde_json::json!({ "saga": { "hooks": { "write": "sh scripts/builder" } } }).to_string());
+      project.write("sagas/one.toml", &one_step(&format!(r#"{{ gate = "agent_build", run = "{check}" }}"#)));
+      project.saga(&["start", "one"]);
+
+      project.advance(&[]);
+
+      let (cpu, memory) = used(&project, "builder check passed ");
+      if busy {
+        assert_worked((cpu, memory));
+      } else {
+        assert!(cpu < 300 && (1..78_000).contains(&memory), "{} ms, {} KiB", cpu, memory);
+      }
+    }
   }
 
   #[test]
@@ -12669,6 +12747,7 @@ mod score_history {
     let lines = history(&project);
     let ended = lines.iter().find_map(|line| line.strip_prefix("Run ended on step 1: reviewer approved ")).unwrap_or_else(|| panic!("{:?}", lines));
     assert!(ended.split(' ').all(|word| word.parse::<u64>().is_ok()), "{}", ended);
+    assert_eq!(used(&project, "reviewer approved "), (0, 0));
   }
 }
 

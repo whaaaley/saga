@@ -29,9 +29,9 @@ pub(crate) fn command(run: &str, start: Start, env: &[(&str, &OsStr)], cwd: Opti
 }
 
 #[derive(Debug)]
-pub(crate) enum Waited {
-  Exited(std::process::ExitStatus),
-  TimedOut,
+pub(crate) struct Waited {
+  pub(crate) exit: Option<std::process::ExitStatus>,
+  pub(crate) used: crate::gates::process::Used,
 }
 
 pub(crate) fn past_deadline(started: u64, now: u64, limit: std::time::Duration) -> bool {
@@ -66,15 +66,6 @@ impl Watch {
   }
 }
 
-impl Waited {
-  pub(crate) fn exit(self) -> Option<std::process::ExitStatus> {
-    match self {
-      Waited::Exited(status) => Some(status),
-      Waited::TimedOut => None,
-    }
-  }
-}
-
 fn next_look(waited: std::time::Duration, slowest: std::time::Duration) -> std::time::Duration {
   (waited / 10).clamp(QUICKEST_LOOK.min(slowest), slowest)
 }
@@ -90,12 +81,13 @@ pub(crate) fn wait_for(child: &mut std::process::Child, readers: &[std::thread::
   loop {
     if process::exited_unreaped(child.id()) && readers.iter().all(std::thread::JoinHandle::is_finished) {
       process::stop_group(child.id());
-      return Ok(Waited::Exited(child.wait()?));
+      let (status, used) = process::reap(child.id())?;
+      return Ok(Waited { exit: Some(status), used });
     }
     if past_deadline(started, process::now_millis(), limit) {
       process::stop_group(child.id());
-      let _ = child.wait();
-      return Ok(Waited::TimedOut);
+      let used = process::reap(child.id()).map_or_else(|_| process::Used::default(), |(_, used)| used);
+      return Ok(Waited { exit: None, used });
     }
     std::thread::sleep(next_look(since.elapsed(), poll));
   }
@@ -165,17 +157,44 @@ mod tests {
   fn a_command_that_exits_reports_its_status() {
     let (waited, _) = waited("exit 3", 5_000);
 
-    assert!(matches!(waited, Waited::Exited(status) if status.code() == Some(3)), "{:?}", waited);
-    assert_eq!(waited.exit().and_then(|status| status.code()), Some(3));
+    assert_eq!(waited.exit.and_then(|status| status.code()), Some(3));
   }
 
   #[test]
   fn a_command_past_its_limit_is_stopped_and_reported_timed_out() {
     let (waited, took) = waited("sleep 5", 100);
 
-    assert!(matches!(waited, Waited::TimedOut), "{:?}", waited);
-    assert!(waited.exit().is_none());
+    assert!(waited.exit.is_none(), "{:?}", waited);
     assert!(took < std::time::Duration::from_secs(2), "{:?}", took);
+  }
+
+  const BUSY: &str = "perl -e '$held = q(x) x 80_000_000; 1 while times < 0.3'";
+
+  fn assert_worked(used: crate::gates::process::Used) {
+    assert!((300..5_000).contains(&used.cpu), "{:?}", used);
+    assert!((78_000..400_000).contains(&used.memory), "{:?}", used);
+  }
+
+  #[test]
+  fn a_command_tells_the_cpu_time_and_memory_of_the_processes_it_waited_for() {
+    let (passed, _) = waited(&format!("{BUSY}; true"), 20_000);
+    let (failed, _) = waited(&format!("{BUSY}; exit 3"), 20_000);
+
+    assert_worked(passed.used);
+    assert_worked(failed.used);
+  }
+
+  #[test]
+  fn a_process_that_is_not_a_child_cannot_be_reaped() {
+    assert!(crate::gates::process::reap(std::process::id()).is_err());
+  }
+
+  #[test]
+  fn a_command_past_its_limit_still_tells_what_it_used() {
+    let (waited, _) = waited(&format!("{BUSY}; sleep 30"), 3_000);
+
+    assert!(waited.exit.is_none(), "{:?}", waited);
+    assert_worked(waited.used);
   }
 
   #[test]
@@ -187,7 +206,7 @@ mod tests {
     let (waited, took) = waited(&run, 5_000);
     std::thread::sleep(std::time::Duration::from_millis(1_500));
 
-    assert!(matches!(waited, Waited::Exited(status) if status.success()), "{:?}", waited);
+    assert!(waited.exit.is_some_and(|status| status.success()), "{:?}", waited);
     assert!(took < std::time::Duration::from_millis(900), "{:?}", took);
     assert!(!marker.exists());
   }
@@ -268,7 +287,7 @@ mod tests {
     let waited = wait_for(&mut child, &readers, std::time::Duration::from_secs(5), std::time::Duration::from_millis(10)).unwrap();
     drain(readers, std::time::Duration::from_secs(1));
 
-    assert!(waited.exit().is_some_and(|status| status.success()));
+    assert!(waited.exit.is_some_and(|status| status.success()));
     assert_eq!(*gathered.lock().unwrap(), b"late\n");
   }
 
@@ -278,7 +297,7 @@ mod tests {
 
     let waited = wait_for(&mut child, &readers, std::time::Duration::from_millis(200), std::time::Duration::from_millis(10)).unwrap();
 
-    assert!(waited.exit().is_none());
+    assert!(waited.exit.is_none());
   }
 
   #[test]

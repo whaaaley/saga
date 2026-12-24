@@ -113,10 +113,11 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Printed) -> An
   }
   let waited = gates::spawn::wait(&mut child, CHECK_TIMEOUT, std::time::Duration::from_millis(20)).map_err(|error| format!("could not wait for `{}`: {}", run, error));
   let why = waited.as_ref().err().cloned();
-  let status = if let Ok(waited) = waited { waited.exit() } else { return Answer::Reject(why.unwrap_or_default()) };
+  let Ok(waited) = waited else { return Answer::Reject(why.unwrap_or_default()) };
+  log.used(waited.used);
   crate::gates::spawn::drain(readers, OUTPUT_GRACE);
   let printed = printed.and_then(|printed| printed.lock().map(|mut bytes| std::mem::take(&mut *bytes)).ok());
-  let Some(status) = status else { return Answer::Reject(String::from("check timed out")) };
+  let Some(status) = waited.exit else { return Answer::Reject(String::from("check timed out")) };
   let met = status.success();
   if !met {
     log.note(&format!("tool exit {}", status.code().map_or_else(|| String::from("signal"), |code| code.to_string())));

@@ -483,7 +483,7 @@ The other forms of `saga status` print something else in place of these blocks. 
 
 #### What the work costs
 
-`--costs` shows where time and tokens went. It reads the [history log](window.md#the-history-log) and changes nothing.
+`--costs` shows where time, tokens, CPU and memory went. It reads the [history log](window.md#the-history-log) and changes nothing.
 
 `saga status --saga <name> --costs` answers it for one started saga, in the order the work was done:
 
@@ -492,6 +492,7 @@ The other forms of `saga status` print something else in place of these blocks. 
 - Steps outside any labeled chapter sit with the chapter that passes next, or under `under way`.
 - A step's time runs from the pass before it to its own pass, so it holds the agent's own work too. The first step's begins with its first run, or with the restart the history names. `waited` is the time it stood waiting for the user, or paused, and is not part of that time.
 - `<n> calls of <size>` is how often the runs asked their model, and what one call carried on average: `new` and `cached` together, divided by the calls, over the runs that reported calls. For a reviewer that keeps its conversation, that is close to how large the conversation is.
+- `<time> CPU` is the processor time the checks used, and `<size> at most` the memory of the largest one. More CPU time than time means a check kept several cores busy, and much less means it waited. [What a check used](#what-a-check-used) says what is counted.
 - A part that is 0 is left out, but for the time.
 
 `saga status --costs` answers it across every project saga knows, running and [ended](#what-is-kept) sagas alike:
@@ -499,10 +500,20 @@ The other forms of `saga status` print something else in place of these blocks. 
 - Each line is one kind of run: the agent and the first sentence of the step's title. A step from a shared chapter reads the same in every project, so its runs add up on one line. Runs of a step that has not passed are left out.
 - `runs` counts them, and `first` is the share of steps that passed on that agent's first run. A low number means rework.
 - The most new tokens come first, then the longest time, then the title in alphabetical order.
+- `cpu` adds up the processor time of the runs, and `memory` is the largest any of them used. Both are 0 for a run that has none.
 - A project whose folder or history can't be read is skipped.
 
-Times read as `39s`, `9m` or `1h 4m`, and counts as in [Token counts](gates.md#token-counts).
+Times read as `39s`, `9m` or `1h 4m`, memory as `48 MB` or `2.1 GB`, and counts as in [Token counts](gates.md#token-counts).
 The command exits 0, `--saga` with no such saga started exits 2, and any other flag beside `--costs` exits 2 with the usage.
+
+##### What a check used
+
+saga records the CPU time and the memory of each command a gate runs as its check, whether it passes, fails or times out. A builder's run holds what the check after it used. A reviewer's run and a check that only looks at a file have 0 for both, and so does the builder's own work.
+
+The numbers come from the system as the command ends, so measuring slows nothing down:
+
+- The CPU time covers the command and every process it started and waited for. One it left behind, or that was still at work when the check timed out, is not in it.
+- The memory is the most that any single one of those processes held, not all of them together.
 
 #### `--list`
 

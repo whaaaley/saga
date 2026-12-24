@@ -40,6 +40,28 @@ pub(crate) fn exited_unreaped(pid: u32) -> bool {
   }
 }
 
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct Used {
+  pub(crate) cpu: u64,
+  pub(crate) memory: u64,
+}
+
+pub(crate) fn reap(pid: u32) -> std::io::Result<(std::process::ExitStatus, Used)> {
+  use std::os::unix::process::ExitStatusExt;
+  let id = i32::try_from(pid).map_err(std::io::Error::other)?;
+  let mut status = 0;
+  let mut used: libc::rusage = unsafe { std::mem::zeroed() };
+  if unsafe { libc::wait4(id, &mut status, 0, &mut used) } != id {
+    return Err(std::io::Error::last_os_error());
+  }
+  let millis = |time: libc::timeval| (time.tv_sec * 1000 + time.tv_usec / 1000) as u64;
+  let used = Used {
+    cpu: millis(used.ru_utime) + millis(used.ru_stime),
+    memory: used.ru_maxrss as u64,
+  };
+  Ok((std::process::ExitStatus::from_raw(status), used))
+}
+
 pub(crate) fn stop_group(pid: u32) {
   let Ok(group) = i32::try_from(pid) else { return };
   unsafe {

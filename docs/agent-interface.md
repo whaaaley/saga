@@ -462,9 +462,9 @@ chapter 29: Correct token counts: 1h 4m, waited 41m, 25k new, 1.8M cached, 3k ou
     reviewer rejected: 39s, 21k new, 1.4M cached, 2k output, 8 calls of 172k
     reviewer approved: 21s, 4k new, 410k cached, 1k output, 2 calls of 207k
   step 88: Show the user the design: 55m, waited 41m
-under way: 12s
-  step 89: 12s
-    check check failed: 12s
+under way: 12s, 1m CPU, 2.1 GB at most
+  step 89: 12s, 1m CPU, 2.1 GB at most
+    check check failed: 12s, 1m CPU, 2.1 GB at most
 ```
 
 #### `saga status --costs`
@@ -472,9 +472,9 @@ under way: 12s
 What costs the most across every project, one line for each kind of run. Exit 0. It prints `no costs recorded yet` when there is nothing to list.
 
 ```text
- new  cached  output  calls  per call    time  runs  first  what
-812k   31.2M     90k    180      177k  2h 14m    41    63%  reviewer: Review the fix
-   0       0       0      0         0  5h 12m   211    48%  check: Make every test pass
+ new  cached  output  calls  per call    time      cpu  memory  runs  first  what
+812k   31.2M     90k    180      177k  2h 14m        0       0    41    63%  reviewer: Review the fix
+   0       0       0      0         0  5h 12m  21h 40m  2.1 GB   211    48%  check: Make every test pass
 ```
 
 #### `saga status --features`
@@ -522,7 +522,7 @@ run: started 1797540890884 reviewer
 The saga's history events after sequence `<seq>` of run `<run>`, one per line as `<seq> <epoch ms> <event>`, for the window's log, toasts and pulses. Exit 0. A cursor of any other form exits 2 with `<cursor> is not a <run>:<seq> cursor`, and a cursor of an earlier run with `<name> was restarted since run <run>; it acts on no other run`.
 
 ```text
-1 1797540942289 Run ended on step 1: check check passed 51416 3319 0 0 0 0
+1 1797540942289 Run ended on step 1: check check passed 51416 3319 0 0 0 0 203180 2050781
 2 1797540942291 Step 1 passed: Write the contract for saga search
 3 1797540942291 Chapter 1 passed: Search
 ```

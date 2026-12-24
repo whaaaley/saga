@@ -58,7 +58,7 @@ fn run(issues: &str) -> anyhow::Result<String> {
   .collect();
   let waited = spawn::wait_for(&mut child, &readers, ISSUES_TIMEOUT, Duration::from_millis(20)).with_context(|| "saga.hooks.issues could not be waited on")?;
   let whole = spawn::drain(readers, OUTPUT_GRACE);
-  let Some(status) = waited.exit().filter(|_| whole) else { return Err(anyhow::Error::msg(TIMED_OUT)) };
+  let Some(status) = waited.exit.filter(|_| whole) else { return Err(anyhow::Error::msg(TIMED_OUT)) };
   let (out, err) = (take(&out), take(&err));
   let err = String::from_utf8_lossy(&err);
   let out = String::from_utf8(out).map_err(|_| String::from("saga.hooks.issues printed text that is not UTF-8")).map_err(anyhow::Error::msg)?;

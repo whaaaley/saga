@@ -138,7 +138,7 @@ fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) 
     std::thread::spawn(move || input.write_all(&[RELEASE, brief.as_bytes()].concat()));
   }
   let waited = crate::gates::spawn::wait(&mut child, BUILD_TIMEOUT, Duration::from_millis(100));
-  let built = if waited.is_ok_and(|waited| waited.exit().is_none()) { Built::TimedOut } else { Built::Exited };
+  let built = if waited.is_ok_and(|waited| waited.exit.is_none()) { Built::TimedOut } else { Built::Exited };
   crate::gates::spawn::drain(readers, OUTPUT_GRACE);
   Ok(built)
 }
