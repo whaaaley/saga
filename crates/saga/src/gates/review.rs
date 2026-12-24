@@ -119,13 +119,14 @@ fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launch
   let watch = crate::gates::spawn::Watch::new(started, REVIEW_TIMEOUT, OUTPUT_GRACE);
   let mut output_ended = false;
   let mut asked_for_an_answer = false;
+  let mut failed = false;
   let mut first: Option<Vote> = None;
   release(&mut child, brief);
   let vote = loop {
     let exited = watch.newly_exited(exited_at, &child);
     let late = !exited && exited_at.is_none() && watch.stop_if_timed_out(&child);
     if exited || late {
-      reap(&store::lock()?, job.name, &mut child);
+      failed = reap(&store::lock()?, job.name, &mut child).is_ok_and(|status| !status.success());
       exited_at = Some(gates::process::now_millis());
     }
     still_running(job)?;
@@ -141,6 +142,10 @@ fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launch
         (None, _) if !late && !asked_for_an_answer => {
           asked_for_an_answer = true;
           (NO_VERDICT, Message::FollowUp)
+        }
+        (None, None) if !late && failed => {
+          let errors = fs::read(output_path(job.name)?.with_extension("err")).unwrap_or_default();
+          break findings::broken(&printed(&gathered), &String::from_utf8_lossy(&errors));
         }
         (None, _) => break findings::given_up(first.take(), late),
       };
@@ -266,7 +271,7 @@ fn heard_opinion(job: &Reviewing, id: &str, launched: Launched, unsure: &[Raised
     late = exited_at.is_none() && watch.stop_if_timed_out(&child);
     lost = still_running(job);
   }
-  reap(&store::lock()?, job.name, &mut child);
+  let _ = reap(&store::lock()?, job.name, &mut child);
   lost?;
   while exited_at.is_some() && !watch.drained(exited_at, output_ended) {
     output_ended = at_end.recv_timeout(std::time::Duration::from_millis(50)).is_ok();
@@ -646,10 +651,11 @@ fn account(attempt: &Attempt, late: bool, found: &Found) -> Option<(Answer, Judg
   })
 }
 
-fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
+fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) -> std::io::Result<std::process::ExitStatus> {
   gates::process::stop_group(child.id());
-  let _ = child.wait();
+  let exited = child.wait();
   runners::forget_runner(guard, name, child.id());
+  exited
 }
 
 pub(crate) fn session_folder(name: &str) -> Option<PathBuf> {

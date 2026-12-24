@@ -7895,6 +7895,53 @@ mod gates {
     }
 
     #[test]
+    fn a_verdict_counts_though_its_reviewer_then_exits_with_a_failure() {
+      let project = started("reviewed", REVIEWED);
+      let approves = "id=$(sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; echo 'connection lost' >&2; exit 1";
+      let reviewer = reviewer_script(&project, approves);
+      configure(&project, &serde_json::json!({ "saga": { "hooks": { "read": reviewer } } }).to_string());
+
+      let run = project.advance(&[]);
+
+      assert!(run.text.starts_with("passed step 1\n"), "{}", run.text);
+      assert!(!run.text.contains("the reviewer failed"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_reviewer_that_breaks_leaves_the_step_stuck_on_what_its_last_run_said() {
+      let project = started("reviewed", REVIEWED);
+      let reviewer = reviewer_script(&project, "cat > /dev/null; echo run >> runs.txt; echo \"no such model, run $(($(wc -l < runs.txt)))\"; echo debug >&2; exit 1");
+      configure(&project, &serde_json::json!({ "saga": { "hooks": { "read": reviewer } } }).to_string());
+
+      let run = project.advance(&[]);
+
+      assert!(run.text.contains("stop: stuck: the reviewer failed: no such model, run 2\n"), "{}", run.text);
+      assert!(project.read(".saga/history/reviewed.log").contains(" is stuck: the reviewer failed: no such model, run 2\n"));
+    }
+
+    #[test]
+    fn a_reviewer_that_breaks_with_only_an_error_leaves_the_step_stuck_on_it() {
+      let project = started("reviewed", REVIEWED);
+      let reviewer = reviewer_script(&project, "cat > /dev/null; echo '{\"tokens\":{\"new\":0,\"cached\":0}}'; echo 'error: unknown agent' >&2; exit 1");
+      configure(&project, &serde_json::json!({ "saga": { "hooks": { "read": reviewer } } }).to_string());
+
+      let run = project.advance(&[]);
+
+      assert!(run.text.contains("stop: stuck: the reviewer failed: error: unknown agent\n"), "{}", run.text);
+    }
+
+    #[test]
+    fn a_reviewer_that_breaks_in_silence_says_it_printed_nothing() {
+      let project = started("reviewed", REVIEWED);
+      let reviewer = reviewer_script(&project, "cat > /dev/null; exit 1");
+      configure(&project, &serde_json::json!({ "saga": { "hooks": { "read": reviewer } } }).to_string());
+
+      let run = project.advance(&[]);
+
+      assert!(run.text.contains("stop: stuck: the reviewer failed: it printed nothing\n"), "{}", run.text);
+    }
+
+    #[test]
     fn a_reviewer_printing_no_answer_leaves_the_step_stuck() {
       let project = started("reviewed", REVIEWED);
       let reviewer = reviewer_script(&project, "cat > /dev/null; echo thinking");

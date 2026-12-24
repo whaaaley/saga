@@ -196,6 +196,7 @@ Anything else is no answer: text, a JSON line that does not parse, one naming an
 
 - It runs the same `hooks.read` command again, and standard input says the reply could not be read, then holds the whole brief again with the same id. So a reviewer that remembers nothing can answer as well as one that resumes its session. saga reads that reply's last line the same way.
 - Only when the follow-up also gives no answer, or `REVIEW_TIMEOUT`, in `crates/saga/src/gates/check.rs`, passes first, does saga present `escalate` with `the reviewer gave no answer`.
+- When that last run also exited with a failure, the reviewer itself broke, and the reason says so: `the reviewer failed: <line>`. `<line>` is the last thing it printed, such as `There's an issue with the selected model`, or the last line of its standard error when it printed nothing else, or `it printed nothing`. Blank lines and lines that open with `{` are passed over. The window's log shows the same reason.
 
 ### Reviewers that work
 

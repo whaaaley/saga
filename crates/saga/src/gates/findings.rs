@@ -66,6 +66,17 @@ pub(crate) fn silent() -> Vote {
   Vote::Escalate { reason: String::from(NO_ANSWER) }
 }
 
+fn last_said(text: &str) -> Option<&str> {
+  text.lines().map(str::trim).rfind(|line| !line.is_empty() && !line.starts_with('{'))
+}
+
+pub(crate) fn broken(printed: &str, errors: &str) -> Vote {
+  let said = last_said(printed).or_else(|| last_said(errors)).unwrap_or("it printed nothing");
+  Vote::Escalate {
+    reason: format!("the reviewer failed: {}", said),
+  }
+}
+
 pub(crate) fn given_up(first: Option<Vote>, late: bool) -> Vote {
   match (first, late) {
     (Some(first), _) => first,
