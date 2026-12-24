@@ -504,12 +504,12 @@ run: started 1797540890884 reviewer
 
 #### `saga status --saga <name> --events-after <run>:<seq>`
 
-The saga's history events after sequence `<seq>` of run `<run>`, one per line as `<seq> <event>`, for the window's toasts and pulses. Exit 0. A cursor of any other form exits 2 with `<cursor> is not a <run>:<seq> cursor`, and a cursor of an earlier run with `<name> was restarted since run <run>; it acts on no other run`.
+The saga's history events after sequence `<seq>` of run `<run>`, one per line as `<seq> <epoch ms> <event>`, for the window's log, toasts and pulses. Exit 0. A cursor of any other form exits 2 with `<cursor> is not a <run>:<seq> cursor`, and a cursor of an earlier run with `<name> was restarted since run <run>; it acts on no other run`.
 
 ```text
-1 Run ended on step 1: check check passed 51416 3319 0 0 0 0
-2 Step 1 passed: Write the contract for saga search
-3 Chapter 1 passed: Search
+1 1797540942289 Run ended on step 1: check check passed 51416 3319 0 0 0 0
+2 1797540942291 Step 1 passed: Write the contract for saga search
+3 1797540942291 Chapter 1 passed: Search
 ```
 
 ### `saga end --reason <text> [--run <id>] <name>`

@@ -28,7 +28,12 @@ On Wayland, the window opens once the desktop has said which keyboard layout is 
 
 ### What you see
 
-- **Tabs** along the top, one for each started saga.
+Along the top are `Log` and a **tab** for each started saga.
+
+The window opens on **the log**: what happened in every saga it reads, newest first. Click a line to go to that step, or a tab to see its saga. `Log` brings the log back.
+
+A saga's tab shows:
+
 - **A header** with the saga's name, how many steps have passed, and a progress bar with one segment for each chapter.
 - **The step list**, each step under its chapter with an icon for how it stands and the gate it waits behind.
 - **A band** under the list, with the active step's check and what comes next.
@@ -40,7 +45,7 @@ Click an earlier step to read what its checks and reviews printed. Click the act
 
 ### Answer a question
 
-When a saga needs you, a dialog opens with the question and two buttons, such as Accept and Reject.
+When a saga needs you, the log shows an amber line for it and its tab pulses. Click either one, and a dialog opens with the question and two buttons, such as Accept and Reject. If its tab already shows, the dialog opens by itself.
 
 1. Look at the work. Pictures the step made are shown in the dialog, and a click opens one larger.
 2. Press Accept to go on, or Reject to hand the step back to the agent.
@@ -183,7 +188,7 @@ These flags of `saga status` print what the window draws from.
 
 `saga status --saga <name> --events-after <run>:<seq>` prints each event of run `<run>` numbered above `<seq>`:
 
-- It prints one per line as `<seq> <event>`, in order, and exits as `saga status` does. `<run>:0` prints the whole run's events.
+- It prints one per line as `<seq> <epoch milliseconds> <event>`, in order, and exits as `saga status` does. `<run>:0` prints the whole run's events.
 - A `<run>` that is not the saga's current run prints no event and exits 2 with `<name> was restarted since run <run>; it acts on no other run`.
 
 ### The history log
@@ -221,22 +226,68 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 
 - The window's first read since it opened counts reads, not projects. Each project's `saga status --list` is one read, and so is the first `saga status --steps` of each saga it lists, started as that list lands, so the total grows as lists land.
 - A read that fails, exits 2 or times out counts as done, so no refusal leaves the count short. Its refusal shows as at any other time.
-- While no tab is drawn and any of these reads still runs, the window's body shows a centered bar. It is 240 pixels wide and 4 high on the palette's `LINE` track, filled in `BLUE` to the share of reads done, with `reading <k> of <n>` in the muted color under it. `<k>` is the reads done and `<n>` those started so far. `.saga/design/loading-progress.png` draws it on its left.
-- The first tab of any kind replaces the bar as soon as its project's reads land: a usable saga, or a problem tab showing a refusal or a missing saga.
-- `no saga is started` shows only once every read is done and no project lists a saga.
+- While any of these reads still runs and there is nothing to draw, on the log no line and on a tab no tab, the window's body shows a centered bar. It is 240 pixels wide and 4 high on the palette's `LINE` track, filled in `BLUE` to the share of reads done, with `reading <k> of <n>` in the muted color under it. `<k>` is the reads done and `<n>` those started so far. `.saga/design/loading-progress.png` draws it on its left.
+- The first line replaces the bar on the log. On a tab, the first tab of any kind does, as soon as its project's reads land: a usable saga, or a problem tab showing a refusal or a missing saga.
+- Once every read is done and the log still has no line, it says why, as [When something is missing](#when-something-is-missing) states, or `nothing has happened yet` when nothing went wrong.
 - Once a tab is drawn and any of these reads still runs, the tab bar's right end shows a small spinner and `reading <m> more`, `<m>` the reads left, as the same file draws in its middle. It goes once the last read ends.
 - A later read of a changed project shows neither the bar nor the spinner.
 
+### The log
+
+The window opens on the log, one list of what happened in every saga it reads, as `.saga/design/log-view.png` draws. Every sound has its line there.
+
+Getting there and back:
+
+- `Log` comes first in the tab bar, with a thin line between it and the tabs. It is lit while the log shows. An open issues sidebar pushes the whole bar to the right, as it does the tabs.
+- A click on `Log` shows the log. A click on it while the log shows goes back to the tab shown last, or to the first tab when none was. With no tab it stays on the log.
+- A click on a tab, a key that shows a tab and the switcher each leave the log for that tab. Ctrl+H and Ctrl+L go to the left and right of the tab shown last.
+- While the log shows, no tab is lit and none counts as shown. The header, step list, band, status bar, both sidebars and the two sidebar toggles are hidden.
+- The keys that act on the shown tab do nothing on the log. Those that scroll the list scroll the log.
+- The requests strip stays at the log's foot, since it holds requests from every project.
+- A window opened with `--tab` or `--preview` opens on that tab. One that restarts onto a new build opens on the log.
+
+What gets a line:
+
+| Event | Its text | Its mark |
+| --- | --- | --- |
+| `Step <n> passed` | the step's title | green check |
+| `Chapter <k> passed`, `Milestone <k> passed` | the label, in bold | green disc with a check |
+| `Saga complete` | `Saga complete`, in bold | green disc with a check |
+| `Review rejected on step <n>` | `Review found something: ` and the first finding, without its number | red arrow back |
+| `Findings answered on step <n>` | `Fixed what the review found` | blue arrow forward |
+| `Step <n> waits for the user` | `Waits for you: ` and the step's title, in amber | amber clock |
+| `Step <n> is stuck` | `Stuck: ` and why, in amber | amber clock |
+
+- No other event has a line. A stuck step is the one line with no sound.
+- Every saga the window reads is in the log, closed tabs and projects with their sound off included. A saga's events from before the window opened are listed too.
+- A saga that is ended or started again keeps the lines the window has read until the window closes.
+- The newest line is on top. Lines of the same moment in one saga keep their order, the later one on top.
+
+How a line reads:
+
+- It holds the time as `10:34:25`, the mark, the saga's name up to its first `: `, and the text.
+- The text ends at its first sentence. What is still too long for the window fades out.
+- Each hour's lines stand under a heading, `10:00`, with `<n> chapters, <m> steps` at its right for what passed in that hour. On an earlier day the heading reads `Dec 23, 10:00`.
+- The top reads `Log`, and at its right `today: <n> chapters, <m> steps done`. Milestones are not counted. One is written `1 chapter` or `1 step`.
+- New lines come in on top. A log scrolled down keeps the lines it shows where they are.
+
+A click on a line:
+
+- It shows that saga's tab, opening it again when it was closed, with the line's step in view. A chapter's or milestone's line goes to its last step, and `Saga complete` to the saga's last step.
+- A hovered line lights its surface to show it takes the click. A line of a saga that is no longer started does neither.
+
+In a window under 720 pixels wide each entry takes two lines, with the time, mark and saga's name on the first and the text at full width on the second. The side margins shrink too.
+
 ### Tabs
 
-- The tab bar shows whenever a saga is started, with one tab too. There is a tab for each started saga, holding its state icon, the saga's `name`, and its project's folder name once more than one project is watched. The saga file's name stands in until the saga has been read, or when it cannot be read or its `name` is empty. A preview's tab keeps `preview: ` and the file's name. `--saga` and the saved tab order go by the file's name.
+- The tab bar always shows, with [`Log`](#the-log) and a tab for each started saga. There is a tab for each started saga, holding its state icon, the saga's `name`, and its project's folder name once more than one project is watched. The saga file's name stands in until the saga has been read, or when it cannot be read or its `name` is empty. A preview's tab keeps `preview: ` and the file's name. `--saga` and the saved tab order go by the file's name.
 - The shown tab is filled `#1C1F23` with its name in the text color. Every other tab's name is muted, and a hovered tab is filled `#16191C`. All names have one weight, so no tab changes width.
 - A saga started while the window is open gains a tab on the next poll. Clicking a tab shows that saga.
 - The X a hovered tab shows closes it for that window. The last tab never closes.
 - No tab grows wider than 240px, so a long name fades out and leaves the others their room.
 - Once the tabs are wider than the window, every tab shrinks to share the bar's width. Its name and folder name fade out at the tab's edge, while its icon and X keep their size.
 - Once every tab is down to its icon and X, the tab bar scrolls sideways, so tabs never overlap and are never clipped.
-- The tab bar starts with the issues toggle and ends with the sidebar toggle. It keeps 8px on every side of its 32px buttons.
+- On a tab, the issues toggle stands between `Log` and the tabs, and the sidebar toggle ends the bar. The bar keeps 8px on every side of its 32px buttons.
 
 A tab's background tells you about a saga you are not looking at:
 
@@ -249,7 +300,7 @@ A tab's background tells you about a saga you are not looking at:
 - The two pulses keep time with the progress bar's pulse.
 - The shown tab never turns blue. A tab that also pulses shows the blue until it fades, then pulses again.
 - A bell shows on a run a poll reads as complete after the window remembered it as not complete. A tab shown when that poll lands never gains one.
-- A tab becomes shown by a click, a keyboard shortcut, the switcher, or the window choosing it, as when the shown tab closes.
+- A tab becomes shown by a click, a keyboard shortcut, the switcher, a click on a line of the log, or the window choosing it, as when the shown tab closes. None is shown while the log is.
 
 ### Header and progress bar
 
@@ -497,7 +548,7 @@ Where the colors come from:
 The issues sidebar at the window's left shows the shown project's backlog, as `.saga/design/issues-sidebar.png` draws the whole window.
 
 - It is open on every tab while its toggle is on. For a project whose saga config sets no `saga.hooks.issues` it lists no issue, so switching tabs never moves the list.
-- Its toggle is a Phosphor left-sidebar icon at the tab bar's left, filled while the sidebar is open and outlined and muted while closed. A click on it or Ctrl+B hides or shows the sidebar for every tab. It starts shown each time the window opens.
+- Its toggle is a Phosphor left-sidebar icon in the tab bar, before the tabs, filled while the sidebar is open and outlined and muted while closed. A click on it or Ctrl+B hides or shows the sidebar for every tab. It starts shown each time the window opens.
 - It runs the window's whole height on the panel color with a 1px right border in the border color. Its top bar, as tall as the tab bar, reads `ISSUES` in small capitals and `<n> open` at its right, `<n>` counting the issues not closed.
 - It reads `saga issues` in the shown tab's project when the window reads that project, at most once per `ISSUES_INTERVAL`, in `crates/saga_window/src/tabs.rs`, so a tracker queried over the network runs no more often than that. The read runs beside every other read, so a slow tracker never holds up a press or a change to a saga.
 - A read inside the interval keeps the backlog last read. The interval passing reads nothing by itself; the next read of the project reads the backlog again.
@@ -595,6 +646,8 @@ When it opens:
 - The window opens the dialog by itself once for each question, known by its id, or a strip request's by its project, tool and id.
 - It remembers each one a dialog opened for or a press answered until the run or project it belongs to leaves the window. Neither a read begun before the press nor an older question returning unanswered opens it again.
 - It opens for a step waiting on the user, on the tab that shows it.
+- While the log shows, no dialog opens by itself, since the amber line says which saga waits. Going from the log to a saga's tab opens the dialog for what that saga asks, once for each question, one that waited since before the window opened included.
+- A question of another saga or tool that came up while the log showed opens no dialog on that tab. A saga's opens once you go to its own tab, and a tool's waits in the requests strip.
 - A new row in the requests strip opens the same dialog for that row. One that arrives while another dialog is open waits until that one closes.
 - Requests already waiting when the window opens open no dialog.
 - A press of the user's that fails shows its failed toast and leaves the question its buttons, with no second dialog.
@@ -649,7 +702,7 @@ The shortcuts dialog, opened by Ctrl+?, lists the shortcuts over the dimmed wind
 The switcher, opened by Ctrl+P:
 
 - It lists every saga in progress in the projects the window watches, closed tabs' sagas included, one row each with its state icon, its name and its project's folder name, sorted by project folder and then name. With none it reads `no saga in progress`.
-- The shown tab's saga is selected when it is listed, and the first row otherwise. Up and Down move the selection one row, staying put at either end.
+- The shown tab's saga is selected when it is listed, and the first row otherwise, as on the log. Up and Down move the selection one row, staying put at either end.
 - Enter shows the selected saga's tab, opening it again when it was closed and saving that, then closes the switcher. Esc or Ctrl+P closes it unchanged. While it is open no other shortcut acts.
 
 ### Keys and focus
@@ -686,8 +739,9 @@ A `RAW` toggle at the status bar's right swaps the step list and band for the pl
 
 ### When something is missing
 
-- The window shows a command's stderr whenever that command exits 2, `no saga is started` under the muted magnifying glass when `saga status --list` prints nothing, and `saga not found` when neither the `saga` beside its own executable nor one on the PATH runs.
+- The window shows a command's stderr whenever that command exits 2, and `saga not found` when neither the `saga` beside its own executable nor one on the PATH runs.
 - Each is centered in place of the header, list and band. The tab bar and status bar stay.
+- On the log, a project that can't be read keeps the lines the log has, and its tab shows its icon for a problem. With no line at all, the log shows the refusal or `saga not found` itself, centered the same way. What keeps the window from running `saga` at all, as on Windows with no WSL, shows in place of the log.
 - A stderr of more than one line shows its first line centered as the message. The lines after it are one block beneath, left-aligned as the command printed them in the bundled JetBrains Mono, so a parse error's pointer stays under the column it marks.
 
 ### What it remembers
@@ -701,7 +755,7 @@ A `RAW` toggle at the status bar's right swaps the step list and band for the pl
 
 For each saga run, known by its project, saga name and run id, the window also remembers the last state a poll read whole and the number of the last event it heard, read with `saga status --events-after`:
 
-- A poll whose `saga status --list`, `saga status` or events read fails, exits 2 or prints a line that is not `<seq> <event>` leaves that memory as it was, so the next good poll hears what was missed. A run first seen in such a poll stays unseen rather than taking that read as its starting point.
+- A poll whose `saga status --list`, `saga status` or events read fails, exits 2 or prints a line that is not `<seq> <epoch milliseconds> <event>` leaves that memory as it was, so the next good poll hears what was missed. A run first seen in such a poll stays unseen rather than taking that read as its starting point.
 - A run first seen only sets the memory to its latest event and plays no sound. That is so when the window opens, a project is sent to it, or a saga is started again under a new run id.
 - A run gone from `saga status --list`, ended or restarted, is forgotten with any bell it had.
 
@@ -733,7 +787,7 @@ The window plays four sounds, shown tab or not, each from the events a poll hear
 
 ### Updating while it runs
 
-- Whenever its executable's folder changes, the window checks by inode whether the file at its own executable's path is still the one it started from. Once a different regular file stands there, as `cargo install` renames a new build over it, the window saves its tab order and closed tabs and replaces itself with that file, opened on the same projects and with `--all` when it had it, so a running window never shows an old version.
+- Whenever its executable's folder changes, the window checks by inode whether the file at its own executable's path is still the one it started from. Once a different regular file stands there, as `cargo install` renames a new build over it, the window saves its tab order and closed tabs and replaces itself with that file, opened on the log with the same projects and with `--all` when it had it, so a running window never shows an old version.
 - The new window is given every project the old one watched, those it was started with and those sent to it since. It finds the registry's projects again as the old one did.
 - While any button's command runs, the window waits to restart until every such command has exited and the poll after it has finished, so no command's result is lost.
 - A path with no file at that moment, as mid-install, or an executable whose file could not be read at start, never restarts the window.
@@ -747,6 +801,7 @@ A toast is a small card that shows at the list's right edge for a moment.
 - A failed press shows a red toast titled `<label> failed` with `<project>: <error>`, naming no tool. An error that opens with `<tool>: ` loses that opening, so no toast opens with `saga, ` or any other tool's name.
 - The window decides on `Step waiting for you`, `Chapter done` and `Saga complete` by comparing what it reads with its own last successful poll of that saga. The first poll of a saga, after the window opens or a new run starts, only notes what it finds and raises nothing. A poll that fails changes nothing: the next is compared with the last successful one.
 - Several chapters done between two polls raise one `Chapter done` toast naming the last. A saga that completes in that poll raises `Saga complete` alone.
+- While the log shows, none of these three raises a toast, since the log's new line says it.
 - A click on a `Step waiting for you` toast shows the tab of the saga it names, opening it again when it was closed, and glides the list to that saga's stopped step, as Ctrl+G does, so the step's Accept and Reject are in view. The toast closes on that click.
 - A hovered `Step waiting for you` toast lights its surface to show it takes the click. The other toasts take no click but their close button.
 - Every toast fades on its own `TOAST_FADE`, in `crates/saga_window/src/toasts.rs`, after it shows, the window waking for it even while nothing else changes. Its close button takes it down sooner.

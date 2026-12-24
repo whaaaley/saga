@@ -202,20 +202,6 @@ fn tokens(line: &str) -> Option<(u64, u64)> {
   serde_json::from_str::<TokenLine>(line).ok().map(|line| (line.tokens.new, line.tokens.cached))
 }
 
-pub fn clock(at: u64) -> String {
-  let seconds = (at / 1000) as libc::time_t;
-  let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-  #[cfg(unix)]
-  unsafe {
-    libc::localtime_r(&seconds, &mut tm)
-  };
-  #[cfg(windows)]
-  unsafe {
-    libc::localtime_s(&mut tm, &seconds)
-  };
-  format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
-}
-
 pub fn parse(output: &str) -> Option<AgentRun> {
   let mut lines = output.lines();
   let head = lines.next()?;

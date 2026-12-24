@@ -256,14 +256,6 @@ fn two_rounds() -> Vec<String> {
 }
 
 #[test]
-fn a_rounds_start_shows_as_hours_and_minutes() {
-  let shown = agent_output::clock(1_796_745_418_008);
-
-  let digits = shown.split(':').map(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_digit()));
-  assert_eq!(digits.collect::<Vec<_>>(), vec![true, true], "{}", shown);
-}
-
-#[test]
 fn a_log_splits_into_one_numbered_round_per_run_started_line() {
   let rounds = agent_output::rounds(&two_rounds());
 

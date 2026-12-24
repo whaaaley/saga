@@ -1,9 +1,11 @@
+use crate::log;
+use crate::log::{Kind, Said};
 use crate::parse;
 use crate::parse::{Label, Run, Status, View};
 use crate::sign_off::SignOffs;
 use crate::sound::Ding;
 use crate::tabs;
-use crate::tabs::{Lifecycle, Listed, SagaTab};
+use crate::tabs::{Lifecycle, Listed, Row, SagaTab};
 use crate::toasts;
 use crate::toasts::{Toast, ToastKind};
 use std::collections::{HashMap, HashSet};
@@ -99,15 +101,30 @@ pub(crate) fn noticed(notices: &Notices, polls: &[ProjectPoll], shown: Option<&S
   found
 }
 
-pub(crate) type EventsRead = (RunKey, Option<Vec<(u64, String)>>);
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Heard {
+  pub(crate) seq: u64,
+  pub(crate) at: u64,
+  pub(crate) text: String,
+}
+
+pub(crate) type EventsRead = (RunKey, Option<Vec<Heard>>);
 
 pub(crate) type HeardPoll = (PathBuf, Option<Vec<EventsRead>>);
 
-pub(crate) fn parsed_events(text: &str) -> Option<Vec<(u64, String)>> {
-  text.lines().map(|line| line.split_once(' ').and_then(|(seq, event)| Some((seq.parse().ok()?, String::from(event))))).collect()
+pub(crate) fn parsed_events(text: &str) -> Option<Vec<Heard>> {
+  let parsed = |line: &str| {
+    let mut fields = line.splitn(3, ' ');
+    Some(Heard {
+      seq: fields.next()?.parse().ok()?,
+      at: fields.next()?.parse().ok()?,
+      text: String::from(fields.next()?),
+    })
+  };
+  text.lines().map(parsed).collect()
 }
 
-pub(crate) fn events_read(read: Run) -> Option<Vec<(u64, String)>> {
+pub(crate) fn events_read(read: Run) -> Option<Vec<Heard>> {
   match read {
     Run::Exited { code: 0 | 1 | 3, stdout, .. } => parsed_events(&stdout),
     _ => None,
@@ -115,27 +132,18 @@ pub(crate) fn events_read(read: Run) -> Option<Vec<(u64, String)>> {
 }
 
 pub(crate) fn passed_step(event: &str) -> Option<usize> {
-  let (number, rest) = event.strip_prefix("Step ")?.split_once(' ')?;
-  rest.starts_with("passed: ").then(|| number.parse().ok()).flatten()
+  match log::said(event)? {
+    Said {
+      kind: Kind::Step,
+      about: Some(Row::Step(number)),
+      ..
+    } => Some(number),
+    _ => None,
+  }
 }
 
 pub(crate) fn event_ding(event: &str) -> Option<Ding> {
-  if event == "Saga complete" {
-    return Some(Ding::Saga);
-  }
-  let step = event.strip_prefix("Step ").and_then(|rest| rest.split_once(' ')).map(|(_, rest)| rest);
-  if step.is_some_and(|rest| rest.starts_with("waits for the user: ")) {
-    return Some(Ding::Waiting);
-  }
-  let finished = event.starts_with("Chapter ") || event.starts_with("Milestone ");
-  if finished && event.contains(" passed: ") {
-    return Some(Ding::Chapter);
-  }
-  let stepped = step.is_some_and(|rest| rest.starts_with("passed: "));
-  if stepped || event.starts_with("Review rejected on step ") || event.starts_with("Findings answered on step ") {
-    return Some(Ding::Step);
-  }
-  None
+  log::said(event)?.kind.ding()
 }
 
 pub(crate) fn listened(notices: &Notices, polls: &[HeardPoll], muted: &HashSet<PathBuf>) -> (Notices, Option<Ding>) {
@@ -160,9 +168,9 @@ fn listened_project(notices: &Notices, reads: &[EventsRead]) -> (Notices, Option
   let mut ding = None;
   for (key, read) in reads {
     let Some(events) = read else { continue };
-    let last = events.iter().map(|(seq, _)| *seq).max().unwrap_or_default();
+    let last = events.iter().map(|event| event.seq).max().unwrap_or_default();
     if let Some(cursor) = found.cursors.get(key) {
-      let fresh: Vec<&str> = events.iter().filter(|(seq, _)| seq > cursor).map(|(_, event)| event.as_str()).collect();
+      let fresh: Vec<&str> = events.iter().filter(|event| event.seq > *cursor).map(|event| event.text.as_str()).collect();
       let passed: Vec<usize> = fresh.iter().filter_map(|event| passed_step(event)).collect();
       if !passed.is_empty() {
         found.dinged.push(key.tab.clone());
@@ -306,7 +314,7 @@ mod tests {
     before.seen.insert(key(), seen(Lifecycle::Running, 0, 1, ""));
     before.cursors.insert(key(), 1);
     let polls = vec![(PathBuf::from("/work/a"), Some(vec![(key(), Some(seen(Lifecycle::Complete, 0, 1, "")))]))];
-    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), Some(vec![(2, String::from("Saga complete"))]))]))];
+    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), events_read(printed(&[(2, "Saga complete")])))]))];
     let muted = HashSet::new();
     let event = Event::Poll {
       polls: &polls,
@@ -324,7 +332,7 @@ mod tests {
   fn heard_step_pass(shown: Option<&SagaTab>) -> Noticed {
     let mut before = Notices::default();
     before.cursors.insert(key(), 1);
-    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), Some(vec![(2, String::from("Step 4 passed: Write it"))]))]))];
+    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), events_read(printed(&[(2, "Step 4 passed: Write it")])))]))];
     let muted = HashSet::new();
     let event = Event::Poll {
       polls: &[],
@@ -341,7 +349,7 @@ mod tests {
     if let Some(cursor) = cursor {
       before.cursors.insert(key(), cursor);
     }
-    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), Some(vec![(2, String::from("Step 4 passed: Write it"))]))]))];
+    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), events_read(printed(&[(2, "Step 4 passed: Write it")])))]))];
     let muted = HashSet::new();
     let event = Event::Poll {
       polls: &[],
@@ -367,7 +375,7 @@ mod tests {
   fn a_pass_heard_on_another_tab_pulses_no_row_once_its_tab_shows() {
     let mut before = Notices::default();
     before.cursors.insert(key(), 1);
-    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), Some(vec![(2, String::from("Step 4 passed: Write it"))]))]))];
+    let heard = vec![(PathBuf::from("/work/a"), Some(vec![(key(), events_read(printed(&[(2, "Step 4 passed: Write it")])))]))];
     let muted = HashSet::new();
     let elsewhere = Event::Poll {
       polls: &[],
@@ -458,8 +466,8 @@ mod tests {
     polls
   }
 
-  fn events(lines: &[(u64, &str)]) -> Option<Vec<(u64, String)>> {
-    Some(lines.iter().map(|(seq, event)| (*seq, String::from(*event))).collect())
+  fn printed(lines: &[(u64, &str)]) -> Run {
+    crate::fixtures::exited(0, &lines.iter().map(|(seq, event)| format!("{seq} 1766500000000 {event}\n")).collect::<String>())
   }
 
   #[test]
@@ -468,8 +476,15 @@ mod tests {
   }
 
   #[test]
-  fn events_read_as_their_numbers_and_text() {
-    assert_eq!(parsed_events("2 Step 2 passed: Write it\n3 Saga complete\n"), events(&[(2, "Step 2 passed: Write it"), (3, "Saga complete")]));
+  fn an_event_reads_as_its_number_its_time_and_its_text() {
+    let read = |line: &str| events_read(crate::fixtures::exited(0, line));
+    let event = read("2 9 Step 2 passed: Write it\n");
+
+    assert_eq!(event.as_ref().map(Vec::len), Some(1));
+    for other in ["3 9 Step 2 passed: Write it\n", "2 8 Step 2 passed: Write it\n", "2 9 Step 2 passed: Write\n"] {
+      assert!(read(other).is_some());
+      assert_ne!(read(other), event, "{other}");
+    }
   }
 
   #[test]
@@ -477,17 +492,18 @@ mod tests {
     let read = |code: i32| {
       events_read(Run::Exited {
         code,
-        stdout: String::from("1 Step 1 passed: Write\n"),
+        stdout: String::from("1 9 Step 1 passed: Write\n"),
         stderr: String::new(),
       })
     };
 
-    assert_eq!([read(1), read(3), read(2)], [events(&[(1, "Step 1 passed: Write")]), events(&[(1, "Step 1 passed: Write")]), None]);
+    assert_eq!([read(1), read(3), read(2)].map(|events| events.map(|events| events.len())), [Some(1), Some(1), None]);
   }
 
   #[test]
-  fn an_events_read_with_a_line_lacking_its_number_is_malformed() {
+  fn an_events_read_with_a_line_lacking_its_number_or_its_time_is_malformed() {
     assert_eq!(parsed_events("Step 2 passed: Write it\n"), None);
+    assert_eq!(parsed_events("2 Step 2 passed: Write it\n"), None);
   }
 
   #[test]
@@ -507,18 +523,22 @@ mod tests {
 
   #[test]
   fn a_run_first_heard_starts_at_its_last_event_and_plays_nothing() {
-    let (found, ding) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write"), (2, "Saga complete")]))]), &HashSet::new());
+    let (found, ding) = listened(
+      &Notices::default(),
+      &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(1, "Step 1 passed: Write"), (2, "Saga complete")])))]),
+      &HashSet::new(),
+    );
 
     assert_eq!((found.cursors.get(&fixtures::plan_run(7)).copied(), ding), (Some(2), None));
   }
 
   #[test]
   fn a_known_run_plays_the_strongest_of_its_new_events_and_moves_its_cursor() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(1, "Step 1 passed: Write")])))]), &HashSet::new());
 
     let (found, ding) = listened(
       &known,
-      &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Step 2 passed: Test"), (3, "Step 3 waits for the user: sign-off")]))]),
+      &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(2, "Step 2 passed: Test"), (3, "Step 3 waits for the user: sign-off")])))]),
       &HashSet::new(),
     );
 
@@ -527,17 +547,17 @@ mod tests {
 
   #[test]
   fn a_failed_events_read_keeps_the_cursor_so_the_next_read_hears_what_was_missed() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(1, "Step 1 passed: Write")])))]), &HashSet::new());
     let (kept, silent) = listened(&known, &heard_in(&[(fixtures::plan_run(7), None)]), &HashSet::new());
 
-    let (_, ding) = listened(&kept, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Saga complete")]))]), &HashSet::new());
+    let (_, ding) = listened(&kept, &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(2, "Saga complete")])))]), &HashSet::new());
 
     assert_eq!((kept.cursors, silent, ding), (known.cursors, None, Some(Ding::Saga)));
   }
 
   #[test]
   fn a_failed_listing_keeps_its_runs_cursors() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(1, "Step 1 passed: Write")])))]), &HashSet::new());
 
     let (kept, _) = listened(&known, &[(fixtures::pressed_tab().project, None)], &HashSet::new());
 
@@ -546,7 +566,7 @@ mod tests {
 
   #[test]
   fn a_run_gone_from_a_listing_read_whole_is_forgotten() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(1, "Step 1 passed: Write")])))]), &HashSet::new());
 
     let (found, _) = listened(&known, &[(fixtures::pressed_tab().project, Some(Vec::new()))], &HashSet::new());
 
@@ -562,9 +582,9 @@ mod tests {
 
   #[test]
   fn a_restarted_run_is_a_first_sighting_and_its_old_cursor_goes() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(1, "Step 1 passed: Write")])))]), &HashSet::new());
 
-    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(8), events(&[(1, "Saga restarted: plan"), (2, "Saga complete")]))]), &HashSet::new());
+    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(8), events_read(printed(&[(1, "Saga restarted: plan"), (2, "Saga complete")])))]), &HashSet::new());
 
     assert_eq!((found.cursors.get(&fixtures::plan_run(8)).copied(), found.cursors.contains_key(&fixtures::plan_run(7)), ding), (Some(2), false, None));
   }
@@ -572,10 +592,13 @@ mod tests {
   #[test]
   fn two_runs_sounding_in_one_poll_play_the_strongest_once() {
     let other = RunKey { tab: fixtures::tab("/a", "other"), run: 3 };
-    let first = [(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")])), (other.clone(), events(&[(1, "Step 1 passed: Write")]))];
+    let first = [
+      (fixtures::plan_run(7), events_read(printed(&[(1, "Step 1 passed: Write")]))),
+      (other.clone(), events_read(printed(&[(1, "Step 1 passed: Write")]))),
+    ];
     let (known, _) = listened(&Notices::default(), &heard_in(&first), &HashSet::new());
 
-    let second = [(fixtures::plan_run(7), events(&[(2, "Chapter 1 passed: Build")])), (other, events(&[(2, "Step 2 passed: Test")]))];
+    let second = [(fixtures::plan_run(7), events_read(printed(&[(2, "Chapter 1 passed: Build")]))), (other, events_read(printed(&[(2, "Step 2 passed: Test")])))];
     let (_, ding) = listened(&known, &heard_in(&second), &HashSet::new());
 
     assert_eq!(ding, Some(Ding::Chapter));
@@ -583,10 +606,10 @@ mod tests {
 
   #[test]
   fn a_project_with_sound_off_plays_nothing_while_its_tab_still_dings() {
-    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")]))]), &HashSet::new());
+    let (known, _) = listened(&Notices::default(), &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(1, "Step 1 passed: Write")])))]), &HashSet::new());
     let muted = HashSet::from([fixtures::plan_run(7).tab.project]);
 
-    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(7), events(&[(2, "Step 2 passed: Test")]))]), &muted);
+    let (found, ding) = listened(&known, &heard_in(&[(fixtures::plan_run(7), events_read(printed(&[(2, "Step 2 passed: Test")])))]), &muted);
 
     assert_eq!((ding, found.dinged, found.cursors.get(&fixtures::plan_run(7)).copied()), (None, vec![fixtures::plan_run(7).tab], Some(2)));
   }
@@ -604,11 +627,14 @@ mod tests {
   #[test]
   fn a_muted_project_never_outranks_an_audible_one() {
     let other = RunKey { tab: fixtures::tab("/b", "other"), run: 3 };
-    let first = [(fixtures::plan_run(7), events(&[(1, "Step 1 passed: Write")])), (other.clone(), events(&[(1, "Step 1 passed: Write")]))];
+    let first = [
+      (fixtures::plan_run(7), events_read(printed(&[(1, "Step 1 passed: Write")]))),
+      (other.clone(), events_read(printed(&[(1, "Step 1 passed: Write")]))),
+    ];
     let (known, _) = listened(&Notices::default(), &heard_in(&first), &HashSet::new());
     let muted = HashSet::from([fixtures::plan_run(7).tab.project]);
 
-    let second = [(fixtures::plan_run(7), events(&[(2, "Saga complete")])), (other, events(&[(2, "Step 2 passed: Test")]))];
+    let second = [(fixtures::plan_run(7), events_read(printed(&[(2, "Saga complete")]))), (other, events_read(printed(&[(2, "Step 2 passed: Test")])))];
     let (_, ding) = listened(&known, &heard_in(&second), &muted);
 
     assert_eq!(ding, Some(Ding::Step));

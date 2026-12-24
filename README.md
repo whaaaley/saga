@@ -65,7 +65,7 @@ The first step passes when the script really prints `hello`. The second passes w
 
 **3. Tell your agent:** "Run `saga status`, do the step it prints, then run `saga go`. Keep going until the saga is complete."
 
-**4. Press Accept** when the window asks you. That's a finished saga.
+**4. Click the amber line** the window shows once a step waits for you, and press Accept. That's a finished saga.
 
 ### Build from source
 
@@ -273,8 +273,9 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 
 `saga window` shows the sagas of the project you are in, and `saga window --all` those of every project on your machine.
 
-- Every step is listed under its chapter with its gate, and with each round of findings a review gave.
-- A question opens one dialog with two buttons, Accept and Reject. After a Reject, you tell your agent in the chat what to change.
+- It opens on a log of every saga in it: each step and chapter as it passes, what a review found, and what waits for you, newest first. Click a line to go to that step.
+- Each saga has a tab, where every step is listed under its chapter with its gate, and with each round of findings a review gave.
+- A question opens one dialog with two buttons, Accept and Reject. From the log, click its amber line first. After a Reject, you tell your agent in the chat what to change.
 - The sidebar shows what the reviewer, the builder and each check print, as they print it.
 - When a step produces designs or screenshots, they open next to its Accept and Reject buttons, so you judge the picture rather than a description.
 - Ctrl+? lists the keyboard shortcuts.

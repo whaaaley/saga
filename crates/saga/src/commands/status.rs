@@ -215,8 +215,8 @@ pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
   if state.run != run {
     return Err(anyhow::anyhow!("{} was restarted since run {}; it acts on no other run", name, run));
   }
-  for (seq, event) in history::events_after(&name, &state, after)? {
-    println!("{} {}", seq, event);
+  for (seq, at, event) in history::events_after(&name, &state, after)? {
+    println!("{} {} {}", seq, at, event);
   }
   Ok(0)
 }

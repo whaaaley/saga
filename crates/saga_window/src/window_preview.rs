@@ -20,6 +20,8 @@ mod keybindings;
 mod keymap;
 mod layout;
 mod list_rows;
+mod local_time;
+mod log;
 mod notices;
 mod parse;
 mod picture;
@@ -54,6 +56,7 @@ mod components {
   pub mod highlight;
   pub mod issues_sidebar;
   pub mod log_pane;
+  pub mod log_view;
   pub mod long_text;
   pub mod message;
   pub mod moving;

@@ -110,7 +110,7 @@ fn add_tokens(name: &str, (entry, inner): &(String, usize), round: usize, new: u
   fs::write(tokens_path(name), lines.concat())
 }
 
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
   std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
 }
 

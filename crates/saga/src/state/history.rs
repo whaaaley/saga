@@ -1,8 +1,8 @@
 use crate::format::saga::{self, Saga};
 use crate::progression::types::{Event, STATE_FOLDER, State};
+use crate::state::agents;
 use anyhow::Context;
 use std::fs;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn history_path(name: &str) -> String {
   format!("{}/history/{}.log", STATE_FOLDER, name)
@@ -71,7 +71,7 @@ pub(crate) fn append_events(name: &str, state: &State) -> anyhow::Result<()> {
     let logged = logged_seq(&history, state.run);
     let mut lines = String::new();
     for event in state.events.iter().filter(|event| event.seq > logged) {
-      let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or_default();
+      let millis = agents::now_millis();
       lines.push_str(&format!("{} {} {} {}\n", state.run, event.seq, millis, event.text));
     }
     let mut file = file;
@@ -80,15 +80,16 @@ pub(crate) fn append_events(name: &str, state: &State) -> anyhow::Result<()> {
   append().with_context(|| format!("cannot write {}", history_path(name)))
 }
 
-pub(crate) fn events_after(name: &str, state: &State, after: usize) -> anyhow::Result<Vec<(usize, String)>> {
+pub(crate) fn events_after(name: &str, state: &State, after: usize) -> anyhow::Result<Vec<(usize, u64, String)>> {
   let history = read_history(name).with_context(|| format!("cannot read {}", history_path(name)))?;
-  let mut found: Vec<(usize, String)> = whole_lines(&history)
+  let mut found: Vec<(usize, u64, String)> = whole_lines(&history)
     .filter_map(history_line)
     .filter(|(run, seq, ..)| *run == state.run && *seq > after)
-    .map(|(_, seq, _, event)| (seq, String::from(event)))
+    .map(|(_, seq, at, event)| (seq, at, String::from(event)))
     .collect();
   let logged = logged_seq(&history, state.run);
-  found.extend(state.events.iter().filter(|event| event.seq > logged.max(after)).map(|event| (event.seq, event.text.clone())));
+  let now = agents::now_millis();
+  found.extend(state.events.iter().filter(|event| event.seq > logged.max(after)).map(|event| (event.seq, now, event.text.clone())));
   Ok(found)
 }
 

@@ -39,6 +39,11 @@ impl Met {
     now.iter().find(|asked| !met.contains(&(asked.asker.clone(), asked.id.clone()))).cloned()
   }
 
+  pub(crate) fn missed(&mut self, now: &[Asked]) -> Vec<Asked> {
+    let met = self.0.get_or_insert_default();
+    now.iter().filter(|asked| met.insert((asked.asker.clone(), asked.id.clone()))).cloned().collect()
+  }
+
   pub(crate) fn add(&mut self, asker: Asker, id: &str) {
     if let Some(met) = &mut self.0 {
       met.insert((asker, String::from(id)));

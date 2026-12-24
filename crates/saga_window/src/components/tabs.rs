@@ -3,9 +3,10 @@ use crate::components::close_button;
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::moving;
-use crate::icons::{BELL_PATH, CHECKED_PATH, ISSUES_OPEN_PATH, ISSUES_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, WARNING_PATH};
+use crate::icons::{BELL_PATH, CHECKED_PATH, ISSUES_OPEN_PATH, ISSUES_PATH, LOG_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, WARNING_PATH};
 use crate::style;
 use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
+use crate::tabs::bar_shown;
 use gpui::{AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Window, div, px, rgb, svg};
 use std::rc::Rc;
 
@@ -72,8 +73,9 @@ pub fn tab_frame(id: impl Into<ElementId>) -> Stateful<Div> {
 pub type Picked = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 pub struct TabBarInput {
+  pub log: SidebarToggle,
   pub tabs: Vec<Tab>,
-  pub shown: usize,
+  pub shown: Option<usize>,
   pub on_show: Picked,
   pub on_close: Picked,
   pub issues: Option<SidebarToggle>,
@@ -92,13 +94,34 @@ fn sidebar_toggle(id: &'static str, paths: (&str, &str), toggle: SidebarToggle) 
   let (path, color) = if toggle.open { (paths.0, TEXT) } else { (paths.1, MUTED) };
   let on_toggle = toggle.on_toggle;
   let icon = svg().path(String::from(path)).size(px(16.)).text_color(rgb(color));
-  let button = div().id(id).flex_none().size(px(32.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer();
+  let button = div()
+    .id(id)
+    .debug_selector(|| String::from(id))
+    .flex_none()
+    .size(px(32.))
+    .flex()
+    .items_center()
+    .justify_center()
+    .rounded(px(6.))
+    .cursor_pointer();
   let button = if toggle.open { button.bg(rgb(SURFACE)) } else { button.hover(|style| style.bg(rgb(HOVERED))) };
   button.child(icon).on_click(move |_, window, cx| on_toggle(window, cx)).into_any_element()
 }
 
+fn log_button(toggle: SidebarToggle, tabs: usize) -> AnyElement {
+  let color = if toggle.open { TEXT } else { MUTED };
+  let on_toggle = toggle.on_toggle;
+  let icon = svg().path(LOG_PATH).size(px(TAB_ICON)).text_color(rgb(color));
+  let button = tab_frame("log-button").flex_none().px(px(10.)).cursor_pointer().text_color(rgb(color)).debug_selector(|| String::from("log-button"));
+  let button = if toggle.open { button.bg(rgb(DING)) } else { button.hover(|style| style.bg(rgb(HOVERED))) };
+  let button = button.child(icon).child("Log").on_click(move |_, window, cx| on_toggle(window, cx));
+  let line = bar_shown(tabs).then(|| div().w(px(1.)).h(px(20.)).mx_1().bg(rgb(LINE)));
+  div().flex_none().flex().items_center().gap_2().child(button).children(line).into_any_element()
+}
+
 pub fn tab_bar(input: TabBarInput) -> AnyElement {
   let TabBarInput {
+    log,
     tabs,
     shown,
     on_show,
@@ -107,6 +130,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     sidebar,
     reading,
   } = input;
+  let log = log_button(log, tabs.len());
   let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().h_full();
   for (index, tab) in tabs.into_iter().enumerate() {
     let label = format!("{}  {}", tab.name, tab.detail);
@@ -116,18 +140,18 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     };
     let text = StyledText::new(label.clone()).with_highlights([(tab.name.len()..label.len(), detail)]);
     let fill = tab_fill(&TabFillInput {
-      shown: index == shown,
+      shown: Some(index) == shown,
       bell: matches!(tab.state, TabState::Bell),
       waiting: tab.waiting,
       step: animation::animation_step(),
       since_ding: tab.since_ding,
     });
-    let hovered = (index != shown).then(|| (SharedString::from("tab"), rgb(HOVERED)));
+    let hovered = (Some(index) != shown).then(|| (SharedString::from("tab"), rgb(HOVERED)));
     let behind = Fill {
       background: fill.unwrap_or(rgb(style::BACKGROUND)),
       hovered,
     };
-    let name = fade::trailing(text, behind).text_color(rgb(if index == shown { TEXT } else { MUTED }));
+    let name = fade::trailing(text, behind).text_color(rgb(if Some(index) == shown { TEXT } else { MUTED }));
     let close_picked = on_close.clone();
     let close = close_button::close_button(("close", index), move |window, cx| close_picked(index, window, cx))
       .invisible()
@@ -148,7 +172,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     if let Some(fill) = fill {
       button = button.bg(fill);
     }
-    if index != shown {
+    if Some(index) != shown {
       button = button.hover(|style| style.bg(rgb(HOVERED)));
     }
     bar = bar.child(button);
@@ -161,7 +185,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     let label = div().debug_selector(|| String::from("tab-bar-reading")).flex_none().flex().items_center().gap_1();
     label.text_xs().text_color(rgb(MUTED)).child(spinner).child(text)
   });
-  row.children(issues).child(bar).children(reading).children(sidebar).into_any_element()
+  row.child(log).children(issues).child(bar).children(reading).children(sidebar).into_any_element()
 }
 
 #[cfg(test)]
@@ -261,14 +285,19 @@ mod tests {
     assert_eq!(tab_fill(&unseen(true, PULSE_STEPS / 2., Some(DING_FADE))), Some(rgb(ATTENTION)));
   }
 
+  fn log_closed() -> SidebarToggle {
+    SidebarToggle { open: false, on_toggle: Rc::new(|_, _| {}) }
+  }
+
   struct Bar(Option<String>);
 
   impl gpui::Render for Bar {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
       let picked: Picked = Rc::new(|_, _, _| {});
       let input = TabBarInput {
+        log: log_closed(),
         tabs: Vec::new(),
-        shown: 0,
+        shown: None,
         on_show: picked.clone(),
         on_close: picked,
         issues: None,
@@ -303,8 +332,9 @@ mod tests {
         waiting: false,
       };
       let tabs = tab_bar(TabBarInput {
+        log: log_closed(),
         tabs: vec![tab(&"Export every report to CSV ".repeat(8)), tab("Export")],
-        shown: 0,
+        shown: Some(0),
         on_show: Rc::new(|_, _, _| {}),
         on_close: Rc::new(|_, _, _| {}),
         issues: None,

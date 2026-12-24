@@ -1,0 +1,120 @@
+use crate::components::fade;
+use crate::components::fade::Fill;
+use crate::components::scroll_fade;
+use crate::icons::{CHECK_PATH, CHECKED_PATH, CLOCK_PATH, FIXED_PATH, RETURNED_PATH};
+use crate::log::{Count, Entry, Kind, LogList, LogRow};
+use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, FAINT, GREEN, HOVERED, LINE, LINE_RATIO, MARK_SIZE, MONO_FAMILY, MUTED, RED, TEXT};
+use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, list, px, rgb, svg};
+use std::rc::Rc;
+
+const MARGIN: f32 = 48.;
+const HANG: f32 = 6.;
+const GAP: f32 = 14.;
+const ROW_HEIGHT: f32 = 28.;
+const HOUR_HEIGHT: f32 = 44.;
+const TIME_WIDTH: f32 = 62.;
+const NAME_WIDTH: f32 = 96.;
+const TIME_SIZE: f32 = 12.;
+
+pub(crate) type PickLine = Rc<dyn Fn(&Entry, &mut Window, &mut App)>;
+
+pub(crate) type Live = Rc<dyn Fn(&Entry) -> bool>;
+
+pub(crate) struct LogInput {
+  pub(crate) narrow: bool,
+  pub(crate) live: Live,
+  pub(crate) on_pick: PickLine,
+}
+
+fn face(kind: Kind) -> (&'static str, u32) {
+  match kind {
+    Kind::Step => (CHECK_PATH, GREEN),
+    Kind::Chapter | Kind::Complete => (CHECKED_PATH, GREEN),
+    Kind::Rejected => (RETURNED_PATH, RED),
+    Kind::Answered => (FIXED_PATH, BLUE),
+    Kind::Waiting | Kind::Stuck => (CLOCK_PATH, AMBER),
+  }
+}
+
+fn text_color(kind: Kind) -> u32 {
+  match kind {
+    Kind::Chapter | Kind::Complete => TEXT,
+    Kind::Waiting | Kind::Stuck => AMBER,
+    Kind::Step | Kind::Rejected | Kind::Answered => MUTED,
+  }
+}
+
+fn margin(narrow: bool) -> f32 {
+  if narrow { EDGE } else { MARGIN }
+}
+
+fn hour_row(index: usize, label: &str, count: Count, narrow: bool) -> Div {
+  let label = String::from(label);
+  let words = count.words();
+  let drawn = format!("hour {}: {}", index, words);
+  let row = div().debug_selector(move || drawn).flex().items_center().gap(px(EDGE)).w_full().h(px(HOUR_HEIGHT)).px(px(margin(narrow)));
+  let named = format!("hour-label-{index} {label}");
+  let name = div().debug_selector(move || named).text_color(rgb(TEXT)).font_weight(FontWeight::SEMIBOLD).child(label);
+  let rule = div().flex_1().h(px(1.)).bg(rgb(LINE));
+  let row = row.text_size(px(TIME_SIZE)).text_color(rgb(MUTED));
+  row.child(name).child(rule).child(words)
+}
+
+fn entry_row(index: usize, entry: &Rc<Entry>, input: &LogInput) -> AnyElement {
+  let kind = entry.said.kind;
+  let live = (input.live)(entry);
+  let hovered = live.then(|| (SharedString::from("log-line"), rgb(HOVERED)));
+  let faded = |text: &str| {
+    let fill = Fill {
+      background: rgb(BACKGROUND),
+      hovered: hovered.clone(),
+    };
+    fade::trailing(String::from(text), fill)
+  };
+  let clock = entry.when.to_second();
+  let drawn = format!("log {}: {:?} {} | {}", index, kind, entry.name, entry.said.text);
+  let timed = format!("log-time-{index} {clock}");
+  let time = div()
+    .debug_selector(move || timed)
+    .flex_none()
+    .w(px(TIME_WIDTH))
+    .font_family(MONO_FAMILY)
+    .text_size(px(TIME_SIZE))
+    .text_color(rgb(FAINT))
+    .child(clock);
+  let (path, color) = face(kind);
+  let mark = svg().path(path).flex_none().size(px(MARK_SIZE)).text_color(rgb(color));
+  let name = faded(&entry.name);
+  let text = faded(&entry.said.text).debug_selector(move || format!("log-text-{index}"));
+  let head = div().flex().items_center().gap(px(GAP)).h(px(ROW_HEIGHT)).child(time).child(mark);
+  let line = if input.narrow {
+    div().flex().flex_col().child(head.child(name.flex_1())).child(text.h(px(ROW_HEIGHT)))
+  } else {
+    head.child(name.flex_none().w(px(NAME_WIDTH))).child(text.flex_1())
+  };
+  let line = line.w_full().rounded(px(HANG)).px(px(HANG)).text_color(rgb(text_color(kind)));
+  let line = if matches!(kind, Kind::Chapter | Kind::Complete) { line.font_weight(FontWeight::SEMIBOLD) } else { line };
+  let mut line = line.id(("log-line", index)).group("log-line").debug_selector(move || drawn);
+  if live {
+    let (entry, on_pick) = (entry.clone(), input.on_pick.clone());
+    line = line.cursor_pointer().hover(|style| style.bg(rgb(HOVERED))).on_click(move |_, window, cx| on_pick(&entry, window, cx));
+  }
+  div().w_full().px(px(margin(input.narrow) - HANG)).child(line).into_any_element()
+}
+
+pub(crate) fn log_view(log: &LogList, input: LogInput) -> AnyElement {
+  let side = margin(input.narrow);
+  let today = format!("today: {} done", log.today.words());
+  let counted = today.clone();
+  let title = div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("Log");
+  let head = div().flex_none().flex().items_baseline().justify_between().px(px(side)).pt(px(if input.narrow { EDGE } else { 28. })).pb(px(EDGE));
+  let head = head.child(title).child(div().debug_selector(move || counted).text_color(rgb(MUTED)).child(today));
+  let rows = log.rows.clone();
+  let drawn = list(log.state.clone(), move |index, _, _| match &rows[index] {
+    LogRow::Hour { label, count, .. } => hour_row(index, label, *count, input.narrow).into_any_element(),
+    LogRow::Entry(entry) => entry_row(index, entry, &input),
+  });
+  let fade = scroll_fade::fade_height(f32::from(log.scroll.view().size.height));
+  let area = scroll_fade::scroll_fade(log.scroll.list_area(drawn), log.scroll.scrolled(), rgb(BACKGROUND), fade).flex_1();
+  div().flex_1().min_h(px(0.)).flex().flex_col().line_height(px(14. * LINE_RATIO)).child(head).child(area.pb_2()).into_any_element()
+}

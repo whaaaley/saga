@@ -4803,6 +4803,19 @@ mod history {
     assert_eq!(events(&project, "chaptered"), vec!["Step 1 passed: Write it", "Chapter 1 passed: Only", "Saga complete"]);
   }
 
+  fn timed(project: &Project, saga: &str, run: &str, first: usize, texts: &[&str]) -> String {
+    let history = project.read(&format!(".saga/history/{}.log", saga));
+    let line = |(index, text): (usize, &&str)| {
+      let head = format!("{} {} ", run, first + index);
+      let logged = history.lines().find_map(|line| line.strip_prefix(&head)).unwrap_or_else(|| panic!("no event {} in {}", head, history));
+      let (at, kept) = logged.split_once(' ').unwrap();
+      assert_eq!(kept, *text);
+      assert!(at.parse::<u64>().unwrap() > 1_700_000_000_000, "{}", at);
+      format!("{} {} {}\n", first + index, at, text)
+    };
+    texts.iter().enumerate().map(line).collect()
+  }
+
   #[test]
   fn a_restarted_run_numbers_its_events_from_1() {
     let project = Project::new();
@@ -4815,7 +4828,8 @@ mod history {
     let read = project.saga(&["status", "--saga", "two", "--events-after", &format!("{}:0", run)]);
 
     assert_ne!(run, old);
-    assert_eq!(read.text, "1 Saga restarted: two\n2 Step 1 passed: Write the first\n3 Step 2 passed: Write the second\n4 Saga complete\n");
+    let texts = ["Saga restarted: two", "Step 1 passed: Write the first", "Step 2 passed: Write the second", "Saga complete"];
+    assert_eq!(read.text, timed(&project, "two", &run, 1, &texts));
   }
 
   #[test]
@@ -4828,7 +4842,7 @@ mod history {
     let read = project.saga(&["status", "--saga", "two", "--events-after", &format!("{}:1", run)]);
 
     assert_eq!(read.code, 0, "{}", read.text);
-    assert_eq!(read.text, "2 Step 2 passed: Write the second\n3 Saga complete\n");
+    assert_eq!(read.text, timed(&project, "two", &run, 2, &["Step 2 passed: Write the second", "Saga complete"]));
   }
 
   #[test]

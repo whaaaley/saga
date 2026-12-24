@@ -28,7 +28,6 @@ fn shown(view: View, width: f32, cx: &mut TestAppContext) -> &mut VisualTestCont
   let (_, cx) = cx.add_window_view(|_, cx| {
     let tab = fixtures::tab("/p", "plan");
     let mut window = SagaWindow {
-      first_read: FirstRead { read: 1, total: 1, settled: true },
       sidebar_open: false,
       issues_open: false,
       ..SagaWindow::blank(cx.focus_handle())
@@ -46,6 +45,8 @@ fn shown(view: View, width: f32, cx: &mut TestAppContext) -> &mut VisualTestCont
       screens: Vec::new(),
     };
     window.states.insert(tab, project);
+    window.show_tabs(window.tabs.clone(), cx);
+    window.first_read = FirstRead { read: 1, total: 1, settled: true };
     window
   });
   cx.simulate_resize(size(px(width), px(1000.)));

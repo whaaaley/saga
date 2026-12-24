@@ -45,7 +45,17 @@ pub(crate) const ISSUES_PATH: &str = "issues.svg";
 
 pub(crate) const ISSUES_OPEN_PATH: &str = "issues-open.svg";
 
-pub(crate) const ICONS: [(&str, &[u8]); 22] = [
+pub(crate) const LOG_PATH: &str = "log.svg";
+
+pub(crate) const CHECK_PATH: &str = "check.svg";
+
+pub(crate) const RETURNED_PATH: &str = "returned.svg";
+
+pub(crate) const FIXED_PATH: &str = "fixed.svg";
+
+pub(crate) const CLOCK_PATH: &str = "clock.svg";
+
+pub(crate) const ICONS: [(&str, &[u8]); 27] = [
   (SPINNER_PATH, include_bytes!("../../../assets/icons/spinner.svg")),
   (CHECKED_PATH, include_bytes!("../../../assets/icons/check-circle-fill.svg")),
   (UNCHECKED_PATH, include_bytes!("../../../assets/icons/circle.svg")),
@@ -68,6 +78,11 @@ pub(crate) const ICONS: [(&str, &[u8]); 22] = [
   (ARROW_DOWN_PATH, include_bytes!("../../../assets/icons/arrow-down.svg")),
   (ISSUES_PATH, include_bytes!("../../../assets/icons/sidebar.svg")),
   (ISSUES_OPEN_PATH, include_bytes!("../../../assets/icons/sidebar-fill.svg")),
+  (LOG_PATH, include_bytes!("../../../assets/icons/list-bullets-bold.svg")),
+  (CHECK_PATH, include_bytes!("../../../assets/icons/check-bold.svg")),
+  (RETURNED_PATH, include_bytes!("../../../assets/icons/arrow-u-up-left-bold.svg")),
+  (FIXED_PATH, include_bytes!("../../../assets/icons/arrow-u-up-right-bold.svg")),
+  (CLOCK_PATH, include_bytes!("../../../assets/icons/clock-bold.svg")),
 ];
 
 pub(crate) const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.otf");

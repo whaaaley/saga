@@ -57,7 +57,7 @@ fn icon_over(icon: AnyElement, message: String) -> AnyElement {
     .gap_4()
     .px(px(EDGE))
     .child(icon)
-    .child(div().max_w(px(420.)).text_center().text_color(rgb(MUTED)).child(message))
+    .child(div().debug_selector(|| message.clone()).max_w(px(420.)).text_center().text_color(rgb(MUTED)).child(message))
     .into_any_element()
 }
 

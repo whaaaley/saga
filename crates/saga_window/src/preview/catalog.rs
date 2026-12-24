@@ -11,6 +11,7 @@ use crate::components::diff;
 use crate::components::diff::Kind;
 use crate::components::fade::Fill;
 use crate::components::issues_sidebar::{IssuesInput, IssuesPane};
+use crate::components::log_view::LogInput;
 use crate::components::raw_view::RawPane;
 use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
@@ -22,27 +23,30 @@ use crate::components::toasts::ToastCard;
 use crate::components::viewer;
 use crate::components::viewer::Viewer;
 use crate::components::{
-  agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, file_name, header, issues_sidebar, long_text, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine, shortcuts, sign_off, status_bar,
-  switcher, tabs, toasts,
+  agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, file_name, header, issues_sidebar, log_view, long_text, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine, shortcuts, sign_off,
+  status_bar, switcher, tabs, toasts,
 };
 use crate::go_to;
 use crate::go_to::Toward;
 use crate::icons::SEARCH_PATH;
 use crate::issues::{Issue, Listing};
 use crate::list_rows::{LazyList, ListRow};
+use crate::local_time::Moment;
+use crate::log::{Log, LogList};
+use crate::notices::{Heard, RunKey};
 use crate::parse::Mark;
 use crate::preview::stress;
 use crate::preview::stress::{Arriving, Sweep};
 use crate::preview::text_field::{TextField, text_field};
 use crate::sign_off::{Focus, Waiting};
 use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MARK_SIZE, MONO_FAMILY, MUTED, PANEL, SURFACE, TEXT};
-use crate::tabs::{FirstRead, bar_share};
+use crate::tabs::{FirstRead, SagaTab, bar_share};
 use crate::toasts::{TOAST_TOP, ToastKind};
 use crate::{animation, columns, issues, keybindings, list_rows, parse, screens, style};
 use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Rgba, StatefulInteractiveElement, Styled, div, point, px, rgb};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -67,6 +71,7 @@ pub(super) fn components() -> Vec<Component> {
   vec![
     component("Window", "Saga view", &["components/saga_view"], saga_views()),
     component("Window", "Tab bar", &["components/tabs"], tab_bars()),
+    component("Window", "Log", &["components/log_view"], log_views()),
     component("Window", "Header", &["components/header"], headers()),
     component("Window", "Requests", &["components/requests"], requests_strips()),
     component("Window", "Band", &["components/band"], bands()),
@@ -321,16 +326,70 @@ fn tab(name: &str, detail: &str, state: TabState) -> Tab {
   }
 }
 
+const LOGGED: [(&str, u64, &str); 12] = [
+  ("Player Settings", 8_100, "Step 14 waits for the user: sign-off: Check that the export opens in a spreadsheet."),
+  ("Player Settings", 7_900, "Findings answered on step 13"),
+  ("Tolls", 7_600, "Review rejected on step 4: 1. src/rates.rs:12: The night rate is never read. 2. src/rates.rs:40: Two names for one price."),
+  ("Starkeep: a base under the stars", 7_000, "Chapter 3 passed: Save the camera with the base"),
+  ("Starkeep: a base under the stars", 7_000, "Step 11 passed: Commit the work"),
+  (
+    "Tolls",
+    6_100,
+    "Step 3 passed: Write failing tests for the night rate, one for each hour where the price changes, so that nobody has to guess it again.",
+  ),
+  ("CSV export", 3_400, "Saga complete"),
+  ("CSV export", 3_400, "Milestone 1 passed: The first release"),
+  ("CSV export", 3_400, "Step 9 passed: Commit the work"),
+  ("Billing", 2_000, "Step 5 is stuck: the check failed 7 times"),
+  ("Tolls", 1_200, "Step 2 passed: Read the plan"),
+  ("Billing", 600, "Step 4 passed: Draw the receipt"),
+];
+
+fn log_views() -> Vec<State> {
+  let drawn = |name, width: f32| {
+    let kept = RefCell::new((Log::default(), LogList::new()));
+    for (saga, after, event) in LOGGED {
+      let key = RunKey {
+        tab: SagaTab {
+          project: PathBuf::from("/work"),
+          saga: String::from(saga),
+        },
+        run: after,
+      };
+      let heard = Heard {
+        seq: 1,
+        at: 1_766_500_000_000 + after * 1000,
+        text: String::from(event),
+      };
+      kept.borrow_mut().0.hear(&key, saga, &[heard]);
+    }
+    state(name, width, Some(560.), move |_, _| {
+      let (log, list) = &mut *kept.borrow_mut();
+      let last = Moment::at(1_766_500_000_000 + LOGGED[0].1 * 1000);
+      list.sync(log, last.day);
+      let input = LogInput {
+        narrow: width < columns::NARROW_WINDOW,
+        live: Rc::new(|entry| entry.name != "CSV export"),
+        on_pick: Rc::new(|_, _, _| {}),
+      };
+      div().size_full().flex().flex_col().child(log_view::log_view(list, input)).into_any_element()
+    })
+  };
+  vec![drawn("Every kind of line", COLUMN), drawn("In a small window", 420.)]
+}
+
 const CLOSED: (bool, Option<bool>) = (false, Some(false));
 
-fn bar(tabs: Vec<Tab>, shown: usize, (issues, run_log): (bool, Option<bool>), reading: Option<&str>) -> AnyElement {
+fn bar(tabs: Vec<Tab>, shown: impl Into<Option<usize>>, (issues, run_log): (bool, Option<bool>), reading: Option<&str>) -> AnyElement {
   let toggle = |open| SidebarToggle { open, on_toggle: Rc::new(|_, _| {}) };
+  let shown = shown.into();
   tabs::tab_bar(TabBarInput {
+    log: toggle(shown.is_none()),
     tabs,
     shown,
     on_show: Rc::new(|_, _, _| {}),
     on_close: Rc::new(|_, _, _| {}),
-    issues: Some(toggle(issues)),
+    issues: shown.map(|_| toggle(issues)),
     sidebar: run_log.map(toggle),
     reading: reading.map(String::from),
   })
@@ -348,6 +407,7 @@ fn tab_bars() -> Vec<State> {
   let many = || (1..=9).map(|number| tab(&format!("saga-window-chapter-{}", number), "4/9", TabState::Running)).collect();
   vec![
     state("Running shown, complete, bell and problem", COLUMN, None, move |_, _| bar(states(), 0, CLOSED, None)),
+    state("The log shown", COLUMN, None, move |_, _| bar(states(), None, CLOSED, None)),
     state("Both sidebars open", COLUMN, None, move |_, _| bar(states(), 1, (true, Some(true)), None)),
     state("Only the issues open", COLUMN, None, move |_, _| bar(states(), 1, (true, Some(false)), None)),
     state("Only the run log open", COLUMN, None, move |_, _| bar(states(), 1, (false, Some(true)), None)),
@@ -509,7 +569,7 @@ fn messages() -> Vec<State> {
       message::loading(shown.loading().unwrap_or_default(), bar_share(read, PROJECTS))
     }),
     state("Saga not found", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("saga not found"))),
-    state("No saga started", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("no saga is started"))),
+    state("Nothing in the log yet", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("nothing has happened yet"))),
     state("Refused", COLUMN, Some(300.), |_, _| message::refused(REFUSAL)),
     state("Refused, with a change to accept", COLUMN, Some(340.), |_, _| message::refused_with_buttons(REFUSAL, &accepting(BLUE), None)),
     state("Refused, after a press that failed", COLUMN, Some(360.), |_, _| {
