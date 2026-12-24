@@ -52,10 +52,10 @@ saga changes who decides that a step is done:
 
 - **The agent sees one step.** `saga status` prints only the active step. The agent cannot reorder the work, skip ahead to an easier item, or start the implementation before the tests exist.
 - **A check decides, not the agent.** A step unlocks only when its check passes: a command's exit status, a file's presence, a reviewer's answer, or your own press. An agent cannot mark its own step done, since no command it runs does that.
-- **Reviews loop until clean.** A review step passes only when its reviewer approves. A rejection's findings come back to the agent as its next work, so review and fix repeat instead of happening once, until the round cap turns the stop into one you answer.
+- **Reviews loop until clean.** A review step passes only when its reviewer approves. A rejection's findings come back to the agent as its next work, so review and fix repeat instead of happening once, until the round cap leaves the step stuck and the agent asks you in the chat.
 - **The order is the method.** A saga such as `feature` encodes a way of working: contract, failing tests, implementation, each reviewed. Every feature runs the same loop rather than whatever order the agent chose that day.
-- **saga moves itself.** `saga go` goes on through every gate that passes, until a check fails, a review rejects or a question comes up for you. The harness runs `saga go --session <id>` each time the agent stops, which wakes the agent only with a stop it answers.
-- **A question for you stops the run.** The saga stops with one question, and `saga status` exits 3, so the agent stops rather than loops. The work goes on once you answer.
+- **saga moves itself.** `saga go` goes on through every gate that passes, until a check fails, a review rejects or a `user_review` step asks you. The harness runs `saga go --session <id>` each time the agent stops, which wakes the agent only with a stop it answers.
+- **A sign-off stops the run.** Only a `user_review` step asks you, and `saga status` exits 3, so the agent stops rather than loops. The work goes on once you answer.
 - **Each step says what to do next.** Every printed step ends with a `next:` line, so an agent resuming after a restart or a compaction picks up the exact action, not a list to reread.
 
 A to-do list still has its place: ideas not yet shaped into a saga belong in one.
@@ -400,7 +400,7 @@ The command that keeps an edit prints `took the edited saga` before anything els
 
 ## Requests
 
-Every decision only the user makes is a question, of one of the kinds [Stops](commands.md#stops) lists. saga files each as a request, so the window can show it, and any other tool can file its own the same way.
+saga asks the user one thing, the sign-off of a `user_review` step, as [Stops](commands.md#stops) states. It files each as a request, so the window can show it, and any other tool can file its own the same way.
 
 saga holds no trust model: it signs no record and keys no request.
 Trust moves to a separate tool, as PLAN.md records. Until then the deny rules in [Prevention](#prevention) keep the agent from answering a question meant for the user.

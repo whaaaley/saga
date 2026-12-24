@@ -309,15 +309,15 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 | --- | --- |
 | `saga init` | asks for your reviewer command and saves it |
 | `saga start <saga>` | starts a saga at its first step |
-| `saga status` | prints the step or the question each saga is at |
+| `saga status` | prints the step each saga is at |
 | `saga go` | runs every gate it can, until one needs the agent or you |
 | `saga stop` | pauses a saga until `saga go --saga <name>` |
 | `saga lint <saga>` | names checks that could pass without the work being done, and edits that would break a run |
 | `saga end --reason <text> <name>` | finishes a saga for good, keeping its record |
-| `saga restore <name>` | brings an ended saga back, once you press Accept in the window |
+| `saga restore <name>` | brings an ended saga back |
 | `saga issues` | prints the open issues from your issue tracker, which the window lists; you set the command that fetches them |
 | `saga window` | opens the window |
-| `saga accept`, `saga reject` | answer a question, as the window's buttons do |
+| `saga accept`, `saga reject` | answer a sign-off, as the window's buttons do |
 
 [docs/commands.md](docs/commands.md) holds every flag, printed line and exit code.
 

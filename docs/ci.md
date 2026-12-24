@@ -148,6 +148,7 @@ jobs:
           path: .
       - name: Accept, and run the rest
         run: |
+          saga accept
           saga go
           saga status
 ```

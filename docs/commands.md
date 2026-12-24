@@ -467,17 +467,15 @@ A block holds these lines, each only when it applies:
 | `<Name>: running step <n> of <total>` | the first line of a running saga |
 | `<Name>: stopped at step <n> of <total>, for the agent` or `, for the user` | of a stopped one |
 | `<Name>: paused at step <n> of <total>` | of a paused one |
-| `<Name>: waits for the user to begin it` | of one that has not begun |
 | `<Name>: complete` | of a complete one |
 | `running: check`, `running: build` or `running: review` | a gate runs, followed by ` (pauses after it)` once `saga stop` was given |
 | `stop: <what>` | why it stopped, as below |
-| `id: <id>` | the question's id, on a stop for the user, then each line of its `detail` indented two spaces |
-| `rejected: <reason>` | the user rejected this question and it still stands |
+| `id: <id>` | the sign-off's id, on a stop for the user, then each line of its `detail` indented two spaces |
 | `goal:` and `check:` | those of the active step or fix |
 | `finding: <k>. <text>` | one for each open finding, then the `skipped: ` and `second opinion failed: ` lines [Skipped findings](#skipped-findings) states |
 
 - The first line adds `, fix <k> of <m>` after the total while on a fix, and then `, round <k>` past the first round.
-- `<what>` is `check failed: <reason>`, `build failed: <reason>`, `review rejected`, `rejected by the user`, `entry <id> needs <name>, which has not passed`, or for a question its kind and title, as `sign-off: <goal>`.
+- `<what>` is `check failed: <reason>`, `build failed: <reason>`, `review rejected`, `rejected by the user`, `entry <id> needs <name>, which has not passed`, `stuck: <why>`, or `sign-off: <goal>` on a stop for the user.
 - The [hint block](#the-hint-block) ends it.
 
 The other forms of `saga status` print something else in place of these blocks. Each flag stands alone but for `--saga` and what its own section names. Any other pairing exits 2 with the usage. [window.md](window.md#commands-that-exist-for-the-window) states `--inputs`, `--agent-output` and `--events-after`.

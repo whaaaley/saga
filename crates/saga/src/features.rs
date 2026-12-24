@@ -1,11 +1,9 @@
 use crate::gates::review;
-use crate::output::warn;
 use std::path::Path;
 
 pub(crate) const BUILDER: &str = "builder";
 pub(crate) const SIDEBAR: &str = "sidebar";
 pub(crate) const SOUND: &str = "sound";
-const AUTO_ACCEPT: &str = "auto_accept";
 
 const KNOWN: [&str; 1] = [BUILDER];
 
@@ -30,10 +28,6 @@ pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, se
     return Err(anyhow::anyhow!("cannot read {}: saga-window is not an object", path.display()));
   };
   for (setting, value) in window {
-    if setting == AUTO_ACCEPT {
-      warn::warn(format!("{}: saga-window.auto_accept is gone and does nothing, since only a user_review step asks the user: remove it", path.display()));
-      continue;
-    }
     if !WINDOW.contains(&setting.as_str()) {
       return Err(anyhow::anyhow!("cannot read {}: saga-window.{} is not a saga-window setting", path.display(), setting));
     }

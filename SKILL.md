@@ -55,10 +55,13 @@ Stop when a saga is stopped for the user, showing them the work a sign-off asks 
 Only their Accept or Reject moves the saga, and a Reject wakes you with the reason as your next finding
 
 Ask for an approval the harness refused, such as a merge or push a step needs, through a saga user gate on that step, never in chat
-The user answers in the window, so a question in chat makes them answer twice outside it
+The user answers a gate in the window, so asking for it in chat too makes them answer twice
 
-Tell the user what a check is waiting on when only they can decide it, and leave a review that needs them to the reviewer, which escalates it
-A question for the user comes from saga, so running a check you know will fail only spends the round cap
+Tell the user in the chat why a step is stuck, then stop, and run `saga go` once you have their answer
+A step gets stuck when its reviewer escalates or gives no answer, or at the round cap, and no window button answers it
+
+Tell the user what a check is waiting on when only they can decide it, rather than running it again
+A check you know will fail only spends the round cap
 
 Install the hooks the Claude Code hooks section of docs/harness.md gives into the settings the session loads before working a saga, the workspace form where the session starts above the project, and check `saga go --session` is in that file's `Stop` hooks
 Without the `saga go --session` hook nothing checks a step when you stop or wakes the session when the user presses, so the saga stalls until the user writes in chat

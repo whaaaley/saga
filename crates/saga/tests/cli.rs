@@ -10742,24 +10742,6 @@ mod features {
   }
 
   #[test]
-  fn an_old_auto_accept_setting_is_warned_about_once_and_changes_nothing() {
-    let plain = with_window(serde_json::json!({})).saga(&["status"]);
-    for old in [serde_json::json!({ "saga:begin": "always" }), serde_json::json!(true)] {
-      let project = with_window(serde_json::json!({ "auto_accept": old }));
-
-      let run = project.saga(&["status"]);
-
-      assert_eq!(run.code, plain.code, "{}", run.text);
-      assert_eq!(
-        run.text.matches("saga-window.auto_accept is gone and does nothing, since only a user_review step asks the user: remove it").count(),
-        1,
-        "{}",
-        run.text
-      );
-    }
-  }
-
-  #[test]
   fn status_takes_no_auto_accept_flag() {
     let project = with_window(serde_json::json!({}));
 

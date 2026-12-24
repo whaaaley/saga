@@ -483,7 +483,6 @@ fn messages() -> Vec<State> {
     state("No saga started", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("no saga is started"))),
     state("Refused", COLUMN, Some(300.), |_, _| message::refused(REFUSAL)),
     state("Refused, with a change to accept", COLUMN, Some(340.), |_, _| message::refused_with_buttons(REFUSAL, &accepting(BLUE), None)),
-    state("Refused, with an end asked for", COLUMN, Some(340.), |_, _| message::refused_with_buttons(REFUSAL, &buttons(("Keep", "End"), AMBER), None)),
     state("Refused, after a press that failed", COLUMN, Some(360.), |_, _| {
       message::refused_with_buttons(REFUSAL, &accepting(BLUE), Some(String::from("saga: request 7 is stale: the window shows the current one")))
     }),
@@ -1182,10 +1181,7 @@ fn button_rows() -> Vec<State> {
   vec![
     shown("In the header", || accepting(BLUE)),
     shown("On a waiting step", || accepting(AMBER)),
-    shown("Begin or reject", || buttons(("Reject", "Begin"), AMBER)),
     shown("A complete saga, with nothing to reject", || SignOffButtons { rejectable: false, ..accepting(BLUE) }),
-    shown("End or keep", || buttons(("Keep", "End"), AMBER)),
-    shown("Restore or leave", || buttons(("Leave", "Restore"), BLUE)),
     shown("Accept ringed", || SignOffButtons { ringed: Some(true), ..accepting(AMBER) }),
     shown("Reject ringed", || SignOffButtons { ringed: Some(false), ..accepting(AMBER) }),
     shown("Pressed", || SignOffButtons { busy: true, ..accepting(AMBER) }),
