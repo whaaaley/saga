@@ -4,7 +4,7 @@ use crate::gates;
 use crate::gates::check::{OUTPUT_GRACE, RELEASE, REVIEW_TIMEOUT};
 use crate::gates::findings;
 use crate::gates::outcome::Answer;
-use crate::gates::{keys, placeholders};
+use crate::gates::{changes, keys, placeholders};
 use crate::output::message::{self, Message, OpinionBrief, ReviewBrief};
 use crate::progression::machine;
 use crate::progression::types::{Attempt, Ballot, Gate, Judged, Raised, Receipt, Skipped, State, Vote};
@@ -55,6 +55,7 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   let named = |k: usize| reviewers.get(k).map_or("", String::as_str);
   let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, listed.then_some(k), named(k), number, &goal, &ids[k], counted.clone())).collect();
   let lease = take_driver_lease(&name)?;
+  let changes = changes::write(&name)?;
   let mut launches = Vec::new();
   for k in 0..reviewers.len() {
     launches.push(launch(&reviewers[k], &sessions[k], &logs[k], &output_path(&name, if listed { k } else { 0 })?)?);
@@ -89,7 +90,7 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     reviewer: &reviewers[k],
     who: named(k),
     session: sessions[k].clone(),
-    brief: brief(saga, number, &ids[k], &settled),
+    brief: brief(saga, number, &ids[k], &settled, &changes),
     number,
     goal: &goal,
     counted: counted.clone(),
@@ -593,13 +594,14 @@ fn project_folder() -> String {
   fs::canonicalize(".").map(|path| path.display().to_string()).unwrap_or_default()
 }
 
-pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String]) -> String {
+pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String], changes: &[String]) -> String {
   let step = &saga.chapter[number - 1];
   message::text(&Message::ReviewBrief(ReviewBrief {
     step: number,
     saga: saga.name.clone(),
     project: project_folder(),
     goal: step.goal.clone(),
+    changes: changes.to_vec(),
     template: step.brief.clone(),
     settled: settled.to_vec(),
     id: String::from(id),

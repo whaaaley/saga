@@ -58,6 +58,7 @@ pub(crate) struct ReviewBrief {
   pub(crate) saga: String,
   pub(crate) project: String,
   pub(crate) goal: String,
+  pub(crate) changes: Vec<String>,
   pub(crate) template: Option<String>,
   pub(crate) settled: Vec<String>,
   pub(crate) id: String,
@@ -248,7 +249,7 @@ fn opinion_brief(brief: &OpinionBrief) -> Vec<String> {
 fn review_brief(brief: &ReviewBrief) -> Vec<String> {
   let mut lines = vec![
     format!("Review step {} of the saga {} in {}: {}", brief.step, brief.saga, brief.project, brief.goal),
-    String::from("Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code."),
+    where_to_look(&brief.changes),
     String::from(HOLDS),
     String::from(LEVELS),
   ];
@@ -260,6 +261,16 @@ fn review_brief(brief: &ReviewBrief) -> Vec<String> {
   lines.push(verdict_instruction(&brief.id));
   lines.push(format!("unlock id: {}", brief.id));
   lines
+}
+
+fn where_to_look(changes: &[String]) -> String {
+  match changes {
+    [] => String::from("Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code."),
+    files => format!(
+      "Read what changed in {}: edits and new files not committed, then commits not pushed. Judge only this step's, read what else you need, and prove each finding against the code.",
+      files.join(", ")
+    ),
+  }
 }
 
 fn fill(template: &str, values: &[(&str, String)]) -> String {
@@ -426,6 +437,7 @@ mod tests {
       saga: String::from("Search"),
       project: String::from("/p"),
       goal: String::from("Review the tests"),
+      changes: Vec::new(),
       template: Some(String::from("Read the tests of step {step}.")),
       settled: vec![String::from("Decisions:"), String::from("- Searches match labels")],
       id: String::from("abc"),
@@ -450,12 +462,20 @@ mod tests {
   }
 
   #[test]
+  fn a_review_brief_names_each_file_of_changes() {
+    let line = where_to_look(&[String::from("a.diff"), String::from("b.diff")]);
+
+    assert!(line.starts_with("Read what changed in a.diff, b.diff: "), "{}", line);
+  }
+
+  #[test]
   fn a_review_brief_keeps_a_brace_it_does_not_name() {
     let message = Message::ReviewBrief(ReviewBrief {
       step: 2,
       saga: String::from("Search"),
       project: String::from("/p"),
       goal: String::from("Review"),
+      changes: Vec::new(),
       template: Some(String::from("Check {a} in {saga}.")),
       settled: Vec::new(),
       id: String::from("abc"),

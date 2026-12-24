@@ -162,7 +162,7 @@ Each mistake exits 2, the first two at any command reading the saga config and t
 
 The reviewer reads its brief on standard input. saga writes it in this order:
 
-1. a line naming the step, the saga, the project and the goal, then lines telling the reviewer to find and read the step's changes in the working tree, what a finding holds and what each level means;
+1. a line naming the step, the saga, the project and the goal, then lines telling the reviewer which files hold the changes, or to find them in the working tree when there are none, what a finding holds and what each level means;
 2. the step's own `brief`, when it has one;
 3. the settled decisions, the verdict instruction, and the last line, `unlock id: <id>`.
 
@@ -173,6 +173,17 @@ A step's `brief` only adds what to read and how to judge. The rest always stays:
 - A `brief` on any other gate exits 2 with `brief is allowed only on an agent_review step`, and one holding only whitespace with `brief in <path> is empty`.
 
 The brief names no place to start reading, such as `git diff --stat`. Three reviews of one passed step's brief in fresh sessions with such a line took a median of 90,197 input tokens, new and cached together, against 67,400 for three without it, so it was left out.
+
+### The changes
+
+Before each review, saga writes what changed to `.saga/review/<saga>/`, one file for each repository, so a reviewer that cannot run git still sees all of it. The brief names each file by its path from the project folder.
+
+- The repositories are those in `.saga/repos`, one `<path> [<base>]` a line, its path relative to the project folder and holding no space. Without that file, or with an empty one, it is the repository the project is in. A project in none gets no file.
+- Each file holds the list of files not committed, then every edit and new file not committed, then every commit not pushed, `@{upstream}..HEAD`, newest first. A file git ignores is left out.
+- `<base>` names a commit to start from instead, as `<base>..HEAD`.
+- A branch with no upstream gives the commits on no remote. A repository with no remote and no `<base>` gives no commits, and the file says so.
+- When git fails for any of them, the review does not start: saga exits 2 with `cannot read the changes of <path>` and git's reason. The files never pass a failure off as no changes.
+- saga never changes a repository's index or files to do this, and clears the folder before it writes.
 
 ### The answer
 

@@ -5471,12 +5471,13 @@ mod other_tools {
   }
 
   // Every spawn the CLI makes, each written out whole: `sh` running the command the user wrote, the reviewer, builder,
-  // issues or a check's `run`, and saga's own two executables, so any other program or argument no longer matches.
-  const SPAWNS: [&str; 4] = [
+  // issues or a check's `run`, saga's own two executables, and git reading the changes under review, so any other program or argument no longer matches.
+  const SPAWNS: [&str; 5] = [
     "  let mut command = Command::new(\"sh\");\n  match start {\n    Start::Now => command.args([\"-c\", run]).stdin(Stdio::null()),\n    Start::Released => command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\"\").as_str(), \"sh\", run]).stdin(Stdio::piped()),\n    Start::ReleasedWithNoInput => command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\" < /dev/null\").as_str(), \"sh\", run]).stdin(Stdio::piped()),",
     "  let mut found = Vec::new();\n  if let Ok(executable) = std::env::current_exe() {\n    found.push(executable.with_file_name(\"saga-window\"));\n  }\n  found.push(PathBuf::from(\"saga-window\"));\n  for program in found {\n    if let Ok(status) = Command::new(program)",
     "    let Ok(program) = std::env::current_exe() else { return };\n    let _ = Command::new(program)",
     "  let mut command = std::process::Command::new(std::env::current_exe().context(\"cannot find saga's own executable\")?);",
+    "  let mut command = Command::new(\"git\");\n  command.args([\"--no-optional-locks\", \"-c\", \"core.quotePath=false\"]).args(args).current_dir(folder);",
   ];
 
   // Whether every spawn in `text` is one of SPAWNS, reaching `Command` under no other name.
@@ -5487,7 +5488,7 @@ mod other_tools {
 
   #[test]
   fn a_spawn_of_a_program_saga_chose_is_found() {
-    let [sh, window, decide, _] = SPAWNS;
+    let [sh, window, decide, _, _] = SPAWNS;
     let mutated = [
       String::from("Command::new(\"curl\")"),
       String::from("let program = \"curl\";\nCommand::new(program)"),
@@ -5528,7 +5529,7 @@ mod other_tools {
   }
 
   #[test]
-  fn the_cli_spawns_only_sh_itself_and_its_window() {
+  fn the_cli_spawns_only_sh_git_itself_and_its_window() {
     for path in files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
       let text = fs::read_to_string(&path).unwrap();
 
@@ -15805,6 +15806,130 @@ mod editing {
       let signed = project.decide(&project.held_request(), "accept");
       assert_eq!(signed.code, 0, "{}", signed.text);
       assert!(listing(&project).contains("  active  2. Write last\n"), "{}", listing(&project));
+    }
+  }
+}
+
+mod changes_under_review {
+  use super::*;
+
+  fn git(folder: &Path, args: &[&str]) {
+    let mut command = Command::new("git");
+    command.args(["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "init.defaultBranch=main", "-c", "core.hooksPath=none"]);
+    command.args(args).current_dir(folder).env_remove("GIT_DIR").env_remove("GIT_INDEX_FILE").env_remove("GIT_WORK_TREE");
+    let ran = command.output().unwrap();
+    assert!(ran.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&ran.stderr));
+  }
+
+  fn reviewed() -> Project {
+    let project = Project::new();
+    let reviewer = reviewer_script(&project, "tee .brief | sh scripts/review");
+    project.write_config(&serde_json::json!({ "saga": { "hooks": { "review": reviewer }, "round_cap": 5 } }).to_string());
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.saga(&["start", "reviews"]);
+    project
+  }
+
+  // A repository with one pushed commit, one unpushed, one staged edit, one unstaged and one new file.
+  fn changed(project: &Project, folder: &str) {
+    let root = project.root.join(folder);
+    let far = format!("{}.git", folder);
+    git(&project.root, &["init", "--quiet", "--bare", &far]);
+    git(&project.root, &["init", "--quiet", folder]);
+    let write = |name: &str, text: &str| project.write(&format!("{}/{}", folder, name), text);
+    write("staged.txt", "old\n");
+    write("edited.txt", "old\n");
+    write("pushed.txt", "pushed line\n");
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "--quiet", "-m", "pushed commit"]);
+    git(&root, &["remote", "add", "origin", &project.root.join(&far).to_string_lossy()]);
+    git(&root, &["push", "--quiet", "--set-upstream", "origin", "main"]);
+    write("committed.txt", "committed line\n");
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "--quiet", "-m", "unpushed commit"]);
+    write("staged.txt", "staged line\n");
+    git(&root, &["add", "."]);
+    write("edited.txt", "edited line\n");
+    write("sub/new é.txt", "new line\n");
+  }
+
+  #[test]
+  fn the_reviewer_is_given_the_changes_in_a_file() {
+    let project = reviewed();
+    changed(&project, "one");
+    changed(&project, "two");
+    project.write(".saga/repos", "one\n\ntwo HEAD~1\n");
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let brief = project.read(".brief");
+    assert!(brief.contains("Read what changed in .saga/review/reviews/1-one.diff, .saga/review/reviews/2-two.diff: "), "{}", brief);
+    for file in ["1-one.diff", "2-two.diff"] {
+      let text = project.read(&format!(".saga/review/reviews/{}", file));
+      for part in ["?? \"sub/new é.txt\"", "+staged line", "+edited line", "+new line", "unpushed commit", "+committed line"] {
+        assert!(text.contains(part), "{} lacks {}:\n{}", file, part, text);
+      }
+      assert!(!text.contains("pushed line"), "{}", text);
+    }
+    let left = Command::new("git").args(["status", "--short"]).current_dir(project.root.join("one")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&left.stdout), " M edited.txt\nM  staged.txt\n?? sub/\n");
+  }
+
+  #[test]
+  fn a_project_that_is_a_repository_needs_no_list() {
+    let project = reviewed();
+    git(&project.root, &["init", "--quiet"]);
+    project.write("draft.txt", "first draft\n");
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let folder = fs::read_dir(project.root.join(".saga/review/reviews")).unwrap();
+    let files: Vec<PathBuf> = folder.map(|entry| entry.unwrap().path()).collect();
+    assert_eq!(files.len(), 1, "{:?}", files);
+    let text = fs::read_to_string(&files[0]).unwrap();
+    assert!(text.contains("+first draft") && text.contains("# No commits yet"), "{}", text);
+  }
+
+  #[test]
+  fn an_empty_git_folder_is_no_repository() {
+    let project = reviewed();
+    fs::create_dir(project.root.join(".git")).unwrap();
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.read(".brief").contains("Find what this step changed in the working tree yourself"));
+    assert!(!project.root.join(".saga/review/reviews").exists());
+  }
+
+  #[test]
+  fn commits_with_nothing_to_compare_are_said_to_be_left_out() {
+    let project = reviewed();
+    changed(&project, "one");
+    project.write(".saga/repos", "one\n");
+    git(&project.root.join("one"), &["remote", "remove", "origin"]);
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let text = project.read(".saga/review/reviews/1-one.diff");
+    assert!(text.contains("# Commits left out: this repository has no remote to compare with, and .saga/repos names no base commit for it"), "{}", text);
+  }
+
+  #[test]
+  fn a_failed_git_stops_the_review() {
+    let project = reviewed();
+    changed(&project, "one");
+    for listed in ["one no-such-commit\n", "missing\n", "one\nscripts/..\n"] {
+      project.write(".saga/repos", listed);
+
+      let run = project.review("approve");
+
+      assert_eq!(run.code, 2, "{}: {}", listed, run.text);
+      assert!(run.text.contains("cannot read the changes of "), "{}: {}", listed, run.text);
+      assert!(!project.root.join(".brief").exists(), "the reviewer ran for {}", listed);
     }
   }
 }

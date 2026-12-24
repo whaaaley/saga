@@ -55,6 +55,7 @@ mod requests {
 mod gates {
   pub(crate) mod attempt;
   pub(crate) mod build;
+  pub(crate) mod changes;
   pub(crate) mod check;
   pub(crate) mod drive;
   pub(crate) mod end;

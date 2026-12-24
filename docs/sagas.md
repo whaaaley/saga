@@ -441,5 +441,5 @@ With no key, nothing in saga keeps an agent from answering a request itself. Ins
 saga never chooses a tool for the user. Every outside program the binary runs is one the user named, and it runs none it picked itself, as it would by calling `curl` rather than whatever the user prefers.
 
 - The agents come from the saga config, `hooks.review` and `hooks.build`, and each check comes from its saga file's `run`, all run through `sh -c` in the project folder.
-- Beyond `sh`, the CLI runs only itself and the `saga-window` installed beside it, so a test names every program it spawns.
+- Beyond `sh`, the CLI runs only itself, the `saga-window` installed beside it, and `git` to read the changes a reviewer is given ([The changes](gates.md#the-changes)), so a test names every program it spawns.
 - saga names no other tool, reads no other tool's state or requests, and assumes nothing else is installed.
