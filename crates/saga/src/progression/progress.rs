@@ -206,7 +206,6 @@ pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> St
       at,
       title: title(saga, &saga.entries[entry]),
       steps: saga.entries[entry].count,
-      reached: 0,
     });
   }
   State {
@@ -273,11 +272,7 @@ pub(crate) fn unmet(saga: &Saga, state: &State) -> Option<String> {
 
 pub(crate) fn open_next(saga: &Saga, state: State) -> State {
   match saga.entries.iter().position(|entry| !is_worked_past(&state, &entry.id)) {
-    Some(entry) => {
-      let id = &saga.entries[entry].id;
-      let reached = state.began.iter().find(|began| &began.id == id).map_or(0, |began| began.reached);
-      place(saga, state, entry, reached.min(saga.entries[entry].count - 1))
-    }
+    Some(entry) => place(saga, state, entry, 0),
     None => finish(state),
   }
 }

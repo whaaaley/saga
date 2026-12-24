@@ -365,12 +365,12 @@ Steps inside an entry have no ids, so saga knows the active step by its place in
 - An entry whose active step, or any step after it, is alike a step before it in every field gives an edit nothing to tell the two apart by. While it is being worked, every command that reads the saga after an edit to its steps exits 2 with `<title> repeats a step, so its steps cannot change until it is done`.
 - Both rules cover the fixes before a running fix as they cover the steps before an active one.
 
-### Removing and bringing back
+### Removing
 
 - An edit may remove an entry whatever its state, one with a user gate included, since user gates are saga's only permission check.
 - When it held the active step the run goes on at the first entry that has not passed, a question that step had asked going with it, or the saga is complete when none is left.
 - The steps after it are renumbered, since a number is a step's place in the file. The work it left in the tree stays as it is.
-- saga keeps a removed entry's record, its passed steps, round counts and findings by round, until the run ends. An entry that comes back under its id gets that record back, except that a step that was being worked starts again from its beginning. Its id stays taken, so no new entry is ever given it.
+- saga forgets a removed entry once a command keeps the edit. An entry put back after that, or a new one under the same id, starts at its first step. To move an entry, make the edit in one write.
 
 ### Renaming
 
@@ -393,13 +393,12 @@ Steps inside an entry have no ids, so saga knows the active step by its place in
 - Keeping an edit records the new hash and leaves every entry the edit kept as it was: passed steps stay passed, the active step stays active, and round counts and findings stay.
 - An edit put back before any such command leaves nothing behind.
 
-The command that keeps an edit prints `took the edited saga` before anything else, and `saga go` does it before it runs any gate. Under it comes one line, indented by two spaces, for each begun entry that lost something or came back, in the order the entries began, and none when nothing did:
+The command that keeps an edit prints `took the edited saga` before anything else, and `saga go` does it before it runs any gate. Under it comes one line, indented by two spaces, for each begun entry that lost something, in the order the entries began, and none when nothing did:
 
 | Line | For an entry that |
 | --- | --- |
 | `removes <title>: passed`, `removes <title>: in progress` or `removes <title>: waiting on you` | is gone, by its passed or active state, `waiting on you` when its active step had asked the user something |
 | `shortens <title>: <n> steps, was <m>` | has fewer steps left, as when a step leaves the chapter it includes, `step` when `<n>` is 1 |
-| `returns <title>: <p> of <n> steps passed` | was removed and is back under its id, `step` when `<n>` is 1 |
 
 - `<title>` is the entry's label, or its first step's title, and `<m>` its steps, as saga recorded them in the state when the entry began or when it last took an edit that kept it, so an entry is named after its text is gone.
 - The history records it as one event, `Took the edited saga: ` and those lines joined by `; `, or `Took the edited saga` when there are none.

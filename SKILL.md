@@ -84,8 +84,8 @@ A hand edit that moves an active or passed entry can leave the state naming work
 Run `saga lint <saga>` after any hand edit of a started saga's file, before any other command, putting back each `error:` line it names
 Lint names every break at once with the refusal every command would give, where the next command stops at the first and the window shows only that refusal
 
-Read the lines `saga go` prints under `took the edited saga`, and put back a begun chapter you did not mean to remove, under the same `id`
-A removed chapter keeps its passed steps until the run ends, so putting it back loses only the step that was being worked
+Read the lines `saga go` prints under `took the edited saga`, and put back a begun chapter you did not mean to remove
+saga forgets a chapter once an edit removes it, so one put back runs again from its first step: move a chapter in one write, never as a cut and a later paste
 
 Leave docs, tests and code uncommitted through a piece of work's chapters, committing them together as one commit at its commit chapter
 One commit per feature or fix reads and reverts as a unit, where a docs, test or feat commit alone records a step nobody can use apart from the others

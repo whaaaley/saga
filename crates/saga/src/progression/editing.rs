@@ -1,59 +1,27 @@
 use crate::format::saga::Saga;
 use crate::format::{ids, include};
 use crate::progression::progress;
-use crate::progression::types::{Active, Began, Mark, Removed, State, Stopped};
+use crate::progression::types::{Active, Began, Mark, State, Stopped};
 use crate::requests::pin;
 
 fn count_of(saga: &Saga, id: &str) -> Option<usize> {
   saga.entries.iter().find(|entry| entry.id == id).map(|entry| entry.count)
 }
 
-fn split<T>(items: &mut Vec<T>, goes: impl Fn(&T) -> bool) -> Vec<T> {
-  let (gone, stays) = std::mem::take(items).into_iter().partition(goes);
-  *items = stays;
-  gone
-}
-
-fn set_aside(state: &mut State, began: Began) -> Removed {
-  let id = began.id.clone();
-  let worked = state.active.take_if(|active| active.entry == id).map(|active| active.inner);
-  let at_active = |inner: usize| worked == Some(inner);
-  let reached = worked.unwrap_or(began.reached);
-  let mut kept = split(&mut state.kept, |round| round.id == id);
-  kept.retain(|round| !at_active(round.inner));
-  Removed {
-    passed: split(&mut state.passed, |passed| passed.id == id).pop(),
-    rounds: split(&mut state.rounds, |record| record.id == id),
-    signed: split(&mut state.signed, |signed| signed.id == id),
-    began: Began { reached, ..began },
-    kept,
-  }
-}
-
-fn bring_back(state: &mut State, back: Removed) {
-  state.passed.extend(back.passed);
-  state.rounds.extend(back.rounds);
-  state.kept.extend(back.kept);
-  state.signed.extend(back.signed);
-  state.began.push(back.began);
-}
-
 pub(crate) fn kept(saga: &Saga, stored: State) -> State {
   let mut state = stored;
   let here = |id: &str| count_of(saga, id).is_some();
-  for back in split(&mut state.removed, |removed| here(&removed.began.id)) {
-    bring_back(&mut state, back);
-  }
-  for began in split(&mut state.began, |began| !here(&began.id)) {
-    let gone = set_aside(&mut state, began);
-    state.removed.push(gone);
-  }
+  state.active = state.active.filter(|active| here(&active.entry));
+  state.passed.retain(|passed| here(&passed.id));
+  state.rounds.retain(|record| here(&record.id));
+  state.kept.retain(|round| here(&round.id));
+  state.signed.retain(|signed| here(&signed.id));
+  state.began.retain(|began| here(&began.id));
   state
 }
 
 fn known(stored: &State) -> Vec<String> {
-  let removed = stored.removed.iter().map(|removed| &removed.began);
-  stored.began.iter().chain(removed).map(|began| began.id.clone()).collect()
+  stored.began.iter().map(|began| began.id.clone()).collect()
 }
 
 fn worked(stored: &State, id: &str) -> Option<&'static str> {
@@ -77,13 +45,7 @@ fn changes(saga: &Saga, stored: &State) -> Vec<String> {
     Some(count) if count < began.steps => Some((began.at, format!("shortens {}: {}, was {}", began.title, counted(count), began.steps))),
     Some(_) => None,
   };
-  let returned = |removed: &Removed| {
-    let began = &removed.began;
-    let count = count_of(saga, &began.id)?;
-    let passed = removed.passed.as_ref().map_or(began.reached, |passed| passed.steps).min(count);
-    Some((began.at, format!("returns {}: {} of {} passed", began.title, passed, counted(count))))
-  };
-  let mut found: Vec<(u64, String)> = stored.began.iter().filter_map(lost).chain(stored.removed.iter().filter_map(returned)).collect();
+  let mut found: Vec<(u64, String)> = stored.began.iter().filter_map(lost).collect();
   found.sort_by_key(|(at, _)| *at);
   found.into_iter().map(|(_, line)| line).collect()
 }

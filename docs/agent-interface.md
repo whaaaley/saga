@@ -179,13 +179,12 @@ next: tell the user the saga is paused, then stop
 
 ### 8. The saga changed
 
-`saga go` takes an edit before it runs a gate, and says so ahead of its own lines, with one line for each begun entry the edit removes, shortens or brings back:
+`saga go` takes an edit before it runs a gate, and says so ahead of its own lines, with one line for each begun entry the edit removes or shortens:
 
 ```text
 took the edited saga
   removes Search filters: in progress
   shortens Export: 4 steps, was 6
-  returns Search labels: 3 of 5 steps passed
 ```
 
 An edit saga cannot take is a refusal (scenario 10), as `step 7 is being worked: put back the steps before it in Export`, until the file is fixed.

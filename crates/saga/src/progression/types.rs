@@ -36,8 +36,6 @@ pub(crate) struct State {
   pub(crate) began: Vec<Began>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) signed: Vec<Signed>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) removed: Vec<Removed>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) paused: bool,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -317,21 +315,6 @@ pub(crate) struct Began {
   pub(crate) at: u64,
   pub(crate) title: String,
   pub(crate) steps: usize,
-  #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
-  pub(crate) reached: usize,
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
-pub(crate) struct Removed {
-  pub(crate) began: Began,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) passed: Option<Passed>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) rounds: Vec<Rounds>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) kept: Vec<Kept>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) signed: Vec<Signed>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]

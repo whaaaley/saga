@@ -14068,40 +14068,51 @@ mod editing {
     }
 
     #[test]
-    fn a_passed_entry_cut_and_pasted_across_a_go_is_still_passed() {
+    fn a_passed_entry_put_back_after_a_go_runs_again() {
       let project = three();
       project.write("a", "");
       project.advance(&[]);
       let first = cut(&project, 0);
       project.advance(&[]);
-      let left = blocks(&project).concat();
-      project.write("sagas/plan.toml", &format!("{HEAD}{first}{left}"));
+      fs::remove_file(project.root.join("a")).unwrap();
+      append(&project, &first);
 
       let taken = project.saga(&["go"]);
 
-      assert!(taken.text.starts_with("took the edited saga\n  returns First: 1 of 1 step passed\n"), "{}", taken.text);
-      let status = listing(&project);
-      assert!(status.contains("  passed  1. Write a\n"), "{status}");
-      assert!(status.contains("  active  2. Write b\n"), "{status}");
+      assert!(!taken.text.contains("returns"), "{}", taken.text);
+      assert!(listing(&project).contains("  locked  3. Write a\n"), "{}", listing(&project));
     }
 
     #[test]
-    fn an_entry_cut_while_it_was_worked_goes_on_at_the_step_it_had_reached() {
+    fn another_entry_under_a_removed_one_s_id_runs_every_step_of_its_own() {
+      let project = three();
+      project.write("a", "");
+      project.advance(&[]);
+      let first = cut(&project, 0);
+      project.advance(&[]);
+      append(&project, &first.replace("First", "Fourth").replace("Write a", "Write d").replace("path = \"a\"", "path = \"d\""));
+      project.write("b", "");
+      project.write("c", "");
+
+      project.advance(&[]);
+
+      assert!(listing(&project).contains("  active  3. Write d\n"), "{}", listing(&project));
+    }
+
+    #[test]
+    fn an_entry_cut_while_it_was_worked_starts_again_at_its_first_step() {
       let project = in_chapter(&[step("Write a", "a"), step("Write b", "b"), step("Write c", "c")]);
       project.write("a", "");
       project.advance(&[]);
       let body = cut(&project, 0);
       project.advance(&[]);
+      fs::remove_file(project.root.join("a")).unwrap();
       append(&project, &body);
-
-      let taken = project.saga(&["go"]);
-
-      assert!(taken.text.starts_with("took the edited saga\n  returns Body: 1 of 3 steps passed\n"), "{}", taken.text);
       project.write("last", "");
+
       project.advance(&[]);
-      let status = listing(&project);
-      assert!(status.contains("  passed  2. Write a\n"), "{status}");
-      assert!(status.contains("  active  3. Write b\n"), "{status}");
+
+      assert!(listing(&project).contains("  active  2. Write a\n"), "{}", listing(&project));
     }
 
     #[test]
@@ -14119,21 +14130,6 @@ mod editing {
       assert!(run.text.contains("b.rs:2 is wrong"), "{}", run.text);
       let status = listing(&project);
       assert!(status.contains("    round 1\n") && !status.contains("    round 2\n") && !status.contains("a.rs:1"), "{status}");
-    }
-
-    #[test]
-    fn a_new_entry_never_gets_the_id_of_a_removed_one() {
-      let project = three();
-      project.write("a", "");
-      project.advance(&[]);
-      keep(&project, &[1, 2]);
-      project.advance(&[]);
-      append(&project, &entry("Fourth", "a"));
-
-      project.advance(&[]);
-
-      assert!(blocks(&project)[2].contains("id = \"c4\""), "{}", project.read("sagas/plan.toml"));
-      assert!(listing(&project).contains("  locked  3. Write a\n"), "{}", listing(&project));
     }
 
     #[test]
