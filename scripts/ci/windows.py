@@ -144,7 +144,7 @@ def main():
     print("ok: nothing runs while nothing changes", flush=True)
 
     before = reads(home, "one")
-    code, said = inside('cd "$HOME/my work/one" && /opt/saga/saga accept && touch first && /opt/saga/saga go')
+    code, said = inside('cd "$HOME/my work/one" && touch first && /opt/saga/saga go')
     print(said, flush=True)
     until("a change inside WSL is read again", lambda: reads(home, "one") > before)
     quiet()
@@ -170,7 +170,7 @@ def main():
     quiet()
     window.shot("opened")
     before = reads(home, "two")
-    inside('cd "$HOME/my work/two" && /opt/saga/saga accept && touch first && /opt/saga/saga go')
+    inside('cd "$HOME/my work/two" && touch first && /opt/saga/saga go')
     until("started alone it reads a change again", lambda: reads(home, "two") > before)
     quiet()
     window.shot("changed")

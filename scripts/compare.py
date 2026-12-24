@@ -126,8 +126,7 @@ def write_fabro(project, name, pairs, edges, extra=""):
 def start(project, tool, name):
     """The command that runs a workflow from its start to where it stops."""
     if tool == "saga":
-        # Accept is the user's press, given here for a scratch project of this script's own.
-        return f"id=$(saga start --force {name} | sed -n 's/^id: //p') && saga accept --id $id && saga go --saga {name}"
+        return f"saga start --force {name} && saga go --saga {name}"
     if tool == "conductor":
         return f"conductor --silent run {name}.conductor.yaml"
     if tool == "archon":
