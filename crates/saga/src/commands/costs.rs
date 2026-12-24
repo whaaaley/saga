@@ -17,6 +17,7 @@ struct Spent {
   carried: u64,
   cpu: u64,
   memory: u64,
+  unmeasured: usize,
 }
 
 impl std::iter::Sum for Spent {
@@ -29,6 +30,7 @@ impl std::iter::Sum for Spent {
       carried: sum.carried + one.carried,
       cpu: sum.cpu + one.cpu,
       memory: sum.memory.max(one.memory),
+      unmeasured: sum.unmeasured + one.unmeasured,
     })
   }
 }
@@ -71,12 +73,10 @@ type Row = [String; HEADS.len()];
 
 fn ended(text: &str) -> Option<Ended> {
   let (step, rest) = text.strip_prefix("Run ended on step ")?.split_once(": ")?;
-  let mut fields = rest.rsplitn(9, ' ');
-  let mut number = || fields.next()?.parse::<u64>().ok();
-  let (memory, cpu) = (number()?, number()?);
-  let (calls, output, cached, new) = (number()?, number()?, number()?, number()?);
-  let (_, time) = (number()?, number()?);
-  let (agent, outcome) = fields.next()?.split_once(' ')?;
+  let named = rest.trim_end_matches(|part: char| part.is_ascii_digit() || part == ' ');
+  let numbers: Vec<u64> = rest[named.len()..].split_whitespace().filter_map(|number| number.parse().ok()).collect();
+  let [time, _, new, cached, output, calls, ref measured @ ..] = numbers[..] else { return None };
+  let (agent, outcome) = named.split_once(' ')?;
   let carried = if calls > 0 { new + cached } else { 0 };
   let spent = Spent {
     new,
@@ -84,8 +84,9 @@ fn ended(text: &str) -> Option<Ended> {
     output,
     calls,
     carried,
-    cpu,
-    memory,
+    cpu: measured.first().copied().unwrap_or_default(),
+    memory: measured.get(1).copied().unwrap_or_default(),
+    unmeasured: usize::from(matches!(agent, "check" | "builder") && measured.is_empty()),
   };
   Some(Ended {
     step: step.parse().ok()?,
@@ -165,6 +166,14 @@ fn size(kib: u64) -> String {
   if megabytes < 1000 { format!("{} MB", megabytes) } else { format!("{:.1} GB", megabytes as f64 / 1000.0) }
 }
 
+fn cpu(spent: &Spent) -> String {
+  match (spent.cpu, spent.unmeasured) {
+    (0, _) => String::from("0"),
+    (_, 0) => time(spent.cpu),
+    _ => format!("{}+", time(spent.cpu)),
+  }
+}
+
 fn per_call(spent: &Spent) -> u64 {
   spent.carried.checked_div(spent.calls).unwrap_or_default()
 }
@@ -177,7 +186,7 @@ fn line(title: &str, took: u64, waited: u64, spent: &Spent) -> String {
     }
   };
   add(waited, format!("waited {}", time(waited)));
-  add(spent.cpu, format!("{} CPU", time(spent.cpu)));
+  add(spent.cpu, format!("{} CPU", cpu(spent)));
   add(spent.memory, format!("{} at most", size(spent.memory)));
   add(spent.new, format!("{} new", compact(spent.new)));
   add(spent.cached, format!("{} cached", compact(spent.cached)));
@@ -262,7 +271,7 @@ fn add_step(kinds: &mut BTreeMap<String, Kind>, step: &Step) {
 
 fn row(what: &str, kind: &Kind) -> Row {
   let spent = &kind.spent;
-  let told = |count: u64, text: String| if count > 0 { text } else { String::from("0") };
+  let memory = if spent.memory > 0 { size(spent.memory) } else { String::from("0") };
   let first = format!("{}%", kind.first * 100 / kind.steps.max(1));
   [
     compact(spent.new),
@@ -271,8 +280,8 @@ fn row(what: &str, kind: &Kind) -> Row {
     spent.calls.to_string(),
     compact(per_call(spent)),
     time(kind.time),
-    told(spent.cpu, time(spent.cpu)),
-    told(spent.memory, size(spent.memory)),
+    cpu(spent),
+    memory,
     kind.runs.to_string(),
     first,
     String::from(what),

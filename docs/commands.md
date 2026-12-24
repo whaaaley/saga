@@ -493,6 +493,7 @@ The other forms of `saga status` print something else in place of these blocks. 
 - A step's time runs from the pass before it to its own pass, so it holds the agent's own work too. The first step's begins with its first run, or with the restart the history names. `waited` is the time it stood waiting for the user, or paused, and is not part of that time.
 - `<n> calls of <size>` is how often the runs asked their model, and what one call carried on average: `new` and `cached` together, divided by the calls, over the runs that reported calls. For a reviewer that keeps its conversation, that is close to how large the conversation is.
 - `<time> CPU` is the processor time the checks used, and `<size> at most` the memory of the largest one. More CPU time than time means a check kept several cores busy, and much less means it waited. [What a check used](#what-a-check-used) says what is counted.
+- A `+` after the CPU time, as in `40m+ CPU`, says that some of the runs with a check were recorded before saga measured it, so the real sum is higher.
 - A part that is 0 is left out, but for the time.
 
 `saga status --costs` answers it across every project saga knows, running and [ended](#what-is-kept) sagas alike:
@@ -500,7 +501,8 @@ The other forms of `saga status` print something else in place of these blocks. 
 - Each line is one kind of run: the agent and the first sentence of the step's title. A step from a shared chapter reads the same in every project, so its runs add up on one line. Runs of a step that has not passed are left out.
 - `runs` counts them, and `first` is the share of steps that passed on that agent's first run. A low number means rework.
 - The most new tokens come first, then the longest time, then the title in alphabetical order.
-- `cpu` adds up the processor time of the runs, and `memory` is the largest any of them used. Both are 0 for a run that has none.
+- `cpu` adds up the processor time of the runs, and `memory` is the largest any of them used. Both are 0 when no run has them.
+- A `+` after `cpu` says the same as above. The tokens, time and rounds of such a run count as any other's.
 - A project whose folder or history can't be read is skipped.
 
 Times read as `39s`, `9m` or `1h 4m`, memory as `48 MB` or `2.1 GB`, and counts as in [Token counts](gates.md#token-counts).

@@ -12560,9 +12560,68 @@ new  cached  output  calls  per call  time  cpu  memory  runs  first  what
   }
 
   #[test]
-  fn a_run_line_without_cpu_and_memory_is_left_out() {
+  fn a_run_line_without_cpu_and_memory_counts_with_only_those_two_unknown() {
     let project = started();
-    let events = "110 Run ended on step 1: check check passed 2000 3 0 0 0 0\n110 Step 1 passed: Lint it\n120 Run ended on step 2: check check passed 2000 3 0 0 0 0 0 0\n120 Step 2 passed: Test it";
+    let older = "
+      110 Run ended on step 1: check check failed 60000 3 0 0 0 0
+      120 Run ended on step 1: check check passed 60000 3 0 0 0 0
+      120 Step 1 passed: Test it
+      130 Run ended on step 2: second-opinion 2 of 2 stand 9000 3 700 4000 90 2
+      130 Step 2 passed: Read it
+    ";
+    let newer = "
+      110 Run ended on step 1: check check passed 60000 3 0 0 0 0 300000 976000
+      110 Step 1 passed: Test it
+      120 Run ended on step 2: second-opinion 1 of 1 stand 9000 3 700 4000 90 2 0 0
+      120 Step 2 passed: Read it
+    ";
+    project.write(".saga/history/plan.log", &log(&run_of(&project), older));
+    let before = project.saga(&["status", "--costs"]);
+    project.write(".saga/completed/plan-7/history.log", &log("7", newer));
+
+    let after = project.saga(&["status", "--costs"]);
+
+    let expected = "\
+new  cached  output  calls  per call  time  cpu  memory  runs  first  what
+700      4k      90      2        2k    9s    0       0     1   100%  second-opinion: Read it
+  0       0       0      0         0    2m    0       0     2     0%  check: Test it
+";
+    assert_eq!(before.text, expected);
+    let expected = "\
+new  cached  output  calls  per call  time  cpu  memory  runs  first  what
+ 1k      8k     180      4        2k   18s    0       0     2   100%  second-opinion: Read it
+  0       0       0      0         0    3m  5m+  999 MB     3    50%  check: Test it
+";
+    assert_eq!(after.text, expected);
+    let told = project.saga(&["status", "--saga", "plan", "--costs"]);
+    assert!(told.text.contains("    second-opinion 2 of 2 stand: 9s, 700 new, "), "{}", told.text);
+  }
+
+  #[test]
+  fn a_plus_after_the_cpu_time_of_one_saga_tells_of_a_check_or_builder_without_it_and_never_of_a_reviewer() {
+    let project = started();
+    let events = "
+      110 Run ended on step 1: check check failed 60000 3 0 0 0 0
+      120 Run ended on step 1: check check passed 60000 3 0 0 0 0 300000 976000
+      120 Step 1 passed: Test it
+      130 Run ended on step 2: reviewer approved 9000 3 700 4000 90 2
+      140 Run ended on step 2: check check passed 9000 3 0 0 0 0 300000 976000
+      140 Step 2 passed: Read it
+      150 Run ended on step 3: builder check failed 9000 3 700 4000 90 2
+      160 Run ended on step 3: builder check passed 9000 3 700 4000 90 2 300000 976000
+      160 Step 3 passed: Build it
+    ";
+    let told = costs_of(&project, events);
+
+    assert!(told.contains("step 1: Test it: 1m, 5m+ CPU, "), "{}", told);
+    assert!(told.contains("step 2: Read it: 20s, 5m CPU, "), "{}", told);
+    assert!(told.contains("step 3: Build it: 20s, 5m+ CPU, "), "{}", told);
+  }
+
+  #[test]
+  fn a_run_line_without_tokens_is_left_out() {
+    let project = started();
+    let events = "110 Run ended on step 1: check check passed 2000 3\n110 Step 1 passed: Lint it\n120 Run ended on step 2: check check passed 2000 3 0 0 0 0 0 0\n120 Step 2 passed: Test it";
     project.write(".saga/history/plan.log", &log("7", events));
 
     assert_eq!(listed(&project), ["check: Test it"]);
