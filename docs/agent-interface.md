@@ -438,6 +438,31 @@ One line per review round that reported tokens: step, round, new tokens, cached 
 2 2 130186 5777624
 ```
 
+#### `saga status --saga <name> --costs`
+
+What each chapter, step and run of the started run cost, in order. [What the work costs](commands.md#what-the-work-costs) says how to read it. Exit 0, or 2 when no saga of that name is started.
+
+```text
+chapter 29: Correct token counts: 1h 4m, waited 41m, 25k new, 1.8M cached, 3k output, 10 calls of 179k
+  step 87: Review the reproducing tests: 9m, 25k new, 1.8M cached, 3k output, 10 calls of 179k
+    reviewer rejected: 39s, 21k new, 1.4M cached, 2k output, 8 calls of 172k
+    reviewer approved: 21s, 4k new, 410k cached, 1k output, 2 calls of 207k
+  step 88: Show the user the design: 55m, waited 41m
+under way: 12s
+  step 89: 12s
+    check check failed: 12s
+```
+
+#### `saga status --costs`
+
+What costs the most across every project, one line for each kind of run. Exit 0. It prints `no costs recorded yet` when there is nothing to list.
+
+```text
+ new  cached  output  calls  per call    time  runs  first  what
+812k   31.2M     90k    180      177k  2h 14m    41    63%  reviewer: Review the fix
+   0       0       0      0         0  5h 12m   211    48%  check: Make every test pass
+```
+
 #### `saga status --features`
 
 One line per feature and window setting, in name order. Exit 0, or 2 on an unreadable config.
@@ -482,7 +507,7 @@ run: started 1797540890884 reviewer
 The saga's history events after sequence `<seq>` of run `<run>`, one per line as `<seq> <event>`, for the window's toasts and pulses. Exit 0. A cursor of any other form exits 2 with `<cursor> is not a <run>:<seq> cursor`, and a cursor of an earlier run with `<name> was restarted since run <run>; it acts on no other run`.
 
 ```text
-1 Run ended on step 1: check check passed 51416 3319
+1 Run ended on step 1: check check passed 51416 3319 0 0 0 0
 2 Step 1 passed: Write the contract for saga search
 3 Chapter 1 passed: Search
 ```
@@ -534,7 +559,7 @@ unlock id: <id>
 {"verdict": "reject", "id": "<id>", "findings": [{"rule": "A second start never loses a project", "at": "src/a.rs:3", "lines": "let _ = sent;", "problem": "a failed send is dropped", "level": "certain"}]}
 {"verdict": "escalate", "id": "<id>", "reason": "..."}
 ```
-Optionally one `{"tokens": {"new": 1200, "cached": 48000}}` line.
+Optionally one `{"tokens": {"new": 1200, "cached": 48000}}` line, which may hold `output` and `calls` too, as [Token counts](gates.md#token-counts) says.
 **Follow-up when the last line is no answer:**
 ```text
 Your reply did not end with a JSON line saga could read, so resend your review.

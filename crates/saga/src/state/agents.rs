@@ -36,15 +36,19 @@ struct TokenLine {
   tokens: Counts,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, Copy, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Counts {
+pub(crate) struct Counts {
   new: u64,
   cached: u64,
+  #[serde(default)]
+  output: u64,
+  #[serde(default)]
+  calls: u64,
 }
 
-pub(crate) fn token_line(text: &str) -> Option<(u64, u64)> {
-  serde_json::from_str::<TokenLine>(text).ok().map(|line| (line.tokens.new, line.tokens.cached))
+fn token_line(text: &str) -> Option<Counts> {
+  serde_json::from_str::<TokenLine>(text).ok().map(|line| line.tokens)
 }
 
 fn session_line(text: &str) -> Option<&str> {
@@ -110,6 +114,12 @@ fn now_millis() -> u64 {
   std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
 }
 
+#[derive(Default)]
+struct Told {
+  session: Option<String>,
+  spent: Counts,
+}
+
 #[derive(Clone)]
 pub(crate) struct Log {
   path: PathBuf,
@@ -118,7 +128,7 @@ pub(crate) struct Log {
   mask: Option<String>,
   warned: Arc<AtomicBool>,
   counted: Option<(String, (String, usize), usize)>,
-  session: Arc<Mutex<Option<String>>>,
+  told: Arc<Mutex<Told>>,
   kept: Option<(PathBuf, PathBuf)>,
   started: Option<u64>,
   scored: Arc<Mutex<Option<(String, usize)>>>,
@@ -186,7 +196,7 @@ impl Log {
       mask: mask.map(String::from),
       warned: Arc::new(AtomicBool::new(false)),
       counted: None,
-      session: Arc::new(Mutex::new(None)),
+      told: Arc::new(Mutex::new(Told::default())),
       kept: None,
       started: None,
       scored: Arc::new(Mutex::new(None)),
@@ -213,16 +223,24 @@ impl Log {
   }
 
   fn count(&self, (name, place, round): &(String, (String, usize), usize), text: &str) -> std::io::Result<()> {
-    let Ok(mut session) = self.session.lock() else { return Ok(()) };
+    let Ok(mut told) = self.told.lock() else { return Ok(()) };
     if let Some(id) = session_line(text) {
-      *session = Some(String::from(id));
+      told.session = Some(String::from(id));
     }
-    let spent = match (token_line(text), total_line(text), session.as_ref()) {
+    let spent = match (token_line(text), total_line(text), told.session.as_ref()) {
       (Some(spent), _, _) => Some(spent),
-      (None, Some((new, cached)), Some(id)) => spent_since(id, new, cached)?,
+      (None, Some((new, cached)), Some(id)) => spent_since(id, new, cached)?.map(|(new, cached)| Counts { new, cached, ..Counts::default() }),
       _ => None,
     };
-    spent.map_or(Ok(()), |(new, cached)| add_tokens(name, place, *round, new, cached))
+    let Some(spent) = spent else { return Ok(()) };
+    let sum = told.spent;
+    told.spent = Counts {
+      new: sum.new + spent.new,
+      cached: sum.cached + spent.cached,
+      output: sum.output + spent.output,
+      calls: sum.calls + spent.calls,
+    };
+    add_tokens(name, place, *round, spent.new, spent.cached)
   }
 
   pub(crate) fn follow<R: std::io::Read + Send + 'static>(&self, mut stream: R, into: Option<Arc<Mutex<Vec<u8>>>>) -> std::thread::JoinHandle<()> {
@@ -314,7 +332,9 @@ impl Log {
     if let (Some((agent, step)), Some(started)) = (scored, self.started) {
       let printed = self.printed.load(Ordering::SeqCst);
       let outcome = outcome.lines().next().unwrap_or_default();
-      history::record(&[format!("Run ended on step {}: {} {} {} {}", step, agent, outcome, at.saturating_sub(started), printed)]);
+      let spent = self.told.lock().map(|told| told.spent).unwrap_or_default();
+      let numbers = [at.saturating_sub(started), printed as u64, spent.new, spent.cached, spent.output, spent.calls].map(|number| number.to_string());
+      history::record(&[format!("Run ended on step {}: {} {} {}", step, agent, outcome, numbers.join(" "))]);
     }
     let Ok(mut file) = self.file.lock() else { return };
     let Some(mut closing) = file.take() else { return };

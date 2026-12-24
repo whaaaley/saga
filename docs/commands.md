@@ -480,6 +480,29 @@ A block holds these lines, each only when it applies:
 
 The other forms of `saga status` print something else in place of these blocks. Each flag stands alone but for `--saga` and what its own section names. Any other pairing exits 2 with the usage. [window.md](window.md#commands-that-exist-for-the-window) states `--inputs`, `--agent-output` and `--events-after`.
 
+#### What the work costs
+
+`--costs` shows where time and tokens went. It reads the [history log](window.md#the-history-log) and changes nothing.
+
+`saga status --saga <name> --costs` answers it for one started saga, in the order the work was done:
+
+- A line for each chapter that passed, `chapter <k>: <label>`, sums its steps. A line for each step sums its runs: the builder, reviewer and check runs, each with its outcome. So each review round is a line of its own.
+- What has not passed yet comes last, under `under way`: the steps since the last chapter passed. A step there that has not passed shows only its number, since the history names a step as it passes.
+- Steps outside any labeled chapter sit with the chapter that passes next, or under `under way`.
+- A step's time runs from the pass before it to its own pass, so it holds the agent's own work too. The first step's begins with its first run, or with the restart the history names. `waited` is the time it stood waiting for the user, or paused, and is not part of that time.
+- `<n> calls of <size>` is how often the runs asked their model, and what one call carried on average: `new` and `cached` together, divided by the calls, over the runs that reported calls. For a reviewer that keeps its conversation, that is close to how large the conversation is.
+- A part that is 0 is left out, but for the time.
+
+`saga status --costs` answers it across every project saga knows, running and [ended](#what-is-kept) sagas alike:
+
+- Each line is one kind of run: the agent and the first sentence of the step's title. A step from a shared chapter reads the same in every project, so its runs add up on one line. Runs of a step that has not passed are left out.
+- `runs` counts them, and `first` is the share of steps that passed on that agent's first run. A low number means rework.
+- The most new tokens come first, then the longest time, then the title in alphabetical order.
+- A project whose folder or history can't be read is skipped.
+
+Times read as `39s`, `9m` or `1h 4m`, and counts as in [Token counts](gates.md#token-counts).
+The command exits 0, `--saga` with no such saga started exits 2, and any other flag beside `--costs` exits 2 with the usage.
+
 #### `--list`
 
 - `saga status --list` prints one line per started saga, sorted by name, `<name> <state> run <id>`. `<state>` is one of the five states above, and `<id>` the number `start` gives each run, new at every start.

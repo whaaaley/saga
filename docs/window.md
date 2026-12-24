@@ -199,7 +199,7 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 | `Review rejected on step <n>: <findings>` | an agent review gate's `reject` |
 | `Rejected by the user on step <n>: <reason>` | the user's reject |
 | `Check failed on step <n>: <reason>` | each failed check a run starts, a fix's included, `<reason>` as its stop gives it |
-| `Run ended on step <n>: <agent> <outcome> <duration ms> <lines>` | each builder, reviewer or check run as it ends |
+| `Run ended on step <n>: <agent> <outcome> <duration ms> <lines> <new> <cached> <output> <calls>` | each builder, reviewer or check run as it ends, with the [tokens](gates.md#token-counts) it reported, each 0 when it reported none |
 | `Chapter <k> passed: <label>` | the command whose pass leaves every step of labeled chapter `<k>` passed |
 | `Milestone <k> passed: <label>` | the command that passes milestone `<k>`'s last entry |
 | `Findings answered on step <n>` | the `saga go` that closes the open findings of step `<n>`'s live round |

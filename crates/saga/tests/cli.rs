@@ -9061,6 +9061,23 @@ mod token_counts {
     assert_eq!(run.text, "2 1 1500 20000\n2 2 2500 80000\n");
   }
 
+  fn run_ends(project: &Project) -> Vec<String> {
+    let history = project.read(".saga/history/plan.log");
+    let ended = history.lines().filter_map(|line| line.split_once(": reviewer ")).map(|(_, run)| run.rsplitn(5, ' ').collect::<Vec<&str>>());
+    ended.map(|numbers| format!("{} {} {} {}", numbers[3], numbers[2], numbers[1], numbers[0])).collect()
+  }
+
+  #[test]
+  fn a_run_ends_with_the_tokens_output_and_calls_it_reported() {
+    let project = reviewing();
+    let first = r#"echo '{"tokens": {"new": 1000, "cached": 20000, "output": 300, "calls": 4}}'"#;
+
+    let spent = rounds_spent(&project, &[String::from(first), so_far("a1", 1571, 9472), so_far("a1", 1590, 20512)]);
+
+    assert_eq!(spent, "2 1 1000 20000\n2 3 19 11040\n");
+    assert_eq!(run_ends(&project), ["1000 20000 300 4", "0 0 0 0", "19 11040 0 0"]);
+  }
+
   fn so_far(session: &str, new: u64, cached: u64) -> String {
     format!("echo 'session: {}'; echo 'tokens so far in this session: {} new, {} cached'", session, new, cached)
   }
@@ -12300,6 +12317,237 @@ mod screens {
   }
 }
 
+mod costs {
+  use super::*;
+
+  // The history of one run, one event for each line, `<second> <event>`.
+  fn log(run: &str, events: &str) -> String {
+    let dated = |(index, line): (usize, &str)| {
+      let (second, event) = line.trim().split_once(' ').unwrap();
+      format!("{} {} {}000 {}\n", run, index + 1, second, event)
+    };
+    events.trim().lines().enumerate().map(dated).collect()
+  }
+
+  const WORK: &str = "
+    100 Saga restarted: plan
+    300 Run ended on step 87: reviewer rejected 39000 12 21000 1360000 2000 8
+    300 Review rejected on step 87: 1. a.rs:1 is wrong
+    640 Run ended on step 87: reviewer approved 21000 9 4000 410000 1000 2
+    640 Step 87 passed: Review the reproducing tests. Name everything
+    700 Step 88 waits for the user: sign-off: Show the user the design
+    3160 Step 88 passed: Show the user the design
+    3160 Chapter 29 passed: Correct token counts
+    3172 Run ended on step 89: check check failed 12000 3 0 0 0 0
+    3172 Check failed on step 89: `false` exited with exit status: 1, expected 0
+  ";
+
+  fn started() -> Project {
+    let project = Project::new();
+    project.write("sagas/plan.toml", &one_step(r#"{ gate = "file_exists", path = "a" }"#));
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    project
+  }
+
+  fn run_of(project: &Project) -> String {
+    let state = project.read(".saga/state/plan.toml");
+    state.lines().find_map(|line| line.strip_prefix("run = ")).map(String::from).unwrap()
+  }
+
+  fn costs_of(project: &Project, events: &str) -> String {
+    project.write(".saga/history/plan.log", &log(&run_of(project), events));
+    let run = project.saga(&["status", "--saga", "plan", "--costs"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    run.text
+  }
+
+  #[test]
+  fn a_saga_tells_what_each_chapter_step_and_run_cost() {
+    let told = costs_of(&started(), WORK);
+
+    let expected = "\
+chapter 29: Correct token counts: 10m, waited 41m, 25k new, 1.8M cached, 3k output, 10 calls of 179k
+  step 87: Review the reproducing tests. Name everything: 9m, 25k new, 1.8M cached, 3k output, 10 calls of 179k
+    reviewer rejected: 39s, 21k new, 1.4M cached, 2k output, 8 calls of 172k
+    reviewer approved: 21s, 4k new, 410k cached, 1k output, 2 calls of 207k
+  step 88: Show the user the design: 1m, waited 41m
+under way: 12s
+  step 89: 12s
+    check check failed: 12s
+";
+    assert_eq!(told, expected);
+  }
+
+  #[test]
+  fn time_spent_paused_or_stuck_is_waited_and_a_run_after_it_is_not() {
+    let told = costs_of(
+      &started(),
+      "
+      100 Saga restarted: plan
+      110 Paused at step 1
+      170 Resumed at step 1
+      180 Step 1 is stuck: the reviewer gave no answer
+      4000 Run ended on step 1: check check passed 20000 3 0 0 0 0
+      4000 Step 1 passed: Write the first
+      ",
+    );
+
+    assert_eq!(told, "under way: 40s, waited 1h 4m\n  step 1: Write the first: 40s, waited 1h 4m\n    check check passed: 20s\n");
+  }
+
+  #[test]
+  fn the_first_step_of_a_plain_start_begins_with_its_first_run() {
+    let told = costs_of(
+      &started(),
+      "110 Run ended on step 1: check check failed 10000 3 0 0 0 0\n130 Run ended on step 1: check check passed 5000 3 0 0 0 0\n130 Step 1 passed: Write it",
+    );
+
+    assert_eq!(told, "under way: 30s\n  step 1: Write it: 30s\n    check check failed: 10s\n    check check passed: 5s\n");
+  }
+
+  #[test]
+  fn a_step_outside_any_chapter_counts_in_the_chapter_that_passes_next() {
+    let told = costs_of(
+      &started(),
+      "
+      110 Run ended on step 1: check check passed 10000 3 0 0 0 0
+      110 Step 1 passed: Write it
+      130 Run ended on step 2: check check passed 20000 3 0 0 0 0
+      130 Step 2 passed: Test it
+      130 Chapter 1 passed: Search
+      ",
+    );
+
+    assert_eq!(told, "chapter 1: Search: 30s\n  step 1: Write it: 10s\n    check check passed: 10s\n  step 2: Test it: 20s\n    check check passed: 20s\n");
+  }
+
+  #[test]
+  fn a_saga_tells_only_the_run_it_is_on() {
+    let project = started();
+    project.write(".saga/history/plan.log", &log("7", WORK));
+
+    let run = project.saga(&["status", "--saga", "plan", "--costs"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""));
+  }
+
+  fn started_beside(first: &Project) -> Project {
+    let project = Project::new();
+    project.write("sagas/plan.toml", &one_step(r#"{ gate = "file_exists", path = "a" }"#));
+    let begun = project.command(&["start", "plan"]).env("XDG_STATE_HOME", first.state_home()).output().unwrap();
+    assert_eq!(begun.status.code(), Some(0));
+    project
+  }
+
+  #[test]
+  fn every_project_and_ended_saga_adds_up_with_the_most_new_tokens_first() {
+    let first = started();
+    first.write(".saga/history/plan.log", &log("7", WORK));
+    first.write(
+      ".saga/completed/old-6/history.log",
+      &log("6", "200 Run ended on step 1: check check passed 90000 3 0 0 0 0\n200 Step 1 passed: Make every test pass"),
+    );
+    let second = started_beside(&first);
+    second.write(
+      ".saga/history/plan.log",
+      &log("9", "500 Run ended on step 3: reviewer approved 60000 9 5000 100000 0 0\n500 Step 3 passed: Review the reproducing tests."),
+    );
+
+    let run = first.saga(&["status", "--costs"]);
+
+    let expected = "\
+new  cached  output  calls  per call  time  runs  first  what
+30k    1.9M      3k     10      179k    2m     3    50%  reviewer: Review the reproducing tests
+  0       0       0      0         0    1m     1   100%  check: Make every test pass
+";
+    assert_eq!((run.code, run.text.as_str()), (0, expected));
+  }
+
+  fn listed(project: &Project) -> Vec<String> {
+    let run = project.saga(&["status", "--costs"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    run.text.lines().skip(1).filter_map(|line| line.split_once("%  ")).map(|(_, what)| String::from(what)).collect()
+  }
+
+  #[test]
+  fn kinds_with_equal_tokens_rank_by_time_and_then_by_title() {
+    let project = started();
+    let events = "
+      110 Run ended on step 1: check check passed 2000 3 0 0 0 0
+      110 Step 1 passed: Test it
+      120 Run ended on step 2: check check passed 2000 3 0 0 0 0
+      120 Step 2 passed: Lint it
+      130 Run ended on step 3: check check passed 9000 3 0 0 0 0
+      130 Step 3 passed: Write it
+    ";
+    project.write(".saga/history/plan.log", &log("7", events));
+
+    assert_eq!(listed(&project), ["check: Write it", "check: Lint it", "check: Test it"]);
+  }
+
+  #[test]
+  fn a_run_line_without_tokens_is_left_out() {
+    let project = started();
+    let events = "110 Run ended on step 1: check check passed 2000 3\n110 Step 1 passed: Lint it\n120 Run ended on step 2: check check passed 2000 3 0 0 0 0\n120 Step 2 passed: Test it";
+    project.write(".saga/history/plan.log", &log("7", events));
+
+    assert_eq!(listed(&project), ["check: Test it"]);
+  }
+
+  #[test]
+  fn a_line_still_being_written_is_not_read() {
+    let project = started();
+    let whole = log("7", "110 Run ended on step 1: check check passed 2000 3 0 0 0 0\n110 Step 1 passed: Lint it");
+    let half = format!("{}7 3 120000 Run ended on step 2: check check passed 2000 3 0 0 0 0\n7 4 120000 Step 2 passed: Te", whole);
+    project.write(".saga/history/plan.log", &half);
+
+    assert_eq!(listed(&project), ["check: Lint it"]);
+  }
+
+  #[test]
+  fn a_project_that_is_gone_or_cannot_be_read_is_skipped() {
+    let first = started();
+    let unreadable = started_beside(&first);
+    let gone = started_beside(&first);
+    fs::create_dir_all(unreadable.root.join(".saga/history/plan.log")).unwrap();
+    fs::remove_dir_all(&gone.root).unwrap();
+    first.write(".saga/history/plan.log", &log("7", "110 Run ended on step 1: check check passed 2000 3 0 0 0 0\n110 Step 1 passed: Lint it"));
+
+    assert_eq!(listed(&first), ["check: Lint it"]);
+  }
+
+  #[test]
+  fn a_run_kept_twice_counts_once() {
+    let project = started();
+    let kept = log("7", "200 Run ended on step 1: check check passed 9000 3 0 0 0 0\n200 Step 1 passed: Lint");
+    project.write(".saga/history/plan.log", &kept);
+    project.write(".saga/completed/plan-7/history.log", &kept);
+
+    let run = project.saga(&["status", "--costs"]);
+
+    assert!(run.text.contains("9s     1   100%  check: Lint"), "{}", run.text);
+  }
+
+  #[test]
+  fn with_nothing_recorded_it_says_so() {
+    let run = Project::new().saga(&["status", "--costs"]);
+
+    assert_eq!((run.code, run.text.as_str()), (0, "no costs recorded yet\n"));
+  }
+
+  #[test]
+  fn costs_of_a_saga_not_started_or_beside_another_flag_exit_2() {
+    let project = started();
+
+    let missing = project.saga(&["status", "--saga", "other", "--costs"]);
+    assert_eq!((missing.code, missing.text.contains("no saga named other is started")), (2, true), "{}", missing.text);
+    for beside in ["--list", "--steps", "--tokens"] {
+      let run = project.saga(&["status", "--costs", beside]);
+      assert_eq!((run.code, run.text.contains("usage")), (2, true), "{}", run.text);
+    }
+  }
+}
+
 mod score_history {
   use super::*;
 
@@ -12345,7 +12593,7 @@ mod score_history {
     let words: Vec<&str> = ended.split(' ').collect();
     assert_eq!((words[0], words[1], words[2]), ("check", "check", "passed"), "{}", ended);
     assert!(words[3].parse::<u64>().is_ok(), "{}", ended);
-    assert_eq!(words[4], "2", "{}", ended);
+    assert_eq!(words[4..], ["2", "0", "0", "0", "0"], "{}", ended);
   }
 
   #[test]

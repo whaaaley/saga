@@ -1,5 +1,6 @@
 use crate::system;
 use crate::tabs::Lifecycle;
+pub(crate) use saga_format::counts::compact;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -221,19 +222,6 @@ pub(crate) fn with_tokens(view: View, tokens: Run) -> View {
     }
   }
   View::Saga { status, current, state }
-}
-
-pub(crate) fn compact(count: u64) -> String {
-  if count >= 1_000_000_000 {
-    return format!("{:.1}B", count as f64 / 1_000_000_000.0);
-  }
-  if count >= 1_000_000 {
-    return format!("{:.1}M", count as f64 / 1_000_000.0);
-  }
-  if count >= 1_000 {
-    return format!("{}k", count / 1_000);
-  }
-  count.to_string()
 }
 
 pub(crate) fn parse_marks(text: &str) -> Vec<(usize, Mark)> {

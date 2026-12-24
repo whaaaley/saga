@@ -1,4 +1,4 @@
-use crate::commands::{accept, go, init, issues, registry, start, status, stop, watch, window};
+use crate::commands::{accept, costs, go, init, issues, registry, start, status, stop, watch, window};
 use crate::format::lint;
 use crate::gates::{end, restore};
 use crate::output::texts::{IN_CHECK, REFUSED_HINT};
@@ -25,6 +25,7 @@ macro_rules! print {
 
 mod commands {
   pub(crate) mod accept;
+  pub(crate) mod costs;
   pub(crate) mod edit;
   pub(crate) mod go;
   pub(crate) mod init;
@@ -96,7 +97,7 @@ mod state {
   pub(crate) mod store;
 }
 
-const USAGE: &str = "usage: saga --version | init | lint <saga> | start [--force] [--session <id>] <saga> | go [--saga <name>] [--session <id>] | go --saga <name> --carry-on | stop [--saga <name>] | accept [--id <id>] | reject [--id <id>] <reason> | status [--saga <name>] [--session <id>] | status --list | status [--saga <name>] --steps | status [--saga <name>] --marks | status --saga <name> --screens <n> | status --saga <name> --tokens | status --preview [--marks | --inputs] <saga> | end [--run <id>] --reason <text> <name> | restore [--run <id>] <name> | issues | window [<project>...]";
+const USAGE: &str = "usage: saga --version | init | lint <saga> | start [--force] [--session <id>] <saga> | go [--saga <name>] [--session <id>] | go --saga <name> --carry-on | stop [--saga <name>] | accept [--id <id>] | reject [--id <id>] <reason> | status [--saga <name>] [--session <id>] | status --list | status [--saga <name>] --steps | status [--saga <name>] --marks | status --saga <name> --screens <n> | status --saga <name> --tokens | status [--saga <name>] --costs | status --preview [--marks | --inputs] <saga> | end [--run <id>] --reason <text> <name> | restore [--run <id>] <name> | issues | window [<project>...]";
 
 type Outcome = anyhow::Result<i32>;
 
@@ -191,6 +192,7 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["status", "--list"] if bare => status::list(),
     ["status", "--steps"] => status::status(chosen, status::View::Steps),
     ["status", "--marks"] => status::status(chosen, status::View::Marks),
+    ["status", "--costs"] => chosen.map_or_else(costs::everything, |name| costs::saga(&name)),
     ["status", "--tokens"] if !bare => status::status(chosen, status::View::Tokens),
     ["status", "--events-after", cursor] => status::events(chosen, cursor),
     ["status", "--inputs"] => status::inputs(chosen),

@@ -1,0 +1,287 @@
+use crate::Outcome;
+use crate::commands::registry;
+use crate::format::projects;
+use crate::state::{history, store};
+use saga_format::counts::compact;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Default)]
+struct Spent {
+  new: u64,
+  cached: u64,
+  output: u64,
+  calls: u64,
+  carried: u64,
+}
+
+impl std::iter::Sum for Spent {
+  fn sum<I: Iterator<Item = Spent>>(all: I) -> Spent {
+    all.fold(Spent::default(), |sum, one| Spent {
+      new: sum.new + one.new,
+      cached: sum.cached + one.cached,
+      output: sum.output + one.output,
+      calls: sum.calls + one.calls,
+      carried: sum.carried + one.carried,
+    })
+  }
+}
+
+struct Ended {
+  step: usize,
+  agent: String,
+  outcome: String,
+  time: u64,
+  spent: Spent,
+}
+
+struct Step {
+  number: usize,
+  title: Option<String>,
+  time: u64,
+  waited: u64,
+  runs: Vec<Ended>,
+}
+
+struct Chapter {
+  title: String,
+  steps: Vec<Step>,
+}
+
+#[derive(Default)]
+struct Kind {
+  time: u64,
+  runs: usize,
+  steps: usize,
+  first: usize,
+  spent: Spent,
+}
+
+type Events = Vec<(u64, String)>;
+
+const HEADS: [&str; 9] = ["new", "cached", "output", "calls", "per call", "time", "runs", "first", "what"];
+
+fn ended(text: &str) -> Option<Ended> {
+  let (step, rest) = text.strip_prefix("Run ended on step ")?.split_once(": ")?;
+  let mut fields = rest.rsplitn(7, ' ');
+  let mut number = || fields.next()?.parse::<u64>().ok();
+  let (calls, output, cached, new) = (number()?, number()?, number()?, number()?);
+  let (_, time) = (number()?, number()?);
+  let (agent, outcome) = fields.next()?.split_once(' ')?;
+  let carried = if calls > 0 { new + cached } else { 0 };
+  let spent = Spent { new, cached, output, calls, carried };
+  Some(Ended {
+    step: step.parse().ok()?,
+    agent: String::from(agent),
+    outcome: String::from(outcome),
+    time,
+    spent,
+  })
+}
+
+fn passed<'a>(text: &'a str, what: &str) -> Option<(usize, &'a str)> {
+  let (number, title) = text.strip_prefix(what)?.split_once(" passed: ")?;
+  Some((number.parse().ok()?, title))
+}
+
+fn waits(text: &str) -> bool {
+  text.starts_with("Paused at step ")
+    || text
+      .strip_prefix("Step ")
+      .and_then(|rest| rest.split_once(' '))
+      .is_some_and(|(_, rest)| rest.starts_with("waits for the user: ") || rest.starts_with("is stuck: "))
+}
+
+fn chapters(events: &[(u64, String)]) -> Vec<Chapter> {
+  let mut chapters = Vec::new();
+  let mut steps = Vec::new();
+  let mut runs: Vec<Ended> = Vec::new();
+  let (mut waited, mut waiting, mut last) = (0, None, 0);
+  let mut since = None;
+  for (at, text) in events {
+    let run = ended(text);
+    let begun = at.saturating_sub(run.as_ref().map_or(0, |run| run.time));
+    let from = *since.get_or_insert(begun);
+    waited += waiting.take().map_or(0, |asked| begun.saturating_sub(asked));
+    waiting = waits(text).then_some(*at);
+    last = *at;
+    runs.extend(run);
+    if let Some((number, title)) = passed(text, "Step ") {
+      let time = at.saturating_sub(from).saturating_sub(waited);
+      steps.push(Step {
+        number,
+        title: Some(String::from(title)),
+        time,
+        waited,
+        runs: std::mem::take(&mut runs),
+      });
+      (since, waited) = (Some(*at), 0);
+    }
+    if let Some((number, label)) = passed(text, "Chapter ") {
+      chapters.push(Chapter {
+        title: format!("chapter {}: {}", number, label),
+        steps: std::mem::take(&mut steps),
+      });
+    }
+  }
+  if let Some(number) = runs.last().map(|run| run.step) {
+    let time = last.saturating_sub(since.unwrap_or(last)).saturating_sub(waited);
+    steps.push(Step { number, title: None, time, waited, runs });
+  }
+  if !steps.is_empty() {
+    chapters.push(Chapter { title: String::from("under way"), steps });
+  }
+  chapters
+}
+
+fn time(millis: u64) -> String {
+  let seconds = millis / 1000;
+  match (seconds / 3600, seconds / 60 % 60) {
+    (0, 0) => format!("{}s", seconds),
+    (0, minutes) => format!("{}m", minutes),
+    (hours, minutes) => format!("{}h {}m", hours, minutes),
+  }
+}
+
+fn per_call(spent: &Spent) -> u64 {
+  spent.carried.checked_div(spent.calls).unwrap_or_default()
+}
+
+fn line(title: &str, took: u64, waited: u64, spent: &Spent) -> String {
+  let mut parts = vec![time(took)];
+  let mut add = |count: u64, part: String| {
+    if count > 0 {
+      parts.push(part);
+    }
+  };
+  add(waited, format!("waited {}", time(waited)));
+  add(spent.new, format!("{} new", compact(spent.new)));
+  add(spent.cached, format!("{} cached", compact(spent.cached)));
+  add(spent.output, format!("{} output", compact(spent.output)));
+  add(spent.calls, format!("{} calls of {}", spent.calls, compact(per_call(spent))));
+  format!("{}: {}", title, parts.join(", "))
+}
+
+fn step_spent(step: &Step) -> Spent {
+  step.runs.iter().map(|run| run.spent).sum()
+}
+
+fn told(chapter: &Chapter) -> Vec<String> {
+  let steps = &chapter.steps;
+  let spent = steps.iter().map(step_spent).sum();
+  let mut lines = vec![line(&chapter.title, steps.iter().map(|step| step.time).sum(), steps.iter().map(|step| step.waited).sum(), &spent)];
+  for step in steps {
+    let title = step.title.as_ref().map_or_else(|| format!("  step {}", step.number), |title| format!("  step {}: {}", step.number, title));
+    lines.push(line(&title, step.time, step.waited, &step_spent(step)));
+    lines.extend(step.runs.iter().map(|run| line(&format!("    {} {}", run.agent, run.outcome), run.time, 0, &run.spent)));
+  }
+  lines
+}
+
+fn by_run(text: &str) -> BTreeMap<u64, Events> {
+  let mut runs: BTreeMap<u64, Events> = BTreeMap::new();
+  for (run, _, at, event) in history::whole_lines(text).filter_map(history::history_line) {
+    runs.entry(run).or_default().push((at, String::from(event)));
+  }
+  runs
+}
+
+pub(crate) fn saga(name: &str) -> Outcome {
+  store::check_started(name)?;
+  let mut runs = by_run(&history::read_history(name)?);
+  let events = runs.remove(&store::read_state(name)?.run).unwrap_or_default();
+  for line in chapters(&events).iter().flat_map(told) {
+    println!("{}", line);
+  }
+  Ok(0)
+}
+
+fn histories(project: &Path) -> Vec<PathBuf> {
+  let entries = |folder: &str| fs::read_dir(project.join(folder)).into_iter().flatten().flatten().map(|entry| entry.path());
+  let live = entries(".saga/history").filter(|path| path.extension().is_some_and(|extension| extension == "log"));
+  live.chain(entries(".saga/completed").map(|kept| kept.join("history.log"))).collect()
+}
+
+fn project_runs(project: &Path) -> Vec<Events> {
+  let mut found: BTreeMap<u64, Events> = BTreeMap::new();
+  for path in histories(project) {
+    let text = fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+    for (run, events) in by_run(&text) {
+      let kept = found.entry(run).or_default();
+      if events.len() > kept.len() {
+        *kept = events;
+      }
+    }
+  }
+  found.into_values().collect()
+}
+
+fn first_sentence(title: &str) -> &str {
+  title.split_once(". ").map_or(title, |(first, _)| first).trim_end_matches('.')
+}
+
+fn add_step(kinds: &mut BTreeMap<String, Kind>, step: &Step) {
+  let Some(title) = &step.title else { return };
+  let mut agents: BTreeMap<&str, Vec<&Ended>> = BTreeMap::new();
+  for run in &step.runs {
+    agents.entry(&run.agent).or_default().push(run);
+  }
+  for (agent, runs) in agents {
+    let kind = kinds.entry(format!("{}: {}", agent, first_sentence(title))).or_default();
+    kind.steps += 1;
+    kind.first += usize::from(runs.len() == 1);
+    kind.runs += runs.len();
+    kind.time += runs.iter().map(|run| run.time).sum::<u64>();
+    kind.spent = std::iter::once(kind.spent).chain(runs.iter().map(|run| run.spent)).sum();
+  }
+}
+
+fn row(what: &str, kind: &Kind) -> [String; 9] {
+  let spent = &kind.spent;
+  let first = format!("{}%", kind.first * 100 / kind.steps.max(1));
+  [
+    compact(spent.new),
+    compact(spent.cached),
+    compact(spent.output),
+    spent.calls.to_string(),
+    compact(per_call(spent)),
+    time(kind.time),
+    kind.runs.to_string(),
+    first,
+    String::from(what),
+  ]
+}
+
+fn aligned(rows: &[[String; 9]]) -> Vec<String> {
+  let width = |column: usize| rows.iter().map(|row| row[column].len()).max().unwrap_or_default();
+  let widths: Vec<usize> = (0..8).map(width).collect();
+  let line = |row: &[String; 9]| {
+    let mut cells: Vec<String> = widths.iter().zip(row).map(|(width, cell)| format!("{:>width$}", cell)).collect();
+    cells.push(row[8].clone());
+    cells.join("  ")
+  };
+  rows.iter().map(line).collect()
+}
+
+pub(crate) fn everything() -> Outcome {
+  let listed = registry::registry_path().and_then(|path| fs::read(path).ok()).map_or_else(Vec::new, |bytes| projects::listed_projects(&bytes));
+  let mut kinds = BTreeMap::new();
+  for events in listed.iter().flat_map(|project| project_runs(project)) {
+    for step in chapters(&events).iter().flat_map(|chapter| &chapter.steps) {
+      add_step(&mut kinds, step);
+    }
+  }
+  if kinds.is_empty() {
+    println!("no costs recorded yet");
+    return Ok(0);
+  }
+  let mut ranked: Vec<(String, Kind)> = kinds.into_iter().collect();
+  ranked.sort_by_key(|(_, kind)| std::cmp::Reverse((kind.spent.new, kind.time)));
+  let heads = HEADS.map(String::from);
+  let rows: Vec<[String; 9]> = std::iter::once(heads).chain(ranked.iter().map(|(what, kind)| row(what, kind))).collect();
+  for line in aligned(&rows) {
+    println!("{}", line);
+  }
+  Ok(0)
+}
