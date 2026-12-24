@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the starter set in library/, which is only ever copied, so nothing else would notice a chapter saga cannot read:
-# it copies the set as a user does, has saga lint every chapter, and runs its check script and its reviewers.
+# it copies the set as a user does, has saga lint every chapter, and runs its check script and its agents.
 # usage: scripts/dev/starter
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -13,7 +13,7 @@ unset SAGA_CHECK
 export XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state
 mkdir -p "$work/config/saga" "$work/project/sagas" "$work/project/scripts"
 # The reader chapter names an agent, which a user adds to the config as docs/sagas.md shows.
-printf '[saga.agents]\nreader = "via reader"\n' > "$work/config/saga/config.toml"
+printf '[saga.agents]\nreader = "claude -p"\n' > "$work/config/saga/config.toml"
 cp -r library/. "$work/config/saga/"
 cd "$work/project"
 fail() {
@@ -69,7 +69,7 @@ sh scripts/check lint && sh scripts/check cov || fail "a filled in scripts/check
 ! sh scripts/check test || fail "a filled in scripts/check passes a phase that fails"
 refused sh scripts/check other || fail "scripts/check takes a phase it does not hold"
 
-# Stand-ins for the two agents, each writing what it was given and answering in the JSON the real one prints, so no real one is called.
+# Stand-ins for the agents, each writing what it was given and answering in the JSON the real one prints, so no real one is called.
 mkdir "$work/bin" "$work/config/via"
 cp "$root/library/via.toml" "$work/config/via/"
 id=11111111-2222-4333-8444-555555555555
@@ -89,26 +89,37 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"working"}}
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"reply"}}'
 exit "\${agent_exit:-0}"
 EOF
-chmod +x "$work/bin/claude" "$work/bin/codex"
+cat > "$work/bin/agy" << EOF
+#!/bin/sh
+printf '%s\n' "\$*" > "$work/args"
+cat > "$work/brief"
+echo '{"conversation_id":"$id","status":"SUCCESS","response":"reply"}'
+exit "\${agent_exit:-0}"
+EOF
+chmod +x "$work/bin/claude" "$work/bin/codex" "$work/bin/agy"
 GOBIN=$work/bin go install github.com/whaaaley/via@v0.5.1 2> "$work/said" || fail "via does not install: $(cat "$work/said")"
-review() { PATH="$work/bin:$PATH" via "$@" <<< "the brief" 2> "$work/said"; }
-given() { grep -qF -- "$1" "$work/args" || fail "$target is not given $1: $(cat "$work/args")"; }
-for target in review-claude review-codex reader; do
-  [ "$(review "$target" --model other)" = reply ] || fail "$target does not print the reply alone: $(cat "$work/said")"
-  [ "$(cat "$work/brief")" = "the brief" ] || fail "$target does not hand on the brief"
-  given "--model other"
-  if [ "$target" = review-codex ]; then given "--sandbox read-only"; else given "--restricted --strict-mcp-config --tools Read,Grep,Glob,Bash"; fi
-  ! grep -qF "$id" "$work/args" || fail "$target resumes a conversation it never had"
-  review "$target" > /dev/null || fail "a second $target fails"
-  case $target in
-    review-claude) given "--resume $id" ;;
-    review-codex) given "resume $id" ;;
-    reader) ! grep -qE 'resume|session' "$work/args" || fail "reader remembers its last reading" ;;
+run() { PATH="$work/bin:$PATH" via "$@" <<< "the brief" 2> "$work/said"; }
+given() { grep -qF -- "$1" "$work/args" || fail "$agent is not given $1: $(cat "$work/args")"; }
+targets=$(grep -oE '^\[target\.[^]]+' "$root/library/via.toml" | cut -d. -f2 | xargs)
+[ "$targets" = "agy claude codex" ] || fail "via.toml maps $targets, where only agy, claude and codex belong"
+for agent in $targets; do
+  case $agent in
+    agy) read_only="--mode plan" write="--mode accept-edits" resumed="--conversation $id" ;;
+    claude) read_only="--restricted --tools Read,Grep,Glob,Bash" write="--permission-mode auto" resumed="--resume $id" ;;
+    codex) read_only='sandbox_mode="read-only"' write='sandbox_mode="workspace-write"' resumed="resume $id" ;;
   esac
-  ! review "$target" --sandbox off > /dev/null || fail "$target takes a flag that could loosen it"
+  [ "$(run "$agent" --read-only --model other --effort low --add-dir "$work")" = reply ] || fail "$agent does not print the reply alone: $(cat "$work/said")"
+  [ "$(cat "$work/brief")" = "the brief" ] || fail "$agent does not hand on the brief"
+  given "--model other"
+  given "$read_only"
+  given "$work"
+  ! grep -qF "$id" "$work/args" || fail "$agent resumes a conversation it never had"
+  run "$agent" --write > /dev/null || fail "a second $agent fails"
+  given "$write"
+  given "$resumed"
   status=0
-  agent_exit=7 review "$target" > /dev/null || status=$?
-  [ "$status" -ne 0 ] || fail "$target hides that its agent failed"
+  agent_exit=7 run "$agent" > /dev/null || status=$?
+  [ "$status" -ne 0 ] || fail "$agent hides that its agent failed"
 done
 
 # The failing-test gates, read out of their chapters and run against a test phase that ends with each status.
