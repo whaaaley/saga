@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+use crate::columns::Columns;
 use crate::components::agent_sidebar::SidebarInput;
 use crate::components::band::BandInput;
 use crate::components::dialog::Close;
@@ -55,6 +56,8 @@ mod screens;
 mod sidebar;
 mod sign_off;
 mod sign_off_facts;
+#[cfg(test)]
+mod small_window;
 mod smoothing;
 mod socket;
 mod sound;
@@ -86,6 +89,7 @@ mod components {
   pub mod highlight;
   pub mod issues_sidebar;
   pub mod log_pane;
+  pub mod long_text;
   pub mod message;
   pub mod moving;
   pub mod pill;
@@ -1115,7 +1119,8 @@ impl SagaWindow {
     let mut strip = self.other_requests(cx);
     self.toasts.expire(std::time::Instant::now());
     let mut toasts = (!self.toasts.showing.is_empty()).then(|| self.toast_stack(TOAST_TOP, cx));
-    let shown = self.body(&mut strip, &mut toasts, cx);
+    let window_width = f32::from(window.viewport_size().width);
+    let shown = self.body(columns::narrow(window_width, self.list_width(window_width)), &mut strip, &mut toasts, cx);
     let shown = saga_view::plain_view(shown, strip.take(), toasts.take());
     let fade = self.toasts.next_fade();
     if let Some(at) = fade.filter(|at| self.toast_wake != Some(*at)) {
@@ -1445,7 +1450,7 @@ impl SagaWindow {
     Some(requests::requests_strip(rows.collect(), self.others_failure.clone()))
   }
 
-  fn body(&self, strip: &mut Option<AnyElement>, toasts: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+  fn body(&self, narrow: Option<f32>, strip: &mut Option<AnyElement>, toasts: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
     let (view, failure) = match self.shown_state() {
       Some(Project { view: Some(view), failure, .. }) => (view.clone(), failure.clone()),
       Some(_) => return div().flex_1().into_any_element(),
@@ -1478,7 +1483,10 @@ impl SagaWindow {
     let asking = taken.as_ref().map(|(number, _)| *number);
     let mut lazy = self.lazy.borrow_mut();
     let screens = self.shown_state().map_or(&[][..], |state| state.screens.as_slice());
-    let columns = lazy.sync_saga(&status, asking, screens, self.shown_preview().is_some(), cx);
+    let columns = Columns {
+      narrow,
+      ..lazy.sync_saga(&status, asking, screens, self.shown_preview().is_some(), cx)
+    };
     let row_buttons: HashMap<usize, SignOffButtons> = taken.into_iter().collect();
     let chaptered = lazy.rows.iter().any(|row| matches!(row, list_rows::ListRow::Header(_)));
     let selected = self.tabs.tabs.get(self.tabs.shown).and_then(|tab| self.selected.get(tab).copied());
@@ -1500,6 +1508,15 @@ impl SagaWindow {
         cx.notify();
       });
     });
+    let entity = cx.entity().downgrade();
+    let open: components::long_text::Open = std::rc::Rc::new(move |at, _, cx| {
+      let _ = entity.update(cx, |this, cx| {
+        this.lazy.borrow_mut().open_text(at);
+        cx.notify();
+      });
+    });
+    let active_number = parse::active_number(&status, complete);
+    let band_opened = lazy.texts.contains(&components::long_text::TextAt::Band(active_number));
     let shown_tab = self.tabs.tabs.get(self.tabs.shown);
     let pulses: HashMap<usize, gpui::Rgba> = self
       .pulses
@@ -1517,6 +1534,8 @@ impl SagaWindow {
       columns,
       glide,
       fold,
+      opened: lazy.texts.clone(),
+      open: open.clone(),
     };
     let list = list_rows::rows_list(&lazy.state, lazy.rows.clone(), move |row| chapter_row::list_row(row, &drawn, &pick)).pb_2();
     let mut area = scroll_fade::scroll_fade(lazy.scroll.list_area(list), lazy.scroll.scrolled(), rgb(BACKGROUND), scroll_fade::fade_height(f32::from(lazy.scroll.view().size.height))).flex_1();
@@ -1528,9 +1547,11 @@ impl SagaWindow {
       current: current.as_deref(),
       chapters: &status.chapters,
       total: status.chapters.len(),
-      active: parse::active_number(&status, complete),
+      active: active_number,
       mark: parse::active_mark(&status, complete),
       failure,
+      opened: band_opened,
+      open,
     };
     let key = |text: &str| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL);
     let band = band::band_view(band, &self.band, columns, &key);
@@ -1554,6 +1575,11 @@ impl SagaWindow {
       return saga_view::saga_view(header, strip.take(), raw, div(), toasts.take());
     }
     saga_view::saga_view(header::header(&status, state, signing), strip.take(), area, band, toasts.take())
+  }
+
+  fn list_width(&self, window_width: f32) -> f32 {
+    let issues = if self.issues_shown(window_width) { issues_sidebar::ISSUES_SIDEBAR_WIDTH } else { 0. };
+    window_width - issues - self.log_width(window_width).unwrap_or_default()
   }
 
   fn log_width(&self, window_width: f32) -> Option<f32> {
@@ -2120,7 +2146,8 @@ fn opened_tab(sagas: &[PathBuf], projects: &[PathBuf], launching: &tabs::Launchi
   let tab = tabs::launched_tab(&projects.iter().map(list).collect::<Vec<_>>(), &launching.saga)?;
   let Some(row) = launching.show else { return Ok(tab) };
   let asked = ["status", "--steps", "--saga", &tab.saga].map(String::from);
-  let status = parse::output(parse::run(sagas, &tab.project, &asked)).map(|(_, text)| text).unwrap_or_default();
+  let refusal = |view| if let View::Refused(reason) = view { reason } else { String::from("saga not found") };
+  let (_, status) = parse::output(parse::run(sagas, &tab.project, &asked)).map_err(refusal)?;
   tabs::listed_row(&status, row).map_err(|refused| format!("{} {}", tab.saga, refused))?;
   Ok(tab)
 }
@@ -2583,6 +2610,26 @@ mod tests {
     });
     cx.run_until_parked();
     opened
+  }
+
+  fn opened_on(folder: &Path, steps: &str) -> Result<SagaTab, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let sagas = folder.join("saga");
+    fs::write(&sagas, format!("#!/bin/sh\ncase \"$2\" in --list) echo 'plan running run 7' ;; *) {} ;; esac\n", steps)).unwrap();
+    fs::set_permissions(&sagas, fs::Permissions::from_mode(0o755)).unwrap();
+    let launching = tabs::Launching::new(String::from("plan"), Some(tabs::Row::Step(9)));
+    opened_tab(&[sagas], &[folder.to_path_buf()], &launching)
+  }
+
+  #[test]
+  fn a_saga_that_can_not_be_read_opens_with_the_reason_and_not_as_a_missing_row() {
+    let folder = fixtures::socket_folder("opened-on");
+
+    let refused = opened_on(&folder, "echo 'no chapter or saga tdd' >&2; exit 2");
+    let missing = opened_on(&folder, "printf 'Plan\\n  active  1. Write it\\n'");
+
+    assert_eq!(refused, Err(String::from("no chapter or saga tdd")));
+    assert_eq!(missing, Err(String::from("plan holds no step 9")));
   }
 
   fn said(folder: &Path, last: &str) -> String {

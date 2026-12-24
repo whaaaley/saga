@@ -1,5 +1,6 @@
 use crate::columns;
 use crate::columns::Columns;
+use crate::components::long_text::TextAt;
 use crate::components::scroll::Scroll;
 use crate::components::scroll_fade::fade_height;
 use crate::parse;
@@ -121,6 +122,7 @@ pub(crate) struct LazyList {
   estimate: Estimate,
   made: Option<Made>,
   open: HashSet<(usize, usize)>,
+  pub(crate) texts: HashSet<TextAt>,
 }
 
 struct Made {
@@ -144,6 +146,7 @@ impl LazyList {
       estimate: Estimate::new(ROW_ESTIMATE),
       made: None,
       open: HashSet::new(),
+      texts: HashSet::new(),
     }
   }
 
@@ -153,9 +156,16 @@ impl LazyList {
     }
   }
 
+  pub(crate) fn open_text(&mut self, at: TextAt) {
+    if !self.texts.remove(&at) {
+      self.texts.insert(at);
+    }
+  }
+
   pub(crate) fn sync_saga(&mut self, status: &Arc<Status>, asking: Option<usize>, screens: &[(usize, Vec<Screen>)], from_top: bool, cx: &App) -> Columns {
     if self.made.as_ref().is_some_and(|made| made.status.name != status.name) {
       self.open.clear();
+      self.texts.clear();
     }
     let current = |made: &&Made| Arc::ptr_eq(&made.status, status) && made.asking == asking && made.screens == screens && made.open == self.open;
     if let Some(made) = self.made.as_ref().filter(current)
@@ -182,6 +192,7 @@ impl LazyList {
     if rebuilt {
       *self = LazyList {
         open: std::mem::take(&mut self.open),
+        texts: std::mem::take(&mut self.texts),
         ..LazyList::new(from_top)
       };
     }

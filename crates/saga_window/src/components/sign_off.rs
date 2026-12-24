@@ -41,7 +41,12 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
   shown = if large {
     shown.w_full().h(px(44.)).text_size(px(15.)).line_height(px(15. * LINE_RATIO))
   } else {
-    shown.h(px(28.)).px_3().text_size(px(13.)).line_height(px(13. * LINE_RATIO))
+    shown
+      .debug_selector(|| String::from(if accept { "accept" } else { "reject" }))
+      .h(px(28.))
+      .px_3()
+      .text_size(px(13.))
+      .line_height(px(13. * LINE_RATIO))
   };
   if buttons.busy {
     return shown.into_any_element();

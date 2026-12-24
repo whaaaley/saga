@@ -710,11 +710,12 @@ Edits that break a run:
 - With `--show` it places `<row>` just below the list's top fade once its first read draws, so it draws at full strength. `<row>` is a step number, `chapter:<k>` or `milestone:<k>`, numbered as `saga status` prints them.
 - The list then stays where it was placed, never gliding to the active step on a refresh, so a screenshot taken after the first draw shows that row.
 - Such a window checks the tab and row through the CLI before it opens, and reopens that tab when it was closed. It neither sends its projects to a window already running nor listens for another's, so it always opens itself on what it was asked to show.
-- A `--tab` naming no started saga exits 2 before the window opens with `no started saga <saga>`, and a `--show` row the saga does not hold with `<saga> holds no <row>`. A `--show` without `--tab` or of any other form, and a flag without its value, exit 2 with the usage.
+- A `--tab` naming no started saga exits 2 before the window opens with `no started saga <saga>`, and a `--show` row the saga does not hold with `<saga> holds no <row>`. When saga refuses to read that saga, it exits 2 with saga's own reason. A `--show` without `--tab` or of any other form, and a flag without its value, exit 2 with the usage.
 
 `scripts/screens <name> --tab <saga> --show <row>` takes such a screenshot into `.saga/screens/<name>.png`:
 
-- It launches a test `saga-window` with those flags on its own runtime folder, so the user's window is never replaced. It reads none of the user's config, so `shortcuts_on_start` never covers the capture with the shortcuts dialog.
+- It builds `saga` and `saga-window` first, since the window runs the `saga` beside it.
+- It launches a test `saga-window` with those flags on its own runtime folder, so the user's window is never replaced. Of the user's config it sees only the shared `chapters/` and `sagas/`, so `shortcuts_on_start` never covers the capture with the shortcuts dialog.
 - It captures the output with `grim` once the window prints `shown <row>` on standard output, which it does once the row sits in view after its first read draws. Then it closes the test window and its display, pressing no key and moving no focus or workspace.
 - It exits 2 with the window's refusal when the flags are refused. It exits 2 with `the window never showed <row>` when no such line comes within `SCREENS_WAIT` seconds, `120` when unset, since a debug build's first read of a large project takes most of a minute. It captures nothing either way.
 

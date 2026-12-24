@@ -1,6 +1,8 @@
 use crate::columns::{Columns, MARK_GAP};
 use crate::components::fade;
 use crate::components::fade::Fill;
+use crate::components::long_text;
+use crate::components::long_text::TextAt;
 use crate::components::moving;
 use crate::components::section_heading;
 use crate::components::shine;
@@ -14,7 +16,7 @@ use crate::style;
 use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, FAINT, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE, LINE_RATIO, LIT, MARK_SIZE, MUTED, PANEL, RED, TEXT};
 use crate::tabs::Row;
 use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, div, px, rgb, svg};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub type Pick = Rc<dyn Fn(usize, bool, &mut gpui::Window, &mut gpui::App)>;
@@ -26,6 +28,9 @@ pub type Glide = Rc<dyn Fn(Row, &mut gpui::Window, &mut gpui::App)>;
 const CHAPTER_INDENT: f32 = 24.;
 
 fn detail_indent(columns: Columns) -> f32 {
+  if columns.narrow.is_some() {
+    return EDGE + CHAPTER_INDENT;
+  }
   EDGE + columns.number + ICON_SIZE + COLUMN_GAP * 2.
 }
 
@@ -63,8 +68,11 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
 }
 
-pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, pulsing: bool, columns: Columns) -> AnyElement {
-  let line = step_line(chapter, None, indent, pulsing, columns);
+pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, pulsing: bool, columns: Columns, opened: bool) -> AnyElement {
+  let line = match columns.narrow {
+    Some(width) => narrow_line(chapter, pulsing, columns, width, opened),
+    None => step_line(chapter, None, indent, pulsing, columns),
+  };
   if !selected {
     return line;
   }
@@ -77,6 +85,39 @@ pub(crate) fn ran(chapter: &ChapterLine) -> bool {
 
 pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns) -> AnyElement {
   step_line(chapter, Some(label), 0., false, columns)
+}
+
+fn text_width(columns: Columns, list: f32) -> f32 {
+  list - EDGE * 2. - columns.number - ICON_SIZE * 2. - COLUMN_GAP * 3.
+}
+
+fn narrow_line(chapter: &ChapterLine, pulsing: bool, columns: Columns, list: f32, opened: bool) -> AnyElement {
+  let (number, title) = tones(chapter, pulsing);
+  let mut text = long_text::long_text(chapter.title.clone(), text_width(columns, list), opened).flex_1().min_w(px(0.)).text_color(title);
+  let mut line = div().flex().items_start().line_height(px(ICON_SIZE)).gap(px(COLUMN_GAP)).px(px(EDGE)).py_1();
+  if highlighted(&chapter.label) {
+    text = text.font_weight(FontWeight::SEMIBOLD);
+    line = line.bg(rgb(style::BAND));
+  }
+  line
+    .child(number_column(chapter.number.to_string(), number, columns))
+    .child(icon(chapter))
+    .child(text.debug_selector(|| format!("step-text-{}", chapter.number)))
+    .child(mark_glyph(chapter.mark, MARK_SIZE))
+    .into_any_element()
+}
+
+fn number_column(number: String, color: Hsla, columns: Columns) -> Div {
+  div()
+    .flex_none()
+    .w(px(columns.number))
+    .h(px(ICON_SIZE))
+    .flex()
+    .items_center()
+    .justify_end()
+    .font_weight(FontWeight::SEMIBOLD)
+    .text_color(color)
+    .child(number)
 }
 
 fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
@@ -99,6 +140,8 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
   if chapter.label == Label::Active {
     text = text.font_weight(FontWeight::SEMIBOLD);
   }
+  let marked = band_label.map_or_else(|| format!("step-text-{}", chapter.number), |_| String::from("band-step"));
+  let text = text.debug_selector(|| marked);
   let leading = band_label.map(|label| div().flex_none().w(px(columns.key)).h(px(ICON_SIZE)).text_color(rgb(MUTED)).child(clipped(String::from(label), style::band_shade())));
   let lit = band_label.is_none() && highlighted(&chapter.label);
   let background = rgb(style::BAND);
@@ -111,18 +154,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
     .pr(px(EDGE))
     .py_1()
     .children(leading)
-    .child(
-      div()
-        .flex_none()
-        .w(px(columns.number))
-        .h(px(ICON_SIZE))
-        .flex()
-        .items_center()
-        .justify_end()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(number)
-        .child(chapter.number.to_string()),
-    )
+    .child(number_column(chapter.number.to_string(), number, columns))
     .child(div().flex_none().child(icon(chapter)))
     .child(text)
     .child(div().flex_none().child(mark_column(chapter.mark, chapter.running, columns.mark)));
@@ -389,6 +421,8 @@ pub struct Drawn {
   pub columns: Columns,
   pub glide: Glide,
   pub fold: Fold,
+  pub opened: HashSet<TextAt>,
+  pub open: long_text::Open,
 }
 
 fn skipped_row(skips: &Skips, inset: f32, fold: &Fold) -> AnyElement {
@@ -414,16 +448,23 @@ fn skipped_row(skips: &Skips, inset: f32, fold: &Fold) -> AnyElement {
 pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
   let (buttons, pulses) = (&drawing.buttons, &drawing.pulses);
   let (chaptered, selected, columns) = (drawing.chaptered, drawing.selected, drawing.columns);
-  let indent = if chaptered { CHAPTER_INDENT } else { 0. };
+  let indent = step_indent(chaptered, columns);
   let drawn = match row {
     ListRow::Milestone(milestone) => self::header(milestone, Heading::Milestone, &drawing.glide),
     ListRow::Header(chapter) => self::header(chapter, Heading::Chapter, &drawing.glide),
     ListRow::Step(chapter) => {
       let (number, ran, pick) = (chapter.number, ran(chapter), pick.clone());
+      let at = TextAt::List(number);
+      let open = columns.narrow.filter(|list| long_text::is_long(&chapter.title, text_width(columns, *list))).map(|_| drawing.open.clone());
       div()
         .id(("step", number))
-        .child(self::row(chapter, indent, selected == Some(number), pulses.contains_key(&number), columns))
-        .on_click(move |_, window, cx| pick(number, ran, window, cx))
+        .child(self::row(chapter, indent, selected == Some(number), pulses.contains_key(&number), columns, drawing.opened.contains(&at)))
+        .on_click(move |_, window, cx| {
+          pick(number, ran, window, cx);
+          if let Some(open) = &open {
+            open(at, window, cx);
+          }
+        })
         .into_any_element()
     }
     ListRow::Detail(step) => step_row(step, content_inset(row, chaptered, columns)),
@@ -453,8 +494,12 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
   item.child(drawn).into_any_element()
 }
 
+fn step_indent(chaptered: bool, columns: Columns) -> f32 {
+  if chaptered && columns.narrow.is_none() { CHAPTER_INDENT } else { 0. }
+}
+
 pub(crate) fn content_inset(row: &ListRow, chaptered: bool, columns: Columns) -> f32 {
-  let indent = if chaptered { CHAPTER_INDENT } else { 0. };
+  let indent = step_indent(chaptered, columns);
   match row {
     ListRow::Milestone(..) | ListRow::Header(_) => EDGE,
     ListRow::Step(_) => EDGE + indent,
@@ -602,6 +647,8 @@ mod tests {
           columns: COLUMNS,
           glide: unglided(),
           fold: Rc::new(|_: (usize, usize), _: &mut gpui::Window, _: &mut gpui::App| {}),
+          opened: HashSet::new(),
+          open: Rc::new(|_: TextAt, _: &mut gpui::Window, _: &mut gpui::App| {}),
         };
         let pick: Pick = Rc::new(|_, _, _, _| {});
         *self.0.borrow_mut() = rows.len();
@@ -649,7 +696,12 @@ mod tests {
     assert_eq!(fix_mark(&StepLabel::Stopped), Some(UNCHECKED_PATH));
   }
 
-  const COLUMNS: Columns = Columns { number: 34., key: 90., mark: 120. };
+  const COLUMNS: Columns = Columns {
+    narrow: None,
+    number: 34.,
+    key: 90.,
+    mark: 120.,
+  };
 
   fn line(label: StepLabel) -> Step {
     Step { label, title: String::from("needs") }

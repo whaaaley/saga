@@ -1,9 +1,10 @@
+use crate::components::chapter_row;
 use crate::components::moving;
 use crate::parse::{Label, Status};
-use crate::style::{AMBER, BLUE, DING, EDGE, GREEN, LINE, MUTED, RULE, SEGMENT_GAP};
+use crate::style::{AMBER, BACKGROUND, BLUE, DING, EDGE, GREEN, LINE, MUTED, RULE, SEGMENT_GAP};
 use crate::tabs::Lifecycle;
 use crate::{animation, parse, style};
-use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Rgba, Styled, div, px, relative, rgb};
+use gpui::{AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, Rgba, Styled, div, px, relative, rgb};
 
 fn mix(low: u32, high: u32, amount: f32) -> Rgba {
   style::blend(rgb(low), rgb(high), amount)
@@ -135,15 +136,26 @@ pub fn preview_header(status: &Status, eyebrow: String) -> impl IntoElement {
   framed(status, eyebrow, ("PREVIEW", MUTED), false, None)
 }
 
+const TITLE_LINE: f32 = 28.;
+
 fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), complete: bool, signing: Option<(String, AnyElement)>) -> impl IntoElement {
   let state = div().text_color(rgb(color)).child(word);
+  let name = chapter_row::clipped(status.name.clone(), rgb(BACKGROUND));
   let title = div()
+    .flex_1()
+    .min_w(px(0.))
     .flex()
     .flex_col()
-    .gap_1()
     .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(MUTED)).child(eyebrow))
-    .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(status.name.clone()));
-  let side = div().flex().items_center().gap_4().child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD));
+    .child(div().text_size(px(22.)).line_height(px(TITLE_LINE)).font_weight(FontWeight::SEMIBOLD).debug_selector(|| String::from("title")).child(name));
+  let side = div()
+    .debug_selector(|| String::from("state"))
+    .flex_none()
+    .whitespace_nowrap()
+    .flex()
+    .items_center()
+    .gap_4()
+    .child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD));
   let mut shown = div()
     .flex()
     .flex_col()
@@ -151,7 +163,7 @@ fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), 
     .px(px(EDGE))
     .pt(px(16.))
     .pb(px(20.))
-    .child(div().flex().justify_between().items_end().child(title).child(side));
+    .child(div().flex().justify_between().items_end().gap_4().child(title).child(side));
   if let Some((line, buttons)) = signing {
     shown = shown.child(
       div()
@@ -169,7 +181,6 @@ fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use gpui::InteractiveElement;
 
   const RELEASED: &str =
     "Plan\nmilestone 1: Release\nchapter 1: Build\n  passed  1. Build it\nchapter 2: Ship\n  passed  2. Ship it\nmilestone 2: Again\nchapter 3: Next\n  active  3. Grow it\nchapter 4: Ship again\n  locked  4. Ship again\n";

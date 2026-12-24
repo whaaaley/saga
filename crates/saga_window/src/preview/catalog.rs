@@ -22,8 +22,8 @@ use crate::components::toasts::ToastCard;
 use crate::components::viewer;
 use crate::components::viewer::Viewer;
 use crate::components::{
-  agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, file_name, header, issues_sidebar, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine, shortcuts, sign_off, status_bar, switcher,
-  tabs, toasts,
+  agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, file_name, header, issues_sidebar, long_text, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine, shortcuts, sign_off, status_bar,
+  switcher, tabs, toasts,
 };
 use crate::go_to;
 use crate::go_to::Toward;
@@ -41,7 +41,7 @@ use crate::toasts::{TOAST_TOP, ToastKind};
 use crate::{animation, columns, issues, keybindings, list_rows, parse, screens, style};
 use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Rgba, StatefulInteractiveElement, Styled, div, point, px, rgb};
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
@@ -76,6 +76,7 @@ pub(super) fn components() -> Vec<Component> {
     component("Step list", "List", &["list_rows", "components/scroll", "components/scroll_fade"], lists()),
     component("Step list", "Headings", &["components/chapter_row", "components/section_heading"], headings()),
     component("Step list", "Step row", &["components/chapter_row"], step_rows()),
+    component("Step list", "Long text", &["components/long_text"], long_texts()),
     component("Step list", "Step details", &["components/chapter_row"], step_details()),
     component("Step list", "Stopped step", &["components/chapter_row", "components/sign_off"], stopped_steps()),
     component("Step list", "Screens", &["screens"], screen_strips()),
@@ -139,9 +140,16 @@ fn saga_header(saga: &Saga, signing: Option<(String, AnyElement)>) -> AnyElement
   header::header(&saga.status, saga.state, signing).into_any_element()
 }
 
-fn saga_band(saga: &Saga, scroll: &Scroll, input: BandInput, cx: &App) -> AnyElement {
+fn columns_in(width: f32, saga: &Saga, cx: &App) -> Columns {
+  Columns {
+    narrow: columns::narrow(width, width),
+    ..columns::list_columns(cx, &saga.status.chapters)
+  }
+}
+
+fn saga_band(width: f32, saga: &Saga, scroll: &Scroll, input: BandInput, cx: &App) -> AnyElement {
   let key = |text: &str| columns::measure(cx, text, 14., FontWeight::NORMAL);
-  band::band_view(input, scroll, columns::list_columns(cx, &saga.status.chapters), &key).into_any_element()
+  band::band_view(input, scroll, columns_in(width, saga, cx), &key).into_any_element()
 }
 
 fn band_input(saga: &Saga) -> BandInput<'_> {
@@ -152,11 +160,17 @@ fn band_input(saga: &Saga) -> BandInput<'_> {
     active: parse::active_number(&saga.status, saga.state.complete()),
     mark: parse::active_mark(&saga.status, saga.state.complete()),
     failure: None,
+    opened: false,
+    open: unopened(),
   }
 }
 
+fn unopened() -> long_text::Open {
+  Rc::new(|_, _, _| {})
+}
+
 fn listed(saga: &Saga, asking: Option<usize>) -> Vec<ListRow> {
-  list_rows::folded(list_rows::saga_rows(&saga.status, asking), &std::collections::HashSet::new())
+  list_rows::folded(list_rows::saga_rows(&saga.status, asking), &HashSet::new())
 }
 
 fn drawn(rows: &[ListRow], columns: Columns) -> Drawn {
@@ -169,7 +183,19 @@ fn drawn(rows: &[ListRow], columns: Columns) -> Drawn {
     columns,
     glide: Rc::new(|_: crate::tabs::Row, _: &mut gpui::Window, _: &mut gpui::App| {}),
     fold: Rc::new(|_: (usize, usize), _: &mut gpui::Window, _: &mut gpui::App| {}),
+    opened: HashSet::new(),
+    open: unopened(),
   }
+}
+
+fn long_texts() -> Vec<State> {
+  let shown = |name, opened| {
+    state(name, 420., None, move |_, _| {
+      let text = "Read the whole export before changing it, write down what each part is for, and keep the order of the columns as it is. ".repeat(4);
+      padded().child(long_text::long_text(text, 420. - EDGE * 2., opened)).into_any_element()
+    })
+  };
+  vec![shown("Its first lines", false), shown("Opened", true)]
 }
 
 fn no_pick() -> Pick {
@@ -194,7 +220,7 @@ fn rows_state(name: &'static str, status: &'static str, current: &'static str, a
 fn skipped_state(name: &'static str, status: &'static str) -> State {
   let saga = samples::saga(1, status, "");
   state(name, COLUMN, None, move |_, cx| {
-    let rows = list_rows::folded(list_rows::saga_rows(&saga.status, None), &std::collections::HashSet::from([(6, 1)]));
+    let rows = list_rows::folded(list_rows::saga_rows(&saga.status, None), &HashSet::from([(6, 1)]));
     column_of(&rows, &drawn(&rows, columns::list_columns(cx, &saga.status.chapters)))
   })
 }
@@ -244,18 +270,19 @@ fn request_row(tool: &str, title: &str, labels: (&'static str, &'static str), bu
 }
 
 fn saga_views() -> Vec<State> {
-  let view = |name, code, status, current, waiting: Option<Waiting>, requested: bool, event: &'static str| {
+  let view_in = |width, name, code, status, current, waiting: Option<Waiting>, requested: bool, event: &'static str| {
     let saga = samples::saga(code, status, current);
     let lazy = synced(&saga, true);
     let scroll = Scroll::new(rgb(LINE));
-    state(name, COLUMN, Some(760.), move |_, cx| {
-      let band = saga_band(&saga, &scroll, band_input(&saga), cx);
+    state(name, width, Some(760.), move |_, cx| {
+      let band = saga_band(width, &saga, &scroll, band_input(&saga), cx);
       let header = saga_header(&saga, waiting.as_ref().and_then(signing));
       let strip = requested.then(|| requests::requests_strip(vec![request_row("canon", "new rule: quote every value", ("Reject", "Accept"), false)], None));
-      let view = saga_view::saga_view(header, strip, list_area(&saga, &lazy, columns::list_columns(cx, &saga.status.chapters)), band, None);
+      let view = saga_view::saga_view(header, strip, list_area(&saga, &lazy, columns_in(width, &saga, cx)), band, None);
       div().size_full().flex().flex_col().child(view).child(status_line(Some((event, 240)), false)).into_any_element()
     })
   };
+  let view = |name, code, status, current, waiting, requested, event| view_in(COLUMN, name, code, status, current, waiting, requested, event);
   vec![
     view(
       "In progress",
@@ -277,6 +304,8 @@ fn saga_views() -> Vec<State> {
     ),
     view("Waiting on you", 3, samples::ASKED, samples::ASKED_CURRENT, None, false, "Step 1 waits for the user: sign-off"),
     view("Complete", 0, samples::COMPLETE, "complete\n", Some(Waiting::Complete), false, "Saga complete"),
+    view_in(420., "Waiting on you in a small window", 3, samples::ASKED, samples::ASKED_CURRENT, None, false, "Step 1 waits for the user: sign-off"),
+    view_in(420., "A rejected review in a small window", 1, samples::RUNNING, samples::RUNNING_CURRENT, None, false, "Review rejected on step 6"),
     raw_saga_view(),
     covered_saga_view(),
   ]
@@ -349,7 +378,7 @@ fn covered_saga_view() -> State {
       lazy.scroll.jump(0.);
       window.on_next_frame(|window, _| window.refresh());
     }
-    let band = saga_band(&saga, &scroll, band_input(&saga), cx);
+    let band = saga_band(COLUMN, &saga, &scroll, band_input(&saga), cx);
     let chapters = &saga.status.chapters;
     let pill = go_to::list_pill(&lazy, chapters).zip(go_to::pill_label(chapters)).map(|(toward, label)| pill::go_to_pill(label, toward, Rc::new(|_, _, _| {})));
     let area = list_area(&saga, &lazy, columns::list_columns(cx, chapters)).children(pill);
@@ -428,7 +457,7 @@ fn bands() -> Vec<State> {
     state(name, COLUMN, Some(BAND_WINDOW), move |_, cx| {
       let mut input = band_input(&saga);
       adjust(&mut input);
-      div().size_full().flex().flex_col().justify_end().child(saga_band(&saga, &scroll, input, cx)).into_any_element()
+      div().size_full().flex().flex_col().justify_end().child(saga_band(COLUMN, &saga, &scroll, input, cx)).into_any_element()
     })
   };
   vec![

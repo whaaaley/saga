@@ -37,7 +37,14 @@ if [ ! -e "$display/wayland-1" ]; then
   exit 2
 fi
 # A release window, built at low priority, since a debug build lags the whole session.
-(cd "$root" && nice -n 19 cargo build --release --locked -p saga_window -q) || exit 2
+# The window runs the saga beside it, so both are built: an older saga there may read none of today's sagas.
+(cd "$root" && nice -n 19 cargo build --release --locked -p saga -p saga_window -q) || exit 2
+# Of the user's config it sees only the shared chapters and sagas a project may name, never the settings or the tabs.
+config=${XDG_CONFIG_HOME:-$HOME/.config}/saga
+mkdir -p "$work/config/saga"
+for folder in chapters sagas; do
+  [ ! -d "$config/$folder" ] || ln -s "$config/$folder" "$work/config/saga/$folder"
+done
 export XDG_RUNTIME_DIR=$display WAYLAND_DISPLAY=wayland-1
 XDG_CONFIG_HOME=$work/config "$root/target/release/saga-window" --tab "$saga" --show "$row" "$project" > "$work/window.out" 2> "$work/window.err" &
 window=$!
