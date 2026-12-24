@@ -5,6 +5,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
+**Your agent says it's done. saga checks.**
+
 saga is a software factory for coding agents.
 You build a saga: a list of steps, each with a check it must pass.
 Your agent works on one step at a time, and moves on only when that step's check passes.
@@ -13,6 +15,63 @@ It stops for you only where you asked it to.
 
 ![The saga window: a CSV export saga in its second review, with the findings of the first round answered and the reviewer's output in the sidebar](assets/window.png)
 
+## Quick start
+
+**1. Install it.** Open a terminal, paste this and press Enter:
+
+```sh
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/whaaaley/saga/releases/latest/download/saga-linux-x86_64.tar.gz | tar -xz -C ~/.local/bin saga saga-window
+```
+
+Then type `saga --version`. If it says `command not found`, open a new terminal, or log out and in once.
+
+On Windows, paste the same line inside [WSL](https://learn.microsoft.com/windows/wsl/install), Windows' own Linux terminal, then download the window from the table below and double-click it.
+
+| Download | For |
+| --- | --- |
+| [saga for Linux](https://github.com/whaaaley/saga/releases/latest/download/saga-linux-x86_64.tar.gz) | the command and the window, the same file the line above installs |
+| [saga window for Windows](https://github.com/whaaaley/saga/releases/latest/download/saga-window-windows-x86_64.zip) | the window, for the `saga` you installed inside WSL |
+| [Every release](https://github.com/whaaaley/saga/releases) | older versions, and what changed |
+
+**2. Write your first saga.** Save this as `sagas/greeting.toml` in your project's folder:
+
+```toml
+version = 1
+name = "Greeting"
+
+[[step]]
+goal = "Write greet.sh, which prints hello"
+check = { gate = "command_succeed", run = "sh greet.sh", output = "hello" }
+
+[[step]]
+goal = "Show the user the output of greet.sh"
+check = { gate = "user_review" }
+```
+
+The first step passes when the script really prints `hello`. The second passes when you say so.
+
+**3. Start it.** In that folder, run `saga start greeting`, then `saga window`, and press Begin.
+
+**4. Tell your agent:** "Run `saga status`, do the step it prints, then run `saga go`. Keep going until the saga is complete."
+
+**5. Press Accept** when the window asks you. That's a finished saga.
+
+If the window doesn't open, [Install](#install) lists the four libraries it needs.
+
+## Why saga
+
+- **Your agent can't mark its own work done.** A step passes when its check passes: a command, a reviewer, or you. "Trust me, the tests pass" gets nobody to the next step.
+- **Reviews don't end until they come back clean.** Every finding is numbered and sent back to your agent, then the work is reviewed again.
+- **It's fast.** saga runs twenty steps in 119 ms. Fabro takes 3 times as long, Archon 25 times and Conductor 35 times.
+- **It's tiny.** It peaks at 3.3 MiB of memory, where the others take 180 to 359 MiB.
+- **It stands alone.** One program: no server, no runtime to install, no account and [no telemetry](#no-telemetry).
+- **It leaves nothing running while it waits for you.** Answer tomorrow, and the work goes on from the same step.
+- **It builds itself.** saga's own to-do list is a saga. In its first week it passed over 880 steps, and its reviewers raised over 540 findings that were answered on the way.
+
+Every number is measured, and [Compared with other runners](#compared-with-other-runners) says how, along with what the others do that saga doesn't.
+
+- [Quick start](#quick-start)
+- [Why saga](#why-saga)
 - [Background](#background)
 - [Install](#install)
 - [Usage](#usage)
@@ -62,28 +121,7 @@ The window opens showing every saga you have started in WSL. If WSL or `saga` is
 
 ## Usage
 
-A saga is a TOML file.
-Save this one as `sagas/greeting.toml` in a project of yours:
-
-```toml
-version = 1
-name = "Greeting"
-
-[[step]]
-label = "Say hello"
-goal = "Write greet.sh, which prints hello"
-check = { gate = "command_succeed", run = "sh greet.sh", output = "hello" }
-
-[[step]]
-goal = "Show the user the script's output"
-check = { gate = "user_review" }
-```
-
-1. Start it from the project's folder with `saga start greeting`.
-2. Open the window with `saga window` and press Begin.
-3. Ask your agent to run `saga status` and work the step it prints.
-4. When the agent has written the script it runs `saga go`, which runs the check and moves on to the second step.
-5. Press Accept in the window, and the saga is complete.
+[Quick start](#quick-start) walks through a first saga. What follows is what happens as your agent works one.
 
 If the check fails, `saga go` prints why and the step stays where it is:
 
@@ -263,6 +301,8 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 
 [Conductor](https://github.com/microsoft/conductor), [Archon](https://github.com/coleam00/Archon) and [Fabro](https://github.com/fabro-sh/fabro) also take coding agents through a file of steps, with commands that check the work and questions for you.
 They start the agents themselves, one for each step that needs one. saga leads the agent you already talk to, and gives it one step at a time.
+
+Conductor, the closest of the three, runs a team of agents. saga keeps your own agent honest.
 
 | | saga | Conductor | Archon | Fabro |
 | --- | --- | --- | --- | --- |
