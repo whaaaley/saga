@@ -360,10 +360,11 @@ Nothing asks the user. saga reads the saga file again on every command, so an ed
 
 Steps inside an entry have no ids, so saga knows the active step by its place in its entry. An edit may not disturb what comes before it:
 
-- The active step itself may be reworded, and any step after it added, removed or moved.
-- Each time a step becomes active saga records one hash of the entry's steps before it, over the same fields the saga's hash covers. When they differ, every command that reads the saga exits 2 with `step <n> is being worked: put back the steps before it in <title>`.
-- An entry whose active step, or any step after it, is alike a step before it in every field gives an edit nothing to tell the two apart by. While it is being worked, every command that reads the saga after an edit to its steps exits 2 with `<title> repeats a step, so its steps cannot change until it is done`.
-- Both rules cover the fixes before a running fix as they cover the steps before an active one.
+- Any step may be reworded, a passed one too, while its entry keeps as many steps as it had: the active step keeps its place, and a passed step stays passed.
+- Steps after the active one may be added, removed or moved.
+- An edit that changes how many steps the entry has must leave the steps before the active one as they were when it became active. When it doesn't, every command that reads the saga exits 2 with `step <n> is being worked: put back the steps before it in <title>`.
+- When the active step, or any step after it, is alike a step before it in every field, such an edit gives nothing to tell the two apart by. Every command that reads the saga then exits 2 with `<title> repeats a step, so its steps cannot change until it is done`.
+- The same holds for the fixes before a running fix, by how many fixes there are.
 
 ### Removing
 

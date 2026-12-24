@@ -125,6 +125,8 @@ pub(crate) struct Active {
 #[derive(Serialize, Deserialize, PartialEq, Clone, Default, Debug)]
 pub(crate) struct Mark {
   pub(crate) before: String,
+  #[serde(default)]
+  pub(crate) fixes: usize,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) repeating: Option<String>,
 }

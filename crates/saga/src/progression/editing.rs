@@ -52,14 +52,19 @@ fn changes(saga: &Saga, stored: &State) -> Vec<String> {
 
 pub(crate) fn disturbed(saga: &Saga, stored: &State) -> Vec<String> {
   let refusal = |active: &Active| {
-    let Mark { before, repeating } = &active.mark;
+    let Mark { before, fixes, repeating } = &active.mark;
     let entry = saga.entries.iter().find(|entry| entry.id == active.entry)?;
-    let title = stored.began.iter().find(|began| began.id == active.entry).map_or_else(|| progress::title(saga, entry), |began| began.title.clone());
+    let began = stored.began.iter().find(|began| began.id == active.entry);
     let steps = progress::steps(saga, entry);
+    let now = pin::mark(steps, active.inner, active.fixing);
+    if began.is_some_and(|began| began.steps == entry.count) && now.fixes == *fixes {
+      return None;
+    }
+    let title = began.map_or_else(|| progress::title(saga, entry), |began| began.title.clone());
     if repeating.as_ref().is_some_and(|repeating| *repeating != pin::whole(steps)) {
       return Some(format!("{} repeats a step, so its steps cannot change until it is done", title));
     }
-    let moved = pin::mark(steps, active.inner, active.fixing).before != *before;
+    let moved = now.before != *before;
     moved.then(|| format!("step {} is being worked: put back the steps before it in {}", entry.first + active.inner + 1, title))
   };
   stored.active.iter().filter_map(refusal).collect()

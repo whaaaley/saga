@@ -58,6 +58,7 @@ pub(crate) fn mark(steps: &[Chapter], inner: usize, fixing: Option<usize>) -> Ma
   let repeating = repeats(steps, inner) || repeats(fixes, fix);
   Mark {
     before: hash_fields(&before),
+    fixes: fixing.map_or(0, |_| fixes.len()),
     repeating: repeating.then(|| whole(steps)),
   }
 }

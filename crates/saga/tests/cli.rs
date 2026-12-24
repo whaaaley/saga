@@ -2605,7 +2605,7 @@ check = { gate = "agent_review" }
   }
 
   #[test]
-  fn an_edit_to_an_earlier_worked_step_of_the_active_include_is_refused() {
+  fn an_edit_to_an_earlier_worked_step_of_the_active_include_is_taken_as_rewording() {
     let project = Project::new();
     project.write("chapters/two.toml", TWO_FILE_CHAPTERS);
     project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
@@ -2616,8 +2616,9 @@ check = { gate = "agent_review" }
 
     let run = project.saga(&["go"]);
 
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("is being worked: put back the steps before it in "), "{}", run.text);
+    assert!(run.text.starts_with("took the edited saga\n"), "{}", run.text);
+    let status = project.saga(&["status", "--steps"]);
+    assert!(status.text.contains("  active  2. "), "{}", status.text);
   }
 
   #[test]
@@ -5583,7 +5584,7 @@ mod output_gates {
   }
 
   #[test]
-  fn moving_output_to_a_neighbouring_worked_step_is_refused() {
+  fn moving_output_to_a_neighbouring_worked_step_is_noticed_as_an_edit() {
     let project = Project::new();
     let before = "version = 1\nname = \"Two\"\n\n[[step]]\nprompt = \"First\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n\n[[step]]\nprompt = \"Original B\"\ncheck = { gate = \"command_succeed\", run = \"command\", output = \"pass\" }\n";
     let after = "version = 1\nname = \"Two\"\n\n[[step]]\nprompt = \"First\"\ncheck = { gate = \"command_succeed\", run = \"true\", output = \"Original B\" }\n\n[[step]]\nprompt = \"command\"\ncheck = { gate = \"command_succeed\", run = \"pass\" }\n";
@@ -5596,8 +5597,7 @@ mod output_gates {
 
     let run = project.saga(&["go"]);
 
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("is being worked: put back the steps before it in "), "{}", run.text);
+    assert!(run.text.starts_with("took the edited saga\n"), "{}", run.text);
   }
 
   #[test]
@@ -14014,6 +14014,29 @@ mod editing {
     }
 
     #[test]
+    fn a_chapter_repeating_a_worked_step_is_reworded_while_it_is_worked() {
+      let steps = [step("Write a", "a"), step("Write b", "b"), step("Write a", "a")];
+      let project = on_the_second(&steps);
+      chapter(&project, &[step("Write the first", "a"), steps[1].clone(), step("Write a again", "a")]);
+
+      let taken = project.saga(&["go"]);
+
+      assert!(taken.text.starts_with("took the edited saga\n"), "{}", taken.text);
+      let status = listing(&project);
+      assert!(status.contains("  passed  1. Write the first\n"), "{status}");
+      assert!(status.contains("  active  2. Write b\n"), "{status}");
+    }
+
+    #[test]
+    fn a_reworded_passed_step_cannot_hide_a_step_added_before_the_active_one() {
+      let steps = [step("Write a", "a"), step("Write b", "b"), step("Write c", "c")];
+      let project = on_the_second(&steps);
+      chapter(&project, &[step("Write the first", "a"), step("Write more", "more"), steps[1].clone(), steps[2].clone()]);
+
+      refused(&project, PUT_BACK);
+    }
+
+    #[test]
     fn a_repeat_among_steps_not_yet_worked_refuses_nothing() {
       let steps = [step("Write a", "a"), step("Write b", "b"), step("Write c", "c"), step("Write c", "c")];
       let project = on_the_second(&steps);
@@ -14049,12 +14072,9 @@ mod editing {
       assert!(listing(&project).contains("  active  1. Write last\n"), "{}", listing(&project));
     }
 
-    #[test]
-    fn a_fix_removed_before_the_running_one_is_refused() {
+    fn on_the_second_fix(steps: &[String]) -> Project {
       let project = Project::new();
-      let fixes = |steps: &[String]| project.write("chapters/fixes.toml", &format!("version = 1\nname = \"Fixes\"\n{}", steps.concat()));
-      let steps = [step("Fix a", "a"), step("Fix b", "b"), step("Fix c", "c")];
-      fixes(&steps);
+      fixes(&project, steps);
       project.write(
         "sagas/plan.toml",
         &format!("{HEAD}\n[[step]]\nlabel = \"Body\"\nprompt = \"Review it\"\ncheck = {{ gate = \"agent_review\" }}\non_dirty = \"fixes\"\n"),
@@ -14064,9 +14084,32 @@ mod editing {
       project.review("reject\n1. a.rs:1 is wrong");
       project.advance(&[]);
       assert!(listing(&project).contains("    active   Fix b\n"), "{}", listing(&project));
-      fixes(&steps[1..]);
+      project
+    }
+
+    fn fixes(project: &Project, steps: &[String]) {
+      project.write("chapters/fixes.toml", &format!("version = 1\nname = \"Fixes\"\n{}", steps.concat()));
+    }
+
+    #[test]
+    fn a_fix_removed_before_the_running_one_is_refused() {
+      let steps = [step("Fix a", "a"), step("Fix b", "b"), step("Fix c", "c")];
+      let project = on_the_second_fix(&steps);
+      fixes(&project, &steps[1..]);
 
       refused(&project, "step 1 is being worked: put back the steps before it in Body");
+    }
+
+    #[test]
+    fn a_passed_fix_is_reworded_while_a_later_one_runs() {
+      let steps = [step("Fix a", "a"), step("Fix b", "b"), step("Fix c", "c")];
+      let project = on_the_second_fix(&steps);
+      fixes(&project, &[step("Fix the first", "a"), steps[1].clone(), steps[2].clone()]);
+
+      let taken = project.saga(&["go"]);
+
+      assert!(taken.text.starts_with("took the edited saga\n"), "{}", taken.text);
+      assert!(listing(&project).contains("    active   Fix b\n"), "{}", listing(&project));
     }
   }
 
