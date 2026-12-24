@@ -32,7 +32,8 @@ case $brief in
   ;;
 esac
 echo run >> reviews.txt
-touch reviewing
+echo $$ > reviewing.part
+mv reviewing.part reviewing
 while [ -f slow ]; do sleep 0.05; done
 if [ -f answer ]; then sed "s/ID/$id/" answer; else printf '{"verdict": "approve", "id": "%s"}\n' "$id"; fi
 "#;
@@ -1538,25 +1539,73 @@ mod evidence {
     }
   }
 
-  #[test]
-  fn a_review_taken_over_skips_only_the_doubtful_and_asks_no_one_again() {
-    let project = reviewed(&[finding("one", MISSING, "certain"), finding("two", FOUND, "likely"), finding("three", FOUND, "doubtful")]);
+  fn unwatched(findings: &[String]) -> Project {
+    let project = reviewed(findings);
     project.write("slow", "");
     let mut running = project.spawn(&["go", "--saga", "ship"]);
     assert!(eventually(|| project.root.join("reviewing").exists()), "no reviewer started");
     running.child.kill().unwrap();
     running.child.wait().unwrap();
+    let reviewer = PathBuf::from("/proc").join(read(&project, "reviewing").trim());
     project.remove("slow");
-    let rejected = || project.saga(&["go", "--saga", "ship"]).text.contains("skipped: 1 finding");
-    project.write("reviewer.sh", "cat > /dev/null\necho thinking\n");
+    assert!(eventually(|| !reviewer.exists()), "the reviewer never ended");
+    project
+  }
 
-    assert!(eventually(|| project.status("ship").contains("finding: ") || rejected()), "{}", project.status("ship"));
+  #[test]
+  fn a_review_taken_over_skips_only_the_doubtful_and_asks_no_one_again() {
+    let project = unwatched(&[finding("one", MISSING, "certain"), finding("two", FOUND, "likely"), finding("three", FOUND, "doubtful")]);
+
+    let run = go(&project);
 
     has(
-      &project.status("ship"),
+      &run,
       "finding: 1. quoted.txt:1: one (rule: it works)\nfinding: 2. quoted.txt:1: two (rule: it works)\nskipped: 1 finding, kept in the agent log\n",
     );
     assert_eq!((project.lines("sent-back.txt"), project.lines("opinions.txt")), (0, 0));
+  }
+
+  #[test]
+  fn a_rejection_nobody_watched_is_shown_by_one_run_and_answered_by_the_next() {
+    let project = unwatched(&[finding("one", FOUND, "certain")]);
+
+    let shown = project.saga(&["go", "--saga", "ship"]);
+    let shown_at = project.lines("reviews.txt");
+    let answered = [(); 2].map(|()| {
+      go(&project);
+      project.lines("reviews.txt")
+    });
+
+    assert_eq!(shown.code, 2, "{}", shown.text);
+    has(&shown.text, "finding: 1. quoted.txt:1: one (rule: it works)\n");
+    assert_eq!((shown_at, answered), (1, [2, 3]));
+  }
+
+  #[test]
+  fn a_rejection_another_sagas_start_records_is_still_shown_first() {
+    let project = unwatched(&[finding("one", FOUND, "certain")]);
+    project.begun("other", &saga_of("Other", &[("Wait", NEEDS_OK)]));
+    has(&project.status("ship"), "finding: 1. quoted.txt:1: one (rule: it works)\n");
+
+    let shown = go(&project);
+
+    has(&shown, "finding: 1. quoted.txt:1: one (rule: it works)\n");
+    assert_eq!(project.lines("reviews.txt"), 1);
+  }
+
+  #[test]
+  fn a_rejection_a_session_driver_showed_is_answered_by_the_next_run() {
+    let project = unwatched(&[finding("one", FOUND, "certain")]);
+
+    let shown = finished(project.spawn(&["go", "--session", "s1"]));
+    let shown_at = project.lines("reviews.txt");
+    let answered = [(); 2].map(|()| {
+      go(&project);
+      project.lines("reviews.txt")
+    });
+
+    has(&shown.text, "finding: 1. quoted.txt:1: one (rule: it works)\n");
+    assert_eq!((shown_at, answered), (1, [2, 3]));
   }
 
   #[test]

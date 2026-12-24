@@ -12,7 +12,7 @@ pub(crate) fn unlock_key(_guard: &fs::File, id: &str, answer: Answer) -> anyhow:
   for name in store::started()? {
     let Ok(stored) = store::read_state(&name) else { continue };
     if let Some(attempt) = stored.running().clone().filter(|attempt| attempt.hash == hash) {
-      return outcome::settle_attempt(&name, stored, attempt, answer);
+      return outcome::settle_attempt(&name, stored, attempt, answer, false);
     }
   }
   settled(&hash)?.ok_or(NO_GATE).map_err(anyhow::Error::msg)

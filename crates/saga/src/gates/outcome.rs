@@ -56,7 +56,7 @@ pub(crate) fn attempt(saga: &Saga, state: &State, gate: Gate, id: &str) -> anyho
   })
 }
 
-pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer) -> anyhow::Result<Receipt> {
+pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer, unshown: bool) -> anyhow::Result<Receipt> {
   let cleared = machine::without_attempt(stored.clone(), &attempt.hash);
   let read = include::read_saga(&stored.saga);
   let agent = read.as_ref().ok().and_then(|saga| {
@@ -85,7 +85,10 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
   let event = if attempt.gate == Gate::Review { Event::Reviewed { answer, cap } } else { Event::Checked { answer, cap } };
   let before = settled.clone();
   let applied = Progression::new(&saga, settled).apply(event)?;
-  let state = machine::without_attempt(applied.state, &attempt.hash);
+  let state = State {
+    unshown,
+    ..machine::without_attempt(applied.state, &attempt.hash)
+  };
   let receipt = Receipt {
     number: attempt.number,
     hash: attempt.hash,
@@ -147,14 +150,15 @@ pub(crate) fn refuse_running(state: &State) -> anyhow::Result<()> {
 pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<()> {
   let mut stored = stored;
   let Some(mut attempt) = stored.running().clone() else { return Ok(()) };
-  let answer = match attempt.gate {
+  let (answer, unshown) = match attempt.gate {
     Gate::Review => match review::taken_over(name, &attempt) {
       Some((answer, judged)) => {
         attempt.judged = judged;
         stored = machine::with_attempt(stored, &attempt.hash, |running| running.judged = attempt.judged.clone())
           .ok_or(keys::NO_GATE)
           .map_err(anyhow::Error::msg)?;
-        answer
+        let unshown = matches!(&answer, Answer::Reject(reason) if reason != review::INTERRUPTED);
+        (answer, unshown)
       }
       None => return Ok(()),
     },
@@ -165,10 +169,10 @@ pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<()> {
       for runner in attempt.runner.iter().filter(|runner| process::alive(runner)) {
         process::stop_group(runner.pid);
       }
-      Answer::Reject(format!("{} interrupted", gate_word(attempt.gate)))
+      (Answer::Reject(format!("{} interrupted", gate_word(attempt.gate))), false)
     }
   };
-  settle_attempt(name, stored, attempt, answer).map(drop)
+  settle_attempt(name, stored, attempt, answer, unshown).map(drop)
 }
 
 pub(crate) fn maintain() {

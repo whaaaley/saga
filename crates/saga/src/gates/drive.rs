@@ -96,6 +96,10 @@ impl<G: Gates> Driver for Live<'_, G> {
 
   fn answer(&mut self) -> anyhow::Result<Option<Acted>> {
     let (guard, saga, state) = self.taken()?;
+    if state.unshown {
+      self.gates.write(guard, self.name, State { unshown: false, ..state }, Vec::new())?;
+      return Ok(None);
+    }
     let closed = machine::closing_event(&saga, &state);
     let state = machine::asking_again(&saga, state);
     if state.stopped() == Some(&Stopped::SignOff) {

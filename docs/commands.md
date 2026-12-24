@@ -202,6 +202,7 @@ The next command that takes saga's lock after that run has gone takes the review
 
 - While a reviewer still runs it leaves the review in flight, so a run meeting it waits on it as on any running gate.
 - Once the reviewer has exited it reads the verdict line from the output file and applies it as if the reviewer had answered the run that started it.
+- A rejection applied this way has been shown to nobody, so the next `saga go` shows its findings and stops, whichever command applied it. The `saga go` after that answers it. A round rejected with `review interrupted` has no findings to show, so it is reviewed again at once.
 - It accounts for each reviewer of a list on its own. One still running stays running. One gone with a verdict line records that ballot. One gone without one records `escalate` with `the reviewer gave no answer`, sending no follow-up.
 - The round applies one combined outcome, by the same rules as a live list, only once every reviewer is accounted for.
 - `review interrupted` is kept for a round whose every reviewer is gone with no ballot at all: that command rejects the round with it, counting one failure.

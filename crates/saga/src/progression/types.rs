@@ -42,6 +42,8 @@ pub(crate) struct State {
   pub(crate) removed: Vec<Removed>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) paused: bool,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) unshown: bool,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) answers: usize,
   #[serde(default, skip_serializing_if = "Option::is_none")]

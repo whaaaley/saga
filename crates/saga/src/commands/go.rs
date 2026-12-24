@@ -104,6 +104,9 @@ fn drive(gates: &Real, name: &str, mode: Mode) -> anyhow::Result<Ran> {
   }
   let (stop, refused) = stopped.ok_or_else(|| anyhow::Error::msg("the run ended without a stop"))?;
   let (_lock, saga, state) = live.settled().ok_or_else(|| anyhow::Error::msg("the run stopped without deciding"))?;
+  if state.unshown {
+    store::write_state(name, &State { unshown: false, ..state.clone() })?;
+  }
   let shown = Shown { name, saga: &saga, state: &state };
   let seen = shown.seen();
   let heading = shown.refused(&seen).map(|refused| Message::Rejected {

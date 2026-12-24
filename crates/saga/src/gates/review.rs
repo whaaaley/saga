@@ -742,6 +742,8 @@ fn vote_by_hash(output: &str, hash: &str) -> Option<Vote> {
   (keys::hash_key(&id) == hash).then(|| findings::read(output, &id)).flatten()
 }
 
+pub(crate) const INTERRUPTED: &str = "review interrupted";
+
 pub(crate) fn taken_over(name: &str, attempt: &Attempt) -> Option<(Answer, Judged)> {
   if driver_lease(name).is_ok_and(|path| lease_held(&path)) {
     return None;
@@ -772,7 +774,7 @@ fn account<H: Fn(usize) -> bool, P: Fn(usize) -> String, T: Fn(usize) -> bool>(a
     });
   }
   if heard.iter().all(Option::is_none) {
-    return Some((Answer::Reject(String::from("review interrupted")), Judged::default()));
+    return Some((Answer::Reject(String::from(INTERRUPTED)), Judged::default()));
   }
   Some(findings::settle(heard.into_iter().map(|vote| vote.unwrap_or_else(findings::silent)).collect(), listed(attempt), &[]))
 }
