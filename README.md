@@ -105,11 +105,11 @@ If the window doesn't open, [Install](#install) lists the four libraries it need
 - **Reviews don't end until they come back clean.** Every finding is numbered and sent back to your agent, then the work is reviewed again.
 - **It's fast.** saga runs twenty steps in 119 ms. Fabro takes 3 times as long, Archon 25 times and Conductor 35 times.
 - **It's tiny.** It peaks at 3.3 MiB of memory, where the others take 180 to 359 MiB.
-- **It stands alone.** One program: no server, no runtime to install, no account and [no telemetry](#no-telemetry).
-- **It leaves nothing running while it waits for you.** Answer tomorrow, and the work goes on from the same step.
-- **It builds itself.** saga's own to-do list is a saga. In its first week it passed over 880 steps, and its reviewers raised over 540 findings that were answered on the way.
+- **It stands alone.** One small command, and a window to watch it from: no server, no runtime to install, no account and [no telemetry](#no-telemetry).
+- **It waits as long as you need.** A question is kept in a file, so you can close your agent, answer tomorrow, and go on from the same step.
+- **It builds itself.** saga's own to-do list is a saga, and its own changes go through the same checks and reviews.
 
-Every number is measured, and [Compared with other runners](#compared-with-other-runners) says how, along with what the others do that saga doesn't.
+Every number here is measured, and [Compared with other runners](#compared-with-other-runners) says how, along with what the others do that saga doesn't.
 
 ## Background
 
@@ -344,6 +344,7 @@ Conductor, the closest of the three, runs a team of agents. saga keeps your own 
 | Runs command steps side by side | no | no | yes | yes |
 | Picks the next step by the last one's result | no | yes | yes | yes |
 
+saga needs nothing running to keep a question open. With [the stop hook](#let-saga-wake-your-agent), `saga go` waits beside your agent so that it can wake it when you answer.
 Conductor runs agent steps side by side, but refuses command steps there.
 Fabro's server holds its questions: stop it, and the waiting run fails until you resume it.
 Choose one of the others when your work needs branches, or many agents at once.
