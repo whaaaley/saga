@@ -226,3 +226,83 @@ fn a_poll_that_finds_nothing_new_draws_only_the_times_once_a_second(cx: &mut Tes
   assert_eq!(polled(Duration::ZERO, Some("WSL is not installed"), cx), ["tabs", "body", "log"]);
   assert_eq!(polled(Duration::ZERO, Some("WSL is not installed"), cx), Vec::<&str>::new());
 }
+
+fn twelve_tabs(width: f32, cx: &mut TestAppContext) -> &mut VisualTestContext {
+  let cx = shown(waiting(), width, cx);
+  show(cx, |window| {
+    window.tabs.tabs = (0..12).map(|index| fixtures::tab("/p", &format!("review-{index}"))).collect();
+    window.tabs.shown = 0;
+  });
+  cx
+}
+
+fn show(cx: &mut VisualTestContext, change: impl FnOnce(&mut SagaWindow)) {
+  let window = cx.window_handle().downcast::<SagaWindow>().unwrap();
+  window
+    .update(cx, |window, _, cx| {
+      change(window);
+      cx.notify();
+    })
+    .unwrap();
+  settle(cx);
+}
+
+fn settle(cx: &mut VisualTestContext) {
+  cx.run_until_parked();
+  let _ = [(); 3].map(|()| asks_for_a_frame(cx));
+}
+
+const TABS: [&str; 12] = ["tab-0", "tab-1", "tab-2", "tab-3", "tab-4", "tab-5", "tab-6", "tab-7", "tab-8", "tab-9", "tab-10", "tab-11"];
+
+fn in_view(cx: &mut VisualTestContext, tab: usize) -> bool {
+  let (bar, tab) = (drawn(cx, "tab-bar"), drawn(cx, TABS[tab]));
+  tab.left() >= bar.left() && tab.right() <= bar.right()
+}
+
+#[gpui::test]
+fn the_shown_tab_of_twelve_is_whole_in_view_and_every_name_can_be_read(cx: &mut TestAppContext) {
+  for width in [1280., 420.] {
+    let cx = twelve_tabs(width, cx);
+    let widths = TABS.map(|tab| drawn(cx, tab).size.width);
+    assert!(widths.iter().all(|tab| *tab >= px(130.)), "{widths:?} at {width}");
+    for shown in [0, 11, 5, 0, 7] {
+      show(cx, |window| window.tabs.shown = shown);
+
+      assert!(in_view(cx, shown), "tab {shown} at {width}");
+    }
+  }
+}
+
+#[gpui::test]
+fn the_shown_tab_stays_in_view_when_the_window_narrows_or_tabs_come_before_it(cx: &mut TestAppContext) {
+  let cx = twelve_tabs(1280., cx);
+  show(cx, |window| window.tabs.shown = 6);
+
+  cx.simulate_resize(size(px(420.), px(1000.)));
+  settle(cx);
+  assert!(in_view(cx, 6), "after the window narrows");
+
+  show(cx, |window| {
+    window.tabs.tabs.rotate_right(5);
+    window.tabs.shown = 11;
+  });
+  assert!(in_view(cx, 11), "after five tabs come before it");
+}
+
+#[gpui::test]
+fn a_tab_bar_scrolled_by_hand_stays_there_until_another_tab_is_shown(cx: &mut TestAppContext) {
+  let cx = twelve_tabs(420., cx);
+  let over = drawn(cx, "tab-bar").center();
+  cx.simulate_event(gpui::ScrollEvent {
+    position: over,
+    delta: gpui::ScrollDelta::Pixels(gpui::point(px(-900.), px(0.))),
+    ..gpui::ScrollEvent::default()
+  });
+  let window = cx.window_handle().downcast::<SagaWindow>().unwrap();
+  window.update(cx, |_, _, cx| cx.notify()).unwrap();
+  settle(cx);
+  assert!(!in_view(cx, 0), "a redraw leaves the bar where it was scrolled");
+
+  show(cx, |window| window.tabs.shown = 1);
+  assert!(in_view(cx, 1));
+}

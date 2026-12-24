@@ -286,7 +286,8 @@ In a window under 720 pixels wide each entry takes two lines, with the time, mar
 - The X a hovered tab shows closes it for that window. The last tab never closes.
 - No tab grows wider than 240px, so a long name fades out and leaves the others their room.
 - Once the tabs are wider than the window, every tab shrinks to share the bar's width. Its name and folder name fade out at the tab's edge, while its icon and X keep their size.
-- Once every tab is down to its icon and X, the tab bar scrolls sideways, so tabs never overlap and are never clipped.
+- A tab keeps `TAB_NAME_MIN` for its name, in `crates/saga_window/src/components/tabs.rs`, so its start can be read. Once every tab is down to that, the tab bar scrolls sideways, so tabs never overlap and are never clipped.
+- The bar scrolls to bring the shown tab whole into view when that tab becomes shown, moves or changes its width, or the bar does. Scrolling the bar by hand otherwise leaves it where you put it.
 - On a tab, the issues toggle stands between `Log` and the tabs, and the sidebar toggle ends the bar. The bar keeps 8px on every side of its 32px buttons.
 
 A tab's background tells you about a saga you are not looking at:

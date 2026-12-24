@@ -217,6 +217,7 @@ struct SagaWindow {
   toast_wake: Option<std::time::Instant>,
   previews: Vec<(SagaTab, String)>,
   preview_reads: HashMap<SagaTab, unstarted::Read>,
+  tab_scroll: components::tabs::TabScroll,
   parts: Option<Parts>,
   clock: std::time::Instant,
 }
@@ -368,6 +369,7 @@ impl SagaWindow {
       toast_wake: None,
       previews: Vec::new(),
       preview_reads: HashMap::new(),
+      tab_scroll: components::tabs::TabScroll::default(),
       parts: None,
       clock: std::time::Instant::now(),
     }
@@ -1241,7 +1243,7 @@ impl SagaWindow {
     div().size_full().flex().flex_col().child(shown).children(status).into_any_element()
   }
 
-  fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+  fn tab_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
     let mut tabs = Vec::new();
     for tab in self.tabs.tabs.clone() {
       let state = match self.states.get(&tab) {
@@ -1278,10 +1280,12 @@ impl SagaWindow {
       open: self.on_log,
       on_toggle: Rc::new(move |_, cx| toggled_log.update(cx, |this, cx| this.toggle_log(cx))),
     };
+    let shown = (!self.on_log).then_some(self.tabs.shown);
     components::tabs::tab_bar(TabBarInput {
       log,
       tabs,
-      shown: (!self.on_log).then_some(self.tabs.shown),
+      shown,
+      scroll: self.tab_scroll.following(shown),
       on_show,
       on_close,
       issues,

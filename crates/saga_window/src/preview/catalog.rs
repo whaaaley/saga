@@ -387,6 +387,7 @@ fn bar(tabs: Vec<Tab>, shown: impl Into<Option<usize>>, (issues, run_log): (bool
     log: toggle(shown.is_none()),
     tabs,
     shown,
+    scroll: gpui::ScrollHandle::new(),
     on_show: Rc::new(|_, _, _| {}),
     on_close: Rc::new(|_, _, _| {}),
     issues: shown.map(|_| toggle(issues)),

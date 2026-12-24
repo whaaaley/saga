@@ -7,7 +7,9 @@ use crate::icons::{BELL_PATH, CHECKED_PATH, ISSUES_OPEN_PATH, ISSUES_PATH, LOG_P
 use crate::style;
 use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
 use crate::tabs::bar_shown;
-use gpui::{AnyElement, App, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Window, div, px, rgb, svg};
+use gpui::{
+  AnyElement, App, Bounds, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Window, div, px, rgb, svg,
+};
 use std::rc::Rc;
 
 #[derive(Debug, PartialEq)]
@@ -30,7 +32,25 @@ pub struct Tab {
 const TAB_ICON: f32 = 16.;
 const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
 const TAB_MAX: f32 = 240.;
-const TAB_MIN: f32 = TAB_ICON + close_button::CLOSE_SIZE + TAB_GAPS;
+const TAB_NAME_MIN: f32 = 72.;
+const TAB_MIN: f32 = TAB_ICON + TAB_NAME_MIN + close_button::CLOSE_SIZE + TAB_GAPS;
+
+#[derive(Default)]
+pub struct TabScroll {
+  handle: ScrollHandle,
+  placed: Option<(usize, Bounds<Pixels>, Bounds<Pixels>)>,
+}
+
+impl TabScroll {
+  pub fn following(&mut self, shown: Option<usize>) -> ScrollHandle {
+    let place = shown.and_then(|index| Some((index, self.handle.bounds(), self.handle.bounds_for_item(index)?)));
+    if let Some(index) = shown.filter(|_| place.is_none() || place != self.placed) {
+      self.handle.scroll_to_item(index);
+    }
+    self.placed = place;
+    self.handle.clone()
+  }
+}
 
 pub fn state_icon(state: &TabState) -> AnyElement {
   let glyph = |path: &'static str, color: u32| svg().path(path).size(px(TAB_ICON)).text_color(rgb(color));
@@ -76,6 +96,7 @@ pub struct TabBarInput {
   pub log: SidebarToggle,
   pub tabs: Vec<Tab>,
   pub shown: Option<usize>,
+  pub scroll: ScrollHandle,
   pub on_show: Picked,
   pub on_close: Picked,
   pub issues: Option<SidebarToggle>,
@@ -124,6 +145,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     log,
     tabs,
     shown,
+    scroll,
     on_show,
     on_close,
     issues,
@@ -131,7 +153,17 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     reading,
   } = input;
   let log = log_button(log, tabs.len());
-  let mut bar = div().id("tab-bar").flex().flex_1().min_w(px(0.)).overflow_x_scroll().items_center().gap_2().h_full();
+  let mut bar = div()
+    .id("tab-bar")
+    .debug_selector(|| String::from("tab-bar"))
+    .flex()
+    .flex_1()
+    .min_w(px(0.))
+    .overflow_x_scroll()
+    .track_scroll(&scroll)
+    .items_center()
+    .gap_2()
+    .h_full();
   for (index, tab) in tabs.into_iter().enumerate() {
     let label = format!("{}  {}", tab.name, tab.detail);
     let detail = HighlightStyle {
@@ -298,6 +330,7 @@ mod tests {
         log: log_closed(),
         tabs: Vec::new(),
         shown: None,
+        scroll: ScrollHandle::new(),
         on_show: picked.clone(),
         on_close: picked,
         issues: None,
@@ -335,6 +368,7 @@ mod tests {
         log: log_closed(),
         tabs: vec![tab(&"Export every report to CSV ".repeat(8)), tab("Export")],
         shown: Some(0),
+        scroll: ScrollHandle::new(),
         on_show: Rc::new(|_, _, _| {}),
         on_close: Rc::new(|_, _, _| {}),
         issues: None,
