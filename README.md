@@ -23,25 +23,24 @@ It stops for you only where you asked it to.
 
 ### Install
 
-Open a terminal, paste this and press Enter:
+On Linux, or in [WSL](https://learn.microsoft.com/windows/wsl/install) on Windows, run:
 
 ```sh
 mkdir -p ~/.local/bin && curl -fsSL https://github.com/whaaaley/saga/releases/latest/download/saga-linux-x86_64.tar.gz | tar -xz -C ~/.local/bin saga saga-window
+saga --version
 ```
 
-Then type `saga --version`. If it says `command not found`, open a new terminal, or log out and in once.
+If the second line says `command not found`, open a new terminal, or log out and in once.
 
-On Windows, paste the same line inside [WSL](https://learn.microsoft.com/windows/wsl/install), Windows' own Linux terminal, then download the window from the table below and double-click it.
+This installs `saga`, the command, and `saga-window`, the window that shows its progress.
+Both need glibc 2.36 or newer, as in Debian 12, Ubuntu 24.04 and Fedora 37; on an older system, [build from source](#build-from-source).
+The window also needs a Wayland or X11 session and four libraries. On Debian and Ubuntu:
 
-| Download | For |
-| --- | --- |
-| [saga for Linux](https://github.com/whaaaley/saga/releases/latest/download/saga-linux-x86_64.tar.gz) | the command and the window, the same file the line above installs |
-| [saga window for Windows](https://github.com/whaaaley/saga/releases/latest/download/saga-window-windows-x86_64.zip) | the window, for the `saga` you installed inside WSL |
-| [Every release](https://github.com/whaaaley/saga/releases) | older versions, and what changed |
+```sh
+sudo apt install libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0
+```
 
-The window needs four libraries: on Debian and Ubuntu, install them with `sudo apt install libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0`.
-
-`saga` and `saga-window` run on any distribution with glibc 2.36 or newer, such as Debian 12, Ubuntu 24.04 and Fedora 37, and the window needs a Wayland or X11 session.
+On Windows, download the window by itself, as [Windows with WSL](#windows-with-wsl) shows.
 
 ### First run
 
@@ -68,8 +67,6 @@ The first step passes when the script really prints `hello`. The second passes w
 
 **4. Press Accept** when the window asks you. That's a finished saga.
 
-If the window doesn't open, install the four libraries [Install](#install) names.
-
 ### Build from source
 
 To build saga from source, for example because your system's glibc is older than 2.36, you need a Rust toolchain with Cargo:
@@ -82,7 +79,7 @@ To build saga from source, for example because your system's glibc is older than
 `saga` runs on Linux, and on Windows it runs inside WSL. The window can run on Windows itself and use the `saga` inside WSL:
 
 1. Install `saga` inside WSL, as above.
-2. Download `saga-window-windows-x86_64.zip` from the same release, unpack `saga-window.exe` on Windows and double-click it.
+2. Download [saga-window-windows-x86_64.zip](https://github.com/whaaaley/saga/releases/latest/download/saga-window-windows-x86_64.zip), unpack `saga-window.exe` on Windows and double-click it.
 
 The window opens showing every saga you have started in WSL. If WSL or `saga` is missing, it says so and what to do.
 [docs/windows.md](docs/windows.md) holds the rest: its options, each message, and how it reaches WSL.
