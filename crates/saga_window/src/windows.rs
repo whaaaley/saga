@@ -109,6 +109,8 @@ pub(crate) fn attach_console() {
   unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
+pub(crate) fn before_window() {}
+
 pub(crate) fn entered(args: Vec<String>) -> Vec<String> {
   let (distribution, rest) = wsl::chosen(&args).unwrap_or_else(|refused| {
     eprintln!("{}", refused);

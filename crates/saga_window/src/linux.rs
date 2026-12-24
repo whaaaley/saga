@@ -1,6 +1,6 @@
 use crate::socket::{preview_sockets, socket_path};
 use crate::watch::{self, Batches, Sets};
-use crate::{parse, sound};
+use crate::{keymap, parse, sound};
 use saga_format::launch::{Asked, launch_bytes, preview_bytes};
 use saga_format::sockets;
 use std::ffi::OsStr;
@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, exit};
 use std::sync::mpsc::{Receiver, channel};
 use std::{env, fs};
+use wayland_client::Connection;
 
 pub(crate) type Reply = UnixStream;
 pub(crate) type Link = ();
@@ -23,6 +24,15 @@ pub(crate) const PLAYER_NAME: &str = "paplay";
 pub(crate) struct Shared {
   pub(crate) received: Receiver<(Asked, Reply)>,
   pub(crate) link: Link,
+}
+
+pub(crate) fn before_window() {
+  if env::var_os("WAYLAND_SOCKET").is_some() {
+    return;
+  }
+  if let Ok(connection) = Connection::connect_to_env() {
+    let _ = keymap::wait_for_keymap(&connection);
+  }
 }
 
 pub(crate) fn entered(args: Vec<String>) -> Vec<String> {

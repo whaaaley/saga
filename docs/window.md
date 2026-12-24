@@ -24,6 +24,8 @@ The [Reference](#reference) after it holds the exact rules, for someone changing
 
 Opening the same projects again brings no second window: the one already open takes the request.
 
+On Wayland, the window opens once the desktop has said which keyboard layout is in use. When it has not yet, which is rare, the window opens at your next key press.
+
 ### What you see
 
 - **Tabs** along the top, one for each started saga.

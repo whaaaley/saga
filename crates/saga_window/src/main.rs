@@ -40,6 +40,8 @@ mod go_to;
 mod icons;
 mod issues;
 mod keybindings;
+#[cfg(unix)]
+mod keymap;
 mod layout;
 mod list_rows;
 mod notices;
@@ -2243,6 +2245,7 @@ fn main() {
   let executable = env::current_exe().unwrap_or_default();
   let started_build = sign_off::standing_at(&executable).map(|standing| standing.inode);
 
+  system::before_window();
   let application = gpui_platform::application().with_assets(Assets);
   application.run(move |cx: &mut App| {
     cx.set_text_rendering_mode(smoothing);

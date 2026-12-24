@@ -16,6 +16,8 @@ mod go_to;
 mod icons;
 mod issues;
 mod keybindings;
+#[cfg(unix)]
+mod keymap;
 mod layout;
 mod list_rows;
 mod notices;
@@ -97,6 +99,7 @@ fn main() {
       exit(2);
     }
   };
+  system::before_window();
   gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
     let fonts = [INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR].map(Cow::Borrowed);
     if let Err(error) = cx.text_system().add_fonts(fonts.to_vec()) {

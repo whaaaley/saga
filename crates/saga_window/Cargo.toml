@@ -31,5 +31,11 @@ tree-sitter-rust = "0.24.2"
 tree-sitter-toml-ng = "0.7.0"
 tree-sitter-typescript = "0.23.2"
 
+[target.'cfg(unix)'.dependencies]
+wayland-client = "0.31.15"
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+wayland-server = "0.31"
