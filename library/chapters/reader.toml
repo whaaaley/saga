@@ -4,7 +4,8 @@ name = "Reader"
 [[step]]
 goal = "List README.md and each page of docs/ not yet committed in .saga/pages.txt, for the reader"
 # Why: a reader confined to reading files cannot ask git which pages changed.
-check = { gate = "command_succeed", run = "{ echo README.md; git status --porcelain --untracked-files=all -- docs | sed -n 's/^[^D][^D] //p'; } > .saga/pages.txt" }
+# Why -z: git then writes each path as it is, unquoted, and a rename as its new path alone. A git that fails closes the gate.
+check = { gate = "command_succeed", run = "git diff -z --relative --no-renames --name-only --diff-filter=d HEAD -- docs > .saga/pages.raw && git ls-files -z --others --exclude-standard -- docs >> .saga/pages.raw && { echo README.md; tr '\\0' '\\n' < .saga/pages.raw; } > .saga/pages.txt" }
 
 [[step]]
 goal = "Have someone new to the project read each page .saga/pages.txt lists, rewriting every sentence they trip on, then running saga go, until they read them through"
