@@ -22,6 +22,11 @@ regex = '\.claude/'
 hits = ["write ~/.claude/settings.json\n"]
 misses = ["read ~/.config/saga/config.toml\n"]
 
+[patterns.inline-instructions-only]
+regex = '"(skills?|prompt_file|instructions_file)"'
+hits = ["step.get(\"skills\")\n", "table.get(\"prompt_file\")\n"]
+misses = ["step.get(\"label\")\n"]
+
 [patterns.no-knowledge-of-external-tools-2]
 regex = '(?i)\bcrush\b'
 hits = ["hand it to Crush\n"]
@@ -420,6 +425,19 @@ why = """
 A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. The agent edits the TOML freely and the next command that writes the run keeps the edit, asking no one, since a saga prompts the user only at an explicit user gate; start, Begin and the command that keeps an edit stamp an id on each top-level entry lacking one through toml_edit, which keeps the file's comments, spacing and order; included and shared files are never written.
 It rejects ids hashed from goals, which a typo fix would change, ids stamped into shared included files, editing commands, which left saga for the trial/saga-editing branch, and an accept for an edited saga, which left for the trial/saga-edit-accept branch; a file that needs a sign-off is protected with countersign.
 Decided by Dustin on 2026-12-03, and revised on 2026-12-21 and 2026-12-23.
+"""
+
+[[rule]]
+title = "A step's instructions are written in the step"
+paths = ["crates/saga/src/**", "crates/saga_format/src/**"]
+claims = [
+  { op = "not matches", pattern = "inline-instructions-only" },
+]
+why = """
+saga has no key that names a skill, a SKILL.md or a prompt file: what an agent is told to do is written in the step itself.
+A skill suits a one-off request, while a saga is a strict process of steps, each short, asking for one precise thing and held by a check with a fixed answer.
+It costs fewer tokens, since no agent loads a long file that may not do what was wanted, and one file holds the whole workflow, so nothing can fall out of step with it.
+Decided by Dustin on 2026-12-23.
 """
 
 [[rule]]
