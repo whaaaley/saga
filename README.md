@@ -23,7 +23,6 @@ It stops for you only where you asked it to.
 - [Quick start](#quick-start)
 - [Why saga](#why-saga)
 - [Background](#background)
-- [Install](#install)
 - [Usage](#usage)
 - [What it does](#what-it-does)
 - [Compared with other runners](#compared-with-other-runners)
@@ -58,7 +57,9 @@ Between Begin and this sign-off, nobody had to ask you anything.
 
 ## Quick start
 
-**1. Install it.** Open a terminal, paste this and press Enter:
+### Install
+
+Open a terminal, paste this and press Enter:
 
 ```sh
 mkdir -p ~/.local/bin && curl -fsSL https://github.com/whaaaley/saga/releases/latest/download/saga-linux-x86_64.tar.gz | tar -xz -C ~/.local/bin saga saga-window
@@ -74,7 +75,13 @@ On Windows, paste the same line inside [WSL](https://learn.microsoft.com/windows
 | [saga window for Windows](https://github.com/whaaaley/saga/releases/latest/download/saga-window-windows-x86_64.zip) | the window, for the `saga` you installed inside WSL |
 | [Every release](https://github.com/whaaaley/saga/releases) | older versions, and what changed |
 
-**2. Write your first saga.** Save this as `sagas/greeting.toml` in your project's folder:
+The window needs four libraries: on Debian and Ubuntu, install them with `sudo apt install libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0`.
+
+`saga` and `saga-window` run on any distribution with glibc 2.36 or newer, such as Debian 12, Ubuntu 24.04 and Fedora 37, and the window needs a Wayland or X11 session.
+
+### First run
+
+**1. Write your first saga.** Save this as `sagas/greeting.toml` in your project's folder:
 
 ```toml
 version = 1
@@ -91,13 +98,30 @@ check = { gate = "user_review" }
 
 The first step passes when the script really prints `hello`. The second passes when you say so.
 
-**3. Start it.** In that folder, run `saga start greeting`, then `saga window`, and press Begin.
+**2. Start it.** In that folder, run `saga start greeting`, then `saga window`, and press Begin.
 
-**4. Tell your agent:** "Run `saga status`, do the step it prints, then run `saga go`. Keep going until the saga is complete."
+**3. Tell your agent:** "Run `saga status`, do the step it prints, then run `saga go`. Keep going until the saga is complete."
 
-**5. Press Accept** when the window asks you. That's a finished saga.
+**4. Press Accept** when the window asks you. That's a finished saga.
 
-If the window doesn't open, [Install](#install) lists the four libraries it needs.
+If the window doesn't open, install the four libraries [Install](#install) names.
+
+### Build from source
+
+To build saga from source, for example because your system's glibc is older than 2.36, you need a Rust toolchain with Cargo:
+
+1. Run `cargo install --path crates/saga` from a clone's root for the CLI alone.
+2. Run `cargo install --path crates/saga_window` as well to add `saga-window`, which on Linux links the same four libraries.
+
+### Windows with WSL
+
+`saga` runs on Linux, and on Windows it runs inside WSL. The window can run on Windows itself and use the `saga` inside WSL:
+
+1. Install `saga` inside WSL, as above.
+2. Download `saga-window-windows-x86_64.zip` from the same release, unpack `saga-window.exe` on Windows and double-click it.
+
+The window opens showing every saga you have started in WSL. If WSL or `saga` is missing, it says so and what to do.
+[docs/windows.md](docs/windows.md) holds the rest: its options, each message, and how it reaches WSL.
 
 ## Why saga
 
@@ -126,30 +150,6 @@ saga changes who decides that a step is done:
 - **A question for you stops the run.** The agent waits rather than guessing, and the work goes on once you answer.
 
 [docs/sagas.md](docs/sagas.md#how-is-this-different-from-a-to-do-list) compares the two in full.
-
-## Install
-
-Each [release](https://github.com/whaaaley/saga/releases) holds `saga-linux-x86_64.tar.gz`, with two programs for 64-bit x86 Linux, `saga` and `saga-window`:
-
-1. Unpack it and put both programs together in a folder on your `PATH`.
-2. Install the four libraries the window needs, on Debian and Ubuntu with `sudo apt install libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0`.
-
-Both run on any distribution with glibc 2.36 or newer, such as Debian 12, Ubuntu 24.04 and Fedora 37, and the window needs a Wayland or X11 session.
-
-To build saga from source, for example because your system's glibc is older than 2.36, you need a Rust toolchain with Cargo:
-
-1. Run `cargo install --path crates/saga` from a clone's root for the CLI alone.
-2. Run `cargo install --path crates/saga_window` as well to add `saga-window`, which on Linux links the same four libraries.
-
-### Windows with WSL
-
-`saga` runs on Linux, and on Windows it runs inside WSL. The window can run on Windows itself and use the `saga` inside WSL:
-
-1. Install `saga` inside WSL, as above.
-2. Download `saga-window-windows-x86_64.zip` from the same release, unpack `saga-window.exe` on Windows and double-click it.
-
-The window opens showing every saga you have started in WSL. If WSL or `saga` is missing, it says so and what to do.
-[docs/windows.md](docs/windows.md) holds the rest: its options, each message, and how it reaches WSL.
 
 ## Usage
 

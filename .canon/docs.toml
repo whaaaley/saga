@@ -6,8 +6,9 @@ version = 4
 title = "README.md holds the shared sections"
 paths = ["README.md"]
 claims = [
+  { op = "contains", value = "\n## Quick start\n" },
+  { op = "contains", value = "\n### Install\n" },
   { op = "contains", value = "\n## Background\n" },
-  { op = "contains", value = "\n## Install\n" },
   { op = "contains", value = "\n## Usage\n" },
   { op = "contains", value = "\n## What it does\n" },
   { op = "contains", value = "\n## Project structure\n" },
