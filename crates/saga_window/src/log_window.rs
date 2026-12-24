@@ -433,6 +433,26 @@ fn a_line_in_a_small_window_puts_its_text_at_full_width_under_its_name(cx: &mut 
 }
 
 #[gpui::test]
+fn a_line_lights_and_takes_clicks_from_edge_to_edge_with_its_text_inside_the_margins(cx: &mut TestAppContext) {
+  let time = format!("log-time-1 {}", crate::local_time::Moment::at(MORNING).to_second());
+  for (width, margin) in [(420., 12.), (719., 12.), (720., 48.), (1600., 48.)] {
+    let (window, cx) = opened(width, SETTLED, cx);
+    for edge in [1., width - 1.] {
+      poll(&window, vec![read("csv", &[(MORNING, PASSED)])], cx);
+      let line = drawn(cx, "log 1: Step CSV export | Write it");
+      assert_eq!((line.left(), line.right()), (px(0.), px(width)), "{width}");
+      assert_eq!(drawn(cx, &time).left(), px(margin), "{width}");
+      assert_eq!(drawn(cx, "log-text-1").right(), px(width - margin), "{width}");
+
+      cx.simulate_click(point(px(edge), line.center().y), Modifiers::none());
+      settle(cx);
+      assert!(draws(cx, "title"), "{width}: {edge}");
+      click(cx, "log-button");
+    }
+  }
+}
+
+#[gpui::test]
 fn a_log_scrolled_down_keeps_its_place_when_a_line_comes_in(cx: &mut TestAppContext) {
   let mut events: Vec<(u64, &str)> = vec![(MORNING, PASSED); 80];
   let (window, cx) = window_of(vec![read("csv", &events)], cx);

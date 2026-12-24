@@ -274,7 +274,7 @@ How a line reads:
 A click on a line:
 
 - It shows that saga's tab, opening it again when it was closed, with the line's step in view. A chapter's or milestone's line goes to its last step, and `Saga complete` to the saga's last step.
-- A hovered line lights its surface to show it takes the click. A line of a saga that is no longer started does neither.
+- A hovered line lights its surface from the window's left edge to its right edge, at every size, to show it takes the click. The whole lit strip takes it. A line of a saga that is no longer started does neither.
 
 In a window under 720 pixels wide each entry takes two lines, with the time, mark and saga's name on the first and the text at full width on the second. The side margins shrink too.
 

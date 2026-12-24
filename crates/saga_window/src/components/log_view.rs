@@ -8,7 +8,6 @@ use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, Pa
 use std::rc::Rc;
 
 const MARGIN: f32 = 48.;
-const HANG: f32 = 6.;
 const GAP: f32 = 14.;
 const ROW_HEIGHT: f32 = 28.;
 const HOUR_HEIGHT: f32 = 44.;
@@ -92,14 +91,14 @@ fn entry_row(index: usize, entry: &Rc<Entry>, input: &LogInput) -> AnyElement {
   } else {
     head.child(name.flex_none().w(px(NAME_WIDTH))).child(text.flex_1())
   };
-  let line = line.w_full().rounded(px(HANG)).px(px(HANG)).text_color(rgb(text_color(kind)));
+  let line = line.w_full().px(px(margin(input.narrow))).text_color(rgb(text_color(kind)));
   let line = if matches!(kind, Kind::Chapter | Kind::Complete) { line.font_weight(FontWeight::SEMIBOLD) } else { line };
   let mut line = line.id(("log-line", index)).group("log-line").debug_selector(move || drawn);
   if live {
     let (entry, on_pick) = (entry.clone(), input.on_pick.clone());
     line = line.cursor_pointer().hover(|style| style.bg(rgb(HOVERED))).on_click(move |_, window, cx| on_pick(&entry, window, cx));
   }
-  div().w_full().px(px(margin(input.narrow) - HANG)).child(line).into_any_element()
+  line.into_any_element()
 }
 
 pub(crate) fn log_view(log: &LogList, input: LogInput) -> AnyElement {
