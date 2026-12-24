@@ -549,6 +549,7 @@ Several requests of one kind, as `.saga/design/accept-all-strip.png` draws:
 The viewer:
 
 - It covers the window with the step's pictures one at a time, opening on the one clicked, whole and centered and never larger than its own size. A bar holds its file name, `<k> of <n>` when the step has several, and a close button.
+- It opens at once on the picture's thumbnail and sharpens when the whole picture has been read and fitted to the window. Both happen in the background, so nothing waits on them.
 - Scrolling zooms in and out around the pointer, from the whole picture to `FURTHEST_ZOOM` times its own size, in `crates/saga_window/src/components/viewer.rs`.
 - A drag moves a zoomed picture no further than its edges. The pointer is an open hand over a picture larger than the view, and a closed one while it drags.
 - A button at each side, or Left and Right, shows the previous or next one whole. Each side's button is gone at that end of the list.

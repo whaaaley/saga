@@ -9,7 +9,7 @@ const SMALLEST_LEVEL: u32 = 64;
 #[derive(Debug)]
 pub(crate) struct Picture {
   levels: Vec<Arc<RenderImage>>,
-  fitted: Mutex<HashMap<u32, Arc<RenderImage>>>,
+  fitted: Mutex<HashMap<u32, Option<Arc<RenderImage>>>>,
 }
 
 impl PartialEq for Picture {
@@ -30,11 +30,26 @@ fn shrunk(image: &RenderImage, width: u32, height: u32) -> Option<Arc<RenderImag
   Some(Arc::new(RenderImage::new(vec![Frame::new(small)])))
 }
 
+fn averaged(image: &RenderImage) -> Option<Arc<RenderImage>> {
+  let (width, height) = pixels(image);
+  let row = width as usize * 4;
+  let mut small = Vec::with_capacity((width / 2) as usize * (height / 2) as usize * 4);
+  for rows in image.as_bytes(0)?.chunks_exact(row * 2) {
+    let (upper, lower) = rows.split_at(row);
+    for (upper, lower) in upper.as_chunks::<8>().0.iter().zip(lower.as_chunks::<8>().0) {
+      let sum = |k: usize| u16::from(upper[k]) + u16::from(upper[k + 4]) + u16::from(lower[k]) + u16::from(lower[k + 4]);
+      small.extend((0..4).map(|k| ((sum(k) + 2) / 4) as u8));
+    }
+  }
+  let small = RgbaImage::from_raw(width / 2, height / 2, small)?;
+  Some(Arc::new(RenderImage::new(vec![Frame::new(small)])))
+}
+
 impl Picture {
   pub(crate) fn new(full: Arc<RenderImage>) -> Picture {
     let halved = |image: &Arc<RenderImage>| {
       let (width, height) = pixels(image);
-      (width.min(height) >= SMALLEST_LEVEL * 2).then(|| shrunk(image, width / 2, height / 2)).flatten()
+      (width.min(height) >= SMALLEST_LEVEL * 2).then(|| averaged(image)).flatten()
     };
     Picture {
       levels: std::iter::successors(Some(full), halved).collect(),
@@ -61,19 +76,32 @@ impl Picture {
     self.levels.iter().rev().find(|level| pixels(level).0 >= width).unwrap_or(&self.levels[0]).clone()
   }
 
+  pub(crate) fn fitted_already(&self, width: u32) -> Option<Arc<RenderImage>> {
+    let level = self.level(width);
+    if width >= pixels(&level).0 {
+      return Some(level);
+    }
+    self.fitted.lock().ok()?.get(&width).cloned().flatten()
+  }
+
+  pub(crate) fn starts_fitting(&self, width: u32) -> bool {
+    let Ok(mut fitted) = self.fitted.lock() else { return false };
+    if fitted.contains_key(&width) || fitted.values().any(Option::is_none) {
+      return false;
+    }
+    fitted.insert(width, None);
+    true
+  }
+
   pub(crate) fn fitted(&self, width: u32) -> Arc<RenderImage> {
+    if let Some(found) = self.fitted_already(width) {
+      return found;
+    }
     let level = self.level(width);
     let (from_width, from_height) = pixels(&level);
-    if width >= from_width {
-      return level;
-    }
     let height = (from_height as f32 * width as f32 / from_width as f32).round() as u32;
-    let Ok(mut fitted) = self.fitted.lock() else { return level };
-    if let Some(found) = fitted.get(&width) {
-      return found.clone();
-    }
     let made = shrunk(&level, width, height).unwrap_or(level);
-    fitted.insert(width, made.clone());
+    let _ = self.fitted.lock().map(|mut fitted| fitted.insert(width, Some(made.clone())));
     made
   }
 }
@@ -103,6 +131,45 @@ mod tests {
   fn striped(width: u32, height: u32) -> Picture {
     let stripes = RgbaImage::from_fn(width, height, |x, _| image::Rgba(if x % 2 == 0 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }));
     Picture::new(Arc::new(RenderImage::new(vec![Frame::new(stripes)])))
+  }
+
+  #[test]
+  fn a_picture_not_fitted_yet_is_not_fitted_by_asking_for_it() {
+    let picture = striped(1_000, 200);
+
+    let before = picture.fitted_already(230);
+    let made = picture.fitted(230);
+
+    assert_eq!(before, None);
+    assert!(picture.fitted_already(230).is_some_and(|found| Arc::ptr_eq(&found, &made)));
+  }
+
+  #[test]
+  fn a_picture_starts_one_fitting_at_a_time() {
+    let picture = striped(1_000, 200);
+
+    let started = [picture.starts_fitting(230), picture.starts_fitting(230), picture.starts_fitting(240)];
+    picture.fitted(230);
+
+    assert_eq!(started, [true, false, false]);
+    assert_eq!([picture.starts_fitting(230), picture.starts_fitting(240)], [false, true]);
+  }
+
+  #[test]
+  fn a_picture_at_a_size_it_holds_needs_no_fitting() {
+    let picture = striped(1_000, 200);
+
+    assert!(picture.fitted_already(1_000).is_some_and(|found| Arc::ptr_eq(&found, &picture.levels[0])));
+  }
+
+  #[test]
+  fn a_half_size_holds_the_average_of_each_four_pixels() {
+    let dotted = RgbaImage::from_fn(257, 129, |x, y| image::Rgba(if x % 2 == 0 && y % 2 == 0 { [200, 100, 40, 255] } else { [0, 0, 0, 255] }));
+
+    let picture = Picture::new(Arc::new(RenderImage::new(vec![Frame::new(dotted)])));
+
+    assert_eq!(pixels(&picture.levels[1]), (128, 64));
+    assert!(picture.levels[1].as_bytes(0).unwrap().as_chunks::<4>().0.iter().all(|pixel| pixel == &[50, 25, 10, 255]));
   }
 
   #[test]

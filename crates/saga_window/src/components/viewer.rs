@@ -176,6 +176,16 @@ fn notches(delta: ScrollDelta) -> f32 {
   }
 }
 
+fn fit(picture: Arc<Picture>, width: u32, window: &Window, cx: &App) {
+  let fitted = cx.background_executor().spawn(async move { picture.fitted(width) });
+  window
+    .spawn(cx, async move |cx| {
+      fitted.await;
+      let _ = cx.update(|window, _| window.refresh());
+    })
+    .detach();
+}
+
 fn drawn(viewer: &Viewer) -> AnyElement {
   let Some(picture) = viewer.picture().cloned() else {
     let said = viewer.screens.get(viewer.at).map(|screen| undecodable(&screen.path));
@@ -183,10 +193,14 @@ fn drawn(viewer: &Viewer) -> AnyElement {
   };
   let whole = viewer.size().unwrap_or_else(|| picture.size());
   let (measured, zoom, offset) = (viewer.area.clone(), viewer.zoom, viewer.offset);
-  let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+  let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
     let placed = placed(whole, area, zoom, offset);
     let width = picture::device_width(placed.size.width, window);
-    let image = if zoom == 1. { picture.fitted(width) } else { picture.level(width) };
+    let fitted = if zoom == 1. { picture.fitted_already(width) } else { None };
+    if zoom == 1. && fitted.is_none() && picture.starts_fitting(width) {
+      fit(picture.clone(), width, window, cx);
+    }
+    let image = fitted.unwrap_or_else(|| picture.level(width));
     let _ = window.paint_image(area, placed, Corners::default(), image, 0, false);
   };
   canvas(move |area, _, _| measured.set(area), paint).size_full().into_any_element()
@@ -484,6 +498,25 @@ mod tests {
 
     let second = (cx.debug_bounds("viewer-previous").is_some(), cx.debug_bounds("viewer-next").is_some());
     assert_eq!((first, second, state.borrow().at), ((false, true), (true, false), 1));
+  }
+
+  #[gpui::test]
+  fn a_picture_is_fitted_after_it_is_drawn_and_never_while(cx: &mut TestAppContext) {
+    let ((state, _), cx) = draw(cx, Viewer::new(vec![screen("a.png", 90, 90), screen("b.png", 6_000, 200)], 0));
+
+    cx.update(|window, _| {
+      state.borrow_mut().act(Act::Step(1));
+      window.refresh();
+    });
+    let state = state.borrow();
+    let picture = state.picture().unwrap();
+    let shown = placed(state.size().unwrap(), state.area.get(), state.zoom, state.offset).size.width;
+    let width = cx.update(|window, _| picture::device_width(shown, window));
+    let drawn = picture.fitted_already(width).is_some();
+    cx.run_until_parked();
+
+    assert!(width < 6_000);
+    assert_eq!((drawn, picture.fitted_already(width).is_some()), (false, true));
   }
 
   #[gpui::test]
