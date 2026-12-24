@@ -68,12 +68,6 @@ behavior = "aligning would read a go.mod saga does not have"
 why = "saga is Rust and builds into /target, with no go.work or node_modules"
 verdict = "project"
 behavior = "aligning would ignore Go folders saga never has and stop ignoring its build output"
-[files.".hooks/post-commit"]
-
-[[files.".hooks/post-commit".file]]
-why = "the user approved post-commit for parity alone"
-verdict = "project"
-behavior = "saga runs no post-commit hook"
 [files.".parity/_shared.toml"]
 
 [[files.".parity/_shared.toml".ba75143a50f9]]

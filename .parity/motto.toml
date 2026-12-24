@@ -1,0 +1,2 @@
+reference = "../motto"
+include = [".hooks/**", ".gitattributes", "LICENSE"]

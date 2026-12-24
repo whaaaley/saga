@@ -1,0 +1,2 @@
+reference = "../countersign"
+include = [".hooks/**", ".gitattributes", "LICENSE"]
