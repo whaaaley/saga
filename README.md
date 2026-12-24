@@ -273,6 +273,7 @@ They start the agents themselves, one for each step that needs one. saga leads t
 | Picks the next step by the last one's result | no | yes | yes | yes |
 
 Conductor runs agent steps side by side, but refuses command steps there.
+Fabro's server holds its questions: stop it, and the waiting run fails until you resume it.
 Choose one of the others when your work needs branches, or many agents at once.
 
 `scripts/compare.py table` tries every row on all four, with Conductor v0.1.57, Archon v0.20.2 and Fabro v0.254.0.
@@ -282,14 +283,15 @@ Choose one of the others when your work needs branches, or many agents at once.
 <img src="results-time.svg" width="100%" alt="Time of saga, Conductor, Archon and Fabro to run twenty command steps">
 
 Each tool runs the same twenty small command steps, one after another, from start to finish. No model is called, so this is the time the runner itself adds.
-saga takes 108 ms, Fabro 395 ms, Archon 2,879 ms and Conductor 3,954 ms, each the median of 10 runs.
+saga takes 119 ms, Fabro 406 ms, Archon 2,923 ms and Conductor 4,136 ms, each the median of 10 runs.
+The saga measured is built from this repository, 17 commits after 0.3.0, and quicker than that release, which waited up to 20 ms to notice that a check had ended.
 Next to the minutes an agent works on a step, all four are small.
 
 ### Memory
 
 <img src="results-memory.svg" width="100%" alt="Peak memory of saga, Conductor, Archon and Fabro while running twenty command steps">
 
-saga peaks at 3.2 MiB, against 172.3 MiB for Fabro with the server it needs, 242.1 MiB for Conductor and 359.1 MiB for Archon.
+saga peaks at 3.3 MiB, against 180.3 MiB for Fabro with the server it needs, 242.1 MiB for Conductor and 359.3 MiB for Archon.
 saga's window is a separate program and is not in this figure.
 
 [docs/development.md](docs/development.md#the-comparison) says how to run both again.

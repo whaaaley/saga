@@ -169,7 +169,7 @@ def bench(folder):
         sys.exit(f"compare: the load is {load:.2f}, above 1.5, so times would mislead; wait, or set BENCH_ANY_LOAD=1")
     project = Project(folder, "bench")
     # Each step fails unless every step before it ran once, so a run that skips or repeats one is caught.
-    write_chain(project, "chain", [f"touch log; test $(wc -l < log) -eq {number} && echo {number} >> log" for number in range(STEPS)])
+    write_chain(project, "chain", [f"touch {project.log}; test $(wc -l < {project.log}) -eq {number} && echo {number} >> {project.log}" for number in range(STEPS)])
     project.ready()
     times, peaks = {tool: [] for tool in TOOLS}, {tool: [] for tool in TOOLS}
 
@@ -185,8 +185,7 @@ def bench(folder):
             time.sleep(0.002)
         _, error = run.communicate()
         took = (time.perf_counter() - began) * 1000
-        # Fabro runs its steps in a folder of its own, so its own count of steps is what it exits by.
-        if run.returncode or (tool != "fabro" and len(project.lines()) != STEPS):
+        if run.returncode or project.lines() != [str(number) for number in range(STEPS)]:
             sys.exit(f"compare: {tool} did not finish its steps\n{error.decode()}")
         return peak / 1024 if sampled else took
 
@@ -215,7 +214,7 @@ def chart(file, title, rows, measure, shown):
     drawn = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 {28 + 22 * len(rows)}" role="img" aria-label="{title}: ' + ", ".join(f"{row['tool']} {shown(row[measure]['median'])}" for row in rows) + '">', f"<style>{style}</style>", f'<text x="0" y="16" class="title">{title}</text>']
     for number, row in enumerate(rows):
         y, width = 44 + 22 * number, max(2, 440 * row[measure]["median"] / most)
-        drawn.append(f'<text x="0" y="{y}" class="label">{row["tool"]} {row["version"].split("-")[0]}</text>')
+        drawn.append(f'<text x="0" y="{y}" class="label">{row["tool"]} {row["version"].split("-g")[0]}</text>')
         drawn.append(f'<rect x="150" y="{y - 11}" width="{width:.1f}" height="14" rx="3" class="{"theirs" if number else "ours"}"/>')
         drawn.append(f'<text x="720" y="{y}" text-anchor="end" class="value">{shown(row[measure]["median"])}</text>')
     (ROOT / file).write_text("\n".join([*drawn, "</svg>"]) + "\n")
@@ -302,6 +301,17 @@ def table(folder):
 
     def waits_alone(tool):
         log.write_text("")
+        if tool == "fabro":
+            # Its question is held by its server, so the trial stops the server and looks at what became of the run.
+            ran = project.sh(f"fabro run -d --environment local ask.fabro").stdout.split()[-1]
+            time.sleep(3)
+            if "human_input_required" not in project.sh(f"fabro inspect {ran}").stdout:
+                sys.exit("compare: fabro never asked")
+            project.sh("fabro server stop")
+            project.sh("fabro server start --no-web")
+            time.sleep(3)
+            status = json.dumps(json.loads(project.sh(f"fabro inspect --json {ran}").stdout))
+            return "no" if '"failed"' in status and '"terminated"' in status else "yes"
         asked = subprocess.Popen(start(project, tool, "ask"), shell=True, cwd=project.path, env=project.env, stdin=subprocess.DEVNULL if tool == "saga" else subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         time.sleep(8)
         ended = asked.poll() is not None
@@ -317,8 +327,7 @@ def table(folder):
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-        # Fabro's server has to stay up to hold the question.
-        return "yes" if ended and not left and tool != "fabro" else "no"
+        return "yes" if ended and not left else "no"
 
     names = {"saga": "saga", "conductor": "Conductor", "archon": "Archon", "fabro": "Fabro"}
     print("| | " + " | ".join(names[tool] for tool in TOOLS) + " |\n| --- |" + " --- |" * len(TOOLS))
