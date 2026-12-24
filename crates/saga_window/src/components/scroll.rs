@@ -1,5 +1,5 @@
-use gpui::{App, Bounds, Div, ElementId, InteractiveElement, List, ListState, ParentElement, Pixels, Rgba, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, px};
-use std::cell::Cell;
+use gpui::{App, Bounds, Div, ElementId, InteractiveElement, List, ListOffset, ListState, ParentElement, Pixels, Rgba, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, px};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -10,11 +10,17 @@ const LONGEST_GLIDE: Duration = Duration::from_millis(900);
 pub const FAST_SCROLL: f32 = 5.;
 const THUMB_INSET: f32 = 4.;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
+enum Goal {
+  At(f32),
+  Foot,
+  Row(ListState, usize),
+}
+
+#[derive(Clone)]
 struct Glide {
-  from: f32,
-  to: f32,
-  foot: bool,
+  goal: Goal,
+  left: f32,
   started: Instant,
   duration: Duration,
 }
@@ -28,7 +34,7 @@ enum Track {
 #[derive(Clone)]
 pub struct Scroll {
   track: Track,
-  glide: Rc<Cell<Option<Glide>>>,
+  glide: Rc<RefCell<Option<Glide>>>,
   shown: Rc<Cell<Option<f32>>>,
   turned: Rc<Cell<bool>>,
   thumb: Rgba,
@@ -42,13 +48,28 @@ fn glide_time(distance: f32) -> Duration {
   (FOLLOW_TIME + Duration::from_secs_f32(distance.abs() * GLIDE_PER_PIXEL)).min(LONGEST_GLIDE)
 }
 
-fn aim(to: f32, foot: bool, overflow: f32) -> f32 {
-  if foot { overflow } else { to }
+fn aim(goal: &Goal, view: f32, overflow: f32) -> f32 {
+  match goal {
+    Goal::At(to) => *to,
+    Goal::Foot => overflow,
+    Goal::Row(rows, index) => {
+      let (top, height) = row_place(rows, *index);
+      (top + height / 2. - view / 2.).clamp(0., overflow.max(0.))
+    }
+  }
 }
 
-fn ease_out(progress: f32) -> f32 {
-  let progress = progress.clamp(0., 1.);
-  1. - (1. - progress).powi(3)
+fn row_place(rows: &ListState, index: usize) -> (f32, f32) {
+  let read_from = rows.logical_scroll_top();
+  rows.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
+  let top = -f32::from(rows.scroll_px_offset_for_scrollbar().y);
+  let height = rows.bounds_for_item(index).map_or(0., |row| f32::from(row.size.height));
+  rows.scroll_to(read_from);
+  (top, height)
+}
+
+fn left_at(progress: f32) -> f32 {
+  (1. - progress.clamp(0., 1.)).powi(3)
 }
 
 impl Scroll {
@@ -63,7 +84,7 @@ impl Scroll {
   fn tracking(track: Track, thumb: Rgba) -> Scroll {
     Scroll {
       track,
-      glide: Rc::new(Cell::new(None)),
+      glide: Rc::default(),
       shown: Rc::new(Cell::new(None)),
       turned: Rc::new(Cell::new(false)),
       thumb,
@@ -107,7 +128,11 @@ impl Scroll {
   }
 
   pub fn landing(&self) -> f32 {
-    self.glide.get().map_or_else(|| self.scrolled(), |glide| aim(glide.to, glide.foot, self.overflow()))
+    self.glide.borrow().as_ref().map_or_else(|| self.scrolled(), |glide| self.aimed(&glide.goal))
+  }
+
+  fn aimed(&self, goal: &Goal) -> f32 {
+    aim(goal, f32::from(self.view().size.height), self.overflow())
   }
 
   pub fn jump(&self, distance: f32) {
@@ -116,13 +141,18 @@ impl Scroll {
   }
 
   pub fn hold(&self, distance: f32) {
-    self.glide.set(None);
+    self.glide.take();
     self.set(distance);
   }
 
   pub fn glide(&self, distance: f32, window: &mut Window) {
     self.turned.set(true);
     self.start(distance, glide_time(distance - self.scrolled()), window);
+  }
+
+  pub fn glide_to_row(&self, rows: &ListState, index: usize, window: &mut Window) {
+    self.turned.set(true);
+    self.start_toward(Goal::Row(rows.clone(), index), glide_time, window);
   }
 
   pub fn follow(&self, distance: f32, window: &mut Window) {
@@ -171,15 +201,19 @@ impl Scroll {
   }
 
   fn start(&self, distance: f32, duration: Duration, window: &mut Window) {
-    let moving = self.glide.get().is_some();
+    let goal = if distance >= self.overflow() - 0.5 { Goal::Foot } else { Goal::At(distance) };
+    self.start_toward(goal, |_| duration, window);
+  }
+
+  fn start_toward(&self, goal: Goal, duration: impl Fn(f32) -> Duration, window: &mut Window) {
+    let duration = duration(self.aimed(&goal) - self.scrolled());
     let glide = Glide {
-      from: self.scrolled(),
-      to: distance,
-      foot: distance >= self.overflow() - 0.5,
+      goal,
+      left: 1.,
       started: Instant::now(),
       duration,
     };
-    self.glide.set(Some(glide));
+    let moving = self.glide.replace(Some(glide)).is_some();
     if !moving {
       let scroll = self.clone();
       window.on_next_frame(move |window, cx| scroll.step(window, cx));
@@ -187,15 +221,16 @@ impl Scroll {
   }
 
   fn step(&self, window: &mut Window, _cx: &mut App) {
-    let Some(glide) = self.glide.get() else { return };
+    let Some(glide) = self.glide.take() else { return };
     let progress = glide.started.elapsed().as_secs_f32() / glide.duration.as_secs_f32();
-    let to = aim(glide.to, glide.foot, self.overflow());
-    self.set(glide.from + (to - glide.from) * ease_out(progress));
+    let left = left_at(progress);
+    let to = self.aimed(&glide.goal);
+    self.set(to - (to - self.scrolled()) * left / glide.left);
     window.refresh();
     if progress >= 1. {
-      self.glide.set(None);
       return;
     }
+    self.glide.replace(Some(Glide { left, ..glide }));
     let scroll = self.clone();
     window.on_next_frame(move |window, cx| scroll.step(window, cx));
   }
@@ -206,7 +241,7 @@ impl Scroll {
     move |precise, alt, window, _| {
       scroll.turned.set(true);
       if precise {
-        scroll.glide.set(None);
+        scroll.glide.take();
         scroll.shown.set(Some(scroll.scrolled()));
         return;
       }
@@ -222,8 +257,8 @@ impl Scroll {
       if scroll.overflow() <= 0. {
         return;
       }
-      let base = match scroll.glide.get() {
-        Some(glide) => aim(glide.to, glide.foot, scroll.overflow()),
+      let base = match scroll.glide.borrow().as_ref() {
+        Some(glide) => scroll.aimed(&glide.goal),
         None => shown,
       };
       let target = (base + delta).clamp(0., scroll.overflow());
@@ -237,23 +272,117 @@ impl Scroll {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use gpui::{AppContext, Context, IntoElement, ListAlignment, Render, TestAppContext, VisualTestContext, list};
+
+  const VIEW: f32 = 400.;
+  const TALL: f32 = 90.;
+  const GUESS: f32 = 36.;
+
+  struct Rows {
+    state: ListState,
+    scroll: Scroll,
+  }
+
+  impl Render for Rows {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+      let rows = list(self.state.clone(), |_, _, _| div().w_full().h(px(TALL)).into_any_element());
+      div().size_full().child(self.scroll.list_area(rows).size_full())
+    }
+  }
+
+  fn rows_read_from(first: usize, cx: &mut TestAppContext) -> (ListState, Scroll, &mut VisualTestContext) {
+    let state = ListState::new(200, ListAlignment::Top, px(200.));
+    let at = ListOffset { item_ix: first, offset_in_item: px(0.) };
+    state.scroll_to(at);
+    let scroll = Scroll::over_list(state.clone(), gpui::rgb(0));
+    let (rows, drawn) = (state.clone(), scroll.clone());
+    let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(300.), px(VIEW)));
+    let options = gpui::WindowOptions {
+      window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+      ..Default::default()
+    };
+    let window = cx.update(|cx| cx.open_window(options, |_, cx| cx.new(|_| Rows { state: rows, scroll: drawn }))).expect("a window");
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.run_until_parked();
+    let _ = state.clone().with_uniform_item_height(px(GUESS));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    (state, scroll, cx)
+  }
+
+  fn first_rows_while_gliding(state: &ListState, scroll: &Scroll, target: usize, cx: &mut VisualTestContext) -> Vec<f32> {
+    let read = |state: &ListState| {
+      let top = state.logical_scroll_top();
+      top.item_ix as f32 + f32::from(top.offset_in_item) / TALL
+    };
+    let mut seen = vec![read(state)];
+    cx.update(|window, _| scroll.glide_to_row(state, target, window));
+    while scroll.glide.borrow().is_some() {
+      std::thread::sleep(Duration::from_millis(8));
+      cx.update(|window, cx| window.simulate_next_frame(cx));
+      cx.run_until_parked();
+      seen.push(read(state));
+    }
+    seen
+  }
+
+  #[gpui::test]
+  fn a_row_above_the_view_never_measured_is_glided_to_and_lands_centered(cx: &mut TestAppContext) {
+    let (state, scroll, cx) = rows_read_from(150, cx);
+
+    let seen = first_rows_while_gliding(&state, &scroll, 100, cx);
+
+    assert!(seen.len() > 5, "{:?}", seen);
+    assert!(seen.windows(2).all(|pair| pair[1] <= pair[0]), "the list went back on its way: {:?}", seen);
+    assert!(seen.windows(2).all(|pair| pair[0] - pair[1] < 25.), "the list jumped: {:?}", seen);
+    let row = scroll.item(100).expect("the row is in view");
+    assert!((f32::from(row.center().y) - VIEW / 2.).abs() < 1., "the row landed at {:?}", row);
+  }
+
+  #[gpui::test]
+  fn a_row_below_the_view_never_measured_lands_centered_too(cx: &mut TestAppContext) {
+    let (state, scroll, cx) = rows_read_from(0, cx);
+
+    let seen = first_rows_while_gliding(&state, &scroll, 60, cx);
+
+    assert!(seen.windows(2).all(|pair| pair[1] >= pair[0]), "the list went back on its way: {:?}", seen);
+    let row = scroll.item(60).expect("the row is in view");
+    assert!((f32::from(row.center().y) - VIEW / 2.).abs() < 1., "the row landed at {:?}", row);
+  }
+
+  #[gpui::test]
+  fn the_first_and_the_last_row_land_at_the_ends_of_the_list(cx: &mut TestAppContext) {
+    let (state, scroll, cx) = rows_read_from(150, cx);
+
+    first_rows_while_gliding(&state, &scroll, 199, cx);
+    let at_the_foot = scroll.overflow() - scroll.scrolled();
+    first_rows_while_gliding(&state, &scroll, 0, cx);
+
+    assert!(at_the_foot.abs() < 1., "{} short of the foot", at_the_foot);
+    assert_eq!(scroll.scrolled(), 0.);
+  }
 
   #[test]
   fn a_glide_aimed_at_the_foot_follows_it_as_rows_measured_below_move_it() {
-    assert_eq!(aim(420., true, 860.), 860.);
+    assert_eq!(aim(&Goal::Foot, 400., 860.), 860.);
   }
 
   #[test]
   fn a_glide_aimed_above_the_foot_keeps_its_place_as_the_foot_moves() {
-    assert_eq!(aim(300., false, 860.), 300.);
+    assert_eq!(aim(&Goal::At(300.), 400., 860.), 300.);
   }
 
   #[test]
   fn a_glide_only_moves_forward_from_its_start_to_its_end() {
-    let path: Vec<f32> = (0..=20).map(|step| ease_out(step as f32 / 20.)).collect();
+    let path: Vec<f32> = (0..=20).map(|step| left_at(step as f32 / 20.)).collect();
 
-    assert_eq!((path[0], path[20]), (0., 1.));
-    assert!(path.windows(2).all(|pair| pair[1] > pair[0]), "{:?}", path);
+    assert_eq!((path[0], path[20]), (1., 0.));
+    assert!(path.windows(2).all(|pair| pair[1] < pair[0]), "{:?}", path);
+  }
+
+  #[test]
+  fn a_glide_has_some_way_left_until_its_time_is_up() {
+    assert!(left_at(1_f32.next_down()) > 0.);
   }
 
   #[test]

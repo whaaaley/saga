@@ -1047,6 +1047,12 @@ impl SagaWindow {
       }
     };
     let list = self.list();
+    if smooth && !matches!(showing, Some((_, false))) {
+      self.revealing = false;
+      self.placing_item = None;
+      list.glide_to_row(&self.lazy.borrow().state, target, window);
+      return;
+    }
     let view = list.view();
     let measured = list.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
     let placing = match showing {
@@ -1079,12 +1085,8 @@ impl SagaWindow {
           window.refresh();
           return;
         }
-        if smooth {
-          list.glide(distance, window);
-        } else {
-          list.jump(distance);
-          window.refresh();
-        }
+        list.jump(distance);
+        window.refresh();
       }
     }
   }
