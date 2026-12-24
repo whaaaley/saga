@@ -118,7 +118,7 @@ An agent loads the skill for each kind of change, a file of rules kept in the ma
 Every push to `main` publishes a release. The workflow, which can also be started by hand, runs these in order:
 
 1. **The checks** of `check.yaml`. When one fails, nothing is published.
-2. **The release job** runs cadence, `go run github.com/whaaaley/cadence@v0.2.23 release`, which tags and publishes the release on the commit the checks ran on.
+2. **The release job** runs cadence, `go run github.com/whaaaley/cadence@v0.2.25 release`, which tags and publishes the release on the commit the checks ran on.
 3. **The archive jobs** check out that tag, build both programs, start them, and upload `saga-linux-x86_64.tar.gz` and `saga-window-windows-x86_64.zip`.
 
 The version:
