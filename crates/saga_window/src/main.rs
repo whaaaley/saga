@@ -1207,7 +1207,7 @@ impl SagaWindow {
 
   fn tabs_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
     if self.tabs_pulse() {
-      window.request_animation_frame();
+      animation::keep_moving(window.current_view(), window, cx);
     }
     self.tab_bar(cx)
   }
@@ -1215,7 +1215,7 @@ impl SagaWindow {
   fn body_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
     let pulsing = self.pulses.values().any(|at| at.elapsed() < animation::DING_FADE);
     if pulsing || self.first_read.reading() {
-      window.request_animation_frame();
+      animation::keep_moving(window.current_view(), window, cx);
     }
     cx.on_next_frame(window, |this, _, cx| this.read_pill(cx));
     let mut strip = self.other_requests(cx);
@@ -1361,6 +1361,21 @@ impl SagaWindow {
       }
     }
     previewed
+  }
+
+  fn begin_poll(&mut self, asked: Vec<launch::Asked>, trouble: Option<String>, cx: &mut Context<Self>) -> Vec<PathBuf> {
+    if !asked.is_empty() || trouble != self.trouble {
+      cx.notify();
+    }
+    if let Some(parts) = self.parts.as_ref().filter(|_| self.clock.elapsed() >= CLOCK_STEP) {
+      self.clock = std::time::Instant::now();
+      for part in [&parts.body, &parts.log] {
+        part.update(cx, |_, cx| cx.notify());
+      }
+    }
+    self.polls_started += 1;
+    self.trouble = trouble;
+    self.take_asked(asked)
   }
 
   fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1764,10 +1779,9 @@ impl SagaWindow {
 
 impl Render for SagaWindow {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    animation::tick(std::time::Instant::now());
     if self.animates() {
-      animation::run_frame(window);
-    } else {
-      animation::tick(std::time::Instant::now());
+      animation::keep_moving(cx.entity_id(), window, cx);
     }
     if let Some(launching) = self.launching.as_mut() {
       if let Some(line) = launching.frame() {
@@ -1803,11 +1817,6 @@ impl Render for SagaWindow {
       .text_size(px(14.))
       .line_height(px(14. * LINE_RATIO));
     let parts = self.parts.get_or_insert_with(|| Parts::new(cx)).clone();
-    if self.clock.elapsed() >= CLOCK_STEP {
-      self.clock = std::time::Instant::now();
-      let timed = [parts.body.clone(), parts.log.clone()];
-      cx.on_next_frame(window, move |_, _, cx| timed.iter().for_each(|part| part.update(cx, |_, cx| cx.notify())));
-    }
     let left = div().flex_1().min_w_0().h_full().flex().flex_col();
     let left = left.child(cached(&parts.tabs, |style| style.flex_none().w_full().h(px(style::TOP_BAR_HEIGHT))));
     shown = shown
@@ -2397,10 +2406,7 @@ fn main() {
           loop {
             let (asked, senders): (Vec<launch::Asked>, Vec<system::Reply>) = received.try_iter().unzip();
             let added = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
-              let previewed = window.take_asked(asked);
-              window.polls_started += 1;
-              window.trouble = system::trouble();
-              cx.notify();
+              let previewed = window.begin_poll(asked, system::trouble(), cx);
               (
                 window.all,
                 window.projects.clone(),

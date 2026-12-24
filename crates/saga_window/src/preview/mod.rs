@@ -224,7 +224,8 @@ impl Render for Preview {
       cx.on_next_frame(window, |this, _, cx| this.keep_shown_in_view(cx));
     }
     stress::begin_frame();
-    crate::animation::run_frame(window);
+    crate::animation::tick(std::time::Instant::now());
+    window.request_animation_frame();
     let list = self.component_list(cx);
     let states = self.shown_states(window, cx);
     div()

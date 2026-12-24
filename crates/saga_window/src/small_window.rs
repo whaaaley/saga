@@ -2,6 +2,9 @@ use crate::parse::{Run, View};
 use crate::tabs::{FirstRead, Lifecycle};
 use crate::{Project, SagaWindow, fixtures, parse};
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualContext, VisualTestContext, px, size};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 const LONG: &str = "Publish only what the reviewer approved in the last step, tell the session of each saga it names, and move each adopted or declined proposal to its folder. If it refuses because the reviewer did not answer, run the review again, read what it says in full, and write down in one line what changed since the round before, so the next reader finds the reason beside the work and not in a chat that nobody opens a second time.";
 
@@ -166,4 +169,60 @@ fn a_wide_window_keeps_its_columns(cx: &mut TestAppContext) {
   let bounds = ["step-text-2", "band-step", "band-stop"].map(|selector| drawn(cx, selector));
   let columns = bounds.map(|bounds| (f32::from(bounds.left()), f32::from(bounds.size.width), f32::from(bounds.size.height)));
   assert_eq!(columns, [(93., 1048., 96.), (174., 967., 96.), (174., 1094., 24.)]);
+}
+
+fn asks_for_a_frame(cx: &mut VisualTestContext) -> bool {
+  let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+  cx.run_until_parked();
+  asked > 0
+}
+
+#[gpui::test]
+fn a_waiting_tab_pulses_four_times_a_second_without_the_focus(cx: &mut TestAppContext) {
+  let cx = shown(waiting(), 640., cx);
+  cx.update(|window, _| window.activate_window());
+  cx.run_until_parked();
+  assert_eq!([(); 6].map(|()| asks_for_a_frame(cx)), [true; 6]);
+
+  cx.deactivate_window();
+  let _ = [(); 4].map(|()| asks_for_a_frame(cx));
+
+  assert_eq!([(); 4].map(|()| asks_for_a_frame(cx)), [false; 4]);
+
+  for _ in 0..2 {
+    cx.executor().advance_clock(Duration::from_millis(250));
+    cx.run_until_parked();
+    assert_eq!([(); 3].map(|()| asks_for_a_frame(cx)), [true, false, false], "the tab pulses again after a quarter of a second");
+  }
+}
+
+#[gpui::test]
+fn a_poll_that_finds_nothing_new_draws_only_the_times_once_a_second(cx: &mut TestAppContext) {
+  let cx = shown(waiting(), 640., cx);
+  let window = cx.window_handle().downcast::<SagaWindow>().unwrap();
+  let drawn = Rc::new(RefCell::new(Vec::new()));
+  window
+    .update(cx, |window, _, cx| {
+      let parts = window.parts.clone().unwrap();
+      for (name, part) in [("tabs", parts.tabs), ("body", parts.body), ("log", parts.log)] {
+        let drawn = drawn.clone();
+        cx.observe(&part, move |_, _, _| drawn.borrow_mut().push(name)).detach();
+      }
+    })
+    .unwrap();
+  let polled = |ago: Duration, trouble: Option<&str>, cx: &mut VisualTestContext| {
+    drawn.borrow_mut().clear();
+    let begun = window.update(cx, |window, _, cx| {
+      window.clock = Instant::now() - ago;
+      window.begin_poll(Vec::new(), trouble.map(String::from), cx)
+    });
+    begun.unwrap();
+    cx.run_until_parked();
+    drawn.borrow().clone()
+  };
+
+  assert_eq!(polled(Duration::ZERO, None, cx), Vec::<&str>::new());
+  assert_eq!(polled(Duration::from_secs(1), None, cx), ["body", "log"]);
+  assert_eq!(polled(Duration::ZERO, Some("WSL is not installed"), cx), ["tabs", "body", "log"]);
+  assert_eq!(polled(Duration::ZERO, Some("WSL is not installed"), cx), Vec::<&str>::new());
 }
