@@ -2174,6 +2174,19 @@ check = { gate = "agent_review" }
   }
 
   #[test]
+  fn list_keeps_a_saga_whose_file_does_not_parse() {
+    let project = Project::new();
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
+    project.saga(&["start", "one"]);
+    project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\nprompt = \"Go");
+
+    let run = project.saga(&["status", "--list"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.starts_with("one agent run "), "{}", run.text);
+  }
+
+  #[test]
   fn a_complete_saga_whose_file_is_gone_warns_no_later_command() {
     let project = Project::new();
     project.write("sagas/done.toml", "version = 1\nname = \"Done\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");

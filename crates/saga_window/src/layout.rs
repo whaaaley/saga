@@ -115,10 +115,17 @@ pub(crate) fn next_event(before: Option<(u64, String)>, read: std::io::Result<St
   }
 }
 
+fn has_state(tab: &SagaTab) -> bool {
+  tab.project.join(".saga/state").join(format!("{}.toml", tab.saga)).is_file()
+}
+
 pub(crate) fn still_closed(closed: &[(SagaTab, u64)], found: &[(PathBuf, Vec<Listed>)]) -> Vec<(SagaTab, u64)> {
   let kept = |(tab, run): &&(SagaTab, u64)| match found.iter().find(|(project, _)| *project == tab.project) {
     None => true,
-    Some((_, sagas)) => sagas.iter().any(|saga| saga.name == tab.saga && saga.run == *run),
+    Some((_, sagas)) => match sagas.iter().find(|saga| saga.name == tab.saga) {
+      Some(saga) => saga.run == *run,
+      None => has_state(tab),
+    },
   };
   closed.iter().filter(kept).cloned().collect()
 }
@@ -126,7 +133,7 @@ pub(crate) fn still_closed(closed: &[(SagaTab, u64)], found: &[(PathBuf, Vec<Lis
 pub(crate) fn still_started(order: &[SagaTab], found: &[(PathBuf, Vec<Listed>)]) -> Vec<SagaTab> {
   let kept = |tab: &&SagaTab| match found.iter().find(|(project, _)| *project == tab.project) {
     None => true,
-    Some((_, sagas)) => sagas.iter().any(|saga| saga.name == tab.saga),
+    Some((_, sagas)) => sagas.iter().any(|saga| saga.name == tab.saga) || has_state(tab),
   };
   order.iter().filter(kept).cloned().collect()
 }
@@ -216,6 +223,25 @@ mod tests {
     let pruned = still_started(&order, &[(PathBuf::from("/a"), vec![listed("kept")])]);
 
     assert_eq!(pruned, vec![tab("/a", "kept"), tab("/b", "other")]);
+  }
+
+  #[test]
+  fn a_saga_left_out_of_a_listing_while_its_state_stands_keeps_its_place_and_its_closure() {
+    let project = crate::fixtures::socket_folder("unlisted");
+    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+    std::fs::write(project.join(".saga/state/unread.toml"), "").unwrap();
+    let tab = |saga: &str| SagaTab {
+      project: project.clone(),
+      saga: String::from(saga),
+    };
+    let found = [(project.clone(), Vec::new())];
+
+    let order = still_started(&[tab("ended"), tab("unread")], &found);
+    let closed = still_closed(&[(tab("ended"), 1), (tab("unread"), 1)], &found);
+    let _ = std::fs::remove_dir_all(&project);
+
+    assert_eq!(order, vec![tab("unread")]);
+    assert_eq!(closed, vec![(tab("unread"), 1)]);
   }
 
   #[test]

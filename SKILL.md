@@ -79,7 +79,7 @@ Add each new piece of work the user asks for while a saga runs to that saga's TO
 Work done outside a step passes no check and no review, so the saga reads complete over changes nobody verified
 
 Edit a started saga's TOML by hand, run `saga lint <saga>` after each edit, put back every break it names, and run `saga go`, which takes the edit and goes on, moving a chapter in one write and leaving `id` out of one you add
-A hand edit that moves an active or passed entry can leave the state naming work the file lacks, so every command refuses the saga and its tab leaves the window
+A hand edit that moves an active or passed entry can leave the state naming work the file lacks, so every command refuses the saga and its tab shows only that refusal
 
 Run `saga lint <saga>` after any hand edit of a started saga's file, before any other command, putting back each `error:` line it names
 Lint names every break at once with the refusal every command would give, where the next command stops at the first and the window shows only that refusal

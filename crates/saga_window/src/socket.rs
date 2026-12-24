@@ -237,7 +237,7 @@ pub(crate) fn holds_current_saga(project: &Path) -> bool {
   entries.flatten().any(|entry| {
     let path = entry.path();
     let started = path.extension().is_some_and(|extension| extension == "toml");
-    started && path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|name| version::declares_current_version(project, name))
+    started && path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|name| version::is_listed(project, name))
   })
 }
 
@@ -610,23 +610,25 @@ mod tests {
   }
 
   #[test]
-  fn only_a_saga_file_declaring_the_current_version_is_shown() {
+  fn a_saga_file_of_another_version_is_not_shown_while_one_that_does_not_parse_is() {
     let project = fixtures::socket_folder("versions");
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/run.toml"), "# seal = x\nsaga = \"run.toml\"\n").unwrap();
     let declared = |text: &str| {
       std::fs::write(project.join("run.toml"), text).unwrap();
-      version::declares_current_version(&project, "run")
+      version::is_listed(&project, "run")
     };
 
     let current = declared(&format!("version = {}\nname = \"Run\"\n", SAGA_VERSION));
     let missing = declared("name = \"Run\"\n");
     let outdated = declared(&format!("version = {}\nname = \"Run\"\n", SAGA_VERSION - 1));
+    let cut_off = declared(&format!("version = {}\nname = \"Ru", SAGA_VERSION));
     let _ = std::fs::remove_dir_all(&project);
 
     assert!(current);
     assert!(!missing);
     assert!(!outdated);
+    assert!(cut_off);
   }
 
   #[test]

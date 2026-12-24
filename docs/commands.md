@@ -480,7 +480,7 @@ The other forms of `saga status` print something else in place of these blocks. 
 
 - `saga status --list` prints one line per started saga, sorted by name, `<name> <state> run <id>`. `<state>` is one of the five states above, and `<id>` the number `start` gives each run, new at every start.
 - It exits 0, printing nothing with no saga started.
-- It leaves out a started saga whose file is gone or declares no `version` or another one, and one whose state cannot be read is left out too, so no one saga stops the listing of the rest.
+- It leaves out a started saga whose file is gone or declares no `version` or another one, and one whose state cannot be read is left out too, so no one saga stops the listing of the rest. One whose file does not parse is listed as `agent`, since its agent has the file to fix.
 
 #### `--steps`
 

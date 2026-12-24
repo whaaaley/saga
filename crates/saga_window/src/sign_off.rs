@@ -195,14 +195,15 @@ pub(crate) fn replacement(started: Option<u64>, standing: Option<Standing>, busy
   Some(standing.inode)
 }
 
-pub(crate) fn restart_arguments(projects: &[PathBuf]) -> Vec<std::ffi::OsString> {
-  projects.iter().map(|project| project.as_os_str().to_owned()).collect()
+pub(crate) fn restart_arguments(all: bool, projects: &[PathBuf]) -> Vec<std::ffi::OsString> {
+  let every = all.then(|| std::ffi::OsString::from("--all"));
+  every.into_iter().chain(projects.iter().map(|project| project.as_os_str().to_owned())).collect()
 }
 
-pub(crate) fn restart(executable: &Path, projects: &[PathBuf], save: &mut dyn FnMut()) -> String {
+pub(crate) fn restart(executable: &Path, all: bool, projects: &[PathBuf], save: &mut dyn FnMut()) -> String {
   save();
   let mut command = Command::new(executable);
-  command.args(restart_arguments(projects));
+  command.args(restart_arguments(all, projects));
   let error = system::replaced_by(command);
   format!("cannot start the new build {}: {}", executable.display(), error)
 }
@@ -547,7 +548,7 @@ mod tests {
     std::fs::write(&build, "not a program").unwrap();
     let mut saved = 0;
 
-    let reason = super::restart(&build, &[std::path::PathBuf::from("/a")], &mut || saved += 1);
+    let reason = super::restart(&build, false, &[std::path::PathBuf::from("/a")], &mut || saved += 1);
 
     std::fs::remove_dir_all(&folder).unwrap();
     assert_eq!(saved, 1);
@@ -562,7 +563,7 @@ mod tests {
     std::fs::write(&build, "not a program").unwrap();
     let mut save = || std::fs::remove_file(&build).unwrap();
 
-    let reason = super::restart(&build, &[], &mut save);
+    let reason = super::restart(&build, false, &[], &mut save);
 
     std::fs::remove_dir_all(&folder).unwrap();
     assert!(reason.contains("No such file"), "{}", reason);

@@ -136,6 +136,7 @@ impl AgentPane {
 struct SagaWindow {
   launching: Option<tabs::Launching>,
   opening: Option<SagaTab>,
+  all: bool,
   projects: Vec<PathBuf>,
   watching: Vec<PathBuf>,
   layout_file: Option<PathBuf>,
@@ -279,6 +280,7 @@ impl SagaWindow {
     SagaWindow {
       launching: None,
       opening: None,
+      all: false,
       projects: Vec::new(),
       watching: Vec::new(),
       layout_file: None,
@@ -856,7 +858,7 @@ impl SagaWindow {
     };
     let projects = self.projects.clone();
     let executable = self.executable.clone();
-    let reason = sign_off::restart(&executable, &projects, &mut || self.save_layout());
+    let reason = sign_off::restart(&executable, self.all, &projects, &mut || self.save_layout());
     eprintln!("warning: {}", reason);
     self.failed_build = Some(inode);
   }
@@ -1226,6 +1228,7 @@ impl SagaWindow {
   fn take_asked(&mut self, asked: Vec<launch::Asked>) -> Vec<PathBuf> {
     let mut previewed = Vec::new();
     for asked in asked {
+      self.all |= asked.all;
       self.projects = socket::with_requested(&self.projects, asked.projects);
       if let Some((project, argument)) = asked.preview {
         previewed.push(project.clone());
@@ -2194,16 +2197,15 @@ fn main() {
           let mut issues_read: HashMap<PathBuf, u64> = HashMap::new();
           let mut discovering: HashSet<PathBuf> = HashSet::new();
           let mut first = true;
-          let mut all = all;
           loop {
             let (asked, senders): (Vec<launch::Asked>, Vec<system::Reply>) = received.try_iter().unzip();
-            all |= asked.iter().any(|asked| asked.all);
             let added = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
               let previewed = window.take_asked(asked);
               window.polls_started += 1;
               window.trouble = system::trouble();
               cx.notify();
               (
+                window.all,
                 window.projects.clone(),
                 window.polls_started,
                 window.selected.clone(),
@@ -2212,7 +2214,7 @@ fn main() {
                 previewed,
               )
             };
-            let Ok((given, started, selected, previews, previews_read, previewed)) = this.update(cx, added) else { break };
+            let Ok((all, given, started, selected, previews, previews_read, previewed)) = this.update(cx, added) else { break };
             changed.extend(previewed);
             system::answer(senders);
             let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
@@ -2366,14 +2368,12 @@ fn main() {
               window.polled(results, open, started, cx);
               window.close_stale_dialog(cx);
               let (late, senders): (Vec<launch::Asked>, Vec<system::Reply>) = received.try_iter().unzip();
-              let every = late.iter().any(|asked| asked.all);
               let previewed = window.take_asked(late);
               system::answer(senders);
               window.check_build();
-              (previewed, every)
+              previewed
             };
-            let Ok((previewed, every)) = this.update(cx, settled) else { break };
-            all |= every;
+            let Ok(previewed) = this.update(cx, settled) else { break };
             changed.extend(previewed);
             let batch = next_batch(&batches, cx).await;
             woken = batch.as_ref().is_none_or(|found| !found.projects.is_empty());
@@ -2388,6 +2388,7 @@ fn main() {
         let mut shown = SagaWindow {
           launching,
           opening,
+          all,
           projects,
           layout_file: layout_file.clone(),
           layout: layout.clone(),
@@ -2484,6 +2485,21 @@ mod tests {
       window.open_new_sign_off(cx);
       [first, window.signing.is_some()]
     })
+  }
+
+  #[gpui::test]
+  fn a_window_asked_for_every_project_watches_every_project_from_then_on(cx: &mut gpui::TestAppContext) {
+    let window = asking(cx, PathBuf::from("/no/such/saga"));
+    let asked = |all: bool| launch::Asked { all, ..launch::Asked::default() };
+
+    let watches = window.update(cx, |window, _| {
+      [false, true, false].map(|all| {
+        window.take_asked(vec![asked(all)]);
+        window.all
+      })
+    });
+
+    assert_eq!(watches, [false, true, true]);
   }
 
   #[gpui::test]

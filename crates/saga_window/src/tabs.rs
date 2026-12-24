@@ -500,7 +500,7 @@ fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, u
     };
     let mut views = Vec::new();
     let mut heard_runs = Vec::new();
-    let current: Vec<Listed> = listed(&listing).into_iter().filter(|saga| version::declares_current_version(project, &saga.name)).collect();
+    let current: Vec<Listed> = listed(&listing).into_iter().filter(|saga| version::is_listed(project, &saga.name)).collect();
     let status_read = |saga: Listed| {
       let commands = poll_commands(&saga.name);
       let saga_view = parse::view(parse::run(sagas, project, &commands[0]), parse::run(sagas, project, &commands[1]), parse::run(sagas, project, &commands[2]));
@@ -519,9 +519,6 @@ fn poll_project(sagas: &[PathBuf], project: &Path, selected: &HashMap<SagaTab, u
       heard_runs.push((RunKey { tab, run: saga.run }, events));
       let requests = socket::project_requests(project);
       let asked = sign_off::sign_off(&saga.name, saga.run, &saga_view, &requests);
-      if asked.is_none() && matches!(saga_view, View::Refused(_)) {
-        continue;
-      }
       let agent_command = crate::sidebar::agent_command(&saga.name, chosen);
       let agent = matches!(saga_view, View::Saga { .. }).then(|| agent_read(parse::run(sagas, project, &agent_command), false, std::path::Path::new(project)));
       let signing = asked.as_ref().map(|asked| &asked.waiting).filter(|waiting| matches!(waiting, Waiting::Step { .. })).and_then(Waiting::step);
@@ -899,7 +896,34 @@ mod tests {
   fn the_replacement_is_given_every_watched_project_in_order() {
     let projects = vec![std::path::PathBuf::from("/a"), std::path::PathBuf::from("/b c")];
 
-    assert_eq!(sign_off::restart_arguments(&projects), vec![std::ffi::OsString::from("/a"), std::ffi::OsString::from("/b c")]);
+    assert_eq!(sign_off::restart_arguments(false, &projects), vec![std::ffi::OsString::from("/a"), std::ffi::OsString::from("/b c")]);
+  }
+
+  #[test]
+  fn the_replacement_of_a_window_on_every_project_watches_every_project() {
+    let projects = vec![std::path::PathBuf::from("/a")];
+
+    assert_eq!(sign_off::restart_arguments(true, &projects), vec![std::ffi::OsString::from("--all"), std::ffi::OsString::from("/a")]);
+  }
+
+  #[test]
+  fn a_saga_every_command_refuses_keeps_its_tab() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = std::env::temp_dir().join(format!("saga-poll-refused-{}", std::process::id()));
+    std::fs::create_dir_all(project.join(".saga/state")).unwrap();
+    std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
+    std::fs::write(project.join("run.toml"), "version = 1\nname = \"Run\"\n").unwrap();
+    let saga = project.join("saga");
+    let script = ["#!/bin/sh", "case \"$*\" in", "  'status --list') echo 'run agent run 1' ;;", "  *) echo 'cannot read run.toml' >&2; exit 2 ;;", "esac"];
+    std::fs::write(&saga, script.join("\n") + "\n").unwrap();
+    std::fs::set_permissions(&saga, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (polled, _) = poll(&[saga], std::slice::from_ref(&project), &HashMap::new(), &|_| {});
+    let _ = std::fs::remove_dir_all(&project);
+
+    let Ok(views) = &polled[0].1 else { panic!("the poll read no saga") };
+    assert_eq!(views.len(), 1);
+    assert!(matches!(views[0].1, View::Refused(_)));
   }
 
   #[test]

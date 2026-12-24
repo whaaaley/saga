@@ -103,7 +103,7 @@ pub(crate) fn session(session: &str) -> Outcome {
 
 pub(crate) fn list() -> Outcome {
   let project = std::env::current_dir().map_err(anyhow::Error::from)?;
-  for name in store::started()?.into_iter().filter(|name| version::declares_current_version(&project, name)) {
+  for name in store::started()?.into_iter().filter(|name| version::is_listed(&project, name)) {
     let Ok(stored) = store::read_state(&name) else { continue };
     let word = match store::load(&name) {
       Ok((saga, state)) => word(&crate::requests::question::decision(&saga, &state)),

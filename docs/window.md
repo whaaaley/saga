@@ -563,7 +563,7 @@ Each runs `saga accept --id <id>` or `saga reject --id <id> <reason>` in the sag
 | is complete | `Saga complete: Accept closes it` in the header, in amber, with Accept beside it; there is no Reject, since nothing is left to refuse |
 
 - Accept on a complete saga runs `saga end --reason complete --run <id> <name>`, which keeps the run under `.saga/completed/`, and closes its tab.
-- A saga whose file `saga status` refuses, its read exiting 2, shows only the refusal and draws no steps.
+- A saga whose file `saga status` refuses, its read exiting 2, keeps its tab, shows only the refusal and draws no steps.
 
 ### What a press does
 
@@ -684,9 +684,9 @@ A `RAW` toggle at the status bar's right swaps the step list and band for the pl
 ### What it remembers
 
 - The window saves its tab order and closed tabs whenever a tab is moved or closed, to `$XDG_CONFIG_HOME/saga/tabs.toml`, or `$HOME/.config/saga/tabs.toml` when that variable is unset. The file sits beside the global config and is its own, so `config.toml` holds only settings.
-- Each tab is named by its project's absolute path and saga name. The file is written through a temporary file renamed over it. A tab whose saga no project read lists as started is left out, so the saved order never keeps a saga ended long ago.
+- Each tab is named by its project's absolute path and saga name. The file is written through a temporary file renamed over it. A tab keeps its place until its saga is ended, so one that cannot be read for a while returns where it was.
 - It restores both when it opens: saved tabs in their saved order, then any new tab in poll order.
-- A closed tab is saved with its run's id from `saga status --list`, and stays closed only while that shows the same run. A saga ended, or started again whether the window was open or closed, therefore shows its tab again. The window saves its settings again without that closure once it sees the run gone.
+- A closed tab is saved with its run's id from `saga status --list`, and stays closed until that shows another run or the saga is ended. A saga ended, or started again whether the window was open or closed, therefore shows its tab again. The window saves its settings again without that closure once it sees the run gone.
 - A tab of a registered project that stops being watched keeps its place in the saved order, and returns there when the project is watched again.
 - A `tabs.toml` that is unreadable, invalid or not valid TOML opens the window in its default tab order with saving off for that run, and is left as it is. With neither variable set nothing is saved.
 
@@ -724,7 +724,7 @@ The window plays four sounds, shown tab or not, each from the events a poll hear
 
 ### Updating while it runs
 
-- Whenever its executable's folder changes, the window checks by inode whether the file at its own executable's path is still the one it started from. Once a different regular file stands there, as `cargo install` renames a new build over it, the window saves its tab order and closed tabs and replaces itself with that file, so a running window never shows an old version.
+- Whenever its executable's folder changes, the window checks by inode whether the file at its own executable's path is still the one it started from. Once a different regular file stands there, as `cargo install` renames a new build over it, the window saves its tab order and closed tabs and replaces itself with that file, opened on the same projects and with `--all` when it had it, so a running window never shows an old version.
 - The new window is given every project the old one watched, those it was started with and those sent to it since. It finds the registry's projects again as the old one did.
 - While any button's command runs, the window waits to restart until every such command has exited and the poll after it has finished, so no command's result is lost.
 - A path with no file at that moment, as mid-install, or an executable whose file could not be read at start, never restarts the window.
