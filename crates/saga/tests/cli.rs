@@ -10269,6 +10269,41 @@ mod building {
   }
 
   #[test]
+  fn a_builder_that_fails_before_a_failing_check_says_why_above_the_check_s_failure() {
+    let project = with_builder("cat > /dev/null; echo 'no such model'; echo '{\"tokens\":{\"new\":0,\"cached\":0}}'; echo debug >&2; exit 1");
+
+    let run = project.advance(&[]);
+
+    assert!(run.text.contains("the builder failed: no such model\n"), "{}", run.text);
+    assert!(run.text.contains("exited with exit status: 1, expected 0"), "{}", run.text);
+    assert!(project.read(".saga/history/built.log").contains("Check failed on step 1: the builder failed: no such model\n"));
+  }
+
+  #[test]
+  fn a_builder_that_fails_with_only_an_error_says_it() {
+    let run = with_builder("cat > /dev/null; echo 'login expired' >&2; exit 1").advance(&[]);
+
+    assert!(run.text.contains("the builder failed: login expired\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_builder_that_fails_in_silence_says_it_printed_nothing() {
+    let run = with_builder("cat > /dev/null; exit 1").advance(&[]);
+
+    assert!(run.text.contains("the builder failed: it printed nothing\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_builder_is_not_said_to_fail_when_its_check_passes_or_it_exits_0() {
+    let passes = with_builder("cat > /dev/null; echo oops; touch done.txt; exit 1").advance(&[]);
+    let exits_0 = with_builder("cat > /dev/null; echo 'not done'").advance(&[]);
+
+    assert!(passes.text.starts_with("passed step 1\n"), "{}", passes.text);
+    assert_eq!(exits_0.code, 2, "{}", exits_0.text);
+    assert!(![passes.text, exits_0.text].concat().contains("the builder failed"));
+  }
+
+  #[test]
   fn the_builder_reads_the_step_prompt_and_check_on_its_input() {
     let project = with_builder("cat > .brief; touch done.txt");
 

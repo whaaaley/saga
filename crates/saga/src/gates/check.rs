@@ -59,9 +59,9 @@ pub(crate) fn discard(launched: Launched) {
 
 const KEPT_LINES: usize = 40;
 
-type Printed = Arc<Mutex<Vec<u8>>>;
+pub(crate) type Printed = Arc<Mutex<Vec<u8>>>;
 
-fn take(printed: &Printed) -> String {
+pub(crate) fn take(printed: &Printed) -> String {
   let bytes = printed.lock().map(|mut bytes| std::mem::take(&mut *bytes)).unwrap_or_default();
   String::from_utf8_lossy(&bytes).into_owned()
 }

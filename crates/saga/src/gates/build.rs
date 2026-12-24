@@ -1,7 +1,8 @@
 use crate::features;
 use crate::format::include::folder_of;
 use crate::format::saga::{Chapter, Check, Saga};
-use crate::gates::check::{Launched, OUTPUT_GRACE, RELEASE};
+use crate::gates::check::{Launched, OUTPUT_GRACE, Printed, RELEASE};
+use crate::gates::findings::last_words;
 use crate::gates::outcome::Answer;
 use crate::gates::{check, keys, process, review, router};
 use crate::output::message::{self, BuildBrief, Message};
@@ -12,7 +13,8 @@ use crate::state::{runners, store};
 use anyhow::Context;
 use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) const BUILD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
@@ -74,7 +76,7 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
   let log = Log::begin(name, "builder", prepared.step, &prepared.title, None, prepared.counted.clone(), false);
   let moved = format!("step {} changed while the builder ran", prepared.step);
   let answer = match run_builder(&prepared.builder, prepared.brief, name, &hash, &log) {
-    Ok(Built::Exited) => {
+    Ok(Built::Exited { failed }) => {
       let guard = store::lock()?;
       let checking = store::read_state(name).ok().and_then(|now| machine::with_phase(now, &hash, Gate::Check, pid.and_then(process::identity)));
       let Some(checking) = checking else {
@@ -85,7 +87,10 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
       };
       store::write_state(name, &checking)?;
       drop(guard);
-      check::run_runner(launched, check, &log)
+      match (check::run_runner(launched, check, &log), failed) {
+        (Answer::Reject(why), Some(said)) => Answer::Reject(format!("the builder failed: {}\n{}", said, why)),
+        (answer, _) => answer,
+      }
     }
     Ok(Built::Moved) => {
       check::discard(launched);
@@ -105,10 +110,21 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
 
 pub(crate) const BUILDER_TIMED_OUT: &str = "builder timed out";
 
+#[derive(PartialEq, Debug)]
 pub(crate) enum Built {
-  Exited,
+  Exited { failed: Option<String> },
   TimedOut,
   Moved,
+}
+
+fn built(exit: Option<Option<ExitStatus>>, printed: &str, errors: &str) -> Built {
+  match exit {
+    Some(None) => Built::TimedOut,
+    Some(Some(status)) if !status.success() => Built::Exited {
+      failed: Some(String::from(last_words(printed, errors))),
+    },
+    _ => Built::Exited { failed: None },
+  }
 }
 
 fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) -> anyhow::Result<Built> {
@@ -119,7 +135,10 @@ fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) 
   let mut command = crate::gates::spawn::command(&expanded, crate::gates::spawn::Start::Released, &[("SAGA_BUILD_DIR", std::ffi::OsStr::new(&build_dir))], None);
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
   let mut child = command.spawn().with_context(|| format!("could not start the builder `{}`", builder))?;
-  let readers: Vec<_> = [child.stdout.take().map(|out| log.follow(out, None)), child.stderr.take().map(|err| log.follow(err, None))].into_iter().flatten().collect();
+  let (printed, errors) = (Printed::default(), Printed::default());
+  let output = child.stdout.take().map(|out| log.follow(out, Some(Arc::clone(&printed))));
+  let error_output = child.stderr.take().map(|err| log.follow(err, Some(Arc::clone(&errors))));
+  let readers: Vec<_> = output.into_iter().chain(error_output).collect();
   let identity = process::identity(child.id());
   let guard = store::lock()?;
   let start = |attempt: &mut Attempt| attempt.runner = identity.clone();
@@ -138,7 +157,22 @@ fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) 
     std::thread::spawn(move || input.write_all(&[RELEASE, brief.as_bytes()].concat()));
   }
   let waited = crate::gates::spawn::wait(&mut child, BUILD_TIMEOUT, Duration::from_millis(100));
-  let built = if waited.is_ok_and(|waited| waited.exit.is_none()) { Built::TimedOut } else { Built::Exited };
   crate::gates::spawn::drain(readers, OUTPUT_GRACE);
-  Ok(built)
+  Ok(built(waited.ok().map(|waited| waited.exit), &check::take(&printed), &check::take(&errors)))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::os::unix::process::ExitStatusExt;
+
+  #[test]
+  fn a_builder_past_its_time_is_timed_out_and_only_one_that_exits_non_zero_failed() {
+    let ended = |code: i32| built(Some(Some(ExitStatus::from_raw(code << 8))), "no such model\n", "debug\n");
+
+    assert_eq!(built(Some(None), "still writing\n", ""), Built::TimedOut);
+    assert_eq!(ended(0), Built::Exited { failed: None });
+    assert_eq!(ended(1), Built::Exited { failed: Some(String::from("no such model")) });
+    assert_eq!(built(None, "", ""), Built::Exited { failed: None });
+  }
 }
