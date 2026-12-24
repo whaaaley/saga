@@ -146,3 +146,144 @@ pub fn tint(kind: Kind) -> Option<u32> {
     _ => Some(color(kind) << 8 | TINT_ALPHA),
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn lines(text: &str) -> Vec<String> {
+    text.lines().map(String::from).collect()
+  }
+
+  fn prose(text: &str) -> Piece {
+    Piece::Prose(lines(text))
+  }
+
+  fn plain(pieces: Vec<Piece>) -> Vec<Piece> {
+    let unhighlighted = |row: Row| match row {
+      Row::Line(kind, text, _) => Row::Line(kind, text, None),
+      row => row,
+    };
+    pieces
+      .into_iter()
+      .map(|piece| match piece {
+        Piece::Diff(rows) => Piece::Diff(rows.into_iter().map(unhighlighted).collect()),
+        piece => piece,
+      })
+      .collect()
+  }
+
+  fn added(text: &str) -> Row {
+    Row::Line(Kind::Added, String::from(text), None)
+  }
+
+  fn removed(text: &str) -> Row {
+    Row::Line(Kind::Removed, String::from(text), None)
+  }
+
+  fn context(text: &str) -> Row {
+    Row::Line(Kind::Context, String::from(text), None)
+  }
+
+  fn hunk(text: &str) -> Row {
+    Row::Hunk(String::from(text))
+  }
+
+  #[test]
+  fn a_git_diff_drops_its_file_headers_and_keeps_its_hunks() {
+    let text = "Edit src/a.rs\ndiff --git a/src/a.rs b/src/a.rs\nindex 1234567..89abcde 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@ fn main\n keep\n-old\n+new\nDone.";
+
+    let pieces = plain(split(&lines(text), std::path::Path::new("")));
+
+    assert_eq!(
+      pieces,
+      vec![prose("Edit src/a.rs"), Piece::Diff(vec![hunk("@@ -1,2 +1,2 @@ fn main"), context("keep"), removed("old"), added("new")]), prose("Done.")]
+    );
+  }
+
+  #[test]
+  fn prose_after_a_git_diff_line_stays_prose_before_a_later_hunk() {
+    let text = "diff --git a/src/a.rs b/src/a.rs\nImportant explanation\n@@ -1 +1 @@\n-old\n+new";
+
+    let pieces = plain(split(&lines(text), std::path::Path::new("")));
+
+    assert_eq!(
+      pieces,
+      vec![
+        Piece::Prose(vec![String::from("diff --git a/src/a.rs b/src/a.rs"), String::from("Important explanation")]),
+        Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("old"), added("new")])
+      ]
+    );
+  }
+
+  #[test]
+  fn a_plain_diff_u_header_with_timestamps_starts_a_diff() {
+    let text = "--- src/a.rs\t2026-12-08 09:00\n+++ src/a.rs\t2026-12-08 10:00\n@@ -1 +1 @@\n-a != b\n+a == b";
+
+    let pieces = plain(split(&lines(text), std::path::Path::new("")));
+
+    assert_eq!(pieces, vec![Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("a != b"), added("a == b")])]);
+  }
+
+  #[test]
+  fn a_bare_hunk_under_an_edit_line_is_a_diff() {
+    let text = "Edit src/a.rs\n@@ -3,1 +3,2 @@\n x\n+y";
+
+    let pieces = plain(split(&lines(text), std::path::Path::new("")));
+
+    assert_eq!(pieces, vec![prose("Edit src/a.rs"), Piece::Diff(vec![hunk("@@ -3,1 +3,2 @@"), context("x"), added("y")])]);
+  }
+
+  #[test]
+  fn a_counted_hunk_ends_after_its_count_and_the_rest_is_prose() {
+    let text = "@@ -1,1 +1,1 @@\n-a\n+b\n- not part of it\nprose";
+
+    let pieces = plain(split(&lines(text), std::path::Path::new("")));
+
+    assert_eq!(pieces, vec![Piece::Diff(vec![hunk("@@ -1,1 +1,1 @@"), removed("a"), added("b")]), prose("- not part of it\nprose")]);
+  }
+
+  #[test]
+  fn a_no_newline_line_after_the_count_still_belongs_to_the_hunk() {
+    let text = "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file\nafter";
+
+    let pieces = plain(split(&lines(text), std::path::Path::new("")));
+
+    assert_eq!(
+      pieces,
+      vec![Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("a"), added("b"), Row::NoNewline(String::from("\\ No newline at end of file"))]), prose("after")]
+    );
+  }
+
+  #[test]
+  fn two_hunks_run_in_one_block() {
+    let text = "@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d";
+
+    let pieces = plain(split(&lines(text), std::path::Path::new("")));
+
+    assert_eq!(pieces, vec![Piece::Diff(vec![hunk("@@ -1 +1 @@"), removed("a"), added("b"), hunk("@@ -9 +9 @@"), removed("c"), added("d")])]);
+  }
+
+  #[test]
+  fn a_hunk_header_that_does_not_parse_leaves_the_lines_as_prose() {
+    let text = "@@ not a hunk @@\n-a\n+b";
+
+    assert_eq!(split(&lines(text), std::path::Path::new("")), vec![prose(text)]);
+  }
+
+  #[test]
+  fn signed_lines_before_any_hunk_header_stay_prose() {
+    let text = "- a bullet\n+ a plus\n--- a rule";
+
+    assert_eq!(split(&lines(text), std::path::Path::new("")), vec![prose(text)]);
+  }
+
+  #[test]
+  fn added_and_removed_lines_take_their_colors_on_an_eight_percent_tint() {
+    let parts = |kind: Kind| tint(kind).map(|tint| (tint >> 8, ((tint & 0xFF) as f32 / 2.55).round()));
+
+    assert_eq!((color(Kind::Added), parts(Kind::Added)), (GREEN, Some((GREEN, 8.))));
+    assert_eq!((color(Kind::Removed), parts(Kind::Removed)), (RED, Some((RED, 8.))));
+    assert_eq!(tint(Kind::Context), None);
+  }
+}

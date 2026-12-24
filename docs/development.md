@@ -71,7 +71,7 @@ scripts/compare.py bench ~/compared  # measure time and memory, and draw the cha
 | `library/` | the starter set of chapters and scripts a user copies, as [The starter set](sagas.md#the-starter-set) states, which saga itself never reads |
 | `scripts/` | `check`, the format, lint and test gate; `ci/`, what CI runs; and `dev/`, tools for working on saga, such as `dev/sounds`, which writes the window's sounds with sox |
 | `crates/saga/tests/cli.rs` | the CLI tests, each running the built binary in its own temporary project |
-| `crates/saga_window/tests/window.rs` | the window tests that need no display, and `saga window`'s |
+| `crates/saga_window/tests/window.rs` | the tests that run `saga-window` and `saga window` themselves, with no display. Every other test of the window sits in the file it tests |
 | `rustfmt.toml` | the format settings, 240-column lines and two-space indents |
 | `.saga/` | the running saga's state, its lock, and its working files, kept out of git |
 

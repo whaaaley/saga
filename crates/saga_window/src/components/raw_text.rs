@@ -70,4 +70,27 @@ mod tests {
       ]
     );
   }
+
+  #[test]
+  fn raw_mode_shows_saga_current_then_the_run_output_each_line_as_printed() {
+    let current = "Window: step 5 of 9\nprompt: Write it\n\n  indented\n";
+    let output = "reviewer step 4: Review it\nrun: started 1 reviewer round 1\n";
+
+    let lines = raw_lines(current, &[], output);
+
+    let printed = |line: &str| RawLine::Printed(String::from(line));
+    assert_eq!(
+      lines,
+      vec![
+        RawLine::Label("SAGA STATUS"),
+        printed("Window: step 5 of 9"),
+        printed("prompt: Write it"),
+        printed(""),
+        printed("  indented"),
+        RawLine::Label("RUN OUTPUT"),
+        printed("reviewer step 4: Review it"),
+        printed("run: started 1 reviewer round 1"),
+      ]
+    );
+  }
 }

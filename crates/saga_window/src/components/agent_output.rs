@@ -426,4 +426,454 @@ mod tests {
 
     assert_eq!(count.get(), 6);
   }
+
+  const RUNNING: &str = "builder step 3: Write the file\nrunning 1000\nfirst line\nsecond line\n";
+  const ENDED: &str = "reviewer step 4: Review it\nended 1000 61000 approved\nverdict <id>: approve\n";
+  const ENDED_UNNAMED: &str = "builder step 3: Write the file\nended 1000 2000\n";
+
+  #[test]
+  fn a_running_run_reads_its_start() {
+    let run = parse(RUNNING).unwrap();
+
+    assert_eq!((run.started, run.ended, run.outcome.as_deref()), (1000, None, None));
+    assert_eq!(seconds_since(&run, 49_000), 48);
+  }
+
+  #[test]
+  fn an_ended_run_reads_its_start_end_and_outcome() {
+    let run = parse(ENDED).unwrap();
+
+    assert_eq!((run.started, run.ended, run.outcome.as_deref()), (1000, Some(61000), Some("approved")));
+    assert_eq!(seconds_since(&run, 241_000), 180);
+  }
+
+  #[test]
+  fn the_footer_names_how_the_run_came_out() {
+    let run = parse(ENDED).unwrap();
+
+    assert_eq!(footer(&run), "Run ended: approved. Kept until the next agent run.");
+  }
+
+  #[test]
+  fn a_run_ended_with_no_outcome_says_only_that_it_ended() {
+    let run = parse(ENDED_UNNAMED).unwrap();
+
+    assert_eq!(footer(&run), "Run ended. Kept until the next agent run.");
+  }
+
+  #[test]
+  fn file_reads_edits_and_commands_are_drawn_as_actions() {
+    for line in ["Read src/window/sign_off.rs", "Edit src/window/sign_off.rs (+8 -2)", "Write README.md", "Bash scripts/check lint"] {
+      assert_eq!(tone(line), Tone::Action, "{}", line);
+    }
+  }
+
+  #[test]
+  fn prose_and_command_output_are_muted() {
+    for line in ["The preview exits 1 while a drop request waits", "  test result: ok. 415 passed; 0 failed", "Reading the diff", "verdict pending"] {
+      assert_eq!(tone(line), Tone::Prose, "{}", line);
+    }
+  }
+
+  #[test]
+  fn a_json_answer_is_no_tone_of_its_own_but_left_to_the_round() {
+    assert_eq!(tone(r#"{"verdict":"approve","id":"<id>"}"#), Tone::Prose);
+  }
+
+  #[test]
+  fn a_reviewers_verdict_line_is_never_its_text_however_often_printed() {
+    let answer = r#"{"verdict":"approve","id":"<id>"}"#;
+    let lines = ["run: started 1000 reviewer", "Looks right.", answer, answer, "run: ended 2000 approved"].map(String::from);
+
+    let rounds = rounds(&lines);
+
+    assert_eq!(rounds[0].items, vec![Item::Agent(String::from("Looks right."))]);
+    assert_eq!(rounds[0].verdict, Some(Verdict::Approve));
+  }
+
+  #[test]
+  fn a_reject_lists_each_finding_with_its_place_apart_from_its_problem() {
+    let raised = |at: &str, problem: &str| format!(r#"{{"rule":"it works","at":"{}","lines":"let a;","problem":"{}","level":"certain"}}"#, at, problem);
+    let answer = format!(r#"{{"verdict":"reject","id":"<id>","findings":[{},{}]}}"#, raised("src/a.rs:3", "Rename it."), raised("src/b.rs", "Covers too little."));
+    let lines = [String::from("run: started 1000 reviewer"), answer.clone(), answer, String::from("run: ended 2000 rejected")];
+
+    let rounds = rounds(&lines);
+
+    let finding = |place: &str, text: &str| Finding {
+      place: String::from(place),
+      text: String::from(text),
+    };
+    let findings = vec![finding("src/a.rs:3", "Rename it."), finding("src/b.rs", "Covers too little.")];
+    assert_eq!((rounds[0].items.clone(), rounds[0].verdict.clone()), (Vec::new(), Some(Verdict::Reject(findings))));
+  }
+
+  #[test]
+  fn a_second_opinion_reads_as_one_more_run_of_its_round_without_its_answer_line() {
+    let lines = [
+      "run: started 1000 reviewer round 1",
+      "run: ended 2000 rejected",
+      "",
+      "second-opinion step 5: Review",
+      "run: started 2100 second-opinion round 1 model m",
+      "Line 4 checks it.",
+      r#"{"id":"<id>","judged":[{"finding":1,"stands":false,"reason":"line 4 checks it"}]}"#,
+      "saga: skipped: src/a.rs:3: one (rule: it works): the second reviewer: line 4 checks it",
+      "run: ended 3000 0 of 1 stand",
+    ]
+    .map(String::from);
+
+    let rounds = rounds(&lines);
+
+    assert_eq!(rounds.iter().map(|round| round.number).collect::<Vec<usize>>(), [1, 1]);
+    assert_eq!(result_label(&rounds[1]), "second opinion");
+    assert_eq!(rounds[1].items, [Item::Agent(String::from("Line 4 checks it."))]);
+    assert_eq!(rounds[1].result, ["skipped: src/a.rs:3: one (rule: it works): the second reviewer: line 4 checks it"]);
+    assert_eq!(rounds[1].ended, Some((3000, String::from("0 of 1 stand"))));
+  }
+
+  #[test]
+  fn a_reviewer_sent_back_for_its_quotes_stays_in_its_round() {
+    let lines = ["run: started 1000 reviewer round 1", "run: ended 2000 sent back", "", "run: started 2100 reviewer round 1", "run: ended 3000 approved"].map(String::from);
+
+    let rounds = rounds(&lines);
+
+    assert_eq!(rounds.iter().map(|round| round.number).collect::<Vec<usize>>(), [1, 1]);
+  }
+
+  #[test]
+  fn the_last_verdict_line_of_a_round_is_the_one_drawn() {
+    let first = r#"{"verdict":"reject","id":"<id>","findings":[]}"#;
+    let last = r#"{"verdict":"escalate","id":"<id>","reason":"Only the user can pick."}"#;
+    let lines = ["run: started 1000 reviewer", first, last, last].map(String::from);
+
+    let rounds = rounds(&lines);
+
+    let escalated = Some(Verdict::Escalate(String::from("Only the user can pick.")));
+    assert_eq!((rounds[0].items.clone(), rounds[0].verdict.clone()), (Vec::new(), escalated));
+  }
+
+  #[test]
+  fn a_line_that_is_not_one_verdict_object_stays_the_agents_text() {
+    let lines = ["run: started 1000 reviewer", r#"I end with {"verdict":"approve"}"#, r#"{"verdict":"maybe","id":"<id>"}"#].map(String::from);
+
+    let rounds = rounds(&lines);
+
+    assert_eq!((rounds[0].items.len(), rounds[0].verdict.clone()), (2, None));
+  }
+
+  fn two_rounds() -> Vec<String> {
+    let lines = [
+      "run: started 1000",
+      "  I read the diff, keeping   its spacing.",
+      "tool: rg -n",
+      "tool+ foo src",
+      "tool: cargo test",
+      "tool exit 101",
+      "1. src/a.rs:3: a finding",
+      r#"{"tokens": {"new": 4000, "cached": 1000000}}"#,
+      r#"{"tokens": {"new": 1000, "cached": 100000}}"#,
+      "saga: not yet: 1 finding open",
+      "saga: hint: fix it",
+      "run: ended 101000 rejected",
+      "",
+      "reviewer step 4: Review the work",
+      "run: started 200000",
+      "Checking again.",
+    ];
+    lines.iter().map(|line| String::from(*line)).collect()
+  }
+
+  #[test]
+  fn a_log_splits_into_one_numbered_round_per_run_started_line() {
+    let rounds = rounds(&two_rounds());
+
+    assert_eq!(rounds.iter().map(|round| (round.number, round.started)).collect::<Vec<_>>(), vec![(1, 1000), (2, 200000)]);
+  }
+
+  #[test]
+  fn each_round_keeps_the_kind_its_start_line_names() {
+    let lines = ["run: started 1000 reviewer", "run: ended 2000 rejected", "run: started 3000 check", "run: started 4000"].map(String::from);
+
+    let rounds = rounds(&lines);
+
+    assert_eq!(rounds.iter().map(|round| round.agent.as_deref()).collect::<Vec<_>>(), vec![Some("reviewer"), Some("check"), None]);
+  }
+
+  #[test]
+  fn an_ended_round_takes_its_end_outcome_and_summed_tokens_and_a_running_one_has_none() {
+    let rounds = rounds(&two_rounds());
+
+    assert_eq!(rounds[0].ended, Some((101000, String::from("rejected"))));
+    assert_eq!(rounds[0].tokens, Some((5000, 1100000)));
+    assert_eq!((rounds[1].ended.clone(), rounds[1].tokens), (None, None));
+  }
+
+  #[test]
+  fn consecutive_commands_join_into_one_band_each_with_its_further_lines_and_exit() {
+    let rounds = rounds(&two_rounds());
+
+    let Item::Commands(commands) = &rounds[0].items[1] else { panic!("the second item is a command band") };
+    let shown: Vec<(Vec<String>, Option<i32>)> = commands.iter().map(|command| (command.lines.clone(), command.exit)).collect();
+
+    let expected = vec![(vec![String::from("rg -n"), String::from("foo src")], None), (vec![String::from("cargo test")], Some(101))];
+    assert_eq!(shown, expected);
+  }
+
+  #[test]
+  fn the_agent_text_is_kept_exactly_as_printed() {
+    let rounds = rounds(&two_rounds());
+
+    assert_eq!(rounds[0].items[0], Item::Agent(String::from("  I read the diff, keeping   its spacing.")));
+    assert_eq!(rounds[0].items[2], Item::Agent(String::from("1. src/a.rs:3: a finding")));
+  }
+
+  #[test]
+  fn a_rounds_saga_lines_gather_into_its_result_without_prefix() {
+    let rounds = rounds(&two_rounds());
+
+    assert_eq!(rounds[0].result, vec![String::from("not yet: 1 finding open"), String::from("hint: fix it")]);
+    assert_eq!(rounds[0].items.len(), 3);
+  }
+
+  #[test]
+  fn a_later_rounds_repeated_head_line_and_the_blank_before_it_are_not_agent_text() {
+    let rounds = rounds(&two_rounds());
+
+    assert_eq!(rounds[1].items, vec![Item::Agent(String::from("Checking again."))]);
+  }
+
+  #[test]
+  fn a_tokens_line_failing_its_schema_stays_the_agents_text() {
+    let bad = [
+      r#"{"tokens": {"new": "1", "cached": 2}}"#,
+      r#"{"tokens": {"new": 1, "cached": 2}, "extra": 1}"#,
+      r#"{"tokens": {"new": 1, "cached": 2, "extra": 1}}"#,
+      r#"{"tokens": {"new": 1}}"#,
+      r#"{"tokens": {"new": -1, "cached": 2}}"#,
+      r#"{"tokens": {"new": null, "cached": 2}}"#,
+      "tokens: 1 2",
+    ];
+    let lines: Vec<String> = ["run: started 1000"].into_iter().chain(bad).map(String::from).collect();
+
+    let rounds = rounds(&lines);
+
+    let text: Vec<Item> = bad.iter().map(|line| Item::Agent(String::from(*line))).collect();
+    assert_eq!((rounds[0].tokens, rounds[0].items.clone()), (None, text));
+  }
+
+  #[test]
+  fn an_agent_line_reading_like_the_head_within_a_round_is_kept() {
+    let lines = ["run: started 1000", "reviewer step 4: Review the work"].map(String::from);
+
+    let rounds = rounds(&lines);
+
+    assert_eq!(rounds[0].items, vec![Item::Agent(String::from("reviewer step 4: Review the work"))]);
+  }
+
+  #[test]
+  fn the_sidebar_names_the_agent_and_step_with_the_title_and_lines() {
+    let run = parse(RUNNING).unwrap();
+
+    assert_eq!((agent_title(&run), run.step), (String::from("Builder"), 3));
+    assert_eq!(run.agent, "builder");
+    assert_eq!(run.title, "Write the file");
+    assert!(run.running);
+    assert_eq!(run.lines, vec![String::from("first line"), String::from("second line")]);
+  }
+
+  #[test]
+  fn a_run_that_ended_stays_readable_with_its_lines_and_no_spinner() {
+    let run = parse(ENDED).unwrap();
+
+    assert_eq!(run.step, 4);
+    assert!(!run.running);
+    assert_eq!(run.lines, vec![String::from("verdict <id>: approve")]);
+  }
+
+  #[test]
+  fn a_check_s_terminal_color_codes_are_dropped_from_its_lines() {
+    let output = "check step 4: Fix it\nended 1 2 check failed\ntool+ \u{1b}[31m-old\u{1b}(B\u{1b}[m\ntool+ \u{1b}[1;32m+new\u{1b}[0m\n";
+
+    let run = parse(output).unwrap();
+
+    assert_eq!(run.lines, vec![String::from("tool+ -old"), String::from("tool+ +new")]);
+  }
+
+  #[test]
+  fn a_hyperlink_s_escape_is_dropped_and_its_text_kept() {
+    let output = "check step 4: Fix it\nended 1 2 check failed\ntool+ \u{1b}]8;;https://a.test\u{1b}\\docs\u{1b}]8;;\u{7} end\n";
+
+    let run = parse(output).unwrap();
+
+    assert_eq!(run.lines, vec![String::from("tool+ docs end")]);
+  }
+
+  fn a_second_opinion_then_a_later_round() -> Vec<String> {
+    [
+      "run: started 1000 reviewer round 1",
+      "run: ended 2000 rejected",
+      "",
+      "second-opinion step 5: Review",
+      "run: started 2100 second-opinion round 1",
+      "run: ended 3000 approved",
+      "",
+      "reviewer step 5: Review",
+      "run: started 5000 reviewer round 2",
+    ]
+    .map(String::from)
+    .to_vec()
+  }
+
+  #[test]
+  fn a_round_is_headed_by_its_step_once_it_has_one() {
+    let mut round = rounds(&a_second_opinion_then_a_later_round()).remove(0);
+    assert_eq!(heading_step(&round), None);
+
+    round.step = Some(5);
+
+    assert_eq!(heading_step(&round), Some(String::from("step 5")));
+  }
+
+  #[test]
+  fn a_run_of_the_same_round_joins_it_and_a_later_round_opens_its_own() {
+    let rounds = rounds(&a_second_opinion_then_a_later_round());
+
+    let parts: Vec<(usize, bool)> = rounds.iter().map(|round| (round.number, round.joined)).collect();
+
+    assert_eq!(parts, vec![(1, false), (1, true), (2, false)]);
+  }
+
+  #[test]
+  fn a_second_opinion_s_result_bar_says_so_and_a_reviewer_s_says_result() {
+    let rounds = rounds(&a_second_opinion_then_a_later_round());
+
+    assert_eq!((result_label(&rounds[0]), result_label(&rounds[1])), ("Result", "second opinion"));
+  }
+
+  #[test]
+  fn a_reviewer_that_gave_no_verdict_reads_no_answer() {
+    assert_eq!(outcome_word("no verdict"), "no answer");
+  }
+
+  #[test]
+  fn no_output_means_no_agent_has_run_yet() {
+    assert_eq!(parse(""), None);
+    assert!(NO_AGENT_YET.starts_with("No agent has run yet."), "{}", NO_AGENT_YET);
+  }
+
+  #[test]
+  fn the_empty_state_wraps_centered_inside_the_sidebar() {
+    let (_, sidebar) = columns(AGENT_SIDEBAR_MIN_WINDOW * 1.5);
+
+    let width = empty_text_width(sidebar);
+
+    assert!(width > 0.0 && width < sidebar, "{} in {}", width, sidebar);
+    assert_eq!((sidebar - width) / 2.0, EMPTY_INSET);
+  }
+
+  #[test]
+  fn the_empty_state_never_wraps_wider_than_a_tiny_sidebar() {
+    assert_eq!(empty_text_width(EMPTY_INSET), 0.0);
+  }
+
+  #[test]
+  fn the_top_bar_shows_how_long_a_running_agent_has_run() {
+    let run = parse(RUNNING).unwrap();
+
+    assert_eq!(top_bar_time(&run, 48, "just now"), "48s");
+    assert_eq!(top_bar_time(&run, 134, "2m ago"), "2m 14s");
+    assert_eq!(top_bar_time(&run, 3780, "1h ago"), "1h 3m");
+  }
+
+  #[test]
+  fn the_top_bar_shows_when_an_ended_run_ended() {
+    let run = parse(ENDED).unwrap();
+
+    assert_eq!(top_bar_time(&run, 180, "3m ago"), "ended 3m ago");
+  }
+
+  #[test]
+  fn a_running_runs_footer_says_its_lines_stream_in() {
+    let running = parse(RUNNING).unwrap();
+
+    assert_eq!(footer(&running), "Running. Lines stream in as the agent prints them.");
+  }
+
+  #[test]
+  fn the_sidebar_takes_its_column_beside_the_whole_left_column() {
+    let wide = AGENT_SIDEBAR_MIN_WINDOW * 2.0;
+
+    let (left, sidebar) = columns(wide);
+
+    assert_eq!(sidebar, sidebar_width(wide));
+    assert_eq!(left + sidebar, wide);
+  }
+
+  #[test]
+  fn a_narrow_window_gives_the_left_column_the_whole_width() {
+    let narrow = AGENT_SIDEBAR_MIN_WINDOW - 1.0;
+
+    assert_eq!(columns(narrow), (narrow, 0.0));
+  }
+
+  #[test]
+  fn a_window_narrower_than_the_minimum_shows_no_sidebar() {
+    let minimum = AGENT_SIDEBAR_MIN_WINDOW;
+
+    assert!(!shown(minimum - 1.0));
+    assert!(shown(minimum));
+    assert_eq!(sidebar_width(minimum - 1.0), 0.0);
+  }
+
+  #[test]
+  fn the_sidebar_takes_its_share_of_a_wide_window() {
+    let wide = AGENT_SIDEBAR_MIN_WINDOW * 2.0;
+
+    assert_eq!(sidebar_width(wide), wide * AGENT_SIDEBAR_WIDTH);
+  }
+
+  #[test]
+  fn a_round_is_numbered_by_its_head_lines_round_field() {
+    let lines = ["run: started 1000 reviewer round 3", "run: ended 2000 rejected"].map(String::from);
+
+    let rounds = rounds(&lines);
+
+    assert_eq!(rounds[0].number, 3);
+  }
+
+  #[test]
+  fn a_follow_up_stays_in_its_round_by_its_round_field() {
+    let lines = [
+      "run: started 1000 reviewer round 2",
+      "run: ended 2000 no verdict",
+      "run: started 3000 reviewer round 2",
+      "run: ended 4000 approved",
+      "run: started 5000 check text round 2",
+    ]
+    .map(String::from);
+
+    let rounds = rounds(&lines);
+
+    assert!(rounds.iter().all(|round| round.number == 2), "{:?}", rounds.iter().map(|round| round.number).collect::<Vec<_>>());
+  }
+
+  #[test]
+  fn an_older_log_that_names_its_reviewers_still_reads() {
+    let lines = ["run: started 1000 reviewer 1 codex round 1 model gpt-5.5", "run: ended 2000 approved", "run: started 1000 reviewer review round 2 model m"].map(String::from);
+
+    let rounds = rounds(&lines);
+
+    assert_eq!(rounds.iter().map(|round| (round.number, result_label(round))).collect::<Vec<_>>(), vec![(1, "Result"), (2, "Result")]);
+  }
+
+  #[test]
+  fn a_narrowing_window_closes_the_issues_before_the_run_log() {
+    let narrow = AGENT_SIDEBAR_MIN_WINDOW + 100.;
+    let wide = AGENT_SIDEBAR_MIN_WINDOW + 400.;
+
+    assert_eq!(
+      (issues_fit(narrow, 380., (true, true)), shown(narrow), issues_fit(wide, 380., (true, true)), issues_fit(narrow, 380., (true, false))),
+      (false, true, true, true)
+    );
+  }
 }
