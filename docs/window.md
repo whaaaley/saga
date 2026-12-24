@@ -568,6 +568,7 @@ Each runs `saga accept --id <id>` or `saga reject --id <id> <reason>` in the sag
 ### What a press does
 
 - Accept runs its command at the click, with no dialog, since the click is the sign-off. That holds wherever it sits: a stopped step's row, the header or the requests strip.
+- Once an Accept has passed its step, the window runs `saga go --saga <name> --carry-on` in the background, so the saga goes on at once, whether or not an agent is there. It keeps no output of that run and shows how it goes as it shows any other.
 - Reject runs its command at one press too, sending the reason `ask the user in the chat what to change`. The window holds buttons only and no text field, so the user tells the agent the rest in the chat.
 - The window runs each command directly, in the saga's project folder. The saga's name, its run id, the request's id and the reason are each passed as one argument, never through a shell.
 - A step the user rejected is the agent's again. It draws as any active step does, with the reason as its open finding.

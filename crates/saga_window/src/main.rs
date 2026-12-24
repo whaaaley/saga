@@ -740,12 +740,16 @@ impl SagaWindow {
     }
     let sagas = self.sagas.clone();
     let project = tab.project.clone();
+    let saga = tab.saga.clone();
     let press_home = self.press_home.clone();
     cx.spawn(async move |this, cx| {
       let run = async move {
         let filed = socket::pressed_request(socket::project_requests(&project), &command);
         let result = parse::run_with_input(&sagas, &project, &command, None);
         socket::record_press(press_home.as_deref(), &project, filed.as_ref(), &command, &result);
+        if let Some(next) = sign_off::carrying_on(&saga, &command, &result) {
+          parse::start(&sagas, &project, &next);
+        }
         result
       };
       let result = cx.background_executor().spawn(run).await;
@@ -2557,16 +2561,14 @@ mod tests {
     assert_eq!((failed, opens_one_dialog(&window, cx)), (true, [false, false]));
   }
 
-  #[gpui::test]
-  fn a_reject_on_a_row_runs_at_once_with_no_dialog(cx: &mut gpui::TestAppContext) {
+  fn pressed_on_a_row(cx: &mut gpui::TestAppContext, folder: &Path, script: &str, accept: bool) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    let folder = fixtures::socket_folder("row-reject");
     let sagas = folder.join("saga");
-    fs::write(&sagas, "#!/bin/sh\nprintf '%s\\n' \"$@\" > said\n").unwrap();
+    fs::write(&sagas, script).unwrap();
     fs::set_permissions(&sagas, fs::Permissions::from_mode(0o755)).unwrap();
     let window = asking(cx, sagas);
     let tab = SagaTab {
-      project: folder.clone(),
+      project: folder.to_path_buf(),
       ..fixtures::tab("/p", "plan")
     };
 
@@ -2576,14 +2578,76 @@ mod tests {
       window.runs.insert(tab.clone(), 7);
       window.tabs.tabs = vec![tab.clone()];
       let sign_off = fixtures::review_sign_off();
-      window.press_seen(Opened { tab, run: 7, sign_off }, false, cx);
+      window.press_seen(Opened { tab, run: 7, sign_off }, accept, cx);
       window.signing.is_some()
     });
     cx.run_until_parked();
-    let said = fs::read_to_string(folder.join("said")).unwrap_or_default();
+    opened
+  }
+
+  fn said(folder: &Path, last: &str) -> String {
+    let read = || fs::read_to_string(folder.join("said")).unwrap_or_default();
+    for _ in 0..200 {
+      if read().ends_with(last) {
+        break;
+      }
+      std::thread::sleep(Duration::from_millis(25));
+    }
+    read()
+  }
+
+  #[gpui::test]
+  fn a_reject_on_a_row_runs_at_once_with_no_dialog(cx: &mut gpui::TestAppContext) {
+    let folder = fixtures::socket_folder("row-reject");
+
+    let opened = pressed_on_a_row(cx, &folder, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> said\n", false);
+    std::thread::sleep(Duration::from_millis(200));
+    let said = said(&folder, "\n");
     let _ = fs::remove_dir_all(&folder);
 
     assert_eq!((opened, said.as_str()), (false, "reject\n--id\n91b7\nask the user in the chat what to change\n"));
+  }
+
+  #[gpui::test]
+  fn an_accept_makes_the_saga_go_on_without_holding_up_the_press(cx: &mut gpui::TestAppContext) {
+    let folder = fixtures::socket_folder("row-accept");
+    let script = "#!/bin/sh
+echo \"$*\" >> said
+[ \"$1\" = go ] || exit 0
+tries=0
+while [ ! -f returned ] && [ $tries -lt 60 ]; do sleep 0.05; tries=$((tries + 1)); done
+if [ -f returned ]; then echo free >> said; else echo held >> said; fi
+";
+
+    pressed_on_a_row(cx, &folder, script, true);
+    fs::write(folder.join("returned"), "").unwrap();
+    let said = said(&folder, "free\n");
+    let _ = fs::remove_dir_all(&folder);
+
+    assert_eq!(said, "accept --id 91b7\ngo --saga plan --carry-on\nfree\n");
+  }
+
+  #[test]
+  fn a_run_starts_with_the_first_saga_found() {
+    let folder = fixtures::socket_folder("first-found");
+
+    parse::start(&[folder.join("missing"), PathBuf::from("sh")], &folder, &fixtures::args(&["-c", "echo ran > said"]));
+    let said = said(&folder, "ran\n");
+    let _ = fs::remove_dir_all(&folder);
+
+    assert_eq!(said, "ran\n");
+  }
+
+  #[gpui::test]
+  fn a_refused_accept_starts_nothing(cx: &mut gpui::TestAppContext) {
+    let folder = fixtures::socket_folder("row-refused");
+
+    pressed_on_a_row(cx, &folder, "#!/bin/sh\necho \"$*\" >> said\nexit 2\n", true);
+    std::thread::sleep(Duration::from_millis(200));
+    let said = said(&folder, "\n");
+    let _ = fs::remove_dir_all(&folder);
+
+    assert_eq!(said, "accept --id 91b7\n");
   }
 
   #[gpui::test]

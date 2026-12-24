@@ -404,6 +404,10 @@ How it runs a gate:
 - While it waits, a run watches `.saga/state/` with inotify and decides again on the next change or after `IN_FLIGHT_LIMIT`, in `crates/saga/src/commands/go.rs`, whichever comes first, so a missed event never stalls it. When the watch cannot be placed it sleeps `RUNNING_POLL`, in the same file, and decides again.
 - A run's stop is written from the state the run decided on, read under the same lock as the decision and never from a read after it. A press landing after the run released the lock changes nothing it prints.
 
+#### After an Accept: `saga go --saga <name> --carry-on`
+
+The window runs it once an Accept has passed a step. It drives that saga as `saga go` does, but answers nothing. It never reruns a gate whose stop the agent has not answered, and never lifts a pause. Nobody reads what it prints, so findings it meets are shown by the next `saga go`, which starts no review of its own. When the stop hook's run got there first, it waits on that run's gate.
+
 #### From a stop hook: `saga go --session <id>`
 
 - `saga go --session <id>`, which the harness's Stop hook runs in the background, drives the same way but answers nothing. It never reruns a gate whose stop the agent has not answered with `saga go`, and never lifts a pause.
@@ -646,7 +650,7 @@ What comes back:
 
 - The window always passes the id it drew, so a press never answers a newer question.
 - Without `--id` they answer the one question waiting in the project. With several they exit 2 with `several sagas wait for the user: name one with --id`, then one line for each, `<id> <name>: sign-off: <title>`.
-- Each takes saga's lock, does what [Stops](#stops) states in one state write, removes the request file and exits 0. It never runs a gate itself, so a press returns at once.
+- Each takes saga's lock, does what [Stops](#stops) states in one state write, removes the request file and exits 0. It never runs a gate itself, so a press returns at once. After an Accept the window [carries on](#after-an-accept-saga-go---saga-name---carry-on).
 - The reason is one line. A missing or blank one exits 2 with `a reject needs its reason`, and one holding a newline or other control character with `a reject reason must be one line with no control characters`.
 - With nothing waiting both exit 2 with `nothing waits for the user`, and with an id whose question has gone, with `request <id> is stale: the window shows the current one`.
 

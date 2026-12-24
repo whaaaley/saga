@@ -96,7 +96,7 @@ mod state {
   pub(crate) mod store;
 }
 
-const USAGE: &str = "usage: saga --version | init | lint <saga> | start [--force] [--session <id>] <saga> | go [--saga <name>] [--session <id>] | stop [--saga <name>] | accept [--id <id>] | reject [--id <id>] <reason> | status [--saga <name>] [--session <id>] | status --list | status [--saga <name>] --steps | status [--saga <name>] --marks | status --saga <name> --screens <n> | status --saga <name> --tokens | status --preview [--marks | --inputs] <saga> | end [--run <id>] --reason <text> <name> | restore [--run <id>] <name> | issues | window [<project>...]";
+const USAGE: &str = "usage: saga --version | init | lint <saga> | start [--force] [--session <id>] <saga> | go [--saga <name>] [--session <id>] | go --saga <name> --carry-on | stop [--saga <name>] | accept [--id <id>] | reject [--id <id>] <reason> | status [--saga <name>] [--session <id>] | status --list | status [--saga <name>] --steps | status [--saga <name>] --marks | status --saga <name> --screens <n> | status --saga <name> --tokens | status --preview [--marks | --inputs] <saga> | end [--run <id>] --reason <text> <name> | restore [--run <id>] <name> | issues | window [<project>...]";
 
 type Outcome = anyhow::Result<i32>;
 
@@ -174,6 +174,7 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["start", "--force", "--session", session, saga] if bare => start::start(saga, true, Some(state::owners::checked(session)?)),
     ["start", "--session", session, saga] if bare => start::start(saga, false, Some(state::owners::checked(session)?)),
     ["go"] => go::go(chosen),
+    ["go", "--carry-on"] => chosen.map_or_else(|| Err(anyhow::Error::msg(USAGE)), |name| go::carry_on(&name)),
     ["go", "--session", session] => match chosen {
       Some(name) => go::take(&name, state::owners::checked(session)?),
       None => go::go_session(session),

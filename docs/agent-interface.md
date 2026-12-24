@@ -310,6 +310,10 @@ next: run saga go
 
 Answers the agent's stop and drives on, through each gate that passes, to the next stop, printing the stop message. Without `--saga` it drives every started saga, and answers a stop only when one is started. It takes a paused saga up again only when `--saga` names it. Exit 2 on a stop for the agent, 0 otherwise.
 
+### `saga go --saga <name> --carry-on`
+
+Run by the window after an Accept, never by an agent. It drives that saga the same way but answers no stop and lifts no pause.
+
 ### `saga go --session <id>`
 
 Run by the harness's Stop hook in the background. It drives the same way but answers no stop and lifts no pause. While a saga waits for the user it waits too, printing `waiting for the user` each time it sleeps, then prints the wake lines (scenario 6) and exits 2, or exits 0 after `WAIT_TIMEOUT`.

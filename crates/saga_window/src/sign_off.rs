@@ -237,6 +237,11 @@ pub(crate) fn press(busy: &Busy, tab: &SagaTab, run: u64, sign_off: &SignOff, an
   Some((pressed, command))
 }
 
+pub(crate) fn carrying_on(saga: &str, command: &[String], result: &Run) -> Option<Vec<String>> {
+  let accepted = matches!(crate::socket::pressed(command), Some((_, "accept"))) && button_failure(result).is_none();
+  accepted.then(|| ["go", "--saga", saga, "--carry-on"].map(String::from).to_vec())
+}
+
 pub(crate) fn finished(busy: &Busy, tab: &SagaTab, polls_started: u64) -> Busy {
   let mut after = busy.clone();
   if let Some(pressing) = after.get_mut(tab) {

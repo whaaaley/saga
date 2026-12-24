@@ -47,7 +47,7 @@ struct Ran {
 pub(crate) fn go(chosen: Option<String>) -> Outcome {
   if let Some(name) = chosen {
     store::check_started(&name)?;
-    return report(&drive(&Real(None), &name, Mode::Named)?);
+    return report(&drive(&Real(None), &name, Mode::Named, true)?);
   }
   let names = store::started()?;
   if names.is_empty() {
@@ -59,9 +59,14 @@ pub(crate) fn go(chosen: Option<String>) -> Outcome {
     if index > 0 {
       println!();
     }
-    code = code.max(report(&drive(&Real(None), name, mode)?)?);
+    code = code.max(report(&drive(&Real(None), name, mode, true)?)?);
   }
   Ok(code)
+}
+
+pub(crate) fn carry_on(name: &str) -> Outcome {
+  store::check_started(name)?;
+  report(&drive(&Real(None), name, Mode::Driving, false)?)
 }
 
 fn report(ran: &Ran) -> Outcome {
@@ -89,7 +94,7 @@ fn claim_unowned(session: &str) -> anyhow::Result<Vec<String>> {
   Ok(mine)
 }
 
-fn drive(gates: &Real, name: &str, mode: Mode) -> anyhow::Result<Ran> {
+fn drive(gates: &Real, name: &str, mode: Mode, watched: bool) -> anyhow::Result<Ran> {
   let mut live = Live::new(gates, name);
   let mut passes = Vec::new();
   let mut stopped = None;
@@ -102,9 +107,11 @@ fn drive(gates: &Real, name: &str, mode: Mode) -> anyhow::Result<Ran> {
     }
   }
   let (stop, refused) = stopped.ok_or_else(|| anyhow::Error::msg("the run ended without a stop"))?;
+  let met = live.reviewed && matches!(stop, Stop::Rejected { by_user: false } | Stop::Stuck(_));
   let (_lock, saga, state) = live.settled().ok_or_else(|| anyhow::Error::msg("the run stopped without deciding"))?;
-  if state.unshown {
-    store::write_state(name, &State { unshown: false, ..state.clone() })?;
+  let unshown = !watched && (state.unshown || met);
+  if state.unshown != unshown {
+    store::write_state(name, &State { unshown, ..state.clone() })?;
   }
   let shown = Shown { name, saga: &saga, state: &state };
   let seen = shown.seen();
@@ -212,7 +219,7 @@ pub(crate) fn take(name: &str, session: &str) -> Outcome {
   owners::set(name, session)?;
   drop(guard);
   let real = Real(Some(String::from(session)));
-  let ran = owners::unclaimed(drive(&real, name, Mode::Named))?;
+  let ran = owners::unclaimed(drive(&real, name, Mode::Named, true))?;
   ran.map_or(Ok(0), |ran| report(&ran))
 }
 
@@ -260,7 +267,7 @@ impl Waiting<'_> {
     let real = Real(Some(String::from(self.session)));
     let mut all = Vec::new();
     for name in names {
-      let Some(ran) = owners::unclaimed(drive(&real, name, Mode::Driving))? else { continue };
+      let Some(ran) = owners::unclaimed(drive(&real, name, Mode::Driving, true))? else { continue };
       let wakes = self.wakes(&ran, reported);
       all.push(ran);
       if wakes {

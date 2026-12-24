@@ -26,12 +26,19 @@ pub(crate) struct Live<'a, G: Gates> {
   gates: &'a G,
   name: &'a str,
   chained: bool,
+  pub(crate) reviewed: bool,
   decided: Option<(G::Guard, Saga, State)>,
 }
 
 impl<'a, G: Gates> Live<'a, G> {
   pub(crate) fn new(gates: &'a G, name: &'a str) -> Self {
-    Live { gates, name, chained: false, decided: None }
+    Live {
+      gates,
+      name,
+      chained: false,
+      reviewed: false,
+      decided: None,
+    }
   }
 
   pub(crate) fn settled(self) -> Option<(G::Guard, Saga, State)> {
@@ -45,6 +52,7 @@ impl<'a, G: Gates> Live<'a, G> {
   fn review(&mut self, (guard, saga, state): (G::Guard, Saga, State)) -> anyhow::Result<Acted> {
     let at = state.at(&saga);
     let rounds = state.rejected() + 1;
+    self.reviewed = true;
     self.gates.note(machine::closing_event(&saga, &state).into_iter().collect());
     let Reviewed { told, passed, skipped } = self.gates.review(guard, self.name, &saga, state)?;
     let skipped = skipped.map_or_else(String::new, |skipped| format!(", {} skipped", skipped));

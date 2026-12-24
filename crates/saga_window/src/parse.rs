@@ -153,6 +153,13 @@ pub(crate) fn run_with_input(sagas: &[PathBuf], project: &Path, args: &[String],
   Run::NotFound
 }
 
+pub(crate) fn start(sagas: &[PathBuf], project: &Path, args: &[String]) {
+  let programs = sagas.iter().filter_map(|saga| system::command(saga, project));
+  let mut quiet = programs.map(|mut program| program.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn());
+  let started = quiet.find_map(Result::ok);
+  started.map(|mut child| std::thread::spawn(move || child.wait()));
+}
+
 pub(crate) fn output(run: Run) -> Result<(i32, String), View> {
   match run {
     Run::NotFound => Err(View::NotFound),

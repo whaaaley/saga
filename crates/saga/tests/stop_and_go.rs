@@ -636,6 +636,63 @@ mod the_users_stop {
   }
 
   #[test]
+  fn carrying_on_after_an_accept_runs_the_next_gates_and_reruns_none_the_agent_has_not_answered() {
+    let project = shipping(&[("Show it", USER), ("Next", PASS), ("Fix it", r#"{ gate = "command_succeed", run = "echo run >> runs; test -f ok" }"#)]);
+    project.saga(&["go"]);
+    project.saga(&["accept"]);
+
+    let first = project.saga(&["go", "--saga", "ship", "--carry-on"]);
+    let again = project.saga(&["go", "--saga", "ship", "--carry-on"]);
+
+    has(&first.text, "passed step 2\nShip: stopped at step 3 of 3, for the agent\nsince your last answer:\n  passed 2. Next\nstop: check failed: ");
+    has(&again.text, "Ship: stopped at step 3 of 3, for the agent\nstop: check failed: ");
+    assert_eq!((first.code, again.code, project.lines("runs")), (2, 2, 1));
+  }
+
+  #[test]
+  fn findings_met_while_carrying_on_are_shown_before_the_agent_answers_them() {
+    let project = shipping(&[("Show it", USER), ("Review it", REVIEW)]);
+    project.rejects(&["the first finding"]);
+    project.saga(&["go"]);
+    project.saga(&["accept"]);
+    project.saga(&["go", "--saga", "ship", "--carry-on"]);
+
+    let shown = project.saga(&["go", "--saga", "ship"]);
+    let shown_at = project.lines("reviews.txt");
+    project.saga(&["go", "--saga", "ship"]);
+
+    has(&shown.text, "the first finding");
+    assert_eq!((shown_at, project.lines("reviews.txt")), (1, 2));
+  }
+
+  #[test]
+  fn a_check_that_failed_after_an_approval_while_carrying_on_runs_again_at_the_agents_first_go() {
+    let project = shipping(&[("Show it", USER), ("Review it", REVIEW), ("Fix it", NEEDS_OK)]);
+    project.saga(&["go"]);
+    project.saga(&["accept"]);
+    let carried = project.saga(&["go", "--saga", "ship", "--carry-on"]);
+    project.write("ok", "");
+
+    let go = project.saga(&["go", "--saga", "ship"]);
+
+    has(&carried.text, "stopped at step 3 of 3, for the agent");
+    has(&go.text, "Ship: complete");
+  }
+
+  #[test]
+  fn carrying_on_leaves_a_paused_saga_paused_and_needs_a_saga_s_name() {
+    let project = shipping(&[("Ship it", r#"{ gate = "command_succeed", run = "touch ran" }"#)]);
+    project.saga(&["stop", "--saga", "ship"]);
+
+    let paused = project.saga(&["go", "--saga", "ship", "--carry-on"]);
+    let unnamed = project.saga(&["go", "--carry-on"]);
+
+    assert_eq!((paused.code, unnamed.code), (0, 2), "{}", paused.text);
+    assert_eq!((project.state("ship").as_str(), project.root.join("ran").exists()), ("paused", false));
+    has(&unnamed.text, "usage: saga ");
+  }
+
+  #[test]
   fn rejecting_a_sign_off_hands_the_reason_to_the_agent_and_going_asks_again() {
     let project = shipping(&[("Show it", USER)]);
     project.saga(&["go"]);
