@@ -87,7 +87,7 @@ scripts/compare.py bench ~/compared  # measure time and memory, and draw the cha
 | `cargo test --workspace` | runs the tests without a cache |
 | `scripts/tests.py --fresh` | runs every test program again |
 
-`scripts/check test` ends with `scripts/dev/starter`, which copies `library/` as a user does, has `saga lint` read each chapter and runs its two scripts.
+`scripts/check test` ends with `scripts/dev/starter`, which copies `library/` as a user does, has `saga lint` read each chapter, and runs its check script and its via targets against stand-in agents. It installs via with `go install`, so it needs Go, and the network the first time.
 
 ### Tests that are skipped
 

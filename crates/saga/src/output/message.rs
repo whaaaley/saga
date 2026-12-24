@@ -71,8 +71,8 @@ pub(crate) enum Message {
   BuildBrief(BuildBrief),
   ReviewBrief(ReviewBrief),
   OpinionBrief(OpinionBrief),
-  Unquoted { id: String, missing: Vec<String> },
-  FollowUp { id: String },
+  Unquoted { missing: Vec<String> },
+  FollowUp,
   Hint(Guide),
   Woke(Press),
   Rejected { step: Option<usize>, kind: String, reason: String },
@@ -119,18 +119,14 @@ pub(crate) fn render(message: &Message) -> Vec<String> {
     Message::BuildBrief(brief) => build_brief(brief),
     Message::ReviewBrief(brief) => review_brief(brief),
     Message::OpinionBrief(brief) => opinion_brief(brief),
-    Message::Unquoted { id, missing } => unquoted(id, missing),
+    Message::Unquoted { missing } => unquoted(missing),
     Message::Hint(guide) => guided(guide),
     Message::Woke(press) => vec![said(press)],
     Message::Rejected { step: Some(number), reason, .. } => vec![format!("the user rejected step {}: {}", number, reason)],
     Message::Rejected { step: None, kind, reason } => vec![format!("the user rejected the {} question: {}", kind, reason)],
     Message::Sleeping => vec![String::from("waiting for the user")],
     Message::Said(line) => vec![acknowledged(line)],
-    Message::FollowUp { id } => vec![
-      String::from("Your reply did not end with a JSON line saga could read, so resend your review."),
-      verdict_instruction(id),
-      format!("unlock id: {}", id),
-    ],
+    Message::FollowUp => vec![String::from("Your reply did not end with a JSON line saga could read, so resend your review. The brief again:")],
   }
 }
 
@@ -219,11 +215,11 @@ const HOLDS: &str = "Each finding holds five parts: rule, what the lines break, 
 
 const LEVELS: &str = "The level says how sure you are, not how much it matters: certain when the quoted lines alone show it, likely when it follows from them and something else you read or worked out, doubtful when you could not confirm it. A finding about something missing quotes the lines where it belongs and is likely at most.";
 
-fn unquoted(id: &str, missing: &[String]) -> Vec<String> {
+fn unquoted(missing: &[String]) -> Vec<String> {
   let opening = "Your reply did not quote lines saga could find, so resend your whole review with these copied exactly as they stand in the file, or without a finding that was wrong.";
   let mut lines = vec![String::from(opening)];
   lines.extend(missing.iter().map(|finding| format!("not found: {}", finding)));
-  lines.extend([verdict_instruction(id), format!("unlock id: {}", id)]);
+  lines.push(String::from("The brief again:"));
   lines
 }
 
@@ -505,11 +501,10 @@ mod tests {
   }
 
   #[test]
-  fn a_follow_up_asks_for_the_review_again_with_its_id() {
-    let rendered = render(&Message::FollowUp { id: String::from("abc") });
+  fn a_follow_up_asks_for_the_review_again_and_leads_into_the_brief() {
+    let rendered = render(&Message::FollowUp);
 
-    assert_eq!(rendered[0], "Your reply did not end with a JSON line saga could read, so resend your review.");
-    assert_eq!(rendered[2], "unlock id: abc");
+    assert_eq!(rendered, lines(&["Your reply did not end with a JSON line saga could read, so resend your review. The brief again:"]));
   }
 
   #[test]

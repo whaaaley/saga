@@ -195,16 +195,20 @@ In Claude Code, add these two rules to `permissions.deny` in the project's `.cla
 ### Add a reviewer
 
 A review step hands the work to a reviewer you choose, never to the agent that wrote it.
-The starter set, this repository's `library/` folder, has a script that starts Claude Code or Codex as a read-only reviewer, and [docs/setup.md](docs/setup.md#the-starter-sets-reviewer) says how each is kept read-only.
-saga does nothing to keep a reviewer read-only, so if you write your own script, that script must do it.
+The starter set, this repository's `library/` folder, has targets for [via](https://github.com/whaaaley/via) that start Claude Code or Codex as a read-only reviewer, and [docs/setup.md](docs/setup.md#the-starter-sets-reviewer) says how each is kept read-only.
+saga does nothing to keep a reviewer read-only, so a reviewer command of your own must do it.
 
-From a clone of this repository, copy the set. This never overwrites a file you already have:
+Install via and `jq` first. Then, from a clone of this repository, copy the set. This never overwrites a file you already have:
 
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/saga"
 mkdir -p "$config"
 cp -rn library/. "$config/"
+mkdir -p ~/.config/via
+cp -n library/via.toml ~/.config/via/
 ```
+
+If you already have a `~/.config/via/via.toml`, add the targets of `library/via.toml` to it by hand.
 
 That folder is `~/.config/saga/` unless `XDG_CONFIG_HOME` names another place.
 Name the reviewer in that folder's `config.toml`. One entry there serves every project:

@@ -1459,7 +1459,7 @@ mod evidence {
 
     has(&run, "finding: 1. quoted.txt:1: three (rule: it works)\n\nhint: ");
     let sent = read(&project, "sent-back.txt");
-    has(&sent, "\nnot found: quoted.txt:1: one (rule: it works)\nEnd your reply with one JSON line");
+    has(&sent, "\nnot found: quoted.txt:1: one (rule: it works)\nThe brief again:\n\nReview step 1");
     assert!(!sent.contains("two"), "{}", sent);
     has(&log(&project), " sent back\n");
   }

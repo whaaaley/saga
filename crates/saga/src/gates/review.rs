@@ -140,7 +140,8 @@ pub(crate) fn reviewer_named(command: &str) -> (String, Option<String>) {
   let owned = shell_words(command);
   let words: Vec<&str> = owned.iter().map(String::as_str).collect();
   let after = |flag: &str| words.iter().position(|word| *word == flag).and_then(|at| words.get(at + 1)).map(|word| String::from(*word));
-  let script = words.iter().find(|word| !matches!(**word, "sh" | "bash" | "python3" | "python" | "env")).copied().unwrap_or(command);
+  let leading = words.iter().take_while(|word| !word.starts_with('-') && !word.contains('$'));
+  let script = leading.last().copied().unwrap_or(command);
   let file = Path::new(script).file_name().map_or_else(|| String::from(script), |name| name.to_string_lossy().into_owned());
   (after("--agent").unwrap_or(file), after("--model"))
 }
@@ -208,12 +209,12 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
       let (outcome, follow_up) = match (read, &first) {
         (Some((vote, missing)), None) if !missing.is_empty() => {
           first = Some(vote);
-          ("sent back", Message::Unquoted { id: job.id.clone(), missing })
+          ("sent back", Message::Unquoted { missing })
         }
         (Some((vote, _)), _) => break vote,
         (None, _) if !late && !asked_for_an_answer => {
           asked_for_an_answer = true;
-          (NO_VERDICT, Message::FollowUp { id: job.id.clone() })
+          (NO_VERDICT, Message::FollowUp)
         }
         (None, _) => break findings::given_up(first.take(), late),
       };
@@ -222,7 +223,7 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
       log = run_log(job.name, job.listed.then_some(job.place), job.who, job.number, job.goal, &job.id, job.counted.clone());
       (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &log, &output_path(job.name, job.place)?)?;
       renew_runner(job, &mut child)?;
-      release(&mut child, &message::text(&follow_up));
+      release(&mut child, &format!("{}\n\n{}", message::text(&follow_up).trim_end(), job.brief));
       exited_at = None;
       output_ended = false;
       continue;
@@ -816,6 +817,9 @@ mod tests {
   fn a_quoted_script_path_names_its_reviewer_by_the_bare_file_name() {
     assert_eq!(reviewer_named("sh '/state/scripts/review.sh' --model m"), (String::from("review.sh"), Some(String::from("m"))));
     assert_eq!(reviewer_named("sh '/my state/it'\\''s/review.sh'").0, String::from("review.sh"));
+    assert_eq!(reviewer_named("via review-claude --model m"), (String::from("review-claude"), Some(String::from("m"))));
+    assert_eq!(reviewer_named("reader -p").0, String::from("reader"));
+    assert_eq!(reviewer_named("tool run \"$(cat)\"").0, String::from("run"));
     assert_eq!(reviewer_named("sh \"/a b/c\\\"d.sh\" --model x\\ y"), (String::from("c\"d.sh"), Some(String::from("x y"))));
   }
 

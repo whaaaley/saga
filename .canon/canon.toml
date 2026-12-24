@@ -22,6 +22,16 @@ regex = '\.claude/'
 hits = ["write ~/.claude/settings.json\n"]
 misses = ["read ~/.config/saga/config.toml\n"]
 
+[patterns.agnostic-of-any-harness-3]
+regex = '"(claude|codex|gemini|agy|opencode)"'
+hits = ["if name == \"claude\" {\n"]
+misses = ["such as via review-claude): \"\n"]
+
+[patterns.agents-answer-in-one-form]
+regex = '\bif type\b|\bthen\b.*\belse\b'
+hits = ["output = [\"jq\", \"-r\", \"if type == \\\"array\\\" then last else . end\"]\n"]
+misses = ["output = [\"jq\", \"-r\", \".result // empty\"]\n"]
+
 [patterns.inline-instructions-only]
 regex = '"(skills?|prompt_file|instructions_file)"'
 hits = ["step.get(\"skills\")\n", "table.get(\"prompt_file\")\n"]
@@ -303,10 +313,24 @@ paths = ["crates/*/src/**", "!crates/*/src/**/tests.rs", "!crates/*/src/fixtures
 claims = [
   { op = "not matches", pattern = "agnostic-of-any-harness" },
   { op = "not matches", pattern = "agnostic-of-any-harness-2" },
+  { op = "not matches", pattern = "agnostic-of-any-harness-3" },
 ]
 why = """
 saga holds no code for any one agent harness: it keeps its own state and reports through its exit codes, so any harness that can wait on a command drives it, and hooks for one harness are its user's configuration, never saga's.
-Decided by Dustin on 2026-12-02.
+It also reads every agent's answer the same way: saga tells each agent what to output, an answer in any other form is invalid and is asked for again, and nothing treats one agent's answers differently from another's.
+Decided by Dustin on 2026-12-02, and on 2026-12-24: "We tell the agent what to output, and then if it doesn't, it's invalid, and we tell it to do the right thing. And that should go for all agents."
+"""
+
+[[rule]]
+title = "The starter agents answer in one form"
+paths = ["library/via.toml"]
+claims = [
+  { op = "not matches", pattern = "agents-answer-in-one-form" },
+]
+why = """
+Each starter target tells its agent which form to print, and holds no condition that accepts a second one.
+It rejects a jq filter that took a Claude reply either as an object or as a list, which let the display setting of whoever ran it decide the form.
+Decided by Dustin on 2026-12-24.
 """
 
 [[rule]]
@@ -1161,15 +1185,15 @@ Decided by Dustin on 2026-12-02.
 """
 
 [[rule]]
-title = "One reviewer session per saga run"
-paths = ["docs/agent-interface.md"]
+title = "One reviewer session per project"
+paths = ["library/via.toml"]
 claims = [
-  { op = "contains", value = "SAGA_REVIEW_DIR" },
+  { op = "contains", value = "keep.args = [\"--resume\", \"{}\"]" },
 ]
 why = """
-Each saga run keeps one reviewer session in SAGA_REVIEW_DIR, which saga clears when the saga starts over, so the reviewer carries context across every step and sagas keep separate threads.
-It rejects a fresh session per review or per step, each relearning the project.
-Decided by Dustin on 2026-12-03.
+Each project keeps one reviewer session, reused across every round, step and saga, so the reviewer carries what it learned; the starter set's via targets keep it.
+It rejects a fresh session per review, step or saga, each relearning the project. A reviewer that keeps no session of its own still has SAGA_REVIEW_DIR.
+Decided by Dustin on 2026-12-03 for each saga run, and widened to the project on 2026-12-23.
 """
 
 [[rule]]
@@ -1190,7 +1214,7 @@ claims = [
   { op = "contains", value = "A token line is one launch's cost" },
 ]
 why = """
-A run's token line counts only what that launch spent, so scripts/review turns codex's running session sums into each launch's cost, keeping the last sums beside the session id, and prints none when it cannot tell, rather than charging a round for earlier launches.
+A run's token line counts only what that launch spent, so a reviewer whose agent reports only a running sum for the session prints none, rather than charging a round for earlier launches.
 Decided by Dustin on 2026-12-17.
 """
 

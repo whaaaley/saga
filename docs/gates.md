@@ -90,6 +90,7 @@ hooks.review = "via review-claude"
 
 - A run starts the command with `SAGA_REVIEW_DIR` set to `review/<saga>/` in saga's own state folder for the project, `$XDG_STATE_HOME/saga/<project>/`.
 - saga creates that folder, and clears it whenever the saga starts over.
+- The starter set's reviewers do not use it. via keeps their conversation for the project, in a folder of its own.
 - `SAGA_REVIEW_DIR` sits outside the project rather than in the tree the agent under review edits, so the agent never writes the reviewer's session.
 
 When no reviewer can be named, a run reaching the step stops before issuing any id:
@@ -112,7 +113,7 @@ When no reviewer can be named, a run reaching the step stops before issuing any 
 hooks.review = ["via review-claude", "via review-codex"]
 ```
 
-- A run starts them all at once on the same brief, each with its own one-time unlock id and its own `SAGA_REVIEW_DIR`, `review/<saga>/<k>/`, so no reviewer resumes another's thread. With a single string it stays `review/<saga>/`.
+- A run starts them all at once on the same brief, each with its own one-time unlock id and its own `SAGA_REVIEW_DIR`, `review/<saga>/<k>/`, so a reviewer that keeps its session there never resumes another's thread. Two that run the same via target would share one, so give each a target of its own. With a single string it stays `review/<saga>/`.
 - Each reviewer's answer records its own verdict and changes nothing else. Once the last has answered or given none, saga applies one outcome in one state write.
 - A reviewer that gives no answer counts as `escalate` with `the reviewer gave no answer`, so one silent reviewer never lets a step pass.
 
@@ -124,7 +125,7 @@ The outcome is the first of these that applies:
 | any finding of a rejecting reviewer stands, as [Which findings stand](#which-findings-stand) states | is rejected with those, each opened by `[<reviewer>] `, numbered from 1 across the list in list order |
 | nothing stands against it | passes |
 
-- `<reviewer>` is the name its round is headed with: the script's file name or its `--agent`, then its `--model` in parentheses, as `review (gpt-6.2-sol)`.
+- `<reviewer>` is the name its round is headed with: the word after `--agent` in its command, else the last word before the command's first flag, a path cut to its file name. Its `--model` follows in parentheses, as `review-codex (gpt-6.2-sol)`.
 - A reviewer whose last line is no answer gets its follow-up as soon as it exits, while the others still run, so a slow reviewer never delays another's follow-up.
 - `REVIEW_TIMEOUT` bounds the whole review, from the first reviewer's start to the last one's answer. When it passes it stops every reviewer still running, each rejecting with `review timed out` as a single reviewer does.
 - A review cancelled while a list runs stops every reviewer's process group. A run whose process dies leaves its reviewers running, and the next command that takes the lock takes the review over, as [Reviews](commands.md#reviews) states.
@@ -143,7 +144,7 @@ A configured command can pass the folder it is given as an argument:
 
 ```toml
 [saga]
-hooks.review = "sh scripts/review --dir {review_dir}"
+hooks.review = "via review-claude --dir {review_dir}"
 ```
 
 - Each placeholder is the lowercased name of a `SAGA_*` variable the command's run is given, in braces. `hooks.review` takes `{review_dir}`, `hooks.build` takes `{build_dir}`, each command of `saga.agents`, single or in a list, takes either, and `hooks.issues` takes none.
@@ -207,7 +208,7 @@ The reviewer prints its reply on standard output and ends it with one JSON line,
 
 Anything else is no answer: text, a JSON line that does not parse, one naming another id, a verdict or level saga does not know, a missing key or an extra one, or a finding with a blank part. saga then asks once more:
 
-- It runs the same `hooks.review` command again, so a reviewer that resumes its own thread answers in the same session. The follow-up on standard input shows the JSON line it expects with the same id and asks for the review again. saga reads that reply's last line the same way.
+- It runs the same `hooks.review` command again, and standard input says the reply could not be read, then holds the whole brief again with the same id. So a reviewer that remembers nothing can answer as well as one that resumes its session. saga reads that reply's last line the same way.
 - Only when the follow-up also gives no answer, or `REVIEW_TIMEOUT`, in `crates/saga/src/gates/check.rs`, passes first, does saga present `escalate` with `the reviewer gave no answer`.
 
 ### Reviewers that work
@@ -267,7 +268,7 @@ Only findings that stand reach the agent. saga decides on each in this order:
 ### The second opinion
 
 - It is one more run of the same `hooks.review` command, the first of a list, started once every reviewer has answered, on every `likely` finding left of all of them. No run starts when there is none, or when any reviewer escalated.
-- Its `SAGA_REVIEW_DIR` is `review/<saga>/second/` in saga's state folder for the project, emptied before each run, so it shares no conversation with the reviewer.
+- Its `SAGA_REVIEW_DIR` is `review/<saga>/second/` in saga's state folder for the project, emptied before each run. A reviewer that keeps its session there answers in a new one; one that keeps a session for the project, as the starter set's do, answers in that session.
 - Its brief names the step, then lists each finding's rule, place, lines and problem, numbered from 1, as a claim to test in the files. It names neither the level nor that a reviewer made the claim.
 - It ends its reply with one JSON line, read as a reviewer's is:
 
@@ -323,11 +324,10 @@ saga feeds the brief on standard input to both `hooks.review` and `hooks.build`.
 | Claude Code | `claude -p --resume <session id>` | start the session once with `claude -p --session-id <uuid>`, choosing the uuid yourself, or copy the id `/status` shows in an interactive session |
 | Codex, as a builder | `codex exec resume <session id> -c 'sandbox_mode="workspace-write"' -` | `codex exec` prints it in its header when the session starts; `codex exec resume --last -` resumes the newest instead |
 | Codex, as a reviewer | the same with `sandbox_mode="read-only"` | the same |
-| Antigravity CLI | `agy -p "$(cat)" --conversation <id> --settings .saga/agy-settings.json` | `agy conversations list` shows each saved conversation's id |
 
-- In the Codex commands, `-` reads the brief from standard input. Antigravity is handed the brief as its prompt.
-- Antigravity's `--settings` file is a JSON object of `settings.json` keys for that session only, never saved. It must allow every command a headless build runs, such as `scripts/check`, since no one is there to approve a prompt.
-- saga ships no builder script. A person writes one to fit their agent, as `scripts/build` named as `sh scripts/build --conversation <id>` in the global config's `scripts/` folder, which hands the brief to `agy -p` with every argument it is given, so the builder resumes that conversation.
+In the Codex commands, `-` reads the brief from standard input.
+
+saga ships no builder. [Recommended setup](setup.md#the-builder) shows the via target we use, which keeps one session for each project by itself.
 
 ## The agent log
 
@@ -370,7 +370,7 @@ When it is emptied:
 
 The `run: started` line names more for some runs:
 
-- A reviewer is written `reviewer <name>`, and each of a list `reviewer <k> <name>`. Its name is the word after `--agent` in its command, else the file name of the script it runs, as `review` for `sh scripts/review`.
+- A reviewer is written `reviewer <name>`, and each of a list `reviewer <k> <name>`. Its name is the word after `--agent` in its command, else the last word before the command's first flag, a path cut to its file name, as `review-claude` for `via review-claude`.
 - ` model <m>` is added when the command holds `--model <m>`.
 - The round comes from the state. A follow-up writes the round of the review it follows up, and a check or builder of a step with no review `round 1`.
 

@@ -13,7 +13,7 @@ For Claude Code, [two hooks](#claude-code-hooks) do it. For any other harness th
 
 To have an agent see a saga through:
 
-1. Copy [the starter set](sagas.md#the-starter-set) into `~/.config/saga/`.
+1. Copy [the starter set](sagas.md#the-starter-set) into `~/.config/saga/`. For its reviewer, install [via](https://github.com/whaaaley/via) and `jq`, and put the targets of `library/via.toml` in `~/.config/via/via.toml`.
 2. Copy `~/.config/saga/scripts/check` into the project as `scripts/check`, and fill it in for the project.
 3. Set `hooks.review = "via review-claude"` in the global config, so every project runs the same reviewer.
 4. Connect the harness, as the sections below state.

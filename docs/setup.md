@@ -79,13 +79,12 @@ exec bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
     -- "$@"
 ```
 
-The reviewer may write no project folder, only its session folder and its agent's state:
+The reviewer may write no project folder, only its agent's state, `~/.codex` in place of `~/.claude` for Codex:
 
 ```sh
 #!/bin/sh
 exec bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
-    --bind "$SAGA_REVIEW_DIR" "$SAGA_REVIEW_DIR" \
-    --bind "$HOME/.codex" "$HOME/.codex" \
+    --bind "$HOME/.claude" "$HOME/.claude" \
     -- "$@"
 ```
 

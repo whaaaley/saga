@@ -118,7 +118,7 @@ saga never reads `library/` itself and `saga init` copies none of it, so a copy 
 - `commit` opens once nothing in the tree is left uncommitted, new files included. It stays shut while unfinished files of other work sit in the same tree, so work one saga in a tree at a time, or give each its own git worktree.
 - `reader` goes after any chapter that writes a page people read. Its reader is an agent named `reader`, which must start each reading in a conversation of its own. Add it to the config before you include the chapter: under `[saga.agents]`, `reader = "via reader"`.
 
-Its other two files:
+Its other two files, and how to use them:
 
 - `library/via.toml` holds the reviewers [Gates](gates.md#reviewers-that-work) describes and the reader.
 - `library/scripts/check` is a template a project copies to its own `scripts/check`. It holds `lint`, `test` and `cov`, each one line reading `unfilled` until the project puts its own command there. A project without a linter or a coverage tool puts `true` in `lint` or `cov`.
