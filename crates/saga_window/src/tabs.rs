@@ -260,6 +260,17 @@ pub(crate) fn read_each<T: Send>(projects: &[PathBuf], read: impl Fn(&Path) -> T
   });
 }
 
+pub(crate) fn read_apart<T: Send + 'static>(projects: Vec<PathBuf>, read: impl Fn(&Path) -> T + Send + 'static) -> std::sync::mpsc::Receiver<(PathBuf, T)> {
+  let (sent, received) = std::sync::mpsc::channel();
+  std::thread::spawn(move || {
+    for project in projects {
+      let result = read(&project);
+      let _ = sent.send((project, result));
+    }
+  });
+  received
+}
+
 pub(crate) fn reported_reads<T, R>(listed: Vec<T>, mut read: impl FnMut(T) -> R, report: &mut dyn FnMut(ReadLanded)) -> Vec<R> {
   report(ReadLanded::List(listed.len()));
   listed
@@ -604,6 +615,19 @@ pub(crate) fn forget_agent_reads(read: &mut Result<Vec<(Listed, View, SignOffs)>
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_slow_read_apart_holds_up_nothing_that_comes_after_it() {
+    let (release, held) = std::sync::mpsc::channel();
+    let read = move |_: &Path| held.recv_timeout(std::time::Duration::from_secs(2)).is_ok();
+
+    let landing = read_apart(vec![PathBuf::from("/a"), PathBuf::from("/b")], read);
+    release.send(()).unwrap();
+    release.send(()).unwrap();
+
+    let landed: Vec<(PathBuf, bool)> = landing.iter().collect();
+    assert_eq!(landed, [(PathBuf::from("/a"), true), (PathBuf::from("/b"), true)]);
+  }
 
   #[test]
   fn a_readable_preview_s_tab_draws_no_icon_and_a_refused_one_its_warning() {

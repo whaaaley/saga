@@ -1876,6 +1876,23 @@ fn strip_target(row: &StripRow) -> DialogTarget {
   }
 }
 
+async fn land_issues(window: gpui::WeakEntity<SagaWindow>, landing: std::sync::mpsc::Receiver<(PathBuf, parse::Run)>, cx: &mut gpui::AsyncApp) {
+  let landing = std::sync::Arc::new(std::sync::Mutex::new(landing));
+  loop {
+    let receiver = landing.clone();
+    let next = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| found.recv().ok()) }).await;
+    let Some((project, run)) = next else { break };
+    let landed = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
+      let backlog = issues::backlog_after(window.backlogs.get(&project), run);
+      window.backlogs.insert(project, backlog);
+      cx.notify();
+    };
+    if window.update(cx, landed).is_err() {
+      break;
+    }
+  }
+}
+
 async fn next_batch(batches: &watch::Batches, cx: &mut gpui::AsyncApp) -> Option<watch::Batch> {
   let receiver = batches.clone();
   let batch = cx.background_executor().spawn(async move { receiver.lock().ok().and_then(|found| watch::next_batches(&found)) }).await;
@@ -2240,6 +2257,10 @@ fn main() {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
             let backlog_reads = tabs::issue_reads(&reading, &mut issues_read, now);
             let sagas = polled_sagas.clone();
+            let issue_sagas = sagas.clone();
+            let issues_landing = tabs::read_apart(backlog_reads, move |project| parse::run(&issue_sagas, project, &[String::from("issues")]));
+            let issues_window = this.clone();
+            cx.spawn(async move |cx| land_issues(issues_window, issues_landing, cx).await).detach();
             if first {
               let total = reading.len();
               let _ = this.update(cx, |window, cx| {
@@ -2315,13 +2336,11 @@ fn main() {
                   .collect()
               })
               .await;
-            let (read_issues, read_features) = cx
+            let read_features: Vec<(PathBuf, parse::Run)> = cx
               .background_executor()
               .spawn(async move {
-                let read_issues: Vec<(PathBuf, parse::Run)> = backlog_reads.iter().map(|project| (project.clone(), parse::run(&sagas, project, &[String::from("issues")]))).collect();
                 let features = [String::from("status"), String::from("--features")];
-                let read_features: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &features))).collect();
-                (read_issues, read_features)
+                reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &features))).collect()
               })
               .await;
             let preview_watches: Vec<(PathBuf, Vec<PathBuf>, Vec<PathBuf>)> = read_previews.iter().map(|(tab, read)| (tab.project.clone(), read.files.clone(), read.folders.clone())).collect();
@@ -2344,10 +2363,6 @@ fn main() {
                 if window.previews.iter().any(|(open, _)| *open == tab) {
                   window.preview_reads.insert(tab, read);
                 }
-              }
-              for (project, run) in read_issues {
-                let backlog = issues::backlog_after(window.backlogs.get(&project), run);
-                window.backlogs.insert(project, backlog);
               }
               window.backlogs.retain(|project, _| open.contains(project));
               for (project, run) in read_features {
