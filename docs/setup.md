@@ -43,12 +43,12 @@ saga ships no builder. Ours is a target beside the reviewer's:
 [target.build]
 argv = [
   "claude", "-p", "--output-format", "json", "--strict-mcp-config",
-  "--settings", "{\"disableAllHooks\":true}",
+  "--settings", "{\"disableAllHooks\":true,\"verbose\":false}",
   "--tools", "Read,Grep,Glob,Edit,Write,Bash", "--permission-mode", "auto",
 ]
-keep.find = ["jq", "-r", "if type == \"array\" then last else . end | .session_id // empty"]
+keep.find = ["jq", "-r", ".session_id // empty"]
 keep.args = ["--resume", "{}"]
-output = ["jq", "-r", "if type == \"array\" then last else . end | .result // empty"]
+output = ["jq", "-r", ".result // empty"]
 flags.model = ["--model", "{}"]
 flags.effort = ["--effort", "{}"]
 ```

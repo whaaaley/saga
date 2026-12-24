@@ -77,7 +77,7 @@ cat > "$work/bin/claude" << EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$work/args"
 cat > "$work/brief"
-case "\$*" in *"--output-format json"*) echo '[{"type":"system"},{"session_id":"$id","result":"reply"}]' ;; *) echo reply ;; esac
+case "\$*" in *"--output-format json"*) echo '{"session_id":"$id","result":"reply"}' ;; *) echo reply ;; esac
 exit "\${agent_exit:-0}"
 EOF
 cat > "$work/bin/codex" << EOF

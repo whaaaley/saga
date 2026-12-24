@@ -2,10 +2,10 @@ version = 1
 
 # Two read-only reviewers. via keeps each one's conversation for the project, so it remembers its earlier reviews.
 [target.review-claude]
-argv = ["claude", "-p", "--output-format", "json", "--restricted", "--strict-mcp-config", "--tools", "Read,Grep,Glob,Bash"]
-keep.find = ["jq", "-r", "if type == \"array\" then last else . end | .session_id // empty"]
+argv = ["claude", "-p", "--output-format", "json", "--settings", "{\"verbose\":false}", "--restricted", "--strict-mcp-config", "--tools", "Read,Grep,Glob,Bash"]
+keep.find = ["jq", "-r", ".session_id // empty"]
 keep.args = ["--resume", "{}"]
-output = ["jq", "-r", "if type == \"array\" then last else . end | .result // empty"]
+output = ["jq", "-r", ".result // empty"]
 flags.model = ["--model", "{}"]
 flags.effort = ["--effort", "{}"]
 
