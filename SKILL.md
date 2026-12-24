@@ -27,8 +27,8 @@ Only a reviewer's verdict catches what a check cannot run, so work with no revie
 Gate a step on a command that proves its goal, adding `output` where what it prints is the proof, as `check = { gate = "command_succeed", run = "grep -c TODO src/main.rs; test $? -le 1", output = "0" }`
 A command saga runs itself passes only on real work, where a goal checked by the agent's word passes on a claim
 
-Write a reusable saga as `sagas/<name>.toml` holding `name` and one `[[step]]` table per step, each a `goal` and `check` or only `saga = "<name>"` to include a chapter from `chapters/`, write a reusable chapter the same way as `chapters/<name>.toml`, and start a one-off saga by its path
-`start` resolves a bare name to `sagas/<name>.toml` and an include to `chapters/<name>.toml`, looking in `~/.config/saga/` after the project, anything else as a path, so a one-off never joins the library
+Write a reusable saga as `sagas/<name>.toml` holding `name` and one `[[step]]` table per step, each a `goal` and `check` or only `saga = "<name>"` to include a chapter, or a whole ready-made saga, write a reusable chapter the same way as `chapters/<name>.toml`, and start a one-off saga by its path
+`start` resolves a bare name to `sagas/<name>.toml` and an include to `chapters/<name>.toml`, or to `sagas/<name>.toml` when no chapter has the name, looking in `~/.config/saga/` after the project, anything else as a path, so a one-off never joins the library
 
 Read the active step with `saga status`, work toward its goal, then run `saga go`
 A run checks the step and goes on through every gate that passes, until one stops it, and the `next:` line says what to do after

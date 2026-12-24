@@ -73,16 +73,17 @@ pub(crate) fn chapter_place(name: &str) -> Result<String, Unfound> {
   }
 }
 
+fn include_folders() -> Vec<String> {
+  let global = crate::config::global_dir();
+  let folders = ["chapters", "sagas"].into_iter().flat_map(|folder| {
+    let shared = global.as_ref().map(|found| found.join(folder).display().to_string());
+    [String::from(folder), format!(".saga/{}", folder)].into_iter().chain(shared)
+  });
+  folders.collect()
+}
+
 pub(crate) fn resolve_chapter(name: &str) -> anyhow::Result<String> {
-  chapter_place(name).map_err(|unfound| {
-    let global = crate::config::global_dir();
-    let searched = ["chapters", "sagas"].iter().flat_map(|folder| {
-      let shared = global.as_ref().map(|found| found.join(folder).display().to_string());
-      [String::from(*folder), format!(".saga/{}", folder)].into_iter().chain(shared)
-    });
-    let looked: Vec<String> = searched.collect();
-    unfound.refusal(name, format!("no chapter or saga {}: looked in {}", name, looked.join(", ")))
-  })
+  chapter_place(name).map_err(|unfound| unfound.refusal(name, format!("no chapter or saga {}: looked in {}", name, include_folders().join(", "))))
 }
 
 pub(crate) fn stem(path: &str) -> String {
@@ -336,7 +337,10 @@ pub(crate) fn spliced_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::
 
 fn read_chapters(included: &str, inside: Vec<PathBuf>) -> anyhow::Result<(PathBuf, Vec<Chapter>)> {
   let resolved = resolve_chapter(included);
-  tried(resolved.as_deref().unwrap_or(&resolve("chapters", included)));
+  match &resolved {
+    Ok(path) => tried(path),
+    Err(_) => include_folders().iter().for_each(|folder| tried(&resolve(folder, included))),
+  }
   let source = PathBuf::from(resolved?);
   let included_text = fs::read_to_string(&source).with_context(|| format!("cannot read {}", source.display()))?;
   let (_, included_entries) = splice(&source.to_string_lossy(), &included_text, inside)?;

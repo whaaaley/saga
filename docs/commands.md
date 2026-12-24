@@ -613,7 +613,7 @@ A broken saga always ends too, keeping whatever can still be read:
 
 - A state that does not parse is kept byte for byte in `.saga/completed/<name>-unknown-<id>/`. `<id>` is 16 random hex digits it writes into its record before copying and reuses only when finishing that same record, so two broken runs of one saga keep apart whatever their bytes.
 - A saga file or included chapter that is missing or unreadable is left out and named in `kept.toml` under `missing`.
-- A chapter name found nowhere, or in both `chapters/` and `.saga/chapters/`, is named under `missing` with its reason, as `check (in both chapters/ and .saga/chapters/)`, and gets no `[chapters]` entry. saga copies every other chapter it can read.
+- An included name found nowhere, or in both of the project's folders for its kind, `chapters/` and `.saga/chapters/` or `sagas/` and `.saga/sagas/`, is named under `missing` with its reason, as `check (in both chapters/ and .saga/chapters/)`, and gets no `[chapters]` entry. saga copies every other file it can read.
 
 #### An end that is cut off
 

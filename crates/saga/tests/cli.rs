@@ -4713,8 +4713,12 @@ mod inputs {
     let read = project.saga(&["status", "--saga", "outer", "--inputs"]);
 
     assert_eq!(read.code, 2, "{}", read.text);
-    let listed = ["sagas/outer.toml", "chapters/part.toml", "chapters/rest.toml"].map(|path| real(&project, path) + "\n").concat();
-    assert!(read.text.starts_with(&format!("{}saga: ", listed)), "{}", read.text);
+    let places = ["chapters", ".saga/chapters", "config-home/saga/chapters", "sagas", ".saga/sagas", "config-home/saga/sagas"].map(|folder| format!("{}/rest.toml", folder));
+    let read_first = ["sagas/outer.toml", "chapters/part.toml"].map(String::from);
+    let expected: Vec<String> = read_first.into_iter().chain(places).collect();
+    let (listed, _) = read.text.split_once("saga: ").unwrap();
+    let ends: Vec<bool> = listed.lines().zip(&expected).map(|(line, path)| line.ends_with(&format!("/{}", path))).collect();
+    assert_eq!((listed.lines().count(), ends), (expected.len(), vec![true; expected.len()]), "{}", read.text);
   }
 }
 
