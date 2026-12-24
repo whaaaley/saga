@@ -116,11 +116,11 @@ saga never reads `library/` itself and `saga init` copies none of it, so a copy 
 - No chapter in it holds a `user_review` step: a command or a reviewer opens each gate. Add a sign-off of your own where you want one.
 - A gate waiting for a failing test stays shut when the test command itself cannot run, its exit status 126 or 127.
 - `commit` opens once nothing in the tree is left uncommitted, new files included. It stays shut while unfinished files of other work sit in the same tree, so work one saga in a tree at a time, or give each its own git worktree.
-- `reader` goes after any chapter that writes a page people read. Its reader is an agent named `reader`, which must start each reading in a conversation of its own. Add it to the config before you include the chapter: under `[saga.agents]`, `reader = "sh scripts/review claude --new"`.
+- `reader` goes after any chapter that writes a page people read. Its reader is an agent named `reader`, which must start each reading in a conversation of its own. Add it to the config before you include the chapter: under `[saga.agents]`, `reader = "via reader"`.
 
-Its two scripts:
+Its other two files:
 
-- `library/scripts/review` is the reviewer script [Gates](gates.md#reviewers-that-work) describes.
+- `library/via.toml` holds the reviewers [Gates](gates.md#reviewers-that-work) describes and the reader.
 - `library/scripts/check` is a template a project copies to its own `scripts/check`. It holds `lint`, `test` and `cov`, each one line reading `unfilled` until the project puts its own command there. A project without a linter or a coverage tool puts `true` in `lint` or `cov`.
 - `test` needs a real command, since `tdd`, `bugfix` and `prove` wait for a test that fails. It must exit 0 when it finds no test to run, which some runners do not, pytest exiting 5.
 - While any phase reads `unfilled`, every phase runs nothing, prints `scripts/check: replace each unfilled line in scripts/check with this project's own command` on standard error and exits 2. A chapter's first `scripts/check lint` so stays shut until the template is filled in, and a step waiting for a failing test never takes the refusal for one.

@@ -7,103 +7,57 @@ The whole of it, in `~/.config/saga/config.toml`:
 
 ```toml
 [saga]
-hooks.review = "sh scripts/review"
-hooks.build = "sh scripts/build --conversation <id>"
+hooks.review = "via review-claude"
+hooks.build = "via build"
 ```
 
 - The **reviewer** is an agent that reads a finished step and approves or rejects it.
 - The **builder** is an agent that writes the code of an `agent_build` step, so the agent you talk to does not have to. It is optional.
 - The **brief** is the text saga hands either of them on standard input, as [Gates](gates.md) states.
 
-## Agents through scripts/review and scripts/build
+## Agents through via
 
-Both commands name a script of our own, in `~/.config/saga/scripts/`. A command set in a project's `.saga/config.toml` runs its script from the project folder instead, as [Where saga finds its config](config.md#where-saga-finds-its-config) states.
+The reviewer and the builder are each a [via](https://github.com/whaaaley/via) target in `~/.config/via/via.toml`, so every project runs the same ones and no script is needed.
 
 ### The starter set's reviewer
 
-Start here. `library/scripts/review` in this repository is a short script that runs Claude Code or Codex as a reviewer who can only read:
+Start here. `library/via.toml` in this repository holds two targets for [via](https://github.com/whaaaley/via), and no script is needed. Each runs a reviewer who can only read:
 
-- `review claude` runs `claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash`. `--restricted` ignores the settings files that could allow more. A command that is not read-only asks for an approval, and nobody is there to give it, so it is refused.
-- `review codex` runs `codex exec --sandbox read-only`. Its sandbox mounts the disk read-only for every command.
+- `via review-claude` runs `claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash`. `--restricted` ignores the settings files that could allow more. A command that is not read-only asks for an approval, and nobody is there to give it, so it is refused.
+- `via review-codex` runs `codex exec --sandbox read-only`. Its sandbox mounts the disk read-only for every command.
 
-The script keeps one conversation per saga run, with its id in `$SAGA_REVIEW_DIR/<agent>`. Claude Code starts one with `--session-id` and goes on with `--resume`, and Codex goes on with `codex exec resume`.
-With `--new`, as `review claude --new`, each review gets a conversation of its own, for a reader who must come to the page new. The kept one is left alone.
+Checked by running each with Claude Code 2.1.357 and Codex 0.178.0. Each read a file and was refused `touch` on a new one.
 
-Checked by running it with Claude Code 2.1.355 and Codex 0.178.0. Each read the tree and ran `git status` and `git diff`, and was refused `touch` on a new file and `git diff --output`. Each answered a second review from the first one's conversation.
+### One conversation for each project
 
-### via for scripts/review
+via keeps each target's conversation for each project, and resumes it on the next run. So the reviewer remembers its earlier reviews, and the builder remembers what it built, across every step, round and saga.
 
-Our own `scripts/review` does more: it prints each command as the reviewer starts it, and counts the tokens each review cost.
-It hands the brief to `codex exec`, read-only, through [via](https://github.com/whaaaley/via), a separate tool that runs another command line tool and filters what it prints. It also needs `jq`.
+- A target's `keep.find` reads the conversation's id out of what the agent printed, and `keep.args` hands it back on the next run.
+- The ids are in `~/.local/state/via/keep.toml`. Delete a project's line there to start a new conversation.
 
-- It keeps one Codex session per saga run. When `$SAGA_REVIEW_DIR/session` is missing it starts a session and writes the id there. Otherwise it resumes that session.
-- It passes its own arguments on to `via` last, so `--model` or `--effort` overrides its default.
-- Codex prints token totals for the whole session, not for one review. So the script saves the totals in `$SAGA_REVIEW_DIR/tokens`, and prints the new totals less the saved ones as this review's cost. A session's first review prints its totals whole. When the saved totals are missing or larger than the new ones, it prints no tokens at all.
+### The builder
 
-To use a script like it, add the two `via` targets it runs to `~/.config/via/via.toml`, `codex` to start a session and `codex-resume` to resume one:
+saga ships no builder. Ours is a target beside the reviewer's:
 
 ```toml
-[target.codex]
-argv = ["codex", "exec", "--json", "--skip-git-repo-check", "-c", "approval_policy=\"never\""]
-output = ["jq", "-n", "--unbuffered", "-r", "-f", "codex.jq"]
-flags.p = ["{}"]
+[target.build]
+argv = [
+  "claude", "-p", "--output-format", "json", "--strict-mcp-config",
+  "--settings", "{\"disableAllHooks\":true}",
+  "--tools", "Read,Grep,Glob,Edit,Write,Bash", "--permission-mode", "auto",
+]
+keep.find = ["jq", "-r", "if type == \"array\" then last else . end | .session_id // empty"]
+keep.args = ["--resume", "{}"]
+output = ["jq", "-r", "if type == \"array\" then last else . end | .result // empty"]
 flags.model = ["--model", "{}"]
-flags.effort = ["-c", "model_reasoning_effort=\"{}\""]
-flags.sandbox = ["-c", "sandbox_mode=\"{}\""]
-
-[target.codex-resume]
-argv = ["codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", "approval_policy=\"never\""]
-output = ["jq", "-n", "--unbuffered", "-r", "-f", "codex.jq"]
-flags.session = ["{}"]
-flags.p = ["{}"]
-flags.model = ["--model", "{}"]
-flags.effort = ["-c", "model_reasoning_effort=\"{}\""]
-flags.sandbox = ["-c", "sandbox_mode=\"{}\""]
+flags.effort = ["--effort", "{}"]
 ```
 
-Both read Codex's JSON events through `~/.config/via/codex.jq`, which prints:
+`disableAllHooks` matters: with the hooks on, the builder would run saga inside the step saga is running.
 
-- `session: <id>` when a session starts, so the script can keep the id;
-- `tool: <command>` as each command starts;
-- the tokens, when Codex reported both counts, never a zero standing in for a missing one;
-- the final answer last, where saga reads the verdict.
+The builder can edit the project and run commands, held only by Claude Code's auto mode, which is why the next section matters.
 
-```jq
-# Turns `codex exec --json` events into saga's agent lines: `tool: <command>` as each command starts, the agent's
-# commentary as text, then once the turn ends the tokens line and the final answer last, since saga reads the last
-# line as the verdict and codex reports usage only after the answer.
-# A new thread prints `session: <id>` first, so a script can resume it.
-# Error items (codex config warnings) are dropped.
-foreach inputs as $event ({final: null, lines: []};
-  .lines = []
-  | ($event.item // {}) as $item
-  | if $event.type == "thread.started"
-    then .lines = ["session: \($event.thread_id)"]
-    elif $event.type == "item.started" and $item.type == "command_execution"
-    then .lines = ["tool: \($item.command | .[0:200])"]
-    elif $event.type == "item.completed" and $item.type == "agent_message" and $item.phase == "final_answer"
-    then .final = $item.text
-    elif $event.type == "item.completed" and $item.type == "agent_message"
-    then .lines = [$item.text]
-    elif $event.type == "turn.completed"
-    then ($event.usage // {}) as $usage
-      | .lines = (if ($usage.input_tokens | type) == "number" and ($usage.cached_input_tokens | type) == "number"
-          then [({tokens: {new: ($usage.input_tokens - $usage.cached_input_tokens), cached: $usage.cached_input_tokens}} | tojson)]
-          else [] end) + (if .final then [.final] else [] end)
-      | .final = null
-    else . end;
-  .lines[])
-```
-
-### The builder, Antigravity
-
-saga ships no builder script. If you use a builder, write your own `scripts/build` in the folder of the config that names it.
-
-Ours hands the brief to `agy -p`, the Antigravity CLI, along with the arguments the saga config gives it, so `--conversation <id>` resumes one conversation.
-
-Antigravity limits no paths or commands before acting. The builder can edit anything in the project and run any command, which is why the next section matters.
-
-Checked by running it with the Antigravity CLI as saga's builder, resuming its own conversation.
+Checked by having it write a file and run a command on it, then asking about that file in a second run, which resumed the conversation.
 Unverified: whether a builder told to stay inside its folders leaves every other file as it found it.
 
 ## bubblewrap around every agent
@@ -111,38 +65,36 @@ Unverified: whether a builder told to stay inside its folders leaves every other
 bubblewrap (`bwrap`) runs a program with its own view of the disk. Everything is read-only except the folders you list, and the kernel enforces it. A write anywhere else fails with `Read-only file system`, whether the agent uses a shell command or its own edit tool.
 It needs no root, only unprivileged user namespaces, which Debian enables by default.
 
-In the project's own copy of each script we define a `jail` function and put it in front of the agent command, as `jail agy -p "$(cat)" "$@"`. Call it directly: `exec` runs only a program on the PATH, never a shell function.
+Save each command below as a script on your `PATH`, and put its name first in the target's `argv`, as `argv = ["jail-builder", "claude", "-p"]` and so on.
 
 The builder may write the folders it works in, its session folder, and the agent's own state folder, where its login and sessions live:
 
 ```sh
-jail() {
-  bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
+#!/bin/sh
+exec bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
     --bind "$PWD/src" "$PWD/src" \
     --bind "$PWD/tests" "$PWD/tests" \
     --bind "$SAGA_BUILD_DIR" "$SAGA_BUILD_DIR" \
-    --bind "$HOME/.gemini" "$HOME/.gemini" \
+    --bind "$HOME/.claude" "$HOME/.claude" \
     -- "$@"
-}
 ```
 
 The reviewer may write no project folder, only its session folder and its agent's state:
 
 ```sh
-jail() {
-  bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
+#!/bin/sh
+exec bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
     --bind "$SAGA_REVIEW_DIR" "$SAGA_REVIEW_DIR" \
     --bind "$HOME/.codex" "$HOME/.codex" \
     -- "$@"
-}
 ```
 
-The saga config keeps naming the scripts as above. What to know when you write yours:
+The saga config keeps naming the targets as above. What to know when you write yours:
 
-- **Wrap only the agent, never the whole script.** The reviewer answers by printing its verdict as its reply's last line, which saga reads from the script's output, so nothing inside the sandbox writes saga's state. The brief goes in on standard input and the reply comes back on standard output, so no file has to be shared either.
-- **The session id still gets kept.** `scripts/review` writes it to `$SAGA_REVIEW_DIR/session`, a folder the reviewer's sandbox leaves writable.
+- **Wrap only the agent, never via.** The reviewer answers by printing its verdict as its reply's last line, which saga reads from via's output, so nothing inside the sandbox writes saga's state. The brief goes in on standard input and the reply comes back on standard output, so no file has to be shared either.
+- **The conversation still gets kept.** via runs outside the sandbox and writes the id itself.
 - **Grant a file's folder, not the file.** To let the builder change `README.md`, list the folder it is in. Claude Code's Write tool saves to a temporary file beside the target and renames it over it, which fails on a file bound alone.
-- **Turn off Codex's own sandbox inside ours.** Codex wraps each shell command in a bubblewrap sandbox, which fails inside another when it cannot set up its files. In the reviewer's copy we change `--sandbox read-only`, the flag `scripts/review` passes `via`, to `--sandbox danger-full-access`, since ours already confines it. `agy` has no sandbox of its own to turn off.
+- **Turn off Codex's own sandbox inside ours.** Codex wraps each shell command in a bubblewrap sandbox, which fails inside another when it cannot set up its files. In a Codex target's `argv`, change `--sandbox read-only` to `--sandbox danger-full-access`, since ours already confines it.
 
 Checked by running it with bubblewrap 0.12.0, Claude Code and Codex. With only `src/` writable, Claude's Write tool and its shell were both refused outside it, and Codex's edit tool was refused outside it.
 Unverified: whether Codex's shell commands and its patch tool stay inside the writable folders, since its shell never ran and its patch tool failed on its own error before writing.

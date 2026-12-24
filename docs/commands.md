@@ -313,7 +313,7 @@ saga v0.3.0
 
 `saga init` asks for your reviewer command and saves it.
 
-- It asks when the merged config names none: it prints `agent review command (the reviewer a run hands each review step to, such as sh ~/.config/saga/scripts/review <agent>):` and reads one line from standard input.
+- It asks when the merged config names none: it prints `agent review command (the reviewer a run hands each review step to, such as via review-claude):` and reads one line from standard input.
 - A non-empty answer is written as `hooks.review` in the `[saga]` table of the project's `.saga/config.toml`, created when missing, keeping every other key the file holds. It prints `wrote .saga/config.toml`.
 - An empty answer, or standard input at its end, as when an agent runs it with nothing piped in, writes nothing and prints `hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review`.
 - When the merged config's `hooks.review` holds a command with anything but whitespace, or a list a run accepts, it asks nothing and prints `kept the saga config`. One holding only whitespace counts as unset, is asked for, and is replaced by a non-empty answer.
@@ -323,7 +323,7 @@ It sets up nothing else:
 
 - `saga init` writes no chapters, sagas, scores or scripts, and `saga` embeds none. The ones to start from are in this repository's `library/`, as [The starter set](sagas.md#the-starter-set) states.
 - `scripts/check` goes into each project and is filled in there, since chapters run `scripts/check lint`, `test` and `cov` from the project folder.
-- `scripts/review` goes beside the config that names it: in the project for a `hooks.review` set in `.saga/config.toml`, or in `~/.config/saga/scripts/` for one set in the global config.
+- The reviewers in `library/via.toml` go into `~/.config/via/via.toml`, where via finds them from every project.
 
 ### `saga start`
 

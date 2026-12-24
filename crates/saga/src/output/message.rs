@@ -106,7 +106,7 @@ fn acknowledged(said: &Said) -> String {
     Said::NotBegun(saga) => format!("not begun {}", saga),
     Said::TookEdit(changes) => std::iter::once(String::from("took the edited saga")).chain(changes.iter().map(|change| format!("  {}", change))).collect::<Vec<_>>().join("\n"),
     Said::KeptConfig => String::from("kept the saga config"),
-    Said::ReviewPrompt => String::from("agent review command (the reviewer a run hands each review step to, such as sh ~/.config/saga/scripts/review <agent>): "),
+    Said::ReviewPrompt => String::from("agent review command (the reviewer a run hands each review step to, such as via review-claude): "),
     Said::ReviewUnset(config) => format!("hint: set saga.hooks.review in {} or the global config before a run reaches a review", config),
     Said::Wrote(path) => format!("wrote {}", path),
   }
@@ -532,9 +532,6 @@ mod tests {
 
   #[test]
   fn the_review_prompt_ends_without_a_newline_for_the_answer() {
-    assert_eq!(
-      prompt(&Message::Said(Said::ReviewPrompt)),
-      "agent review command (the reviewer a run hands each review step to, such as sh ~/.config/saga/scripts/review <agent>): "
-    );
+    assert_eq!(prompt(&Message::Said(Said::ReviewPrompt)), "agent review command (the reviewer a run hands each review step to, such as via review-claude): ");
   }
 }

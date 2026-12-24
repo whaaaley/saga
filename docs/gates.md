@@ -75,7 +75,7 @@ A run hands the work to the reviewer the user names in their saga config, so the
 
 ```toml
 [saga]
-hooks.review = "sh scripts/review"
+hooks.review = "via review-claude"
 ```
 
 [Recommended config](config.md#recommended-config) holds a whole config to start from.
@@ -109,7 +109,7 @@ When no reviewer can be named, a run reaching the step stops before issuing any 
 
 ```toml
 [saga]
-hooks.review = ["sh scripts/review", "sh scripts/review --model <other model>"]
+hooks.review = ["via review-claude", "via review-codex"]
 ```
 
 - A run starts them all at once on the same brief, each with its own one-time unlock id and its own `SAGA_REVIEW_DIR`, `review/<saga>/<k>/`, so no reviewer resumes another's thread. With a single string it stays `review/<saga>/`.
@@ -216,20 +216,16 @@ Each of these reads the brief on standard input and prints its reply:
 
 | Reviewer | `hooks.review` |
 | --- | --- |
-| Claude Code or Codex, read-only, through the starter set's script | `sh scripts/review claude` or `sh scripts/review codex` |
+| Claude Code or Codex, read-only, through the starter set's via targets | `via review-claude` or `via review-codex` |
 | Claude Code by itself | `claude -p` |
 | Gemini CLI, which answers once and exits when its input is piped | `gemini` |
 | opencode, handed the brief as its message | `opencode run "$(cat)"`, or `sh <script>` naming a project script that holds it |
 
-The starter set's script is `library/scripts/review`. Copy it into `~/.config/saga/scripts/` and name it in the global config, or into a project's own tree for a project's `.saga/config.toml`. Either agent is held read-only, its shell included.
+The two targets are in `library/via.toml`. [via](https://github.com/whaaaley/via) is a separate tool that runs a command under one shared set of flags, so install it first, along with `jq`, then copy the targets into `~/.config/via/via.toml`. Either agent is held read-only, its shell included.
 
-- It keeps one conversation for each agent and saga run. When `$SAGA_REVIEW_DIR/<agent>` is missing it starts a new one, and otherwise resumes the one whose id that file holds.
-- So each reviewer keeps one thread for the life of the run, every step and round of it. Other runs, other sagas and the other reviewers of a list are each given their own `SAGA_REVIEW_DIR`, and never read it.
-- It writes that id once a review ends with exit status 0, and removes the file when one does not, so a conversation the agent no longer has never blocks the next review.
-- saga clears `SAGA_REVIEW_DIR` whenever the saga starts over, so a new run starts a new conversation. No session id sits in the saga config.
-- `--new`, right after the agent's name, starts a conversation of its own for each review and leaves the kept one alone. It goes on with the new one only when saga asks again within the same review.
-- Every other argument after the agent's name goes to that agent, such as `--model`. The script prints no token line.
-- With no agent, or one it does not know, it prints `usage: review claude|codex [--new] [<flag>...]` on standard error and exits 2.
+- Each keeps one conversation for the project, so the reviewer remembers its earlier reviews in every step, round and saga. via keeps its id in `~/.local/state/via/keep.toml`, and deleting its line there starts a new one.
+- A list of reviewers names a different target for each, since two that share a target would share its conversation.
+- Both take `--model` and `--effort`. via refuses any other flag, so none can loosen the read-only limits.
 
 ### What a finding holds
 
@@ -301,7 +297,7 @@ Its work goes to a builder agent the user names beside the reviewer. The agent w
 
 ```toml
 [saga]
-hooks.review = "sh scripts/review"
+hooks.review = "via review-claude"
 hooks.build = 'opencode run "$(cat)"'
 ```
 

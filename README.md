@@ -211,7 +211,7 @@ Name the reviewer in that folder's `config.toml`. One entry there serves every p
 
 ```toml
 [saga]
-hooks.review = "sh scripts/review claude"
+hooks.review = "via review-claude"
 ```
 
 Then any saga can hold a review step:

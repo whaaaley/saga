@@ -12,7 +12,7 @@ Saga resolves saga names, includes and its state from the working directory, so 
 From a clone of saga, put its starter chapters and scripts in place with `config="${XDG_CONFIG_HOME:-$HOME/.config}/saga"; mkdir -p "$config" && cp -rn library/. "$config/"`, copy its `scripts/check` into the project as `scripts/check` and fill it in, run `saga init` to set the reviewer, then `saga start <saga>`
 `init` writes only the reviewer into `.saga/config.toml`, copying no chapter, saga or script
 
-Set `hooks.review` in the `[saga]` table of the global `~/.config/saga/config.toml`, or of the project's `.saga/config.toml` with a copy of the script in the project's own `scripts/`, to `sh scripts/review <agent>`, before `saga start`
+Set `hooks.review` in the `[saga]` table of the global `~/.config/saga/config.toml`, or of the project's `.saga/config.toml`, to `via review-claude`, a target of the starter set's `library/via.toml`, before `saga start`
 The script keeps one conversation per saga run and prints the reviewer's reply, which saga streams into the window's sidebar, so a reviewer command that prints nothing leaves the sidebar empty
 
 Add work by editing the saga's TOML: one labelled chapter naming it, then the library chapter carrying its method, as `[[step]]` tables `label = "Search"`, `goal = "Write search into README.md as the contract"`, `check = { gate = "command_succeed", run = "test README.md -nt \"$SAGA_STATE\"" }`, then `goal = "Review the search contract with one reviewer, back and forth, until it comes back clean"`, `check = { gate = "agent_review" }`, then `saga = "tdd"`

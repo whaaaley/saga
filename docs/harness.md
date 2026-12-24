@@ -15,7 +15,7 @@ To have an agent see a saga through:
 
 1. Copy [the starter set](sagas.md#the-starter-set) into `~/.config/saga/`.
 2. Copy `~/.config/saga/scripts/check` into the project as `scripts/check`, and fill it in for the project.
-3. Set `hooks.review = "sh scripts/review <agent>"` in the global config, so every project runs the same reviewer. A project that needs its own copies `scripts/review` into its tree and sets `hooks.review` in its `.saga/config.toml`, which overrides the global one.
+3. Set `hooks.review = "via review-claude"` in the global config, so every project runs the same reviewer.
 4. Connect the harness, as the sections below state.
 5. Run `saga start <saga>`, and once the plan is settled press Begin in the window.
 

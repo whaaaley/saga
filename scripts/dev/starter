@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the starter set in library/, which is only ever copied, so nothing else would notice a chapter saga cannot read:
-# it copies the set as a user does, has saga lint every chapter, and runs its two scripts.
+# it copies the set as a user does, has saga lint every chapter, and runs its check script and its reviewers.
 # usage: scripts/dev/starter
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -13,7 +13,7 @@ unset SAGA_CHECK
 export XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state
 mkdir -p "$work/config/saga" "$work/project/sagas" "$work/project/scripts"
 # The reader chapter names an agent, which a user adds to the config as docs/sagas.md shows.
-printf '[saga.agents]\nreader = "sh scripts/review claude --new"\n' > "$work/config/saga/config.toml"
+printf '[saga.agents]\nreader = "via reader"\n' > "$work/config/saga/config.toml"
 cp -r library/. "$work/config/saga/"
 cd "$work/project"
 fail() {
@@ -69,51 +69,46 @@ sh scripts/check lint && sh scripts/check cov || fail "a filled in scripts/check
 ! sh scripts/check test || fail "a filled in scripts/check passes a phase that fails"
 refused sh scripts/check other || fail "scripts/check takes a phase it does not hold"
 
-# Stand-ins for the two agents, each writing what it was given and exiting as told, so no real one is called.
-mkdir "$work/bin" "$work/kept"
-for agent in claude codex; do
-  printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" > "$agent_args"' 'cat > "$agent_brief"' 'echo "session id: 11111111-2222-4333-8444-555555555555" >&2' 'echo reply' 'exit "${agent_exit:-0}"' > "$work/bin/$agent"
-done
+# Stand-ins for the two agents, each writing what it was given and answering in the JSON the real one prints, so no real one is called.
+mkdir "$work/bin" "$work/config/via"
+cp "$root/library/via.toml" "$work/config/via/"
+id=11111111-2222-4333-8444-555555555555
+cat > "$work/bin/claude" << EOF
+#!/bin/sh
+printf '%s\n' "\$*" > "$work/args"
+cat > "$work/brief"
+case "\$*" in *"--output-format json"*) echo '[{"type":"system"},{"session_id":"$id","result":"reply"}]' ;; *) echo reply ;; esac
+exit "\${agent_exit:-0}"
+EOF
+cat > "$work/bin/codex" << EOF
+#!/bin/sh
+printf '%s\n' "\$*" > "$work/args"
+cat > "$work/brief"
+echo '{"type":"thread.started","thread_id":"$id"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"working"}}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"reply"}}'
+exit "\${agent_exit:-0}"
+EOF
 chmod +x "$work/bin/claude" "$work/bin/codex"
-export agent_args=$work/args agent_brief=$work/brief SAGA_REVIEW_DIR=$work/kept
-review() { PATH="$work/bin:$PATH" sh "$work/config/saga/scripts/review" "$@" <<< "${brief:-the brief}" 2> "$work/said"; }
-given() { grep -qF -- "$1" "$work/args" || fail "scripts/review $agent is not given $1: $(cat "$work/args")"; }
-for wrong in "" other; do
-  refused review ${wrong:+"$wrong"} || fail "scripts/review runs an agent it does not know"
-  review ${wrong:+"$wrong"} || [ "$(cat "$work/said")" = "usage: review claude|codex [--new] [<flag>...]" ] || fail "scripts/review does not print its usage"
-done
-for agent in claude codex; do
-  kept=$work/kept/$agent
-  [ "$(review "$agent" --model other)" = reply ] || fail "scripts/review $agent does not print the reply"
-  [ "$(cat "$work/brief")" = "the brief" ] || fail "scripts/review $agent does not hand on the brief"
-  id=$(cat "$kept")
-  [ ${#id} -eq 36 ] || fail "scripts/review $agent keeps no conversation"
+GOBIN=$work/bin go install github.com/whaaaley/via@v0.5.1 2> "$work/said" || fail "via does not install: $(cat "$work/said")"
+review() { PATH="$work/bin:$PATH" via "$@" <<< "the brief" 2> "$work/said"; }
+given() { grep -qF -- "$1" "$work/args" || fail "$target is not given $1: $(cat "$work/args")"; }
+for target in review-claude review-codex reader; do
+  [ "$(review "$target" --model other)" = reply ] || fail "$target does not print the reply alone: $(cat "$work/said")"
+  [ "$(cat "$work/brief")" = "the brief" ] || fail "$target does not hand on the brief"
   given "--model other"
-  if [ "$agent" = claude ]; then
-    given "-p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash"
-    given "--session-id $id"
-    again="--resume $id"
-  else
-    given "exec --sandbox read-only"
-    [ "$id" = 11111111-2222-4333-8444-555555555555 ] || fail "scripts/review codex keeps another id than codex printed"
-    again="resume $id -"
-  fi
-  review "$agent" --model other > /dev/null || fail "a second scripts/review $agent fails"
-  given "$again"
-  given "--model other"
-  [ "$(cat "$kept")" = "$id" ] || fail "a second scripts/review $agent changes the conversation"
-  review "$agent" --new --model other > /dev/null || fail "scripts/review $agent --new fails"
-  ! grep -qE -- '--new|resume' "$work/args" || fail "scripts/review $agent --new does not start afresh: $(cat "$work/args")"
-  first=$(cat "$kept-new")
-  brief="Your reply did not end with a JSON line saga could read" review "$agent" --new > /dev/null || fail "scripts/review $agent --new cannot be asked again"
-  given "resume $first"
-  review "$agent" --new > /dev/null
-  ! grep -q resume "$work/args" || fail "a second scripts/review $agent --new goes on with the first"
-  [ "$(cat "$kept")" = "$id" ] || fail "scripts/review $agent --new changes the kept conversation"
+  if [ "$target" = review-codex ]; then given "--sandbox read-only"; else given "--restricted --strict-mcp-config --tools Read,Grep,Glob,Bash"; fi
+  ! grep -qF "$id" "$work/args" || fail "$target resumes a conversation it never had"
+  review "$target" > /dev/null || fail "a second $target fails"
+  case $target in
+    review-claude) given "--resume $id" ;;
+    review-codex) given "resume $id" ;;
+    reader) ! grep -qE 'resume|session' "$work/args" || fail "reader remembers its last reading" ;;
+  esac
+  ! review "$target" --sandbox off > /dev/null || fail "$target takes a flag that could loosen it"
   status=0
-  agent_exit=7 review "$agent" > /dev/null || status=$?
-  [ "$status" -eq 7 ] || fail "scripts/review $agent hides that its agent failed"
-  [ ! -e "$kept" ] || fail "scripts/review $agent keeps a conversation that failed"
+  agent_exit=7 review "$target" > /dev/null || status=$?
+  [ "$status" -ne 0 ] || fail "$target hides that its agent failed"
 done
 
 # The failing-test gates, read out of their chapters and run against a test phase that ends with each status.
