@@ -296,7 +296,7 @@ saga = "tdd"
 ```
 
 Here `saga = "tdd"` includes the file named `tdd`, a chapter that lays down the failing tests, their review, the implementation and its review.
-saga looks for a name like that in the project's `sagas/` and `chapters/`, then in your config folder, `~/.config/saga/`.
+saga looks for a chapter of that name in the project's `chapters/`, then in your config folder, `~/.config/saga/`. When there is none, it looks for a saga the same way, so one line can add a whole ready-made saga.
 No chapter is built into `saga`, so `tdd` is found once you have copied the [starter set](docs/sagas.md#the-starter-set), which holds `feature`, `tdd`, `bugfix` and the chapters they include.
 
 A saga can change while it runs: the agent edits the file, `saga lint` names anything the edit breaks, and the next `saga go` takes the change and goes on.

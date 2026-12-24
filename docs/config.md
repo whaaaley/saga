@@ -120,7 +120,8 @@ Each setting takes its whole value from the most specific place that sets it. Fr
 
 ### Where a saga or chapter is looked for
 
-- `saga start <name>` and every include look in the project first: `sagas/<name>.toml` and `.saga/sagas/` for a saga, `chapters/<name>.toml` and `.saga/chapters/` for a chapter. Then they look in `$XDG_CONFIG_HOME/saga/`.
+- `saga start <name>` looks in the project's `sagas/` and `.saga/sagas/`, then in `$XDG_CONFIG_HOME/saga/sagas/`.
+- An include looks for a chapter first, in the project's `chapters/` and `.saga/chapters/`, then in `$XDG_CONFIG_HOME/saga/chapters/`. When there is none, it looks for a saga as `saga start` does.
 - The same name in both of the project's folders exits 2. The same name in the project and the global folder does not: the project's counts.
 - A name found nowhere exits 2 naming every folder it looked in, as [`saga start`](commands.md#saga-start) states.
 

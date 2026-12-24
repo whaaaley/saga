@@ -1183,18 +1183,6 @@ check = { gate = "file_exists", path = "closing.txt" }
 "#;
 
   #[test]
-  fn an_include_by_name_never_reads_a_saga_in_sagas() {
-    let project = Project::new();
-    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
-    project.write("sagas/wrapper.toml", "version = 1\nname = \"Wrapper\"\n\n[[step]]\nsaga = \"two\"\n");
-
-    let run = project.saga(&["start", "wrapper"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("no chapter two: looked in chapters, .saga/chapters, "), "{}", run.text);
-  }
-
-  #[test]
   fn an_include_by_path_reads_whichever_folder_it_names() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
@@ -13469,6 +13457,85 @@ mod config_search {
   }
 
   #[test]
+  fn a_step_includes_a_saga_by_name() {
+    for folder in ["sagas", ".saga/sagas", "config-home/saga/sagas"] {
+      let project = Project::new();
+      project.write(&format!("{}/shared.toml", folder), &chapter_writing("ready.txt"));
+      project.write("sagas/uses.toml", USES_SHARED);
+
+      let run = project.saga(&["status", "--preview", "uses"]);
+
+      assert_eq!(run.code, 0, "{}: {}", folder, run.text);
+      assert!(run.text.contains("Write ready.txt"), "{}: {}", folder, run.text);
+    }
+  }
+
+  #[test]
+  fn an_included_name_means_a_chapter_anywhere_before_a_saga() {
+    let project = Project::new();
+    project.write("config-home/saga/chapters/shared.toml", &chapter_writing("chapter.txt"));
+    project.write("sagas/shared.toml", &chapter_writing("saga.txt"));
+    project.write("sagas/uses.toml", USES_SHARED);
+
+    let run = project.saga(&["status", "--preview", "uses"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("Write chapter.txt") && !run.text.contains("Write saga.txt"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_included_project_saga_comes_before_a_global_one() {
+    let project = Project::new();
+    project.write(".saga/sagas/shared.toml", &chapter_writing("local.txt"));
+    project.write("config-home/saga/sagas/shared.toml", &chapter_writing("global.txt"));
+    project.write("sagas/uses.toml", USES_SHARED);
+
+    let run = project.saga(&["status", "--preview", "uses"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("Write local.txt") && !run.text.contains("Write global.txt"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_included_saga_in_both_project_folders_exits_2() {
+    let project = Project::new();
+    project.write("sagas/shared.toml", &chapter_writing("tracked.txt"));
+    project.write(".saga/sagas/shared.toml", &chapter_writing("local.txt"));
+    project.write("sagas/uses.toml", USES_SHARED);
+
+    let run = project.saga(&["status", "--preview", "uses"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("shared is in both sagas/ and .saga/sagas/: rename one"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_saga_including_its_own_name_exits_2() {
+    let project = Project::new();
+    project.write("sagas/shared.toml", USES_SHARED);
+
+    let run = project.saga(&["status", "--preview", "shared"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("sagas/shared.toml"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_ended_run_keeps_a_copy_of_a_global_saga_it_includes() {
+    let project = Project::new();
+    project.write("config-home/saga/sagas/shared.toml", &chapter_writing("ready.txt"));
+    project.write("sagas/uses.toml", USES_SHARED);
+    project.saga(&["start", "uses"]);
+
+    let ended = project.saga(&["end", "--reason", "done", "uses"]);
+
+    assert_eq!(ended.code, 0, "{}", ended.text);
+    let kept = std::fs::read_dir(project.root.join(".saga/completed")).unwrap().next().unwrap().unwrap().path();
+    let record = std::fs::read_to_string(kept.join("kept.toml")).unwrap();
+    assert!(record.contains("missing = []") && record.contains("saga/sagas/shared.toml"), "{}", record);
+  }
+
+  #[test]
   fn a_chapter_found_nowhere_names_every_folder_looked_in() {
     let project = Project::new();
     project.write("sagas/uses.toml", USES_SHARED);
@@ -13476,8 +13543,9 @@ mod config_search {
     let run = project.saga(&["status", "--preview", "uses"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("no chapter shared: looked in chapters, .saga/chapters, "), "{}", run.text);
-    assert!(run.text.contains("config-home/saga/chapters"), "{}", run.text);
+    assert!(run.text.contains("no chapter or saga shared: looked in chapters, .saga/chapters, "), "{}", run.text);
+    assert!(run.text.contains("config-home/saga/chapters, sagas, .saga/sagas, "), "{}", run.text);
+    assert!(run.text.contains("config-home/saga/sagas"), "{}", run.text);
   }
 
   #[test]

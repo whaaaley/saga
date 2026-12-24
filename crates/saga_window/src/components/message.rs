@@ -93,7 +93,7 @@ mod tests {
 
   impl gpui::Render for Refused {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-      let reason = "saga: no chapter probe: looked in chapters, .saga/chapters, /home/u/.config/saga/chapters, each holding no probe.toml at all\n";
+      let reason = "saga: no chapter or saga probe: looked in chapters, .saga/chapters, /home/u/.config/saga/chapters, each holding no probe.toml at all\n";
       div().w(px(400.)).h(px(600.)).flex().child(refused_under(WARNING_PATH, reason, self.0))
     }
   }

@@ -35,7 +35,7 @@ It runs from the root of the project it works on:
 
 | Folder | Holds |
 | --- | --- |
-| `sagas/` | the project's reusable sagas, started by name |
+| `sagas/` | the project's reusable sagas, started or included by name |
 | `chapters/` | its reusable chapters, included by name |
 | `.saga/sagas/`, `.saga/chapters/` | sagas and chapters kept out of git, such as one for a single task |
 | `.saga/` | the state of its running sagas |
@@ -224,14 +224,15 @@ saga = "feature"
 Where a name is looked for:
 
 - A name holding no `/` and not ending in `.toml` resolves to the first of `chapters/<name>.toml` in the project, `.saga/chapters/<name>.toml` in the project, and `chapters/<name>.toml` in the global folder. That folder is `$XDG_CONFIG_HOME/saga/` when that variable is set and not empty, or `~/.config/saga/` otherwise.
-- It never resolves to `sagas/`, so a saga there is never included by name.
+- When no chapter of that name is in any of the three, it resolves to a saga: the first of `sagas/<name>.toml`, `.saga/sagas/<name>.toml` and the global folder's `sagas/<name>.toml`. So `saga = "release"` adds a whole ready-made saga, and a chapter anywhere always comes before a saga of the same name.
 - Anything else is read as a path, whichever folder it names. An agent can so write a one-off saga or chapter anywhere and start or include it by path.
 - Every include at any depth resolves from the directory saga runs in, never from the including file's folder. An `on_dirty` name resolves exactly as an include does, refusals included.
 
 | When | It exits 2 with |
 | --- | --- |
 | a name is in both `chapters/` and `.saga/chapters/` | `<name> is in both chapters/ and .saga/chapters/: rename one`, at every command reading the saga |
-| a name is in none of the three | `no chapter <name>: looked in chapters, .saga/chapters, <global>/chapters`, `<global>` the global folder's path, naming every folder searched in order |
+| a saga's name is in both `sagas/` and `.saga/sagas/` | `<name> is in both sagas/ and .saga/sagas/: rename one` |
+| a name is in none of the six | `no chapter or saga <name>: looked in chapters, .saga/chapters, <global>/chapters, sagas, .saga/sagas, <global>/sagas`, `<global>` the global folder's path, naming every folder searched in order |
 | a path cannot be read | `cannot read <path>: <reason>` |
 
 How it is spliced:

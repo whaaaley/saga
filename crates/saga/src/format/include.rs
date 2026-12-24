@@ -5,52 +5,35 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn resolve(folder: &str, name: &str) -> String {
-  if name.contains('/') || name.ends_with(".toml") { String::from(name) } else { format!("{}/{}.toml", folder, name) }
-}
-
-pub(crate) fn resolve_saga(argument: &str) -> anyhow::Result<String> {
-  let reusable = resolve("sagas", argument);
-  if reusable != format!("sagas/{}.toml", argument) {
-    return Ok(reusable);
-  }
-  let one_off = resolve(".saga/sagas", argument);
-  match (Path::new(&reusable).exists(), Path::new(&one_off).exists()) {
-    (true, true) => Err(anyhow::anyhow!("{} is in both sagas/ and .saga/sagas/: rename one", argument)),
-    (false, true) => Ok(one_off),
-    (true, false) => Ok(reusable),
-    (false, false) => {
-      let folders = crate::config::search_folders();
-      if let Some(found) = folders.iter().skip(1).map(|folder| folder.join(&reusable)).find(|path| path.is_file()) {
-        return Ok(found.display().to_string());
-      }
-      let looked: Vec<String> = folders.iter().map(|folder| folder.join("sagas").display().to_string()).collect();
-      Err(anyhow::anyhow!("no saga {}: looked in {}", argument, looked.join(", ")))
-    }
-  }
+  if is_path(name) { String::from(name) } else { format!("{}/{}.toml", folder, name) }
 }
 
 pub(crate) enum Unfound {
-  Both,
+  BothSagas,
+  BothChapters,
   Nowhere,
 }
 
 impl Unfound {
   pub(crate) fn reason(&self) -> &'static str {
     match self {
-      Unfound::Both => "in both chapters/ and .saga/chapters/",
+      Unfound::BothSagas => "in both sagas/ and .saga/sagas/",
+      Unfound::BothChapters => "in both chapters/ and .saga/chapters/",
       Unfound::Nowhere => "found nowhere",
+    }
+  }
+
+  fn refusal(&self, name: &str, nowhere: String) -> anyhow::Error {
+    match self {
+      Unfound::BothSagas | Unfound::BothChapters => anyhow::anyhow!("{} is {}: rename one", name, self.reason()),
+      Unfound::Nowhere => anyhow::Error::msg(nowhere),
     }
   }
 }
 
-pub(crate) fn chapter_place(name: &str) -> Result<String, Unfound> {
-  let tracked = resolve("chapters", name);
-  if tracked != format!("chapters/{}.toml", name) {
-    return Ok(tracked);
-  }
-  let hidden = resolve(".saga/chapters", name);
+fn placed(tracked: String, hidden: String, both: Unfound) -> Result<String, Unfound> {
   match (Path::new(&tracked).exists(), Path::new(&hidden).exists()) {
-    (true, true) => Err(Unfound::Both),
+    (true, true) => Err(both),
     (true, false) => Ok(tracked),
     (false, true) => Ok(hidden),
     (false, false) => crate::config::global_dir()
@@ -61,14 +44,44 @@ pub(crate) fn chapter_place(name: &str) -> Result<String, Unfound> {
   }
 }
 
+fn is_path(name: &str) -> bool {
+  name.contains('/') || name.ends_with(".toml")
+}
+
+fn saga_place(argument: &str) -> Result<String, Unfound> {
+  if is_path(argument) {
+    return Ok(String::from(argument));
+  }
+  let one_off = resolve(".saga/sagas", argument);
+  placed(resolve("sagas", argument), one_off, Unfound::BothSagas)
+}
+
+pub(crate) fn resolve_saga(argument: &str) -> anyhow::Result<String> {
+  saga_place(argument).map_err(|unfound| {
+    let looked: Vec<String> = crate::config::search_folders().iter().map(|folder| folder.join("sagas").display().to_string()).collect();
+    unfound.refusal(argument, format!("no saga {}: looked in {}", argument, looked.join(", ")))
+  })
+}
+
+pub(crate) fn chapter_place(name: &str) -> Result<String, Unfound> {
+  if is_path(name) {
+    return Ok(String::from(name));
+  }
+  match placed(resolve("chapters", name), resolve(".saga/chapters", name), Unfound::BothChapters) {
+    Err(Unfound::Nowhere) => saga_place(name),
+    found => found,
+  }
+}
+
 pub(crate) fn resolve_chapter(name: &str) -> anyhow::Result<String> {
-  chapter_place(name).map_err(|unfound| match unfound {
-    Unfound::Both => anyhow::anyhow!("{} is in both chapters/ and .saga/chapters/: rename one", name),
-    Unfound::Nowhere => {
-      let mut looked = vec![String::from("chapters"), String::from(".saga/chapters")];
-      looked.extend(crate::config::global_dir().map(|folder| folder.join("chapters").display().to_string()));
-      anyhow::anyhow!("no chapter {}: looked in {}", name, looked.join(", "))
-    }
+  chapter_place(name).map_err(|unfound| {
+    let global = crate::config::global_dir();
+    let searched = ["chapters", "sagas"].iter().flat_map(|folder| {
+      let shared = global.as_ref().map(|found| found.join(folder).display().to_string());
+      [String::from(*folder), format!(".saga/{}", folder)].into_iter().chain(shared)
+    });
+    let looked: Vec<String> = searched.collect();
+    unfound.refusal(name, format!("no chapter or saga {}: looked in {}", name, looked.join(", ")))
   })
 }
 

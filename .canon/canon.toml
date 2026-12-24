@@ -396,7 +396,7 @@ title = "Reusable and one-off sagas"
 paths = ["crates/saga/src/format/include.rs"]
 claims = [
   { op = "contains", value = "let one_off = resolve(\".saga/sagas\", argument);" },
-  { op = "contains", value = "is in both sagas/ and .saga/sagas/: rename one" },
+  { op = "contains", value = "in both sagas/ and .saga/sagas/" },
 ]
 why = """
 A reusable saga lives in `sagas/` and is started by name, and a one-off saga written for a single task lives in `.saga/sagas/`, kept out of git; both are the same format, and a name in both folders is refused rather than guessed.
