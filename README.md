@@ -53,7 +53,7 @@ passed step 1
 Greeting: stopped at step 2 of 2, for the user
 ```
 
-Between Begin and this sign-off, nobody had to ask you anything.
+Between the start and this sign-off, nobody had to ask you anything.
 
 ## Quick start
 
@@ -98,7 +98,7 @@ check = { gate = "user_review" }
 
 The first step passes when the script really prints `hello`. The second passes when you say so.
 
-**2. Start it.** In that folder, run `saga start greeting`, then `saga window`, and press Begin.
+**2. Start it.** In that folder, run `saga start greeting`, then `saga window`.
 
 **3. Tell your agent:** "Run `saga status`, do the step it prints, then run `saga go`. Keep going until the saga is complete."
 
@@ -308,7 +308,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 | Command | What it does |
 | --- | --- |
 | `saga init` | asks for your reviewer command and saves it |
-| `saga start <saga>` | starts a saga, which waits for you to begin it |
+| `saga start <saga>` | starts a saga at its first step |
 | `saga status` | prints the step or the question each saga is at |
 | `saga go` | runs every gate it can, until one needs the agent or you |
 | `saga stop` | pauses a saga until `saga go --saga <name>` |

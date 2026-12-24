@@ -17,7 +17,7 @@ To have an agent see a saga through:
 2. Copy `~/.config/saga/scripts/check` into the project as `scripts/check`, and fill it in for the project.
 3. Set `hooks.review = "via claude --read-only"` in the global config, so every project runs the same reviewer.
 4. Connect the harness, as the sections below state.
-5. Run `saga start <saga>`, and once the plan is settled press Begin in the window.
+5. Once the plan is settled, run `saga start <saga>`.
 
 The agent then works the step `saga status` prints and runs `saga go`. The run checks the step, goes on through every gate that passes, and stops when the agent or the user has something to answer.
 While the agent sleeps, the `saga go --session` started at its stop keeps the saga moving as the user answers. It wakes the agent only when a stop needs the agent's work.

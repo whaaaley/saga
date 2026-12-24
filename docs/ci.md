@@ -19,21 +19,19 @@ goal = "Build the release notes"
 check = { gate = "command_succeed", run = "sh scripts/notes" }
 ```
 
-## The four commands
+## The three commands
 
-Every job runs the same four commands, in this order:
+Every job runs the same three commands, in this order:
 
 ```sh
 saga start release
-saga accept
 saga go
 saga status
 ```
 
-1. `saga start` starts the saga, which then asks a person whether to begin.
-2. `saga accept` answers yes. Whoever set up the job has already decided that it should run, so the job may give this one answer itself.
-3. `saga go` runs every check it can, and stops at the first one that fails.
-4. `saga status` decides whether the job passes. Always end with it: `saga go` exits 0 when a step waits for a person, and `saga status` does not.
+1. `saga start` starts the saga at its first step.
+2. `saga go` runs every check it can, and stops at the first one that fails.
+3. `saga status` decides whether the job passes. Always end with it: `saga go` exits 0 when a step waits for a person, and `saga status` does not.
 
 ## What each exit code means for a job
 
@@ -67,7 +65,6 @@ jobs:
       - name: Run the saga
         run: |
           saga start release
-          saga accept
           saga go
           saga status
 ```
@@ -92,7 +89,6 @@ steps:
   - bash: |
       set -e
       saga start release
-      saga accept
       saga go
       saga status
     displayName: Run the saga
@@ -126,7 +122,6 @@ jobs:
       - name: Run the saga up to the question
         run: |
           saga start release
-          saga accept
           saga go
           code=0
           saga status || code=$?
@@ -153,7 +148,6 @@ jobs:
           path: .
       - name: Accept, and run the rest
         run: |
-          saga accept
           saga go
           saga status
 ```

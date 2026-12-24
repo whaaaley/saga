@@ -52,7 +52,7 @@ saga changes who decides that a step is done:
 
 - **The agent sees one step.** `saga status` prints only the active step. The agent cannot reorder the work, skip ahead to an easier item, or start the implementation before the tests exist.
 - **A check decides, not the agent.** A step unlocks only when its check passes: a command's exit status, a file's presence, a reviewer's answer, or your own press. An agent cannot mark its own step done, since no command it runs does that.
-- **Reviews loop until clean.** A review step passes when its reviewer approves, or when you accept one the reviewer escalated to you. A rejection's findings come back to the agent as its next work, so review and fix repeat instead of happening once, until the round cap turns the stop into one you answer.
+- **Reviews loop until clean.** A review step passes only when its reviewer approves. A rejection's findings come back to the agent as its next work, so review and fix repeat instead of happening once, until the round cap turns the stop into one you answer.
 - **The order is the method.** A saga such as `feature` encodes a way of working: contract, failing tests, implementation, each reviewed. Every feature runs the same loop rather than whatever order the agent chose that day.
 - **saga moves itself.** `saga go` goes on through every gate that passes, until a check fails, a review rejects or a question comes up for you. The harness runs `saga go --session <id>` each time the agent stops, which wakes the agent only with a stop it answers.
 - **A question for you stops the run.** The saga stops with one question, and `saga status` exits 3, so the agent stops rather than loops. The work goes on once you answer.
@@ -368,7 +368,7 @@ Steps inside an entry have no ids, so saga knows the active step by its place in
 ### The ids saga writes
 
 - `saga start` writes `id = "c<n>"`, `<n>` the first free number from 1, into each top-level entry of the started file that has none, a milestone entry aside. It uses toml_edit, which keeps the file's comments, spacing and order.
-- Begin and the command that keeps an edit do the same for entries added since, so an entry inserted above worked steps never moves what passed onto other work.
+- `saga start` and the command that keeps an edit do the same for entries added since, so an entry inserted above worked steps never moves what passed onto other work.
 - No other command writes a saga file, and an included file is never written. Until then `status` shows a new entry without an id, and the agent leaves `id` out of one it adds.
 - A saga started from the global folder is never written, since every project reads it, so its run takes no edit to that file. Every command that reads the saga exits 2 with `<path> is shared by every project: copy it into this project to edit it`, until the edit is put back or the run is ended. An edit to a shared chapter that a project's saga includes is taken like any other.
 
@@ -412,7 +412,7 @@ Trust moves to a separate tool, as PLAN.md records. Until then the deny rules in
 
 In the window:
 
-- Each of saga's questions shows where it applies: a sign-off on its step's row, an end on the saga's header, and Begin beside WAITING. Any other tool's requests for the project are listed, with Accept and Reject, Accept first so one Tab reaches it.
+- saga's own sign-off shows on its step's row. Any other tool's requests for the project are listed, with Accept and Reject, Accept first so one Tab reaches it.
 - A press runs `<tool> accept --id <id>` or `<tool> reject --id <id> <reason>` with its working directory set to the request's `project` and its arguments passed directly, never through a shell.
 
 ### Prevention

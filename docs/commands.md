@@ -6,7 +6,7 @@ A saga's life from the command line looks like this, each command run from the p
 
 ```sh
 saga lint greeting     # is the saga file sound?
-saga start greeting    # lay the steps down; you press Begin in the window
+saga start greeting    # begin at the first step
 saga status            # what is the agent to do now?
 saga go                # run the checks, and stop where one does not pass
 saga end --reason "done" greeting
@@ -16,12 +16,12 @@ saga end --reason "done" greeting
 
 | Command | What it does | Who runs it |
 | --- | --- | --- |
-| [`saga start`](#saga-start) | starts a saga, which waits for you to begin it | you or the agent |
+| [`saga start`](#saga-start) | starts a saga at its first step | you or the agent |
 | [`saga go`](#saga-go) | runs every gate it can, until one needs someone | the agent, and its stop hook |
 | [`saga status`](#saga-status) | says where each saga stands | anyone |
 | [`saga stop`](#saga-stop) | pauses a saga | you or the agent |
-| [`saga end`, `saga restore`](#saga-end) | finishes a saga for good, or asks to bring one back | you or the agent |
-| [`saga accept`, `saga reject`](#saga-accept-and-saga-reject) | answer a question | you, through the window's buttons |
+| [`saga end`, `saga restore`](#saga-end) | finishes a saga for good, or brings one back | you or the agent |
+| [`saga accept`, `saga reject`](#saga-accept-and-saga-reject) | answer a sign-off | you, through the window's buttons |
 | [`saga lint`](#saga-lint) | names weak checks and edits that break a run | anyone |
 | [`saga init`](#saga-init) | sets your reviewer | you |
 | [`saga issues`](#saga-issues) | prints the project's backlog | the window |
@@ -36,7 +36,7 @@ Every command exits with one of four codes:
 | 0 | it worked |
 | 1 | from `status`: a saga is running, paused or stopped for the agent; from `lint`: a check is weak |
 | 2 | bad usage, a bad saga file, no saga started, a refused command, or a run that stopped on something the agent answers |
-| 3 | from `status`: every saga left waits for the user; from `end` and `restore`: the user has to answer first |
+| 3 | from `status`: every saga left waits for the user |
 
 [Running a saga in CI](ci.md) shows what each means for a job.
 
@@ -80,7 +80,7 @@ Every step or stop a command prints ends with one `next:` line telling the agent
 | stopped for the agent on a failed check or build, or on a need that has not passed | `next: fix what failed, then run saga go` |
 | stopped for the agent on findings, from a reviewer or the user | `next: fix each finding, then run saga go` |
 | stopped for the user on a sign-off | `next: show the user the work, then stop` |
-| stopped for the user on any other question | `next: tell the user what waits on them, then stop` |
+| a stuck step | `next: tell the user why it is stuck, then stop; run saga go once you have their answer` |
 | paused | `next: tell the user the saga is paused, then stop` |
 
 A saga file can word the line itself:
@@ -130,36 +130,37 @@ A stop for the agent is one of:
 - a check or build that failed;
 - a review that rejected, or a fix of it whose gate did not pass;
 - a step the user rejected;
+- a step that is stuck, as [Stuck steps](#stuck-steps) states;
 - an entry, a step or an included chapter, that names another in its `needs` which has not passed yet, as [Dependencies](sagas.md#dependencies) states.
 
 The agent answers it with `saga go`, once it has fixed what the stop names.
 
-A stop for the user asks one question, of one of these kinds:
-
-| Kind | Raised by | Accept | Reject |
-| --- | --- | --- | --- |
-| `begin` | `saga start` | the first step becomes active | the saga still waits to begin |
-| `sign-off` | a `user_review` step | the step passes | a stop for the agent, the reason its finding |
-| `escalated` | a reviewer that escalated or gave no answer | the step passes | a stop for the agent, the reason a finding of that round |
-| `capped` | the round cap | the gate runs again, its count cleared | a stop for the agent, its count cleared and the reason a finding |
-| `end` | `saga end` on an unfinished saga | the saga ends | the saga goes back to the stop it was at |
-| `restore` | `saga restore` | the kept run comes back | nothing changes |
+Only a `user_review` step stops for the user. It asks for a sign-off: Accept passes the step, and Reject stops it for the agent with the reason as its finding.
 
 - After an Accept the run goes on. The session's driver, the `saga go --session <id>` its stop hook started, waits for the answer and runs the next gates. With no driver waiting the saga reads `running` with `next: run saga go`.
-- Every Reject carries a reason, which reaches the agent: as a finding where the table says so, and otherwise as a `rejected: <reason>` line on the saga's block. `saga go --session` wakes the agent with it.
-- Accepting a `capped` question never passes a check that fails, so a gate still opens only when its condition holds. To skip a check for good, the user has the agent edit the saga.
-- A saga asks one question at a time. An `end` raised while another question waits is asked first. Once it is answered the older question returns only if the step that raised it is still there and still stopped.
+- Every Reject carries a reason, which reaches the agent as a finding. `saga go --session` wakes the agent with it.
+- Starting, ending and restoring a saga ask nothing and act at once.
+
+### Stuck steps
+
+A step is stuck when its reviewer escalates or gives no answer, or when it reaches [the round cap](#the-round-cap). It stops for the agent with `stop: stuck: <why>`, and the agent tells the user in the chat.
+
+- `saga go` tries the step again, with its count of failures started over. It never passes a check that fails, so a gate still opens only when its condition holds.
+- A stop hook's `saga go --session` reports a stuck step once and never tries it again by itself, so an agent does not loop on it.
+
+### The sign-off
+
 - A run reaching a `user_review` step stops there at once, counting nothing.
 
 ### The round cap
 
-A step that keeps failing stops for the user, so an agent never loops on it.
+A step that keeps failing gets stuck, so an agent never loops on it.
 
 - The cap is the saga config's `saga.round_cap`, a whole number of at least 1, or `DEFAULT_ROUND_CAP`, set in `crates/saga/src/gates/review.rs`, when the file or the key is missing. Any other value exits 2 with `cannot read <path>: saga.round_cap is not a whole number of at least 1`.
 - A step's count rises by one on each review rejection. It also rises on each failed check that answers the agent's work: a check `saga go` runs again after the step stopped for the agent, or one that runs after a builder. A fix's failed checks count the same way.
 - The first check of a step or fix the run has just reached counts nothing, since nobody has worked on it yet.
-- The outcome that brings the count to the cap stops the run for the user with a `capped` question, whose title gives the last failure, instead of stopping it for the agent.
-- The count clears when the step passes, when the user answers, and when the saga starts over.
+- The outcome that brings the count to the cap leaves the step stuck, the last failure as its reason.
+- The count clears when the step passes, when `saga go` tries a stuck step again, when the user answers, and when the saga starts over.
 
 ### Fixes after a rejected review
 
@@ -169,7 +170,7 @@ An `agent_review` step may hold `on_dirty = "<saga>"`, resolved as an include is
 - A rejected review below the round cap always stops for the agent. When its step has `on_dirty` it stops on the first fix, showing the findings beside that fix's goal and check.
 - `saga go` then runs that fix's gate, handing an `agent_build` fix to the builder with the findings.
 - When a fix passes, the run reaches the next one and runs its gate, stopping for the agent on the first that does not pass. After the last it goes on to the next review.
-- A review rejection that reaches the round cap starts no fix. When the user rejects that `capped` question, the agent's stop starts the fixes as any rejection does.
+- A review rejection that reaches the round cap leaves the step stuck and starts no fix.
 
 ### Rounds
 
@@ -186,8 +187,8 @@ An `agent_review` step may hold `on_dirty = "<saga>"`, resolved as an include is
 | --- | --- |
 | `approve` | the step passes and the run goes on |
 | `reject`, none of whose findings stand, as [Which findings stand](gates.md#which-findings-stand) states | the same |
-| `reject`, with any left | the run stops for the agent with those, or for the user with a `capped` question when it reaches the round cap |
-| `escalate` | the run stops for the user with an `escalated` question |
+| `reject`, with any left | the run stops for the agent with those, or with the step stuck when it reaches the round cap |
+| `escalate` | the run stops for the agent with the step stuck, the reason the reviewer's |
 | cancelled, because the saga file changed during the review | it counts nothing, and the run decides again |
 
 ### When the run that started a review dies
@@ -329,25 +330,19 @@ It sets up nothing else:
 
 ```text
 $ saga start greeting
-Greeting: waits for the user to begin it
+Greeting: running step 1 of 2
 state: /home/you/project/.saga/state/greeting.toml
 window: saga window /home/you/project
-stop: begin: Greeting
-id: 0c77d1e2b9f3a648
+goal: Write greet.sh, which prints hello
+check: command `sh greet.sh` must pass and print hello
 ```
 
-`saga start [--force] <saga>` lays a saga's steps down. The new run is stopped for the user with a `begin` question, and no step is active until the user presses Begin.
+`saga start [--force] <saga>` lays a saga's steps down and begins the first one. It runs no gate: `saga go` does.
 
 What it prints:
 
-- The stop's block, whose first line is `<Name>: waits for the user to begin it`.
+- The saga's block, as `saga status` prints it.
 - After that line, `state: <path>`, the absolute path of the run's state file, and `window: saga window <project>`. The project's absolute path is single-quoted whenever it holds anything but letters, digits, `/`, `.`, `_` and `-`, so the line runs as printed. It never names the unlock folder, where the user's requests wait, as [Requests](sagas.md#requests) states.
-
-Beginning it:
-
-- The window's Begin runs `saga accept --id <id>` on the `begin` question, which makes the first step active and prints `begun <name>`.
-- A reject leaves the saga waiting to begin, its reason shown to the agent.
-- Until then `saga go --saga <name>` exits 2 with `<name> waits for the user: begin`.
 
 Which file it reads:
 
@@ -364,8 +359,8 @@ When a saga of that name is already started:
 - Without `--force` it exits 2 while that saga is not complete, one reopened by an appended step included.
 - It also exits 2 when that saga, complete or not, was started from another path, so `sagas/plan.toml` and `other/plan.toml` never share a state by accident.
 - It replaces a complete saga's state started from the same path.
-- With `--force` it replaces that name's state in every case, running or complete, same path or another, and touches no other saga's state. The new run waits to begin like any other.
-- A `start` that would replace a state that does not parse exits 2, with `--force` or without, with `<name> cannot be read: the user ends it in the window first`, and writes an end request. Once the user's End removes it, `start` begins anew.
+- With `--force` it replaces that name's state in every case, running or complete, same path or another, and touches no other saga's state. The new run begins at its first step like any other.
+- A `start` that would replace a state that does not parse exits 2, with `--force` or without, with `<name> cannot be read: end it with saga end --reason <text> <name> first`. After that, `start` begins anew.
 
 ### `saga go`
 
@@ -380,7 +375,7 @@ check: command `sh greet.sh` must pass and print hello
 next: fix what failed, then run saga go
 ```
 
-`saga go [--saga <name>]` runs every gate saga can check by itself, one after another. It stops when one does not pass, a question comes up for the user, the saga is paused, or it is complete.
+`saga go [--saga <name>]` runs every gate saga can check by itself, one after another. It stops when one does not pass, a `user_review` step asks the user, the saga is paused, or it is complete.
 It exits 2 when a saga stopped for the agent, and 0 otherwise.
 
 - The gates it runs are a `command_succeed`, `file_exists`, `file_updated`, `file_sections` or `agent_build` check, a fix, and an agent review.
@@ -394,7 +389,7 @@ Which sagas it drives:
 | drives | that saga | every started saga, in name order, each to its stop |
 | a stop for the agent | answers it | answers it only when one saga is started, so one session never reruns what another session's agent has not fixed |
 | a paused saga | takes it up again | skips it |
-| a saga waiting for the user | exits 2 with `<name> waits for the user: <kind>` | prints its block |
+| a saga waiting for the user | exits 2 with `<name> waits for the user: sign-off` | prints its block |
 | a complete saga | prints `<Name>: complete` and exits 0 | the same |
 
 What it prints:
@@ -421,7 +416,7 @@ How it runs a gate:
 
 It exits 2, waking the agent, with:
 
-- the block of the first stop for the agent it has not reported, the user's reject among them, headed `the user rejected step <n>: <reason>`, or `the user rejected the <kind> question: <reason>` for a question that names no step;
+- the block of the first stop for the agent it has not reported, the user's reject among them, headed `the user rejected step <n>: <reason>`;
 - `the user pressed <answer> on the <kind> request of <tool>: <title>` and the saga's block on an acted press that leaves no new stop, such as the one completing the saga;
 - the saga's completion block, once, when its own run completes a saga.
 
@@ -443,7 +438,7 @@ One driver for each session:
 - It never waits: it records the pause, prints one line and exits 0.
 - With no gate running that line is `<Name>: paused at step <n> of <total>`.
 - With one running it is `<Name>: pauses once the <check|build|review> of step <n> finishes`. The saga reads `running` until that gate's result is recorded and `paused` after, so nothing already paid for is lost.
-- A pause sits over whatever stop the gate led to, a question for the user included. `saga go --saga <name>` lifts it and goes on from that stop: a stop for the agent or the user that came up under the pause is shown rather than answered.
+- A pause sits over whatever stop the gate led to, a sign-off included. `saga go --saga <name>` lifts it and goes on from that stop: a stop for the agent or the user that came up under the pause is shown rather than answered.
 - Pausing a paused saga prints the same line and changes nothing. A complete one exits 2 with `<name> is complete`, and one waiting for the user with `<name> already waits for the user`.
 
 ### `saga status`
@@ -586,9 +581,7 @@ Each failure exits 2 and prints no issue, so the window keeps the backlog it las
 
 `saga end [--run <id>] --reason <text> <name>` finishes a saga for good, always a whole one. The run is kept under `.saga/completed/`, not deleted.
 
-- A complete saga whose file has not been edited since, so its hash still matches as [Noticing an edit](sagas.md#noticing-an-edit) states, ends at once: it prints `ended <name>` and exits 0.
-- Ending any other saga is the user's decision, whether it is running, stopped, paused, not yet begun, complete with an edit that adds work, or broken. `saga end` asks an `end` question, prints `end of <name> waits for the user` and exits 3.
-- The window then shows END REQUESTED with the reason and End and Keep buttons on the saga's row, even for a saga it otherwise hides as broken.
+- It acts at once, whether the saga is complete, running, stopped, paused or broken, prints `ended <name>` and exits 0.
 
 When it refuses, with exit 2:
 
@@ -596,12 +589,6 @@ When it refuses, with exit 2:
 - while a gate of the saga runs, with `a check of step <n> is running; wait for it to finish`, or `a review of step <n>` or `a build of step <n>`;
 - while one runs on a saga whose state does not parse, with `a check or review of <name> is running; wait for it to finish`;
 - with `--run <id>`, unless `<id>` is the saga's run, as `saga status --list` printed it: `<name> was restarted since run <id>; it acts on no other run`.
-
-How the user answers:
-
-- End runs `saga accept --id <id>` on the `end` question, which prints `ended <name>` and exits 0.
-- Keep runs `saga reject --id <id> <reason>`, which removes the question, prints `kept <name>` and exits 0. The saga stays at the stop it was at, the reason shown to the agent.
-- A request is bound to its run, so a press after the saga's run changed exits 2 as stale. A later end of the same saga replaces the request, so a press on the old one exits 2 as stale too.
 
 After it ends:
 
@@ -632,7 +619,7 @@ A broken saga always ends too, keeping whatever can still be read:
 
 #### An end that is cut off
 
-- Only once the user's End is pressed, or the end needs none, and before anything is removed, saga writes `.saga/ended/<op>.toml`. It holds the operation id, saga, run (`unknown` for a state that does not parse), reason, time and `done = false`. An end whose record cannot be written exits 2 and removes nothing.
+- Before anything is removed, saga writes `.saga/ended/<op>.toml`. It holds the operation id, saga, run (`unknown` for a state that does not parse), reason, time and `done = false`. An end whose record cannot be written exits 2 and removes nothing.
 - The kept folder is built first as `.saga/completed/.<name>-<run>.partial/` and renamed into place only once every file is written, so `.saga/completed/<name>-<run>/` existing means the copy is whole. Only then are the run's state and history removed.
 - Once the run is kept and its requests and runners are gone, saga rewrites the record with `done = true`.
 - Every command that takes the lock first finishes any record still `done = false`, and only while the saga's state is absent or is the one the record names. It never touches another run.
@@ -641,25 +628,18 @@ A broken saga always ends too, keeping whatever can still be read:
 
 ### `saga restore`
 
-`saga restore [--run <id>] <name>` asks to bring a kept run back. That is always the user's decision, since it returns work the user ended.
+`saga restore [--run <id>] <name>` brings a kept run back.
 
 - It takes the newest kept folder of `<name>` by its `kept.toml` time, or the newest of the run `--run` names.
-- It writes a restore request, replacing any earlier one of the saga, prints `restore of <name> run <id> waits for the user` and exits 3.
+- It copies the kept `state.toml` and `history.log` back into `.saga/state/` and `.saga/history/`, leaving the kept folder as it was, prints `restored <name> run <id>`, then the saga's block, and exits 0.
 
-It exits 2 and asks for nothing:
+It exits 2 and restores nothing:
 
 | When | It prints |
 | --- | --- |
 | a run of that name is started | `<name> is started; end it before restoring a run` |
 | no kept run matches | `<name> has no kept run` or `<name> has no kept run <id>` |
 | the run is an `unknown` one | `run <id> of <name> was kept broken, so it cannot be restored` |
-
-How the user answers:
-
-- A restore request of a saga with no tab shows in the window's requests strip as `restore <name> run <id>` with Leave and Restore, each running its command at the click. The sign-off dialog opens by itself for one that arrives after the window's first read.
-- Restore runs `saga accept --id <id>` on the `restore` question. It copies the kept `state.toml` and `history.log` back into `.saga/state/` and `.saga/history/`, leaving the kept folder as it was, prints `restored <name> run <id>` and exits 0.
-- It exits 2 as stale when a run of that name started since or the kept state changed.
-- Leave runs `saga reject --id <id> <reason>` and restores nothing.
 
 What comes back:
 
@@ -671,21 +651,16 @@ What comes back:
 `saga accept [--id <id>]` and `saga reject [--id <id>] <reason>` answer the question a saga asks the user, as the window's buttons run them. The agent never runs them, as [Prevention](sagas.md#prevention) states.
 
 - The window always passes the id it drew, so a press never answers a newer question.
-- Without `--id` they answer the one question waiting in the project. With several they exit 2 with `several sagas wait for the user: name one with --id`, then one line for each, `<id> <name>: <kind>: <title>`.
-- Each takes saga's lock, does what the table in [Stops](#stops) states in one state write, removes the request file and exits 0. It never runs a gate itself, so a press returns at once.
-- An end writes its record first, so an answer cut off anywhere finishes at the next command without acting twice.
+- Without `--id` they answer the one question waiting in the project. With several they exit 2 with `several sagas wait for the user: name one with --id`, then one line for each, `<id> <name>: sign-off: <title>`.
+- Each takes saga's lock, does what [Stops](#stops) states in one state write, removes the request file and exits 0. It never runs a gate itself, so a press returns at once.
 - The reason is one line. A missing or blank one exits 2 with `a reject needs its reason`, and one holding a newline or other control character with `a reject reason must be one line with no control characters`.
 - With nothing waiting both exit 2 with `nothing waits for the user`, and with an id whose question has gone, with `request <id> is stale: the window shows the current one`.
 
 Each prints one of these lines, then the saga's block:
 
-| The question | `saga accept` | `saga reject` |
-| --- | --- | --- |
-| `begin` | `begun <name>` | `not begun <name>` |
-| `sign-off`, `escalated` | `passed step <n>` | `rejected step <n>: <reason>` |
-| `capped` | `step <n> runs again` | `rejected step <n>: <reason>` |
-| `end` | `ended <name>` | `kept <name>` |
-| `restore` | `restored <name> run <id>` | `left <name> run <id>` |
+| `saga accept` | `saga reject` |
+| --- | --- |
+| `passed step <n>` | `rejected step <n>: <reason>` |
 
 ### `saga lint`
 

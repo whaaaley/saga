@@ -10,7 +10,7 @@ The other files in `docs/` state the rules. This document shows the words, with 
 | 0 | success, or complete; `saga go` when every saga it drove waits for the user, is paused or is complete |
 | 1 | `status` while a saga is running, paused or stopped for the agent; `lint` with warnings |
 | 2 | bad usage, a bad saga file, no saga started, or a refused command; also `saga go` stopping for the agent, which the harness's rewake hook relies on to resume the agent |
-| 3 | `status` once every saga left waits for the user; an end or restore that waits on the user |
+| 3 | `status` once every saga left waits for the user |
 
 ## The hint block
 
@@ -33,7 +33,7 @@ When more than one saga is started, every `saga go` that a `hint:` or `next:` li
 | a fix of a rejected review | `going runs this fix's check; the review runs again once every fix passes` | `fix each finding, then run saga go` |
 | the user's reject of a user step | `going asks the user again` | `fix each finding, then run saga go` |
 | a sign-off | `the user answers this in the window` | `show the user the work, then stop` |
-| any other question | `the user answers this in the window` | `tell the user what waits on them, then stop` |
+| a stuck step | `going tries again, with the count of failures started over` | `tell the user why it is stuck, then stop; run saga go once you have their answer` |
 | paused | `saga go --saga <name> takes it up again where it stopped` | `tell the user the saga is paused, then stop` |
 
 ## Scenarios
@@ -106,7 +106,7 @@ skill: read saga's SKILL.md before acting on this output
 next: fix each finding, then run saga go
 ```
 
-### 5. A question for the user
+### 5. A sign-off
 
 ```text
 Search: stopped at step 9 of 12, for the user
@@ -120,13 +120,23 @@ skill: read saga's SKILL.md before acting on this output
 next: show the user the work, then stop
 ```
 
-The `stop:` line of the other kinds:
+Only a `user_review` step asks the user. A step that is stuck stops for the agent instead, who asks in the chat. A step is stuck when its reviewer escalates or gives no answer, or when it has failed as often as the round cap allows:
 
 ```text
-stop: begin: Search
-stop: escalated: the reviewer asks whether search should match labels
-stop: capped: failed 5 times: `scripts/check test` exited with exit status: 101, expected 0
-stop: end: the search moved to another project
+Search: stopped at step 6 of 12, for the agent
+stop: stuck: the reviewer asks whether search should match labels
+goal: Review the tests
+check: the reviewer approves
+
+hint: going tries again, with the count of failures started over
+skill: read saga's SKILL.md before acting on this output
+next: tell the user why it is stuck, then stop; run saga go once you have their answer
+```
+
+At the round cap the line reads:
+
+```text
+stop: stuck: failed 5 times: `scripts/check test` exited with exit status: 101, expected 0
 ```
 
 ### 6. The user answers in the window (wake through `saga go --session`)
@@ -153,20 +163,6 @@ finding: 1. the empty state needs a message
 hint: going asks the user again
 skill: read saga's SKILL.md before acting on this output
 next: fix each finding, then run saga go
-```
-
-A rejected question that names no step still stands, with its reason:
-
-```text
-the user rejected the begin question: split the export chapter first
-Search: waits for the user to begin it
-stop: begin: Search
-id: 0c77d1e2b9f3a648
-rejected: split the export chapter first
-
-hint: the user answers this in the window
-skill: read saga's SKILL.md before acting on this output
-next: tell the user what waits on them, then stop
 ```
 
 ### 7. A saga is paused
@@ -236,7 +232,6 @@ stop: <what>
   <the last 40 lines of a failing check>
 id: <id>
   <each line of the question's detail>
-rejected: <reason>
 goal: <goal>
 check: <check>
 finding: <k>. <text>
@@ -250,7 +245,7 @@ next: <the stop's answer>
 
 - The `since your last answer:` list is capped at 10 gates, with `and <k> more` after that.
 - A failing check shows its last 40 lines. The full output stays in the agent log and the window's sidebar.
-- `id:`, the detail and `rejected:` belong to a question for the user, and `finding:`, `skipped:` and `second opinion failed:` to a stop for the agent. The agent has nothing to do about the last two.
+- `id:` and the detail belong to a sign-off, and `finding:`, `skipped:` and `second opinion failed:` to a stop for the agent. The agent has nothing to do about the last two.
 
 ## Hooks
 
@@ -296,18 +291,18 @@ chapter 1: Search
 
 ### `saga start [--force] [--session <id>] <saga>`
 
-Starts a run that waits for the user's Begin. Exit 0, or 2 when a run of that name is not complete or the file is bad.
+Starts a run at its first step. Exit 0, or 2 when a run of that name is not complete or the file is bad.
 
 ```text
-Search: waits for the user to begin it
+Search: running step 1 of 12
 state: /home/dustin/work/demo/.saga/state/feature.toml
 window: saga window /home/dustin/work/demo
-stop: begin: Search
-id: 0c77d1e2b9f3a648
+goal: Write the contract for saga search
+check: command `test -s PLAN.md` must pass
 
-hint: the user answers this in the window
+hint: saga go runs every gate it can until one does not pass
 skill: read saga's SKILL.md before acting on this output
-next: tell the user what waits on them, then stop
+next: run saga go
 ```
 
 ### `saga go [--saga <name>]`
@@ -358,7 +353,7 @@ With several waiting and no `--id`, exit 2:
 ```text
 saga: several sagas wait for the user: name one with --id
 91b7c2d0e8a4f635 search: sign-off: Show the user the results page
-0c77d1e2b9f3a648 export: begin: Export
+0c77d1e2b9f3a648 export: sign-off: Show the user the export page
 ```
 
 ### `saga status [--saga <name>] [--session <id>]`

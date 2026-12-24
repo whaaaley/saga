@@ -723,7 +723,7 @@ claims = [
   { op = "contains", value = "| 0 | it worked |" },
   { op = "contains", value = "| 1 | from `status`: a saga is running, paused or stopped for the agent;" },
   { op = "contains", value = "| 2 | bad usage, a bad saga file, no saga started, a refused command, or a run that stopped on something the agent answers |" },
-  { op = "contains", value = "| 3 | from `status`: every saga left waits for the user;" },
+  { op = "contains", value = "| 3 | from `status`: every saga left waits for the user |" },
   { op = "matches", pattern = "exit-codes-hint-and-next" },
 ]
 why = """

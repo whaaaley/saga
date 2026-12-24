@@ -122,7 +122,7 @@ The outcome is the first of these that applies:
 
 | When | The step |
 | --- | --- |
-| any reviewer escalates | stops for the user with each escalating reviewer's reason, as `[<reviewer>] <reason>` joined by `; ` |
+| any reviewer escalates | is stuck, as [Stuck steps](commands.md#stuck-steps) states, with each escalating reviewer's reason, as `[<reviewer>] <reason>` joined by `; ` |
 | any finding of a rejecting reviewer stands, as [Which findings stand](#which-findings-stand) states | is rejected with those, each opened by `[<reviewer>] `, numbered from 1 across the list in list order |
 | nothing stands against it | passes |
 

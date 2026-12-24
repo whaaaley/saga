@@ -102,7 +102,7 @@ Exit 1 means a step is still yours or a gate still runs, so stopping there leave
 Leave a paused saga alone until the user asks for it again, then run `saga go --saga <name>`
 The user paused it with `saga stop`, and a bare `saga go` and the Stop hook both pass it by
 
-Expect a completed run, once the user accepts it, to move to `.saga/completed/<name>-<run>/` and its tab to leave the window, running it again with `saga start <name>` and the user's Begin
+Expect a completed run, once the user accepts it, to move to `.saga/completed/<name>-<run>/` and its tab to leave the window, running it again with `saga start <name>`
 The run is kept, not lost, so restarting it is a fresh run rather than a repair
 
 Run `saga status` in a project whose tab does not appear after `saga window` there, reading why it holds no started saga at the current version

@@ -62,7 +62,7 @@ In `[saga-window]`:
 | `subpixel_text` | whether text is drawn with subpixel smoothing; global file only | `true` |
 | `shortcuts_on_start` | whether the window opens with its shortcuts shown; global file only | `true` |
 
-The window accepts nothing for you: only a `user_review` step asks, and only you answer it. An older config that still sets `saga-window.auto_accept` runs as if it did not, with a warning to remove it.
+The window accepts nothing for you: only a `user_review` step asks, and only you answer it.
 
 ## Where saga finds its config
 
