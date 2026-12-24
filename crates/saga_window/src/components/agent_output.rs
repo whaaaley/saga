@@ -9,7 +9,7 @@ const ACTIONS: [&str; 4] = ["Read ", "Edit ", "Write ", "Bash "];
 pub struct AgentRun {
   pub agent: String,
   pub step: usize,
-  pub goal: String,
+  pub title: String,
   pub running: bool,
   pub started: u64,
   pub ended: Option<u64>,
@@ -48,8 +48,7 @@ pub struct Round {
   pub items: Vec<Item>,
   pub result: Vec<String>,
   pub verdict: Option<Verdict>,
-  pub reviewer: Option<(usize, String)>,
-  pub names: Vec<String>,
+  pub joined: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -76,74 +75,31 @@ fn opened(number: usize, started: u64) -> Round {
     items: Vec::new(),
     result: Vec::new(),
     verdict: None,
-    reviewer: None,
-    names: Vec::new(),
+    joined: false,
   }
 }
 
-fn reviewer_of(agent: &str) -> Option<(usize, String)> {
-  let mut words = agent.split(' ').peekable();
-  if words.next_if_eq(&"second-opinion").is_some() {
-    return Some((usize::MAX, String::from("second opinion")));
-  }
-  let (Some("reviewer"), Some(second)) = (words.next(), words.next()) else { return None };
-  let (k, name) = match second.parse::<usize>() {
-    Ok(k) => (k, words.next().filter(|word| *word != "round").map_or_else(|| format!("reviewer {k}"), String::from)),
-    Err(_) if second != "round" => (0, String::from(second)),
-    Err(_) => return None,
-  };
-  Some((k, field_after(agent, "model").map_or(name.clone(), |model| format!("{} ({})", name, model))))
+const SECOND_OPINION: &str = "second-opinion";
+
+fn first_word(round: &Round) -> Option<&str> {
+  round.agent.as_deref()?.split(' ').next()
 }
 
-fn field_after<'a>(agent: &'a str, key: &str) -> Option<&'a str> {
-  let words: Vec<&str> = agent.split(' ').collect();
-  words.windows(2).find(|pair| pair[0] == key).map(|pair| pair[1])
+fn reviews(round: &Round) -> bool {
+  matches!(first_word(round), Some("reviewer" | SECOND_OPINION))
 }
 
 fn round_field(agent: Option<&str>) -> Option<usize> {
-  field_after(agent?, "round")?.parse().ok()
+  let mut words = agent?.split(' ').skip_while(|word| *word != "round");
+  words.nth(1)?.parse().ok()
 }
 
-fn joins_round(rounds: &[Round], number: usize, k: usize) -> bool {
-  rounds.iter().rev().take_while(|round| round.number == number).all(|round| match &round.reviewer {
-    Some((other, _)) if *other == k => round.ended.as_ref().is_some_and(|(_, outcome)| matches!(outcome.as_str(), "no verdict" | "sent back")),
-    Some(_) => true,
-    None => false,
-  })
+pub fn heading_step(round: &Round) -> Option<String> {
+  round.step.map(|step| format!("step {step}"))
 }
 
-fn name_reviewers(rounds: &mut [Round]) {
-  let Some(number) = rounds.last().map(|round| round.number) else { return };
-  let start = rounds.iter().rposition(|round| round.number != number).map_or(0, |found| found + 1);
-  let mut parts: Vec<(usize, String)> = rounds[start..].iter().filter_map(|round| round.reviewer.clone()).collect();
-  parts.sort_by_key(|(k, _)| *k);
-  parts.dedup_by_key(|(k, _)| *k);
-  for round in &mut rounds[start..] {
-    round.names = Vec::new();
-  }
-  rounds[start].names = parts.into_iter().map(|(_, name)| name).collect();
-}
-
-pub fn heading_names(round: &Round) -> Option<String> {
-  let mut parts = Vec::new();
-  if let Some(step) = round.step {
-    parts.push(format!("step {step}"));
-  }
-  if !round.names.is_empty() {
-    parts.push(round.names.join(", "));
-  }
-  (!parts.is_empty()).then(|| parts.join(" / "))
-}
-
-pub fn joined(round: &Round) -> bool {
-  round.reviewer.is_some() && round.names.is_empty()
-}
-
-pub fn result_label(round: &Round) -> String {
-  match &round.reviewer {
-    Some((k, name)) if *k > 0 => name.clone(),
-    _ => String::from("Result"),
-  }
+pub fn result_label(round: &Round) -> &'static str {
+  if first_word(round) == Some(SECOND_OPINION) { "second opinion" } else { "Result" }
 }
 
 pub fn outcome_word(outcome: &str) -> &str {
@@ -155,15 +111,11 @@ pub fn rounds(lines: &[String]) -> Vec<Round> {
   for line in lines {
     if let Some(started) = line.strip_prefix("run: started ") {
       let (at, agent) = started.split_once(' ').map_or((started, None), |(at, agent)| (at, Some(String::from(agent))));
-      let reviewer = agent.as_deref().and_then(reviewer_of);
       let last = rounds.last().map_or(0, |round| round.number);
-      let joins = last > 0 && reviewer.as_ref().is_some_and(|(k, _)| joins_round(&rounds, last, *k));
-      let number = round_field(agent.as_deref()).unwrap_or(if joins { last } else { last + 1 });
-      let mut round = opened(number, at.parse().unwrap_or_default());
+      let mut round = opened(round_field(agent.as_deref()).unwrap_or(last + 1), at.parse().unwrap_or_default());
       round.agent = agent;
-      round.reviewer = reviewer;
+      round.joined = reviews(&round) && rounds.last().is_some_and(|before| before.number == round.number && reviews(before));
       rounds.push(round);
-      name_reviewers(&mut rounds);
       continue;
     }
     if rounds.is_empty() {
@@ -268,7 +220,7 @@ pub fn parse(output: &str) -> Option<AgentRun> {
   let mut lines = output.lines();
   let head = lines.next()?;
   let (agent, rest) = head.split_once(" step ")?;
-  let (step, goal) = rest.split_once(": ")?;
+  let (step, title) = rest.split_once(": ")?;
   let (state, times) = lines.next()?.split_once(' ')?;
   let (running, started, ended, outcome) = match state {
     "running" => (true, times.parse().ok()?, None, None),
@@ -283,7 +235,7 @@ pub fn parse(output: &str) -> Option<AgentRun> {
   Some(AgentRun {
     agent: String::from(agent),
     step: step.parse().ok()?,
-    goal: String::from(goal),
+    title: String::from(title),
     running,
     started,
     ended,

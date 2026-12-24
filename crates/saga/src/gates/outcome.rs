@@ -50,7 +50,7 @@ pub(crate) fn attempt(saga: &Saga, state: &State, gate: Gate, id: &str) -> anyho
     started: process::now_millis(),
     supervisor: process::own_identity()?,
     runner: None,
-    ballots: Vec::new(),
+    answer: None,
     judged: Judged::default(),
     counted: false,
   })
@@ -59,11 +59,7 @@ pub(crate) fn attempt(saga: &Saga, state: &State, gate: Gate, id: &str) -> anyho
 pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer: Answer, unshown: bool) -> anyhow::Result<Receipt> {
   let cleared = machine::without_attempt(stored.clone(), &attempt.hash);
   let read = include::read_saga(&stored.saga);
-  let agent = read.as_ref().ok().and_then(|saga| {
-    let index = machine::index_of(saga, &attempt.entry, attempt.inner)?;
-    saga.chapter.get(index)?.agent.clone()
-  });
-  if !attempt.reviewer.is_empty() && attempt.reviewer != review::reviewer_setting(agent.as_deref()) {
+  if !attempt.reviewer.is_empty() && attempt.reviewer != review::reviewer_set() {
     return cancel(name, cleared, &attempt, String::from("the reviewer command changed while the review ran"));
   }
   let moved = format!("{} changed during the {}", stored.saga, gate_word(attempt.gate));

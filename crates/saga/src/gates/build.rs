@@ -18,16 +18,7 @@ use std::time::Duration;
 pub(crate) const BUILD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<String> {
-  let unset = format!("no agent build set: add saga.hooks.build to {}", path.display());
-  let Some(tools) = review::tools_config_of(path, read)? else { return Err(anyhow::Error::msg(unset)) };
-  let Some(builder) = tools.get(crate::config::BUILD) else { return Err(anyhow::Error::msg(unset)) };
-  let Some(builder) = builder.as_str() else {
-    return Err(anyhow::anyhow!("cannot read {}: saga.hooks.build is not a string", path.display()));
-  };
-  if builder.trim().is_empty() {
-    return Err(anyhow::Error::msg(unset));
-  }
-  Ok(builder.to_string())
+  review::hook_of(path, read, crate::config::WRITE)?.ok_or_else(|| anyhow::anyhow!("no write hook set: add saga.hooks.write to {}", path.display()))
 }
 
 pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter, fixed: &[String]) -> String {
@@ -35,7 +26,7 @@ pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter, fixed: &[String])
   message::text(&Message::BuildBrief(BuildBrief {
     step: at + 1,
     saga: saga.name.clone(),
-    goal: working.goal.clone(),
+    prompt: working.prompt.clone(),
     chapter: entry.and_then(|entry| entry.group.clone()),
     check: router::describe(&working.check, false),
     decisions: std::fs::read_to_string(".saga/decisions.md").ok().map(|decisions| decisions.lines().map(String::from).collect()),
@@ -48,7 +39,7 @@ pub(crate) struct Prepared {
   brief: String,
   step: usize,
   counted: Option<(String, usize, usize)>,
-  goal: String,
+  title: String,
 }
 
 pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepared>> {
@@ -59,11 +50,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
     return Ok(None);
   }
   let (path, read) = crate::config::load();
-  let path = path.as_path();
-  let builder = match &working.agent {
-    Some(agent) => review::agent_commands(path, &read, agent)?.into_iter().next().unwrap_or_default(),
-    None => builder_of(path, &read)?,
-  };
+  let builder = builder_of(&path, &read)?;
   let numbered = state.findings().iter().enumerate().filter(|(_, finding)| state.fixing().is_some() && !finding.answered);
   let fixed: Vec<String> = numbered.map(|(index, finding)| format!("{}. {}", index + 1, finding.text)).collect();
   let brief = brief(saga, state.at(saga), working, &fixed);
@@ -72,7 +59,7 @@ pub(crate) fn prepare(saga: &Saga, state: &State) -> anyhow::Result<Option<Prepa
     brief,
     step: state.at(saga) + 1,
     counted: machine::place_of(saga, state.at(saga)).map(|(entry, inner)| (entry, inner, state.rejected() + 1)),
-    goal: working.goal.clone(),
+    title: working.title.clone(),
   };
   Ok(Some(prepared))
 }
@@ -84,7 +71,7 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
   }
   let hash = keys::hash_key(id);
   let pid = launched.pid();
-  let log = Log::begin(name, crate::state::agents::Head::of("builder"), prepared.step, &prepared.goal, None, prepared.counted.clone(), false);
+  let log = Log::begin(name, "builder", prepared.step, &prepared.title, None, prepared.counted.clone(), false);
   let moved = format!("step {} changed while the builder ran", prepared.step);
   let answer = match run_builder(&prepared.builder, prepared.brief, name, &hash, &log) {
     Ok(Built::Exited) => {

@@ -113,7 +113,6 @@ pub(crate) fn read_saga(path: &str) -> anyhow::Result<Saga> {
 pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
   let (name, spliced) = splice(path, text, Vec::new())?;
   let kinds = crate::features::kinds()?;
-  let agents = crate::features::agents()?;
   let mut chapter = Vec::new();
   let mut entries = Vec::new();
   for (index, (id, group, kind, milestone, written, chapters)) in spliced.into_iter().enumerate() {
@@ -155,27 +154,6 @@ pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
     });
     chapter.extend(chapters);
   }
-  for (index, step) in chapter.iter().enumerate() {
-    let fixes = step.steps.iter();
-    for named in std::iter::once(step).chain(fixes) {
-      let Some(agent) = &named.agent else { continue };
-      match agents.get(agent) {
-        None => return Err(anyhow::anyhow!("step {} of {} names agent {}, which saga.agents in the saga config does not name", index + 1, path, agent)),
-        Some((true, _)) if matches!(named.check, Check::Build { .. }) => {
-          return Err(anyhow::anyhow!("step {} of {} names agent {}, a list, which only an agent_review step takes", index + 1, path, agent));
-        }
-        Some(_) => {}
-      }
-      let (gate, other) = match named.check {
-        Check::Build { .. } => ("agent_build", "review_dir"),
-        _ => ("agent_review", "build_dir"),
-      };
-      if agents.get(agent).is_some_and(|(_, names)| names.iter().any(|name| name == other)) {
-        return Err(anyhow::anyhow!("step {} of {} names agent {}, whose command uses {{{}}}, which an {} step does not give", index + 1, path, agent, other, gate));
-      }
-    }
-  }
-
   Ok(Saga { name, chapter, entries })
 }
 
@@ -205,8 +183,11 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
         return Err(anyhow::anyhow!("the id {:?} of {} in {} must hold only letters, digits, underscores and hyphens", id, at, path));
       }
     }
-    for text in [&entry.label, &entry.goal].into_iter().flatten() {
-      printable(&at, text, path)?;
+    if let Some(label) = &entry.label {
+      printable(&at, label, path)?;
+    }
+    if let Some(prompt) = &entry.prompt {
+      check_prompt(prompt, &at, path)?;
     }
   }
 
@@ -256,15 +237,18 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
     check_texts(&entry.texts, path)?;
     let written = [&entry.texts.next, &entry.texts.next_dirty];
     let holds_text = written.iter().any(|text| text.is_some());
-    match (entry.saga, entry.goal, check) {
-      (Some(included), None, None) => {
-        if entry.on_dirty.is_some() || entry.brief.is_some() || entry.agent.is_some() || holds_text {
-          return Err(anyhow::anyhow!("step {} of {} includes a saga, so it takes no on_dirty, brief, agent or next text", number, path));
+    match (entry.saga, entry.prompt, check) {
+      (Some(included), prompt, None) => {
+        if entry.on_dirty.is_some() || holds_text {
+          return Err(anyhow::anyhow!("step {} of {} includes a saga, so it takes no on_dirty or next text", number, path));
         }
-        let chapters = spliced_chapters(&included, inside.clone())?;
+        let mut chapters = spliced_chapters(&included, inside.clone())?;
+        if let Some(prompt) = &prompt {
+          chapters.iter_mut().for_each(|chapter| open_with(chapter, prompt.trim()));
+        }
         entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, chapters));
       }
-      (None, Some(goal), Some(check)) => {
+      (None, Some(prompt), Some(check)) => {
         let is_agent = matches!(check, Check::Verdict {}) && !by_user;
         let review_text = entry.texts.next_dirty.is_some();
         if is_agent && entry.texts.next.is_some() {
@@ -272,13 +256,6 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
         }
         if !is_agent && review_text {
           return Err(anyhow::anyhow!("step {} of {} holds next_dirty, which only an agent step takes", number, path));
-        }
-        if let Some(brief) = &entry.brief {
-          check_brief(brief, is_agent, path)?;
-        }
-        let handed = is_agent || matches!(check, Check::Build { .. });
-        if entry.agent.is_some() && !handed {
-          return Err(anyhow::anyhow!("agent is allowed only on an agent_review or agent_build step, in {}", path));
         }
         let steps = match entry.on_dirty {
           None => Vec::new(),
@@ -290,17 +267,16 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
           next_dirty: entry.texts.next_dirty.or(file.texts.next_dirty.clone()),
         };
         let chapter = Chapter {
-          goal,
+          title: titled(entry.label.as_deref().filter(|_| !open.is_empty()), &prompt),
+          prompt: String::from(prompt.trim()),
           check,
           by_user,
           steps,
           texts,
-          brief: entry.brief,
-          agent: entry.agent,
         };
         entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, vec![chapter]));
       }
-      _ => return Err(anyhow::anyhow!("step {} of {} must hold either saga, or goal and check", number, path)),
+      _ => return Err(anyhow::anyhow!("step {} of {} must hold either saga, or prompt and check", number, path)),
     }
   }
   if let Some(empty) = milestone {
@@ -319,7 +295,7 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
     ));
   };
   let texts = [&entry.texts.next, &entry.texts.next_dirty];
-  let others = [&entry.id, &entry.label, &entry.kind, &entry.goal, &entry.saga, &entry.on_dirty, &entry.brief, &entry.agent];
+  let others = [&entry.id, &entry.label, &entry.kind, &entry.prompt, &entry.saga, &entry.on_dirty];
   let alone = others.iter().all(|other| other.is_none()) && texts.iter().all(|text| text.is_none()) && entry.check.is_none() && entry.needs.is_none();
   if !alone {
     return Err(anyhow::anyhow!("step {} of {}: a milestone entry holds only its label", number, path));
@@ -351,7 +327,7 @@ pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<
   let (source, steps) = read_chapters(gate, inside)?;
   for step in &steps {
     if matches!(step.check, Check::Verdict {}) {
-      return Err(anyhow::anyhow!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.goal, source.display()));
+      return Err(anyhow::anyhow!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.title, source.display()));
     }
   }
   Ok(steps)
@@ -365,21 +341,21 @@ pub(crate) fn check_texts(texts: &Texts, path: &str) -> anyhow::Result<()> {
   Ok(())
 }
 
-pub(crate) const BRIEF_PLACEHOLDERS: [&str; 4] = ["goal", "project", "saga", "step"];
+fn titled(label: Option<&str>, prompt: &str) -> String {
+  String::from(label.unwrap_or_else(|| prompt.trim().lines().next().unwrap_or_default().trim_end()))
+}
 
-fn check_brief(brief: &str, is_agent: bool, path: &str) -> anyhow::Result<()> {
-  if !is_agent {
-    return Err(anyhow::anyhow!("brief is allowed only on an agent_review step, in {}", path));
+fn open_with(chapter: &mut Chapter, prompt: &str) {
+  chapter.prompt = format!("{}\n{}", prompt, chapter.prompt);
+  chapter.steps.iter_mut().for_each(|fix| open_with(fix, prompt));
+}
+
+fn check_prompt(prompt: &str, at: &str, path: &str) -> anyhow::Result<()> {
+  if prompt.trim().is_empty() {
+    return Err(anyhow::anyhow!("the prompt of {} in {} is empty", at, path));
   }
-  if brief.trim().is_empty() {
-    return Err(anyhow::anyhow!("brief in {} is empty", path));
-  }
-  for (open, _) in brief.match_indices('{') {
-    let Some(length) = brief[open..].find('}') else { continue };
-    let name = &brief[open + 1..open + length];
-    if !BRIEF_PLACEHOLDERS.contains(&name) {
-      return Err(anyhow::anyhow!("brief in {} uses {{{}}}, which is not goal, project, saga or step", path, name));
-    }
+  if prompt.chars().any(|letter| letter.is_control() && letter != '\n' && letter != '\t') {
+    return Err(anyhow::anyhow!("the prompt of {} in {} holds a control character other than a line break or a tab", at, path));
   }
   Ok(())
 }

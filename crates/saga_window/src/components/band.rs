@@ -50,7 +50,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
   } = input;
   let mut listed = sign_off::band(current, total, mark);
   if let Some(current) = current {
-    listed.insert(0, (String::from("step"), current.goal.clone()));
+    listed.insert(0, (String::from("step"), String::from(current.prompt.lines().next().unwrap_or_default())));
   }
   if let Some(failure) = failure {
     listed.push((String::from("dirty"), failure));
@@ -127,7 +127,7 @@ mod tests {
         .map(|number| format!("finding: {}. src/export.rs:{}: {}\n", number, number, "a long finding ".repeat(self.findings)))
         .collect();
       let printed = format!(
-        "S: stopped at step 1 of 1, for the agent, round 2\nstop: review rejected\ngoal: Review it\ncheck: an approving unlock from its opener\n{}next: fix it\n",
+        "S: stopped at step 1 of 1, for the agent, round 2\nstop: review rejected\nprompt: Review it\ncheck: an approving unlock from its opener\n{}next: fix it\n",
         findings
       );
       let current = parse::parse_current(&printed);

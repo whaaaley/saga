@@ -57,13 +57,13 @@ fn new_round(state: State, reason: &str) -> State {
   for active in state.active.iter_mut() {
     active.rejected += 1;
     active.findings = vec![finding(reason)];
-    active.round_reviewers = vec![String::from("user")];
+    active.by_user = true;
   }
   state
 }
 
 pub(crate) fn enter_fixes(saga: &Saga, state: &mut State) {
-  let fixes: Vec<String> = saga.chapter[state.at(saga)].steps.iter().map(|fix| fix.goal.clone()).collect();
+  let fixes: Vec<String> = saga.chapter[state.at(saga)].steps.iter().map(|fix| fix.title.clone()).collect();
   for active in state.active.iter_mut() {
     active.failures = 0;
     active.stopped = Some(Stopped::Rejected { by_user: true });

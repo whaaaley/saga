@@ -69,7 +69,7 @@ pub(crate) fn newest(files: &[(String, u64)], since: u64) -> Option<String> {
 
 pub(crate) fn on_accept(chapters: &[ChapterLine], held: usize) -> String {
   let next = chapters.iter().find(|line| line.number == held + 1);
-  next.map_or_else(|| String::from("the saga is complete"), |line| line.goal.clone())
+  next.map_or_else(|| String::from("the saga is complete"), |line| line.title.clone())
 }
 
 #[cfg(test)]
@@ -80,12 +80,12 @@ mod tests {
   fn step(number: usize, label: Label, mark: Mark, group: Option<usize>, fixed: usize) -> ChapterLine {
     let finding = |index: usize| Step {
       label: StepLabel::Answered,
-      goal: format!("{}. finding", index),
+      title: format!("{}. finding", index),
     };
     ChapterLine {
       label,
       number,
-      goal: format!("step {}", number),
+      title: format!("step {}", number),
       group: group.map(|group| (group, format!("chapter {}", group), Label::Active)),
       needs: Vec::new(),
       began: None,
@@ -187,7 +187,7 @@ mod tests {
   }
 
   #[test]
-  fn on_accept_names_the_goal_of_the_step_after_the_held_one() {
+  fn on_accept_names_the_title_of_the_step_after_the_held_one() {
     assert_eq!(on_accept(&chapters(), 4), "step 5");
   }
 

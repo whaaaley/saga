@@ -5,18 +5,24 @@ name = "Bug fix"
 saga = "decisions"
 
 [[step]]
-goal = "Reproduce each reported bug in a test, formatted and lint-clean, which fails until the bug is fixed"
+label = "Reproduce the bug"
+prompt = "Reproduce each reported bug in a test that fails until the bug is fixed. Leave the tree formatted and lint-clean."
 # Why: a test that fails first proves the bug is real and the fix is what makes it pass.
 # A status of 126 or 127 means the test command itself could not run, which proves nothing.
 check = { gate = "command_succeed", run = "scripts/check lint && { scripts/check test; case $? in 0 | 126 | 127) false ;; esac; }" }
 
 [[step]]
-goal = "Review the reproducing tests with the reviewer agent, fixing every finding it returns and running saga go, until it comes back clean"
+label = "Review the tests"
+prompt = """
+Review the tests that reproduce the reported bugs.
+Look for a test that would pass with its bug still there, and for a reported bug with no test.
+"""
 # Why: a second reader catches a test that would pass with the bug still in place.
 check = { gate = "agent_review" }
 
 [[step]]
-goal = "Fix each bug until format and lint pass, the check chapter after it running the tests and coverage"
+label = "Fix the bug"
+prompt = "Fix each bug where it starts, until its test passes. Leave the tree formatted and lint-clean."
 # Why: the fix lands only once every check holds, the reproducing tests included.
 check = { gate = "command_succeed", run = "scripts/check lint" }
 
@@ -24,7 +30,11 @@ check = { gate = "command_succeed", run = "scripts/check lint" }
 saga = "check"
 
 [[step]]
-goal = "Review the fix with the reviewer agent against the project's style guide too, fixing every finding it returns and running saga go, until it comes back clean"
+label = "Review the fix"
+prompt = """
+Review the fix against the bugs it is for and the project's own style guide.
+Look for a fix that hides a bug instead of removing its cause.
+"""
 # Why: a second reader catches a fix that hides the symptom rather than the cause.
 check = { gate = "agent_review" }
 # Why: a change made to answer a finding passes every check again before the next review.

@@ -84,7 +84,7 @@ pub(crate) fn decoded(paths: Vec<PathBuf>) -> Vec<Screen> {
 
 pub(crate) struct ShownStep {
   pub(crate) number: usize,
-  pub(crate) goal: String,
+  pub(crate) title: String,
   pub(crate) settled: bool,
 }
 
@@ -100,7 +100,7 @@ pub(crate) fn shown_steps(view: &View, signing: &[usize]) -> Vec<ShownStep> {
     if signing.contains(&line.number) || passed_user {
       shown.push(ShownStep {
         number: line.number,
-        goal: line.goal.clone(),
+        title: line.title.clone(),
         settled: passed_user && chapter == Label::Passed,
       });
     }
@@ -116,7 +116,7 @@ pub(crate) fn step_screens(run: &str, shown: Vec<ShownStep>, list: impl Fn(usize
   shown
     .into_iter()
     .map(|step| {
-      let key = (String::from(run), step.number, step.goal);
+      let key = (String::from(run), step.number, step.title);
       let kept = step.settled.then(|| LISTED.lock().ok().and_then(|cache| cache.as_ref()?.get(&key).cloned())).flatten();
       let paths = kept.unwrap_or_else(|| {
         let paths = list(step.number);
@@ -262,7 +262,7 @@ mod tests {
   fn finding() -> crate::parse::Step {
     crate::parse::Step {
       label: crate::parse::StepLabel::Answered,
-      goal: "a finding".into(),
+      title: "a finding".into(),
     }
   }
 
@@ -346,7 +346,16 @@ mod tests {
       reads.borrow_mut().push(number);
       Some(Vec::new())
     };
-    let steps = || vec![ShownStep { number: 1, goal: "a".into(), settled: true }, ShownStep { number: 2, goal: "b".into(), settled: false }];
+    let steps = || {
+      vec![
+        ShownStep { number: 1, title: "a".into(), settled: true },
+        ShownStep {
+          number: 2,
+          title: "b".into(),
+          settled: false,
+        },
+      ]
+    };
 
     step_screens("settled-once", steps(), list);
     step_screens("settled-once", steps(), list);
@@ -361,7 +370,7 @@ mod tests {
       *reads.borrow_mut() += 1;
       (*reads.borrow() > 1).then(|| vec![PathBuf::from("/p/.saga/screens/late.png")])
     };
-    let steps = || vec![ShownStep { number: 1, goal: "a".into(), settled: true }];
+    let steps = || vec![ShownStep { number: 1, title: "a".into(), settled: true }];
 
     let failed = step_screens("failed-then-landed", steps(), list);
     let landed = step_screens("failed-then-landed", steps(), list);

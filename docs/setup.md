@@ -7,8 +7,8 @@ The whole of it, in `~/.config/saga/config.toml`:
 
 ```toml
 [saga]
-hooks.review = "via claude --read-only"
-hooks.build = "via codex --write"
+hooks.read = "via claude --read-only"
+hooks.write = "via codex --write"
 ```
 
 - The **reviewer** is an agent that reads a finished step and approves or rejects it.

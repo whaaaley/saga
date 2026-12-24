@@ -2,16 +2,19 @@ version = 1
 name = "Check"
 
 [[step]]
-goal = "Leave the tree formatted and lint-clean"
+label = "Format and lint"
+prompt = "Leave the tree formatted and lint-clean."
 # Why: every later check reads a tree that compiles cleanly.
 check = { gate = "command_succeed", run = "scripts/check lint" }
 
 [[step]]
-goal = "Make every test pass"
+label = "Test"
+prompt = "Make every test pass."
 # Why: the work is done only once the whole suite holds.
 check = { gate = "command_succeed", run = "scripts/check test" }
 
 [[step]]
-goal = "Cover every line of source the work added or changed with a test"
+label = "Cover the change"
+prompt = "Cover every line of source this work added or changed with a test."
 # Why: a passing suite says nothing about a line no test runs.
 check = { gate = "command_succeed", run = "scripts/check cov" }

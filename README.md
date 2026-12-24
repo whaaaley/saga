@@ -51,11 +51,11 @@ version = 1
 name = "Greeting"
 
 [[step]]
-goal = "Write greet.sh, which prints hello"
+prompt = "Write greet.sh, which prints hello"
 check = { gate = "command_succeed", run = "sh greet.sh", output = "hello" }
 
 [[step]]
-goal = "Show the user the output of greet.sh"
+prompt = "Show the user the output of greet.sh"
 check = { gate = "user_review" }
 ```
 
@@ -162,14 +162,14 @@ Then name the reviewer in saga's config, `~/.config/saga/config.toml`, or under 
 
 ```toml
 [saga]
-hooks.review = "via claude --read-only"
+hooks.read = "via claude --read-only"
 ```
 
 Any saga can now hold a review step:
 
 ```toml
 [[step]]
-goal = "Review greet.sh with the reviewer agent until it comes back clean"
+prompt = "Review greet.sh. It must print hello and nothing else"
 check = { gate = "agent_review" }
 ```
 
@@ -199,7 +199,7 @@ saga = "feature"
 ## What it does
 
 A saga is a list of steps, and a step can include a chapter, which adds that chapter's steps in its place.
-Each step has a goal, which tells the agent what to do, and a check, which names the gate that decides when it is done.
+Each step has a prompt, which holds the instructions for whoever does it, and a check, which names the gate that decides when it is done. A `label` gives it a short title.
 The agent moves to the next step only once the gate opens.
 
 ### Gates
@@ -212,7 +212,7 @@ A gate opens only when its condition holds. A check that fails or cannot run lea
 | `file_exists` | a file is there |
 | `file_updated` | a file was written since the step began |
 | `file_sections` | a file holds each heading the step lists |
-| `agent_review` | every reviewer you set up approves |
+| `agent_review` | the reviewer you set up approves |
 | `agent_build` | a builder, a second agent you set up to do the step's work, has run and the command the step names then succeeds |
 | `user_review` | you press Accept |
 
@@ -235,7 +235,7 @@ Sagas compose, so a team writes its way of working once and includes it everywhe
 ```toml
 [[step]]
 label = "Search command"
-goal = "Write the contract for the search command into README.md"
+prompt = "Write the contract for the search command into README.md"
 check = { gate = "file_updated", path = "README.md" }
 
 [[step]]
@@ -359,7 +359,7 @@ Archon reports usage to its makers unless you opt out: workflow outcomes, models
 | --- | --- |
 | [docs/sagas.md](docs/sagas.md) | writing a saga and its checks, making one chapter wait for another, and editing a saga that is running |
 | [docs/gates.md](docs/gates.md) | how each gate opens, and what a reviewer or builder is sent and must answer |
-| [docs/config.md](docs/config.md) | a config to start from, the settings, and choosing reviewers, builders and other agents |
+| [docs/config.md](docs/config.md) | a config to start from, the settings, and choosing the reviewer and the builder |
 | [docs/commands.md](docs/commands.md) | every command with its output and exit codes, and how stops, reviews and findings work |
 | [docs/window.md](docs/window.md) | the window, its dialogs, keys and notices |
 

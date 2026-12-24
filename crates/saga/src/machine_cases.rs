@@ -12,22 +12,22 @@ version = 1
 
 [[step]]
 id = "a"
-goal = "Write a"
+prompt = "Write a"
 check = { gate = "command_succeed", run = "true" }
 
 [[step]]
 id = "b"
-goal = "Review a"
+prompt = "Review a"
 check = { gate = "agent_review" }
 
 [[step]]
 id = "c"
-goal = "Sign a off"
+prompt = "Sign a off"
 check = { gate = "user_review" }
 
 [[step]]
 id = "d"
-goal = "Write d"
+prompt = "Write d"
 check = { gate = "command_succeed", run = "true" }
 "#;
 
@@ -56,7 +56,7 @@ fn saga() -> Saga {
 }
 
 fn fixed() -> Saga {
-  let fix = |goal: &str| format!("[[step]]\ngoal = \"{goal}\"\ncheck = {{ gate = \"command_succeed\", run = \"true\" }}\n");
+  let fix = |prompt: &str| format!("[[step]]\nprompt = \"{prompt}\"\ncheck = {{ gate = \"command_succeed\", run = \"true\" }}\n");
   let fixes = written("fixes.toml", &format!("version = 1\nname = \"Fixes\"\n\n{}\n{}", fix("Prove it"), fix("Fix it")));
   let text = SAGA.replace("{ gate = \"agent_review\" }", &format!("{{ gate = \"agent_review\" }}\non_dirty = \"{}\"", fixes.0.display()));
   saga_of("fixed.toml", &text)
@@ -89,7 +89,7 @@ fn working(state: State, counted: bool) -> State {
     started: 0,
     supervisor: Identity { pid: 1, start: 1, boot: String::new() },
     runner: None,
-    ballots: Vec::new(),
+    answer: None,
     judged: Judged::default(),
     counted,
   };
@@ -205,7 +205,7 @@ fn issuing_the_next_review_answers_the_open_findings() {
   let saga = saga();
   let rejected = review(&saga, reviewing(&saga), fail("1. one"), 5).state;
 
-  let state = machine::with_issued(rejected, vec![String::from("review")]);
+  let state = machine::review_begun(rejected);
 
   assert_eq!(findings(&state), [("one", true)]);
   assert_eq!(state.stopped(), None);

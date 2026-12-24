@@ -2,11 +2,16 @@ version = 1
 name = "Contract"
 
 [[step]]
-goal = "Write the work into README.md as the contract: what it does, its commands or interface, and its errors"
+label = "Write the contract"
+prompt = "Write the work into README.md before any code: what it does, its commands or interface, and its errors."
 # Why: the contract is written into README.md before any code, so the tests follow it.
 check = { gate = "command_succeed", run = "test -s README.md && test README.md -nt \"$SAGA_STATE\" && git status --porcelain --untracked-files=normal -- README.md | grep -q ." }
 
 [[step]]
-goal = "Review README.md with the reviewer agent, fixing every finding it returns and running saga go, until it comes back clean"
+label = "Review the contract"
+prompt = """
+Review the part of README.md this work changed.
+Look for a behavior left vague, an error left out, and anything that goes against the rest of the page.
+"""
 # Why: a second reader catches a contract that is vague or leaves an error unstated.
 check = { gate = "agent_review" }

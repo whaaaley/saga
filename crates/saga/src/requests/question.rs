@@ -36,7 +36,7 @@ pub(crate) fn of(name: &str, saga: &Saga, state: &State) -> Option<Question> {
     return None;
   }
   let index = state.at(saga);
-  let title = saga.chapter.get(index).map(|chapter| chapter.goal.clone()).unwrap_or_default();
+  let title = saga.chapter.get(index).map(|chapter| chapter.prompt.split_whitespace().collect::<Vec<&str>>().join(" ")).unwrap_or_default();
   let about = format!("{} {} {}", state.entry().unwrap_or_default(), state.inner().unwrap_or_default(), title);
   Some(Question {
     id: id_of(&state.run.to_string(), &about, state.answers),

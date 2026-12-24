@@ -46,7 +46,7 @@ pub(crate) fn warnings(show: &str) -> Vec<(usize, String)> {
 pub(crate) fn warned(chapters: &[ChapterLine], warnings: &[(usize, String)]) -> Vec<ChapterLine> {
   let detail = |reason: &String| Step {
     label: StepLabel::Warned,
-    goal: reason.clone(),
+    title: reason.clone(),
   };
   let mark = |line: &ChapterLine| {
     let mut line = line.clone();
@@ -321,9 +321,9 @@ mod tests {
     let status = crate::parse::parse_status(SHOWN);
     let marked = warned(&status.chapters, &warnings(SHOWN));
     let details = |number: usize| marked.iter().find(|line| line.number == number).unwrap().steps.clone();
-    let warned_step = |goal: &str| crate::parse::Step {
+    let warned_step = |title: &str| crate::parse::Step {
       label: crate::parse::StepLabel::Warned,
-      goal: String::from(goal),
+      title: String::from(title),
     };
 
     assert_eq!(details(1), vec![warned_step("an empty file at .saga/probe.md passes; check what it must hold, such as grep -q '<text>' .saga/probe.md")]);

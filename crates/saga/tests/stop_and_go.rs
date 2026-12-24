@@ -76,7 +76,7 @@ impl Project {
   }
 
   fn cap(&self, cap: usize) {
-    self.write(".saga/config.toml", &format!("[saga]\nround_cap = {}\nhooks.review = \"sh reviewer.sh\"\nhooks.build = \"sh builder.sh\"\n", cap));
+    self.write(".saga/config.toml", &format!("[saga]\nround_cap = {}\nhooks.read = \"sh reviewer.sh\"\nhooks.write = \"sh builder.sh\"\n", cap));
   }
 
   fn write(&self, path: &str, text: &str) {
@@ -172,8 +172,8 @@ impl Project {
 
 fn saga_of(name: &str, steps: &[(&str, &str)]) -> String {
   let mut text = format!("version = 1\nname = \"{}\"\n", name);
-  for (goal, check) in steps {
-    text.push_str(&format!("\n[[step]]\ngoal = \"{}\"\ncheck = {}\n", goal, check));
+  for (prompt, check) in steps {
+    text.push_str(&format!("\n[[step]]\nprompt = \"{}\"\ncheck = {}\n", prompt, check));
   }
   text
 }
@@ -316,7 +316,7 @@ mod the_agents_stop {
       &go.text,
       "Ship: stopped at step 2 of 2, for the agent\nsince your last answer:\n  passed 1. First\nstop: check failed: `test -f ok` exited with",
     );
-    has(&go.text, "goal: Second\ncheck: command `test -f ok` must pass\n\nhint: saga runs this check again when you go\nskill: ");
+    has(&go.text, "prompt: Second\ncheck: command `test -f ok` must pass\n\nhint: saga runs this check again when you go\nskill: ");
     assert!(go.text.ends_with("next: fix what failed, then run saga go\n"), "{}", go.text);
     assert_eq!(project.state("ship"), "agent");
   }
@@ -330,7 +330,7 @@ mod the_agents_stop {
 
     assert_eq!(status.code, 1, "{}", status.text);
     has(&status.text, "Ship: stopped at step 1 of 1, for the agent\nstop: check failed: `test -f ok` exited with");
-    has(&status.text, "goal: Second\ncheck: command `test -f ok` must pass\n");
+    has(&status.text, "prompt: Second\ncheck: command `test -f ok` must pass\n");
     assert!(status.text.ends_with("next: fix what failed, then run saga go\n"), "{}", status.text);
   }
 
@@ -470,7 +470,7 @@ mod reviews {
     let go = project.saga(&["go"]);
 
     assert_eq!(go.code, 2, "{}", go.text);
-    has(&go.text, "Ship: stopped at step 1 of 2, round 2, for the agent\nstop: review rejected\ngoal: Review it\n");
+    has(&go.text, "Ship: stopped at step 1 of 2, round 2, for the agent\nstop: review rejected\nprompt: Review it\n");
     has(&go.text, "finding: 1. quoted.txt:1: wrong (rule: it works)\nfinding: 2. quoted.txt:1: worse (rule: it works)\n");
     has(&go.text, "hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix\n");
     assert!(go.text.ends_with("next: fix each finding, then run saga go\n"), "{}", go.text);
@@ -521,7 +521,7 @@ mod reviews {
     project.rejects(&["wrong"]);
 
     let rejected = project.saga(&["go"]);
-    has(&rejected.text, "Ship: stopped at step 1 of 1, fix 1 of 2, round 2, for the agent\nstop: review rejected\ngoal: Reproduce it\n");
+    has(&rejected.text, "Ship: stopped at step 1 of 1, fix 1 of 2, round 2, for the agent\nstop: review rejected\nprompt: Reproduce it\n");
     has(&rejected.text, "finding: 1. quoted.txt:1: wrong (rule: it works)\n");
     has(&rejected.text, "hint: going runs this fix's check; the review runs again once every fix passes\n");
 
@@ -530,7 +530,7 @@ mod reviews {
     assert_eq!(second.code, 2, "{}", second.text);
     has(&second.text, "passed fix 1\n");
     has(&second.text, "fix 2 of 2, round 2, for the agent\n");
-    has(&second.text, "goal: Fix it\n");
+    has(&second.text, "prompt: Fix it\n");
     has(&second.text, "finding: 1. quoted.txt:1: wrong (rule: it works)\n");
     assert_eq!(project.lines("reviews.txt"), 1);
 
@@ -619,7 +619,7 @@ mod the_users_stop {
 
     assert_eq!(go.code, 0, "{}", go.text);
     has(&go.text, "Ship: stopped at step 1 of 2, for the user\nstop: sign-off: Show it\nid: ");
-    has(&go.text, "goal: Show it\n");
+    has(&go.text, "prompt: Show it\n");
     assert!(go.text.ends_with("next: show the user the work, then stop\n"), "{}", go.text);
     assert!(!project.root.join("ran").exists());
   }
@@ -834,7 +834,7 @@ mod late_answers {
 
   fn reviewing(reviewers: &str) -> (Project, Running) {
     let project = shipping(&[("Review it", REVIEW), ("After", NEEDS_OK)]);
-    project.write(".saga/config.toml", &format!("[saga]\nround_cap = 5\nhooks.review = {}\n", reviewers));
+    project.write(".saga/config.toml", &format!("[saga]\nround_cap = 5\nhooks.read = {}\n", reviewers));
     project.write("slow", "");
     let running = project.spawn(&["go", "--saga", "ship"]);
     assert!(eventually(|| project.root.join("reviewing").exists()), "no reviewer started");
@@ -850,20 +850,18 @@ mod late_answers {
 
   #[test]
   fn a_reviewer_answering_after_its_vote_was_recorded_leaves_that_vote() {
-    let (project, running) = reviewing(r#"["sh reviewer.sh", "sh reviewer.sh"]"#);
-    assert!(eventually(|| project.lines("reviews.txt") == 2), "one reviewer never started");
+    let (project, running) = reviewing(r#""sh reviewer.sh""#);
     rewrite(&project, |state| {
       let vote = "verdict = \"reject\"\nfindings = [{ rule = \"it works\", at = \"quoted.txt:1\", lines = \"a quoted line\", problem = \"the first vote\", level = \"certain\" }]";
       let vote = toml::Value::Table(toml::from_str(vote).unwrap());
-      let ballots = state["running"]["ballots"].as_array_mut().unwrap();
-      ballots[0].as_table_mut().unwrap().insert(String::from("answer"), vote);
+      state["running"].as_table_mut().unwrap().insert(String::from("answer"), vote);
     });
     project.remove("slow");
 
     let run = finished(running);
 
     has(&run.text, "for the agent");
-    has(&run.text, "[reviewer.sh] quoted.txt:1: the first vote");
+    has(&run.text, "quoted.txt:1: the first vote");
   }
 }
 
@@ -891,7 +889,7 @@ mod editing {
 
   fn edited(project: &Project) -> String {
     let text = fs::read_to_string(project.root.join("sagas/ship.toml")).unwrap();
-    project.write("sagas/ship.toml", &text.replace("goal = \"After\"", "goal = \"Afterwards\""));
+    project.write("sagas/ship.toml", &text.replace("prompt = \"After\"", "prompt = \"Afterwards\""));
     text
   }
 
@@ -1248,7 +1246,7 @@ mod reading {
   fn a_later_entry_never_runs_ahead_of_one_that_has_not_passed() {
     let project = Project::new();
     let text =
-      "version = 1\nname = \"Ship\"\n\n[[step]]\nid = \"a\"\ngoal = \"Show it\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\nid = \"b\"\nneeds = []\ngoal = \"Free\"\ncheck = { gate = \"command_succeed\", run = \"touch ran\" }\n";
+      "version = 1\nname = \"Ship\"\n\n[[step]]\nid = \"a\"\nprompt = \"Show it\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\nid = \"b\"\nneeds = []\nprompt = \"Free\"\ncheck = { gate = \"command_succeed\", run = \"touch ran\" }\n";
     project.start("ship", text);
 
     let go = project.saga(&["go"]);
@@ -1279,7 +1277,7 @@ mod order {
   const REVIEW: &str = r#"{ gate = "agent_review" }"#;
 
   fn entry(id: &str, needs: &str, check: &str) -> String {
-    format!("\n[[step]]\nid = \"{}\"\n{}goal = \"Work {}\"\ncheck = {}\n", id, needs, id, check)
+    format!("\n[[step]]\nid = \"{}\"\n{}prompt = \"Work {}\"\ncheck = {}\n", id, needs, id, check)
   }
 
   fn saga_with(entries: &[String]) -> String {
@@ -1429,7 +1427,7 @@ mod evidence {
     let run = go(&project);
 
     has(&run, "  reviewed 1. Review it (approved, 1 finding skipped)\n");
-    has(&steps(&project), "    round 1 / reviewer.sh\n      skipped  1. quoted.txt:1: one (rule: it works): the quoted lines are not in quoted.txt\n");
+    has(&steps(&project), "    round 1\n      skipped  1. quoted.txt:1: one (rule: it works): the quoted lines are not in quoted.txt\n");
     has(&log(&project), "\nsaga: skipped: quoted.txt:1: one (rule: it works): the quoted lines are not in quoted.txt\n");
   }
 
@@ -1655,27 +1653,14 @@ mod evidence {
   }
 
   #[test]
-  fn one_second_opinion_covers_every_reviewer_of_a_list() {
-    let project = reviewed(&[finding("one", FOUND, "likely")]);
-    project.write(".saga/config.toml", "[saga]\nhooks.review = [\"sh reviewer.sh\", \"sh reviewer.sh --model m\"]\n");
-    judged(&project, r#"{"finding": 2, "stands": false, "reason": "no"}"#);
-
-    let run = go(&project);
-
-    has(&run, "finding: 1. [reviewer.sh] quoted.txt:1: one (rule: it works)\nskipped: 1 finding, kept in the agent log\n");
-    has(&steps(&project), "      skipped  1. [reviewer.sh (m)] quoted.txt:1: one (rule: it works): the second reviewer: no\n");
-    assert_eq!(project.lines("opinions.txt"), 1);
-  }
-
-  #[test]
   fn an_escalation_asks_for_no_second_opinion() {
     let project = reviewed(&[finding("one", FOUND, "likely")]);
     project.write("escalate.sh", "id=$(sed -n 's/^unlock id: //p')\nprintf '{\"verdict\": \"escalate\", \"id\": \"%s\", \"reason\": \"ask\"}\\n' \"$id\"\n");
-    project.write(".saga/config.toml", "[saga]\nhooks.review = [\"sh reviewer.sh\", \"sh escalate.sh\"]\n");
+    project.write(".saga/config.toml", "[saga]\nhooks.read = \"sh escalate.sh\"\n");
 
     let run = go(&project);
 
-    has(&run, "stop: stuck: [escalate.sh] ask\n");
+    has(&run, "stop: stuck: ask\n");
     assert_eq!(project.lines("opinions.txt"), 0);
   }
 
@@ -1688,7 +1673,7 @@ mod evidence {
     let run = go(&project);
 
     has(&run, "  reviewed 1. Review it (approved, 1 finding skipped, 2 rounds)\n");
-    let kept = "    round 1 / reviewer.sh\n      answered 1. quoted.txt:1: one (rule: it works)\n      skipped  1. quoted.txt:1: two (rule: it works): doubtful\n    round 2 / reviewer.sh\n      skipped  1. quoted.txt:1: three (rule: it works): doubtful\n";
+    let kept = "    round 1\n      answered 1. quoted.txt:1: one (rule: it works)\n      skipped  1. quoted.txt:1: two (rule: it works): doubtful\n    round 2\n      skipped  1. quoted.txt:1: three (rule: it works): doubtful\n";
     has(&steps(&project), kept);
   }
 }

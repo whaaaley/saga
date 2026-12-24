@@ -169,7 +169,7 @@ impl Shown<'_> {
       running,
       stop: self.stop_words(seen)?,
       id: seen.question.as_ref().map(|question| question.id.clone()),
-      goal: working.map(|chapter| chapter.goal.clone()),
+      prompt: working.map(|chapter| chapter.prompt.clone()),
       check: working.map(|chapter| router::describe(&chapter.check, chapter.by_user)),
       findings: findings.map(|(index, finding)| (index + 1, finding.text.clone())).collect(),
       skipped: judged.and_then(Judged::counted),

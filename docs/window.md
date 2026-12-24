@@ -147,9 +147,9 @@ The window draws only what the CLI reports. It reads no saga's state or file its
 It parses only these lines:
 
 - `saga status --list`: one line per saga, its name, a space, `running`, `agent`, `user`, `paused` or `complete`, a space, and `run <id>`.
-- `saga status --saga <name>`: the saga's short block, as [`saga status`](commands.md#saga-status) states, its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `goal: `, `check: `, `finding: ` and `next: ` lines, or the single line `<Name>: complete`. It passes over the block's `skipped: ` and `second opinion failed: ` lines, since it draws both from `--steps`.
+- `saga status --saga <name>`: the saga's short block, as [`saga status`](commands.md#saga-status) states, its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines, or the single line `<Name>: complete`. It passes over the block's `skipped: ` and `second opinion failed: ` lines, since it draws both from `--steps`. A line indented two spaces right after `prompt: ` is a further line of the prompt.
 - `saga status --steps --saga <name>`: a first line holding the saga's name, then the lines below, then `complete` once the saga is complete.
-  - Each step is two spaces, its label `passed`, `active` or `locked` padded to seven characters, a space, `<n>. ` and its goal, ending ` (round <k>)` or ` (<k> rounds)`.
+  - Each step is two spaces, its label `passed`, `active` or `locked` padded to seven characters, a space, `<n>. ` and its title, ending ` (round <k>)` or ` (<k> rounds)`.
   - The fix, `stop` and `asks` lines come under the active step.
   - Each labeled chapter's steps are preceded by an unindented `chapter <k>: <label>` line, or `chapter <k> / <kind> <color>: <label>` for a chapter with a kind.
   - Each milestone's chapters are preceded by an unindented `milestone <k>: <label>` line.
@@ -168,7 +168,7 @@ These flags of `saga status` print what the window draws from.
 
 `saga status --saga <name> --agent-output` prints the saga's agent log as it stands:
 
-- First comes the latest run's head line, `<agent> step <n>: <goal>`, `<agent>` being `builder`, `reviewer` or `check`.
+- First comes the latest run's head line, `<agent> step <n>: <title>`, `<agent>` being `builder`, `reviewer` or `check`.
 - Then comes `running <started>` while that run goes on, or `ended <started> <ended> <outcome>` once it is over, each time in epoch milliseconds. The outcome is as the run's record holds it.
 - The outcome is left off when saga recorded none. That is a run whose saga command died, which ended at its log's last write.
 - Then comes every line the agent printed. It exits 0.
@@ -193,7 +193,7 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 
 | Event | Written by |
 | --- | --- |
-| `Step <n> passed: <goal>` | a run, or the user's Accept, for the step it passes |
+| `Step <n> passed: <title>` | a run, or the user's Accept, for the step it passes |
 | `Step <n> waits for the user: sign-off: <title>` | a run reaching a `user_review` step |
 | `Step <n> is stuck: <why>` | a review that escalates or gives no answer, or the round cap |
 | `Review rejected on step <n>: <findings>` | an agent review gate's `reject` |
@@ -271,14 +271,14 @@ The header shows the saga's name, `<passed> OF <total> PASSED`, a bar, and the s
 
 ### Step list
 
-Each step's row shows its number, icon and goal:
+Each step's row shows its number, icon and title:
 
-- Passed steps are marked done. One waiting on the user has an amber circle. The active one has its number highlighted and its goal bold, and locked ones are dimmed.
-- The steps sit one indent in from their chapter's header. A step's rounds and findings start under its goal.
-- A step shows no round beside its goal, since the `round <k>` labels under the goal name each round.
+- Passed steps are marked done. One waiting on the user has an amber circle. The active one has its number highlighted and its title bold, and locked ones are dimmed.
+- The steps sit one indent in from their chapter's header. A step's rounds and findings start under its title.
+- A step shows no round beside its title, since the `round <k>` labels under the title name each round.
 - While a fix runs, the fixes sit as a small cycle under the active row, the running fix highlighted.
 - The rows sit with no gap between them, each holding its own space above and below as inner padding.
-- Each row with a spinner, which is each active step's row, is drawn on a subtle background in the border color. It covers that padding and runs from the window's left edge to its right, tying the label, number, goal and mark into one line.
+- Each row with a spinner, which is each active step's row, is drawn on a subtle background in the border color. It covers that padding and runs from the window's left edge to its right, tying the label, number, title and mark into one line.
 - No other row is highlighted, waiting, rejected, failed and end-asked rows included. An active row's fixes and findings sit below the highlight.
 - Each row ends with a muted mark and its gate, read from `saga status --marks`, every mark lined up in one column wide enough for the longest. It tells you which kind of lock a step is behind and who holds its key.
 
@@ -316,7 +316,7 @@ A chapter that needs others shows them in its heading line, after the rule and b
 
 ### Following the active step
 
-- The list keeps the active step's own row, its number, icon and goal without any fixes or findings, centered in its view. The scroll is clamped between the list's top and its end, so near either end the row sits as near the center as the list allows.
+- The list keeps the active step's own row, its number, icon and title without any fixes or findings, centered in its view. The scroll is clamped between the list's top and its end, so near either end the row sits as near the center as the list allows.
 - A complete saga centers its last step's row.
 - When a refresh passes or adds steps, the list glides there from where it was. Steps added below never push the active one off the top, and the list never jumps to its end first.
 - Opening the window, switching tabs, resizing the window and a restarted saga place it at once. Scroll position is not saved.
@@ -387,7 +387,7 @@ What it shows:
 
 - Its top bar reads `RUN LOG` in small capitals, since it shows every check, builder and reviewer run. The bar is as tall as the tab bar, so its bottom line continues the tab bar's.
 - Once an agent has run, the bar's right end shows a dot and a time taken from the output's second line. A blue dot and how long the run has gone, as `48s` or `2m 14s`, go with `running`. A green dot and `ended <n>m ago` go with `ended`.
-- Under the top bar a row names the agent and the step, `Builder on step <n>` or `Reviewer on step <n>`, with the step's goal under it.
+- Under the top bar a row names the agent and the step, `Builder on step <n>` or `Reviewer on step <n>`, with the step's title under it.
 - The agent's lines run from the sidebar's foot upward in JetBrains Mono, each wrapped to the sidebar's width but for a diff's rows, which never wrap.
 - A line starting `Read `, `Edit `, `Write ` or `Bash ` is in the text color. Every other line, the agent's prose and its commands' output, is muted.
 - The newest line stays in view as lines arrive. Scrolling up holds the user's place, and scrolling back to the bottom follows the newest line again.
@@ -398,7 +398,7 @@ What it shows:
 Earlier runs of the same chapter:
 
 - While it follows the run in progress, the log draws above it the kept runs of each earlier step of the same chapter that ran a builder, reviewer or check, oldest at the top. The log then reads as one history with the live run at full strength.
-- Each round's head row names its step after its kind, as `CHECK / step <n>` or `ROUND <k> / step <n> / <names>`, with no row above it, as `.saga/design/step-on-round-header.png` draws. Each run after the first is set apart by the gap a later round takes.
+- Each round's head row names its step after its kind, as `CHECK / step <n>` or `ROUND <k> / step <n>`, with no row above it, as `.saga/design/step-on-round-header.png` draws. Each run after the first is set apart by the gap a later round takes.
 - They are drawn as a selected step's runs are, but with every plain text in the muted color: the agent's prose, saga's lines, a check's printed lines, a round head's words, and a finding's place and text.
 - A command band's shell colors, a diff's colors, a bar's verdict color and a finding's red number keep their own. Nothing is drawn with opacity, as `.saga/design/consistency.png` draws.
 - Each is read once with `saga status --saga <name> --agent-output --step <n>` and kept, since a passed step's runs never change. A step whose read exits 2 or prints nothing draws nothing.
@@ -538,7 +538,7 @@ Several requests of one kind, as `.saga/design/accept-all-strip.png` draws:
 - The window reads a passed step's listing once per run once its chapter has passed. It reads every other listing each time it reads that saga.
 - Active steps and passed steps of any other gate show none.
 - Thumbnails are decoded once per file, kept at twice their width, and decoded again whenever the file changes. The viewer reads a picture whole when it opens.
-- The sign-off dialog of a step shows the same row under the goal, above Reject and Accept, scrolling when it runs past the dialog's height. A click on one opens it in the viewer over the dialog.
+- The sign-off dialog of a step shows the same row under the title, above Reject and Accept, scrolling when it runs past the dialog's height. A click on one opens it in the viewer over the dialog.
 - A file the window cannot decode as a PNG shows `cannot show <file>` in muted text in place of its thumbnail.
 
 The viewer:
@@ -558,8 +558,8 @@ Each runs `saga accept --id <id>` or `saga reject --id <id> <reason>` in the sag
 
 | The saga | What the window shows |
 | --- | --- |
-| waits for a sign-off | Accept and Reject under the goal in the step's own row |
-| has a stuck step | the step's chapter label, number and goal in red with a red warning circle, and no button, since the agent goes on from it |
+| waits for a sign-off | Accept and Reject under the title in the step's own row |
+| has a stuck step | the step's chapter label, number and title in red with a red warning circle, and no button, since the agent goes on from it |
 | is complete | `Saga complete: Accept closes it` in the header, in amber, with Accept beside it; there is no Reject, since nothing is left to refuse |
 
 - Accept on a complete saga runs `saga end --reason complete --run <id> <name>`, which keeps the run under `.saga/completed/`, and closes its tab.
@@ -596,7 +596,7 @@ What it holds:
 
 | For | Its title and text | Its buttons |
 | --- | --- | --- |
-| a step's sign-off | `STEP <n>` and its goal | Accept and Reject |
+| a step's sign-off | `STEP <n>` and its title | Accept and Reject |
 | another tool's request | `REQUEST FROM <TOOL>` and the request's title | the request's own labels |
 | a complete saga | `COMPLETE` and the saga's name | Accept |
 
@@ -612,14 +612,14 @@ How it is answered:
 - A target whose buttons are dimmed, because a command of that saga or the strip runs, opens no dialog.
 - A dialog whose target is gone before Enter, as a request another press answered, closes on the next read without running anything.
 
-A user gate step in a labeled chapter opens the dialog as that chapter's sign-off instead. It reads `SIGN OFF ON CHAPTER <n>` over the chapter's label, the step as `Step <n>: <goal>` in muted text beneath, then one row edge to edge for each fact below, left out when it has nothing to say. The buttons, keys and hint stay those of any step.
+A user gate step in a labeled chapter opens the dialog as that chapter's sign-off instead. It reads `SIGN OFF ON CHAPTER <n>` over the chapter's label, the step as `Step <n>: <title>` in muted text beneath, then one row edge to edge for each fact below, left out when it has nothing to say. The buttons, keys and hint stay those of any step.
 
 | Row | Holds |
 | --- | --- |
 | `Changed` | the project's uncommitted change as `<files> files, +<added> -<removed>`: tracked changes from `git diff --shortstat HEAD`, and each untracked file from `git ls-files --others --exclude-standard` as one file of its lines added |
 | `Reviews` | the chapter's passed reviewer steps and its resolved findings, as `<n> passed, <k> findings resolved` |
 | `Screenshot`, `Design` | the newest file in `.saga/screens/` and in `.saga/design/` written since the project's last commit |
-| `On accept` | the goal of the step after it, or `the saga is complete` after the last |
+| `On accept` | the title of the step after it, or `the saga is complete` after the last |
 
 Each `Screenshot` or `Design` file is a PNG or JPEG of at most 64 MiB. A click opens a checked copy of it in the temporary folder with `xdg-open`, once the file is still a regular file starting with that format's bytes.
 

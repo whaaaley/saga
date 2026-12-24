@@ -11,11 +11,11 @@ version = 1
 name = "Release"
 
 [[step]]
-goal = "Make the tests pass"
+prompt = "Make the tests pass"
 check = { gate = "command_succeed", run = "sh scripts/test" }
 
 [[step]]
-goal = "Build the release notes"
+prompt = "Build the release notes"
 check = { gate = "command_succeed", run = "sh scripts/notes" }
 ```
 
@@ -156,7 +156,7 @@ jobs:
 - The second job starts from a fresh checkout. If later steps need files the first job made, upload and download those too.
 - `saga start` writes an id into `sagas/release.toml` for each step, and the state names the steps by those ids. A fresh checkout has the file without the ids, so without the saved copy the second job would start again from step 1.
 - This handles one question. A saga with two needs a third job.
-- In a public repository anyone who is signed in can download the saved state, which holds your goals and the results of each check.
+- In a public repository anyone who is signed in can download the saved state, which holds the titles of your steps and the results of each check.
 
 In Azure DevOps, a deployment job whose environment has an approval does the same. We have not tried that either.
 

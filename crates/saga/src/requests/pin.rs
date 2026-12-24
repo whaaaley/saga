@@ -63,24 +63,15 @@ pub(crate) fn mark(steps: &[Chapter], inner: usize, fixing: Option<usize>) -> Ma
 }
 
 fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>) {
-  fields.push(chapter.goal.clone());
+  fields.push(chapter.prompt.clone());
   fields.extend(check_fields(&chapter.check));
   if chapter.by_user {
     fields.push(String::from("by user"));
   }
-  if let Some(brief) = &chapter.brief {
-    fields.push(format!("brief {}", brief));
-  }
-  if let Some(agent) = &chapter.agent {
-    fields.push(format!("agent {}", agent));
-  }
   fields.push(format!("fix steps {}", chapter.steps.len()));
   for step in &chapter.steps {
-    fields.push(step.goal.clone());
+    fields.push(step.prompt.clone());
     fields.extend(check_fields(&step.check));
-    if let Some(agent) = &step.agent {
-      fields.push(format!("agent {}", agent));
-    }
   }
 }
 

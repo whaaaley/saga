@@ -7,6 +7,11 @@ uses = []
 
 # The rules file
 
+[patterns.saga-states-the-work-and-calls-a-hook]
+regex = '--(model|effort|agent)[^-\w]|"(model|effort|agents|brief|goal)"'
+hits = ["words.position(|word| word == \"--model\")\n", "tools.get(\"agents\")\n"]
+misses = ["such as via claude --read-only): \"\n", "tools.get(\"hooks\")\n"]
+
 [patterns.rules-sit-under-a-category-comment]
 regex = '\A[^#]*\[\[rule\]\]'
 hits = ["version = 3\n\n[[rule]]\ntitle = \"x\"\n"]
@@ -93,9 +98,9 @@ hits = ["state sits in an SQLite database\n"]
 misses = ["state sits in .saga/state/<name>.toml\n"]
 
 [patterns.pinned-line-formats]
-regex = 'saga status --saga <name>`: [^\n]*its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `goal: `, `check: `, `finding: ` and `next: ` lines'
-hits = ["  - `saga status --saga <name>`: its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `goal: `, `check: `, `finding: ` and `next: ` lines.\n"]
-misses = ["  - `saga status --saga <name>`: its first line, then its `running: `, `goal: `, `check: ` and `next: ` lines.\n"]
+regex = 'saga status --saga <name>`: [^\n]*its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines'
+hits = ["  - `saga status --saga <name>`: its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines.\n"]
+misses = ["  - `saga status --saga <name>`: its first line, then its `running: `, `prompt: `, `check: ` and `next: ` lines.\n"]
 
 [patterns.no-legacy-handling]
 regex = '(?i)older[ ](saga|version|format)'
@@ -183,8 +188,8 @@ hits = ["args([\"--context\", brief])\n"]
 misses = ["args([\"--saga\", name])\n"]
 
 [patterns.the-agent-gate-is-a-command]
-regex = 'None => tools\.get\(crate::config::REVIEW\)'
-hits = ["    None => tools.get(crate::config::REVIEW),\n"]
+regex = 'hook_of\(path, read, crate::config::READ\)'
+hits = ["  hook_of(path, read, crate::config::READ)?\n"]
 misses = ["    None => None,\n"]
 
 [patterns.the-agent-gate-is-a-command-2]
@@ -856,17 +861,17 @@ title = "Pinned line formats"
 paths = ["crates/saga_window/src/parse.rs", "crates/saga/tests/cli.rs", "docs/window.md"]
 claims = [
   { op = "matches", pattern = "pinned-line-formats" },
-  { op = "contains", value = "\"goal\" => current." },
+  { op = "contains", value = "\"prompt\" => current." },
   { op = "contains", value = "\"check\" => current." },
   { op = "contains", value = "\"finding\" => current." },
   { op = "contains", value = "\"next\" => current." },
   { op = "contains", value = "place_number(place, \", round \")" },
   { op = "contains", value = "\"running\" => current." },
-  { op = "contains", value = "run.text.starts_with(\"Planning work: running step 1 of 2\\ngoal: Write the plan\\n\")" },
+  { op = "contains", value = "run.text.starts_with(\"Planning work: running step 1 of 2\\nprompt: Write the plan\\n\")" },
 ]
 why = """
 The window parses only line formats the README states and CLI tests pin exactly, since parsing what tests check only by substring would break silently on a wording change.
-Since the move to canon it is checked in README.md, crates/saga_window/src/parse.rs, crates/saga/tests/cli.rs: matches the `saga status --saga <name>` line of README.md naming each line read; contains `"goal" => current.`; contains `"check" => current.`; contains `"finding" => current.`; contains `"next" => current.`; contains `place_number(place, ", round ")`; contains `"running" => current.`; contains `run.text.starts_with("Planning work: running step 1 of 2\\ngoal: Write the plan\\n")`.
+Since the move to canon it is checked in README.md, crates/saga_window/src/parse.rs, crates/saga/tests/cli.rs: matches the `saga status --saga <name>` line of README.md naming each line read; contains `"prompt" => current.`; contains `"check" => current.`; contains `"finding" => current.`; contains `"next" => current.`; contains `place_number(place, ", round ")`; contains `"running" => current.`; contains `run.text.starts_with("Planning work: running step 1 of 2\\nprompt: Write the plan\\n")`.
 Decided by Dustin on 2026-12-02.
 """
 
@@ -1162,7 +1167,7 @@ saga would then know a harness, which "Agnostic of any harness" rules out; the p
 title = "A reviewer's verdict, not a self-review"
 paths = ["crates/saga/src/gates/review.rs", "crates/saga/src/gates/keys.rs", "crates/saga/tests/cli.rs"]
 claims = [
-  { op = "contains", value = "gates::attempt::present(guard, id, answer)" },
+  { op = "contains", value = "gates::attempt::present(guard, &job.id, answer)" },
   { op = "contains", value = "pub(crate) fn unlock_key(" },
   { op = "contains", value = "fn the_configured_reviewer_gets_a_brief_ending_with_the_unlock_id(" },
 ]
@@ -1219,14 +1224,17 @@ Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
-title = "Several reviewers judge a step together"
-paths = ["docs/gates.md"]
+title = "Saga states the work and calls a hook"
+paths = ["crates/saga/src/**"]
 claims = [
-  { op = "contains", value = "`hooks.review` may instead be a list" },
+  { op = "not matches", pattern = "saga-states-the-work-and-calls-a-hook" },
+  { op = "contains", value = "saga.hooks.write to {}" },
 ]
 why = """
-hooks.review may list commands, each a reviewer on the same brief; any escalate holds, else any reject rejects, else the step passes, and a silent reviewer counts as escalate.
-Decided by Dustin on 2026-12-10.
+Saga says what to do, calls a hook, and checks the result. It has two hooks for agents, read and write, each one command, and one prompt for each step.
+Which agent runs, on which model and at which effort, is the user's choice, made inside that command, so saga never reads a command to find it.
+It rejects named agents, lists of reviewers, a prompt kept in another file, and an agent, a model or an effort as a key of a step or of the config.
+Decided by Dustin on 2026-12-24.
 """
 
 [[rule]]

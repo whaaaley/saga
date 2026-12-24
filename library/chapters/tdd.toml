@@ -2,18 +2,24 @@ version = 1
 name = "Test-driven"
 
 [[step]]
-goal = "Write tests for the behavior as README.md states it, formatted and lint-clean, which fail until it exists"
+label = "Write failing tests"
+prompt = "Write tests for the behavior README.md states, which fail until it exists. Leave the tree formatted and lint-clean."
 # Why: tests that fail first prove they check the behavior the contract states.
 # A status of 126 or 127 means the test command itself could not run, which proves nothing.
 check = { gate = "command_succeed", run = "scripts/check lint && { scripts/check test; case $? in 0 | 126 | 127) false ;; esac; }" }
 
 [[step]]
-goal = "Review the tests with the reviewer agent, fixing every finding it returns and running saga go, until it comes back clean"
+label = "Review the tests"
+prompt = """
+Review the new tests against the behavior README.md states.
+Look for a test that would pass without the behavior, and for a stated behavior with no test.
+"""
 # Why: a second reader catches a test that would pass without the behavior.
 check = { gate = "agent_review" }
 
 [[step]]
-goal = "Implement the behavior until format and lint pass, the check chapter after it running the tests and coverage"
+label = "Implement the behavior"
+prompt = "Implement the behavior until its tests pass. Leave the tree formatted and lint-clean."
 # Why: the behavior is done only once every check holds, the new tests included.
 check = { gate = "command_succeed", run = "scripts/check lint" }
 
@@ -21,7 +27,11 @@ check = { gate = "command_succeed", run = "scripts/check lint" }
 saga = "check"
 
 [[step]]
-goal = "Review the implementation with the reviewer agent against the project's style guide too, fixing every finding it returns and running saga go, until it comes back clean"
+label = "Review the implementation"
+prompt = """
+Review the implementation against README.md and the project's own style guide.
+Look for code that passes the tests but misses what README.md states.
+"""
 # Why: a second reader catches code that passes the tests but misses the contract.
 check = { gate = "agent_review" }
 # Why: a finding a test can show is proven by a failing test before it is fixed.

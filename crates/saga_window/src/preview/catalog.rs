@@ -554,7 +554,7 @@ fn step_rows() -> Vec<State> {
     rows_state("Passed", samples::ROW_PASSED, "", |_| {}),
     rows_state("Active", samples::ROW_ACTIVE, "", |_| {}),
     rows_state("Active, its check running", samples::ROW_ACTIVE, samples::ROW_RUNNING_CURRENT, |_| {}),
-    rows_state("Active, a goal of several lines", samples::ROW_LONG, "", |_| {}),
+    rows_state("Active, a title of several lines", samples::ROW_LONG, "", |_| {}),
     rows_state("Locked", samples::ROW_LOCKED, "", |_| {}),
     rows_state("Selected", samples::ROW_PASSED, "", |drawing| drawing.selected = Some(5)),
     rows_state("Just passed, its pulse at full", samples::ROW_PASSED, "", |drawing| {
@@ -576,7 +576,7 @@ fn step_details() -> Vec<State> {
 fn sign_off_step() -> Waiting {
   Waiting::Step {
     number: 9,
-    goal: String::from("Show the user the running window"),
+    title: String::from("Show the user the running window"),
   }
 }
 

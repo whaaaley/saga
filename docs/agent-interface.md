@@ -45,7 +45,7 @@ The hook prints what `saga status --session <id>` prints while any saga is not c
 ```text
 Search: stopped at step 4 of 12, for the agent
 stop: check failed: `! scripts/check test` exited with exit status: 1, expected 0
-goal: Write the failing tests for saga search
+prompt: Write the failing tests for saga search
 check: command `! scripts/check test` must pass
 
 hint: saga runs this check again when you go
@@ -63,7 +63,7 @@ since your last answer:
   passed 4. Write the failing tests for saga search
   passed 5. Leave the tree formatted and lint-clean
 stop: review rejected
-goal: Review the tests
+prompt: Review the tests
 check: the reviewer approves
 finding: 1. crates/saga/src/search.rs:41: the empty query returns every step instead of none (rule: An empty query finds nothing)
 finding: 2. crates/saga/tests/cli.rs:880: the test asserts only the exit code (rule: A test covers what the step promises)
@@ -82,7 +82,7 @@ since your last answer:
 stop: check failed: `scripts/check test` exited with exit status: 101, expected 0
   <last 40 lines of its output>
   (full output in the agent log and the window's sidebar)
-goal: Implement saga search
+prompt: Implement saga search
 check: command `scripts/check test` must pass
 
 hint: saga runs this check again when you go
@@ -92,12 +92,12 @@ next: fix what failed, then run saga go
 
 ### 4. A rejected review with fixes
 
-A step holding `on_dirty` stops on its first fix, its findings under that fix's goal and check:
+A step holding `on_dirty` stops on its first fix, its findings under that fix's prompt and check:
 
 ```text
 Search: stopped at step 8 of 12, fix 1 of 2, round 2, for the agent
 stop: review rejected
-goal: Reproduce each finding in a test
+prompt: Reproduce each finding in a test
 check: command `! scripts/check test` must pass
 finding: 1. crates/saga/src/search.rs:71: the limit is off by one (rule: A search returns at most 20 steps)
 
@@ -112,7 +112,7 @@ next: fix each finding, then run saga go
 Search: stopped at step 9 of 12, for the user
 stop: sign-off: Show the user the results page
 id: 91b7c2d0e8a4f635
-goal: Show the user the results page
+prompt: Show the user the results page
 check: the user signs off
 
 hint: the user answers this in the window
@@ -125,7 +125,7 @@ Only a `user_review` step asks the user. A step that is stuck stops for the agen
 ```text
 Search: stopped at step 6 of 12, for the agent
 stop: stuck: the reviewer asks whether search should match labels
-goal: Review the tests
+prompt: Review the tests
 check: the reviewer approves
 
 hint: going tries again, with the count of failures started over
@@ -156,7 +156,7 @@ After a Reject the agent wakes at once with the reason:
 the user rejected step 9: the empty state needs a message
 Search: stopped at step 9 of 12, round 2, for the agent
 stop: rejected by the user
-goal: Show the user the results page
+prompt: Show the user the results page
 check: the user signs off
 finding: 1. the empty state needs a message
 
@@ -169,7 +169,7 @@ next: fix each finding, then run saga go
 
 ```text
 Search: paused at step 7 of 12
-goal: Implement saga search
+prompt: Implement saga search
 check: command `scripts/check test` must pass
 
 hint: saga go --saga search takes it up again where it stopped
@@ -224,15 +224,15 @@ For example, `no saga is started; run saga start <saga>`, `search waits for the 
 ```text
 <Name>: stopped at step <n> of <total>[, fix <k> of <m>][, round <k>], for the <agent|user>
 since your last answer:
-  passed <n>. <goal>
+  passed <n>. <title>
   passed fix <k>
-  reviewed <n>. <goal> (approved[, <s> findings skipped | , 1 finding skipped][, <k> rounds])
+  reviewed <n>. <title> (approved[, <s> findings skipped | , 1 finding skipped][, <k> rounds])
   and <k> more
 stop: <what>
   <the last 40 lines of a failing check>
 id: <id>
   <each line of the question's detail>
-goal: <goal>
+prompt: <prompt>
 check: <check>
 finding: <k>. <text>
 skipped: <n> findings, kept in the agent log | skipped: 1 finding, kept in the agent log
@@ -243,6 +243,8 @@ skill: read saga's SKILL.md before acting on this output
 next: <the stop's answer>
 ```
 
+- A prompt of several lines prints its first after `prompt: ` and each further line under it, indented by two spaces.
+- `<title>` is the step's `label`, or its prompt's first line.
 - The `since your last answer:` list is capped at 10 gates, with `and <k> more` after that.
 - A failing check shows its last 40 lines. The full output stays in the agent log and the window's sidebar.
 - `id:` and the detail belong to a sign-off, and `finding:`, `skipped:` and `second opinion failed:` to a stop for the agent. The agent has nothing to do about the last two.
@@ -297,7 +299,7 @@ Starts a run at its first step. Exit 0, or 2 when a run of that name is not comp
 Search: running step 1 of 12
 state: /home/dustin/work/demo/.saga/state/feature.toml
 window: saga window /home/dustin/work/demo
-goal: Write the contract for saga search
+prompt: Write the contract for saga search
 check: command `test -s PLAN.md` must pass
 
 hint: saga go runs every gate it can until one does not pass
@@ -338,7 +340,7 @@ Run by the window alone, never by an agent: they answer the question a saga asks
 ```text
 passed step 9
 Search: running step 10 of 12
-goal: Commit the work
+prompt: Commit the work
 ...
 ```
 
@@ -363,7 +365,7 @@ Prints each started saga's block, as the scenarios show. Exit 1 while a saga is 
 ```text
 Search: running step 6 of 12, round 2
 running: review
-goal: Review the tests
+prompt: Review the tests
 check: the reviewer approves
 
 hint: saga wakes you only when it stops for you
@@ -516,7 +518,7 @@ Opens the window, which is the user's, not the agent's. Prints nothing for the a
 ```text
 Review step 6 of the saga Search in /home/dustin/work/demo: Review the tests
 Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code.
-Each finding holds five parts: rule, what the lines break, a rule of the project, the step's goal, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; and level.
+Each finding holds five parts: rule, what the lines break, a rule of the project, what the step asks for, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; and level.
 The level says how sure you are, not how much it matters: certain when the quoted lines alone show it, likely when it follows from them and something else you read or worked out, doubtful when you could not confirm it. A finding about something missing quotes the lines where it belongs and is likely at most.
 <the step's brief template, if any>
 Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:

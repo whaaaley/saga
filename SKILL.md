@@ -1,6 +1,6 @@
 ---
 name: saga
-description: "Runs a saga, an ordered list of steps each passed by a check, from the project's root: reading the active step with saga status, working toward its goal, answering a failed check or a rejected review by fixing it and running saga go, and stopping when a question waits on the user. Use when working a saga or epic, running saga status, go, stop, lint or init, or when a saga is stopped or paused."
+description: "Runs a saga, an ordered list of steps each passed by a check, from the project's root: reading the active step with saga status, doing what its prompt asks, answering a failed check or a rejected review by fixing it and running saga go, and stopping when a question waits on the user. Use when working a saga or epic, running saga status, go, stop, lint or init, or when a saga is stopped or paused."
 ---
 
 Run every saga command yourself, never handing one to the user
@@ -12,11 +12,11 @@ Saga resolves saga names, includes and its state from the working directory, so 
 From a clone of saga, put its starter chapters and scripts in place with `config="${XDG_CONFIG_HOME:-$HOME/.config}/saga"; mkdir -p "$config" && cp -rn library/. "$config/"`, install [via](https://github.com/whaaaley/via) and `jq`, and put the targets of `library/via.toml` in `~/.config/via/via.toml`, copy its `scripts/check` into the project as `scripts/check` and fill it in, run `saga init` to set the reviewer, then `saga start <saga>`
 `init` writes only the reviewer into `.saga/config.toml`, copying no chapter, saga or script
 
-Set `hooks.review` in the `[saga]` table of the global `~/.config/saga/config.toml`, or of the project's `.saga/config.toml`, to `via claude --read-only`, a target of the starter set's `library/via.toml`, before `saga start`
+Set `hooks.read` in the `[saga]` table of the global `~/.config/saga/config.toml`, or of the project's `.saga/config.toml`, to `via claude --read-only`, a target of the starter set's `library/via.toml`, before `saga start`
 That target keeps one conversation for each project and prints the reviewer's reply once it is done, so the window's sidebar shows the reply and none of the work before it
 
-Add work by editing the saga's TOML: one labelled chapter naming it, then the library chapter carrying its method, as `[[step]]` tables `label = "Search"`, `goal = "Write search into README.md as the contract"`, `check = { gate = "command_succeed", run = "test README.md -nt \"$SAGA_STATE\"" }`, then `goal = "Review the search contract with one reviewer, back and forth, until it comes back clean"`, `check = { gate = "agent_review" }`, then `saga = "tdd"`
-A library chapter's goals are generic, so a bare list of to-dos names the work but drops the failing tests and reviewer loops the include brings
+Add work by editing the saga's TOML: one labelled chapter naming it, then the library chapter carrying its method, as `[[step]]` tables `label = "Search"`, `prompt = "Write search into README.md as the contract"`, `check = { gate = "command_succeed", run = "test README.md -nt \"$SAGA_STATE\"" }`, then `prompt = "Review the search contract"`, `check = { gate = "agent_review" }`, then `saga = "tdd"`
+A library chapter's prompts are generic, so a bare list of to-dos names the work but drops the failing tests and reviewer loops the include brings
 
 Pick the included chapter by the kind of work, from the names in the project's `chapters/` or the global `~/.config/saga/chapters/`: `feature` or `tdd` after a contract for new behavior, `bugfix` for a reported bug, `tweak` for a small change, `feature-ui` or `tweak-ui` for work the user sees, `plan` for a design decision
 Each one encodes the order and reviews its kind of work needs, so a hand-written sequence skips the step that kind most often gets wrong
@@ -24,13 +24,13 @@ Each one encodes the order and reviews its kind of work needs, so a hand-written
 Add an agent review step, `check = { gate = "agent_review" }`, after any hand-written step the library does not cover, and a `check = { gate = "user_review" }` step where the user must sign off
 Only a reviewer's verdict catches what a check cannot run, so work with no review passes on the agent's word alone
 
-Gate a step on a command that proves its goal, adding `output` where what it prints is the proof, as `check = { gate = "command_succeed", run = "grep -c TODO src/main.rs; test $? -le 1", output = "0" }`
-A command saga runs itself passes only on real work, where a goal checked by the agent's word passes on a claim
+Gate a step on a command that proves its work, adding `output` where what it prints is the proof, as `check = { gate = "command_succeed", run = "grep -c TODO src/main.rs; test $? -le 1", output = "0" }`
+A command saga runs itself passes only on real work, where a step checked by the agent's word passes on a claim
 
-Write a reusable saga as `sagas/<name>.toml` holding `name` and one `[[step]]` table per step, each a `goal` and `check` or only `saga = "<name>"` to include a chapter, or a whole ready-made saga, write a reusable chapter the same way as `chapters/<name>.toml`, and start a one-off saga by its path
+Write a reusable saga as `sagas/<name>.toml` holding `name` and one `[[step]]` table per step, each a `prompt` and `check`, with a short `label` as its title when the prompt is long, or `saga = "<name>"` to include a chapter, or a whole ready-made saga, write a reusable chapter the same way as `chapters/<name>.toml`, and start a one-off saga by its path
 `start` resolves a bare name to `sagas/<name>.toml` and an include to `chapters/<name>.toml`, or to `sagas/<name>.toml` when no chapter has the name, looking in `~/.config/saga/` after the project, anything else as a path, so a one-off never joins the library
 
-Read the active step with `saga status`, work toward its goal, then run `saga go`
+Read the active step with `saga status`, do what its prompt asks, then run `saga go`
 A run checks the step and goes on through every gate that passes, until one stops it, and the `next:` line says what to do after
 
 Follow each `next:` line exactly as printed, `--saga <name>` included

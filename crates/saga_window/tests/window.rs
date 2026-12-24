@@ -77,8 +77,8 @@ mod raw_text;
 
 #[test]
 fn raw_mode_shows_saga_current_then_the_run_output_each_line_as_printed() {
-  let current = "Window: step 5 of 9\ngoal: Write it\n\n  indented\n";
-  let output = "reviewer step 4: Review it\nrun: started 1 reviewer 1 codex\n";
+  let current = "Window: step 5 of 9\nprompt: Write it\n\n  indented\n";
+  let output = "reviewer step 4: Review it\nrun: started 1 reviewer round 1\n";
 
   let lines = raw_text::raw_lines(current, &[], output);
 
@@ -88,12 +88,12 @@ fn raw_mode_shows_saga_current_then_the_run_output_each_line_as_printed() {
     vec![
       raw_text::RawLine::Label("SAGA STATUS"),
       printed("Window: step 5 of 9"),
-      printed("goal: Write it"),
+      printed("prompt: Write it"),
       printed(""),
       printed("  indented"),
       raw_text::RawLine::Label("RUN OUTPUT"),
       printed("reviewer step 4: Review it"),
-      printed("run: started 1 reviewer 1 codex"),
+      printed("run: started 1 reviewer round 1"),
     ]
   );
 }
@@ -181,7 +181,7 @@ fn a_reject_lists_each_finding_with_its_place_apart_from_its_problem() {
 #[test]
 fn a_second_opinion_reads_as_one_more_run_of_its_round_without_its_answer_line() {
   let lines = [
-    "run: started 1000 reviewer codex round 1",
+    "run: started 1000 reviewer round 1",
     "run: ended 2000 rejected",
     "",
     "second-opinion step 5: Review",
@@ -196,7 +196,6 @@ fn a_second_opinion_reads_as_one_more_run_of_its_round_without_its_answer_line()
   let rounds = agent_output::rounds(&lines);
 
   assert_eq!(rounds.iter().map(|round| round.number).collect::<Vec<usize>>(), [1, 1]);
-  assert_eq!(rounds[0].names, ["codex", "second opinion"]);
   assert_eq!(agent_output::result_label(&rounds[1]), "second opinion");
   assert_eq!(rounds[1].items, [agent_output::Item::Agent(String::from("Line 4 checks it."))]);
   assert_eq!(rounds[1].result, ["skipped: src/a.rs:3: one (rule: it works): the second reviewer: line 4 checks it"]);
@@ -205,7 +204,7 @@ fn a_second_opinion_reads_as_one_more_run_of_its_round_without_its_answer_line()
 
 #[test]
 fn a_reviewer_sent_back_for_its_quotes_stays_in_its_round() {
-  let lines = ["run: started 1000 reviewer codex", "run: ended 2000 sent back", "", "run: started 2100 reviewer codex", "run: ended 3000 approved"].map(String::from);
+  let lines = ["run: started 1000 reviewer round 1", "run: ended 2000 sent back", "", "run: started 2100 reviewer round 1", "run: ended 3000 approved"].map(String::from);
 
   let rounds = agent_output::rounds(&lines);
 
@@ -352,12 +351,12 @@ fn an_agent_line_reading_like_the_head_within_a_round_is_kept() {
 }
 
 #[test]
-fn the_sidebar_names_the_agent_and_step_with_the_goal_and_lines() {
+fn the_sidebar_names_the_agent_and_step_with_the_title_and_lines() {
   let run = agent_output::parse(RUNNING).unwrap();
 
   assert_eq!((agent_output::agent_title(&run), run.step), (String::from("Builder"), 3));
   assert_eq!(run.agent, "builder");
-  assert_eq!(run.goal, "Write the file");
+  assert_eq!(run.title, "Write the file");
   assert!(run.running);
   assert_eq!(run.lines, vec![String::from("first line"), String::from("second line")]);
 }
@@ -389,88 +388,46 @@ fn a_hyperlink_s_escape_is_dropped_and_its_text_kept() {
   assert_eq!(run.lines, vec![String::from("tool+ docs end")]);
 }
 
-fn two_reviewers() -> Vec<String> {
+fn a_second_opinion_then_a_later_round() -> Vec<String> {
   [
-    "run: started 1000 reviewer 1 codex",
-    "Looks right.",
-    "run: ended 2000 approved",
+    "run: started 1000 reviewer round 1",
+    "run: ended 2000 rejected",
     "",
-    "reviewer 2 step 5: Review",
-    "run: started 3000 reviewer 2 agy",
-    "run: ended 4000 no verdict",
+    "second-opinion step 5: Review",
+    "run: started 2100 second-opinion round 1",
+    "run: ended 3000 approved",
     "",
-    "reviewer 1 step 5: Review",
-    "run: started 5000 reviewer 1 codex",
+    "reviewer step 5: Review",
+    "run: started 5000 reviewer round 2",
   ]
   .map(String::from)
   .to_vec()
 }
 
 #[test]
-fn a_later_reviewer_s_run_joins_the_round_its_first_reviewer_opened() {
-  let rounds = agent_output::rounds(&two_reviewers());
+fn a_round_is_headed_by_its_step_once_it_has_one() {
+  let mut round = agent_output::rounds(&a_second_opinion_then_a_later_round()).remove(0);
+  assert_eq!(agent_output::heading_step(&round), None);
 
-  let parts: Vec<(usize, Option<(usize, String)>)> = rounds.iter().map(|round| (round.number, round.reviewer.clone())).collect();
+  round.step = Some(5);
 
-  assert_eq!(parts, vec![(1, Some((1, String::from("codex")))), (1, Some((2, String::from("agy")))), (2, Some((1, String::from("codex"))))]);
+  assert_eq!(agent_output::heading_step(&round), Some(String::from("step 5")));
 }
 
 #[test]
-fn a_round_s_first_part_lists_every_reviewer_of_it() {
-  let rounds = agent_output::rounds(&two_reviewers());
+fn a_run_of_the_same_round_joins_it_and_a_later_round_opens_its_own() {
+  let rounds = agent_output::rounds(&a_second_opinion_then_a_later_round());
 
-  assert_eq!(rounds[0].names, vec![String::from("codex"), String::from("agy")]);
+  let parts: Vec<(usize, bool)> = rounds.iter().map(|round| (round.number, round.joined)).collect();
+
+  assert_eq!(parts, vec![(1, false), (1, true), (2, false)]);
 }
 
 #[test]
-fn a_reviewer_s_result_bar_opens_with_its_name_and_a_lone_reviewer_s_with_result() {
-  let rounds = agent_output::rounds(&two_reviewers());
-  let alone = agent_output::rounds(&[String::from("run: started 1 reviewer")]);
+fn a_second_opinion_s_result_bar_says_so_and_a_reviewer_s_says_result() {
+  let rounds = agent_output::rounds(&a_second_opinion_then_a_later_round());
 
-  assert_eq!((agent_output::result_label(&rounds[1]), agent_output::result_label(&alone[0])), (String::from("agy"), String::from("Result")));
-}
-
-#[test]
-fn reviewers_ending_in_reverse_order_share_a_round_named_in_list_order() {
-  let lines = [
-    "run: started 1000 reviewer 2 agy",
-    "run: ended 2000 approved",
-    "",
-    "reviewer 1 step 5: Review",
-    "run: started 1500 reviewer 1 codex",
-    "run: ended 3000 approved",
-    "",
-    "reviewer 2 step 5: Review",
-    "run: started 5000 reviewer 2 agy",
-  ]
-  .map(String::from);
-
-  let rounds = agent_output::rounds(&lines);
-
-  let numbers: Vec<usize> = rounds.iter().map(|round| round.number).collect();
-  assert_eq!((numbers, rounds[0].names.clone()), (vec![1, 1, 2], vec![String::from("codex"), String::from("agy")]));
-}
-
-#[test]
-fn saga_s_follow_up_to_a_reviewer_that_gave_no_verdict_stays_in_its_round() {
-  let lines = [
-    "run: started 1000 reviewer 1 codex",
-    "run: ended 2000 no verdict",
-    "",
-    "reviewer 1 step 5: Review",
-    "run: started 2100 reviewer 1 codex",
-    "run: ended 3000 approved",
-    "",
-    "reviewer 2 step 5: Review",
-    "run: started 1500 reviewer 2 agy",
-    "run: ended 4000 approved",
-  ]
-  .map(String::from);
-
-  let rounds = agent_output::rounds(&lines);
-
-  let numbers: Vec<usize> = rounds.iter().map(|round| round.number).collect();
-  assert_eq!((numbers, rounds[0].names.clone()), (vec![1, 1, 1], vec![String::from("codex"), String::from("agy")]));
+  assert_eq!((agent_output::result_label(&rounds[0]), agent_output::result_label(&rounds[1])), ("Result", "second opinion"));
 }
 
 #[test]
@@ -931,26 +888,8 @@ fn added_and_removed_lines_take_their_colors_on_an_eight_percent_tint() {
 }
 
 #[test]
-fn a_list_review_round_with_one_reviewer_in_so_far_names_it_on_the_head_row_and_its_bar() {
-  let lines = ["run: started 1000 reviewer 1 codex", "Looks right.", "run: ended 2000 approved"].map(String::from);
-
-  let rounds = agent_output::rounds(&lines);
-
-  assert_eq!((agent_output::heading_names(&rounds[0]), agent_output::result_label(&rounds[0])), (Some(String::from("codex")), String::from("codex")));
-}
-
-#[test]
-fn a_later_reviewer_s_part_joins_the_round_its_first_reviewer_opened() {
-  let lines = ["run: started 1000 reviewer 1 codex", "run: ended 2000 approved", "run: started 1000 reviewer 2 agy", "run: ended 3000 approved"].map(String::from);
-
-  let rounds = agent_output::rounds(&lines);
-
-  assert_eq!(rounds.iter().map(agent_output::joined).collect::<Vec<_>>(), vec![false, true]);
-}
-
-#[test]
 fn a_round_is_numbered_by_its_head_lines_round_field() {
-  let lines = ["run: started 1000 reviewer 1 codex round 3 model gpt-5.5", "run: ended 2000 rejected"].map(String::from);
+  let lines = ["run: started 1000 reviewer round 3", "run: ended 2000 rejected"].map(String::from);
 
   let rounds = agent_output::rounds(&lines);
 
@@ -960,9 +899,9 @@ fn a_round_is_numbered_by_its_head_lines_round_field() {
 #[test]
 fn a_follow_up_stays_in_its_round_by_its_round_field() {
   let lines = [
-    "run: started 1000 reviewer 1 codex round 2",
+    "run: started 1000 reviewer round 2",
     "run: ended 2000 no verdict",
-    "run: started 3000 reviewer 1 codex round 2",
+    "run: started 3000 reviewer round 2",
     "run: ended 4000 approved",
     "run: started 5000 check text round 2",
   ]
@@ -974,21 +913,12 @@ fn a_follow_up_stays_in_its_round_by_its_round_field() {
 }
 
 #[test]
-fn a_reviewer_with_a_model_is_named_with_it() {
-  let lines = ["run: started 1000 reviewer 1 codex round 1 model gpt-5.5", "run: started 1000 reviewer 2 agy round 1"].map(String::from);
+fn an_older_log_that_names_its_reviewers_still_reads() {
+  let lines = ["run: started 1000 reviewer 1 codex round 1 model gpt-5.5", "run: ended 2000 approved", "run: started 1000 reviewer review round 2 model m"].map(String::from);
 
   let rounds = agent_output::rounds(&lines);
 
-  assert_eq!(rounds[0].names, vec![String::from("codex (gpt-5.5)"), String::from("agy")]);
-}
-
-#[test]
-fn a_lone_named_reviewer_heads_its_round_by_name_and_keeps_a_result_bar() {
-  let lines = ["run: started 1000 reviewer review round 1 model m", "Looks right.", "run: ended 2000 approved"].map(String::from);
-
-  let rounds = agent_output::rounds(&lines);
-
-  assert_eq!((agent_output::heading_names(&rounds[0]), agent_output::result_label(&rounds[0])), (Some(String::from("review (m)")), String::from("Result")));
+  assert_eq!(rounds.iter().map(|round| (round.number, agent_output::result_label(round))).collect::<Vec<_>>(), vec![(1, "Result"), (2, "Result")]);
 }
 
 #[test]

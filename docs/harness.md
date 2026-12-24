@@ -15,7 +15,7 @@ To have an agent see a saga through:
 
 1. Copy [the starter set](sagas.md#the-starter-set) into `~/.config/saga/`. For its reviewer, install [via](https://github.com/whaaaley/via) and `jq`, and put the targets of `library/via.toml` in `~/.config/via/via.toml`.
 2. Copy `~/.config/saga/scripts/check` into the project as `scripts/check`, and fill it in for the project.
-3. Set `hooks.review = "via claude --read-only"` in the global config, so every project runs the same reviewer.
+3. Set `hooks.read = "via claude --read-only"` in the global config, so every project runs the same reviewer.
 4. Connect the harness, as the sections below state.
 5. Once the plan is settled, run `saga start <saga>`.
 
@@ -110,7 +110,7 @@ The `SessionStart` entry finds the project the same way, the shared lookup endin
 
 ## Recommended setup
 
-saga runs whatever `hooks.review` and `hooks.build` commands the saga config names. It starts and supervises them, but confines none of them, so you sandbox and connect agents as you like.
+saga runs whatever `hooks.read` and `hooks.write` commands the saga config names. It starts and supervises them, but confines none of them, so you sandbox and connect agents as you like.
 [Recommended setup](setup.md) has the one we run on Linux, to copy from: the scripts that run each agent, bubblewrap around them, and the rules that keep Claude Code from answering for you.
 
 Each claim there about what a tool confines says whether it was checked by running it, as `.saga/probe.md` records, naming the versions it was checked with. The rest is marked unverified, such as whether Codex's shell commands and its patch tool stay inside bubblewrap's writable folders, which the probe never saw run.

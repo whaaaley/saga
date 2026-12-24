@@ -1,26 +1,23 @@
 # Configuration
 
-saga's config names your reviewer and holds your settings.
+saga's config holds the commands saga calls, its hooks, and your settings.
 This page has one to start from, then every setting, and how the global file and a project's file combine.
 
 ```toml
 [saga]
-hooks.review = "via claude --read-only"
+hooks.read = "via claude --read-only"
 ```
 
 That one line, in `~/.config/saga/config.toml`, is enough for most projects.
 
 ## Recommended config
 
-This global config has a reviewer and a builder, each a [via](https://github.com/whaaaley/via) target, and a second reviewer under a name for when the first stops answering:
+This global config has a reviewer and a builder, each a [via](https://github.com/whaaaley/via) target:
 
 ```toml
 [saga]
-hooks.review = "via claude --read-only"
-hooks.build = "via codex --write"
-
-[saga.agents]
-fallback = "via codex --read-only"
+hooks.read = "via claude --read-only"
+hooks.write = "via codex --write"
 ```
 
 A project's `.saga/config.toml` overrides any of it, as [Where saga finds its config](#where-saga-finds-its-config) states.
@@ -46,8 +43,7 @@ In `[saga]`:
 
 | Key | Holds |
 | --- | --- |
-| `hooks.review`, `hooks.build`, `hooks.issues` | the commands saga runs for you, as [Hooks](#hooks) states |
-| `agents` | more reviewers and builders by name, as [Named agents](#named-agents) states |
+| `hooks.read`, `hooks.write`, `hooks.issues` | the commands saga runs for you, as [Hooks](#hooks) states |
 | `round_cap` | how many failures a step may have before it stops for you, as [The round cap](commands.md#the-round-cap) states |
 | `kinds` | the project's chapter kinds and their colors, as [Chapter kinds](#chapter-kinds) states |
 | `features` | optional features turned on or off, as [Features](#features) states |
@@ -71,14 +67,14 @@ One global file can hold them all, a project's own included:
 
 ```toml
 [saga]
-hooks.review = "via claude --read-only"
+hooks.read = "via claude --read-only"
 round_cap = 5
 
 [saga-window]
 sound_command = ["pw-play", "-"]
 
 [project."~/work/tooling/canon".saga]
-hooks.review = "via claude --read-only --model <other model>"
+hooks.read = "via claude --read-only --model <other model>"
 
 [project."~/work/clients/**".saga]
 round_cap = 3
@@ -108,12 +104,12 @@ Each setting takes its whole value from the most specific place that sets it. Fr
 3. the project's `.saga/config.toml`.
 
 - So a project setting only `round_cap` still runs the reviewer the global file names.
-- `hooks` merges hook by hook. A project setting only `hooks.build` still runs the global `hooks.review` and `hooks.issues`.
-- An `agents`, `features` or `kinds` table is never merged inside: the most specific one counts whole.
+- `hooks` merges hook by hook. A project setting only `hooks.write` still runs the global `hooks.read` and `hooks.issues`.
+- A `features` or `kinds` table is never merged inside: the most specific one counts whole.
 
 ### Where a command's script is looked for
 
-- A command, `hooks.review`, `hooks.build`, `hooks.issues` or a `saga.agents` command, runs through `sh -c` in the project folder.
+- A command, `hooks.read`, `hooks.write` or `hooks.issues`, runs through `sh -c` in the project folder.
 - A script it names by a relative path is run from the folder of the file that set the command: `$XDG_CONFIG_HOME/saga/` for the global file, top-level or a `[project]` table, and the project folder for `.saga/config.toml`.
 - So `sh scripts/issues.sh` set globally runs `~/.config/saga/scripts/issues.sh` in every project, with no copy in any tree.
 - A command named without a `/`, such as `via`, is looked up on `PATH`, as in any shell.
@@ -146,59 +142,24 @@ A hook is a named point at which saga runs one project command from the saga con
 
 ```toml
 [saga.hooks]
-review = "via claude --read-only"
-build = "via codex --write"
+read = "via claude --read-only"
+write = "via codex --write"
 issues = "sh scripts/issues.sh"
 ```
 
 | Hook | When saga runs it | It reads | It answers with |
 | --- | --- | --- | --- |
-| `review` | an agent review gate | the brief on standard input | [its verdict line](gates.md#the-answer) |
-| `build` | an agent builder gate | its brief on standard input | its edits to the working tree |
+| `read` | an agent review gate | the brief on standard input | [its verdict line](gates.md#the-answer) |
+| `write` | an agent builder gate | its brief on standard input | its edits to the working tree |
 | `issues` | [`saga issues`](commands.md#saga-issues) | nothing | one issue per line |
 
-- `review` takes a command or a list of commands, each one reviewer, as [Several reviewers](gates.md#several-reviewers) states. `build` and `issues` take one command.
+- `read` may read files and answers. `write` may read and change them, and a command then checks the edits.
+- Each hook is one command. The agent, the model and the effort are in it, and saga hands it over without reading it, so every reviewer and builder is treated alike.
+- A hook set to anything but a string, a list included, exits 2 with `cannot read <path>: saga.hooks.<key> is not a command`.
 - Set in the global file, `issues` runs `~/.config/saga/scripts/issues.sh`, one script for every project.
 - A check's `run` is not a hook. saga runs it as a step's check and judges it by its exit status and, when the step sets `output`, its standard output.
 - `saga.hooks` that is not a table exits 2 at any command reading the saga config with `cannot read <path>: saga.hooks is not a table`, and a key in it other than these three with `cannot read <path>: saga.hooks.<key> is not a hook`.
-- `agent_review`, `agent_build` and `issues` directly in `[saga]` are no saga setting, refused as any unknown key is.
-
-## Named agents
-
-You can name as many agents as you like in `saga.agents`, and a review or build step names the one it hands to:
-
-```toml
-[saga]
-hooks.review = "via claude --read-only"
-
-[saga.agents]
-panel = ["via claude --read-only", "via codex --read-only"]
-local = "via codex --write"
-```
-
-```toml
-[[step]]
-goal = "Review the change"
-check = { gate = "agent_review" }
-agent = "panel"
-```
-
-- saga hardcodes no agent. The gate says what saga does with the agent's work, a verdict it parses or a check it runs after, and the name says which agent does it.
-- A named agent reviews or builds exactly as `hooks.review` or `hooks.build` does, a list reviewing as an `agent_review` list does.
-- A step naming no agent hands to `hooks.review` or `hooks.build`. A step naming one needs neither key set.
-- A step's `agent` is part of the saga's hash, as [Noticing an edit](sagas.md#noticing-an-edit) states, so pointing a step at another agent is an edit `saga go` takes and records.
-- The agent log and the sidebar name a run by its role, `builder` or `reviewer`, never by the agent's name.
-
-What is refused, with exit 2:
-
-| When | It prints |
-| --- | --- |
-| a name is not of lowercase letters, digits and dashes | `cannot read <path>: saga.agents.<name> is not a name of lowercase letters, digits and dashes` |
-| a value is neither a nonblank string nor a list of them, or is an empty list | `cannot read <path>: saga.agents.<name> must name at least one command` |
-| `agents` is not a table | `cannot read <path>: saga.agents is not a table` |
-| a step's `agent` is not in `saga.agents` | `step <n> of <path> names agent <name>, which saga.agents in the saga config does not name` |
-| an `agent_build` step names a list, since one check decides a build | `step <n> of <path> names agent <name>, a list, which only an agent_review step takes` |
-| `agent` is on any other gate | `agent is allowed only on an agent_review or agent_build step, in <path>` |
+- `agents`, `agent_review`, `agent_build` and `issues` directly in `[saga]` are no saga setting, refused as any unknown key is.
 
 ## Chapter kinds
 
@@ -229,8 +190,8 @@ saga = "feature"
 features = { builder = false }
 ```
 
-- There is one, `builder`, the agent builder gate, on by default. On, a run hands an `agent_build` step to the `hooks.build` command. Off, the working agent writes the step itself and a run starts only its check, as on a `command_succeed` step.
-- A saga written with `agent_build` steps therefore runs either way without an edit. With `builder` off such a step reads in `saga status` as a command step does, its `hint:` and `next:` lines included, and a run needs no `hooks.build` command set.
+- There is one, `builder`, the agent builder gate, on by default. On, a run hands an `agent_build` step to the `hooks.write` command. Off, the working agent writes the step itself and a run starts only its check, as on a `command_succeed` step.
+- A saga written with `agent_build` steps therefore runs either way without an edit. With `builder` off such a step reads in `saga status` as a command step does, its `hint:` and `next:` lines included, and a run needs no `hooks.write` command set.
 - Each feature's code sits in its own module behind one switch point, so a feature turned off runs none of its code.
 - A feature name saga does not know exits 2 at any command reading the saga config with `unknown feature <name> in <path>; known: builder`, and a value other than `true` or `false` with `feature <name> in <path> takes true or false`.
 

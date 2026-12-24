@@ -26,14 +26,10 @@ fn settled(hash: &str) -> anyhow::Result<Option<Receipt>> {
 pub(crate) fn record_vote(_guard: &fs::File, name: &str, id: &str, vote: &Vote) -> anyhow::Result<()> {
   let stored = store::read_state(name)?;
   let hash = hash_key(id);
-  let running = stored.running().as_ref().filter(|attempt| attempt.ballots.iter().any(|ballot| ballot.hash == hash));
-  let attempt = running.map(|attempt| attempt.hash.clone()).ok_or(NO_GATE).map_err(anyhow::Error::msg)?;
   let record = |found: &mut Attempt| {
-    for ballot in found.ballots.iter_mut().filter(|ballot| ballot.hash == hash) {
-      ballot.answer.get_or_insert_with(|| vote.clone());
-    }
+    found.answer.get_or_insert_with(|| vote.clone());
   };
-  let voted = machine::with_attempt(stored, &attempt, record).ok_or(NO_GATE).map_err(anyhow::Error::msg)?;
+  let voted = machine::with_attempt(stored, &hash, record).ok_or(NO_GATE).map_err(anyhow::Error::msg)?;
   store::write_state(name, &voted)?;
   Ok(())
 }

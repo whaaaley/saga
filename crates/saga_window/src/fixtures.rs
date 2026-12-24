@@ -54,7 +54,7 @@ pub(crate) const GROUPED: &str = "Epic\n  passed  1. Fold the plan\nchapter 1: t
 pub(crate) fn asks(stop: &str, detail: &[&str]) -> String {
   let detail: String = detail.iter().map(|line| format!("  {}\n", line)).collect();
   format!(
-    "Saga: stopped at step 2 of 3, for the user\nstop: {}\nid: 91b7\n{}goal: Show it\ncheck: the user signs off\n\nhint: the user answers this in the window\nnext: show the user the work, then stop\n",
+    "Saga: stopped at step 2 of 3, for the user\nstop: {}\nid: 91b7\n{}prompt: Show it\ncheck: the user signs off\n\nhint: the user answers this in the window\nnext: show the user the work, then stop\n",
     stop, detail
   )
 }
@@ -76,7 +76,7 @@ pub(crate) fn exited(code: i32, stdout: &str) -> Run {
   }
 }
 
-pub(crate) const CURRENT: &str = "Saga: running step 1 of 1\ngoal: Only\ncheck: file a.txt\nnext: work\n";
+pub(crate) const CURRENT: &str = "Saga: running step 1 of 1\nprompt: Only\ncheck: file a.txt\nnext: work\n";
 
 pub(crate) fn polled(status: &str, current: &str) -> View {
   let code = if status.ends_with("complete\n") { 0 } else { 1 };
@@ -85,8 +85,8 @@ pub(crate) fn polled(status: &str, current: &str) -> View {
 
 pub(crate) const AT_2: &str = "Saga\n  passed  1. Write it\n  active  2. Review it\n  locked  3. Ship it\n";
 pub(crate) const AT_3: &str = "Saga\n  passed  1. Write it\n  passed  2. Review it\n  active  3. Ship it\n";
-pub(crate) const ON_2: &str = "Saga: running step 2 of 3\ngoal: Review it\ncheck: an approving unlock from its opener\nnext: ask\n";
-pub(crate) const ON_3: &str = "Saga: running step 3 of 3\ngoal: Ship it\ncheck: file a.txt\nnext: work\n";
+pub(crate) const ON_2: &str = "Saga: running step 2 of 3\nprompt: Review it\ncheck: an approving unlock from its opener\nnext: ask\n";
+pub(crate) const ON_3: &str = "Saga: running step 3 of 3\nprompt: Ship it\ncheck: file a.txt\nnext: work\n";
 
 pub(crate) const LAYOUT_TOML: &str = r#"
 [[order]]
@@ -179,12 +179,12 @@ pub(crate) fn bundled(name: &str) -> Vec<u8> {
 pub(crate) fn chapter(label: Label, steps: usize) -> ChapterLine {
   let step = Step {
     label: StepLabel::Open,
-    goal: "a finding".into(),
+    title: "a finding".into(),
   };
   ChapterLine {
     label,
     number: 1,
-    goal: "a goal".into(),
+    title: "a title".into(),
     group: None,
     needs: Vec::new(),
     began: None,
@@ -237,7 +237,7 @@ pub(crate) fn failed_run() -> Run {
 
 pub(crate) fn review_sign_off() -> SignOff {
   SignOff {
-    waiting: Waiting::Step { number: 2, goal: String::from("Show it") },
+    waiting: Waiting::Step { number: 2, title: String::from("Show it") },
     accept: args(&["accept", "--id", "91b7"]),
     reject: Some(String::from("91b7")),
   }

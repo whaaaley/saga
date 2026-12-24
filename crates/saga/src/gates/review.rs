@@ -7,7 +7,7 @@ use crate::gates::outcome::Answer;
 use crate::gates::{changes, keys, placeholders};
 use crate::output::message::{self, Message, OpinionBrief, ReviewBrief};
 use crate::progression::machine;
-use crate::progression::types::{Attempt, Ballot, Gate, Judged, Raised, Receipt, Skipped, State, Vote};
+use crate::progression::types::{Attempt, Gate, Judged, Raised, Receipt, Skipped, State, Vote};
 use crate::requests::request;
 use crate::state::agents::Log;
 use crate::state::{runners, store};
@@ -27,89 +27,50 @@ pub(crate) struct Reviewed {
 }
 
 pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> anyhow::Result<Reviewed> {
-  let name = String::from(name);
-  let chapter = &saga.chapter[state.at(saga)];
-  let number = state.at(saga) + 1;
+  let at = state.at(saga);
   let settled = settled()?;
-
   let (config_path, config_read) = crate::config::load();
-  let config_path = config_path.as_path();
-  let tools = tools_config_of(config_path, &config_read)?;
-  if chapter.agent.is_none() {
-    reviewer_of(config_path, &config_read)?;
-  }
-  let setting = tools.as_ref().and_then(|tools| setting_of(tools, chapter.agent.as_deref()));
-  let listed = setting.is_some_and(serde_json::Value::is_array);
-  let reviewers = commands_of(setting);
+  let reviewer = reviewer_of(&config_path, &config_read)?;
   let id = keys::fresh_id()?;
-  let ids = reviewers.iter().map(|_| keys::fresh_id()).collect::<anyhow::Result<Vec<String>>>()?;
-  let session = review_folder(&name)?;
-  let sessions = match listed {
-    true => (1..=reviewers.len()).map(|k| create_folder(&session.join(k.to_string()))).collect::<anyhow::Result<Vec<PathBuf>>>()?,
-    false => vec![session],
-  };
-  let goal = saga.chapter[state.at(saga)].goal.clone();
-  let place = machine::place_of(saga, state.at(saga));
+  let session = review_folder(name)?;
   let round = state.rejected() + 1;
-  let counted = place.clone().map(|(entry, inner)| (entry, inner, round));
-  let named = |k: usize| reviewers.get(k).map_or("", String::as_str);
-  let logs: Vec<Log> = (0..reviewers.len()).map(|k| run_log(&name, listed.then_some(k), named(k), number, &goal, &ids[k], counted.clone())).collect();
-  let lease = take_driver_lease(&name)?;
-  let changes = changes::write(&name)?;
-  let mut launches = Vec::new();
-  for k in 0..reviewers.len() {
-    launches.push(launch(&reviewers[k], &sessions[k], &logs[k], &output_path(&name, if listed { k } else { 0 })?)?);
-  }
-  let state = machine::with_issued(state, (0..reviewers.len()).map(|k| reviewer_label(named(k))).collect());
-  let state = store::with_checkpoint(&name, state)?;
+  let job = Reviewing {
+    name,
+    run: state.run,
+    attempt_hash: keys::hash_key(&id),
+    reviewer: &reviewer,
+    session: &session,
+    number: at + 1,
+    saga: &saga.name,
+    title: &saga.chapter[at].title,
+    prompt: &saga.chapter[at].prompt,
+    counted: machine::place_of(saga, at).map(|(entry, inner)| (entry, inner, round)),
+    id,
+  };
+  let log = run_log(&job);
+  let lease = take_driver_lease(name)?;
+  let brief = brief(saga, job.number, &job.id, &settled, &changes::write(name)?);
+  let launched = launch(&reviewer, &session, &log, &output_path(name)?)?;
+  let state = store::with_checkpoint(name, machine::review_begun(state))?;
   let attempt_number = state.attempts + 1;
-  let attempt_hash = keys::hash_key(&id);
-  let ballot = |k: usize| Ballot {
-    hash: keys::hash_key(&ids[k]),
-    answer: None,
-    runner: gates::process::identity(launches[k].0.id()),
-  };
-  for runner in launches.iter().filter_map(|launched| gates::process::identity(launched.0.id())) {
-    runners::record_runner(&name, &runner)?;
-  }
+  let runner = gates::process::identity(launched.0.id());
+  runner.iter().try_for_each(|runner| runners::record_runner(name, runner))?;
   let attempt = Attempt {
-    reviewer: setting.map(ToString::to_string).unwrap_or_default(),
-    ballots: (0..reviewers.len()).map(ballot).collect(),
+    reviewer: reviewer.clone(),
+    runner,
     counted: true,
-    ..gates::outcome::attempt(saga, &state, Gate::Review, &id)?
+    ..gates::outcome::attempt(saga, &state, Gate::Review, &job.id)?
   };
-  let run = state.run;
-  store::write_state(&name, &machine::started(state, attempt))?;
+  let started = attempt.started;
+  store::write_state(name, &machine::started(state, attempt))?;
   drop(guard);
 
-  let job = |k: usize| Reviewing {
-    name: &name,
-    run,
-    attempt_hash: attempt_hash.clone(),
-    id: ids[k].clone(),
-    reviewer: &reviewers[k],
-    who: named(k),
-    session: sessions[k].clone(),
-    brief: brief(saga, number, &ids[k], &settled, &changes),
-    number,
-    goal: &goal,
-    counted: counted.clone(),
-    place: k,
-    listed,
-    started: gates::process::now_millis(),
-  };
-  let jobs: Vec<Reviewing> = (0..reviewers.len()).map(job).collect();
-  let results: Vec<anyhow::Result<()>> = std::thread::scope(|scope| {
-    let running: Vec<_> = jobs.iter().zip(logs).zip(launches).map(|((job, log), launched)| scope.spawn(move || run_reviewer(job, log, launched))).collect();
-    running.into_iter().map(|reviewer| reviewer.join().unwrap_or_else(|_| Err(anyhow::Error::msg("a reviewer's run panicked")))).collect()
-  });
-  results.into_iter().collect::<anyhow::Result<()>>()?;
-  let unsure = findings::unsure(&votes(&name, run, &attempt_hash)?);
-  let head = &jobs[0];
-  let opinion = if unsure.is_empty() { Opinion::default() } else { second_opinion(head, attempt_number, &saga.name, &unsure)? };
+  run_reviewer(&job, &brief, started, log, launched)?;
+  let unsure = findings::unsure(&vote_of(&reviewing_state(name, job.run, &job.attempt_hash)?));
+  let opinion = if unsure.is_empty() { Opinion::default() } else { second_opinion(&job, attempt_number, &unsure)? };
   let guard = store::lock()?;
-  let settled = settle_votes(&guard, &id, head, opinion)?;
-  let receipt = gates::attempt::acknowledged(&name, settled)?;
+  let settled = settle_vote(&guard, &job, opinion)?;
+  let receipt = gates::attempt::acknowledged(name, settled)?;
   drop(guard);
   drop(lease);
   Ok(Reviewed {
@@ -125,76 +86,26 @@ struct Reviewing<'a> {
   attempt_hash: String,
   id: String,
   reviewer: &'a str,
-  who: &'a str,
-  session: PathBuf,
-  brief: String,
+  session: &'a Path,
   number: usize,
-  goal: &'a str,
+  saga: &'a str,
+  title: &'a str,
+  prompt: &'a str,
   counted: Option<(String, usize, usize)>,
-  place: usize,
-  listed: bool,
-  started: u64,
 }
 
-pub(crate) fn reviewer_named(command: &str) -> (String, Option<String>) {
-  let owned = shell_words(command);
-  let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-  let after = |flag: &str| words.iter().position(|word| *word == flag).and_then(|at| words.get(at + 1)).map(|word| String::from(*word));
-  let leading = words.iter().take_while(|word| !word.starts_with('-') && !word.contains('$'));
-  let script = leading.last().copied().unwrap_or(command);
-  let file = Path::new(script).file_name().map_or_else(|| String::from(script), |name| name.to_string_lossy().into_owned());
-  (after("--agent").unwrap_or(file), after("--model"))
+fn run_log(job: &Reviewing) -> Log {
+  Log::begin(job.name, "reviewer", job.number, job.title, Some(&job.id), job.counted.clone(), false)
 }
 
-fn shell_words(command: &str) -> Vec<String> {
-  let mut words = Vec::new();
-  let mut word: Option<String> = None;
-  let mut quote: Option<char> = None;
-  let mut chars = command.chars();
-  while let Some(c) = chars.next() {
-    match (quote, c) {
-      (Some(open), c) if c == open => quote = None,
-      (Some('"'), '\\') => word.get_or_insert_default().extend(chars.next()),
-      (Some(_), c) => word.get_or_insert_default().push(c),
-      (None, '\'' | '"') => {
-        quote = Some(c);
-        word.get_or_insert_default();
-      }
-      (None, '\\') => word.get_or_insert_default().extend(chars.next()),
-      (None, c) if c.is_whitespace() => words.extend(word.take()),
-      (None, c) => word.get_or_insert_default().push(c),
-    }
-  }
-  words.extend(word);
-  words
-}
-
-pub(crate) fn reviewer_label(command: &str) -> String {
-  match reviewer_named(command) {
-    (name, Some(model)) => format!("{} ({})", name, model),
-    (name, None) => name,
-  }
-}
-
-fn run_log(name: &str, k: Option<usize>, command: &str, number: usize, goal: &str, id: &str, counted: Option<(String, usize, usize)>) -> Log {
-  let (who, model) = reviewer_named(command);
-  match k {
-    Some(k) => Log::begin_part(name, (k + 1, &who, model.as_deref()), number, goal, Some(id), counted),
-    None => {
-      let named = format!("reviewer {}", who);
-      Log::begin(name, crate::state::agents::Head { agent: &named, model: model.as_deref() }, number, goal, Some(id), counted, false)
-    }
-  }
-}
-
-fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Result<()> {
+fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launched: Launched) -> anyhow::Result<()> {
   let (mut child, mut gathered, mut at_end, mut readers) = launched;
   let mut exited_at: Option<u64> = None;
-  let watch = crate::gates::spawn::Watch::new(job.started, REVIEW_TIMEOUT, OUTPUT_GRACE);
+  let watch = crate::gates::spawn::Watch::new(started, REVIEW_TIMEOUT, OUTPUT_GRACE);
   let mut output_ended = false;
   let mut asked_for_an_answer = false;
   let mut first: Option<Vote> = None;
-  release(&mut child, &job.brief);
+  release(&mut child, brief);
   let vote = loop {
     let exited = watch.newly_exited(exited_at, &child);
     let late = !exited && exited_at.is_none() && watch.stop_if_timed_out(&child);
@@ -220,10 +131,10 @@ fn run_reviewer(job: &Reviewing, mut log: Log, launched: Launched) -> anyhow::Re
       };
       crate::gates::spawn::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
       log.end(outcome);
-      log = run_log(job.name, job.listed.then_some(job.place), job.who, job.number, job.goal, &job.id, job.counted.clone());
-      (child, gathered, at_end, readers) = launch(job.reviewer, &job.session, &log, &output_path(job.name, job.place)?)?;
+      log = run_log(job);
+      (child, gathered, at_end, readers) = launch(job.reviewer, job.session, &log, &output_path(job.name)?)?;
       renew_runner(job, &mut child)?;
-      release(&mut child, &format!("{}\n\n{}", message::text(&follow_up).trim_end(), job.brief));
+      release(&mut child, &format!("{}\n\n{}", message::text(&follow_up).trim_end(), brief));
       exited_at = None;
       output_ended = false;
       continue;
@@ -272,27 +183,14 @@ fn stop_unrecorded(child: &mut std::process::Child) {
 fn renew_runner(job: &Reviewing, child: &mut std::process::Child) -> anyhow::Result<()> {
   let _guard = store::lock()?;
   let runner = gates::process::identity(child.id());
-  let renew = |attempt: &mut Attempt| {
-    for ballot in attempt.ballots.iter_mut().skip(job.place).take(1) {
-      ballot.runner = runner.clone();
-    }
-  };
+  let renew = |attempt: &mut Attempt| attempt.runner = runner.clone();
   let renamed = reviewing_state(job.name, job.run, &job.attempt_hash).map(|now| machine::with_attempt(now, &job.attempt_hash, renew).unwrap_or_default());
   store::write_state(job.name, &renamed.inspect_err(|_| stop_unrecorded(child))?)?;
   runner.iter().try_for_each(|runner| runners::record_runner(job.name, runner))
 }
 
-fn votes(name: &str, run: u64, hash: &str) -> anyhow::Result<Vec<Vote>> {
-  Ok(reviewing_state(name, run, hash)?.running().as_ref().map(votes_of).unwrap_or_default())
-}
-
-fn votes_of(attempt: &Attempt) -> Vec<Vote> {
-  attempt.ballots.iter().map(|ballot| ballot.answer.clone().unwrap_or_else(findings::silent)).collect()
-}
-
-fn listed(setting: &str) -> Vec<String> {
-  let listed = serde_json::from_str::<serde_json::Value>(setting).ok().filter(serde_json::Value::is_array);
-  commands_of(listed.as_ref()).iter().map(|command| reviewer_label(command)).collect()
+fn vote_of(state: &State) -> Vote {
+  state.running().as_ref().and_then(|attempt| attempt.answer.clone()).unwrap_or_else(findings::silent)
 }
 
 #[derive(Default)]
@@ -301,22 +199,17 @@ struct Opinion {
   failed: Option<String>,
 }
 
-fn second_opinion(job: &Reviewing, attempt: usize, saga: &str, unsure: &[Raised]) -> anyhow::Result<Opinion> {
+fn second_opinion(job: &Reviewing, attempt: usize, unsure: &[Raised]) -> anyhow::Result<Opinion> {
   let failed = |why: &str| Opinion {
     wrong: Vec::new(),
     failed: Some(String::from(why)),
   };
   let id = keys::fresh_id()?;
-  let (_, model) = reviewer_named(job.reviewer);
-  let head = crate::state::agents::Head {
-    agent: "second-opinion",
-    model: model.as_deref(),
-  };
-  let log = Log::begin(job.name, head, job.number, job.goal, Some(&id), job.counted.clone(), false);
+  let log = Log::begin(job.name, "second-opinion", job.number, job.title, Some(&id), job.counted.clone(), false);
   let output = reviewing_folder(job.name)?.join(format!("second-{}.out", attempt));
   let launched = fresh_folder(&review_folder(job.name)?.join("second")).and_then(|session| launch(job.reviewer, &session, &log, &output));
   let opinion = match launched {
-    Ok(launched) => heard_opinion(job, &id, launched, saga, unsure)?.map_err(failed),
+    Ok(launched) => heard_opinion(job, &id, launched, unsure)?.map_err(failed),
     Err(_) => Err(failed("could not start")),
   };
   for kind in ["out", "err", "timeout"] {
@@ -341,12 +234,12 @@ fn second_opinion(job: &Reviewing, attempt: usize, saga: &str, unsure: &[Raised]
   Ok(opinion)
 }
 
-fn heard_opinion(job: &Reviewing, id: &str, launched: Launched, saga: &str, unsure: &[Raised]) -> anyhow::Result<findings::Heard> {
+fn heard_opinion(job: &Reviewing, id: &str, launched: Launched, unsure: &[Raised]) -> anyhow::Result<findings::Heard> {
   let (mut child, gathered, at_end, readers) = launched;
   let guard = store::lock()?;
   gates::process::identity(child.id()).iter().try_for_each(|runner| runners::record_runner(job.name, runner))?;
   drop(guard);
-  release(&mut child, &opinion_brief(job, saga, unsure, id));
+  release(&mut child, &opinion_brief(job, unsure, id));
   let watch = crate::gates::spawn::Watch::new(gates::process::now_millis(), REVIEW_TIMEOUT, OUTPUT_GRACE);
   let mut exited_at = None;
   let mut output_ended = false;
@@ -368,28 +261,27 @@ fn heard_opinion(job: &Reviewing, id: &str, launched: Launched, saga: &str, unsu
   Ok(findings::heard(late, findings::read_opinion(&output, id, unsure.len())))
 }
 
-fn opinion_brief(job: &Reviewing, saga: &str, unsure: &[Raised], id: &str) -> String {
+fn opinion_brief(job: &Reviewing, unsure: &[Raised], id: &str) -> String {
   message::text(&Message::OpinionBrief(OpinionBrief {
     step: job.number,
-    saga: String::from(saga),
+    saga: String::from(job.saga),
     project: project_folder(),
-    goal: String::from(job.goal),
+    prompt: String::from(job.prompt),
     claims: unsure.to_vec(),
     id: String::from(id),
   }))
 }
 
-fn settle_votes(guard: &fs::File, id: &str, job: &Reviewing, opinion: Opinion) -> anyhow::Result<Receipt> {
+fn settle_vote(guard: &fs::File, job: &Reviewing, opinion: Opinion) -> anyhow::Result<Receipt> {
   let now = reviewing_state(job.name, job.run, &job.attempt_hash)?;
-  let (found, reviewer) = now.running().as_ref().map(|running| (votes_of(running), running.reviewer.clone())).unwrap_or_default();
-  let (answer, judged) = findings::settle(found, &listed(&reviewer), &opinion.wrong);
+  let (answer, judged) = findings::settle(vote_of(&now), &opinion.wrong);
   let judged = Judged { failed: opinion.failed, ..judged };
   let told = machine::with_attempt(now, &job.attempt_hash, |attempt| attempt.judged = judged).ok_or(LOST).map_err(anyhow::Error::msg)?;
   store::write_state(job.name, &told)?;
-  gates::attempt::present(guard, id, answer)
+  gates::attempt::present(guard, &job.id, answer)
 }
 
-const SAGA_KEYS: [&str; 7] = [crate::config::REVIEW, crate::config::BUILD, "agents", "round_cap", "features", crate::config::ISSUES, "kinds"];
+const SAGA_KEYS: [&str; 6] = [crate::config::READ, crate::config::WRITE, "round_cap", "features", crate::config::ISSUES, "kinds"];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
   let text = match read {
@@ -406,30 +298,14 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
   if let Some(unknown) = tools.keys().find(|key| !SAGA_KEYS.contains(&key.as_str())) {
     return Err(anyhow::Error::msg(unreadable(&format!("saga.{} is not a saga setting", unknown))));
   }
-  if let Some(serde_json::Value::Array(listed)) = tools.get(crate::config::REVIEW) {
-    let blank = |item: &serde_json::Value| item.as_str().is_none_or(|command| command.trim().is_empty());
-    if listed.is_empty() || listed.iter().any(blank) {
-      return Err(anyhow::Error::msg(unreadable("saga.hooks.review must name at least one command")));
-    }
-  }
-  for (key, allowed) in [(crate::config::REVIEW, &["review_dir"][..]), (crate::config::ISSUES, &[][..])] {
-    for command in commands_of(tools.get(key)) {
-      if let Some(refused) = placeholders::refused(&command, key, allowed) {
-        return Err(anyhow::Error::msg(unreadable(&refused)));
-      }
-    }
-  }
-  if let Some(serde_json::Value::String(command)) = tools.get(crate::config::BUILD)
-    && let Some(refused) = placeholders::refused(command, crate::config::BUILD, &["build_dir"])
-  {
-    return Err(anyhow::Error::msg(unreadable(&refused)));
-  }
-  features::refuse_bad_agents(path, tools)?;
-  for (name, setting) in tools.get("agents").and_then(serde_json::Value::as_object).into_iter().flatten() {
-    for command in commands_of(Some(setting)) {
-      if let Some(refused) = placeholders::refused(&command, &format!("agents.{}", name), &["review_dir", "build_dir"]) {
-        return Err(anyhow::Error::msg(unreadable(&refused)));
-      }
+  for (key, allowed) in [(crate::config::READ, &["review_dir"][..]), (crate::config::WRITE, &["build_dir"]), (crate::config::ISSUES, &[])] {
+    let refused = match tools.get(key) {
+      None => None,
+      Some(serde_json::Value::String(command)) => placeholders::refused(command, key, allowed),
+      Some(_) => Some(format!("saga.{} is not a command", key)),
+    };
+    if let Some(refused) = refused {
+      return Err(anyhow::Error::msg(unreadable(&refused)));
     }
   }
   features::refuse_unknown(path, tools)?;
@@ -437,22 +313,9 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
   Ok(Some(tools.clone()))
 }
 
-fn setting_of<'a>(tools: &'a serde_json::Map<String, serde_json::Value>, agent: Option<&str>) -> Option<&'a serde_json::Value> {
-  match agent {
-    Some(agent) => tools.get("agents")?.get(agent),
-    None => tools.get(crate::config::REVIEW),
-  }
-}
-
-pub(crate) fn reviewer_setting(agent: Option<&str>) -> String {
+pub(crate) fn reviewer_set() -> String {
   let (path, read) = crate::config::load();
-  let tools = tools_config_of(&path, &read).ok().flatten().unwrap_or_default();
-  setting_of(&tools, agent).map(ToString::to_string).unwrap_or_default()
-}
-
-pub(crate) fn agent_commands(path: &Path, read: &std::io::Result<String>, agent: &str) -> anyhow::Result<Vec<String>> {
-  let tools = tools_config_of(path, read)?.unwrap_or_default();
-  Ok(commands_of(setting_of(&tools, Some(agent))))
+  reviewer_of(&path, &read).unwrap_or_default()
 }
 
 pub(crate) fn rebase_command(command: &str, folder: &Path) -> String {
@@ -545,28 +408,13 @@ fn shell_parts(line: &str) -> Vec<Vec<Word>> {
 
 static INTERPRETERS: LazyLock<HashSet<&str>> = LazyLock::new(|| ["sh", "bash", "dash", "zsh", "python", "python3", "node", "deno", "perl", "ruby"].into_iter().collect());
 
-fn commands_of(setting: Option<&serde_json::Value>) -> Vec<String> {
-  match setting {
-    Some(serde_json::Value::String(command)) => vec![command.clone()],
-    Some(serde_json::Value::Array(listed)) => listed.iter().filter_map(serde_json::Value::as_str).map(String::from).collect(),
-    _ => Vec::new(),
-  }
+pub(crate) fn hook_of(path: &Path, read: &std::io::Result<String>, key: &str) -> anyhow::Result<Option<String>> {
+  let tools = tools_config_of(path, read)?.unwrap_or_default();
+  Ok(tools.get(key).and_then(serde_json::Value::as_str).filter(|command| !command.trim().is_empty()).map(String::from))
 }
 
 pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<String> {
-  let unset = format!("no agent review set: run saga init or add saga.hooks.review to {}", path.display());
-  let Some(tools) = tools_config_of(path, read)? else { return Err(anyhow::Error::msg(unset)) };
-  let Some(reviewer) = tools.get(crate::config::REVIEW) else { return Err(anyhow::Error::msg(unset)) };
-  if reviewer.is_array() {
-    return Ok(reviewer.to_string());
-  }
-  let Some(reviewer) = reviewer.as_str() else {
-    return Err(anyhow::anyhow!("cannot read {}: saga.hooks.review is neither a command nor a list of commands", path.display()));
-  };
-  if reviewer.trim().is_empty() {
-    return Err(anyhow::Error::msg(unset));
-  }
-  Ok(reviewer.to_string())
+  hook_of(path, read, crate::config::READ)?.ok_or_else(|| anyhow::anyhow!("no read hook set: run saga init or add saga.hooks.read to {}", path.display()))
 }
 
 pub(crate) fn round_cap() -> anyhow::Result<usize> {
@@ -601,9 +449,8 @@ pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String], ch
     step: number,
     saga: saga.name.clone(),
     project: project_folder(),
-    goal: step.goal.clone(),
+    prompt: step.prompt.clone(),
     changes: changes.to_vec(),
-    template: step.brief.clone(),
     settled: settled.to_vec(),
     id: String::from(id),
   }))
@@ -716,8 +563,8 @@ fn reviewing_folder(name: &str) -> anyhow::Result<PathBuf> {
   create_folder(&folder.join("reviewing").join(name))
 }
 
-pub(crate) fn output_path(name: &str, k: usize) -> anyhow::Result<PathBuf> {
-  Ok(reviewing_folder(name)?.join(format!("{}.out", k)))
+pub(crate) fn output_path(name: &str) -> anyhow::Result<PathBuf> {
+  Ok(reviewing_folder(name)?.join("review.out"))
 }
 
 fn driver_lease(name: &str) -> anyhow::Result<PathBuf> {
@@ -753,34 +600,32 @@ pub(crate) fn taken_over(name: &str, attempt: &Attempt) -> Option<(Answer, Judge
     return None;
   }
   let late = gates::process::now_millis() > attempt.started + (REVIEW_TIMEOUT + OUTPUT_GRACE).as_millis() as u64;
-  let paths: Vec<Option<PathBuf>> = (0..attempt.ballots.len()).map(|k| output_path(name, k).ok()).collect();
-  let held = |k: usize| paths[k].as_deref().is_some_and(lease_held);
-  let printed = |k: usize| paths[k].as_deref().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
-  let timed_out = |k: usize| paths[k].as_deref().is_some_and(|path| timeout_record(path).exists());
-  account(attempt, late, Probes { held, printed, timed_out })
+  let path = output_path(name).ok();
+  let found = Found {
+    held: path.as_deref().is_some_and(lease_held),
+    printed: path.as_deref().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default(),
+    timed_out: path.as_deref().is_some_and(|path| timeout_record(path).exists()),
+  };
+  account(attempt, late, &found)
 }
 
-struct Probes<H, P, T> {
-  held: H,
-  printed: P,
-  timed_out: T,
+struct Found {
+  held: bool,
+  printed: String,
+  timed_out: bool,
 }
 
-fn account<H: Fn(usize) -> bool, P: Fn(usize) -> String, T: Fn(usize) -> bool>(attempt: &Attempt, late: bool, probes: Probes<H, P, T>) -> Option<(Answer, Judged)> {
-  let mut heard = Vec::new();
-  for (k, ballot) in attempt.ballots.iter().enumerate() {
-    heard.push(match &ballot.answer {
-      Some(vote) => Some(vote.clone()),
-      None if (probes.timed_out)(k) => Some(findings::given_up(None, true)),
-      None if (probes.held)(k) && !late => return None,
-      None if (probes.held)(k) => Some(findings::given_up(None, true)),
-      None => vote_by_hash(&(probes.printed)(k), &ballot.hash),
-    });
-  }
-  if heard.iter().all(Option::is_none) {
-    return Some((Answer::Reject(String::from(INTERRUPTED)), Judged::default()));
-  }
-  Some(findings::settle(heard.into_iter().map(|vote| vote.unwrap_or_else(findings::silent)).collect(), &listed(&attempt.reviewer), &[]))
+fn account(attempt: &Attempt, late: bool, found: &Found) -> Option<(Answer, Judged)> {
+  let vote = match &attempt.answer {
+    Some(vote) => Some(vote.clone()),
+    None if found.timed_out || (found.held && late) => Some(findings::given_up(None, true)),
+    None if found.held => return None,
+    None => vote_by_hash(&found.printed, &attempt.hash),
+  };
+  Some(match vote {
+    Some(vote) => findings::settle(vote, &[]),
+    None => (Answer::Reject(String::from(INTERRUPTED)), Judged::default()),
+  })
 }
 
 fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) {
@@ -814,16 +659,6 @@ mod tests {
   use crate::progression::types::Identity;
 
   #[test]
-  fn a_quoted_script_path_names_its_reviewer_by_the_bare_file_name() {
-    assert_eq!(reviewer_named("sh '/state/scripts/review.sh' --model m"), (String::from("review.sh"), Some(String::from("m"))));
-    assert_eq!(reviewer_named("sh '/my state/it'\\''s/review.sh'").0, String::from("review.sh"));
-    assert_eq!(reviewer_named("via my-agent --model m"), (String::from("my-agent"), Some(String::from("m"))));
-    assert_eq!(reviewer_named("reader -p").0, String::from("reader"));
-    assert_eq!(reviewer_named("tool run \"$(cat)\"").0, String::from("run"));
-    assert_eq!(reviewer_named("sh \"/a b/c\\\"d.sh\" --model x\\ y"), (String::from("c\"d.sh"), Some(String::from("x y"))));
-  }
-
-  #[test]
   fn a_reviewer_saga_could_not_record_is_stopped() {
     let mut child = crate::gates::spawn::command("sleep 30", crate::gates::spawn::Start::Now, &[], None).spawn().unwrap();
     let begun = std::time::Instant::now();
@@ -846,7 +681,7 @@ mod tests {
     assert_eq!(second.as_deref(), Some("another run is reviewing work"));
   }
 
-  fn attempt(ballots: Vec<Ballot>) -> Attempt {
+  fn attempt(answer: Option<Vote>) -> Attempt {
     let supervisor = Identity {
       pid: 1,
       start: 1,
@@ -855,26 +690,18 @@ mod tests {
     Attempt {
       number: 1,
       gate: Gate::Review,
-      hash: String::from("whole"),
+      hash: keys::hash_key("b"),
       entry: String::from("c1"),
       inner: 0,
       fixing: None,
       work: String::new(),
-      reviewer: String::from("[\"sh a\",\"sh b\"]"),
+      reviewer: String::from("sh b"),
       started: 0,
       supervisor,
       runner: None,
-      ballots,
+      answer,
       judged: Judged::default(),
       counted: true,
-    }
-  }
-
-  fn ballot(id: &str, answer: Option<Vote>) -> Ballot {
-    Ballot {
-      hash: keys::hash_key(id),
-      answer,
-      runner: None,
     }
   }
 
@@ -886,48 +713,45 @@ mod tests {
     })
   }
 
-  fn probes(held: bool, timed_out: bool, printed: &str) -> Probes<impl Fn(usize) -> bool, impl Fn(usize) -> String, impl Fn(usize) -> bool> {
-    Probes {
-      held: move |_| held,
-      printed: move |_| String::from(printed),
-      timed_out: move |_| timed_out,
+  fn found(held: bool, timed_out: bool, printed: &str) -> Found {
+    Found {
+      held,
+      printed: String::from(printed),
+      timed_out,
     }
   }
 
   #[test]
   fn a_running_reviewer_keeps_the_round_in_flight_until_it_is_late() {
-    let attempt = attempt(vec![ballot("a", Some(Vote::Approve)), ballot("b", None)]);
-
-    let early = account(&attempt, false, probes(true, false, ""));
-    let late = account(&attempt, true, probes(true, false, ""));
-    let recorded = account(&attempt, false, probes(true, true, ""));
-    let silent = account(&attempt, false, probes(false, false, ""));
+    let early = account(&attempt(None), false, &found(true, false, ""));
+    let late = account(&attempt(None), true, &found(true, false, ""));
+    let recorded = account(&attempt(None), false, &found(true, true, ""));
+    let answered = account(&attempt(Some(Vote::Approve)), false, &found(true, false, ""));
 
     assert!(early.is_none());
-    assert_eq!(told(late).as_deref(), Some("reject 1. [b] review timed out"));
-    assert_eq!(told(recorded).as_deref(), Some("reject 1. [b] review timed out"));
-    assert_eq!(told(silent).as_deref(), Some("escalate [b] the reviewer gave no answer"));
+    assert_eq!(told(late).as_deref(), Some("reject review timed out"));
+    assert_eq!(told(recorded).as_deref(), Some("reject review timed out"));
+    assert_eq!(told(answered).as_deref(), Some("approve"));
   }
 
   #[test]
   fn a_round_taken_over_skips_only_the_doubtful() {
     let raised = |problem: &str, level: &str| serde_json::json!({ "rule": "it works", "at": "gone.rs:1", "lines": "let a;", "problem": problem, "level": level });
     let answer = serde_json::json!({ "verdict": "reject", "id": "b", "findings": [raised("one", "likely"), raised("two", "doubtful"), raised("three", "certain")] });
-    let attempt = attempt(vec![ballot("a", Some(Vote::Approve)), ballot("b", None)]);
 
-    let found = account(&attempt, false, probes(false, false, &answer.to_string()));
+    let settled = account(&attempt(None), false, &found(false, false, &answer.to_string()));
 
-    let judged = found.as_ref().map(|(_, judged)| judged.clone()).unwrap_or_default();
-    assert_eq!(told(found).as_deref(), Some("reject 1. [b] gone.rs:1: one (rule: it works)\n2. [b] gone.rs:1: three (rule: it works)"));
+    let judged = settled.as_ref().map(|(_, judged)| judged.clone()).unwrap_or_default();
+    assert_eq!(told(settled).as_deref(), Some("reject 1. gone.rs:1: one (rule: it works)\n2. gone.rs:1: three (rule: it works)"));
     assert_eq!(judged.skipped.len(), 1);
-    assert_eq!(judged.skipped[0].finding, "[b] gone.rs:1: two (rule: it works)");
+    assert_eq!(judged.skipped[0].finding, "gone.rs:1: two (rule: it works)");
     assert_eq!(judged.failed, None);
   }
 
   #[test]
-  fn a_round_whose_every_reviewer_is_gone_unheard_was_interrupted() {
-    let found = account(&attempt(vec![ballot("a", None)]), false, probes(false, false, ""));
+  fn a_round_whose_reviewer_is_gone_unheard_was_interrupted() {
+    let settled = account(&attempt(None), false, &found(false, false, ""));
 
-    assert_eq!(told(found).as_deref(), Some("reject review interrupted"));
+    assert_eq!(told(settled).as_deref(), Some("reject review interrupted"));
   }
 }

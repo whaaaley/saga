@@ -93,45 +93,13 @@ pub(crate) struct Log {
   counted: Option<(String, (String, usize), usize)>,
   counting: Arc<Mutex<()>>,
   kept: Option<(PathBuf, PathBuf)>,
-  part: Option<Part>,
   started: Option<u64>,
   scored: Arc<Mutex<Option<(String, usize)>>>,
   printed: Arc<std::sync::atomic::AtomicUsize>,
 }
 
-pub(crate) struct Head<'a> {
-  pub(crate) agent: &'a str,
-  pub(crate) model: Option<&'a str>,
-}
-
-impl Head<'_> {
-  pub(crate) fn of(agent: &str) -> Head<'_> {
-    Head { agent, model: None }
-  }
-
-  fn line(&self, round: usize) -> String {
-    let model = self.model.map_or_else(String::new, |model| format!(" model {}", model));
-    format!("{} round {}{}", self.agent, round, model)
-  }
-}
-
-#[derive(Clone)]
-struct Part {
-  name: String,
-  written: Option<String>,
-  heading: String,
-  started: u64,
-}
-
-static APPENDING: Mutex<()> = Mutex::new(());
-
-fn part_path(name: &str, k: usize) -> PathBuf {
-  PathBuf::from(FOLDER).join(format!("{}.{}.part", name, k))
-}
-
 impl Log {
-  pub(crate) fn begin(name: &str, head: Head, step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>, chained: bool) -> Log {
-    let agent = head.agent.split(' ').next().unwrap_or(head.agent);
+  pub(crate) fn begin(name: &str, agent: &str, step: usize, title: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>, chained: bool) -> Log {
     let place = counted.as_ref().map(|(entry, inner, _)| (entry.clone(), *inner));
     let round = counted.map_or(1, |(_, _, round)| round);
     let written = place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner));
@@ -151,10 +119,10 @@ impl Log {
       } else {
         (fs::File::create(log_path(name))?, 0)
       };
-      writeln!(file, "{} step {}: {}", agent, step, goal)?;
-      writeln!(file, "run: started {} {}", started, head.line(round))?;
+      writeln!(file, "{} step {}: {}", agent, step, title)?;
+      writeln!(file, "run: started {} {} round {}", started, agent, round)?;
       let placed = written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
-      let heading = format!("head {} step {}: {}\n", agent, step, goal);
+      let heading = format!("head {} step {}: {}\n", agent, step, title);
       fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}from {}\n", std::process::id(), started, placed, heading, from))?;
       Ok(file)
     });
@@ -171,60 +139,6 @@ impl Log {
     log.started = Some(started);
     log.scored = Arc::new(Mutex::new(Some((String::from(agent), step))));
     log
-  }
-
-  pub(crate) fn begin_part(name: &str, (k, who, model): (usize, &str, Option<&str>), step: usize, goal: &str, mask: Option<&str>, counted: Option<(String, usize, usize)>) -> Log {
-    let agent = format!("reviewer {}", k);
-    let place = counted.as_ref().map(|(entry, inner, _)| (entry.clone(), *inner));
-    let round = counted.map_or(1, |(_, _, round)| round);
-    let started = now_millis();
-    let opened = fs::create_dir_all(FOLDER).and_then(|()| {
-      let mut file = fs::File::create(part_path(name, k))?;
-      writeln!(file, "{} step {}: {}", agent, step, goal)?;
-      let named = format!("reviewer {} {}", k, who);
-      writeln!(file, "run: started {} {}", started, Head { agent: &named, model }.line(round))?;
-      Ok(file)
-    });
-    let file = match opened {
-      Ok(file) => Some(file),
-      Err(error) => {
-        warn::warn(format!("cannot write {}: {}", part_path(name, k).display(), error));
-        None
-      }
-    };
-    let mut log = Log::over(part_path(name, k), None, file, mask);
-    log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
-    log.part = Some(Part {
-      name: String::from(name),
-      written: place.as_ref().map(|(entry, inner)| format!("place {} {}", entry, inner)),
-      heading: format!("head {} step {}: {}\n", agent, step, goal),
-      started,
-    });
-    log.counted = place.map(|place| (String::from(name), place, round));
-    log.started = Some(started);
-    log.scored = Arc::new(Mutex::new(Some((String::from("reviewer"), step))));
-    log
-  }
-
-  fn append_part(&self, part: &Part, outcome: &str, ended: u64) -> std::io::Result<()> {
-    let _held = APPENDING.lock();
-    let _record = record_lock(&run_path(&part.name));
-    let text = fs::read_to_string(&self.path)?;
-    let record = fs::read_to_string(run_path(&part.name)).unwrap_or_default();
-    let last = field(&record, "place").map(|place| format!("place {}", place));
-    let same_step = part.written.is_some() && last == part.written;
-    let from = if same_step {
-      fs::OpenOptions::new().append(true).open(log_path(&part.name))?.write_all(format!("\n{}", text).as_bytes())?;
-      from(&record)
-    } else {
-      fs::write(log_path(&part.name), &text)?;
-      0
-    };
-    let placed = part.written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
-    let outcome = outcome.lines().next().unwrap_or_default();
-    let run = format!("pid {}\nstarted {}\n{}{}from {}\nended {}\noutcome {}\n", std::process::id(), part.started, placed, part.heading, from, ended, outcome);
-    fs::write(run_path(&part.name), run)?;
-    fs::remove_file(&self.path)
   }
 
   pub(crate) fn none() -> Log {
@@ -247,7 +161,6 @@ impl Log {
       counted: None,
       counting: Arc::new(Mutex::new(())),
       kept: None,
-      part: None,
       started: None,
       scored: Arc::new(Mutex::new(None)),
       printed: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -346,27 +259,17 @@ impl Log {
   }
 
   pub(crate) fn end(&self, outcome: &str) {
-    let ended = self.close(outcome);
-    let (path, record_from) = match &self.part {
-      Some(part) => {
-        if let Err(error) = self.append_part(part, outcome, ended) {
-          warn::warn(format!("cannot write {}: {}", log_path(&part.name).display(), error));
-          return;
-        }
-        (log_path(&part.name), Some(run_path(&part.name)))
-      }
-      None => (self.path.clone(), self.record.clone()),
-    };
+    self.close(outcome);
     let Some((log, record)) = &self.kept else { return };
     let made = log.parent().map_or(Ok(()), fs::create_dir_all);
-    let start = record_from.as_ref().map_or(0, |from| from_path(from));
-    let copied = made.and_then(|()| copy_from(&path, start, log)).and_then(|_| record_from.as_ref().map_or(Ok(0), |from| fs::copy(from, record)));
+    let start = self.record.as_ref().map_or(0, |from| from_path(from));
+    let copied = made.and_then(|()| copy_from(&self.path, start, log)).and_then(|_| self.record.as_ref().map_or(Ok(0), |from| fs::copy(from, record)));
     if let Err(error) = copied {
       warn::warn(format!("cannot write {}: {}", log.display(), error));
     }
   }
 
-  fn close(&self, outcome: &str) -> u64 {
+  fn close(&self, outcome: &str) {
     let at = now_millis();
     let scored = self.scored.lock().ok().and_then(|mut scored| scored.take());
     if let (Some((agent, step)), Some(started)) = (scored, self.started) {
@@ -374,19 +277,18 @@ impl Log {
       let outcome = outcome.lines().next().unwrap_or_default();
       history::record(&[format!("Run ended on step {}: {} {} {} {}", step, agent, outcome, at.saturating_sub(started), printed)]);
     }
-    let Ok(mut file) = self.file.lock() else { return at };
-    let Some(mut closing) = file.take() else { return at };
+    let Ok(mut file) = self.file.lock() else { return };
+    let Some(mut closing) = file.take() else { return };
     let outcome = outcome.lines().next().unwrap_or_default();
     if let Err(error) = writeln!(closing, "run: ended {} {}", at, outcome) {
       warn::warn(format!("cannot write {}: {}", self.path.display(), error));
     }
-    let Some(record) = &self.record else { return at };
+    let Some(record) = &self.record else { return };
     let ended = format!("ended {}\noutcome {}\n", at, outcome);
     let appended = fs::OpenOptions::new().append(true).open(record).and_then(|mut file| file.write_all(ended.as_bytes()));
     if let Err(error) = appended {
       warn::warn(format!("cannot write {}: {}", record.display(), error));
     }
-    at
   }
 }
 
@@ -395,10 +297,6 @@ pub(crate) fn remove(name: &str) {
   let _ = fs::remove_file(run_path(name));
   let _ = fs::remove_file(tokens_path(name));
   let _ = fs::remove_file(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)));
-  let parts = fs::read_dir(FOLDER).into_iter().flatten().flatten();
-  for found in parts.filter(|found| found.file_name().to_string_lossy().strip_prefix(&format!("{}.", name)).is_some_and(|rest| rest.ends_with(".part"))) {
-    let _ = fs::remove_file(found.path());
-  }
   let _ = fs::remove_dir_all(PathBuf::from(FOLDER).join(name));
 }
 

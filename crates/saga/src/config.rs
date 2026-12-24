@@ -3,11 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) const LOCAL_CONFIG: &str = ".saga/config.toml";
-pub(crate) const REVIEW: &str = "hooks.review";
-pub(crate) const BUILD: &str = "hooks.build";
+pub(crate) const READ: &str = "hooks.read";
+pub(crate) const WRITE: &str = "hooks.write";
 pub(crate) const ISSUES: &str = "hooks.issues";
-const COMMAND_KEYS: [&str; 3] = [REVIEW, BUILD, ISSUES];
-const HOOKS: [&str; 3] = ["review", "build", "issues"];
+const COMMAND_KEYS: [&str; 3] = [READ, WRITE, ISSUES];
+const HOOKS: [&str; 3] = ["read", "write", "issues"];
 
 type Table = serde_json::Map<String, serde_json::Value>;
 type Failure = (PathBuf, std::io::Result<String>);
@@ -55,22 +55,10 @@ fn refused(path: &Path, reason: String) -> Failure {
   (path.to_path_buf(), Err(std::io::Error::other(reason)))
 }
 
-fn rebased(value: &serde_json::Value, folder: &Path) -> serde_json::Value {
-  match value.as_array() {
-    Some(items) => serde_json::Value::Array(items.iter().map(|item| rebased(item, folder)).collect()),
-    None => value.as_str().map_or_else(|| value.clone(), |command| serde_json::Value::String(review::rebase_command(command, folder))),
-  }
-}
-
 fn rebase_commands(table: &mut Table, folder: &Path) {
   for key in COMMAND_KEYS {
-    if let Some(value) = table.get(key) {
-      table.insert(String::from(key), rebased(value, folder));
-    }
-  }
-  if let Some(serde_json::Value::Object(agents)) = table.get_mut("agents") {
-    for value in agents.values_mut() {
-      *value = rebased(value, folder);
+    if let Some(serde_json::Value::String(command)) = table.get_mut(key) {
+      *command = review::rebase_command(command, folder);
     }
   }
 }

@@ -44,7 +44,7 @@ pub(crate) fn record_rounds(state: State) -> State {
 }
 
 pub(crate) fn keep_findings(state: State) -> State {
-  let Some(active) = state.active.as_ref().filter(|active| !active.findings.is_empty() || !active.round_reviewers.is_empty()) else {
+  let Some(active) = state.active.as_ref().filter(|active| !active.findings.is_empty()) else {
     return state;
   };
   let ran = active.fixing.unwrap_or(active.fixes.len());
@@ -54,27 +54,22 @@ pub(crate) fn keep_findings(state: State) -> State {
     round: active.rejected.max(1),
     findings: active.findings.clone(),
     judged: active.judged.clone(),
-    reviewers: active.round_reviewers.clone(),
-    fixes: active.fixes.iter().enumerate().map(|(index, goal)| KeptFix { goal: goal.clone(), done: index < ran }).collect(),
+    by_user: active.by_user,
+    fixes: active.fixes.iter().enumerate().map(|(index, title)| KeptFix { title: title.clone(), done: index < ran }).collect(),
   };
   let kept = state.kept.iter().cloned().chain(std::iter::once(round)).collect();
   let mut next = State { kept, ..state };
   next.active.iter_mut().for_each(|active| {
     active.findings = Vec::new();
     active.judged = Judged::default();
-    active.round_reviewers = Vec::new();
+    active.by_user = false;
     active.fixes = Vec::new();
   });
   next
 }
 
-pub(crate) fn with_issued(mut state: State, reviewers: Vec<String>) -> State {
-  state.active.iter_mut().for_each(|active| active.issued = reviewers.clone());
-  state
-}
-
 pub(crate) fn keep_last_round(state: State) -> State {
-  let Some(active) = state.active.as_ref().filter(|active| !active.issued.is_empty()) else {
+  let Some(active) = state.active.as_ref().filter(|active| active.reviewed) else {
     return state;
   };
   let round = Kept {
@@ -83,7 +78,7 @@ pub(crate) fn keep_last_round(state: State) -> State {
     round: active.rejected + 1,
     findings: Vec::new(),
     judged: active.running.as_ref().map(|attempt| attempt.judged.clone()).unwrap_or_default(),
-    reviewers: active.issued.clone(),
+    by_user: false,
     fixes: Vec::new(),
   };
   let kept = state.kept.iter().cloned().chain(std::iter::once(round)).collect();
@@ -288,7 +283,7 @@ pub(crate) fn open_next(saga: &Saga, state: State) -> State {
 }
 
 pub(crate) fn title(saga: &Saga, entry: &Entry) -> String {
-  entry.group.clone().unwrap_or_else(|| saga.chapter[entry.first].goal.clone())
+  entry.group.clone().unwrap_or_else(|| saga.chapter[entry.first].title.clone())
 }
 
 pub(crate) fn steps<'a>(saga: &'a Saga, entry: &Entry) -> &'a [Chapter] {
@@ -321,8 +316,8 @@ pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
     stopped: asks_sign_off(saga, id, inner).then_some(Stopped::SignOff),
     findings: Vec::new(),
     judged: Judged::default(),
-    issued: Vec::new(),
-    round_reviewers: Vec::new(),
+    reviewed: false,
+    by_user: false,
     fixes: Vec::new(),
     running: None,
   }

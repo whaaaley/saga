@@ -501,7 +501,7 @@ impl SagaWindow {
 
   fn read_chapter_facts(&self, target: &DialogTarget, cx: &mut Context<Self>) -> Option<ChapterFacts> {
     let (tab, sign_off) = self.dialog_sign_off(target)?;
-    let Waiting::Step { number, goal } = &sign_off.waiting else { return None };
+    let Waiting::Step { number, title } = &sign_off.waiting else { return None };
     let Some(View::Saga { status, .. }) = &self.states.get(&tab)?.view else { return None };
     let waiting = status.chapters.iter().find(|line| line.number == *number)?;
     if waiting.mark != Some(Mark::User) {
@@ -524,7 +524,7 @@ impl SagaWindow {
     Some(ChapterFacts {
       number: chapter,
       label,
-      step: format!("Step {}: {}", number, goal),
+      step: format!("Step {}: {}", number, title),
       changed: None,
       reviews: sign_off_facts::reviews(&status.chapters, chapter),
       screenshot: None,

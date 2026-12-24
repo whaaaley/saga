@@ -279,20 +279,20 @@ pub(crate) fn print_listing(saga: &Saga, state: &State, stop: &[String]) {
         Some(found) if inner == found.inner => "active",
         _ => "locked",
       };
-      println!("  {:<7} {}. {}{}", label, index + 1, chapter.goal, round_suffix(saga, state, index, label));
+      println!("  {:<7} {}. {}{}", label, index + 1, chapter.title, round_suffix(saga, state, index, label));
       if label == "active" {
         print_fixes(chapter, state);
         print::print_lines(stop.to_vec());
       }
       for round in state.kept.iter().filter(|round| machine::index_of(saga, &round.id, round.inner) == Some(index)) {
-        print_round(round.round, &round.reviewers, &round.findings);
+        print_round(round.round, round.by_user, &round.findings);
         print_skipped(&round.judged);
         for fix in &round.fixes {
-          println!("      {:<8} {}", if fix.done { "done" } else { "stopped" }, fix.goal);
+          println!("      {:<8} {}", if fix.done { "done" } else { "stopped" }, fix.title);
         }
       }
       if let Some(active) = state.active.as_ref().filter(|active| label == "active" && !active.findings.is_empty()) {
-        print_round(active.rejected, &active.round_reviewers, &active.findings);
+        print_round(active.rejected, active.by_user, &active.findings);
         print_skipped(&active.judged);
       }
     }
@@ -308,9 +308,8 @@ fn print_skipped(judged: &Judged) {
   }
 }
 
-pub(crate) fn print_round(round: usize, reviewers: &[String], findings: &[Finding]) {
-  let heading: Vec<String> = std::iter::once(round.to_string()).chain((!reviewers.is_empty()).then(|| reviewers.join(", "))).collect();
-  println!("    round {}", heading.join(" / "));
+pub(crate) fn print_round(round: usize, by_user: bool, findings: &[Finding]) {
+  println!("    round {}{}", round, if by_user { " / user" } else { "" });
   for (number, finding) in findings.iter().enumerate() {
     let label = if finding.answered { "answered" } else { "open" };
     println!("      {:<8} {}. {}", label, number + 1, finding.text);
@@ -318,8 +317,7 @@ pub(crate) fn print_round(round: usize, reviewers: &[String], findings: &[Findin
 }
 
 pub(crate) fn round_suffix(saga: &Saga, state: &State, index: usize, label: &str) -> String {
-  let goal = &saga.chapter[index].goal;
-  let forced = ends_like_rounds(goal);
+  let forced = ends_like_rounds(&saga.chapter[index].title);
   if label == "active" {
     if state.rejected() == 0 && !forced {
       return String::new();
@@ -349,6 +347,6 @@ fn print_fixes(chapter: &Chapter, state: &State) {
       std::cmp::Ordering::Equal => "active",
       std::cmp::Ordering::Greater => "locked",
     };
-    println!("    {:<8} {}", label, step.goal);
+    println!("    {:<8} {}", label, step.title);
   }
 }

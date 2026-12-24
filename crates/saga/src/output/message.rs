@@ -22,7 +22,7 @@ pub(crate) struct Block {
   pub(crate) stop: Option<String>,
   pub(crate) output: Vec<String>,
   pub(crate) id: Option<String>,
-  pub(crate) goal: Option<String>,
+  pub(crate) prompt: Option<String>,
   pub(crate) check: Option<String>,
   pub(crate) findings: Vec<(usize, String)>,
   pub(crate) skipped: Option<String>,
@@ -34,7 +34,7 @@ pub(crate) struct Block {
 pub(crate) struct BuildBrief {
   pub(crate) step: usize,
   pub(crate) saga: String,
-  pub(crate) goal: String,
+  pub(crate) prompt: String,
   pub(crate) chapter: Option<String>,
   pub(crate) check: String,
   pub(crate) decisions: Option<Vec<String>>,
@@ -46,7 +46,7 @@ pub(crate) struct OpinionBrief {
   pub(crate) step: usize,
   pub(crate) saga: String,
   pub(crate) project: String,
-  pub(crate) goal: String,
+  pub(crate) prompt: String,
   pub(crate) claims: Vec<Raised>,
   pub(crate) id: String,
 }
@@ -56,9 +56,8 @@ pub(crate) struct ReviewBrief {
   pub(crate) step: usize,
   pub(crate) saga: String,
   pub(crate) project: String,
-  pub(crate) goal: String,
+  pub(crate) prompt: String,
   pub(crate) changes: Vec<String>,
-  pub(crate) template: Option<String>,
   pub(crate) settled: Vec<String>,
   pub(crate) id: String,
 }
@@ -83,8 +82,8 @@ pub(crate) enum Message {
 pub(crate) enum Said {
   TookEdit(Vec<String>),
   KeptConfig,
-  ReviewPrompt,
-  ReviewUnset(String),
+  ReadPrompt,
+  ReadUnset(String),
   Wrote(String),
 }
 
@@ -101,8 +100,8 @@ fn acknowledged(said: &Said) -> String {
   match said {
     Said::TookEdit(changes) => std::iter::once(String::from("took the edited saga")).chain(changes.iter().map(|change| format!("  {}", change))).collect::<Vec<_>>().join("\n"),
     Said::KeptConfig => String::from("kept the saga config"),
-    Said::ReviewPrompt => String::from("agent review command (the reviewer a run hands each review step to, such as via claude --read-only): "),
-    Said::ReviewUnset(config) => format!("hint: set saga.hooks.review in {} or the global config before a run reaches a review", config),
+    Said::ReadPrompt => String::from("read hook (the command a run hands each review step to, such as via claude --read-only): "),
+    Said::ReadUnset(config) => format!("hint: set saga.hooks.read in {} or the global config before a run reaches a review", config),
     Said::Wrote(path) => format!("wrote {}", path),
   }
 }
@@ -180,7 +179,14 @@ fn block(shown: &Block) -> Vec<String> {
     lines.push(String::from("  (full output in the agent log and the window's sidebar)"));
   }
   lines.extend(shown.id.iter().map(|id| format!("id: {}", id)));
-  lines.extend(shown.goal.iter().map(|goal| format!("goal: {}", goal)));
+  lines.extend(
+    shown
+      .prompt
+      .iter()
+      .flat_map(|prompt| prompt.lines())
+      .enumerate()
+      .map(|(index, line)| format!("{}{}", if index == 0 { "prompt: " } else { "  " }, line)),
+  );
   lines.extend(shown.check.iter().map(|check| format!("check: {}", check)));
   lines.extend(shown.findings.iter().map(|(number, finding)| format!("finding: {}. {}", number, finding)));
   lines.extend(shown.skipped.iter().map(|skipped| format!("skipped: {}, kept in the agent log", skipped)));
@@ -190,7 +196,7 @@ fn block(shown: &Block) -> Vec<String> {
 }
 
 fn build_brief(brief: &BuildBrief) -> Vec<String> {
-  let mut lines = vec![format!("Build step {} of the saga {}: {}", brief.step, brief.saga, brief.goal)];
+  let mut lines = vec![format!("Build step {} of the saga {}: {}", brief.step, brief.saga, brief.prompt)];
   lines.extend(brief.chapter.iter().map(|label| format!("Its chapter: {}", label)));
   lines.push(format!("It passes once this check holds: {}", brief.check));
   if let Some(decisions) = &brief.decisions {
@@ -204,7 +210,7 @@ fn build_brief(brief: &BuildBrief) -> Vec<String> {
   lines
 }
 
-const HOLDS: &str = "Each finding holds five parts: rule, what the lines break, a rule of the project, the step's goal, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; and level.";
+const HOLDS: &str = "Each finding holds five parts: rule, what the lines break, a rule of the project, what the step asks for, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; and level.";
 
 const LEVELS: &str = "The level says how sure you are, not how much it matters: certain when the quoted lines alone show it, likely when it follows from them and something else you read or worked out, doubtful when you could not confirm it. A finding about something missing quotes the lines where it belongs and is likely at most.";
 
@@ -219,7 +225,7 @@ fn unquoted(missing: &[String]) -> Vec<String> {
 fn opinion_brief(brief: &OpinionBrief) -> Vec<String> {
   let claims = if brief.claims.len() == 1 { String::from("1 claim") } else { format!("{} claims", brief.claims.len()) };
   let mut lines = vec![
-    format!("Judge {} about step {} of the saga {} in {}: {}", claims, brief.step, brief.saga, brief.project, brief.goal),
+    format!("Judge {} about step {} of the saga {} in {}: {}", claims, brief.step, brief.saga, brief.project, brief.prompt),
     String::from("Each claim may be wrong. Read the file it names and whatever else it rests on, test it there, and change nothing."),
   ];
   for (index, claim) in brief.claims.iter().enumerate() {
@@ -237,15 +243,11 @@ fn opinion_brief(brief: &OpinionBrief) -> Vec<String> {
 
 fn review_brief(brief: &ReviewBrief) -> Vec<String> {
   let mut lines = vec![
-    format!("Review step {} of the saga {} in {}: {}", brief.step, brief.saga, brief.project, brief.goal),
+    format!("Review step {} of the saga {} in {}: {}", brief.step, brief.saga, brief.project, brief.prompt),
     where_to_look(&brief.changes),
     String::from(HOLDS),
     String::from(LEVELS),
   ];
-  if let Some(template) = &brief.template {
-    let values = [("goal", brief.goal.clone()), ("project", brief.project.clone()), ("saga", brief.saga.clone()), ("step", brief.step.to_string())];
-    lines.push(fill(template, &values));
-  }
   lines.extend(brief.settled.iter().cloned());
   lines.push(verdict_instruction(&brief.id));
   lines.push(format!("unlock id: {}", brief.id));
@@ -260,25 +262,6 @@ fn where_to_look(changes: &[String]) -> String {
       files.join(", ")
     ),
   }
-}
-
-fn fill(template: &str, values: &[(&str, String)]) -> String {
-  let mut filled = String::new();
-  let mut rest = template;
-  while let Some(open) = rest.find('{') {
-    filled.push_str(&rest[..open]);
-    let after = &rest[open..];
-    let named = values.iter().find(|(name, _)| after.starts_with(&format!("{{{}}}", name)));
-    let Some((name, value)) = named else {
-      filled.push('{');
-      rest = &after[1..];
-      continue;
-    };
-    filled.push_str(value);
-    rest = &after[name.len() + 2..];
-  }
-  filled.push_str(rest);
-  filled
 }
 
 pub(crate) fn verdict_instruction(id: &str) -> String {
@@ -313,7 +296,7 @@ mod tests {
       passes: vec![String::from("passed 6. Write it")],
       stop: Some(String::from("check failed: exit 101")),
       output: vec![String::from("test failed")],
-      goal: Some(String::from("Implement search")),
+      prompt: Some(String::from("Implement search\n\nMatch labels")),
       check: Some(String::from("command `scripts/check test` must pass")),
       findings: vec![(2, String::from("src/a.rs:1: wrong"))],
       guide: Some(guide("saga runs this check again when you go", Some("fix what failed, then run saga go"))),
@@ -329,7 +312,9 @@ mod tests {
         "stop: check failed: exit 101",
         "  test failed",
         "  (full output in the agent log and the window's sidebar)",
-        "goal: Implement search",
+        "prompt: Implement search",
+        "  ",
+        "  Match labels",
         "check: command `scripts/check test` must pass",
         "finding: 2. src/a.rs:1: wrong",
         "",
@@ -392,7 +377,7 @@ mod tests {
     let message = Message::BuildBrief(BuildBrief {
       step: 7,
       saga: String::from("Search"),
-      goal: String::from("Implement search"),
+      prompt: String::from("Implement search"),
       chapter: Some(String::from("search")),
       check: String::from("command `scripts/check test` must pass"),
       decisions: Some(vec![String::from("- Searches match labels")]),
@@ -419,9 +404,8 @@ mod tests {
       step: 6,
       saga: String::from("Search"),
       project: String::from("/p"),
-      goal: String::from("Review the tests"),
+      prompt: String::from("Review the tests"),
       changes: Vec::new(),
-      template: Some(String::from("Read the tests of step {step}.")),
       settled: vec![String::from("Decisions:"), String::from("- Searches match labels")],
       id: String::from("abc"),
     });
@@ -429,19 +413,18 @@ mod tests {
     let rendered = render(&message);
 
     assert_eq!(
-      rendered[..7],
+      rendered[..6],
       lines(&[
         "Review step 6 of the saga Search in /p: Review the tests",
         "Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code.",
         HOLDS,
         LEVELS,
-        "Read the tests of step 6.",
         "Decisions:",
         "- Searches match labels",
       ])[..]
     );
-    assert!(rendered[7].starts_with("End your reply with one JSON line and nothing after it: {\"verdict\": \"approve\", \"id\": \"abc\"}"));
-    assert_eq!(rendered[8], "unlock id: abc");
+    assert!(rendered[6].starts_with("End your reply with one JSON line and nothing after it: {\"verdict\": \"approve\", \"id\": \"abc\"}"));
+    assert_eq!(rendered[7], "unlock id: abc");
   }
 
   #[test]
@@ -449,22 +432,6 @@ mod tests {
     let line = where_to_look(&[String::from("a.diff"), String::from("b.diff")]);
 
     assert!(line.starts_with("Read what changed in a.diff, b.diff: "), "{}", line);
-  }
-
-  #[test]
-  fn a_review_brief_keeps_a_brace_it_does_not_name() {
-    let message = Message::ReviewBrief(ReviewBrief {
-      step: 2,
-      saga: String::from("Search"),
-      project: String::from("/p"),
-      goal: String::from("Review"),
-      changes: Vec::new(),
-      template: Some(String::from("Check {a} in {saga}.")),
-      settled: Vec::new(),
-      id: String::from("abc"),
-    });
-
-    assert_eq!(render(&message)[4], "Check {a} in Search.");
   }
 
   #[test]
@@ -499,8 +466,8 @@ mod tests {
     let cases = [
       (Said::KeptConfig, vec!["kept the saga config"]),
       (
-        Said::ReviewUnset(String::from(".saga/config.toml")),
-        vec!["hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review"],
+        Said::ReadUnset(String::from(".saga/config.toml")),
+        vec!["hint: set saga.hooks.read in .saga/config.toml or the global config before a run reaches a review"],
       ),
       (Said::Wrote(String::from(".saga/config.toml")), vec!["wrote .saga/config.toml"]),
       (Said::TookEdit(Vec::new()), vec!["took the edited saga"]),
@@ -512,9 +479,6 @@ mod tests {
 
   #[test]
   fn the_review_prompt_ends_without_a_newline_for_the_answer() {
-    assert_eq!(
-      prompt(&Message::Said(Said::ReviewPrompt)),
-      "agent review command (the reviewer a run hands each review step to, such as via claude --read-only): "
-    );
+    assert_eq!(prompt(&Message::Said(Said::ReadPrompt)), "read hook (the command a run hands each review step to, such as via claude --read-only): ");
   }
 }

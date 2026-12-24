@@ -80,7 +80,7 @@ pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns) -> AnyEle
 }
 
 fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
-  let (number, goal) = match chapter.label {
+  let (number, title) = match chapter.label {
     Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
     Label::Active if holds(chapter, &StepLabel::Stuck) => (rgb(RED).into(), rgb(RED).into()),
     Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
@@ -88,14 +88,14 @@ fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
     Label::Waiting => (rgb(AMBER).into(), rgb(AMBER).into()),
   };
   if pulsing {
-    return (rgb(TEXT).into(), goal);
+    return (rgb(TEXT).into(), title);
   }
-  (number, goal)
+  (number, title)
 }
 
 fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsing: bool, columns: Columns) -> AnyElement {
-  let (number, goal) = tones(chapter, pulsing);
-  let mut text = div().flex_1().min_w(px(0.)).text_color(goal).child(chapter.goal.clone());
+  let (number, title) = tones(chapter, pulsing);
+  let mut text = div().flex_1().min_w(px(0.)).text_color(title).child(chapter.title.clone());
   if chapter.label == Label::Active {
     text = text.font_weight(FontWeight::SEMIBOLD);
   }
@@ -176,7 +176,7 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
 const STEP_LINE: f32 = 13. * LINE_RATIO;
 
 fn round_label(step: &Step, tokens: Option<(u64, u64)>, inset: f32) -> AnyElement {
-  let label = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(MUTED)).child(step.goal.clone());
+  let label = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(MUTED)).child(step.title.clone());
   let counts = tokens.map(|(new, cached)| {
     let written = format!("{} new, {} cached", parse::compact(new), parse::compact(cached));
     div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(FAINT)).child(written)
@@ -206,18 +206,18 @@ pub(crate) fn step_color(label: &StepLabel) -> u32 {
 
 pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   let color: Hsla = rgb(step_color(&step.label)).into();
-  let mut goal = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(step.goal.clone());
+  let mut title = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(step.title.clone());
   if step.label == StepLabel::Active {
-    goal = goal.font_weight(FontWeight::SEMIBOLD);
+    title = title.font_weight(FontWeight::SEMIBOLD);
   }
   let inset = div().pl(px(inset)).pr(px(EDGE)).py_1();
   if step.label == StepLabel::Active {
     let turning = spinner(MARK_SIZE).mt(px(style::first_line_icon_top(13., MARK_SIZE))).into_any_element();
-    return inset.flex().items_start().gap_2().child(turning).child(goal.flex_1().min_w(px(0.))).into_any_element();
+    return inset.flex().items_start().gap_2().child(turning).child(title.flex_1().min_w(px(0.))).into_any_element();
   }
-  let Some(path) = detail_path(&step.label) else { return inset.child(goal).into_any_element() };
+  let Some(path) = detail_path(&step.label) else { return inset.child(title).into_any_element() };
   let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(style::first_line_icon_top(13., MARK_SIZE))).text_color(color);
-  inset.flex().items_start().gap_2().child(glyph).child(goal.flex_1().min_w(px(0.))).into_any_element()
+  inset.flex().items_start().gap_2().child(glyph).child(title.flex_1().min_w(px(0.))).into_any_element()
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -481,7 +481,7 @@ mod tests {
   use std::rc::Rc;
 
   #[test]
-  fn a_pulsing_rows_number_draws_white_while_its_goal_keeps_its_states_color() {
+  fn a_pulsing_rows_number_draws_white_while_its_title_keeps_its_states_color() {
     let chapter = crate::list_rows::tests::chapter(1, Label::Passed, 0);
 
     let drawn = (tones(&chapter, true), tones(&chapter, false).0);
@@ -572,7 +572,7 @@ mod tests {
         let locked = parse::ChapterLine {
           label: Label::Locked,
           number: 3,
-          goal: String::from("Ship"),
+          title: String::from("Ship"),
           group: None,
           needs: Vec::new(),
           began: None,
@@ -652,7 +652,7 @@ mod tests {
   const COLUMNS: Columns = Columns { number: 34., key: 90., mark: 120. };
 
   fn line(label: StepLabel) -> Step {
-    Step { label, goal: String::from("needs") }
+    Step { label, title: String::from("needs") }
   }
 
   fn needed(name: &str, state: NeedState) -> Need {
@@ -722,7 +722,7 @@ mod tests {
     let cx = cx.add_empty_window();
     let row = |label: StepLabel| Step {
       label,
-      goal: String::from("an empty file at .saga/probe.md passes"),
+      title: String::from("an empty file at .saga/probe.md passes"),
     };
     cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(600.), px(200.)), move |_, _| {
       let warned = div().debug_selector(|| String::from("warned")).child(step_row(&row(StepLabel::Warned), 0.));

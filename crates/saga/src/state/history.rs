@@ -96,7 +96,7 @@ pub(crate) fn events_after(name: &str, state: &State, after: usize) -> anyhow::R
 }
 
 pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<String> {
-  let mut events = vec![format!("Step {} passed: {}", index + 1, saga.chapter[index].goal)];
+  let mut events = vec![format!("Step {} passed: {}", index + 1, saga.chapter[index].title)];
   let place = saga.entries.iter().position(|entry| index >= entry.first && index < entry.first + entry.count);
   if let Some(place) = place
     && let Some(label) = &saga.entries[place].group

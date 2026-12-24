@@ -78,34 +78,34 @@ mod tests {
 
   #[test]
   fn a_placeholder_standing_as_its_own_word_is_kept() {
-    assert_eq!(refused("sh r {review_dir};sh s {review_dir}", "hooks.review", &["review_dir"]), None);
+    assert_eq!(refused("sh r {review_dir};sh s {review_dir}", "hooks.read", &["review_dir"]), None);
   }
 
   #[test]
   fn a_placeholder_inside_quotes_is_refused() {
-    let refusal = "saga.hooks.review uses {review_dir} inside quotes or a larger word, which saga writes only as a whole word";
+    let refusal = "saga.hooks.read uses {review_dir} inside quotes or a larger word, which saga writes only as a whole word";
 
-    assert_eq!(refused("sh r \"{review_dir}\"", "hooks.review", &["review_dir"]).as_deref(), Some(refusal));
-    assert_eq!(refused("sh r '{review_dir}'", "hooks.review", &["review_dir"]).as_deref(), Some(refusal));
+    assert_eq!(refused("sh r \"{review_dir}\"", "hooks.read", &["review_dir"]).as_deref(), Some(refusal));
+    assert_eq!(refused("sh r '{review_dir}'", "hooks.read", &["review_dir"]).as_deref(), Some(refusal));
   }
 
   #[test]
   fn an_escaped_quote_opens_and_closes_no_quote() {
-    assert!(refused(r#"sh r "a\" {build_dir} \"c""#, "hooks.build", &["build_dir"]).is_some());
-    assert_eq!(refused(r#"sh r "a\"b" {build_dir}"#, "hooks.build", &["build_dir"]), None);
-    assert!(refused(r#"sh r 'a'\'' {review_dir} '\'''"#, "hooks.review", &["review_dir"]).is_some());
+    assert!(refused(r#"sh r "a\" {build_dir} \"c""#, "hooks.write", &["build_dir"]).is_some());
+    assert_eq!(refused(r#"sh r "a\"b" {build_dir}"#, "hooks.write", &["build_dir"]), None);
+    assert!(refused(r#"sh r 'a'\'' {review_dir} '\'''"#, "hooks.read", &["review_dir"]).is_some());
   }
 
   #[test]
   fn an_escaped_brace_is_refused() {
-    assert!(refused(r#"sh r \{review_dir}"#, "hooks.review", &["review_dir"]).is_some());
-    assert!(refused(r#"sh b "\{build_dir}""#, "hooks.build", &["build_dir"]).is_some());
+    assert!(refused(r#"sh r \{review_dir}"#, "hooks.read", &["review_dir"]).is_some());
+    assert!(refused(r#"sh b "\{build_dir}""#, "hooks.write", &["build_dir"]).is_some());
   }
 
   #[test]
   fn a_placeholder_inside_a_larger_word_is_refused() {
-    assert!(refused("sh r --dir={build_dir}", "hooks.build", &["build_dir"]).is_some());
-    assert!(refused("sh r {build_dir}x", "hooks.build", &["build_dir"]).is_some());
+    assert!(refused("sh r --dir={build_dir}", "hooks.write", &["build_dir"]).is_some());
+    assert!(refused("sh r {build_dir}x", "hooks.write", &["build_dir"]).is_some());
   }
 
   #[test]

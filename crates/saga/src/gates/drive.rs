@@ -49,7 +49,7 @@ impl<'a, G: Gates> Live<'a, G> {
     let Reviewed { told, passed, skipped } = self.gates.review(guard, self.name, &saga, state)?;
     let skipped = skipped.map_or_else(String::new, |skipped| format!(", {} skipped", skipped));
     let rounds = if rounds > 1 { format!(", {} rounds", rounds) } else { String::new() };
-    let reviewed = passed.map(|_| format!("reviewed {}. {} (approved{}{})", at + 1, saga.chapter[at].goal, skipped, rounds));
+    let reviewed = passed.map(|_| format!("reviewed {}. {} (approved{}{})", at + 1, saga.chapter[at].title, skipped, rounds));
     Ok(Acted {
       told: told_lines(&told),
       passed: reviewed.into_iter().collect(),
@@ -62,7 +62,7 @@ impl<'a, G: Gates> Live<'a, G> {
     self.chained = true;
     let told = told_lines(&told);
     let fixes = told.iter().filter(|line| line.starts_with("passed fix ")).cloned();
-    let passed = fixes.chain(passed.map(|at| format!("passed {}. {}", at + 1, saga.chapter[at].goal))).collect();
+    let passed = fixes.chain(passed.map(|at| format!("passed {}. {}", at + 1, saga.chapter[at].title))).collect();
     Ok(Acted { told, passed })
   }
 }
@@ -133,7 +133,7 @@ mod tests {
   const USER: &str = "{ gate = \"user_review\" }";
 
   fn read(check: &str) -> Saga {
-    let text = format!("name = \"Drive\"\nversion = 1\n\n[[step]]\nid = \"a\"\ngoal = \"Write a\"\ncheck = {}\n", check);
+    let text = format!("name = \"Drive\"\nversion = 1\n\n[[step]]\nid = \"a\"\nprompt = \"Write a\"\ncheck = {}\n", check);
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!("saga-drive-{}-{}.toml", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
     std::fs::write(&path, text).unwrap();
@@ -327,7 +327,7 @@ mod tests {
 
   #[test]
   fn going_on_a_need_that_has_not_passed_starts_no_gate_and_counts_no_failure() {
-    const TWO: &str = "{ gate = \"agent_review\" }\n\n[[step]]\nid = \"b\"\ngoal = \"Review b\"\ncheck = { gate = \"agent_review\" }";
+    const TWO: &str = "{ gate = \"agent_review\" }\n\n[[step]]\nid = \"b\"\nprompt = \"Review b\"\ncheck = { gate = \"agent_review\" }";
     let rejected = || {
       let event = Event::Reviewed {
         answer: crate::gates::outcome::Answer::Reject(String::from("1. boom")),

@@ -277,7 +277,7 @@ pub(crate) fn clean_rounds(steps: &[Step]) -> Vec<String> {
     .enumerate()
     .filter(|(_, step)| step.label == StepLabel::Round)
     .filter(|(at, _)| !steps[at + 1..].iter().take_while(|step| step.label != StepLabel::Round).any(finding))
-    .map(|(_, step)| step.goal.clone())
+    .map(|(_, step)| step.title.clone())
     .collect()
 }
 
@@ -295,9 +295,9 @@ fn skipped_in(steps: &[Step], round: usize, numbered: impl Fn(&Step) -> Option<u
 fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   let heading = |round: usize| Step {
     label: StepLabel::Round,
-    goal: format!("round {}", round),
+    title: format!("round {}", round),
   };
-  let numbered = |step: &Step| step.goal.strip_prefix("round ").and_then(|round| round.split(' ').next()?.parse::<usize>().ok());
+  let numbered = |step: &Step| step.title.strip_prefix("round ").and_then(|round| round.split(' ').next()?.parse::<usize>().ok());
   let headed: Vec<usize> = chapter.steps.iter().filter(|step| step.label == StepLabel::Round).filter_map(numbered).collect();
   let mut unheaded = chapter.tokens.iter().filter(|(round, _)| !headed.contains(round)).peekable();
   let clean = clean_rounds(&chapter.steps);
@@ -323,15 +323,15 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
     while let Some((earlier, counts)) = unheaded.next_if(|(earlier, _)| *earlier < round) {
       rows.push(ListRow::Round(heading(*earlier), Some(*counts)));
     }
-    let tokens = parse::round_tokens(chapter, &step.goal);
+    let tokens = parse::round_tokens(chapter, &step.title);
     rows.push(ListRow::Round(step.clone(), tokens));
     let clean_row = || {
       ListRow::Detail(Step {
         label: StepLabel::Answered,
-        goal: String::from("no findings"),
+        title: String::from("no findings"),
       })
     };
-    rows.extend(clean.contains(&step.goal).then(clean_row));
+    rows.extend(clean.contains(&step.title).then(clean_row));
   }
   rows.extend(unheaded.map(|(round, counts)| ListRow::Round(heading(*round), Some(*counts))));
   rows
@@ -433,7 +433,7 @@ pub(crate) mod tests {
     let mut chapter = parse::chapter_line(Label::Passed, "1", String::from("Review it"), 1).expect("a line");
     chapter.steps = vec![Step {
       label: StepLabel::Round,
-      goal: String::from("round 1 / codex"),
+      title: String::from("round 1"),
     }];
 
     let rows = details(&chapter);
@@ -444,13 +444,13 @@ pub(crate) mod tests {
         ListRow::Round(
           Step {
             label: StepLabel::Round,
-            goal: String::from("round 1 / codex")
+            title: String::from("round 1")
           },
           None
         ),
         ListRow::Detail(Step {
           label: StepLabel::Answered,
-          goal: String::from("no findings")
+          title: String::from("no findings")
         })
       ]
     );
@@ -458,7 +458,7 @@ pub(crate) mod tests {
 
   #[test]
   fn a_running_round_s_fixes_draw_under_its_label_after_its_findings_never_above_it() {
-    let step = |label: StepLabel, goal: &str| Step { label, goal: String::from(goal) };
+    let step = |label: StepLabel, title: &str| Step { label, title: String::from(title) };
     let mut chapter = parse::chapter_line(Label::Active, "1", String::from("Review the export"), 2).expect("a line");
     chapter.steps = vec![
       step(StepLabel::Done, "Reproduce each finding in a test"),
@@ -484,7 +484,7 @@ pub(crate) mod tests {
 
   #[test]
   fn kept_rounds_keep_their_own_fixes_while_the_running_fixes_go_under_the_last_round() {
-    let step = |label: StepLabel, goal: &str| Step { label, goal: String::from(goal) };
+    let step = |label: StepLabel, title: &str| Step { label, title: String::from(title) };
     let mut chapter = parse::chapter_line(Label::Active, "1", String::from("Review the export"), 3).expect("a line");
     chapter.steps = vec![
       step(StepLabel::Active, "Fix again"),
@@ -512,23 +512,18 @@ pub(crate) mod tests {
 
   #[test]
   fn a_round_with_no_finding_under_it_reads_as_clean() {
-    let step = |label: StepLabel, goal: &str| Step { label, goal: String::from(goal) };
-    let steps = [
-      step(StepLabel::Round, "round 1 / codex"),
-      step(StepLabel::Answered, "1. one"),
-      step(StepLabel::Done, "Fix it"),
-      step(StepLabel::Round, "round 2 / codex"),
-    ];
+    let step = |label: StepLabel, title: &str| Step { label, title: String::from(title) };
+    let steps = [step(StepLabel::Round, "round 1"), step(StepLabel::Answered, "1. one"), step(StepLabel::Done, "Fix it"), step(StepLabel::Round, "round 2")];
 
-    assert_eq!(clean_rounds(&steps), vec![String::from("round 2 / codex")]);
+    assert_eq!(clean_rounds(&steps), vec![String::from("round 2")]);
   }
 
   #[test]
   fn a_round_with_only_fixes_under_it_reads_as_clean() {
-    let step = |label: StepLabel, goal: &str| Step { label, goal: String::from(goal) };
-    let steps = [step(StepLabel::Round, "round 1 / codex"), step(StepLabel::Done, "Fix it")];
+    let step = |label: StepLabel, title: &str| Step { label, title: String::from(title) };
+    let steps = [step(StepLabel::Round, "round 1"), step(StepLabel::Done, "Fix it")];
 
-    assert_eq!(clean_rounds(&steps), vec![String::from("round 1 / codex")]);
+    assert_eq!(clean_rounds(&steps), vec![String::from("round 1")]);
   }
 
   #[test]
@@ -560,12 +555,12 @@ pub(crate) mod tests {
   pub(crate) fn chapter(number: usize, label: Label, findings: usize) -> ChapterLine {
     let finding = |index: usize| Step {
       label: StepLabel::Open,
-      goal: format!("finding {}", index),
+      title: format!("finding {}", index),
     };
     ChapterLine {
       label,
       number,
-      goal: format!("step {}", number),
+      title: format!("step {}", number),
       group: None,
       needs: Vec::new(),
       began: None,
@@ -747,13 +742,13 @@ pub(crate) mod tests {
     let mut later = parse::chapter_line(Label::Passed, "2", String::from("Review again"), 3).expect("a line");
     later.steps = vec![Step {
       label: StepLabel::Round,
-      goal: String::from("round 2"),
+      title: String::from("round 2"),
     }];
     later.tokens = vec![(1, (1, 2)), (2, (3, 4)), (3, (5, 6))];
 
     let rounds = |chapter: &ChapterLine| -> Vec<(String, Option<(u64, u64)>)> {
       let round = |row: ListRow| match row {
-        ListRow::Round(step, tokens) => Some((step.goal, tokens)),
+        ListRow::Round(step, tokens) => Some((step.title, tokens)),
         _ => None,
       };
       details(chapter).into_iter().filter_map(round).collect()
@@ -1002,9 +997,9 @@ pub(crate) mod tests {
 
   #[gpui::test]
   fn a_saga_s_rows_are_made_again_only_when_it_or_its_buttons_change(cx: &mut gpui::TestAppContext) {
-    let held = |goal: &str| {
+    let held = |title: &str| {
       let mut line = chapter(1, Label::Waiting, 0);
-      line.goal = String::from(goal);
+      line.title = String::from(title);
       Arc::new(Status {
         name: String::from("Release"),
         chapters: vec![line],
@@ -1076,7 +1071,7 @@ pub(crate) mod tests {
 
   fn words(rows: &[ListRow]) -> Vec<String> {
     let word = |row: &ListRow| match row {
-      ListRow::Detail(step) | ListRow::Round(step, _) => step.goal.clone(),
+      ListRow::Detail(step) | ListRow::Round(step, _) => step.title.clone(),
       ListRow::Skipped(skips) => format!("{} {} {} {}", skips.step, skips.round, skips.count, skips.open),
       _ => String::from("step"),
     };

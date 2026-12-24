@@ -90,7 +90,7 @@ chapter 3 / feature green: Add the export button
 pub(super) const RUNNING_CURRENT: &str = "\
 CSV export: stopped at step 6 of 10, for the agent, round 3
 stop: review rejected
-goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+prompt: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
 finding: 1. tests/export.rs:77: No test covers a value holding a comma and a quote. (rule: every value reads back)
 finding: 2. tests/export.rs:96: The empty table case asserts nothing. (rule: every row is written)
@@ -100,7 +100,7 @@ next: fix each finding, then run saga go
 pub(super) const LONG_REVIEW_CURRENT: &str = "\
 CSV export: stopped at step 6 of 10, for the agent, round 3
 stop: review rejected
-goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+prompt: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
 finding: 1. src/export.rs:41: A value holding a comma, a quote and a line break at once is quoted only for the comma, so the quote inside it ends the field early and every later column of that row moves one place to the right when a spreadsheet opens the file. (rule: every value reads back)
 finding: 2. src/export.rs:58: The header row is written before the filter runs, so a table with no matching row still exports a header alone, while the contract says an empty result writes no file. (rule: an empty result writes no file)
@@ -116,14 +116,14 @@ next: fix each finding, then run saga go
 pub(super) const REVIEWING_CURRENT: &str = "\
 CSV export: running step 6 of 10, round 3
 running: review
-goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+prompt: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
 next: stop
 ";
 
 pub(super) const PAUSED_CURRENT: &str = "\
 CSV export: paused at step 6 of 10, round 3
-goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+prompt: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
 next: tell the user the saga is paused, then stop
 ";
@@ -131,7 +131,7 @@ next: tell the user the saga is paused, then stop
 pub(super) const STUCK_CURRENT: &str = "\
 CSV export: stopped at step 6 of 10, for the agent, round 3
 stop: stuck: the contract names two column orders, and only the user can choose
-goal: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+prompt: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
 next: tell the user why it is stuck, then stop; run saga go once you have their answer
 ";
@@ -154,7 +154,7 @@ pub(super) const ASKED_CURRENT: &str = "\
 CSV export: stopped at step 1 of 10, for the user
 stop: sign-off: Show the user the design
 id: 91b7
-goal: Show the user the design
+prompt: Show the user the design
 check: user sign-off
 next: show the user the work, then stop
 ";
@@ -170,7 +170,7 @@ CSV export
 pub(super) const CHECKING_CURRENT: &str = "\
 CSV export: running step 5 of 10
 running: check
-goal: Make every test pass
+prompt: Make every test pass
 check: command scripts/check test
 next: stop
 ";
@@ -189,7 +189,7 @@ chapter 2: Write the rows
 
 pub(super) const ROW_PASSED: &str = "S\n  passed  5. Make every test compile\n";
 pub(super) const ROW_ACTIVE: &str = "S\n  active  5. Make every test pass\n";
-pub(super) const ROW_RUNNING_CURRENT: &str = "S: running step 5 of 10\nrunning: check\ngoal: Make every test pass\ncheck: command scripts/check test\nnext: stop\n";
+pub(super) const ROW_RUNNING_CURRENT: &str = "S: running step 5 of 10\nrunning: check\nprompt: Make every test pass\ncheck: command scripts/check test\nnext: stop\n";
 pub(super) const ROW_LOCKED: &str = "S\n  locked  7. Implement the export until every test passes\n";
 pub(super) const ROW_LONG: &str = "S\n  active  6. Review the implementation with the reviewer agent against the project's style guide too, fixing each finding it returns until it comes back clean (2 rounds)\n";
 pub(super) const ROW_SIGN_OFF: &str = "S\n  active  9. Show the user the running window\n    stop     sign-off: Show the user the running window\n    asks     sign-off 91b7\n";
@@ -251,7 +251,7 @@ chapter 3: Add the export button
 pub(super) const REVIEW_LOG: &str = "\
 reviewer step 6: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 ended 1797741740736 1797741923736 rejected
-run: started 1797738023289 reviewer 1 codex round 1 model gpt-6.2-sol
+run: started 1797738023289 reviewer round 1
 I'll read the new tests and check each against the contract in README.md.
 tool: /bin/bash -lc \"git status --short; git diff -- tests/export.rs\"
 tool: cargo test --test export -- --nocapture
@@ -264,12 +264,12 @@ run: started 1797738023289 reviewer 2 agy round 1
 The tests read well and each one names what it checks.
 {\"verdict\":\"approve\",\"id\":\"<id>\"}
 run: ended 1797738111289 approved
-run: started 1797738184300 second-opinion round 1 model gpt-6.2-sol
+run: started 1797738184300 second-opinion round 1
 The case builds the empty table and compares the whole file.
 {\"id\":\"<id>\",\"judged\":[{\"finding\":1,\"stands\":false,\"reason\":\"line 61 compares the file\"}]}
 saga: skipped: tests/export.rs:58: The empty table case asserts nothing. (rule: every row is written): the second reviewer: line 61 compares the file
 run: ended 1797738241289 0 of 1 stand
-run: started 1797741740736 reviewer 1 codex round 2 model gpt-6.2-sol
+run: started 1797741740736 reviewer round 2
 The header row is covered now. One case from the contract is still missing.
 {\"tokens\":{\"new\":31650,\"cached\":2210048}}
 {\"verdict\":\"reject\",\"id\":\"<id>\",\"findings\":[{\"rule\":\"every row is written\",\"at\":\"tests/export.rs:77\",\"lines\":\"export(&rows);\",\"problem\":\"No test covers a value holding a comma and a quote.\",\"level\":\"certain\"}]}
@@ -328,12 +328,12 @@ run: ended 1797741790736 check timed out
 pub(super) const ENDINGS_LOG: &str = "\
 reviewer step 6: Review the tests with the reviewer agent
 ended 1797741740736 1797741923736 escalated
-run: started 1797741740736 reviewer codex round 1
+run: started 1797741740736 reviewer round 1
 run: ended 1797741778736 no verdict
-run: started 1797741778736 reviewer codex round 2
+run: started 1797741778736 reviewer round 2
 {\"verdict\":\"escalate\",\"id\":\"<id>\",\"reason\":\"The contract and the design disagree on the column order, and only you can settle it.\"}
 run: ended 1797741823736 escalated
-run: started 1797741823736 reviewer codex round 3
+run: started 1797741823736 reviewer round 3
 {\"tokens\":{\"new\":90197,\"cached\":1403377}}
 {\"verdict\":\"approve\",\"id\":\"<id>\"}
 run: ended 1797741923736 approved

@@ -114,10 +114,10 @@ pub(crate) struct Active {
   pub(crate) findings: Vec<Finding>,
   #[serde(default, skip_serializing_if = "Judged::is_empty")]
   pub(crate) judged: Judged,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) issued: Vec<String>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) round_reviewers: Vec<String>,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) reviewed: bool,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) by_user: bool,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) fixes: Vec<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,21 +177,12 @@ pub(crate) struct Attempt {
   pub(crate) supervisor: Identity,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) runner: Option<Identity>,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) ballots: Vec<Ballot>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) answer: Option<Vote>,
   #[serde(default, skip_serializing_if = "Judged::is_empty")]
   pub(crate) judged: Judged,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) counted: bool,
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
-pub(crate) struct Ballot {
-  pub(crate) hash: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub(crate) answer: Option<Vote>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) runner: Option<Identity>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
@@ -301,15 +292,15 @@ pub(crate) struct Kept {
   pub(crate) findings: Vec<Finding>,
   #[serde(default, skip_serializing_if = "Judged::is_empty")]
   pub(crate) judged: Judged,
-  #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub(crate) reviewers: Vec<String>,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub(crate) by_user: bool,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) fixes: Vec<KeptFix>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub(crate) struct KeptFix {
-  pub(crate) goal: String,
+  pub(crate) title: String,
   pub(crate) done: bool,
 }
 

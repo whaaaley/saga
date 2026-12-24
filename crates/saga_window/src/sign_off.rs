@@ -46,7 +46,7 @@ fn gate_text(current: &Current, mark: Option<Mark>) -> String {
 
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Waiting {
-  Step { number: usize, goal: String },
+  Step { number: usize, title: String },
   Complete,
 }
 
@@ -124,7 +124,13 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, requests: &[Filed]) ->
   match view {
     View::Saga { current: Some(current), .. } => {
       let (id, number) = (current.question.as_ref()?, current.number?);
-      Some(asking(id, Waiting::Step { number, goal: current.goal.clone() }))
+      Some(asking(
+        id,
+        Waiting::Step {
+          number,
+          title: current.prompt.split_whitespace().collect::<Vec<&str>>().join(" "),
+        },
+      ))
     }
     View::Saga { state: Lifecycle::Complete, .. } => {
       let close = ["end", "--reason", "complete", "--run", &run.to_string(), name].map(String::from);
@@ -143,10 +149,10 @@ pub(crate) fn sign_off(name: &str, run: u64, view: &View, requests: &[Filed]) ->
 }
 
 fn filed_step(filed: &Filed) -> Option<Waiting> {
-  let (number, goal) = filed.title.split_once(": step ")?.1.split_once(". ").filter(|_| filed.kind == "sign-off")?;
+  let (number, title) = filed.title.split_once(": step ")?.1.split_once(". ").filter(|_| filed.kind == "sign-off")?;
   Some(Waiting::Step {
     number: number.parse().ok()?,
-    goal: String::from(goal),
+    title: String::from(title),
   })
 }
 
@@ -288,7 +294,7 @@ pub(crate) fn band_rows(listed: Vec<(String, String)>, active: Option<usize>) ->
 
 pub(crate) fn dialog_line(waiting: &Waiting, saga: &str) -> String {
   match waiting {
-    Waiting::Step { goal, .. } => goal.clone(),
+    Waiting::Step { title, .. } => title.clone(),
     Waiting::Complete => String::from(saga),
   }
 }
@@ -768,7 +774,7 @@ mod tests {
   }
 
   fn step(number: usize) -> Waiting {
-    Waiting::Step { number, goal: String::from("Show it") }
+    Waiting::Step { number, title: String::from("Show it") }
   }
 
   fn waits(view: &View) -> Option<Waiting> {
@@ -806,7 +812,7 @@ mod tests {
   #[test]
   fn a_running_saga_and_a_paused_one_wait_on_no_one() {
     let running = fixtures::polled(fixtures::AT_2, fixtures::ON_2);
-    let paused = fixtures::polled(fixtures::AT_2, "Saga: paused at step 2 of 3\ngoal: Review it\nnext: tell the user the saga is paused, then stop\n");
+    let paused = fixtures::polled(fixtures::AT_2, "Saga: paused at step 2 of 3\nprompt: Review it\nnext: tell the user the saga is paused, then stop\n");
 
     assert_eq!([waits(&running), waits(&paused)], [None, None]);
   }
@@ -874,13 +880,13 @@ mod tests {
     let rows = |text: &str| band(parse::parse_current(text).as_ref(), 3, Some(Mark::User));
 
     assert_eq!(rows(&asks("sign-off: Show it", &[])), vec![(String::from("stop"), String::from("sign-off: Show it"))]);
-    assert_eq!(rows("Saga: paused at step 2 of 3\ngoal: Show it\n"), vec![(String::from("stop"), String::from("paused until saga go takes it up again"))]);
+    assert_eq!(rows("Saga: paused at step 2 of 3\nprompt: Show it\n"), vec![(String::from("stop"), String::from("paused until saga go takes it up again"))]);
   }
 
   #[test]
   fn a_step_the_user_rejected_shows_its_reason_as_the_open_finding() {
     let rows = band(
-      parse::parse_current("Saga: stopped at step 2 of 3, for the agent, round 2\nstop: rejected by the user\ngoal: Show it\nfinding: 1. too wide\n\nnext: fix each finding, then run saga go\n").as_ref(),
+      parse::parse_current("Saga: stopped at step 2 of 3, for the agent, round 2\nstop: rejected by the user\nprompt: Show it\nfinding: 1. too wide\n\nnext: fix each finding, then run saga go\n").as_ref(),
       3,
       Some(Mark::User),
     );
@@ -896,7 +902,7 @@ mod tests {
 
   #[test]
   fn the_band_of_a_stuck_step_says_why_it_is_stuck() {
-    let text = "Saga: stopped at step 2 of 3, for the agent\nstop: stuck: which key wins\ngoal: Show it\n\nnext: tell the user why it is stuck\n";
+    let text = "Saga: stopped at step 2 of 3, for the agent\nstop: stuck: which key wins\nprompt: Show it\n\nnext: tell the user why it is stuck\n";
     let rows = band(parse::parse_current(text).as_ref(), 3, Some(Mark::Review));
 
     let expected = [("stuck", "which key wins"), ("next", "tell the user why it is stuck")];

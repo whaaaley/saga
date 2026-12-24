@@ -8,28 +8,40 @@ version = 1
 name = "Feature"
 
 [[step]]
-goal = "Write tests for the behavior, which fail until it exists"
+prompt = "Write tests for the behavior, which fail until it exists"
 check = { gate = "command_succeed", run = "! cargo test" }
 
 [[step]]
-goal = "Review the tests with one reviewer until it comes back clean"
+prompt = "Review the tests. They must fail until the behavior exists, and test nothing else"
 check = { gate = "agent_review" }
 ```
 
 Save it as `sagas/feature.toml` in your project and start it with `saga start feature`.
 
+A step has three keys:
+
+| Key | What it holds |
+| --- | --- |
+| `label` | a short title, for you: the window and the history show it |
+| `prompt` | the instructions, for whoever does the step: the agent, the reviewer, the builder or you |
+| `check` | what must pass before the next step |
+
+- A step without a `label` is titled by the first line of its `prompt`.
+- A prompt is written in the step and nowhere else. saga has no key for a prompt file or a skill, so one file holds the whole piece of work.
+- A longer prompt goes between `"""` lines, one instruction a line. Keep it to one precise thing, since the check says whether it was done.
+
 ## What saga is
 
 saga is a software factory for coding agents.
 You lay out the assembly line: the order of the work, and the gate each step must clear.
-saga runs the plumbing. It holds the agent to one step, runs each check itself, hands work to reviewers, and stops for your sign-off.
+saga runs the plumbing. It holds the agent to one step, runs each check itself, hands work to a reviewer, and stops for your sign-off.
 
-- A saga is a series of chapters. Each chapter is a labeled set of steps. Each step is a goal and a gate.
+- A saga is a series of chapters. Each chapter is a labeled set of steps. Each step is a prompt and a gate.
 - A gate opens when its check passes: a command succeeds, a reviewer approves, or you sign off. Only then does the agent get the next step.
 - When a check does not pass, the run stops, and nothing after it runs. The stop names who answers it: the agent, for work it can fix, or you, for a sign-off.
 - Starting one saga sets up a whole plan, not a single to-do.
 - Sagas compose. A project writes its own, or builds one from others by including them, so a team shapes how its work gets made without rebuilding what keeps an agent on it.
-- saga is a hub for agent work. The builders, reviewers and tracker a project already uses plug in through its saga config, and its checks through the steps of its sagas.
+- saga is a hub for agent work. The builder, reviewer and tracker a project already uses plug in through its saga config, and its checks through the steps of its sagas.
 
 It runs from the root of the project it works on:
 
@@ -71,7 +83,8 @@ label = "Search command"
 saga = "feature"
 ```
 
-The chapters' goals are generic on purpose. The label says what is being built, and the include says how every piece of that kind is built and checked.
+The chapters' prompts are generic on purpose. The label says what is being built, and the include says how every piece of that kind is built and checked.
+To say more, add a `prompt` beside `saga`: it opens the prompt of every step the include adds, so the agent, the builder and the reviewer all read it.
 
 Pick the include by the kind of work:
 
@@ -111,16 +124,14 @@ saga never reads `library/` itself and `saga init` copies none of it, so a copy 
 | `contract` | the change stated in `README.md`, then its review |
 | `decisions` | the settled decisions the work must follow, written into `.saga/decisions.md` |
 | `commit` | the work committed, with nothing in the tree left uncommitted |
-| `reader` | someone new to the project reading `README.md` and each changed page of `docs/`, until they read it through |
 
 - No chapter in it holds a `user_review` step: a command or a reviewer opens each gate. Add a sign-off of your own where you want one.
 - A gate waiting for a failing test stays shut when the test command itself cannot run, its exit status 126 or 127.
 - `commit` opens once nothing in the tree is left uncommitted, new files included. It stays shut while unfinished files of other work sit in the same tree, so work one saga in a tree at a time, or give each its own git worktree.
-- `reader` goes after any chapter that writes a page people read. Its reader is an agent named `reader`, which must start each reading in a conversation of its own. Add it to the config before you include the chapter: under `[saga.agents]`, `reader = "claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash"`. It runs the agent without via, which would bring the last conversation back.
 
 Its other two files, and how to use them:
 
-- `library/via.toml` holds the agents [Gates](gates.md#reviewers-that-work) describes.
+- `library/via.toml` holds the targets [Gates](gates.md#reviewers-that-work) describes.
 - `library/scripts/check` is a template a project copies to its own `scripts/check`. It holds `lint`, `test` and `cov`, each one line reading `unfilled` until the project puts its own command there. A project without a linter or a coverage tool puts `true` in `lint` or `cov`.
 - `test` needs a real command, since `tdd`, `bugfix` and `prove` wait for a test that fails. It must exit 0 when it finds no test to run, which some runners do not, pytest exiting 5.
 - While any phase reads `unfilled`, every phase runs nothing, prints `scripts/check: replace each unfilled line in scripts/check with this project's own command` on standard error and exits 2. A chapter's first `scripts/check lint` so stays shut until the template is filled in, and a step waiting for a failing test never takes the refusal for one.
@@ -133,7 +144,7 @@ saga's own work runs from the maintainer's global chapters in `~/.config/saga/ch
 - The kinds are `feature`, `bugfix`, `tweak`, `feature-ui` and `tweak-ui`, each including `check` after its implementation step. Their work steps are written as `agent_build`, so the `builder` feature alone decides who writes them.
 - A review step may hold `on_dirty = "<chapter>"`, naming the chapter that runs when the review rejects. `tdd`'s implementation review holds `on_dirty = "prove"`. First `prove` has the agent reproduce each finding in a test and name each test in `.saga/prove.md`. This first step's check passes once the suite fails, or at once when the file says `none: <why>`, as a style finding needs none. Then the agent fixes each finding until format, lint and tests pass.
 - The tests review carries no `on_dirty`, since its tests are meant to fail until the implementation exists, so a failing test proves nothing there.
-- `tweak-ui` and `feature-ui` also hold a step after `check` whose goal is to drive each key binding or control the work changed in the running release build, built at low priority, never a debug build. Sign-off still waits on the user.
+- `tweak-ui` and `feature-ui` also hold a step after `check` whose prompt is to drive each key binding or control the work changed in the running release build, built at low priority, never a debug build. Sign-off still waits on the user.
 
 `scripts/check cov` takes the coverage `scripts/tests.py` counted, as [Testing instructions](development.md#testing-instructions) states:
 
@@ -209,7 +220,7 @@ check = { gate = "command_succeed", run = "cargo test", cwd = "../components" }
 
 ## Including a saga
 
-A step may instead hold only `saga = "<name>"`, which splices in every step of that saga at its place:
+A step may instead hold `saga = "<name>"`, which splices in every step of that saga at its place:
 
 ```toml
 name = "Window"
@@ -239,6 +250,7 @@ How it is spliced:
 
 - The included saga's own `name` never replaces the including saga's heading and labels nothing.
 - An included saga may include others, nesting at most 64 deep. One saga may be included more than once where that forms no cycle.
+- A `prompt` beside `saga` goes before each spliced step's own prompt, on lines of its own. The entry holds no `check`, since every spliced step has its own.
 - Every command counts the spliced steps as one list, so `step <n> of <total>` and `saga status` number them in order.
 
 ## Chapters and milestones
@@ -247,7 +259,7 @@ A top-level entry may hold `label = "<text>"`, which starts a chapter:
 
 - An include holding `label` is a chapter labeled by it. Includes nested inside it stay in its chapter, so chapters never nest.
 - An include without one starts no chapter, its steps staying in the chapter around it, since an included saga such as `tdd` is a way of working, not a part of the plan.
-- A step entry holding `label` starts a chapter running to the next labeled entry or include.
+- A step entry holding `label` starts a chapter running to the next labeled entry or include. In an included file a step's `label` starts none and is that step's title.
 - The steps before any label form an unlabeled chapter, which `status` heads with no `chapter` line.
 - Labeled chapters are numbered 1, 2, 3 in file order, in plain digits. The unlabeled chapter takes no number, so the first labeled chapter is chapter 1 whether or not steps come before it.
 
@@ -283,10 +295,10 @@ A top-level entry may also hold `id = "<slug>"`, which saga writes when an entry
 Each of these exits 2, at `start` or at any later command:
 
 - an unknown key, an unknown kind, or a saga with no steps;
-- a step holding `saga` beside `goal` or `check`, or holding neither;
+- a step holding `saga` beside `check`, a step holding no `saga` that lacks `prompt` or `check`, or a prompt with no words;
 - an included saga that cannot be read, is invalid, or has no steps;
 - a saga that includes itself through any chain, the same file however it is named, and includes nested deeper than 64;
-- a saga name, label or goal holding a control character, such as a newline, a carriage return or a NUL, in the started file or any file it includes, since `status` prints each on one line the window reads.
+- a saga name or label holding a control character, such as a newline, a carriage return or a NUL, in the started file or any file it includes, since `status` prints each on one line the window reads. A prompt may hold line breaks and tabs, and no other control character.
 
 ## Dependencies
 
@@ -362,7 +374,7 @@ Steps inside an entry have no ids, so saga knows the active step by its place in
 
 ### Renaming
 
-- Renaming changes the words a user reads: a step's `goal`, an entry's `label` or the saga's `name`.
+- Renaming changes the words a user reads: a step's `label`, an entry's `label` or the saga's `name`.
 - The file's own name is the run's name in every command and in the saved tab order, while a tab shows the saga's `name`. Once a started saga's file is renamed, every command that reads it, `status`, `go`, `stop`, `accept` and `reject`, exits 2 with `cannot read <path>` until its name is put back.
 - Meanwhile `saga status --list` leaves the saga out, and `saga end` still ends the run, its missing file named in `kept.toml`.
 
@@ -375,7 +387,7 @@ Steps inside an entry have no ids, so saga knows the active step by its place in
 
 ### Noticing an edit
 
-- `saga start` records one SHA-256 of the saga as it runs, with every include spliced in: every step's goal, check, any `agent` and any `brief`, and every entry's id, label, kind, milestone and `needs`. Each field goes in after its length.
+- `saga start` records one SHA-256 of the saga as it runs, with every include spliced in: every step's prompt and check, and every entry's id, label, kind, milestone and `needs`. Each field goes in after its length.
 - A comment or spacing edit so changes nothing, while any edit to what runs changes the hash, in the saga file or a chapter it includes. That covers every key of a check, such as `run`, `path`, `sections` and `cwd`. A `next` text is left out, so a change to guidance alone is no edit.
 - Every command that reads the saga compares the hash. When it differs, saga works from the edited saga at once: `status` shows its steps and numbers without writing anything, and the next command that writes the run keeps the edit.
 - Keeping an edit records the new hash and leaves every entry the edit kept as it was: passed steps stay passed, the active step stays active, and round counts and findings stay.
@@ -389,13 +401,13 @@ The command that keeps an edit prints `took the edited saga` before anything els
 | `shortens <title>: <n> steps, was <m>` | has fewer steps left, as when a step leaves the chapter it includes, `step` when `<n>` is 1 |
 | `returns <title>: <p> of <n> steps passed` | was removed and is back under its id, `step` when `<n>` is 1 |
 
-- `<title>` is the entry's label, or its first step's goal, and `<m>` its steps, as saga recorded them in the state when the entry began or when it last took an edit that kept it, so an entry is named after its text is gone.
+- `<title>` is the entry's label, or its first step's title, and `<m>` its steps, as saga recorded them in the state when the entry began or when it last took an edit that kept it, so an entry is named after its text is gone.
 - The history records it as one event, `Took the edited saga: ` and those lines joined by `; `, or `Took the edited saga` when there are none.
 
 ### Editing while a gate runs
 
 - The edit is taken once that gate ends.
-- The gate's outcome is dropped only when its own step's goal, check, agent or brief changed, or the reviewer command differs from the one the attempt started under. It then counts nothing, and the run decides again, so an edit made mid-review never passes unreviewed.
+- The gate's outcome is dropped only when its own step's prompt or check changed, or the reviewer command differs from the one the attempt started under. It then counts nothing, and the run decides again, so an edit made mid-review never passes unreviewed.
 - An edit to a later step, to `round_cap`, or only to `next` texts cancels nothing. The outcome stands, and the next step it prints reads the new wording.
 - A reviewer command changed while its review runs cancels that review, printing `the reviewer command changed while the review ran`, and the run reviews again with the new command. Any other config change cancels nothing.
 
@@ -440,6 +452,6 @@ With no key, nothing in saga keeps an agent from answering a request itself. Ins
 
 saga never chooses a tool for the user. Every outside program the binary runs is one the user named, and it runs none it picked itself, as it would by calling `curl` rather than whatever the user prefers.
 
-- The agents come from the saga config, `hooks.review` and `hooks.build`, and each check comes from its saga file's `run`, all run through `sh -c` in the project folder.
-- Beyond `sh`, the CLI runs only itself, the `saga-window` installed beside it, and `git` to read the changes a reviewer is given ([The changes](gates.md#the-changes)), so a test names every program it spawns.
+- saga states the work, calls a hook and checks the result. Which agent runs, on which model, is inside `hooks.read` and `hooks.write`, which saga hands over without reading. Each check comes from its saga file's `run`. All run through `sh -c` in the project folder.
+- Beyond `sh`, the CLI runs only itself, the `saga-window` installed beside it, and `git` to read the changes a reviewer is given ([The changes file](gates.md#the-changes-file)), so a test names every program it spawns.
 - saga names no other tool, reads no other tool's state or requests, and assumes nothing else is installed.

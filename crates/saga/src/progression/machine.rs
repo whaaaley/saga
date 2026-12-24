@@ -126,7 +126,7 @@ fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Res
 pub(crate) fn asks_event(saga: &Saga, state: &State) -> Option<String> {
   let index = state.at(saga);
   let asks = state.stopped() == Some(&Stopped::SignOff);
-  asks.then(|| format!("Step {} waits for the user: sign-off: {}", index + 1, saga.chapter[index].goal))
+  asks.then(|| format!("Step {} waits for the user: sign-off: {}", index + 1, saga.chapter[index].title))
 }
 
 fn stuck(number: usize, why: &str) -> String {
@@ -179,10 +179,9 @@ fn reviewed(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Re
         active.findings = findings.clone();
         active.judged = active.running.as_ref().map(|attempt| attempt.judged.clone()).unwrap_or_default();
         active.rejected += 1;
-        active.round_reviewers = active.issued.clone();
         if !capped && !chapter.steps.is_empty() {
           progress::on_fix(saga, active, Some(0));
-          active.fixes = chapter.steps.iter().map(|fix| fix.goal.clone()).collect();
+          active.fixes = chapter.steps.iter().map(|fix| fix.title.clone()).collect();
         }
       }
       let why = format!("review rejected: {}", first);
@@ -211,11 +210,12 @@ pub(crate) fn paused(state: State, paused: bool) -> State {
   State { paused, ..state }
 }
 
-pub(crate) fn with_issued(state: State, reviewers: Vec<String>) -> State {
+pub(crate) fn review_begun(state: State) -> State {
   let mut state = state;
   for active in state.active.iter_mut() {
     active.stopped = None;
+    active.reviewed = true;
     active.findings.iter_mut().for_each(|finding| finding.answered = true);
   }
-  progress::with_issued(state, reviewers)
+  state
 }

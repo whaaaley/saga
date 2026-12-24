@@ -145,15 +145,11 @@ pub(crate) fn unquoted(vote: Vote, folder: &Path) -> (Vote, Vec<String>) {
   (Vote::Reject { findings: kept, skipped }, missing.iter().map(line_of).collect())
 }
 
-pub(crate) fn unsure(votes: &[Vote]) -> Vec<Raised> {
-  if votes.iter().any(|vote| matches!(vote, Vote::Escalate { .. })) {
-    return Vec::new();
+pub(crate) fn unsure(vote: &Vote) -> Vec<Raised> {
+  match vote {
+    Vote::Reject { findings, .. } => findings.iter().filter(|raised| raised.level == Level::Likely).cloned().collect(),
+    _ => Vec::new(),
   }
-  let found = votes.iter().flat_map(|vote| match vote {
-    Vote::Reject { findings, .. } => findings.as_slice(),
-    _ => &[],
-  });
-  found.filter(|raised| raised.level == Level::Likely).cloned().collect()
 }
 
 pub(crate) fn read_opinion(output: &str, id: &str, asked: usize) -> Option<Vec<Option<String>>> {
@@ -170,43 +166,21 @@ pub(crate) fn read_opinion(output: &str, id: &str, asked: usize) -> Option<Vec<O
   Some(told.into_iter().map(Option::flatten).collect())
 }
 
-pub(crate) fn settle(votes: Vec<Vote>, listed: &[String], wrong: &[Option<String>]) -> (Answer, Judged) {
-  if let ([Vote::Failed { why }], []) = (votes.as_slice(), listed) {
-    return (Answer::Reject(why.clone()), Judged::default());
-  }
-  let tagged = |k: usize, text: String| match listed.get(k) {
-    Some(reviewer) => format!("[{}] {}", reviewer, text),
-    None => text,
+pub(crate) fn settle(vote: Vote, wrong: &[Option<String>]) -> (Answer, Judged) {
+  let (findings, skipped) = match vote {
+    Vote::Approve => return (Answer::Approve, Judged::default()),
+    Vote::Escalate { reason } => return (Answer::Escalate(reason), Judged::default()),
+    Vote::Failed { why } => return (Answer::Reject(why), Judged::default()),
+    Vote::Reject { findings, skipped } => (findings, skipped),
   };
-  let escalated = votes.iter().enumerate().filter_map(|(k, vote)| match vote {
-    Vote::Escalate { reason } => Some(tagged(k, reason.clone())),
-    _ => None,
-  });
-  let escalated: Vec<String> = escalated.collect();
-  if !escalated.is_empty() {
-    return (Answer::Escalate(escalated.join("; ")), Judged::default());
-  }
   let mut wrong = wrong.iter();
   let mut standing = Vec::new();
-  let mut judged = Judged::default();
-  for (k, vote) in votes.into_iter().enumerate() {
-    match vote {
-      Vote::Approve | Vote::Escalate { .. } => {}
-      Vote::Failed { why } => standing.push(tagged(k, why)),
-      Vote::Reject { findings, skipped } => {
-        judged.skipped.extend(skipped.into_iter().map(|skipped| Skipped {
-          finding: tagged(k, skipped.finding),
-          ..skipped
-        }));
-        for raised in findings {
-          let wrongly = if raised.level == Level::Likely { wrong.next().cloned().flatten() } else { None };
-          let finding = tagged(k, line_of(&raised));
-          match wrongly {
-            Some(reason) => judged.skipped.push(Skipped { finding, reason: refuted(&reason) }),
-            None => standing.push(finding),
-          }
-        }
-      }
+  let mut judged = Judged { failed: None, skipped };
+  for raised in findings {
+    let wrongly = if raised.level == Level::Likely { wrong.next().cloned().flatten() } else { None };
+    match wrongly {
+      Some(reason) => judged.skipped.push(skip(&raised, refuted(&reason))),
+      None => standing.push(line_of(&raised)),
     }
   }
   if standing.is_empty() {
@@ -402,12 +376,11 @@ mod tests {
   }
 
   #[test]
-  fn only_likely_findings_ask_for_a_second_opinion_and_none_once_a_reviewer_escalated() {
+  fn only_likely_findings_ask_for_a_second_opinion() {
     let rejected = reject(vec![raised("one", Level::Certain), raised("two", Level::Likely)]);
-    let escalated = Vote::Escalate { reason: String::from("ask") };
 
-    assert_eq!(unsure(&[Vote::Approve, rejected.clone()]), [raised("two", Level::Likely)]);
-    assert_eq!(unsure(&[escalated, rejected]), []);
+    assert_eq!(unsure(&rejected), [raised("two", Level::Likely)]);
+    assert_eq!(unsure(&Vote::Escalate { reason: String::from("ask") }), []);
   }
 
   #[test]
@@ -436,37 +409,30 @@ mod tests {
     }
   }
 
-  fn pair() -> [String; 2] {
-    ["review (m)", "review (n)"].map(String::from)
-  }
-
   #[test]
   fn what_the_second_reviewer_found_wrong_is_skipped_and_the_rest_numbered_again() {
-    let first = reject(vec![raised("one", Level::Likely), raised("two", Level::Certain)]);
-    let second = reject(vec![raised("three", Level::Likely)]);
+    let vote = reject(vec![raised("one", Level::Likely), raised("two", Level::Certain), raised("three", Level::Likely)]);
 
-    let (answer, judged) = settle(vec![first, second], &pair(), &[Some(String::from("no")), None]);
+    let (answer, judged) = settle(vote, &[Some(String::from("no")), None]);
 
-    assert_eq!(kind(&answer), "reject 1. [review (m)] src/a.rs:3: two (rule: it works)\n2. [review (n)] src/a.rs:3: three (rule: it works)");
-    assert_eq!(reasons(&judged), [("[review (m)] src/a.rs:3: one (rule: it works)", "the second reviewer: no")]);
+    assert_eq!(kind(&answer), "reject 1. src/a.rs:3: two (rule: it works)\n2. src/a.rs:3: three (rule: it works)");
+    assert_eq!(reasons(&judged), [("src/a.rs:3: one (rule: it works)", "the second reviewer: no")]);
   }
 
   #[test]
   fn a_round_none_of_whose_findings_stand_approves() {
-    let (answer, judged) = settle(vec![reject(vec![raised("one", Level::Likely)])], &[], &[Some(String::from("no"))]);
+    let (answer, judged) = settle(reject(vec![raised("one", Level::Likely)]), &[Some(String::from("no"))]);
 
     assert_eq!(kind(&answer), "approve");
     assert_eq!(judged.counted().as_deref(), Some("1 finding"));
   }
 
   #[test]
-  fn an_escalation_outranks_every_finding_and_a_failure_always_stands() {
-    let failed = || Vote::Failed { why: String::from("review timed out") };
+  fn an_escalation_and_a_failure_keep_their_words() {
+    let (escalated, _) = settle(Vote::Escalate { reason: String::from("ask") }, &[]);
+    let (rejected, _) = settle(Vote::Failed { why: String::from("review timed out") }, &[]);
 
-    let (escalated, _) = settle(vec![failed(), Vote::Escalate { reason: String::from("ask") }], &pair(), &[]);
-    let (rejected, _) = settle(vec![failed()], &[], &[]);
-
-    assert_eq!(kind(&escalated), "escalate [review (n)] ask");
+    assert_eq!(kind(&escalated), "escalate ask");
     assert_eq!(kind(&rejected), "reject review timed out");
   }
 

@@ -61,7 +61,7 @@ verdict = "project"
 behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
 [files."AGENTS.md"]
 
-[[files."AGENTS.md".ba8ff983093b]]
+[[files."AGENTS.md".2a674ce11439]]
 why = "agents need an index of which docs file states each rule, which the introduction in saga's README is not"
 verdict = "project"
 behavior = "aligning would leave an agent to guess which of the docs files states a rule before changing it"

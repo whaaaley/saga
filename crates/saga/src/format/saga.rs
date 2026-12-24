@@ -27,18 +27,15 @@ pub(crate) struct ChapterEntry {
   pub(crate) label: Option<String>,
   pub(crate) kind: Option<String>,
   pub(crate) milestone: Option<toml::Value>,
-  pub(crate) goal: Option<String>,
+  pub(crate) prompt: Option<String>,
   pub(crate) check: Option<WrittenCheck>,
   pub(crate) saga: Option<String>,
   pub(crate) on_dirty: Option<String>,
-  pub(crate) brief: Option<String>,
-  pub(crate) agent: Option<String>,
   pub(crate) needs: Option<Vec<String>>,
   #[serde(flatten)]
   pub(crate) texts: Texts,
 }
 
-#[derive(PartialEq)]
 pub(crate) struct Saga {
   pub(crate) name: String,
   pub(crate) chapter: Vec<Chapter>,
@@ -46,22 +43,14 @@ pub(crate) struct Saga {
 }
 
 pub(crate) struct Chapter {
-  pub(crate) goal: String,
+  pub(crate) title: String,
+  pub(crate) prompt: String,
   pub(crate) check: Check,
   pub(crate) by_user: bool,
   pub(crate) steps: Vec<Chapter>,
   pub(crate) texts: Texts,
-  pub(crate) brief: Option<String>,
-  pub(crate) agent: Option<String>,
 }
 
-impl PartialEq for Chapter {
-  fn eq(&self, other: &Chapter) -> bool {
-    self.goal == other.goal && self.check == other.check && self.by_user == other.by_user && self.brief == other.brief && self.agent == other.agent && self.steps == other.steps
-  }
-}
-
-#[derive(PartialEq)]
 pub(crate) struct Entry {
   pub(crate) id: String,
   pub(crate) first: usize,

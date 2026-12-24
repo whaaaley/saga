@@ -77,8 +77,8 @@ fn round_title(round: &Round) -> String {
 
 fn round_row(round: &Round, spaced: bool, past: bool) -> AnyElement {
   let began = (round.started > 0).then_some(round.started);
-  let names = agent_output::heading_names(round).map(section_heading::Aside::Names);
-  let row = section_heading::section_heading(&round_title(round), names, None, began, rgb(heading_color(past)), rgb(MUTED));
+  let step = agent_output::heading_step(round).map(section_heading::Aside::Names);
+  let row = section_heading::section_heading(&round_title(round), step, None, began, rgb(heading_color(past)), rgb(MUTED));
   let above = if spaced { HEADING_GAP } else { EDGE };
   row.pt(px(above)).px(px(EDGE)).pb(px(ROUND_FOOT)).into_any_element()
 }
@@ -200,7 +200,7 @@ fn agent_text(text: Vec<String>, into: &mut Log, project: &Path) {
 }
 
 fn round_view(round: Round, into: &mut Log, project: &Path) {
-  if !agent_output::joined(&round) {
+  if !round.joined {
     into.round(&round);
   }
   let mut text: Vec<String> = Vec::new();
@@ -550,7 +550,7 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&st
     .flex()
     .child(div().text_color(rgb(TEXT)).child(agent_output::agent_title(run)))
     .child(div().pl_1().text_color(rgb(MUTED)).child(format!("on step {}", run.step)));
-  let head = div().flex_none().p(px(EDGE)).border_b_1().border_color(rgb(LINE)).child(named).child(div().text_color(rgb(MUTED)).child(run.goal.clone()));
+  let head = div().flex_none().p(px(EDGE)).border_b_1().border_color(rgb(LINE)).child(named).child(div().text_color(rgb(MUTED)).child(run.title.clone()));
   let footer = div()
     .flex_none()
     .flex()
@@ -585,7 +585,7 @@ mod tests {
 
   #[test]
   fn a_past_run_marks_its_round_head_past_and_mutes_it_while_a_live_head_keeps_the_text_color() {
-    let log = "reviewer step 4: Review\nended 1 3 rejected\nrun: started 1 reviewer review round 1\nrun: ended 3 rejected\n";
+    let log = "reviewer step 4: Review\nended 1 3 rejected\nrun: started 1 reviewer round 1\nrun: ended 3 rejected\n";
 
     let entries = past_entries(&[agent_output::parse(log).unwrap()], Path::new(""));
 
@@ -595,7 +595,7 @@ mod tests {
 
   #[test]
   fn a_past_run_marks_its_text_past_and_fades_no_entry() {
-    let log = "reviewer step 4: Review\nended 1 3 rejected\nrun: started 1 reviewer review round 1\nI read the diff.\nrun: ended 3 rejected\n";
+    let log = "reviewer step 4: Review\nended 1 3 rejected\nrun: started 1 reviewer round 1\nI read the diff.\nrun: ended 3 rejected\n";
 
     let entries = past_entries(&[agent_output::parse(log).unwrap()], Path::new(""));
 
@@ -613,17 +613,7 @@ mod tests {
     let entries = past_entries(&[past], Path::new(""));
 
     let Entry::Round(round, ..) = &entries[0] else { panic!("the run opens with its round's row") };
-    assert_eq!(agent_output::heading_names(round), Some(String::from("step 4")));
-  }
-
-  #[test]
-  fn an_earlier_step_s_list_review_round_names_its_step_then_its_reviewers() {
-    let log = "reviewer 2 step 4: Review\nended 1 3 approved\nrun: started 1 reviewer 1 codex\nrun: ended 2 approved\nrun: started 1 reviewer 2 agy\nrun: ended 3 approved\n";
-
-    let entries = past_entries(&[agent_output::parse(log).unwrap()], Path::new(""));
-
-    let Entry::Round(round, ..) = &entries[0] else { panic!("the run opens with its round's row") };
-    assert_eq!(agent_output::heading_names(round), Some(String::from("step 4 / codex, agy")));
+    assert_eq!(agent_output::heading_step(round), Some(String::from("step 4")));
   }
 
   #[test]
@@ -683,8 +673,7 @@ mod tests {
       items: Vec::new(),
       result: Vec::new(),
       verdict: None,
-      reviewer: None,
-      names: Vec::new(),
+      joined: false,
     }
   }
 
@@ -1134,7 +1123,7 @@ mod tests {
     let run = AgentRun {
       agent: String::from("builder"),
       step: 1,
-      goal: String::new(),
+      title: String::new(),
       running: true,
       started: 0,
       ended: None,

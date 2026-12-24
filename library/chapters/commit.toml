@@ -2,7 +2,8 @@ version = 1
 name = "Commit"
 
 [[step]]
-goal = "Commit the work, its docs, tests and code together, leaving nothing in the tree uncommitted"
+label = "Commit"
+prompt = "Commit the work with its docs and tests, leaving nothing uncommitted."
 # Why: with nothing left to commit, the work the reviews approved is in a commit, whenever that commit was made.
 # Its limits: unfinished files of other work in the same tree keep it shut, so give each piece of work a git worktree of its
 # own, and work stashed or undone leaves a clean tree too.

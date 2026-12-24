@@ -167,7 +167,7 @@ A step that keeps failing gets stuck, so an agent never loops on it.
 An `agent_review` step may hold `on_dirty = "<saga>"`, resolved as an include is. That saga's steps become the step's fixes, each with a check of its own.
 
 - Each fix must be a `command_succeed`, `file_exists`, `file_updated` or `agent_build` check, and the named saga may hold no `on_dirty` of its own. Each otherwise exits 2 at any command.
-- A rejected review below the round cap always stops for the agent. When its step has `on_dirty` it stops on the first fix, showing the findings beside that fix's goal and check.
+- A rejected review below the round cap always stops for the agent. When its step has `on_dirty` it stops on the first fix, showing the findings beside that fix's prompt and check.
 - `saga go` then runs that fix's gate, handing an `agent_build` fix to the builder with the findings.
 - When a fix passes, the run reaches the next one and runs its gate, stopping for the agent on the first that does not pass. After the last it goes on to the next review.
 - A review rejection that reaches the round cap leaves the step stuck and starts no fix.
@@ -204,15 +204,15 @@ The next command that takes saga's lock after that run has gone takes the review
 - While a reviewer still runs it leaves the review in flight, so a run meeting it waits on it as on any running gate.
 - Once the reviewer has exited it reads the verdict line from the output file and applies it as if the reviewer had answered the run that started it.
 - A rejection applied this way has been shown to nobody, so the next `saga go` shows its findings and stops, whichever command applied it. The `saga go` after that answers it. A round rejected with `review interrupted` has no findings to show, so it is reviewed again at once.
-- It accounts for each reviewer of a list on its own. One still running stays running. One gone with a verdict line records that ballot. One gone without one records `escalate` with `the reviewer gave no answer`, sending no follow-up.
+- A reviewer still running stays running. One gone with a verdict line has that answer recorded. One gone without one records `escalate` with `the reviewer gave no answer`, sending no follow-up.
 - The round applies one combined outcome, by the same rules as a live list, only once every reviewer is accounted for.
-- `review interrupted` is kept for a round whose every reviewer is gone with no ballot at all: that command rejects the round with it, counting one failure.
+- `review interrupted` is kept for a round whose reviewer is gone with no answer recorded: that command rejects the round with it, counting one failure.
 - It never stops a process group it found in saga's state. It reads only leases and files.
 
 Timeouts hold without the run too:
 
 - Each reviewer runs under a wrapper of saga's own that stops its process group at `REVIEW_TIMEOUT`. The wrapper first writes its own record, `<attempt>.<k>.timeout`, beside the reviewer's output file, which the reviewer never writes.
-- Takeover reads that record before the output. It counts as that reviewer's `reject` with the finding `review timed out`, the round still waiting on every ballot, so a timeout never outranks another reviewer's escalation.
+- Takeover reads that record before the output. It counts as a `reject` with the finding `review timed out`.
 - A reviewer's lease still held past `REVIEW_TIMEOUT` plus `OUTPUT_GRACE` means its wrapper failed to stop it. Takeover then records that reviewer's `reject` with `review timed out` without signaling it, so a held lease never waits forever.
 
 ### When a check's run dies
@@ -250,7 +250,6 @@ Timeouts hold without the run too:
 - Findings are kept by round. Those a rejected review gives belong to that review's round, so the first rejection's findings are round 1's while `saga status` already prints `round 2`.
 - When the next review ends the round, or the step passes, that set stays with the step in the state. It is cleared only when the saga starts over or an edit removes the step.
 - Kept rounds are a record and never change. Only the live findings of the round under way decide anything.
-- saga records each round's reviewers, their names and models in list order as the head lines name them, when the round's review is issued.
 
 `saga status --steps` prints a step's kept rounds under it and then, on the active step, its live findings. On the first rejection of step 9 it prints:
 
@@ -272,23 +271,22 @@ Each round is laid out in this order:
 
 | Line | What it says |
 | --- | --- |
-| `    round <k> / <name> (<model>), <name>` | the round and its reviewers |
+| `    round <k>` | the round |
 | `    round <k> / user` | the same, for a round the user rejected |
-| `    round <k>` | the same, for a round whose reviewers saga has no record of |
 | `      open     <k>. <finding>` or `      answered <k>. <finding>` | a finding, its label padded to eight characters |
 | `      skipped  <k>. <finding>: <reason>` | a skipped finding, numbered from 1 on its own |
 | `      failed   second opinion: <why>` | the second opinion, when it failed |
-| `      done     <goal>` | a fix that passed in answer to the round |
-| `      stopped  <goal>` | a fix the round left unfinished |
+| `      done     <title>` | a fix that passed in answer to the round |
+| `      stopped  <title>` | a fix the round left unfinished |
 
-- The heading prints even when a step has one round, and even with no finding once the round's reviewers approved it or an escalation stopped it, so the window draws its `no findings` row under it. Nothing prints for a step whose review never ended a round.
+- The heading prints even when a step has one round, and even with no finding once the reviewer approved it or an escalation stopped it, so the window draws its `no findings` row under it. Nothing prints for a step whose review never ended a round.
 - A round whose review approved or reached its cap lists no fix. The live round prints its fixes as `done`, `active` or `locked`.
 
 ### Findings in the window
 
 - The findings show indented under their step, the active one and every passed one alike, so a review with findings reads as issues being answered, and a passed step shows how it got through review.
 - Each finding has its own state icon, an open circle for an open one and a check for an answered one.
-- Each round has a muted label in the same checklist, always shown, reading as `saga status --steps` heads the round, `round <k> / <reviewers>`. That round's tokens sit beside the label, and the row's right column holds only its gate, as `.saga/design/stacked-meta.png` draws.
+- Each round has a muted label in the same checklist, always shown, reading as `saga status --steps` heads the round, `round <k>`, or `round <k> / user` for one the user rejected. That round's tokens sit beside the label, and the row's right column holds only its gate, as `.saga/design/stacked-meta.png` draws.
 - The findings come under the label, then the fixes that ran in answer to the round, placed as `.saga/design/round-rows.png` draws and colored as `.saga/design/round-rows.md` lists.
 - Answered findings are in the passed green. The fixes the agent ran are in blue, so its work on the findings reads apart from what passed: a done fix with its check, and the running fix with the active step's spinner. A fix not yet started is muted.
 - A round whose review gave no finding shows a row `no findings` under its label, with the passed check and in the passed green as an answered finding draws, as `.saga/design/no-findings-row.png` draws. The window works it out from the round having no finding, never asking the reviewer. The round's token count stays beside the label.
@@ -314,17 +312,17 @@ saga v0.3.0
 
 `saga init` asks for your reviewer command and saves it.
 
-- It asks when the merged config names none: it prints `agent review command (the reviewer a run hands each review step to, such as via claude --read-only):` and reads one line from standard input.
-- A non-empty answer is written as `hooks.review` in the `[saga]` table of the project's `.saga/config.toml`, created when missing, keeping every other key the file holds. It prints `wrote .saga/config.toml`.
-- An empty answer, or standard input at its end, as when an agent runs it with nothing piped in, writes nothing and prints `hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review`.
-- When the merged config's `hooks.review` holds a command with anything but whitespace, or a list a run accepts, it asks nothing and prints `kept the saga config`. One holding only whitespace counts as unset, is asked for, and is replaced by a non-empty answer.
+- It asks when the merged config names none: it prints `read hook (the command a run hands each review step to, such as via claude --read-only):` and reads one line from standard input.
+- A non-empty answer is written as `hooks.read` in the `[saga]` table of the project's `.saga/config.toml`, created when missing, keeping every other key the file holds. It prints `wrote .saga/config.toml`.
+- An empty answer, or standard input at its end, as when an agent runs it with nothing piped in, writes nothing and prints `hint: set saga.hooks.read in .saga/config.toml or the global config before a run reaches a review`.
+- When the merged config's `hooks.read` holds a command with anything but whitespace, it asks nothing and prints `kept the saga config`. One holding only whitespace counts as unset, is asked for, and is replaced by a non-empty answer.
 - It exits 2 with the usage when given any argument, with `cannot read <path>: <reason>` for a config file a run would refuse as unreadable, changing nothing in it, and naming the path for a `.saga/config.toml` it cannot create or write.
 
 It sets up nothing else:
 
 - `saga init` writes no chapters, sagas, scores or scripts, and `saga` embeds none. The ones to start from are in this repository's `library/`, as [The starter set](sagas.md#the-starter-set) states.
 - `scripts/check` goes into each project and is filled in there, since chapters run `scripts/check lint`, `test` and `cov` from the project folder.
-- The reviewers in `library/via.toml` go into `~/.config/via/via.toml`, where via finds them from every project.
+- The targets in `library/via.toml` go into `~/.config/via/via.toml`, where via finds them from every project.
 
 ### `saga start`
 
@@ -333,7 +331,7 @@ $ saga start greeting
 Greeting: running step 1 of 2
 state: /home/you/project/.saga/state/greeting.toml
 window: saga window /home/you/project
-goal: Write greet.sh, which prints hello
+prompt: Write greet.sh, which prints hello
 check: command `sh greet.sh` must pass and print hello
 ```
 
@@ -370,7 +368,7 @@ Greeting: stopped at step 1 of 2, for the agent
 stop: check failed: `sh greet.sh` printed other output
   expected output hello, got hi
   (full output in the agent log and the window's sidebar)
-goal: Write greet.sh, which prints hello
+prompt: Write greet.sh, which prints hello
 check: command `sh greet.sh` must pass and print hello
 next: fix what failed, then run saga go
 ```
@@ -395,7 +393,7 @@ Which sagas it drives:
 What it prints:
 
 - `passed step <n>` or `passed fix <k>` as each gate passes, then the block `saga status` prints for where the saga stopped.
-- Under that block's first line, `since your last answer:` and one line for each gate passed, at most 10 and then `and <k> more`: `passed <n>. <goal>`, `passed fix <k>` or `reviewed <n>. <goal> (approved, <k> rounds)`.
+- Under that block's first line, `since your last answer:` and one line for each gate passed, at most 10 and then `and <k> more`: `passed <n>. <title>`, `passed fix <k>` or `reviewed <n>. <title> (approved, <k> rounds)`.
 - A review approved on its first round reads `(approved)` alone. One in which saga skipped findings reads `(approved, <s> findings skipped, <k> rounds)`, `1 finding skipped` for one, the rounds left out on the first.
 - For a failed check, its last 40 lines under the `stop:` line, then `(full output in the agent log and the window's sidebar)`.
 - A check's own output reaches the terminal only when the gate rejects it, by a non-zero exit, an `output` mismatch or a timeout. A check that passes stays quiet. Every line is still written to the agent log.
@@ -446,7 +444,7 @@ One driver for each session:
 ```text
 $ saga status
 Greeting: running step 1 of 2
-goal: Write greet.sh, which prints hello
+prompt: Write greet.sh, which prints hello
 check: command `sh greet.sh` must pass and print hello
 next: run saga go
 ```
@@ -471,11 +469,11 @@ A block holds these lines, each only when it applies:
 | `running: check`, `running: build` or `running: review` | a gate runs, followed by ` (pauses after it)` once `saga stop` was given |
 | `stop: <what>` | why it stopped, as below |
 | `id: <id>` | the sign-off's id, on a stop for the user, then each line of its `detail` indented two spaces |
-| `goal:` and `check:` | those of the active step or fix |
+| `prompt:` and `check:` | those of the active step or fix |
 | `finding: <k>. <text>` | one for each open finding, then the `skipped: ` and `second opinion failed: ` lines [Skipped findings](#skipped-findings) states |
 
 - The first line adds `, fix <k> of <m>` after the total while on a fix, and then `, round <k>` past the first round.
-- `<what>` is `check failed: <reason>`, `build failed: <reason>`, `review rejected`, `rejected by the user`, `entry <id> needs <name>, which has not passed`, `stuck: <why>`, or `sign-off: <goal>` on a stop for the user.
+- `<what>` is `check failed: <reason>`, `build failed: <reason>`, `review rejected`, `rejected by the user`, `entry <id> needs <name>, which has not passed`, `stuck: <why>`, or `sign-off: <title>` on a stop for the user.
 - The [hint block](#the-hint-block) ends it.
 
 The other forms of `saga status` print something else in place of these blocks. Each flag stands alone but for `--saga` and what its own section names. Any other pairing exits 2 with the usage. [window.md](window.md#commands-that-exist-for-the-window) states `--inputs`, `--agent-output` and `--events-after`.
@@ -492,8 +490,8 @@ The other forms of `saga status` print something else in place of these blocks. 
 
 | Line | What it says |
 | --- | --- |
-| `  passed  <n>. <goal>` | a step, its label `passed`, `active` or `locked` padded to seven characters; a saga that has not begun has every step locked |
-| `    done     <goal>` | a fix, under the active step while on one, its label `done`, `active` or `locked` padded to eight characters |
+| `  passed  <n>. <title>` | a step, its label `passed`, `active` or `locked` padded to seven characters; a saga that has not begun has every step locked |
+| `    done     <title>` | a fix, under the active step while on one, its label `done`, `active` or `locked` padded to eight characters |
 | `    stop     <what>` | under a stopped step, as the short block words it |
 | `    asks     <kind> <id>` | under a step that waits for the user |
 | `chapter <k>: <label>` | heads each labeled chapter, `<k>` its chapter number |
@@ -502,7 +500,7 @@ The other forms of `saga status` print something else in place of these blocks. 
 | `milestone <k>: <label>` | comes before each milestone's chapters, `<k>` its number among the saga's milestones |
 
 - An agent step's line ends ` (round <k>)` while it is active past its first round, and ` (<k> rounds)` once passed after more than one. A rejected `user_review` step's does too.
-- A step whose goal itself ends like one of these always ends with one, ` (round 1)` or ` (1 rounds)` included, so a reader taking off one suffix keeps the whole goal.
+- A step whose title itself ends like one of these always ends with one, ` (round 1)` or ` (1 rounds)` included, so a reader taking off one suffix keeps the whole title.
 - A `needs` line names each needed entry in the order written: by the number of the chapter it sits in, or by `id:` and its written id when it sits before any labeled chapter, as `needs 3, id:setup`. An entry with no written `needs`, or `needs = []`, prints no such line.
 - [Kept rounds](#kept-rounds) states the lines for a step's findings.
 
@@ -545,7 +543,7 @@ When the user's Accept passes a step, saga keeps copies of its pictures:
 issues = "sh scripts/issues"
 ```
 
-- The command, `saga.hooks.issues`, runs through `sh -c` in the project folder as `hooks.review` does. It can be `tk query` piped through a `jq` filter, or `gh issue list --json` through one.
+- The command, `saga.hooks.issues`, runs through `sh -c` in the project folder as `hooks.read` does. It can be `tk query` piped through a `jq` filter, or `gh issue list --json` through one.
 - `saga issues` runs it, prints each issue it printed, one JSON object per line, and exits 0. It takes no argument, any argument exiting 2 with the usage.
 - With no `saga.hooks.issues` set, or no saga started, it prints the one line `issues off`, runs nothing and exits 0.
 - The window runs it as it reads the project.
@@ -737,7 +735,7 @@ What it shows:
 
 - Its header reads `PREVIEW / <n> STEPS / <k> WEAK CHECKS / NOTHING STARTED`, `STEP` and `CHECK` when the count is 1. The saga's TOML name is its title, and `PREVIEW` stands where a started saga shows its state, over an empty progress bar.
 - Its steps draw as a waiting saga's do, every one locked and numbered as a start would number them, with its gate, under its chapter and milestone headings.
-- Each step a `warning:` line names draws that warning's reason under its goal in amber after the warning icon. A `step <n> fix <k>` warning draws under step `<n>`.
+- Each step a `warning:` line names draws that warning's reason under its title in amber after the warning icon. A `step <n> fix <k>` warning draws under step `<n>`.
 - A saga `saga status --preview` refuses draws the tab with the refusal alone, as a started saga saga refuses to read draws. The tab stays open, so fixing the file brings the steps back.
 - Its status bar reads `preview: nothing is started; edit <path> and this tab rereads`, `<path>` the saga file relative to the project.
 - It draws no Begin, Accept or Reject, no agent output sidebar or its toggle, and no band, and raises no toast, so nothing on it presses anything.
