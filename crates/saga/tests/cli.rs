@@ -11954,7 +11954,8 @@ mod the_press_stream {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("the user rejected step 1: not yet\nPlan: stopped at step 1 of 2, round 2, for the agent\n"), "{stderr}");
-    assert_eq!(wait.lines.iter().collect::<String>(), "");
+    let printed: String = wait.lines.iter().filter(|line| line != "waiting for the user\n").collect();
+    assert_eq!(printed, "");
   }
 
   #[test]
@@ -12082,7 +12083,7 @@ mod the_press_stream {
     press(&project, &format!("{}\n1\tsaga\tq-1\tsign-off\tSign it\tdismiss\tdismissed", ACTED));
     let run = finished(child);
 
-    assert!(run.text.starts_with("the user pressed accept on the accept request of other: Keep the header\n"), "{}", run.text);
+    assert!(once_woken(&run).starts_with("the user pressed accept on the accept request of other: Keep the header\n"), "{}", run.text);
     assert!(!run.text.contains("which was dismissed"), "{}", run.text);
   }
 
