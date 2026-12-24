@@ -44,7 +44,7 @@ In `[saga]`:
 | Key | Holds |
 | --- | --- |
 | `hooks.read`, `hooks.write`, `hooks.issues` | the commands saga runs for you, as [Hooks](#hooks) states |
-| `round_cap` | how many failures a step may have before it stops for you, as [The round cap](commands.md#the-round-cap) states |
+| `round_cap` | how many failures a step may have before it is stuck, as [The round cap](commands.md#the-round-cap) states |
 | `kinds` | the project's chapter kinds and their colors, as [Chapter kinds](#chapter-kinds) states |
 | `features` | optional features turned on or off, as [Features](#features) states |
 | `approve_for_me` | whether the reviewer answers a `user_review` step first, as [Approve for me](gates.md#approve-for-me) states; global file only, top-level or in a `[project."<path>"]` table; `false` unless set |
@@ -194,7 +194,7 @@ features = { builder = false }
 ```
 
 - There is one, `builder`, the agent builder gate, on by default. On, a run hands an `agent_build` step to the `hooks.write` command. Off, the working agent writes the step itself and a run starts only its check, as on a `command_succeed` step.
-- A saga written with `agent_build` steps therefore runs either way without an edit. With `builder` off such a step reads in `saga status` as a command step does, its `hint:` and `next:` lines included, and a run needs no `hooks.write` command set.
+- A saga written with `agent_build` steps therefore runs either way without an edit. With `builder` off such a step reads in `saga status` and the window as a command step does, its gate and its `hint:` and `next:` lines included, and a run needs no `hooks.write` command set.
 - Each feature's code sits in its own module behind one switch point, so a feature turned off runs none of its code.
 - A feature name saga does not know exits 2 at any command reading the saga config with `unknown feature <name> in <path>; known: builder`, and a value other than `true` or `false` with `feature <name> in <path> takes true or false`.
 

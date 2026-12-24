@@ -62,7 +62,7 @@ fn view_all(names: &[String], view: View) -> Outcome {
     match view {
       View::Blocks => print::print_block(shown.block(&seen)?),
       View::Steps => print_steps(&shown, &seen)?,
-      View::Marks => print_marks(&saga, name),
+      View::Marks => print_marks(&saga, name)?,
       View::Tokens => print_tokens(&saga, name),
     }
     words.push(word(&seen.decision));
@@ -121,7 +121,7 @@ pub(crate) fn preview(view: Option<&str>, saga: &str) -> Outcome {
   }
   let read = include::read_saga(&path)?;
   if view == Some("--marks") {
-    print_marks(&read, &include::stem(&path));
+    print_marks(&read, &include::stem(&path))?;
     return Ok(0);
   }
   println!("{}", read.name);
@@ -132,10 +132,12 @@ pub(crate) fn preview(view: Option<&str>, saga: &str) -> Outcome {
   Ok(0)
 }
 
-pub(crate) fn print_marks(saga: &Saga, name: &str) {
+pub(crate) fn print_marks(saga: &Saga, name: &str) -> anyhow::Result<()> {
+  let builder = crate::features::enabled(crate::features::BUILDER)?;
   for (index, chapter) in saga.chapter.iter().enumerate() {
-    println!("{} {} {}", name, index + 1, router::gate_name(chapter));
+    println!("{} {} {}", name, index + 1, router::gate_name(chapter, builder));
   }
+  Ok(())
 }
 
 pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {

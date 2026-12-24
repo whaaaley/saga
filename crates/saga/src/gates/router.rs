@@ -1,15 +1,15 @@
 use crate::format::include::folder_of;
 use crate::format::saga::{Chapter, Check};
 
-pub(crate) fn gate_name(chapter: &Chapter) -> &'static str {
+pub(crate) fn gate_name(chapter: &Chapter, builder: bool) -> &'static str {
   match &chapter.check {
     Check::Verdict {} if chapter.by_user => "user_review",
     Check::Verdict {} => "agent_review",
-    Check::Command { .. } => "command_succeed",
     Check::Exists { .. } => "file_exists",
     Check::Updated { .. } => "file_updated",
     Check::Sections { .. } => "file_sections",
-    Check::Build { .. } => "agent_build",
+    Check::Build { .. } if builder => "agent_build",
+    Check::Command { .. } | Check::Build { .. } => "command_succeed",
   }
 }
 

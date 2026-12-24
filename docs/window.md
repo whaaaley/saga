@@ -336,7 +336,7 @@ Each step's row shows its number, icon and title:
 
 | Mark | Gate | Steps |
 | --- | --- | --- |
-| a small terminal | `command gate` | `command_succeed`, `file_exists`, `file_updated` and `file_sections` |
+| a small terminal | `command gate` | `command_succeed`, `file_exists`, `file_updated` and `file_sections`, and `agent_build` with the `builder` feature off |
 | a robot | `agent review gate` | `agent_review` |
 | a robot | `agent builder gate` | `agent_build` |
 | a person | `user gate` | `user_review` |

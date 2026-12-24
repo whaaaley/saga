@@ -547,6 +547,7 @@ The numbers come from the system as the command ends, so measuring slows nothing
 
 - `saga status [--saga <name>] --marks` prints one line per step of every saga it covers: the saga's name, the step's number and its gate's name, a space between each. It exits as `saga status` does.
 - The gate is `command_succeed`, `file_exists`, `file_updated`, `file_sections`, `agent_review`, `agent_build` or `user_review`.
+- With the `builder` feature off, an `agent_build` step prints as the `command_succeed` it then runs as.
 
 #### `--screens`
 

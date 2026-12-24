@@ -10985,6 +10985,17 @@ mod features {
   }
 
   #[test]
+  fn with_the_builder_off_marks_name_the_step_a_command_gate() {
+    let project = with_saga(serde_json::json!({ "hooks": { "read": "sh scripts/review" }, "features": { "builder": false } }));
+
+    let started = project.saga(&["status", "--marks"]);
+    let unstarted = project.saga(&["status", "--preview", "--marks", "built"]);
+
+    assert_eq!(started.text, "built 1 command_succeed\n");
+    assert_eq!(unstarted.text, started.text);
+  }
+
+  #[test]
   fn with_the_builder_off_status_words_the_step_as_a_command_step() {
     let project = with_saga(serde_json::json!({ "hooks": { "read": "sh scripts/review" }, "features": { "builder": false } }));
 
