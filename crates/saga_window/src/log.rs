@@ -46,6 +46,15 @@ fn first_sentence(text: &str) -> &str {
   text[..end].trim_end_matches('.')
 }
 
+const FOR_THE_USER: &str = " (approved for the user)";
+
+fn passed(title: &str) -> String {
+  match title.strip_suffix(FOR_THE_USER) {
+    Some(title) => format!("{}{}", first_sentence(title), FOR_THE_USER),
+    None => String::from(first_sentence(title)),
+  }
+}
+
 fn first_finding(findings: &str) -> &str {
   let first = findings.strip_prefix("1. ").map_or(findings, |rest| rest.split(" 2. ").next().unwrap_or(rest));
   first_sentence(first)
@@ -62,7 +71,7 @@ pub(crate) fn said(event: &str) -> Option<Said> {
   }
   if let Some(rest) = event.strip_prefix("Step ") {
     if let Some((step, title)) = numbered(rest, " passed: ") {
-      return line(Kind::Step, Some(Row::Step(step)), String::from(first_sentence(&title)));
+      return line(Kind::Step, Some(Row::Step(step)), passed(&title));
     }
     if let Some((step, asked)) = numbered(rest, " waits for the user: ") {
       let title = asked.strip_prefix("sign-off: ").unwrap_or(&asked);
@@ -298,6 +307,13 @@ mod tests {
     ] {
       assert_eq!(said(event), None, "{event}");
     }
+  }
+
+  #[test]
+  fn a_step_the_reviewer_approved_for_the_user_says_so_after_its_first_sentence() {
+    let texts = ["Show it", "Show it. Then stop"].map(|title| said(&format!("Step 2 passed: {title} (approved for the user)")).map(|said| said.text));
+
+    assert_eq!(texts, [(); 2].map(|()| Some(String::from("Show it (approved for the user)"))));
   }
 
   #[test]

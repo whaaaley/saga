@@ -18,10 +18,10 @@ fn finding(reason: &str) -> Finding {
   Finding { text: String::from(reason), answered: false }
 }
 
-pub(crate) fn asking_again(saga: &Saga, state: State) -> State {
+pub(crate) fn asking_again(state: State) -> State {
   let mut state = State { refused: None, ..state };
   for active in state.active.iter_mut() {
-    active.stopped = progress::asks_sign_off(saga, &active.entry, active.inner).then_some(Stopped::SignOff);
+    active.stopped = None;
     if active.fixing.is_none() {
       active.findings.iter_mut().for_each(|finding| finding.answered = true);
     }
@@ -58,6 +58,7 @@ fn new_round(state: State, reason: &str) -> State {
     active.rejected += 1;
     active.findings = vec![finding(reason)];
     active.by_user = true;
+    active.left = Some(String::new());
   }
   state
 }

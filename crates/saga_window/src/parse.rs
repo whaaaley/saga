@@ -86,6 +86,7 @@ pub(crate) struct Current {
   pub(crate) running: Option<String>,
   pub(crate) stop: Option<String>,
   pub(crate) question: Option<String>,
+  pub(crate) detail: Vec<String>,
   pub(crate) prompt: String,
   pub(crate) check: String,
   pub(crate) open: Vec<String>,
@@ -445,11 +446,17 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
   };
   let mut id = None;
   let mut in_prompt = false;
+  let mut in_id = false;
   for line in lines {
     if let Some(more) = line.strip_prefix("  ").filter(|_| in_prompt) {
       current.prompt.push_str(&format!("\n{}", more));
       continue;
     }
+    if let Some(more) = line.strip_prefix("  ").filter(|_| in_id) {
+      current.detail.push(String::from(more));
+      continue;
+    }
+    in_id = line.starts_with("id: ");
     in_prompt = line.starts_with("prompt: ");
     let Some((field, value)) = line.split_once(": ") else { continue };
     let value = String::from(value);
@@ -1294,7 +1301,8 @@ mod tests {
   fn the_band_names_a_running_review_and_build() {
     let first = |running: &str, mark| sign_off::band(parse_current(&ON_2.replace("prompt: ", &format!("running: {}\nprompt: ", running))).as_ref(), 3, Some(mark))[0].1.clone();
 
-    assert_eq!([first("review", Mark::Review), first("build", Mark::Build)], ["reviewing", "building, the builder writes the change"]);
+    let said = [first("review", Mark::Review), first("review", Mark::User), first("build", Mark::Build)];
+    assert_eq!(said, ["reviewing", "reviewing for you", "building, the builder writes the change"]);
   }
 
   #[test]

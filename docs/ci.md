@@ -101,6 +101,8 @@ Keep the `set -e` line. Without it, Azure DevOps runs every command and looks on
 A `user_review` step asks a person to press Accept, and a CI machine has nobody to press it.
 `saga go` stops there, and `saga status` exits 3, so the job fails rather than passing work that nobody approved.
 
+With `approve_for_me` in the machine's global config, your reviewer answers first, and only a step it leaves to a person stops the job.
+
 The simplest answer is to leave `user_review` steps out of a saga you run in CI.
 
 To keep one, split the work into two jobs and let your CI ask the person.

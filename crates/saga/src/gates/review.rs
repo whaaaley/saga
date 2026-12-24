@@ -10,7 +10,7 @@ use crate::progression::machine;
 use crate::progression::types::{Attempt, Gate, Judged, Raised, Receipt, Skipped, State, Vote};
 use crate::requests::request;
 use crate::state::agents::Log;
-use crate::state::{runners, store};
+use crate::state::{history, runners, store};
 use anyhow::Context;
 use std::collections::HashSet;
 use std::fs;
@@ -30,7 +30,11 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   let at = state.at(saga);
   let settled = settled()?;
   let (config_path, config_read) = crate::config::load();
-  let reviewer = reviewer_of(&config_path, &config_read)?;
+  let by_user = saga.chapter[at].by_user;
+  let reviewer = match reviewer_of(&config_path, &config_read) {
+    Err(problem) if by_user => return leave_to_user(name, saga, state, &problem),
+    reviewer => reviewer?,
+  };
   let id = keys::fresh_id()?;
   let session = review_folder(name)?;
   let round = state.rejected() + 1;
@@ -77,6 +81,17 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     told: receipt.outcome,
     passed: receipt.passed,
     skipped: receipt.skipped,
+  })
+}
+
+fn leave_to_user(name: &str, saga: &Saga, state: State, problem: &anyhow::Error) -> anyhow::Result<Reviewed> {
+  let (state, events) = machine::left_to_user(saga, state, &problem.to_string());
+  history::record(&events);
+  store::write_state(name, &state)?;
+  Ok(Reviewed {
+    told: String::new(),
+    passed: None,
+    skipped: None,
   })
 }
 
@@ -281,12 +296,13 @@ fn settle_vote(guard: &fs::File, job: &Reviewing, opinion: Opinion) -> anyhow::R
   gates::attempt::present(guard, &job.id, answer)
 }
 
-const SAGA_KEYS: [&str; 6] = [crate::config::READ, crate::config::WRITE, "round_cap", "features", crate::config::ISSUES, "kinds"];
+const SAGA_KEYS: [&str; 7] = [features::APPROVE_FOR_ME, crate::config::READ, crate::config::WRITE, "round_cap", "features", crate::config::ISSUES, "kinds"];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
   let text = match read {
     Ok(text) => text,
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+    Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => return Err(anyhow::Error::msg(error.to_string())),
     Err(error) => return Err(anyhow::anyhow!("cannot read {}: {}", path.display(), error)),
   };
   let unreadable = |reason: &str| format!("cannot read {}: {}", path.display(), reason);
@@ -308,6 +324,7 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
       return Err(anyhow::Error::msg(unreadable(&refused)));
     }
   }
+  features::refuse_bad_approval(path, tools)?;
   features::refuse_unknown(path, tools)?;
   features::refuse_bad_kinds(path, tools)?;
   Ok(Some(tools.clone()))
@@ -445,11 +462,12 @@ fn project_folder() -> String {
 
 pub(crate) fn brief(saga: &Saga, number: usize, id: &str, settled: &[String], changes: &[String]) -> String {
   let step = &saga.chapter[number - 1];
+  let prompt = if step.by_user { format!("{}\n{}", step.prompt, message::FOR_THE_USER) } else { step.prompt.clone() };
   message::text(&Message::ReviewBrief(ReviewBrief {
     step: number,
     saga: saga.name.clone(),
     project: project_folder(),
-    prompt: step.prompt.clone(),
+    prompt,
     changes: changes.to_vec(),
     settled: settled.to_vec(),
     id: String::from(id),

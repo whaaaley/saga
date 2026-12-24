@@ -47,6 +47,7 @@ In `[saga]`:
 | `round_cap` | how many failures a step may have before it stops for you, as [The round cap](commands.md#the-round-cap) states |
 | `kinds` | the project's chapter kinds and their colors, as [Chapter kinds](#chapter-kinds) states |
 | `features` | optional features turned on or off, as [Features](#features) states |
+| `approve_for_me` | whether the reviewer answers a `user_review` step first, as [Approve for me](gates.md#approve-for-me) states; global file only, top-level or in a `[project."<path>"]` table; `false` unless set |
 
 In `[saga-window]`:
 
@@ -58,7 +59,7 @@ In `[saga-window]`:
 | `subpixel_text` | whether text is drawn with subpixel smoothing; global file only | `true` |
 | `shortcuts_on_start` | whether the window opens with its shortcuts shown; global file only | `false` |
 
-The window accepts nothing for you: only a `user_review` step asks, and only you answer it.
+The window accepts nothing for you: only a `user_review` step asks. You answer it, or your reviewer does once you set `approve_for_me`.
 
 ## Where saga finds its config
 
@@ -106,6 +107,8 @@ Each setting takes its whole value from the most specific place that sets it. Fr
 - So a project setting only `round_cap` still runs the reviewer the global file names.
 - `hooks` merges hook by hook. A project setting only `hooks.write` still runs the global `hooks.read` and `hooks.issues`.
 - A `features` or `kinds` table is never merged inside: the most specific one counts whole.
+
+`approve_for_me` in a project's `.saga/config.toml` exits 2 at any command reading the config with `approve_for_me in <path> belongs in the global config`, so the file an agent works beside never turns it on. A value other than `true` or `false` exits 2 with `approve_for_me in <path> takes true or false`.
 
 ### Where a command's script is looked for
 
@@ -200,7 +203,7 @@ The window has two switches for each project, in `[saga-window]`, as `sidebar = 
 - `sidebar` off, `saga status --saga <name> --agent-output` prints the one line `sidebar off` and exits 0 without reading the agent log. The window shows that project's sagas with no sidebar and no toggle, and Ctrl+R does nothing.
 - `sound` off, the window plays none of its four sounds for that project, its toasts, bells and tab colors staying. When one read finds events in several projects, the window plays one sound, the first in the order [Sounds](window.md#sounds) gives, among the projects whose sound is on.
 
-`saga status --features` prints one line for each, in name order, `builder`, `sidebar` and `sound`, each `<name> on` or `<name> off`, and exits 0:
+`saga status --features` prints one line for each and for `approve_for_me`, in name order, `approve_for_me`, `builder`, `sidebar` and `sound`, each `<name> on` or `<name> off`, and exits 0:
 
 - The window reads each project's flags from it rather than from the saga config, each time it reads that project, and keeps the flags last read when it exits 2.
 - saga reads and validates every window setting, so the window reads no config itself but `sound_command`, `subpixel_text` and `shortcuts_on_start`.

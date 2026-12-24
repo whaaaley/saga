@@ -164,7 +164,7 @@ Each step's `check` names one of seven gates in `gate`. [Gates](gates.md) says h
 | `file_sections` | the file at `path` holds each heading `sections` lists | `path` and `sections`, and optionally `cwd` |
 | `agent_review` | your reviewer approves | none |
 | `agent_build` | `run` exits 0 after your builder has worked the step | `run`, and optionally `output` and `cwd` |
-| `user_review` | you press Accept | none |
+| `user_review` | you press Accept, or your reviewer approves for you, as [Approve for me](gates.md#approve-for-me) states | optionally `user_only` |
 
 A key on any other gate makes the saga invalid, as any unknown field does.
 Paths and commands resolve from the directory saga runs in, never from the saga file's folder.

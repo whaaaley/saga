@@ -1,3 +1,4 @@
+use crate::features;
 use crate::format::saga::{Chapter, ChapterEntry, Check, Entry, INCLUDE_DEPTH, Saga, SagaFile, Texts, WrittenCheck};
 use crate::format::version::SAGA_VERSION;
 use anyhow::Context;
@@ -219,14 +220,17 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
     if !open.is_empty() && entry.needs.is_some() {
       return Err(anyhow::anyhow!("needs in {} is allowed only in the started saga file", path));
     }
-    let by_user = matches!(entry.check, Some(WrittenCheck::UserReview {}));
+    let (by_user, user_only) = match entry.check {
+      Some(WrittenCheck::UserReview { user_only }) => (true, user_only.unwrap_or(false)),
+      _ => (false, false),
+    };
     let check = entry.check.map(|written| match written {
       WrittenCheck::CommandSucceed { run, output, cwd } => Check::Command { run, output, cwd },
       WrittenCheck::FileExists { path, cwd } => Check::Exists { path, cwd },
       WrittenCheck::FileUpdated { path, cwd } => Check::Updated { path, cwd },
       WrittenCheck::FileSections { path, sections, cwd } => Check::Sections { path, sections, cwd },
       WrittenCheck::AgentBuild { run, output, cwd } => Check::Build { run, output, cwd },
-      WrittenCheck::AgentReview {} | WrittenCheck::UserReview {} => Check::Verdict {},
+      WrittenCheck::AgentReview {} | WrittenCheck::UserReview { .. } => Check::Verdict {},
     });
     if let Some(Check::Sections { sections, .. }) = &check {
       check_sections(sections, path)?;
@@ -271,6 +275,8 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
           prompt: String::from(prompt.trim()),
           check,
           by_user,
+          user_only,
+          stand_in: by_user && !user_only && features::approves_for_user(),
           steps,
           texts,
         };

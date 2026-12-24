@@ -11018,7 +11018,7 @@ mod features {
 
     let run = project.saga(&["status", "--features"]);
 
-    assert_eq!((run.code, run.text.as_str()), (0, "builder on\nsidebar on\nsound off\n"), "{}", run.text);
+    assert_eq!((run.code, run.text.as_str()), (0, "approve_for_me off\nbuilder on\nsidebar on\nsound off\n"), "{}", run.text);
   }
 
   #[test]
@@ -12514,6 +12514,24 @@ new  cached  output  calls  per call  time  runs  first  what
   }
 
   #[test]
+  fn a_step_approved_for_the_user_costs_as_the_same_step_the_user_accepted() {
+    let project = started();
+    let events = "
+      110 Run ended on step 1: reviewer approved 2000 3 10 0 0 1
+      110 Step 1 passed: Show it (approved for the user)
+      120 Run ended on step 2: reviewer approved 2000 3 10 0 0 1
+      120 Step 2 passed: Show it. Then stop (approved for the user)
+      130 Run ended on step 3: reviewer escalated 2000 3 10 0 0 1
+      140 Step 3 passed: Show it
+    ";
+    project.write(".saga/history/plan.log", &log(&run_of(&project), events));
+
+    assert_eq!(listed(&project), ["reviewer: Show it"]);
+    let told = project.saga(&["status", "--saga", "plan", "--costs"]);
+    assert!(told.text.contains("  step 1: Show it: "), "{}", told.text);
+  }
+
+  #[test]
   fn a_run_line_without_tokens_is_left_out() {
     let project = started();
     let events = "110 Run ended on step 1: check check passed 2000 3\n110 Step 1 passed: Lint it\n120 Run ended on step 2: check check passed 2000 3 0 0 0 0\n120 Step 2 passed: Test it";
@@ -13005,7 +13023,7 @@ mod config_search {
     let run = project.saga(&["status", "--features"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(run.text.lines().count(), 3, "{}", run.text);
+    assert_eq!(run.text.lines().count(), 4, "{}", run.text);
     assert!(!run.text.contains("subpixel_text"), "{}", run.text);
   }
 
@@ -13052,7 +13070,7 @@ mod config_search {
     let run = project.saga(&["status", "--features"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert_eq!(run.text.lines().count(), 3, "{}", run.text);
+    assert_eq!(run.text.lines().count(), 4, "{}", run.text);
     assert!(!run.text.contains("shortcuts_on_start"), "{}", run.text);
   }
 

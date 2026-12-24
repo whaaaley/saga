@@ -46,13 +46,18 @@ pub(crate) struct Facts<'a> {
 }
 
 pub(crate) fn facts<'a>(saga: &Saga, state: &'a State) -> Facts<'a> {
+  let stopped = match state.stopped() {
+    Some(Stopped::SignOff) if progress::stands_in(saga, state) => None,
+    None if progress::asks_user(saga, state) => Some(&Stopped::SignOff),
+    stopped => stopped,
+  };
   let reviews = state.fixing().is_none() && saga.chapter.get(state.at(saga)).is_some_and(|chapter| matches!(chapter.check, Check::Verdict {}));
   Facts {
     running: state.running().is_some(),
     paused: state.paused,
     complete: state.complete(),
     unmet: progress::unmet(saga, state),
-    stopped: state.stopped(),
+    stopped,
     reviews,
   }
 }

@@ -15,6 +15,24 @@ pub(crate) fn enabled(name: &str) -> anyhow::Result<bool> {
   Ok(tools.get("features").and_then(|features| features.get(name)).and_then(serde_json::Value::as_bool).unwrap_or(true))
 }
 
+pub(crate) const APPROVE_FOR_ME: &str = "approve_for_me";
+
+fn approves(tools: Option<&serde_json::Map<String, serde_json::Value>>) -> bool {
+  tools.and_then(|tools| tools.get(APPROVE_FOR_ME)).and_then(serde_json::Value::as_bool).unwrap_or(false)
+}
+
+pub(crate) fn approves_for_user() -> bool {
+  let (path, read) = crate::config::load();
+  review::tools_config_of(&path, &read).is_ok_and(|tools| approves(tools.as_ref()))
+}
+
+pub(crate) fn refuse_bad_approval(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
+  if tools.get(APPROVE_FOR_ME).is_some_and(|value| !value.is_boolean()) {
+    return Err(anyhow::anyhow!("{} in {} takes true or false", APPROVE_FOR_ME, path.display()));
+  }
+  Ok(())
+}
+
 pub(crate) fn window_enabled(name: &str) -> anyhow::Result<bool> {
   let (path, read) = crate::config::load();
   review::tools_config_of(&path, &read)?;
@@ -85,6 +103,9 @@ pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serd
 }
 
 pub(crate) fn list() -> crate::Outcome {
+  let (path, read) = crate::config::load();
+  let approves = approves(review::tools_config_of(&path, &read)?.as_ref());
+  println!("{} {}", APPROVE_FOR_ME, if approves { "on" } else { "off" });
   for name in KNOWN {
     println!("{} {}", name, if enabled(name)? { "on" } else { "off" });
   }

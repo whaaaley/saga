@@ -47,6 +47,8 @@ pub(crate) struct Chapter {
   pub(crate) prompt: String,
   pub(crate) check: Check,
   pub(crate) by_user: bool,
+  pub(crate) user_only: bool,
+  pub(crate) stand_in: bool,
   pub(crate) steps: Vec<Chapter>,
   pub(crate) texts: Texts,
 }
@@ -71,7 +73,7 @@ pub(crate) enum WrittenCheck {
   FileSections { path: String, sections: Vec<String>, cwd: Option<String> },
   AgentReview {},
   AgentBuild { run: String, output: Option<String>, cwd: Option<String> },
-  UserReview {},
+  UserReview { user_only: Option<bool> },
 }
 
 #[derive(PartialEq, Clone)]

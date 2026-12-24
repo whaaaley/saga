@@ -14,6 +14,7 @@ pub(crate) struct Question {
   pub(crate) name: String,
   pub(crate) about: String,
   pub(crate) title: String,
+  pub(crate) detail: String,
   filed: String,
 }
 
@@ -44,6 +45,7 @@ pub(crate) fn of(name: &str, saga: &Saga, state: &State) -> Option<Question> {
     filed: format!("{}: step {}. {}", name, index + 1, title),
     about,
     title,
+    detail: state.left().map_or_else(String::new, |why| format!("left to the user: {}", why)),
   })
 }
 
@@ -68,7 +70,7 @@ fn file_all() {
     }
   }
   for question in questions {
-    let file = RequestFile::new(SIGN_OFF, question.filed, String::new());
+    let file = RequestFile::new(SIGN_OFF, question.filed, question.detail);
     if let Err(problem) = request::file(&question.id, &file) {
       warn::warn(format!("{:#}", problem));
       return;

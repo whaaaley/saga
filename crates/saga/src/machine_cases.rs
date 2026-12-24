@@ -23,7 +23,7 @@ check = { gate = "agent_review" }
 [[step]]
 id = "c"
 prompt = "Sign a off"
-check = { gate = "user_review" }
+check = { gate = "user_review", user_only = true }
 
 [[step]]
 id = "d"
@@ -53,6 +53,10 @@ fn saga_of(name: &str, text: &str) -> Saga {
 
 fn saga() -> Saga {
   saga_of("machine.toml", SAGA)
+}
+
+fn reviewable() -> Saga {
+  saga_of("reviewable.toml", &SAGA.replace(", user_only = true", ""))
 }
 
 fn fixed() -> Saga {
@@ -283,10 +287,57 @@ fn a_rejected_sign_off_stops_for_the_agent_then_asks_again() {
   assert_eq!(decided(&saga, &applied.state), Decision::Stop(Stop::Rejected { by_user: true }));
   assert_eq!(applied.state.rejected(), 1);
 
-  let again = machine::asking_again(&saga, applied.state);
+  let again = machine::asking_again(applied.state);
 
   assert_eq!(decided(&saga, &again), Decision::Stop(Stop::Asks));
   assert_eq!(findings(&again), [("not yet", true)]);
+}
+
+#[test]
+fn a_reviewer_s_approval_of_a_user_step_says_it_was_for_the_user() {
+  let saga = reviewable();
+
+  let applied = review(&saga, signing(&saga), Answer::Approve, 3);
+
+  assert_eq!(applied.events[0], "Step 3 passed: Sign a off (approved for the user)");
+  assert_eq!(decided(&saga, &applied.state), Decision::Ready(Ready::Check));
+}
+
+#[test]
+fn a_reviewer_who_escalates_or_times_out_leaves_a_user_step_to_the_user() {
+  let saga = reviewable();
+  let escalated = Answer::Escalate(String::from("a matter\nof taste"));
+  for (answer, why) in [(escalated, "a matter of taste"), (fail("review timed out"), "review timed out")] {
+    let applied = review(&saga, machine::review_begun(signing(&saga)), answer, 3);
+
+    assert_eq!(decided(&saga, &applied.state), Decision::Stop(Stop::Asks));
+    assert_eq!(applied.events, ["Step 3 waits for the user: sign-off: Sign a off"]);
+    let state = serde_json::to_value(&applied.state).unwrap();
+    assert_eq!((state["left"].as_str(), state.get("failures")), (Some(why), None));
+  }
+}
+
+#[test]
+fn a_reviewer_s_rejection_of_a_user_step_goes_to_the_agent_until_the_cap_leaves_it_to_the_user() {
+  let saga = reviewable();
+
+  let first = review(&saga, machine::review_begun(signing(&saga)), fail("1. too wide"), 2);
+  assert_eq!(decided(&saga, &first.state), Decision::Stop(Stop::Rejected { by_user: false }));
+  assert_eq!(first.events, ["Review rejected on step 3: 1. too wide"]);
+
+  let second = review(&saga, machine::review_begun(first.state), fail("1. still too wide"), 2);
+  assert_eq!(decided(&saga, &second.state), Decision::Stop(Stop::Asks));
+  assert_eq!(second.events, ["Review rejected on step 3: 1. still too wide", "Step 3 waits for the user: sign-off: Sign a off"]);
+  assert_eq!(serde_json::to_value(&second.state).unwrap()["left"], "failed 2 times: review rejected: still too wide");
+  assert!(second.state.findings().is_empty());
+  assert_eq!(second.state.kept.len(), 2);
+}
+
+#[test]
+fn a_step_made_user_only_during_its_review_asks_the_user() {
+  let saga = saga();
+
+  assert_eq!(decided(&saga, &machine::review_begun(signing(&saga))), Decision::Stop(Stop::Asks));
 }
 
 #[test]

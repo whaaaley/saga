@@ -73,6 +73,10 @@ impl State {
     self.active.as_ref().and_then(|active| active.stopped.as_ref())
   }
 
+  pub(crate) fn left(&self) -> Option<&str> {
+    self.active.as_ref().and_then(|active| active.left.as_deref()).filter(|why| !why.is_empty())
+  }
+
   pub(crate) fn rejected(&self) -> usize {
     self.active.as_ref().map_or(0, |active| active.rejected)
   }
@@ -116,6 +120,8 @@ pub(crate) struct Active {
   pub(crate) reviewed: bool,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) by_user: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) left: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) fixes: Vec<String>,
   #[serde(skip_serializing_if = "Option::is_none")]

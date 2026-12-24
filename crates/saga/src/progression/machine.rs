@@ -1,9 +1,10 @@
 use crate::format::saga::Saga;
+use crate::gates::findings;
 use crate::gates::outcome::Answer;
 use crate::progression::answers;
 pub(crate) use crate::progression::answers::{asking_again, uncapped};
 pub(crate) use crate::progression::editing::{shared_edit, take, taken};
-use crate::progression::next::{self, Count, Settled};
+use crate::progression::next::{self, Count, Settled, Verdict};
 pub(crate) use crate::progression::next::{Decision, Ready, Stop};
 use crate::progression::passing::{self, Passing};
 use crate::progression::progress;
@@ -44,7 +45,7 @@ impl<'a> Progression<'a> {
     match event {
       Event::Begin => {
         let state = progress::open_next(saga, answers::accepted(state));
-        let events = asks_event(saga, &state).into_iter().collect();
+        let (state, events) = asked(saga, state);
         Ok(Applied { events, ..silent(state) })
       }
       Event::Checked { answer, cap } => checked(saga, State { refused: None, ..state }, answer, cap),
@@ -64,11 +65,11 @@ fn silent(state: State) -> Applied {
 }
 
 fn moved(saga: &Saga, passing: Passing) -> Applied {
-  let asks = asks_event(saga, &passing.state);
+  let (state, asks) = asked(saga, passing.state);
   Applied {
     line: passing.line,
     events: passing.events.into_iter().chain(asks).collect(),
-    state: passing.state,
+    state,
   }
 }
 
@@ -123,10 +124,14 @@ fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Res
   })
 }
 
-pub(crate) fn asks_event(saga: &Saga, state: &State) -> Option<String> {
+pub(crate) fn asked(saga: &Saga, state: State) -> (State, Vec<String>) {
+  if state.stopped().is_some() || !progress::asks_user(saga, &state) {
+    return (state, Vec::new());
+  }
   let index = state.at(saga);
-  let asks = state.stopped() == Some(&Stopped::SignOff);
-  asks.then(|| format!("Step {} waits for the user: sign-off: {}", index + 1, saga.chapter[index].title))
+  let failures = state.failures();
+  let event = format!("Step {} waits for the user: sign-off: {}", index + 1, saga.chapter[index].title);
+  (stopped(state, failures, Stopped::SignOff), vec![event])
 }
 
 fn stuck(number: usize, why: &str) -> String {
@@ -152,10 +157,34 @@ fn stopped(state: State, failures: usize, stop: Stopped) -> State {
   state
 }
 
+pub(crate) fn left_to_user(saga: &Saga, state: State, why: &str) -> (State, Vec<String>) {
+  let mut state = progress::keep_findings(state);
+  let why = why.split_whitespace().collect::<Vec<&str>>().join(" ");
+  for active in state.active.iter_mut() {
+    active.failures = 0;
+    active.stopped = None;
+    active.left = Some(why.clone());
+  }
+  asked(saga, state)
+}
+
+pub(crate) const APPROVED_FOR_THE_USER: &str = " (approved for the user)";
+
+fn approved(saga: &Saga, state: State, for_user: bool) -> Applied {
+  let mut applied = moved(saga, passing::pass_active(saga, state));
+  if let Some(passed) = applied.events.first_mut().filter(|_| for_user) {
+    passed.push_str(APPROVED_FOR_THE_USER);
+  }
+  applied
+}
+
 fn reviewed(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
   let chapter = &saga.chapter[state.at(saga)];
   let number = state.at(saga) + 1;
-  let (verdict, text) = next::verdict_of(answer, true)?;
+  let (verdict, text) = match next::verdict_of(answer, true)? {
+    (Verdict::Reject, text) if chapter.by_user && text == findings::TIMED_OUT => (Verdict::Escalate, text),
+    judged => judged,
+  };
   let count = Count {
     failures: state.failures(),
     counted: true,
@@ -164,7 +193,11 @@ fn reviewed(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Re
   let line = format!("not yet: {}", text);
   let settled = next::settle(verdict, count, None, chapter.steps.len());
   Ok(match settled {
-    Settled::Pass | Settled::NextFix(_) => moved(saga, passing::pass_active(saga, state)),
+    Settled::Pass | Settled::NextFix(_) => approved(saga, state, chapter.by_user),
+    Settled::Escalate if chapter.by_user => {
+      let (state, events) = left_to_user(saga, progress::keep_last_round(progress::keep_findings(state)), &text);
+      Applied { state, line, events }
+    }
     Settled::Escalate => Applied {
       line,
       events: vec![stuck(number, &text)],
@@ -185,12 +218,18 @@ fn reviewed(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Re
         }
       }
       let why = format!("review rejected: {}", first);
+      let raised = format!("Review rejected on step {}: {}", number, text);
+      if capped && chapter.by_user {
+        let (state, events) = left_to_user(saga, rejected, &question::failed_times(count.after(), &why));
+        let events = std::iter::once(raised).chain(events).collect();
+        return Ok(Applied { state, line, events });
+      }
       let waits = capped.then(|| stuck(number, &question::failed_times(count.after(), &why)));
       let stop = if capped { Stopped::Capped { why } } else { Stopped::Rejected { by_user: false } };
       Applied {
         line,
         state: stopped(rejected, count.after(), stop),
-        events: std::iter::once(format!("Review rejected on step {}: {}", number, text)).chain(waits).collect(),
+        events: std::iter::once(raised).chain(waits).collect(),
       }
     }
   })

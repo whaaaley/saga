@@ -120,6 +120,20 @@ skill: read saga's SKILL.md before acting on this output
 next: show the user the work, then stop
 ```
 
+With `approve_for_me` set, the reviewer is asked first. A step it approves passes, and the next stop says so under `since your last answer:`:
+
+```text
+  reviewed 9. Show the user the results page (approved for the user)
+```
+
+A step it leaves to the user stops as above, with its reason under the id:
+
+```text
+stop: sign-off: Show the user the results page
+id: 91b7c2d0e8a4f635
+  left to the user: only the user can say whether the page may go public
+```
+
 Only a `user_review` step asks the user. A step that is stuck stops for the agent instead, who asks in the chat. A step is stuck when its reviewer escalates or gives no answer, or when it has failed as often as the round cap allows:
 
 ```text
@@ -225,7 +239,7 @@ For example, `no saga is started; run saga start <saga>`, `search waits for the 
 since your last answer:
   passed <n>. <title>
   passed fix <k>
-  reviewed <n>. <title> (approved[, <s> findings skipped | , 1 finding skipped][, <k> rounds])
+  reviewed <n>. <title> (approved[ for the user][, <s> findings skipped | , 1 finding skipped][, <k> rounds])
   and <k> more
 stop: <what>
   <the last 40 lines of a failing check>
@@ -465,9 +479,10 @@ What costs the most across every project, one line for each kind of run. Exit 0.
 
 #### `saga status --features`
 
-One line per feature and window setting, in name order. Exit 0, or 2 on an unreadable config.
+One line for `approve_for_me`, each feature and each window setting, in name order. Exit 0, or 2 on an unreadable config.
 
 ```text
+approve_for_me off
 builder off
 sidebar on
 sound on
@@ -560,6 +575,12 @@ unlock id: <id>
 {"verdict": "reject", "id": "<id>", "findings": [{"rule": "A second start never loses a project", "at": "src/a.rs:3", "lines": "let _ = sent;", "problem": "a failed send is dropped", "level": "certain", "harm": "high"}]}
 {"verdict": "escalate", "id": "<id>", "reason": "..."}
 ```
+On a `user_review` step, which the reviewer sees with `approve_for_me` set, this line comes after the first:
+
+```text
+The user signs off this step and is away, so you answer for them: approve only what they would plainly accept, reject what is wrong, and escalate when it is a matter of taste, cannot be undone or you are unsure, which leaves it to them.
+```
+
 Optionally one `{"tokens": {"new": 1200, "cached": 48000}}` line, which may hold `output` and `calls` too, as [Token counts](gates.md#token-counts) says.
 **Follow-up when the last line is no answer:**
 ```text

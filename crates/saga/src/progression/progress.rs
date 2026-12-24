@@ -1,6 +1,6 @@
 use crate::format::saga::{Chapter, Entry, Saga};
 use crate::progression::editing;
-use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Identity, Judged, Kept, KeptFix, Mark, Passed, Rounds, State, Stopped};
+use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Identity, Judged, Kept, KeptFix, Mark, Passed, Rounds, State};
 use crate::requests::pin;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
@@ -295,8 +295,14 @@ pub(crate) fn on_fix(saga: &Saga, active: &mut Active, fixing: Option<usize>) {
   active.mark = mark(saga, &active.entry, active.inner, fixing);
 }
 
-pub(crate) fn asks_sign_off(saga: &Saga, id: &str, inner: usize) -> bool {
-  index_of(saga, id, inner).and_then(|index| saga.chapter.get(index)).is_some_and(|chapter| chapter.by_user)
+pub(crate) fn asks_user(saga: &Saga, state: &State) -> bool {
+  let chapter = saga.chapter.get(state.at(saga)).filter(|_| !state.complete());
+  chapter.is_some_and(|chapter| chapter.by_user) && !stands_in(saga, state)
+}
+
+pub(crate) fn stands_in(saga: &Saga, state: &State) -> bool {
+  let unanswered = state.active.as_ref().is_some_and(|active| active.left.is_none());
+  unanswered && saga.chapter.get(state.at(saga)).is_some_and(|chapter| chapter.stand_in)
 }
 
 pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
@@ -308,11 +314,12 @@ pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
     failures: 0,
     rejected: 0,
     fixing: None,
-    stopped: asks_sign_off(saga, id, inner).then_some(Stopped::SignOff),
+    stopped: None,
     findings: Vec::new(),
     judged: Judged::default(),
     reviewed: false,
     by_user: false,
+    left: None,
     fixes: Vec::new(),
     running: None,
   }

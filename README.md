@@ -214,7 +214,7 @@ A gate opens only when its condition holds. A check that fails or cannot run lea
 | `file_sections` | a file holds each heading the step lists |
 | `agent_review` | the reviewer you set up approves |
 | `agent_build` | a builder, a second agent you set up to do the step's work, has run and the command the step names then succeeds |
-| `user_review` | you press Accept |
+| `user_review` | you press Accept, or your reviewer approves for you |
 
 To approve a step's work yourself before the agent goes on, put a `user_review` step right after that step.
 
@@ -227,6 +227,8 @@ A run only goes or stops, and each stop names who answers it:
 - **A stop for the agent** is a failed check, a rejected review or your own Reject. The agent fixes what the stop names and runs `saga go`.
 - **A stop for you** is one question with two buttons. Accept goes on, and Reject hands the stop to the agent.
 - **A step that keeps failing**, or that a reviewer cannot decide, is stuck: the agent stops and asks you in the chat, so it never loops.
+
+While you are away, `approve_for_me = true` in your global config sends each question to your reviewer first. It approves for you, sends the work back with findings, or leaves the question to you, as [Approve for me](docs/gates.md#approve-for-me) states.
 
 ### Reusing work
 

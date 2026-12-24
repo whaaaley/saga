@@ -133,8 +133,8 @@ fn still_stopped(saga: &Saga, active: &Active) -> Option<Stopped> {
   let reviews = matches!(chapter.check, crate::format::saga::Check::Verdict {}) && !chapter.by_user;
   match active.stopped.clone() {
     Some(Stopped::Rejected { by_user }) => Some(Stopped::Rejected { by_user }),
-    _ if chapter.by_user => Some(Stopped::SignOff),
-    Some(Stopped::SignOff) => None,
+    Some(Stopped::SignOff) => chapter.by_user.then_some(Stopped::SignOff),
+    _ if chapter.by_user => None,
     Some(Stopped::Escalated { .. }) if !reviews => None,
     stopped => stopped,
   }

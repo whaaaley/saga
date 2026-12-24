@@ -69,6 +69,25 @@ A user gate is a `user_review` step, `check = { gate = "user_review" }`.
 A user gate is the only thing in saga that asks the user.
 A run reaching it stops with a `sign-off` question, which the user answers with Accept or Reject as [Stops](commands.md#stops) states.
 
+### Approve for me
+
+With `approve_for_me = true`, a run reaching a user gate asks the reviewer first, so the work goes on while the user is away. It is off unless the user's global `config.toml` sets it, as [Every setting](config.md#every-setting) states.
+
+The review is an agent review gate's in every way, its `hooks.read` command, brief, answer, second opinion and log included. The brief gains one line after its first, which tells the reviewer it answers for the user:
+
+| The reviewer's answer | What happens |
+| --- | --- |
+| `approve` | the step passes and the run goes on |
+| `reject` with any finding that stands | the findings go to the agent, and the `saga go` after it fixes them asks the reviewer again |
+| `escalate` | the step asks the user, with the reviewer's reason |
+| no answer, a time out, no `hooks.read` command set, or a rejection that reaches the round cap | the step asks the user, with that as the reason |
+
+- A step left to the user, and a step the user has answered once, stays the user's: the reviewer is never asked about it again. So it never approves what the user rejected.
+- A step with `check = { gate = "user_review", user_only = true }` always asks the user. Put it on anything that cannot be undone. `user_only` on any other gate makes the saga invalid.
+- A change to the setting applies at the next `saga go`. A step already waiting for the user goes to the reviewer then, unless it was left to them.
+- A request another tool files, such as a locked file, is no step, so the reviewer never answers it.
+- The setting never presses Accept. Whoever can edit the user's global config can change it, as any setting there.
+
 ## Agent review gates
 
 An agent review gate is an `agent_review` step, `check = { gate = "agent_review" }`.
@@ -101,7 +120,7 @@ When no reviewer can be named, a run reaching the step stops before issuing any 
 | no config file sets `hooks.read`, or it holds only whitespace | `no read hook set: run saga init or add saga.hooks.read to <path>` |
 | a config file cannot be read for any other reason, or is not valid TOML | `cannot read <path>: <reason>` |
 | it holds a `saga` that is not a table | `cannot read <path>: <reason>` |
-| `saga` holds a key other than `hooks`, `round_cap`, `features` and `kinds`. `agents`, `agent_review`, `agent_build` and `issues` directly in it are refused too | the same, named as `saga.<key> is not a saga setting` |
+| `saga` holds a key other than `hooks`, `round_cap`, `features`, `kinds` and `approve_for_me`. `agents`, `agent_review`, `agent_build` and `issues` directly in it are refused too | the same, named as `saga.<key> is not a saga setting` |
 | `hooks.read` is not a string, a list included | the same, named as `saga.hooks.read is not a command` |
 
 ### One reviewer

@@ -1,6 +1,7 @@
 use crate::Outcome;
 use crate::commands::registry;
 use crate::format::projects;
+use crate::progression::machine::APPROVED_FOR_THE_USER;
 use crate::state::{history, store};
 use saga_format::counts::compact;
 use std::collections::BTreeMap;
@@ -82,7 +83,7 @@ fn ended(text: &str) -> Option<Ended> {
 
 fn passed<'a>(text: &'a str, what: &str) -> Option<(usize, &'a str)> {
   let (number, title) = text.strip_prefix(what)?.split_once(" passed: ")?;
-  Some((number.parse().ok()?, title))
+  Some((number.parse().ok()?, title.strip_suffix(APPROVED_FOR_THE_USER).unwrap_or(title)))
 }
 
 fn waits(text: &str) -> bool {

@@ -198,8 +198,8 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 
 | Event | Written by |
 | --- | --- |
-| `Step <n> passed: <title>` | a run, or the user's Accept, for the step it passes |
-| `Step <n> waits for the user: sign-off: <title>` | a run reaching a `user_review` step |
+| `Step <n> passed: <title>` | a run, or the user's Accept, for the step it passes. It ends ` (approved for the user)` when the reviewer approved a user gate, as [Approve for me](gates.md#approve-for-me) states |
+| `Step <n> waits for the user: sign-off: <title>` | a run stopping at a `user_review` step for the user, once, also when an edit or a changed setting left the step to them. With `approve_for_me` set it is written when the reviewer leaves the step to the user, so nothing sounds or asks while the reviewer works |
 | `Step <n> is stuck: <why>` | a review that escalates or gives no answer, or the round cap |
 | `Review rejected on step <n>: <findings>` | an agent review gate's `reject` |
 | `Rejected by the user on step <n>: <reason>` | the user's reject |
@@ -250,7 +250,7 @@ What gets a line:
 
 | Event | Its text | Its mark |
 | --- | --- | --- |
-| `Step <n> passed` | the step's title | green check |
+| `Step <n> passed` | the step's title, and ` (approved for the user)` when the reviewer answered a user gate | green check |
 | `Chapter <k> passed`, `Milestone <k> passed` | the label, in bold | green disc with a check |
 | `Saga complete` | `Saga complete`, in bold | green disc with a check |
 | `Review rejected on step <n>` | `Review found something: ` and the first finding, without its number | red arrow back |
@@ -426,7 +426,7 @@ The gate row takes the step's gate kind as its key, `command gate`, `agent revie
 | command | `` `scripts/check lint` must pass ``, or `checking: <check>` while a run checks it |
 | agent builder | `waiting, the run hands it to the builder` before the builder starts, `building, the builder writes the change` while it runs, and `checking: <check>` while its check runs, as `.saga/design/band-agent-builder-gate.png` draws |
 | agent review | `waiting, the run hands it to the reviewer` whenever no review runs and no finding is open, `reviewing` while one runs, and `round <k> rejected, <n> findings open` once the latest verdict rejected it with findings still open, those findings listed under it |
-| user | `waits for your sign-off, accept or reject` |
+| user | `waits for your sign-off, accept or reject`, or `reviewing for you` while the reviewer runs on it, with no buttons and no dialog |
 
 An agent review gate waits both before its first review and again once a rejection is answered. An approval passes the step, so the band moves on.
 
@@ -575,7 +575,7 @@ Other tools can ask for an Accept or Reject in the same window, as [Requests](sa
 - Whenever the window reads a project it also reads every `<id>.toml` under `<unlock folder>/<project>/<tool>/`, for each open project and each project the registry lists, with a started saga or none. The strip shows requests from every watched project, whichever tab is shown.
 - Its top edge is a 1px line in the border color. When the shown tab draws no band the strip sits at the foot of the body above the status bar.
 - The header and the list's top rows never move when a request comes or goes. The list shortens from its bottom instead, as `.saga/design/requests-strip-above-band.png` draws.
-- Each request is one line naming the tool, then the project's folder name for a project not shown, then its title, cut off at the line's end. Its detail shows only under the title in its sign-off dialog.
+- Each request is one line naming the tool, then the project's folder name for a project not shown, then its title, cut off at the line's end. Its detail shows only under the title in its sign-off dialog, as `left to the user: <reason>` does on a step the reviewer left to the user.
 - The strip grows at most a few lines tall and scrolls past that, so any number of requests leaves the saga in view.
 - Accept and Reject run that tool's `accept` or `reject`. The tool's first output line shows when it exits non-zero.
 - Each strip line, stopped row and sign-off dialog is bound to the tool, project and request id it shows. Its buttons answer that request alone, and a dialog stays bound to its request while the strip below it changes.

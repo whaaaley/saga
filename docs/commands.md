@@ -135,7 +135,7 @@ A stop for the agent is one of:
 
 The agent answers it with `saga go`, once it has fixed what the stop names.
 
-Only a `user_review` step stops for the user. It asks for a sign-off: Accept passes the step, and Reject stops it for the agent with the reason as its finding.
+Only a `user_review` step stops for the user, and with `approve_for_me` set only one the reviewer left to them, as [Approve for me](gates.md#approve-for-me) states. It asks for a sign-off: Accept passes the step, and Reject stops it for the agent with the reason as its finding.
 
 - After an Accept the run goes on. The session's driver, the `saga go --session <id>` its stop hook started, waits for the answer and runs the next gates. With no driver waiting the saga reads `running` with `next: run saga go`.
 - Every Reject carries a reason, which reaches the agent as a finding. `saga go --session` wakes the agent with it.
@@ -392,6 +392,7 @@ What it prints:
 
 - `passed step <n>` or `passed fix <k>` as each gate passes, then the block `saga status` prints for where the saga stopped.
 - Under that block's first line, `since your last answer:` and one line for each gate passed, at most 10 and then `and <k> more`: `passed <n>. <title>`, `passed fix <k>` or `reviewed <n>. <title> (approved, <k> rounds)`.
+- A user gate the reviewer answered reads `(approved for the user)` in place of `(approved)`, with the same words after it.
 - A review approved on its first round reads `(approved)` alone. One in which saga skipped findings reads `(approved, <s> findings skipped, <k> rounds)`, `1 finding skipped` for one, the rounds left out on the first.
 - For a failed check, its last 40 lines under the `stop:` line, then `(full output in the agent log and the window's sidebar)`.
 - A check's own output reaches the terminal only when the gate rejects it, by a non-zero exit, an `output` mismatch or a timeout. A check that passes stays quiet. Every line is still written to the agent log.
@@ -470,7 +471,7 @@ A block holds these lines, each only when it applies:
 | `<Name>: complete` | of a complete one |
 | `running: check`, `running: build` or `running: review` | a gate runs, followed by ` (pauses after it)` once `saga stop` was given |
 | `stop: <what>` | why it stopped, as below |
-| `id: <id>` | the sign-off's id, on a stop for the user, then each line of its `detail` indented two spaces |
+| `id: <id>` | the sign-off's id, on a stop for the user, then each line of its `detail` indented two spaces: `left to the user: <reason>` on a step the reviewer left to them, and none on any other |
 | `prompt:` and `check:` | those of the active step or fix |
 | `finding: <k>. <text>` | one for each open finding, then the `skipped: ` and `second opinion failed: ` lines [Skipped findings](#skipped-findings) states |
 

@@ -571,7 +571,10 @@ impl SagaWindow {
       }
       DialogTarget::Saga => {
         let (tab, sign_off) = self.shown_sign_off()?;
-        let lines = vec![sign_off::dialog_line(&sign_off.waiting, &tab.saga)];
+        let mut lines = vec![sign_off::dialog_line(&sign_off.waiting, &tab.saga)];
+        if let Some(View::Saga { current: Some(current), .. }) = self.states.get(&tab).and_then(|shown| shown.view.as_ref()) {
+          lines.extend(current.detail.iter().cloned());
+        }
         Some((sign_off::sign_off_title(&sign_off.waiting), lines, sign_off::LABELS, sign_off.reject.is_some()))
       }
     }

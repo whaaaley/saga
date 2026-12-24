@@ -69,6 +69,9 @@ fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>) {
   if chapter.by_user {
     fields.push(String::from("by user"));
   }
+  if chapter.user_only {
+    fields.push(String::from("user only"));
+  }
   fields.push(format!("fix steps {}", chapter.steps.len()));
   for step in &chapter.steps {
     fields.push(step.prompt.clone());

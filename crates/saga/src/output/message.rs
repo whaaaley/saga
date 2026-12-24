@@ -22,6 +22,7 @@ pub(crate) struct Block {
   pub(crate) stop: Option<String>,
   pub(crate) output: Vec<String>,
   pub(crate) id: Option<String>,
+  pub(crate) detail: Vec<String>,
   pub(crate) prompt: Option<String>,
   pub(crate) check: Option<String>,
   pub(crate) findings: Vec<(usize, String)>,
@@ -179,6 +180,7 @@ fn block(shown: &Block) -> Vec<String> {
     lines.push(String::from("  (full output in the agent log and the window's sidebar)"));
   }
   lines.extend(shown.id.iter().map(|id| format!("id: {}", id)));
+  lines.extend(shown.detail.iter().map(|line| format!("  {}", line)));
   lines.extend(
     shown
       .prompt
@@ -209,6 +211,8 @@ fn build_brief(brief: &BuildBrief) -> Vec<String> {
   }
   lines
 }
+
+pub(crate) const FOR_THE_USER: &str = "The user signs off this step and is away, so you answer for them: approve only what they would plainly accept, reject what is wrong, and escalate when it is a matter of taste, cannot be undone or you are unsure, which leaves it to them.";
 
 const HOLDS: &str = "Each finding holds six parts: rule, what the lines break, a rule of the project, what the step asks for, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; level; and harm.";
 

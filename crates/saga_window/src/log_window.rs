@@ -237,6 +237,22 @@ fn an_ended_saga_keeps_its_lines_which_take_no_click(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_dialog_of_a_step_left_to_the_user_says_why_under_its_title(cx: &mut TestAppContext) {
+  let current = fixtures::exited(3, &fixtures::asks("sign-off: Show it", &["left to the user: a matter of taste"]));
+  let steps = "Saga\n  passed  1. Write it\n  active  2. Show it\n    stop     sign-off: Show it\n    asks     sign-off 91b7\n  locked  3. Ship it\n";
+  let left = Read {
+    view: parse::view(fixtures::exited(3, steps), current, fixtures::unmarked()),
+    ..asking("csv", &[(MORNING, PASSED)])
+  };
+  let (window, cx) = window_of(vec![left], cx);
+  click(cx, "tab-0");
+
+  let lines = window.read_with(cx, |window, _| window.dialog_view(&crate::sign_off::DialogTarget::Saga).map(|(_, lines, _, _)| lines));
+
+  assert_eq!(lines, Some(vec![String::from("Show it"), String::from("left to the user: a matter of taste")]));
+}
+
+#[gpui::test]
 fn a_repeated_read_adds_no_line_twice_and_a_new_event_comes_in_on_top(cx: &mut TestAppContext) {
   let (window, cx) = window_of(vec![read("csv", &[(MORNING, PASSED)])], cx);
 

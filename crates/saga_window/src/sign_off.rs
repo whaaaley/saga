@@ -31,6 +31,7 @@ pub(crate) fn band(current: Option<&Current>, total: usize, mark: Option<Mark>) 
 fn gate_text(current: &Current, mark: Option<Mark>) -> String {
   let check = current.check.strip_prefix("command ").unwrap_or(&current.check);
   match current.running.as_deref().and_then(|running| running.split(' ').next()) {
+    Some("review") if mark == Some(Mark::User) => String::from("reviewing for you"),
     Some("review") => String::from("reviewing"),
     Some("build") => String::from("building, the builder writes the change"),
     Some(_) => format!("checking: {}", check),

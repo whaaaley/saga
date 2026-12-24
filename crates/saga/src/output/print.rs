@@ -118,9 +118,9 @@ impl Shown<'_> {
       Decision::Stop(Stop::Stuck(_)) => "going tries again, with the count of failures started over",
       Decision::Stop(Stop::Unmet(_)) => "saga checks the needs again when you go",
       Decision::Stop(_) if fixing => "going runs this fix's check; the review runs again once every fix passes",
-      Decision::Stop(_) => match gate {
-        Some((_, true)) => "going asks the user again",
-        Some((Check::Verdict {}, false)) => "going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix",
+      Decision::Stop(stop) => match gate {
+        Some((_, true)) if *stop != (Stop::Rejected { by_user: false }) => "going asks the user again",
+        Some((Check::Verdict {}, _)) => "going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix",
         _ => "saga runs this check again when you go",
       },
     })
@@ -169,6 +169,7 @@ impl Shown<'_> {
       running,
       stop: self.stop_words(seen)?,
       id: seen.question.as_ref().map(|question| question.id.clone()),
+      detail: seen.question.iter().flat_map(|question| question.detail.lines()).map(String::from).collect(),
       prompt: working.map(|chapter| chapter.prompt.clone()),
       check: working.map(|chapter| router::describe(&chapter.check, chapter.by_user)),
       findings: findings.map(|(index, finding)| (index + 1, finding.text.clone())).collect(),

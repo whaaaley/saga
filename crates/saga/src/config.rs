@@ -1,3 +1,4 @@
+use crate::features::APPROVE_FOR_ME;
 use crate::gates::review;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -134,6 +135,14 @@ fn sound_elsewhere(shown: &Path, window: &Option<Table>) -> Result<(), Failure> 
   Ok(())
 }
 
+fn approval_elsewhere(shown: &Path, saga: &Option<Table>) -> Result<(), Failure> {
+  if saga.as_ref().is_some_and(|saga| saga.contains_key(APPROVE_FOR_ME)) {
+    let reason = format!("{} in {} belongs in the global config", APPROVE_FOR_ME, shown.display());
+    return Err((shown.to_path_buf(), Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, reason))));
+  }
+  Ok(())
+}
+
 fn machine_settings_taken(shown: &Path, window: &mut Table) -> Result<(), Failure> {
   for key in ["subpixel_text", "shortcuts_on_start"] {
     if window.get(key).is_some_and(|value| !value.is_boolean()) {
@@ -202,6 +211,7 @@ fn layers() -> Result<Vec<Layer>, Failure> {
   let shown = PathBuf::from(LOCAL_CONFIG);
   if let Some(tables) = parsed(&local_file(), &shown)? {
     let local = layer_of(&shown, &tables, None)?;
+    approval_elsewhere(&shown, &local.saga)?;
     sound_elsewhere(&shown, &local.window)?;
     checked(&shown, &tables, &local)?;
     found.push(local);

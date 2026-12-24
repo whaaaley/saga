@@ -809,6 +809,266 @@ mod the_users_stop {
   }
 }
 
+mod approving_for_the_user {
+  use super::*;
+
+  const USER_ONLY: &str = r#"{ gate = "user_review", user_only = true }"#;
+  const ON: &str = "[saga]\napprove_for_me = true\n";
+  const OFF: &str = "[saga]\napprove_for_me = false\n";
+  const GLOBAL: &str = "config-home/saga/config.toml";
+
+  fn away(steps: &[(&str, &str)]) -> Project {
+    let project = Project::new();
+    project.write(GLOBAL, ON);
+    project.start("ship", &saga_of("Ship", steps));
+    project
+  }
+
+  fn history(project: &Project) -> String {
+    fs::read_to_string(project.root.join(".saga/history/ship.log")).unwrap_or_default()
+  }
+
+  fn waits(project: &Project) -> usize {
+    history(project).matches("Step 1 waits for the user: sign-off: Show it\n").count()
+  }
+
+  fn request(project: &Project) -> String {
+    let filed = fs::read_dir(project.requests_folder()).unwrap().next().unwrap().unwrap();
+    fs::read_to_string(filed.path()).unwrap()
+  }
+
+  #[test]
+  fn an_approval_passes_the_step_and_every_record_says_who_gave_it() {
+    let project = away(&[("Show it", USER), ("After", NEEDS_OK)]);
+
+    let go = project.saga(&["go"]);
+
+    has(
+      &go.text,
+      "Ship: stopped at step 2 of 2, for the agent\nsince your last answer:\n  reviewed 1. Show it (approved for the user)\nstop: check failed: ",
+    );
+    let brief = fs::read_to_string(project.root.join("brief.txt")).unwrap();
+    let said: Vec<&str> = brief.lines().take(2).collect();
+    assert!(said[0].starts_with("Review step 1 of the saga Ship in ") && said[0].ends_with(": Show it"), "{}", said[0]);
+    let role = "The user signs off this step and is away, so you answer for them: approve only what they would plainly accept, reject what is wrong, and escalate when it is a matter of taste, cannot be undone or you are unsure, which leaves it to them.";
+    assert_eq!(said[1], role);
+    has(&history(&project), "Step 1 passed: Show it (approved for the user)\n");
+    lacks(&history(&project), "waits for the user");
+    assert_eq!(project.requests(), 0);
+  }
+
+  #[test]
+  fn an_agent_review_s_brief_and_receipt_say_nothing_of_the_user() {
+    let project = away(&[("Review it", REVIEW), ("After", NEEDS_OK)]);
+
+    let go = project.saga(&["go"]);
+
+    has(&go.text, "  reviewed 1. Review it (approved)\n");
+    lacks(&fs::read_to_string(project.root.join("brief.txt")).unwrap(), "The user signs off this step");
+    lacks(&history(&project), "for the user");
+  }
+
+  #[test]
+  fn a_rejection_goes_to_the_agent_and_the_reviewer_is_asked_again_after_the_fix() {
+    let project = away(&[("Show it", USER), ("After", NEEDS_OK)]);
+    project.rejects(&["wrong"]);
+
+    let go = project.saga(&["go"]);
+
+    assert_eq!((go.code, project.requests()), (2, 0), "{}", go.text);
+    has(&go.text, "Ship: stopped at step 1 of 2, round 2, for the agent\nstop: review rejected\n");
+    has(&go.text, "finding: 1. quoted.txt:1: wrong (harm: high, rule: it works)\n");
+    has(&go.text, "hint: going closes these findings and starts the next review; ");
+
+    project.remove("answer");
+    let again = project.saga(&["go"]);
+
+    has(&again.text, "  reviewed 1. Show it (approved for the user, 2 rounds)\n");
+    has(
+      &project.saga(&["status", "--steps"]).text,
+      "  passed  1. Show it (2 rounds)\n    round 1\n      answered 1. quoted.txt:1: wrong (harm: high, rule: it works)\n",
+    );
+    assert_eq!(project.lines("reviews.txt"), 2);
+    lacks(&history(&project), "waits for the user");
+  }
+
+  #[test]
+  fn an_escalation_asks_the_user_with_the_reason_and_the_reviewer_is_never_asked_again() {
+    let project = away(&[("Show it", USER), ("After", NEEDS_OK)]);
+    project.escalates("only the user can say");
+
+    let go = project.saga(&["go"]);
+
+    assert_eq!(go.code, 0, "{}", go.text);
+    has(&go.text, "Ship: stopped at step 1 of 2, for the user\nstop: sign-off: Show it\nid: ");
+    has(&go.text, &format!("id: {}\n  left to the user: only the user can say\nprompt: Show it\n", project.id("ship")));
+    has(&request(&project), "detail = \"left to the user: only the user can say\"\n");
+    has(&history(&project), "Step 1 waits for the user: sign-off: Show it\n");
+
+    project.remove("answer");
+    project.saga(&["go"]);
+    project.saga(&["reject", "make it red"]);
+    let after_reject = project.saga(&["go"]);
+
+    has(&after_reject.text, "for the user\nstop: sign-off: Show it\n");
+    lacks(&after_reject.text, "left to the user");
+    assert_eq!(project.lines("reviews.txt"), 1);
+
+    project.saga(&["accept"]);
+    let passed = history(&project);
+    has(&passed, "Step 1 passed: Show it\n");
+    lacks(&passed, "(approved for the user)");
+  }
+
+  #[test]
+  fn a_reviewer_who_gives_no_answer_or_is_not_set_leaves_the_step_to_the_user() {
+    let silent = away(&[("Show it", USER)]);
+    silent.answer("thinking");
+    let unset = away(&[("Show it", USER)]);
+    unset.write(".saga/config.toml", "[saga]\nround_cap = 5\n");
+
+    for (project, why) in [(silent, "the reviewer gave no answer"), (unset, "no read hook set: run saga init or add saga.hooks.read to .saga/config.toml")] {
+      let go = project.saga(&["go"]);
+
+      assert_eq!(go.code, 0, "{}", go.text);
+      has(&go.text, &format!("  left to the user: {}\n", why));
+      has(&history(&project), "Step 1 waits for the user: sign-off: Show it\n");
+      assert_eq!((project.requests(), project.state("ship").as_str()), (1, "user"));
+    }
+  }
+
+  #[test]
+  fn a_rejection_at_the_round_cap_leaves_the_step_to_the_user() {
+    let project = away(&[("Show it", USER)]);
+    project.cap(1);
+    project.rejects(&["wrong"]);
+
+    let go = project.saga(&["go"]);
+
+    assert_eq!(go.code, 0, "{}", go.text);
+    has(&go.text, "  left to the user: failed once: review rejected: quoted.txt:1: wrong (harm: high, rule: it works)\n");
+    lacks(&go.text, "finding: ");
+  }
+
+  #[test]
+  fn a_user_only_step_asks_the_user_and_no_other_gate_takes_the_key() {
+    let project = away(&[("Show it", USER_ONLY)]);
+
+    let go = project.saga(&["go"]);
+
+    has(&go.text, "stop: sign-off: Show it\n");
+    assert_eq!((go.code, project.lines("reviews.txt")), (0, 0));
+
+    project.write("sagas/odd.toml", &saga_of("Odd", &[("Review it", r#"{ gate = "agent_review", user_only = true }"#)]));
+    let odd = project.saga(&["start", "odd"]);
+    assert_eq!(odd.code, 2, "{}", odd.text);
+    has(&odd.text, "user_only");
+  }
+
+  #[test]
+  fn a_step_made_user_only_while_the_reviewer_works_is_not_passed_by_it() {
+    let project = away(&[("Show it", USER)]);
+    project.write("slow", "");
+    let running = project.spawn(&["go"]);
+    assert!(eventually(|| project.root.join("reviewing").exists()));
+    has(&project.status("ship"), "running: review\n");
+    assert_eq!(project.requests(), 0);
+
+    project.write("sagas/ship.toml", &saga_of("Ship", &[("Show it", USER_ONLY)]));
+    project.remove("slow");
+    finished(running);
+
+    project.saga(&["go"]);
+    assert_eq!((project.state("ship").as_str(), project.lines("reviews.txt")), ("user", 1));
+    assert_eq!(waits(&project), 1);
+  }
+
+  #[test]
+  fn a_changed_setting_applies_at_the_next_go() {
+    let project = shipping(&[("Show it", USER), ("Second", USER)]);
+    project.saga(&["go"]);
+    assert_eq!((project.state("ship").as_str(), project.requests()), ("user", 1));
+
+    project.write(GLOBAL, ON);
+    project.escalates("ask them");
+    project.saga(&["go"]);
+    assert_eq!((project.lines("reviews.txt"), project.state("ship").as_str()), (1, "user"));
+
+    project.write(GLOBAL, OFF);
+    project.saga(&["accept"]);
+    let second = project.saga(&["go"]);
+
+    has(&second.text, "Ship: stopped at step 2 of 2, for the user\n");
+    assert_eq!(project.lines("reviews.txt"), 1);
+  }
+
+  #[test]
+  fn a_setting_turned_off_before_the_review_leaves_one_line_that_the_step_waits() {
+    let project = away(&[("Show it", USER)]);
+    assert_eq!(waits(&project), 0);
+
+    project.write(GLOBAL, OFF);
+    project.saga(&["go", "--saga", "ship"]);
+    project.saga(&["go", "--saga", "ship"]);
+
+    assert_eq!((project.state("ship").as_str(), project.lines("reviews.txt"), waits(&project)), ("user", 0, 1));
+  }
+
+  #[test]
+  fn an_edit_that_hands_a_working_step_to_the_user_leaves_one_line_that_it_waits() {
+    let project = shipping(&[("Show it", NEEDS_OK)]);
+    project.saga(&["go"]);
+    project.write("sagas/ship.toml", &saga_of("Ship", &[("Show it", USER_ONLY)]));
+
+    project.saga(&["go"]);
+    project.saga(&["go"]);
+
+    assert_eq!((project.state("ship").as_str(), waits(&project)), ("user", 1));
+  }
+
+  #[test]
+  fn a_step_the_user_rejected_before_the_setting_came_on_stays_theirs() {
+    let project = shipping(&[("Show it", USER)]);
+    project.saga(&["go"]);
+    project.saga(&["reject", "make it red"]);
+
+    project.write(GLOBAL, ON);
+    let go = project.saga(&["go"]);
+
+    has(&go.text, "for the user\nstop: sign-off: Show it\n");
+    assert_eq!((project.lines("reviews.txt"), project.requests()), (0, 1));
+  }
+
+  #[test]
+  fn the_setting_counts_only_in_the_global_config() {
+    let project = shipping(&[("Show it", USER)]);
+    let features = || project.saga(&["status", "--features"]);
+    assert!(features().text.starts_with("approve_for_me off\nbuilder on\n"));
+    project.write(GLOBAL, ON);
+    assert!(features().text.starts_with("approve_for_me on\nbuilder on\n"));
+
+    let here = fs::canonicalize(&project.root).unwrap();
+    project.write(GLOBAL, &format!("{}\n[project.\"{}\".saga]\napprove_for_me = false\n", ON, here.display()));
+    assert!(features().text.starts_with("approve_for_me off\n"));
+
+    let global = project.root.join(GLOBAL);
+    project.write(GLOBAL, "[saga]\napprove_for_me = \"yes\"\n");
+    let odd = features();
+    assert_eq!(odd.code, 2);
+    has(&odd.text, &format!("approve_for_me in {} takes true or false", global.display()));
+    lacks(&odd.text, "cannot read");
+
+    project.write(GLOBAL, OFF);
+    for value in ["true", "false"] {
+      project.write(".saga/config.toml", &format!("[saga]\napprove_for_me = {}\n", value));
+      let local = features();
+      assert_eq!(local.code, 2);
+      has(&local.text, "approve_for_me in .saga/config.toml belongs in the global config");
+      lacks(&local.text, "cannot read");
+    }
+  }
+}
+
 mod broken_and_unowned {
   use super::*;
 

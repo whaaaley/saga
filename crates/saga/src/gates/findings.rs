@@ -5,6 +5,8 @@ use std::path::Path;
 
 const NO_ANSWER: &str = "the reviewer gave no answer";
 
+pub(crate) const TIMED_OUT: &str = "review timed out";
+
 const DOUBTFUL: &str = "doubtful";
 
 #[derive(Deserialize)]
@@ -67,7 +69,7 @@ pub(crate) fn silent() -> Vote {
 pub(crate) fn given_up(first: Option<Vote>, late: bool) -> Vote {
   match (first, late) {
     (Some(first), _) => first,
-    (None, true) => Vote::Failed { why: String::from("review timed out") },
+    (None, true) => Vote::Failed { why: String::from(TIMED_OUT) },
     (None, false) => silent(),
   }
 }

@@ -1,6 +1,6 @@
 use crate::format::saga::{Check, Saga};
 use crate::gates::review::Reviewed;
-use crate::progression::machine::{self, Decision, Ready};
+use crate::progression::machine::{self, Decision, Ready, Stop};
 use crate::progression::run::{Acted, Driver};
 use crate::progression::types::{State, Stopped};
 use crate::requests::question;
@@ -57,7 +57,8 @@ impl<'a, G: Gates> Live<'a, G> {
     let Reviewed { told, passed, skipped } = self.gates.review(guard, self.name, &saga, state)?;
     let skipped = skipped.map_or_else(String::new, |skipped| format!(", {} skipped", skipped));
     let rounds = if rounds > 1 { format!(", {} rounds", rounds) } else { String::new() };
-    let reviewed = passed.map(|_| format!("reviewed {}. {} (approved{}{})", at + 1, saga.chapter[at].title, skipped, rounds));
+    let for_user = if saga.chapter[at].by_user { " for the user" } else { "" };
+    let reviewed = passed.map(|_| format!("reviewed {}. {} (approved{}{}{})", at + 1, saga.chapter[at].title, for_user, skipped, rounds));
     Ok(Acted {
       told: told_lines(&told),
       passed: reviewed.into_iter().collect(),
@@ -84,6 +85,11 @@ impl<G: Gates> Driver for Live<'_, G> {
     let guard = self.gates.lock()?;
     let (saga, state) = self.gates.load(self.name)?;
     let decision = question::decision(&saga, &state);
+    if decision == Decision::Stop(Stop::Asks) && state.stopped().is_none() {
+      let (state, events) = machine::asked(&saga, state);
+      self.gates.write(guard, self.name, state, events)?;
+      return self.decide();
+    }
     self.decided = Some((guard, saga, state));
     Ok(decision)
   }
@@ -110,9 +116,9 @@ impl<G: Gates> Driver for Live<'_, G> {
     }
     let closed = machine::closing_event(&saga, &state);
     let stuck = matches!(state.stopped(), Some(Stopped::Escalated { .. } | Stopped::Capped { .. }));
-    let state = machine::asking_again(&saga, if stuck { machine::uncapped(state) } else { state });
-    if state.stopped() == Some(&Stopped::SignOff) {
-      let events = closed.into_iter().chain(machine::asks_event(&saga, &state)).collect();
+    let (state, asks) = machine::asked(&saga, machine::asking_again(if stuck { machine::uncapped(state) } else { state }));
+    if !asks.is_empty() {
+      let events = closed.into_iter().chain(asks).collect();
       self.gates.write(guard, self.name, state, events)?;
       return Ok(None);
     }
@@ -132,13 +138,13 @@ impl<G: Gates> Driver for Live<'_, G> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::progression::machine::{Event, Progression, Stop};
+  use crate::progression::machine::{Event, Progression};
   use crate::progression::run::{Mode, Run, Step};
   use std::cell::RefCell;
 
   const CHECK: &str = "{ gate = \"command_succeed\", run = \"true\" }";
   const REVIEW: &str = "{ gate = \"agent_review\" }";
-  const USER: &str = "{ gate = \"user_review\" }";
+  const USER: &str = "{ gate = \"user_review\", user_only = true }";
 
   fn read(check: &str) -> Saga {
     let text = format!("name = \"Drive\"\nversion = 1\n\n[[step]]\nid = \"a\"\nprompt = \"Write a\"\ncheck = {}\n", check);
