@@ -66,7 +66,7 @@ fn write_one(name: &str, folder: &Path, at: usize, repo: &Repo) -> anyhow::Resul
 fn gather(repo: &Repo, index: &Path) -> anyhow::Result<Vec<u8>> {
   let top = line(&repo.path, &["rev-parse", "--show-toplevel"])?;
   let top = Path::new(&top);
-  let born = holds(top, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+  let born = born(top)?;
   let mut text = format!("# {}\n\n# Files not committed\n", top.display()).into_bytes();
   text.extend(git(top, &["status", "--short", "--untracked-files=all"], &[], None)?);
   text.extend(b"\n# Edits and new files not committed\n");
@@ -106,12 +106,9 @@ fn commits(top: &Path, born: bool, base: Option<&str>) -> anyhow::Result<(String
   if !born {
     return Ok((String::from("No commits yet"), None));
   }
-  if holds(top, &["rev-parse", "--verify", "--quiet", "@{upstream}"])? {
-    return Ok((String::from("Commits not pushed"), Some(vec![String::from("@{upstream}..HEAD")])));
-  }
   if !line(top, &["for-each-ref", "--count=1", "refs/remotes"])?.is_empty() {
     let range = ["HEAD", "--not", "--remotes"];
-    return Ok((String::from("Commits on no remote"), Some(range.map(String::from).to_vec())));
+    return Ok((String::from("Commits not pushed"), Some(range.map(String::from).to_vec())));
   }
   Ok((format!("Commits left out: this repository has no remote to compare with, and {} names no base commit for it", REPOS), None))
 }
@@ -126,9 +123,21 @@ fn command(folder: &Path, args: &[&str], index: Option<&Path>) -> Command {
   command
 }
 
-fn holds(folder: &Path, args: &[&str]) -> anyhow::Result<bool> {
+fn exit(folder: &Path, args: &[&str]) -> anyhow::Result<Option<i32>> {
   let asked = command(folder, args, None).stdin(Stdio::null()).output().context("cannot run git")?;
-  Ok(asked.status.success())
+  Ok(asked.status.code())
+}
+
+fn born(top: &Path) -> anyhow::Result<bool> {
+  const MISSING: Option<i32> = Some(2);
+  if exit(top, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])? == Some(0) {
+    return Ok(true);
+  }
+  let branch = line(top, &["symbolic-ref", "HEAD"])?;
+  match exit(top, &["show-ref", "--exists", &branch])? {
+    MISSING => Ok(false),
+    _ => anyhow::bail!("git failed: {} names no commit", branch),
+  }
 }
 
 fn git(folder: &Path, args: &[&str], input: &[u8], index: Option<&Path>) -> anyhow::Result<Vec<u8>> {

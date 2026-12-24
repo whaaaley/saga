@@ -179,9 +179,9 @@ The brief names no place to start reading, such as `git diff --stat`. Three revi
 Before each review, saga writes what changed to `.saga/review/<saga>/`, one file for each repository, so a reviewer that cannot run git still sees all of it. The brief names each file by its path from the project folder.
 
 - The repositories are those in `.saga/repos`, one `<path> [<base>]` a line, its path relative to the project folder and holding no space. Without that file, or with an empty one, it is the repository the project is in. A project in none gets no file.
-- Each file holds the list of files not committed, then every edit and new file not committed, then every commit not pushed, `@{upstream}..HEAD`, newest first. A file git ignores is left out.
+- Each file holds the list of files not committed, then every edit and new file not committed, then every commit not pushed, `HEAD --not --remotes`, newest first. A commit on any remote branch counts as pushed. A file git ignores is left out.
 - `<base>` names a commit to start from instead, as `<base>..HEAD`.
-- A branch with no upstream gives the commits on no remote. A repository with no remote and no `<base>` gives no commits, and the file says so.
+- A repository with no remote and no `<base>` gives no commits, and the file says so.
 - When git fails for any of them, the review does not start: saga exits 2 with `cannot read the changes of <path>` and git's reason. The files never pass a failure off as no changes.
 - saga never changes a repository's index or files to do this, and clears the folder before it writes.
 

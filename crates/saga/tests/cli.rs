@@ -15919,6 +15919,34 @@ mod changes_under_review {
   }
 
   #[test]
+  fn a_branch_that_follows_a_local_one_still_shows_every_unpushed_commit() {
+    let project = reviewed();
+    changed(&project, "one");
+    project.write(".saga/repos", "one\n");
+    git(&project.root.join("one"), &["switch", "--quiet", "--create", "fix", "--track", "main"]);
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let text = project.read(".saga/review/reviews/1-one.diff");
+    assert!(text.contains("+committed line") && !text.contains("pushed line"), "{}", text);
+  }
+
+  #[test]
+  fn a_branch_git_cannot_read_is_not_one_without_commits() {
+    let project = reviewed();
+    changed(&project, "one");
+    project.write(".saga/repos", "one\n");
+    project.write("one/.git/refs/heads/main", "0123456789012345678901234567890123456789\n");
+
+    let run = project.review("approve");
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("cannot read the changes of one"), "{}", run.text);
+    assert!(!project.root.join(".brief").exists(), "the reviewer ran");
+  }
+
+  #[test]
   fn a_failed_git_stops_the_review() {
     let project = reviewed();
     changed(&project, "one");
