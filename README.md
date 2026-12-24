@@ -142,7 +142,8 @@ In Claude Code, add these two rules to `permissions.deny` in the project's `.cla
 ### Add a reviewer
 
 A review step hands the work to a reviewer you choose, never to the agent that wrote it.
-The starter set, this repository's `library/` folder, has targets for [via](https://github.com/whaaaley/via) that start Claude Code or Codex as a read-only reviewer, and [docs/setup.md](docs/setup.md#the-starter-sets-reviewer) says how each is kept read-only.
+The starter set, this repository's `library/` folder, holds a config for [via](https://github.com/whaaaley/via), a separate tool that starts Claude Code, Codex or Antigravity with one set of flags.
+[docs/setup.md](docs/setup.md#the-starter-sets-agents) says how `--read-only` holds each one.
 saga does nothing to keep a reviewer read-only, so a reviewer command of your own must do it.
 
 Install via and `jq` first. Then, from a clone of this repository, copy the set. This never overwrites a file you already have:
@@ -157,15 +158,14 @@ cp -n library/via.toml ~/.config/via/
 
 If you already have a `~/.config/via/via.toml`, add the targets of `library/via.toml` to it by hand.
 
-That folder is `~/.config/saga/` unless `XDG_CONFIG_HOME` names another place.
-Name the reviewer in that folder's `config.toml`. One entry there serves every project:
+Then name the reviewer in saga's config, `~/.config/saga/config.toml`, or under `XDG_CONFIG_HOME` if you set it. One entry there serves every project:
 
 ```toml
 [saga]
 hooks.review = "via claude --read-only"
 ```
 
-Then any saga can hold a review step:
+Any saga can now hold a review step:
 
 ```toml
 [[step]]
@@ -212,7 +212,7 @@ A gate opens only when its condition holds. A check that fails or cannot run lea
 | `file_exists` | a file is there |
 | `file_updated` | a file was written since the step began |
 | `file_sections` | a file holds each heading the step lists |
-| `agent_review` | every reviewer you set up approves; if one leaves the decision to you, the gate opens when you press Accept |
+| `agent_review` | every reviewer you set up approves |
 | `agent_build` | a builder, a second agent you set up to do the step's work, has run and the command the step names then succeeds |
 | `user_review` | you press Accept |
 
@@ -226,7 +226,7 @@ A run only goes or stops, and each stop names who answers it:
 
 - **A stop for the agent** is a failed check, a rejected review or your own Reject. The agent fixes what the stop names and runs `saga go`.
 - **A stop for you** is one question with two buttons. Accept goes on, and Reject hands the stop to the agent.
-- **A step that fails too often** becomes a stop for you, so an agent never loops on it.
+- **A step that keeps failing**, or that a reviewer cannot decide, is stuck: the agent stops and asks you in the chat, so it never loops.
 
 ### Reusing work
 
@@ -392,7 +392,8 @@ crates/
 docs/                         the documentation, which the code and the tests must match
 library/                      the starter set
   chapters/                   feature, tdd, bugfix and the chapters they include
-  scripts/                    a reviewer script, and the check template to fill in
+  scripts/                    the check template to fill in
+  via.toml                    how via starts each agent
 assets/                       the logo, and the fonts and icons the window bundles
 scripts/
   check                       runs the format, lint, test and coverage checks

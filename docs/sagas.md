@@ -26,7 +26,7 @@ saga runs the plumbing. It holds the agent to one step, runs each check itself, 
 
 - A saga is a series of chapters. Each chapter is a labeled set of steps. Each step is a goal and a gate.
 - A gate opens when its check passes: a command succeeds, a reviewer approves, or you sign off. Only then does the agent get the next step.
-- When a check does not pass, the run stops, and nothing after it runs. The stop names who answers it: the agent, for work it can fix, or you, for a sign-off or a step that failed too often.
+- When a check does not pass, the run stops, and nothing after it runs. The stop names who answers it: the agent, for work it can fix, or you, for a sign-off.
 - Starting one saga sets up a whole plan, not a single to-do.
 - Sagas compose. A project writes its own, or builds one from others by including them, so a team shapes how its work gets made without rebuilding what keeps an agent on it.
 - saga is a hub for agent work. The builders, reviewers and tracker a project already uses plug in through its saga config, and its checks through the steps of its sagas.
