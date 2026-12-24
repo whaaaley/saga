@@ -758,7 +758,7 @@ Where toasts sit:
 - They pin to the left column's right edge, just left of the sidebar, inside the step list's own area just under the header. The stack is clipped at the list's bottom edge, so a toast never covers a header, strip or band button.
 - The newest sits on top and the oldest fades first. When the window is short or several stack, a toast past the list's bottom is cut off and can fade without being seen whole.
 - An activity toast's news still shows in the step list, the tab's ring and sound or the status bar. The error of a strip press the user made also shows in red under the strip's lines.
-- A failed press's toast can be the only place its error shows, as for a press the window made under `auto_accept`. Cut off, it can fade before its error is read, the request still waiting with its buttons.
+- A failed press's toast can be the only place its error shows. Cut off, it can fade before its error is read, the request still waiting with its buttons.
 
 Every toast, sound, bell and tab ding comes from one `notice` in `crates/saga_window/src/notices.rs`, so they never disagree about what happened:
 

@@ -1,4 +1,5 @@
 use crate::gates::review;
+use crate::output::warn;
 use std::path::Path;
 
 pub(crate) const BUILDER: &str = "builder";
@@ -30,7 +31,7 @@ pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, se
   };
   for (setting, value) in window {
     if setting == AUTO_ACCEPT {
-      refuse_bad_auto_accept(path, value)?;
+      warn::warn(format!("{}: saga-window.auto_accept is gone and does nothing, since only a user_review step asks the user: remove it", path.display()));
       continue;
     }
     if !WINDOW.contains(&setting.as_str()) {
@@ -41,44 +42,6 @@ pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, se
     }
   }
   Ok(())
-}
-
-fn refuse_bad_auto_accept(path: &Path, value: &serde_json::Value) -> anyhow::Result<()> {
-  let Some(map) = value.as_object() else {
-    return Err(anyhow::anyhow!("cannot read {}: saga-window.auto_accept is not an object", path.display()));
-  };
-  for (key, answer) in map {
-    let part = |text: &str| !text.is_empty() && text.chars().all(|letter| letter.is_ascii_graphic() && letter != ':');
-    let named = key.split_once(':').is_some_and(|(tool, kind)| part(tool) && part(kind));
-    if !named {
-      return Err(anyhow::anyhow!("cannot read {}: saga-window.auto_accept key {} is not <tool>:<kind>", path.display(), key));
-    }
-    if !matches!(answer.as_str(), Some("always" | "ask")) {
-      return Err(anyhow::anyhow!("cannot read {}: saga-window.auto_accept.{} takes always or ask", path.display(), key));
-    }
-  }
-  Ok(())
-}
-
-pub(crate) fn auto_accept_always() -> String {
-  let text = crate::config::load().1.unwrap_or_default();
-  always_of(&serde_json::from_str(&text).unwrap_or_default())
-}
-
-pub(crate) fn always_of(config: &serde_json::Value) -> String {
-  let Some(map) = config.get("saga-window").and_then(|window| window.get(AUTO_ACCEPT)).and_then(serde_json::Value::as_object) else {
-    return String::new();
-  };
-  let mut keys: Vec<&String> = map.iter().filter(|(_, answer)| answer.as_str() == Some("always")).map(|(key, _)| key).collect();
-  keys.sort();
-  keys.iter().map(|key| format!("{} always\n", key)).collect()
-}
-
-pub(crate) fn auto_accept() -> crate::Outcome {
-  let (path, read) = crate::config::load();
-  review::tools_config_of(&path, &read)?;
-  print!("{}", auto_accept_always());
-  Ok(0)
 }
 
 pub(crate) fn refuse_unknown(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {

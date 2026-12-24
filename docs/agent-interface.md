@@ -448,14 +448,6 @@ sidebar on
 sound on
 ```
 
-#### `saga status --auto-accept`
-
-One line per request kind the `saga-window.auto_accept` map presses for the user. Exit 0.
-
-```text
-saga:begin always
-```
-
 #### `saga status --saga <name> --inputs`
 
 The absolute path of every file the window watches for that saga: the saga file, each included chapter in splice order, and both config files. Exit 0.

@@ -10742,6 +10742,33 @@ mod features {
   }
 
   #[test]
+  fn an_old_auto_accept_setting_is_warned_about_once_and_changes_nothing() {
+    let plain = with_window(serde_json::json!({})).saga(&["status"]);
+    for old in [serde_json::json!({ "saga:begin": "always" }), serde_json::json!(true)] {
+      let project = with_window(serde_json::json!({ "auto_accept": old }));
+
+      let run = project.saga(&["status"]);
+
+      assert_eq!(run.code, plain.code, "{}", run.text);
+      assert_eq!(
+        run.text.matches("saga-window.auto_accept is gone and does nothing, since only a user_review step asks the user: remove it").count(),
+        1,
+        "{}",
+        run.text
+      );
+    }
+  }
+
+  #[test]
+  fn status_takes_no_auto_accept_flag() {
+    let project = with_window(serde_json::json!({}));
+
+    let run = project.saga(&["status", "--auto-accept"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+  }
+
+  #[test]
   fn with_the_builder_off_advance_runs_only_the_check_and_no_builder() {
     let project = with_saga(serde_json::json!({ "hooks": { "review": "sh scripts/review", "build": "touch .ran" }, "features": { "builder": false } }));
     project.write("done.txt", "");
@@ -10840,75 +10867,6 @@ mod features {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("unknown feature sidebar in "), "{}", run.text);
     assert!(run.text.contains("; known: builder\n"), "{}", run.text);
-  }
-
-  #[test]
-  fn auto_accept_prints_only_the_always_keys_of_a_begun_saga_s_map_in_key_order() {
-    let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always", "other:ignored": "ask", "other:changed": "always" } }));
-
-    let run = project.saga(&["status", "--auto-accept"]);
-
-    assert_eq!((run.code, run.text.as_str()), (0, "other:changed always\nsaga:begin always\n"), "{}", run.text);
-  }
-
-  #[test]
-  fn a_changed_auto_accept_map_applies_at_once() {
-    let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "always" } }));
-    let widened = serde_json::json!({ "saga": { "hooks": { "review": "sh scripts/review" } }, "saga-window": { "auto_accept": { "saga:begin": "always", "saga:sign-off": "always" } } });
-    project.write_config(&widened.to_string());
-
-    let run = project.saga(&["status", "--auto-accept"]);
-
-    assert_eq!((run.code, run.text.as_str()), (0, "saga:begin always\nsaga:sign-off always\n"), "{}", run.text);
-  }
-
-  #[test]
-  fn an_auto_accept_key_that_is_not_tool_and_kind_exits_2() {
-    let project = with_window(serde_json::json!({ "auto_accept": { "begin": "always" } }));
-
-    let run = project.saga(&["status", "--auto-accept"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("saga-window.auto_accept key begin is not <tool>:<kind>"), "{}", run.text);
-  }
-
-  #[test]
-  fn an_auto_accept_key_holding_a_control_character_exits_2() {
-    let project = with_window(serde_json::json!({ "auto_accept": { "saga:be\u{202e}gin": "always" } }));
-
-    let run = project.saga(&["status", "--auto-accept"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-  }
-
-  #[test]
-  fn an_auto_accept_value_other_than_always_or_ask_exits_2() {
-    let project = with_window(serde_json::json!({ "auto_accept": { "saga:begin": "yes" } }));
-
-    let run = project.saga(&["status", "--auto-accept"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("saga-window.auto_accept.saga:begin takes always or ask"), "{}", run.text);
-  }
-
-  #[test]
-  fn an_auto_accept_that_is_not_an_object_exits_2() {
-    let project = with_window(serde_json::json!({ "auto_accept": true }));
-
-    let run = project.saga(&["status", "--auto-accept"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("saga-window.auto_accept is not an object"), "{}", run.text);
-  }
-
-  #[test]
-  fn auto_accept_with_another_flag_exits_2_with_the_usage() {
-    let project = with_window(serde_json::json!({}));
-
-    let run = project.saga(&["status", "--auto-accept", "--marks"]);
-
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("usage"), "{}", run.text);
   }
 
   #[test]

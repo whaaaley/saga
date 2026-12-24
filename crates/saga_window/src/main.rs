@@ -194,9 +194,6 @@ struct SagaWindow {
   issues_open: bool,
   backlogs: HashMap<PathBuf, issues::Backlog>,
   muted: HashSet<PathBuf>,
-  auto_accept: HashMap<PathBuf, HashSet<String>>,
-  auto_tried: HashSet<socket::AskedRequest>,
-  auto_pressing: Option<socket::AskedRequest>,
   others_failure: Option<String>,
   toasts: Toasts,
   toast_wake: Option<std::time::Instant>,
@@ -344,9 +341,6 @@ impl SagaWindow {
       issues_open: true,
       backlogs: HashMap::new(),
       muted: HashSet::new(),
-      auto_accept: HashMap::new(),
-      auto_tried: HashSet::new(),
-      auto_pressing: None,
       others_failure: None,
       toasts: Toasts::default(),
       toast_wake: None,
@@ -1286,56 +1280,6 @@ impl SagaWindow {
     Some((sign_off.waiting, buttons))
   }
 
-  fn auto_press(&mut self, cx: &mut Context<Self>) {
-    if self.others_pressing.is_some() {
-      return;
-    }
-    let next = self.others.iter().find_map(|(project, requests)| {
-      let always = self.auto_accept.get(project)?;
-      let filed = socket::auto_presses(always, project, requests, &self.auto_tried).into_iter().next()?;
-      Some((project.clone(), filed))
-    });
-    let Some((project, filed)) = next else { return };
-    let key = socket::request_key(&project, &filed);
-    self.auto_tried.insert(key.clone());
-    if !socket::plain_tool(&filed.tool) {
-      return;
-    }
-    let command = sign_off::answer_command(&filed.id, &Answer::Accept);
-    self.others_pressing = Some(filed.id.clone());
-    self.auto_pressing = Some(key);
-    let tool = vec![PathBuf::from(&filed.tool)];
-    let answered = filed.clone();
-    let (tool_name, failed_in, sagas) = (filed.tool.clone(), project.clone(), self.sagas.clone());
-    let press_home = self.press_home.clone();
-    cx.spawn(async move |this, cx| {
-      let run = async move {
-        let approved = socket::auto_accepted(&parse::run(&sagas, &project, &[String::from("status"), String::from("--auto-accept")]));
-        if !approved.contains(&format!("{}:{}", filed.tool, filed.kind)) {
-          return None;
-        }
-        let result = parse::run_with_input(&tool, &project, &command, None);
-        let recorded = [String::from("auto-accept"), String::from("--id"), filed.id.clone()];
-        socket::record_press(press_home.as_deref(), &project, Some(&filed), &recorded, &result);
-        Some(result)
-      };
-      let result = cx.background_executor().spawn(run).await;
-      let _ = this.update(cx, |window: &mut SagaWindow, cx| {
-        window.others_pressing = None;
-        window.auto_pressing = None;
-        match result.as_ref().map(|run| sign_off::tool_failure(run, &tool_name)) {
-          Some(Some(failure)) => window.failed("Accept", &tool_name, &failed_in, &failure),
-          Some(None) => window.meet_requests(&failed_in, &[answered]),
-          None => {}
-        }
-        window.auto_press(cx);
-        window.open_new_sign_off(cx);
-        cx.notify();
-      });
-    })
-    .detach();
-  }
-
   fn press_other(&mut self, project: PathBuf, filed: Filed, answer: Answer, cx: &mut Context<Self>) {
     if self.others_pressing.is_some() {
       return;
@@ -2109,22 +2053,6 @@ impl SagaWindow {
     cx.notify();
   }
 
-  fn auto_pending(&self) -> HashSet<socket::AskedRequest> {
-    let mut pending = HashSet::new();
-    for (project, requests) in &self.others {
-      let Some(always) = self.auto_accept.get(project) else { continue };
-      for filed in requests {
-        let approved = always.contains(&format!("{}:{}", filed.tool, filed.kind));
-        let key = socket::request_key(project, filed);
-        let untried = !self.auto_tried.contains(&key) || self.auto_pressing.as_ref() == Some(&key);
-        if approved && untried {
-          pending.insert(key);
-        }
-      }
-    }
-    pending
-  }
-
   fn asked_now(&self) -> Vec<questions::Asked> {
     let run_of = |tab: &SagaTab| self.runs.get(tab).copied().unwrap_or_default();
     let mut now = Vec::new();
@@ -2134,7 +2062,7 @@ impl SagaWindow {
     }
     let others: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(project, filed)| (project.clone(), filed.clone())).collect();
     now.extend(questions::asked_by_requests(&others));
-    questions::left_to_the_user(now, &self.auto_pending())
+    now
   }
 
   fn open_new_sign_off(&mut self, cx: &mut Context<Self>) {
@@ -2389,15 +2317,13 @@ fn main() {
                   .collect()
               })
               .await;
-            let (read_issues, read_features, read_auto) = cx
+            let (read_issues, read_features) = cx
               .background_executor()
               .spawn(async move {
                 let read_issues: Vec<(PathBuf, parse::Run)> = backlog_reads.iter().map(|project| (project.clone(), parse::run(&sagas, project, &[String::from("issues")]))).collect();
                 let features = [String::from("status"), String::from("--features")];
                 let read_features: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &features))).collect();
-                let auto = [String::from("status"), String::from("--auto-accept")];
-                let read_auto: Vec<(PathBuf, parse::Run)> = reading.iter().map(|project| (project.clone(), parse::run(&sagas, project, &auto))).collect();
-                (read_issues, read_features, read_auto)
+                (read_issues, read_features)
               })
               .await;
             let preview_watches: Vec<(PathBuf, Vec<PathBuf>, Vec<PathBuf>)> = read_previews.iter().map(|(tab, read)| (tab.project.clone(), read.files.clone(), read.folders.clone())).collect();
@@ -2434,12 +2360,7 @@ fn main() {
                 }
               }
               window.muted.retain(|project| open.contains(project));
-              for (project, run) in read_auto {
-                window.auto_accept.insert(project, socket::auto_accepted(&run));
-              }
-              window.auto_accept.retain(|project, _| open.contains(project));
               window.others = open.iter().map(|project| (project.clone(), socket::project_requests(project))).collect();
-              window.auto_press(cx);
               window.others_failure = window.others_failure.take().filter(|_| window.others_pressing.is_some());
               window.first_read = window.first_read.settle();
               window.polled(results, open, started, cx);
@@ -2611,30 +2532,6 @@ mod tests {
   }
 
   #[gpui::test]
-  fn a_failed_automatic_press_opens_one_dialog_with_no_further_read(cx: &mut gpui::TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
-    let folder = fixtures::socket_folder("auto-fails");
-    let sagas = folder.join("saga");
-    fs::write(&sagas, "#!/bin/sh\necho 'no-such-tool:changed always'\n").unwrap();
-    fs::set_permissions(&sagas, fs::Permissions::from_mode(0o755)).unwrap();
-    let window = asking(cx, sagas);
-
-    let before = window.update(cx, |window, cx| {
-      window.states.clear();
-      window.others.insert(folder.clone(), vec![filed("no-such-tool")]);
-      window.auto_accept.insert(folder.clone(), HashSet::from([String::from("no-such-tool:changed")]));
-      window.auto_press(cx);
-      window.open_new_sign_off(cx);
-      window.signing.is_some()
-    });
-    cx.run_until_parked();
-    let after = window.update(cx, |window, _| window.signing.take().is_some());
-    let _ = fs::remove_dir_all(&folder);
-
-    assert_eq!((before, after, opens_one_dialog(&window, cx)), (false, true, [false, false]));
-  }
-
-  #[gpui::test]
   fn a_reject_on_a_row_runs_at_once_with_no_dialog(cx: &mut gpui::TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     let folder = fixtures::socket_folder("row-reject");
@@ -2717,75 +2614,6 @@ mod tests {
     });
 
     assert_eq!(pressed, [false, true]);
-  }
-
-  fn auto_accepting(cx: &mut gpui::TestAppContext, folder: &Path, kinds: &str, requests: Vec<Filed>) -> gpui::Entity<SagaWindow> {
-    use std::os::unix::fs::PermissionsExt;
-    let sagas = folder.join("saga");
-    let listed: Vec<String> = kinds.split(' ').map(|kind| format!("echo '{} always'", kind)).collect();
-    fs::write(&sagas, format!("#!/bin/sh\n{}\n", listed.join("\n"))).unwrap();
-    fs::set_permissions(&sagas, fs::Permissions::from_mode(0o755)).unwrap();
-    let window = asking(cx, sagas);
-    window.update(cx, |window, cx| {
-      window.states.clear();
-      window.others.insert(folder.to_path_buf(), requests);
-      window.auto_accept.insert(folder.to_path_buf(), kinds.split(' ').map(String::from).collect());
-      window.auto_press(cx);
-      window.open_new_sign_off(cx);
-    });
-    window
-  }
-
-  fn dialog_tool(window: &gpui::Entity<SagaWindow>, cx: &mut gpui::TestAppContext) -> Option<String> {
-    window.update(cx, |window, _| match window.signing.take()?.target {
-      DialogTarget::Request { tool, .. } => Some(tool),
-      DialogTarget::Saga => Some(String::from("the shown saga")),
-    })
-  }
-
-  #[gpui::test]
-  fn an_automatic_press_that_succeeds_opens_no_dialog_before_the_next_read(cx: &mut gpui::TestAppContext) {
-    let folder = fixtures::socket_folder("auto-succeeds");
-    let window = auto_accepting(cx, &folder, "true:changed", vec![filed("true")]);
-
-    cx.run_until_parked();
-    let _ = fs::remove_dir_all(&folder);
-
-    assert_eq!((dialog_tool(&window, cx), opens_one_dialog(&window, cx)), (None, [false, false]));
-  }
-
-  #[gpui::test]
-  fn an_automatic_press_leaves_another_tool_s_request_with_the_same_id_its_dialog(cx: &mut gpui::TestAppContext) {
-    let folder = fixtures::socket_folder("auto-same-id");
-    let window = auto_accepting(cx, &folder, "true:changed", vec![filed("true"), filed("no-such-tool")]);
-
-    cx.run_until_parked();
-    let _ = fs::remove_dir_all(&folder);
-
-    assert_eq!((dialog_tool(&window, cx).as_deref(), opens_one_dialog(&window, cx)), (Some("no-such-tool"), [false, false]));
-  }
-
-  #[gpui::test]
-  fn two_tools_requests_with_the_same_id_are_each_pressed_automatically(cx: &mut gpui::TestAppContext) {
-    let folder = fixtures::socket_folder("auto-two-tools");
-    let window = auto_accepting(cx, &folder, "true:changed no-such-tool:changed", vec![filed("true"), filed("no-such-tool")]);
-
-    cx.run_until_parked();
-    let _ = fs::remove_dir_all(&folder);
-
-    assert_eq!(dialog_tool(&window, cx).as_deref(), Some("no-such-tool"));
-  }
-
-  #[gpui::test]
-  fn a_request_whose_kind_is_no_longer_always_opens_its_dialog_unpressed(cx: &mut gpui::TestAppContext) {
-    let folder = fixtures::socket_folder("auto-withdrawn");
-    let window = auto_accepting(cx, &folder, "true:changed", vec![filed("true")]);
-    fs::write(folder.join("saga"), "#!/bin/sh\n").unwrap();
-
-    cx.run_until_parked();
-    let _ = fs::remove_dir_all(&folder);
-
-    assert_eq!(dialog_tool(&window, cx).as_deref(), Some("true"));
   }
 
   #[gpui::test]

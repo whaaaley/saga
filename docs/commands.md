@@ -851,7 +851,6 @@ Writing it:
 
 - Every press writes a line, Accept, Reject and every other answer word: a strip row's, a dialog's, a stopped step's and a batch's alike, one line per request a batch presses.
 - Every tab, carriage return or newline inside a field is written as a space, so each line holds seven fields.
-- A press the window makes for the user under `saga-window.auto_accept` writes its line like any other, its answer `auto-accept`, so the stream shows which presses no one made. `saga go --session` names it as it names any press.
 - The window writes each line with one append, creating `presses.log` and its folder when missing. It is the stream's only writer, and saga reads no other tool's files.
 - A line the window cannot write adds one line to its stderr starting `warning: ` and changes nothing else, the press keeping its outcome.
 - The writer and the reader share one codec, `saga_format::stream`'s `Line` for `Press`.

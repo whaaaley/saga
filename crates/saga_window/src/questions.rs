@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::sign_off::{DialogTarget, SignOff};
-use crate::socket::{self, AskedRequest, Filed};
+use crate::socket::{self, Filed};
 use crate::tabs::SagaTab;
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
@@ -19,13 +19,6 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-  fn request(&self) -> AskedRequest {
-    match &self.asker {
-      Asker::Run { tab, .. } => (tab.project.clone(), String::from("saga"), self.id.clone()),
-      Asker::Tool { project, tool } => (project.clone(), tool.clone(), self.id.clone()),
-    }
-  }
-
   pub(crate) fn tab(&self) -> Option<&SagaTab> {
     match &self.asker {
       Asker::Run { tab, .. } => Some(tab),
@@ -91,10 +84,6 @@ pub(crate) fn asked_by_requests(others: &[(PathBuf, Vec<Filed>)]) -> Vec<Asked> 
     }
   }
   now
-}
-
-pub(crate) fn left_to_the_user(asked: Vec<Asked>, pressing: &HashSet<AskedRequest>) -> Vec<Asked> {
-  asked.into_iter().filter(|asked| !pressing.contains(&asked.request())).collect()
 }
 
 #[cfg(test)]
@@ -199,29 +188,6 @@ mod tests {
     met.add(run("a", 1), "1");
 
     assert_eq!(met.next(&[asked("a", "1")]), None);
-  }
-
-  #[test]
-  fn a_failed_automatic_press_opens_one_dialog() {
-    let mut met = met(&[]);
-    let pressing = HashSet::from([asked("a", "1").request()]);
-    let now = || vec![asked("a", "1")];
-
-    let opened = [
-      open(&mut met, &left_to_the_user(now(), &pressing)),
-      open(&mut met, &left_to_the_user(now(), &HashSet::new())),
-      open(&mut met, &left_to_the_user(now(), &HashSet::new())),
-    ];
-
-    assert_eq!(opened, [None, Some(String::from("1")), None]);
-  }
-
-  #[test]
-  fn an_automatic_press_that_fails_after_the_first_read_still_opens_a_dialog() {
-    let pressing = HashSet::from([asked("a", "1").request()]);
-    let mut met = met(&left_to_the_user(vec![asked("a", "1")], &pressing));
-
-    assert_eq!(open(&mut met, &left_to_the_user(vec![asked("a", "1")], &HashSet::new())), Some(String::from("1")));
   }
 
   #[test]

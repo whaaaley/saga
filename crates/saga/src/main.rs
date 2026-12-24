@@ -194,7 +194,6 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["status", "--events-after", cursor] => status::events(chosen, cursor),
     ["status", "--inputs"] => status::inputs(chosen),
     ["status", "--features"] if bare => features::list(),
-    ["status", "--auto-accept"] if bare => features::auto_accept(),
     ["status", "--agent-output"] => status::agent_output(chosen, None),
     ["status", "--agent-output", "--step", step] => status::agent_output(chosen, Some(step)),
     ["status", "--screens", step] => status::screens(chosen, step),

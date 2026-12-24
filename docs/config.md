@@ -58,10 +58,11 @@ In `[saga-window]`:
 | --- | --- | --- |
 | `sidebar` | whether the window shows the run log | `true` |
 | `sound` | whether it plays sounds for the project | `true` |
-| `auto_accept` | which kinds of request it accepts for you, as [Accepting by itself](#accepting-by-itself) states | none |
 | `sound_command` | the sound player; global file only | `["paplay"]` |
 | `subpixel_text` | whether text is drawn with subpixel smoothing; global file only | `true` |
 | `shortcuts_on_start` | whether the window opens with its shortcuts shown; global file only | `true` |
+
+The window accepts nothing for you: only a `user_review` step asks, and only you answer it. An older config that still sets `saga-window.auto_accept` runs as if it did not, with a warning to remove it.
 
 ## Where saga finds its config
 
@@ -108,7 +109,7 @@ Each setting takes its whole value from the most specific place that sets it. Fr
 
 - So a project setting only `round_cap` still runs the reviewer the global file names.
 - `hooks` merges hook by hook. A project setting only `hooks.build` still runs the global `hooks.review` and `hooks.issues`.
-- An `agents`, `features`, `kinds` or `auto_accept` table is never merged inside: the most specific one counts whole.
+- An `agents`, `features` or `kinds` table is never merged inside: the most specific one counts whole.
 
 ### Where a command's script is looked for
 
@@ -242,30 +243,3 @@ The window has two switches for each project, in `[saga-window]`, as `sidebar = 
 - The window reads each project's flags from it rather than from the saga config, each time it reads that project, and keeps the flags last read when it exits 2.
 - saga reads and validates every window setting, so the window reads no config itself but `sound_command`, `subpixel_text` and `shortcuts_on_start`.
 - When the saga config cannot be read, the command prints that refusal and exits 2. With any other flag beside `--features` it prints the usage and exits 2.
-
-### Accepting by itself
-
-`auto_accept` tells the window which kinds of request to accept for you, from saga or any other tool:
-
-```toml
-[saga-window]
-auto_accept = { "saga:begin" = "always", "other:changed" = "always" }
-```
-
-- `saga-window.auto_accept` maps each `<tool>:<kind>`, as a request file names its `tool` and `kind`, to `always` or `ask`. A kind left out reads `ask`.
-- Any kind may be set, saga's own among them. Each question kind [Stops](commands.md#stops) lists is its own key, so `"saga:sign-off" = "always"` never passes an escalated review, which only `"saga:escalated"` does.
-
-How the window uses it:
-
-- It reads `saga status --auto-accept` each time it reads a project. That prints one line per key whose value is `always`, in key order, `<tool>:<kind> always`, leaving out every `ask` key, and exits 0, printing nothing when no key is `always`. Any other flag beside it exits 2 with the usage.
-- For each request whose `<tool>:<kind>` that prints, it reads the list again just before the press, and presses nothing when the kind is no longer there.
-- It runs `<tool> accept --id <id>` once, as the user's Accept would, one press at a time, opening no dialog for it, and writes the press to [the press stream](commands.md#the-press-stream) with the answer `auto-accept`.
-- When that command exits non-zero, the window shows an error notice and leaves the request waiting with its buttons for the user. It does not accept that request by itself again until the request is replaced, and opens its dialog once if it still stands, since none has shown it yet. When the user's own press fails, no dialog opens again.
-
-What is refused, with exit 2 at any command reading the saga config:
-
-| When | It prints |
-| --- | --- |
-| a key is not two nonempty parts joined by one `:`, each only printable ASCII other than space and `:` | `cannot read <path>: saga-window.auto_accept key <key> is not <tool>:<kind>` |
-| a value is neither `always` nor `ask` | `cannot read <path>: saga-window.auto_accept.<key> takes always or ask` |
-| `auto_accept` is not a table | `cannot read <path>: saga-window.auto_accept is not a table` |

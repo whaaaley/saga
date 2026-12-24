@@ -755,17 +755,6 @@ Decided by Dustin on 2026-12-08.
 """
 
 [[rule]]
-title = "Auto-accept by request kind"
-paths = ["docs/agent-interface.md"]
-claims = [
-  { op = "contains", value = "saga-window.auto_accept" },
-]
-why = """
-saga-window.auto_accept maps request kinds to always or ask, and the window presses an always kind for the user, recording each such press as auto-accept.
-Decided by Dustin on 2026-12-11.
-"""
-
-[[rule]]
 title = "A saga-window table in the saga config"
 paths = ["docs/config.md"]
 claims = [
@@ -1552,7 +1541,7 @@ claims = [
   { op = "matches", pattern = "requests-open-as-dialogs-too" },
   { op = "matches", pattern = "requests-open-as-dialogs-too-2" },
   { op = "contains", value = "self.met.next(&self.asked_now())" },
-  { op = "contains", value = "questions::asked_by_requests(&others, &self.tabs)" },
+  { op = "contains", value = "questions::asked_by_requests(&others)" },
   { op = "matches", pattern = "dialog-first-inline-after-esc" },
 ]
 why = """

@@ -213,20 +213,6 @@ pub(crate) fn record_press(home: Option<&Path>, project: &Path, filed: Option<&F
   }
 }
 
-pub(crate) fn auto_accepted(run: &crate::parse::Run) -> std::collections::HashSet<String> {
-  let crate::parse::Run::Exited { code: 0, stdout, .. } = run else { return Default::default() };
-  stdout.lines().filter_map(|line| line.strip_suffix(" always")).map(String::from).collect()
-}
-
-pub(crate) fn request_key(project: &Path, filed: &Filed) -> AskedRequest {
-  (project.to_path_buf(), filed.tool.clone(), filed.id.clone())
-}
-
-pub(crate) fn auto_presses(always: &std::collections::HashSet<String>, project: &Path, requests: &[Filed], tried: &std::collections::HashSet<AskedRequest>) -> Vec<Filed> {
-  let left = |filed: &&Filed| always.contains(&format!("{}:{}", filed.tool, filed.kind)) && !tried.contains(&request_key(project, filed));
-  requests.iter().filter(left).cloned().collect()
-}
-
 pub(crate) fn pressed(command: &[String]) -> Option<(&str, &str)> {
   match command {
     [answer, flag, id, ..] if flag == "--id" => Some((id, answer)),
@@ -517,24 +503,6 @@ mod tests {
   }
 
   #[test]
-  fn auto_accepted_reads_the_always_keys_of_a_clean_exit() {
-    let read = fixtures::exited(0, "other:changed always\nsaga:begin always\n");
-
-    let keys = auto_accepted(&read);
-
-    assert_eq!(keys, ["other:changed", "saga:begin"].map(String::from).into_iter().collect());
-  }
-
-  #[test]
-  fn auto_accepted_is_empty_when_the_read_fails() {
-    let read = fixtures::exited(2, "saga:begin always\n");
-
-    let keys = auto_accepted(&read);
-
-    assert!(keys.is_empty());
-  }
-
-  #[test]
   fn a_press_is_recorded_under_the_state_folder_it_is_given() {
     let home = fixtures::socket_folder("press-home");
     let command = fixtures::args(&["accept", "--id", "a1"]);
@@ -545,17 +513,6 @@ mod tests {
 
     let fields: Vec<&str> = written.trim_end().split('\t').skip(1).collect();
     assert_eq!((fields[0], fields[1], fields[4], fields[5]), ("other", "a1", "accept", "acted"));
-  }
-
-  #[test]
-  fn auto_presses_picks_marked_kinds_not_yet_tried() {
-    let always = ["other:changed".to_string()].into_iter().collect();
-    let requests = vec![numbered("other", "changed", "a1"), numbered("other", "changed", "a2"), numbered("other", "other", "a3"), numbered("saga", "changed", "a4")];
-    let tried = [(PathBuf::from("/p"), "other".to_string(), "a1".to_string())].into_iter().collect();
-
-    let pressed = auto_presses(&always, Path::new("/p"), &requests, &tried);
-
-    assert_eq!(pressed, vec![numbered("other", "changed", "a2")]);
   }
 
   #[test]

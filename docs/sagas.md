@@ -414,7 +414,6 @@ In the window:
 
 - Each of saga's questions shows where it applies: a sign-off on its step's row, an end on the saga's header, and Begin beside WAITING. Any other tool's requests for the project are listed, with Accept and Reject, Accept first so one Tab reaches it.
 - A press runs `<tool> accept --id <id>` or `<tool> reject --id <id> <reason>` with its working directory set to the request's `project` and its arguments passed directly, never through a shell.
-- A request whose `<tool>:<kind>` the user's `saga-window.auto_accept` map marks `always` is accepted by the window for the user, as [Features](config.md#features) states, so the user decides once, in their own config, which kinds no longer wait on them.
 
 ### Prevention
 
