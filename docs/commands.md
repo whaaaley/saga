@@ -48,8 +48,8 @@ The rest of the page takes the ideas first, [stops](#stops), [reviews](#reviews)
 ### Names and states
 
 - A project runs any number of sagas at once. Each is known by its name, the file stem of `start`'s argument, such as `plan` for `sagas/plan.toml`.
-- `--saga`, `status --list`, `end`, the state's path, the sort order and the window's tabs all use that name. `start` exits 2 on a stem holding whitespace.
-- The saga file's TOML `name` is only the heading. `sagas/plan.toml` holding `name = "Planning work"` is `plan` to `--saga`, `status --list` and the tabs. It prints `Planning work: running step 1 of 2` in `status`, and `Planning work` atop `status --steps` and in the window's header.
+- `--saga`, `status --list`, `end`, the state's path and the sort order all use that name. `start` exits 2 on a stem holding whitespace.
+- The saga file's TOML `name` is the heading people read. `sagas/plan.toml` holding `name = "Planning work"` is `plan` to `--saga` and `status --list`. It prints `Planning work: running step 1 of 2` in `status`, and `Planning work` atop `status --steps`, in the window's header and on its tab.
 - `go`, `stop` and `status` take `--saga <name>`, naming any started saga, and exit 2 with `no saga named <name> is started` when there is none.
 - A saga is started once `start` writes its state, `.saga/state/<name>.toml`, and stays started until ended. A complete one therefore stays in `status` and the window's tabs, so finished work stays visible.
 

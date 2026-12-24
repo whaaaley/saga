@@ -228,10 +228,11 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 
 ### Tabs
 
-- The tab bar shows whenever a saga is started, with one tab too. There is a tab for each started saga, holding its state icon, the saga's name, and its project's folder name once more than one project is watched.
+- The tab bar shows whenever a saga is started, with one tab too. There is a tab for each started saga, holding its state icon, the saga's `name`, and its project's folder name once more than one project is watched. The saga file's name stands in until the saga has been read, or when it cannot be read or its `name` is empty. A preview's tab keeps `preview: ` and the file's name. `--saga` and the saved tab order go by the file's name.
 - The shown tab is filled `#1C1F23` with its name in the text color. Every other tab's name is muted, and a hovered tab is filled `#16191C`. All names have one weight, so no tab changes width.
 - A saga started while the window is open gains a tab on the next poll. Clicking a tab shows that saga.
 - The X a hovered tab shows closes it for that window. The last tab never closes.
+- No tab grows wider than 240px, so a long name fades out and leaves the others their room.
 - Once the tabs are wider than the window, every tab shrinks to share the bar's width. Its name and folder name fade out at the tab's edge, while its icon and X keep their size.
 - Once every tab is down to its icon and X, the tab bar scrolls sideways, so tabs never overlap and are never clipped.
 - The tab bar starts with the issues toggle and ends with the sidebar toggle. It keeps 8px on every side of its 32px buttons.

@@ -28,6 +28,7 @@ pub struct Tab {
 
 const TAB_ICON: f32 = 16.;
 const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
+const TAB_MAX: f32 = 240.;
 const TAB_MIN: f32 = TAB_ICON + close_button::CLOSE_SIZE + TAB_GAPS;
 
 pub fn state_icon(state: &TabState) -> AnyElement {
@@ -135,7 +136,9 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     let mut button = tab_frame(("tab", index))
       .group("tab")
       .flex_initial()
+      .debug_selector(move || format!("tab-{index}"))
       .min_w(px(TAB_MIN))
+      .max_w(px(TAB_MAX))
       .pl_2()
       .pr_1()
       .child(div().flex_none().child(state_icon(&tab.state)))
@@ -286,6 +289,42 @@ mod tests {
 
     assert!(shown.is_some());
     assert!(done.debug_bounds("tab-bar-reading").is_none());
+  }
+
+  struct LongAndShort;
+
+  impl gpui::Render for LongAndShort {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+      let tab = |name: &str| Tab {
+        name: String::from(name),
+        detail: String::new(),
+        state: TabState::Running,
+        since_ding: None,
+        waiting: false,
+      };
+      let tabs = tab_bar(TabBarInput {
+        tabs: vec![tab(&"Export every report to CSV ".repeat(8)), tab("Export")],
+        shown: 0,
+        on_show: Rc::new(|_, _, _| {}),
+        on_close: Rc::new(|_, _, _| {}),
+        issues: None,
+        sidebar: None,
+        reading: None,
+      });
+      div().w(px(700.)).child(tabs)
+    }
+  }
+
+  #[gpui::test]
+  fn a_long_name_leaves_a_short_one_its_room(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| LongAndShort);
+    cx.run_until_parked();
+
+    let long = cx.debug_bounds("tab-0").unwrap().size.width;
+    let short = cx.debug_bounds("tab-1").unwrap().size.width;
+
+    assert_eq!(long, px(TAB_MAX));
+    assert!(short > px(TAB_MIN) && short < long);
   }
 
   #[gpui::test]

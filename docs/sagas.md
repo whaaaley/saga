@@ -362,7 +362,7 @@ Steps inside an entry have no ids, so saga knows the active step by its place in
 ### Renaming
 
 - Renaming changes the words a user reads: a step's `goal`, an entry's `label` or the saga's `name`.
-- The file's own name is the run's name in every command and tab. Once a started saga's file is renamed, every command that reads it, `status`, `go`, `stop`, `accept` and `reject`, exits 2 with `cannot read <path>` until its name is put back.
+- The file's own name is the run's name in every command and in the saved tab order, while a tab shows the saga's `name`. Once a started saga's file is renamed, every command that reads it, `status`, `go`, `stop`, `accept` and `reject`, exits 2 with `cannot read <path>` until its name is put back.
 - Meanwhile `saga status --list` leaves the saga out, and `saga end` still ends the run, its missing file named in `kept.toml`.
 
 ### The ids saga writes

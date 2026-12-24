@@ -181,9 +181,13 @@ pub(crate) fn listed(text: &str) -> Vec<Listed> {
   found
 }
 
-pub(crate) fn saga_tab(saga: &str, project: &Path, watched: usize) -> (String, String) {
-  let folder = if watched > 1 { tab_name(project) } else { String::new() };
-  (String::from(saga), folder)
+pub(crate) fn saga_tab(tab: &SagaTab, view: Option<&View>, watched: usize) -> (String, String) {
+  let folder = if watched > 1 { tab_name(&tab.project) } else { String::new() };
+  let name = match view {
+    Some(View::Saga { status, .. }) if !status.name.is_empty() && crate::unstarted::previewed(&tab.saga).is_none() => status.name.clone(),
+    _ => tab.saga.clone(),
+  };
+  (name, folder)
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
@@ -1089,14 +1093,43 @@ mod tests {
     assert_eq!(super::listed(""), Vec::new());
   }
 
+  fn plan_tab() -> super::SagaTab {
+    super::SagaTab {
+      project: PathBuf::from("/work/saga"),
+      saga: String::from("plan"),
+    }
+  }
+
   #[test]
-  fn a_tab_names_its_saga_alone_with_one_project_watched() {
-    assert_eq!(super::saga_tab("plan", std::path::Path::new("/work/saga"), 1), (String::from("plan"), String::new()));
+  fn a_tab_shows_its_saga_s_own_name() {
+    let view = fixtures::polled("Ship the window\n  active  1. Ship it\n", "Ship the window: running step 1 of 1\n");
+
+    assert_eq!(super::saga_tab(&plan_tab(), Some(&view), 1), (String::from("Ship the window"), String::new()));
+  }
+
+  #[test]
+  fn a_preview_tab_keeps_its_preview_name() {
+    let view = fixtures::polled("Ship the window\n  active  1. Ship it\n", "Ship the window: running step 1 of 1\n");
+    let tab = super::SagaTab {
+      saga: crate::unstarted::tab_saga("plan"),
+      ..plan_tab()
+    };
+
+    assert_eq!(super::saga_tab(&tab, Some(&view), 1).0, "preview: plan");
+  }
+
+  #[test]
+  fn a_tab_shows_the_file_name_until_its_saga_has_one() {
+    let unnamed = fixtures::polled("\n  active  1. Ship it\n", ": running step 1 of 1\n");
+
+    let names = [None, Some(&super::View::NotFound), Some(&unnamed)].map(|view| super::saga_tab(&plan_tab(), view, 1).0);
+
+    assert_eq!(names, ["plan", "plan", "plan"]);
   }
 
   #[test]
   fn a_tab_adds_its_project_folder_with_several_projects_watched() {
-    assert_eq!(super::saga_tab("plan", std::path::Path::new("/work/saga"), 2), (String::from("plan"), String::from("saga")));
+    assert_eq!(super::saga_tab(&plan_tab(), None, 2), (String::from("plan"), String::from("saga")));
   }
 
   #[test]

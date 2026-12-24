@@ -1139,7 +1139,7 @@ impl SagaWindow {
         Some(project) => tabs::tab_state(project.view.as_ref()),
         None => TabState::Running,
       };
-      let (name, detail) = tabs::saga_tab(&tab.saga, &tab.project, self.watching.len());
+      let (name, detail) = tabs::saga_tab(&tab, self.states.get(&tab).and_then(|project| project.view.as_ref()), self.watching.len());
       let since_ding = self.dings.get(&tab).map(|at| at.elapsed());
       let waiting = self.states.get(&tab).is_some_and(tabs::waits_on_user);
       tabs.push(Tab { name, detail, state, since_ding, waiting });
