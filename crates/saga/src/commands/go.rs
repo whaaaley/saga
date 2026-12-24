@@ -291,13 +291,13 @@ impl Waiting<'_> {
     let press = self.presses.take();
     let heading = woken.iter().find_map(|ran| ran.heading.clone());
     if let Some(line) = heading.or(press.map(Message::Woke)) {
-      message::print(&line);
+      message::wake(&line);
     }
     for (index, ran) in woken.iter().enumerate() {
       if index > 0 {
-        println!();
+        eprintln!();
       }
-      print::print_block(ran.block.clone());
+      message::wake(&Message::Block(Box::new(ran.block.clone())));
     }
   }
 }

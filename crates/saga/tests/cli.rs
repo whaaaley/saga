@@ -11909,6 +11909,55 @@ mod the_press_stream {
   }
 
   #[test]
+  fn a_stop_that_wakes_the_agent_is_printed_on_stderr() {
+    let project = Project::new();
+    project.write(
+      "sagas/plan.toml",
+      "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Write it\"\ncheck = { gate = \"command_succeed\", run = \"test -e written\" }\n",
+    );
+    assert_eq!(project.saga(&["start", "--session", "s1", "plan"]).code, 0);
+
+    let output = project.spawn(&["go", "--session", "s1"]).wait_with_output().unwrap();
+
+    let [stdout, stderr] = [output.stdout, output.stderr].map(|bytes| String::from_utf8(bytes).unwrap());
+    assert_eq!(output.status.code(), Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains("Plan: stopped at step 1 of 1, for the agent\n"), "{stderr}");
+    assert!(!stdout.contains("stopped"), "{stdout}");
+  }
+
+  #[test]
+  fn a_press_that_wakes_the_agent_is_named_on_stderr() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", "version = 1\nname = \"Plan\"\n\n[[step]]\ngoal = \"Sign it\"\ncheck = { gate = \"user_review\" }\n");
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    let sign_off = project.request("sign-off", "");
+    stop(waiting(project.spawn(&["go", "--session", "s1"])));
+    assert_eq!(project.decide(&sign_off, "accept").code, 0);
+    press(&project, &format!("1\tsaga\t{}\tsign-off\tSign it\taccept\tacted", sign_off.id));
+
+    let output = project.spawn(&["go", "--session", "s1"]).wait_with_output().unwrap();
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("the user pressed accept on the sign-off request of saga: Sign it"), "{stderr}");
+  }
+
+  #[test]
+  fn a_reject_that_wakes_the_agent_gives_its_reason_on_stderr() {
+    let project = Project::new();
+    let (sign_off, wait) = held_with_wait(&project);
+
+    project.decide(&sign_off, "reject");
+    press(&project, "1\tsaga\tq-1\tsign-off\tSign it\treject\tacted");
+    let output = wait.child.wait_with_output().unwrap();
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("the user rejected step 1: not yet\nPlan: stopped at step 1 of 2, round 2, for the agent\n"), "{stderr}");
+    assert_eq!(wait.lines.iter().collect::<String>(), "");
+  }
+
+  #[test]
   fn a_sign_off_accepted_into_a_step_the_agent_acts_on_wakes_the_wait_with_that_step() {
     let project = Project::new();
     let (sign_off, child) = held_with_wait(&project);

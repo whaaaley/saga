@@ -139,6 +139,12 @@ pub(crate) fn print(message: &Message) {
   }
 }
 
+pub(crate) fn wake(message: &Message) {
+  for line in render(message) {
+    crate::output::print::write_wake(format_args!("{}\n", line));
+  }
+}
+
 pub(crate) fn prompt(message: &Message) -> String {
   render(message).join("\n")
 }

@@ -69,7 +69,7 @@ Put these two hooks in the project's `.claude/settings.json`. The first puts the
       "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; s=$(jq -r .session_id); out=$(saga status --session \"$s\" 2>/dev/null); case $? in 1|3) printf '%s\\n' \"$out\";; esac" }]
     }],
     "Stop": [{
-      "hooks": [{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga go --session \"$(jq -r .session_id)\" >&2" }]
+      "hooks": [{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga go --session \"$(jq -r .session_id)\"" }]
     }]
   }
 }
@@ -84,7 +84,7 @@ A session owns a saga once its `saga go --session <id>` has driven it, or when i
 
 `Stop` runs in the background with `asyncRewake`, so the agent's stop always goes through:
 
-- `saga go --session` exits 2 on a stop the agent answers, a Reject among them, or once saga acted on the user's Accept. Claude Code turns that into a message that wakes the same session.
+- `saga go --session` exits 2 on a stop the agent answers, a Reject among them, or once saga acted on the user's Accept. What it wakes the session with is on stderr, which Claude Code hands to the agent. `waiting for the user` and the `passed step` lines are on stdout.
 - `--session` keeps one driver per session however many times the session stops.
 - Its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
 
@@ -93,7 +93,7 @@ A session owns a saga once its `saga go --session <id>` has driven it, or when i
 In a workspace holding several projects, `$CLAUDE_PROJECT_DIR` is the workspace, so the hooks have to find the project themselves. Put these in the workspace's `.claude/settings.json` instead. This is the `Stop` entry:
 
 ```json
-{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "input=$(cat); s=$(printf %s \"$input\" | jq -r .session_id); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga go --session \"$s\" >&2" }
+{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "input=$(cat); s=$(printf %s \"$input\" | jq -r .session_id); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga go --session \"$s\"" }
 ```
 
 - It walks up to the nearest folder holding `.saga/state`, from the folder the session has worked in most, read from the `cwd` lines of its transcript.

@@ -12,11 +12,18 @@ use std::io;
 use std::io::ErrorKind;
 
 pub(crate) fn write(text: Arguments) {
-  use std::io::Write;
-  if let Err(error) = io::stdout().write_fmt(text)
+  write_to(io::stdout(), "stdout", text);
+}
+
+pub(crate) fn write_wake(text: Arguments) {
+  write_to(io::stderr(), "stderr", text);
+}
+
+fn write_to(mut stream: impl io::Write, name: &str, text: Arguments) {
+  if let Err(error) = stream.write_fmt(text)
     && error.kind() != ErrorKind::BrokenPipe
   {
-    panic!("failed printing to stdout: {}", error);
+    panic!("failed printing to {}: {}", name, error);
   }
 }
 
@@ -227,4 +234,15 @@ pub(crate) fn shell_quoted(name: &str) -> String {
     return String::from(name);
   }
   format!("'{}'", name.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  #[should_panic(expected = "failed printing to stderr: No space left on device")]
+  fn a_wake_the_disk_has_no_room_for_is_never_lost_in_silence() {
+    write_to(std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap(), "stderr", format_args!("woken\n"));
+  }
 }
