@@ -278,6 +278,15 @@ Choose one of the others when your work needs branches, or many agents at once.
 
 `scripts/compare.py table` tries every row on all four, with Conductor v0.1.57, Archon v0.20.2 and Fabro v0.254.0.
 
+### No telemetry
+
+saga collects nothing about you or your work. It has no usage reports, no install id and no account, and there is no setting to turn off because there is nothing to turn off.
+Your sagas, logs and answers stay in files on your computer.
+
+The agents and scripts you choose are your own: a reviewer such as Claude Code sends what it reads to its maker, as it does without saga.
+
+Archon reports usage to its makers unless you opt out: workflow outcomes, models, token totals and cost, with a random id for your install. Its README says it never sends code, prompts or messages.
+
 ### Time
 
 <img src="results-time.svg" width="100%" alt="Time of saga, Conductor, Archon and Fabro to run twenty command steps">
