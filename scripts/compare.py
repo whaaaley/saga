@@ -3,14 +3,17 @@
 # usage: scripts/compare.py get|bench|table <folder>
 #   get    puts saga's release build and the pinned release of each other tool into the folder; it needs gh, uv, git and cargo
 #   bench  runs twenty steps in each and writes results.json, results-time.svg and results-memory.svg
-#   table  tries what the README's table says of each tool and prints the table
+#   table  tries what the README says of each tool and prints the runners' table, then what goose and saga each did with a failed check
 # Every tool runs with its own home folder inside <folder>, no model key and its usage reports turned off.
-import ctypes, json, os, platform, shutil, signal, statistics, subprocess, sys, tempfile, time
+import ctypes, http.server, json, os, platform, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSIONS = {"conductor": "v0.1.57", "archon": "v0.20.2", "fabro": "v0.254.0"}
 TOOLS = ["saga", *VERSIONS]
+# Goose is an agent, so it is tried apart from the runners, against a stand-in model that always answers "done".
+GOOSE = "v1.64.0"
+GOOSE_SHA = "a0a1f491f9adf74ed78ba81c0b75465aac3d7ff41dade4ff38c818336ad36b00"
 STEPS = 20
 RUNS = int(os.environ.get("BENCH_RUNS", "10"))
 TOKEN = "fabro_dev_" + "0123456789abcdef" * 4
@@ -49,6 +52,10 @@ def get(folder):
     name = "fabro-x86_64-unknown-linux-gnu"
     subprocess.run([*release, VERSIONS["fabro"], "-R", "fabro-sh/fabro", "-p", f"{name}.tar.gz*"], check=True)
     subprocess.run(f"sha256sum -c {name}.tar.gz.sha256 && tar -xzf {name}.tar.gz && mv -f {name}/fabro fabro", cwd=folder, shell=True, check=True)
+
+    goose = "goose-x86_64-unknown-linux-gnu.tar.gz"
+    subprocess.run([*release, GOOSE, "-R", "aaif-goose/goose", "-p", goose], check=True)
+    subprocess.run(f"echo '{GOOSE_SHA}  {goose}' | sha256sum -c && tar -xzf {goose} ./goose", cwd=folder, shell=True, check=True)
 
     subprocess.run(["uv", "venv", "--clear", str(folder / "python")], check=True)
     subprocess.run(["uv", "pip", "install", "--python", str(folder / "python/bin/python"), f"git+https://github.com/microsoft/conductor@{VERSIONS['conductor']}"], check=True)
@@ -220,6 +227,58 @@ def chart(file, title, rows, measure, shown):
     (ROOT / file).write_text("\n".join([*drawn, "</svg>"]) + "\n")
 
 
+class StandIn(http.server.BaseHTTPRequestHandler):
+    """Speaks just enough of a model's API for goose to finish a session, and counts the sessions."""
+
+    calls = 0
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        StandIn.calls += 1
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for delta, finish in (({"role": "assistant", "content": "done"}, None), ({}, "stop")):
+            chunk = {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": "stand-in", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def goose_table(folder):
+    """Gives goose and saga one check that fails, then the same check once the work is fixed."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    project = Project(folder, "goosed")
+    fixed, tries = project.path / "fixed", project.path / "tries"
+    check = f"echo tried >> {tries}; test -f {fixed}"
+    recipe = {"version": "1.0.0", "title": "fix", "description": "d", "instructions": "Say done.", "prompt": "Go.", "retry": {"max_retries": 2, "checks": [{"type": "shell", "command": check}]}}
+    (project.path / "fix.yaml").write_text(json.dumps(recipe))
+    write_chain(project, "fix", [check])
+    project.env |= {"OPENAI_HOST": f"http://127.0.0.1:{server.server_port}", "OPENAI_API_KEY": "none", "GOOSE_PROVIDER": "openai", "GOOSE_MODEL": "stand-in", "GOOSE_DISABLE_KEYRING": "1", "GOOSE_TELEMETRY_ENABLED": "false"}
+    project.ready()
+    count = lambda: len(tries.read_text().splitlines()) if tries.exists() else 0
+
+    run = "goose run --no-session --no-profile --recipe fix.yaml"
+    failed = project.sh(run, check=False)
+    sessions, checks = StandIn.calls, count()
+    if (failed.returncode, sessions, checks) != (1, 3, 3):
+        sys.exit(f"compare: goose did something new with a failed check: exit {failed.returncode}, {sessions} sessions, {checks} checks\n{failed.stdout}{failed.stderr}")
+    tries.unlink()
+    project.sh(start(project, "saga", "fix"), check=False)
+    if count() != 1 or StandIn.calls != sessions:
+        sys.exit(f"compare: saga ran a failed check {count()} times, not once")
+    print(f"\nWith a check that fails, goose ran {sessions} sessions and gave up; saga ran the check once and stopped at the step.")
+
+    fixed.touch()
+    passed = project.sh(run, check=False).returncode, project.sh("saga go --saga fix", check=False)
+    if passed[0] != 0 or "complete" not in passed[1].stdout:
+        sys.exit(f"compare: a check that passes did not end both\n{passed}")
+    print("Once the check passes, both end.")
+
+
 def table(folder):
     project = Project(folder, "tried")
     log, fixed = project.log, project.path / "fixed"
@@ -340,6 +399,7 @@ def table(folder):
     }
     for label, trial in trials.items():
         print(f"| {label} | " + " | ".join(trial(tool) for tool in TOOLS) + " |", flush=True)
+    goose_table(folder)
 
 
 if __name__ == "__main__":

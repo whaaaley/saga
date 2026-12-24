@@ -351,6 +351,20 @@ Choose one of the others when your work needs branches, or many agents at once.
 
 `scripts/compare.py table` tries every row on all four, with Conductor v0.1.57, Archon v0.20.2 and Fabro v0.254.0.
 
+### Goose
+
+[Goose](https://github.com/aaif-goose/goose) is an agent itself, and saga holds an agent to its steps, so the two can work together.
+A Goose recipe is the nearest thing it has to a saga:
+
+| | saga | Goose recipe |
+| --- | --- | --- |
+| Holds | many steps, each with a check | one session with an agent |
+| Runs the agent for you | no, you bring your own | yes |
+| When a check fails | the step stays shut until the work passes | starts the session again, up to a limit you set, then fails |
+
+Choose a recipe to share one task that Goose does from start to finish.
+`scripts/compare.py table` tries the last row on both, with Goose v1.64.0.
+
 ### No telemetry
 
 saga collects nothing about you or your work. It has no usage reports, no install id and no account, and there is no setting to turn off because there is nothing to turn off.
