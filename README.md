@@ -19,42 +19,6 @@ It stops for you only where you asked it to.
 
 <img src="results-time.svg" width="100%" alt="Time of saga, Conductor, Archon and Fabro to run twenty command steps">
 
-- [What it looks like](#what-it-looks-like)
-- [Quick start](#quick-start)
-- [Why saga](#why-saga)
-- [Background](#background)
-- [Usage](#usage)
-- [What it does](#what-it-does)
-- [Compared with other runners](#compared-with-other-runners)
-- [Documentation](#documentation)
-
-## What it looks like
-
-You write what must be true, and how to check it:
-
-```toml
-[[step]]
-goal = "Write greet.sh, which prints hello"
-check = { gate = "command_succeed", run = "sh greet.sh", output = "hello" }
-```
-
-Your agent writes the script, makes a typo and says it's done. saga runs the script, and sends the agent back:
-
-```text
-Greeting: stopped at step 1 of 2, for the agent
-stop: check failed: `sh greet.sh` printed other output
-  expected output hello, got helo
-```
-
-The agent fixes it, saga checks again, and the work moves on:
-
-```text
-passed step 1
-Greeting: stopped at step 2 of 2, for the user
-```
-
-Between the start and this sign-off, nobody had to ask you anything.
-
 ## Quick start
 
 ### Install
@@ -123,52 +87,38 @@ To build saga from source, for example because your system's glibc is older than
 The window opens showing every saga you have started in WSL. If WSL or `saga` is missing, it says so and what to do.
 [docs/windows.md](docs/windows.md) holds the rest: its options, each message, and how it reaches WSL.
 
-## Why saga
-
-- **Your agent can't mark its own work done.** A step passes when its check passes: a command, a reviewer, or you. "Trust me, the tests pass" gets nobody to the next step.
-- **Reviews don't end until they come back clean.** Every finding is numbered and sent back to your agent, then the work is reviewed again.
-- **It's fast.** saga runs twenty steps in 119 ms. Fabro takes 3 times as long, Archon 25 times and Conductor 35 times.
-- **It's tiny.** It peaks at 3.3 MiB of memory, where the others take 180 to 359 MiB.
-- **It stands alone.** One small command, and a window to watch it from: no server, no runtime to install, no account and [no telemetry](#no-telemetry).
-- **It waits as long as you need.** A question is kept in a file, so you can close your agent, answer tomorrow, and go on from the same step.
-- **It builds itself.** saga's own to-do list is a saga, and its own changes go through the same checks and reviews.
-
-Every number here is measured, and [Compared with other runners](#compared-with-other-runners) says how, along with what the others do that saga doesn't.
-
 ## Background
 
-A to-do list records what is left, and trusts whoever works it to decide when an item is done.
+A to-do list trusts whoever works it to decide when an item is done.
 An agent working a list checks off its own items, so a test that never ran, a review that never happened, or a step skipped to finish sooner all look the same as finished work.
 
-saga changes who decides that a step is done:
+saga changes who decides:
 
-- **The agent sees one step.** It cannot reorder the work, skip ahead to an easier item, or start building before the tests exist.
 - **A check decides, not the agent.** A step passes only when a command succeeds, a file holds what it must, a reviewer approves, or you press Accept.
-- **Reviews loop until clean.** A reviewer's findings come back to the agent as its next work, and the next review starts once it has answered them.
-- **Findings come with evidence.** A reviewer quotes the lines it means and says how sure it is. saga checks that the lines are in the file, and asks a second reviewer about anything the first one only thought likely.
+- **The agent sees one step.** It cannot reorder the work, skip ahead to an easier item, or start building before the tests exist.
+- **Reviews loop until clean.** Every finding quotes the lines it means, and comes back to the agent as its next work. saga checks that the lines are in the file, and asks a second reviewer about anything the first one only thought likely.
 - **saga moves itself.** It goes on through every check that passes, and wakes the agent only when there is something to fix.
-- **A question for you stops the run.** The agent waits rather than guessing, and the work goes on once you answer.
+- **It waits as long as you need.** A question is kept in a file, so you can close your agent, answer tomorrow, and go on from the same step.
+- **It stands alone.** One small command, and a window to watch it from: no server, no runtime to install, no account and [no telemetry](#no-telemetry).
 
-[docs/sagas.md](docs/sagas.md#how-is-this-different-from-a-to-do-list) compares the two in full.
+saga builds itself: its own to-do list is a saga, and its own changes go through the same checks and reviews.
+[docs/sagas.md](docs/sagas.md#how-is-this-different-from-a-to-do-list) compares a saga with a to-do list in full.
 
 ## Usage
 
-[Quick start](#quick-start) walks through a first saga. What follows is what happens as your agent works one.
-
-If the check fails, `saga go` prints why and the step stays where it is:
+Say your agent makes a typo in the [first run](#first-run)'s script and reports it done. saga runs the script, and sends the agent back:
 
 ```text
-$ saga go
 Greeting: stopped at step 1 of 2, for the agent
 stop: check failed: `sh greet.sh` printed other output
-  expected output hello, got hi
-  (full output in the agent log and the window's sidebar)
-goal: Write greet.sh, which prints hello
-check: command `sh greet.sh` must pass and print hello
+  expected output hello, got helo
+```
 
-hint: saga runs this check again when you go
-skill: read saga's SKILL.md before acting on this output
-next: fix what failed, then run saga go
+The agent fixes it, saga checks again, and the work moves on:
+
+```text
+passed step 1
+Greeting: stopped at step 2 of 2, for the user
 ```
 
 ### Let saga wake your agent
@@ -333,7 +283,33 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 
 [docs/window.md](docs/window.md) describes all of it.
 
-## Compared with other runners
+## Performance
+
+### Time
+
+The chart is at the top of this page. Each tool runs the same twenty small command steps, one after another, from start to finish. No model is called, so this is the time the runner itself adds.
+saga takes 119 ms, Fabro 406 ms, Archon 2,923 ms and Conductor 4,136 ms, each the median of 10 runs.
+The saga measured is built from this repository, 17 commits after 0.3.0, and quicker than that release, which waited up to 20 ms to notice that a check had ended.
+Next to the minutes an agent works on a step, all four are small.
+
+### Memory
+
+<img src="results-memory.svg" width="100%" alt="Peak memory of saga, Conductor, Archon and Fabro while running twenty command steps">
+
+saga peaks at 3.3 MiB, against 180.3 MiB for Fabro with the server it needs, 242.1 MiB for Conductor and 359.3 MiB for Archon.
+saga's window is a separate program and is not in this figure.
+
+[docs/development.md](docs/development.md#the-comparison) says how to run both again.
+
+### Size
+
+<img src="results-size.svg" width="100%" alt="Lines of code of saga, Conductor, Archon and Fabro">
+
+In the chart, `saga` counts the CLI plus the small crate both programs share, and `saga-window` counts the window.
+The others are counted whole, each with its web page.
+`scripts/loc.sh` counts the lines of code, tests included, without blanks, comments or generated code, and draws the chart.
+
+## Compared with other tools
 
 [Conductor](https://github.com/microsoft/conductor), [Archon](https://github.com/coleam00/Archon) and [Fabro](https://github.com/fabro-sh/fabro) also take coding agents through a file of steps, with commands that check the work and questions for you.
 They start the agents themselves, one for each step that needs one. saga leads the agent you already talk to, and gives it one step at a time.
@@ -377,30 +353,6 @@ Your sagas, logs and answers stay in files on your computer.
 The agents and scripts you choose are your own: a reviewer such as Claude Code sends what it reads to its maker, as it does without saga.
 
 Archon reports usage to its makers unless you opt out: workflow outcomes, models, token totals and cost, with a random id for your install. Its README says it never sends code, prompts or messages.
-
-### Time
-
-The chart is at the top of this page. Each tool runs the same twenty small command steps, one after another, from start to finish. No model is called, so this is the time the runner itself adds.
-saga takes 119 ms, Fabro 406 ms, Archon 2,923 ms and Conductor 4,136 ms, each the median of 10 runs.
-The saga measured is built from this repository, 17 commits after 0.3.0, and quicker than that release, which waited up to 20 ms to notice that a check had ended.
-Next to the minutes an agent works on a step, all four are small.
-
-### Memory
-
-<img src="results-memory.svg" width="100%" alt="Peak memory of saga, Conductor, Archon and Fabro while running twenty command steps">
-
-saga peaks at 3.3 MiB, against 180.3 MiB for Fabro with the server it needs, 242.1 MiB for Conductor and 359.3 MiB for Archon.
-saga's window is a separate program and is not in this figure.
-
-[docs/development.md](docs/development.md#the-comparison) says how to run both again.
-
-### Size
-
-<img src="results-size.svg" width="100%" alt="Lines of code of saga, Conductor, Archon and Fabro">
-
-In the chart, `saga` counts the CLI plus the small crate both programs share, and `saga-window` counts the window.
-The others are counted whole, each with its web page.
-`scripts/loc.sh` counts the lines of code, tests included, without blanks, comments or generated code, and draws the chart.
 
 ## Documentation
 
@@ -473,6 +425,10 @@ results-time.svg, results-memory.svg
 - `scripts/check lint` checks the format, the lints and the size chart.
 - `scripts/check test` checks that the CLI builds without the window, then runs each test program once, skipping any that passed before and has not changed since.
 - `scripts/check cov` fails when a changed line has no test.
+
+## Releases
+
+Each push to `main` runs `.github/workflows/release.yaml`, which releases saga with [cadence](https://github.com/whaaaley/cadence), at the version the workflow pins, once the checks pass.
 
 ## Code style
 
