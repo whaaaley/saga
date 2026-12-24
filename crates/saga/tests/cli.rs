@@ -2502,7 +2502,7 @@ mod reorganize {
   }
 
   #[test]
-  fn an_edit_to_a_passed_include_exits_2() {
+  fn rewording_a_passed_include_leaves_it_passed() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.write(
@@ -2521,13 +2521,15 @@ check = { gate = "agent_review" }
     project.write("first.txt", "");
     project.write("second.txt", "");
     project.saga(&["start", "wrapper"]);
+    project.write(".answer", "reject\n1. not yet");
     project.advance(&[]);
-    project.advance(&[]);
+    let before = project.saga(&["status"]);
     project.write("sagas/two.toml", &TWO_FILE_CHAPTERS.replace("Write the first file", "Write the opening file"));
 
     let run = project.saga(&["status"]);
 
-    assert_eq!(run.code, 2);
+    assert!(before.text.starts_with("Wrapper: stopped at step 3 of 3"), "{}", before.text);
+    assert_eq!((run.code, run.text), (before.code, before.text));
   }
 
   #[test]
